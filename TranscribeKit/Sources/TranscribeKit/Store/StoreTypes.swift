@@ -6,7 +6,9 @@ public enum RecordingStage: Int, Sendable, Codable, Comparable, CaseIterable {
     public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     public var isProcessing: Bool { self >= .queued && self < .ready }
 }
-public enum RecordingSource: String, Sendable, Codable { case microphone, imported }
+/// How a recording came in. `alwaysOn` is a span saved from always-on listening's buffer; it is stored as its raw value
+/// with no schema change, and builds that predate it read it as `.microphone` (the `source` accessor's fallback).
+public enum RecordingSource: String, Sendable, Codable { case microphone, imported, alwaysOn }
 
 public enum NameTarget: Sendable, Equatable {
     case newPerson(name: String)

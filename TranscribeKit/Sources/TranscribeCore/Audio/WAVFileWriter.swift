@@ -48,6 +48,16 @@ public final class WAVFileWriter {
         framesWritten += samples.count
     }
 
+    /// Appends raw 16-bit little-endian PCM as it is (always-on saves copy buffer files through this).
+    /// The byte count must be even.
+    public func appendPCM16(_ bytes: Data) throws {
+        precondition(bytes.count % WAVFileWriter.bytesPerFrame == 0, "WAVFileWriter: appendPCM16 needs whole frames")
+        precondition(!isFinished, "WAVFileWriter: append after finish")
+        guard !bytes.isEmpty else { return }
+        try handle.write(contentsOf: bytes)
+        framesWritten += bytes.count / WAVFileWriter.bytesPerFrame
+    }
+
     /// Patches sizes + synchronize(); call ~every 5 s.
     public func flushHeader() throws {
         try patchSizes()

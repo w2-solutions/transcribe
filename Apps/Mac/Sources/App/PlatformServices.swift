@@ -19,6 +19,9 @@ import TranscribeKit
 
     static let platform: DevicePlatform = .mac
 
+    /// None: the Mac never posts always-on notices (it re-arms at every launch, and its pauses show in the menu bar).
+    static func alwaysOnNotifier(uiTesting: Bool) -> (any AlwaysOnNotifying)? { nil }
+
     /// None: a Mac app is never suspended, so `AppActivity` always reads as in front (SwiftUI reports `.background`
     /// when the windows close, and the app keeps running).
     static var activityPhase: (@MainActor () -> AppPhase)? { nil }

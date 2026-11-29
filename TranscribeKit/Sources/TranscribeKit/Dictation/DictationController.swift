@@ -217,6 +217,8 @@ public final class DictationController {
         let engine = self.engine
         Task {
             do {
+                // Always-on listening (the gate's standby) began stopping at the claim: wait until it has let go.
+                await self.gate.awaitMicrophone()
                 let started = try await engine.startRecording(request)
                 guard current != nil, current == self.attempt, case .starting = self.phase else {
                     // Never leave the microphone open for an attempt that has ended.

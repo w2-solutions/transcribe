@@ -84,6 +84,25 @@ struct MatchLogTests {
         #expect(groups.filter { $0.key != CaptureChannel.ipad }.values.first == [3, 3, 2])
     }
 
+    /// An always-on recording's session mode (`CaptureDetail.sessionMode`) shows in its row, so a `.default` front end
+    /// can be told apart; every other recording's row has none.
+    @Test func logCarriesAnAlwaysOnSessionMode() throws {
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        try h.seed(.library)
+        let id = try h.readyRecording(turns: SeedContent.conversationA, drafts: [], createdAt: Seeds.Dates.d)
+        let recording = try #require(try h.context.fetch(FetchDescriptor<Recording>()).first { $0.id == id })
+        recording.captureDetailJSON = CaptureDetail(hardwareModel: "iPhone15,4", input: CaptureDetail.Input.builtInMic,
+                                                    sessionMode: CaptureDetail.SessionMode.default).json()
+        try h.context.save()
+
+        let decoded = try MatchLog.decoder().decode(MatchLog.self, from: Data(try h.store.matchingLog().utf8))
+        let row = try #require(decoded.recordings.first { $0.id == id })
+        #expect(row.sessionMode == CaptureDetail.SessionMode.default && row.input == CaptureDetail.Input.builtInMic)
+        #expect(decoded.recordings.count > 1)
+        #expect(decoded.recordings.filter { $0.id != id }.allSatisfy { $0.sessionMode == nil })
+    }
+
     @Test func logListsAtMostFiftyRecordings() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }

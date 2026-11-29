@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import SwiftData
+import Synchronization
 import TranscribeCore
 
 public enum AppPhase: Sendable { case active, inactive, background }
@@ -9,6 +10,10 @@ public enum AppPhase: Sendable { case active, inactive, background }
 @MainActor @Observable
 public final class AppEnvironment {
     public typealias Seeder = @MainActor (_ seed: SeedName, _ context: ModelContext, _ paths: AppPaths, _ clock: AppClock) throws -> Void
+    /// Writes `minutes` of synthetic always-on buffer ending at `endingAt` into `directory`
+    /// (`TRANSCRIBE_ALWAYS_ON=buffer:<min>`; the app passes `AlwaysOnSeed.writeBuffer` in DEBUG fake-engine and UI-test
+    /// runs).
+    public typealias AlwaysOnSeeder = @MainActor (_ minutes: Int, _ endingAt: Date, _ directory: URL) throws -> Void
 
     public let config: LaunchConfig
     public let clock: AppClock
@@ -24,6 +29,8 @@ public final class AppEnvironment {
     /// One microphone owner at a time: a meeting recording or a dictation (Mac).
     public let captureGate: CaptureGate
     public let player: PlaybackController
+    /// Always-on listening: the capture gate's standby, beside the recorder (design §1). Never an owner of the gate.
+    public let alwaysOn: AlwaysOnController
     /// iCloud sync (§8.4); nil when the app was built without a transport.
     public let sync: SyncCoordinator?
     /// The launch's sync start (fetch, scan, send). It runs beside the rest of the launch, so a slow network never
@@ -45,6 +52,7 @@ public final class AppEnvironment {
     /// app moves it (`activityPhase`); on the Mac it always reads as in front.
     @ObservationIgnored public let activity: AppActivity
     @ObservationIgnored private let seeder: Seeder?
+    @ObservationIgnored private let alwaysOnSeeder: AlwaysOnSeeder?
     /// iPhone only: the app's state now (`UIApplication.applicationState`). When set, `activity` follows the scene
     /// phase and is seeded from this at launch (a launch for an iCloud push starts in the background, and SwiftUI
     /// reports no phase change for the starting state).
@@ -54,25 +62,41 @@ public final class AppEnvironment {
     public init(config: LaunchConfig, engine: any SpeechEngine, background: any BackgroundTaskBridge,
                 deviceIdentity: any DeviceIdentity, seeder: Seeder?, syncTransport: (any SyncTransport)? = nil,
                 audio: AudioSyncDependencies? = nil, syncAudioDefault: Bool = true,
-                activity: AppActivity = AppActivity(), activityPhase: (@MainActor () -> AppPhase)? = nil) throws {
+                activity: AppActivity = AppActivity(), activityPhase: (@MainActor () -> AppPhase)? = nil,
+                alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
+                alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil) throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
         self.clock = config.clock
-        let paths = AppPaths(config: config)
+        // `paths` and `defaults` are for tests: a folder and a defaults suite of their own, where UI-test runs would
+        // otherwise share one per process.
+        let paths = paths ?? AppPaths(config: config)
         self.paths = paths
         self.engine = engine
         self.seeder = seeder
+        self.alwaysOnSeeder = alwaysOnSeeder
         if !config.uiTesting {
             // The on-disk store needs its folder before the container opens; onLaunch → paths.prepare() does the rest.
             try FileManager.default.createDirectory(at: paths.root, withIntermediateDirectories: true)
         }
         let container = try ModelContainerFactory.make(inMemory: config.uiTesting, url: paths.storeURL)
         self.container = container
-        let defaults = config.uiTesting
+        let defaults = defaults ?? (config.uiTesting
             ? (UserDefaults(suiteName: "uitest-\(ProcessInfo.processInfo.processIdentifier)") ?? .standard)
-            : .standard
-        let settings = AppSettings(defaults: defaults, syncAudioDefault: syncAudioDefault)
+            : .standard)
+        // A plain fake-engine run keeps its always-on keys apart ("fake."): it shares this Mac's defaults with the
+        // installed app but has a buffer of its own, so its switch, consent and Keep going must never change the
+        // installed app's. UI tests have a suite of their own.
+        let fakeKeys = config.useFakeEngine && !config.uiTesting
+        let settings = AppSettings(defaults: defaults, syncAudioDefault: syncAudioDefault,
+                                   alwaysOnKeyPrefix: fakeKeys ? AppSettings.fakeAlwaysOnKeyPrefix : "")
+        // Always-on test hooks (§16), in UI tests only, whose settings are a fresh suite of their own: `on` starts with
+        // the switch on and the consent seen, `consent` with both off. A plain fake-engine run never changes them.
+        if config.uiTesting, config.alwaysOnOn || config.alwaysOnConsent {
+            settings.alwaysOn = config.alwaysOnOn
+            settings.alwaysOnConsentShown = config.alwaysOnOn
+        }
         self.settings = settings
         let monitor = ProcessingMonitor()
         self.monitor = monitor
@@ -97,8 +121,30 @@ public final class AppEnvironment {
         readyRecorder.recorder = recorder
         self.recorder = recorder
         let player = PlaybackController()
-        player.isCaptureActive = { [weak recorder] in recorder?.isActive ?? false }
         self.player = player
+        // Test runs read no real Low Power Mode, heat or free space: nominal, except the condition fact the run names.
+        // DEBUG only: a Release build has the real engine even with `-useFakeEngine` or `-uiTesting`, and its always-on
+        // must see the real conditions.
+        let conditions = alwaysOnConditions ?? Self.alwaysOnConditions(config: config)
+        // The other-copy check is the Mac app's (`otherCopyRunning`, set after init), reached through this box.
+        let otherCopy = OtherCopyBox()
+        let alwaysOn = AlwaysOnController(
+            engine: engine, store: store, coordinator: coordinator, paths: paths, settings: settings, clock: config.clock,
+            gate: captureGate, background: background, conditions: conditions, timers: LiveAlwaysOnTimers(),
+            platform: .current, inThisBuild: alwaysOnInThisBuild, sessionModeOverride: config.alwaysOnSessionMode,
+            inFront: { !activity.inBackground },
+            otherCopyRunning: { otherCopy.check() },
+            pausePlayback: { [weak player] in
+                guard let player, player.isPlaying else { return }
+                player.pause()
+            },
+            isPlaying: { [weak player] in player?.isPlaying ?? false })
+        self.alwaysOn = alwaysOn
+        captureGate.standby = alwaysOn
+        // The player never deactivates the audio session while a recording or always-on holds it (iPhone).
+        player.isCaptureActive = { [weak recorder, weak alwaysOn] in
+            (recorder?.isActive ?? false) || (alwaysOn?.holdsSession ?? false)
+        }
         let modelKey = engine.info.embeddingModel.key
         self.sync = syncTransport.map {
             SyncCoordinator(store: store, transport: $0, settings: settings, clock: config.clock, modelKey: modelKey,
@@ -117,13 +163,31 @@ public final class AppEnvironment {
             audioSync.isInFront = { !activity.inBackground }
             audioSync.background = background
         }
+        otherCopy.check = { [weak self] in self?.alwaysOnOtherCopy(otherCopyRunning: self?.otherCopyRunning() ?? false) ?? false }
+    }
+
+    /// The conditions always-on reads: nominal ones playing the run's fact in a DEBUG fake-engine or UI-test run, the
+    /// device's own everywhere else (every Release build).
+    static func alwaysOnConditions(config: LaunchConfig) -> any AlwaysOnConditions {
+        #if DEBUG
+        if config.useFakeEngine || config.uiTesting { return TestRunAlwaysOnConditions(fact: config.alwaysOnFact) }
+        #endif
+        return LiveAlwaysOnConditions()
+    }
+
+    /// Whether another copy of Transcribe owns the always-on buffer: the Mac app's check (`otherCopyRunning`, passed
+    /// in), or, in a fake-engine or UI-test run, `TRANSCRIBE_ALWAYS_ON_FACT=otherCopy`.
+    private func alwaysOnOtherCopy(otherCopyRunning: Bool) -> Bool {
+        config.alwaysOnFact == "otherCopy" || otherCopyRunning
     }
 
     /// Order: activity seeded (iPhone) → paths.prepare → clearDictationFiles (+ detached removal of the old downloaded
-    /// models) → seed (if
+    /// models) → the always-on buffer seed (if config.alwaysOnBuffer) → alwaysOn.prepareOnLaunch (repair and prune the
+    /// buffer, or delete it when the setting is off) → seed (if
     /// config.seed) → store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
     /// sync.audio.prepareOnLaunch (audio sync's scratch folders, the first sweep date) → models.refresh →
-    /// coordinator.recoverOnLaunch → sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
+    /// coordinator.recoverOnLaunch → alwaysOn.launched (arms: the Mac at every launch, the iPhone in front only) →
+    /// sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
     /// it waits for the front when the app launched in the background) → isLaunched = true. Runs once: a second caller
     /// (the Mac app's DEBUG Claude session start, beside the window's task) waits for the same run instead of starting
     /// another.
@@ -140,7 +204,19 @@ public final class AppEnvironment {
         do { try paths.prepare() } catch { launchError = "Couldn't prepare storage: \(error.localizedDescription)" }
         // Dictation audio left by a crash or a quit mid-dictation. This process cannot dictate before `isLaunched` (the
         // Mac's shortcuts wait for it); another running copy can, into the same folder, so then only old files go.
-        paths.clearDictationFiles(otherCopyRunning: otherCopyRunning(), now: Date())
+        // Asked once: the answer serves the dictation files and always-on's buffer alike.
+        let otherCopy = otherCopyRunning()
+        paths.clearDictationFiles(otherCopyRunning: otherCopy, now: Date())
+        // Always-on's rolling buffer survives a relaunch: repaired and pruned here, before anything can capture. A
+        // seeded buffer (fake engine or UI tests) goes through the same repair and pruning as one left by a last run;
+        // another copy's buffer is never touched.
+        let alwaysOnOtherCopy = alwaysOnOtherCopy(otherCopyRunning: otherCopy)
+        if let minutes = config.alwaysOnBuffer, let alwaysOnSeeder, !alwaysOnOtherCopy {
+            do { try alwaysOnSeeder(minutes, clock.now, paths.alwaysOnDirectory) } catch {
+                launchError = "Always-on buffer seed failed: \(error)"
+            }
+        }
+        alwaysOn.prepareOnLaunch(otherCopyRunning: alwaysOnOtherCopy)
         // Builds before bundling downloaded ~704 MB of models into Models/; they now ship in the app.
         let paths = self.paths
         Task.detached(priority: .utility) { paths.removeLegacyModels() }
@@ -155,6 +231,12 @@ public final class AppEnvironment {
         sync?.audio?.prepareOnLaunch()
         await models.refresh()
         await coordinator.recoverOnLaunch()
+        let launchedInBackground = activity.inBackground
+        await alwaysOn.launched(inBackground: launchedInBackground)
+        // iPhone: the app came to the front while always-on armed (`launched` awaits the microphone permission), and
+        // `onPhase(.active)` leaves always-on alone until `isLaunched`: tell it now, so it arms and drops the
+        // "Always-on is off" notice of a background launch.
+        if launchedInBackground, !activity.inBackground { alwaysOn.appPhase(.active) }
         if settings.syncEnabled, let sync { syncLaunch = Task { await sync.start() } }
         let models = self.models
         Task { await models.prepareIfInstalled() }
@@ -172,11 +254,13 @@ public final class AppEnvironment {
         switch phase {
         case .background:
             sync?.setForeground(false)
+            alwaysOn.appPhase(.background)
             await recorder.appDidEnterBackground()
         case .active:
             if !config.uiTesting { sync?.setForeground(true) }
             if activityPhase != nil { await models.appBecameActive() }
             guard isLaunched else { return }
+            alwaysOn.appPhase(.active)
             await models.prepareIfInstalled()
             await recorder.appWillEnterForeground()
         case .inactive:
@@ -206,4 +290,50 @@ public final class AppEnvironment {
 /// Lets `ModelManager.onReady` reach the recorder, which is made after it.
 @MainActor private final class RecorderBox {
     weak var recorder: RecorderController?
+}
+
+/// Lets always-on's other-copy check reach the environment, which is not finished when the controller is made.
+@MainActor private final class OtherCopyBox {
+    var check: @MainActor () -> Bool = { false }
+}
+
+/// Always-on's conditions in a fake-engine or UI-test run given none: never Low Power Mode, never hot, free space
+/// unknown (so storage never pauses), whatever the device is doing. The condition fact the run names
+/// (`TRANSCRIBE_ALWAYS_ON_FACT` `lowPower`, `hot` or `storage`) comes true `factAfter` seconds after it is made: Low Power
+/// Mode on, `.serious` heat, or 500 MB free, as `FakeAlwaysOnConditions` plays them.
+final class TestRunAlwaysOnConditions: AlwaysOnConditions, Sendable {
+    /// As `FakeAlwaysOnCapture.factAfter`: a fact plays 1 s in.
+    static let factAfter: TimeInterval = 1
+    /// What the `storage` fact leaves free: under always-on's 1 GB floor.
+    static let storageFactFree: Int64 = 500_000_000
+
+    private struct State {
+        var lowPower = false
+        var thermal = ThermalLevel.nominal
+        var free: Int64?
+        var onChange: (@Sendable () -> Void)?
+    }
+
+    private let state = Mutex(State())
+
+    init(fact: String?, after seconds: TimeInterval = TestRunAlwaysOnConditions.factAfter) {
+        guard let fact, ["lowPower", "hot", "storage"].contains(fact) else { return }
+        Task { [self] in
+            try? await Task.sleep(for: .milliseconds(Int64(seconds * 1000)))
+            let handler = state.withLock { s -> (@Sendable () -> Void)? in
+                switch fact {
+                case "lowPower": s.lowPower = true
+                case "hot": s.thermal = .serious
+                default: s.free = Self.storageFactFree
+                }
+                return s.onChange
+            }
+            handler?()
+        }
+    }
+
+    var lowPower: Bool { state.withLock { $0.lowPower } }
+    var thermal: ThermalLevel { state.withLock { $0.thermal } }
+    func freeBytes(at url: URL) -> Int64? { state.withLock { $0.free } }
+    func setOnChange(_ handler: @escaping @Sendable () -> Void) { state.withLock { $0.onChange = handler } }
 }

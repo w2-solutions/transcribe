@@ -36,6 +36,15 @@ extension View {
         #endif
     }
 
+    /// iOS: `.keyboardType(.numberPad)`. The Mac has no on-screen keyboard to choose.
+    func numberPadKeyboard() -> some View {
+        #if os(iOS)
+        keyboardType(.numberPad)
+        #else
+        self
+        #endif
+    }
+
     /// iOS: `.fullScreenCover(isPresented:content:)`. The Mac app shows recording in its own window instead.
     func presentRecording(isPresented: Binding<Bool>, @ViewBuilder content: @escaping () -> some View) -> some View {
         #if os(iOS)

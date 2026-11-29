@@ -39,4 +39,7 @@ final class MacSelection {
     /// Set by File → Record From (a source chosen there); the main window records with it, as `recordRequested` does,
     /// and clears it.
     var recordSourceRequest: CaptureSources?
+    /// The sidebar's always-on chip has its panel open (a popover). The main window's toast host stays quiet
+    /// meanwhile, since the panel shows its own toast.
+    var alwaysOnPanelOpen = false
 }

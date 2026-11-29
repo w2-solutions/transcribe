@@ -379,6 +379,53 @@ enum AX {
         static func option(_ code: String) -> String { "language.option.\(code)" }  // "auto" for automatic
     }
 
+    /// Always-on listening: Settings → Always-on, the consent sheet, the Library pill (iPhone), the panel (an iPhone
+    /// sheet, a Mac popover from the sidebar chip) and the toast after a save.
+    enum AlwaysOn {
+        static let settingsSection = "alwaysOn.settings.section"
+        static let settingsToggle = "alwaysOn.settings.toggle"
+        static let settingsStatus = "alwaysOn.settings.status"          // value = the status line; label = it and the note
+        static let settingsFootnote = "alwaysOn.settings.footnote"      // the on / off footnote
+        static let settingsUnavailable = "alwaysOn.settings.unavailable" // why it can't run here
+        static let settingsNotificationsOff = "alwaysOn.settings.notificationsOff" // iPhone, notifications denied
+        static let consentSheet = "alwaysOn.consentSheet"
+        static let consentTurnOn = "alwaysOn.consent.turnOn"
+        static let consentNotNow = "alwaysOn.consent.notNow"
+        static let pill = "alwaysOn.pill"                               // label = the status line
+        static let panel = "alwaysOn.panel"
+        static let panelStatus = "alwaysOn.panel.status"                // value = the status line; label = it and the note
+        static let panelClose = "alwaysOn.panel.close"                  // iPhone only
+        static let panelUnavailable = "alwaysOn.panel.unavailable"
+        static let save5 = "alwaysOn.panel.save5"
+        static let save15 = "alwaysOn.panel.save15"
+        static let save60 = "alwaysOn.panel.save60"
+        static let saveAll = "alwaysOn.panel.saveAll"                   // "All 7 min"
+        static let customMinutes = "alwaysOn.panel.customMinutes"       // the "Last N min" field
+        static let saveCustom = "alwaysOn.panel.saveCustom"             // its Save button
+        static let customHint = "alwaysOn.panel.customHint"             // why what was typed can't be saved
+        static let keepGoing = "alwaysOn.panel.keepGoing"
+        static let keepGoingFootnote = "alwaysOn.panel.keepGoingFootnote"
+        static let backgroundFootnote = "alwaysOn.panel.backgroundFootnote" // iPhone only
+        static let turnOff = "alwaysOn.panel.turnOff"
+        static let toast = "alwaysOn.toast"                             // label = value = the toast's text
+        static let toastOpen = "alwaysOn.toast.open"
+        static let toastDelete = "alwaysOn.toast.delete"
+        /// "Nothing to save yet": the panel's line while the buffer holds under 3 s, and the text inside that toast
+        /// (whose container is still `toast`).
+        static let nothingToSave = "alwaysOn.nothingToSave"
+
+        /// The save button for a choice: Last 5 min, Last 15 min, Last hour, or All N min (plain values: the UI tests
+        /// compile this file without TranscribeKit).
+        static func save(minutes: Int, all: Bool) -> String {
+            if all { return saveAll }
+            switch minutes {
+            case 5: return save5
+            case 15: return save15
+            default: return save60
+            }
+        }
+    }
+
     /// The Mac app's own screens. Recording rows on the Mac reuse `Library.card(i)`.
     enum Mac {
         static let main = "screen.mac.main"
@@ -393,6 +440,8 @@ enum AX {
         static let sidebarUpdate = "mac.sidebar.update"
         /// "Shortcuts need permission", below the update reminder.
         static let sidebarShortcuts = "mac.sidebar.shortcuts"
+        /// The always-on chip above the privacy line while the setting is on; a click opens the panel in a popover.
+        static let sidebarAlwaysOn = "mac.sidebar.alwaysOn"
         static let recordingList = "mac.list.recordings"
         static let voiceList = "mac.list.voices"
         static let detailEmpty = "mac.detail.empty"

@@ -147,6 +147,10 @@ public protocol SpeechEngine: Sendable {
 
     // Capture (works without models; live text only when models are ready and request.liveText)
     func startRecording(_ request: RecordingRequest) async throws -> any LiveRecording
+    /// Starts always-on listening: the built-in microphone into the rolling buffer in `request.directory`, never
+    /// live text and never model work. Throws `AlwaysOnFailure` (`.micDenied`, `.noBuiltInMic`, `.cannotMix`, ...);
+    /// engines without always-on throw `EngineError.sourceUnavailable` (the default).
+    func startAlwaysOn(_ request: AlwaysOnRequest) async throws -> any AlwaysOnCapture
 
     // Post-processing, always one after the other
     func transcribe(_ audio: URL, language: LanguageHint,
@@ -160,6 +164,11 @@ public protocol SpeechEngine: Sendable {
 public extension SpeechEngine {
     /// Engines that record the microphone only.
     var systemAudioAvailable: Bool { false }
+
+    /// Engines without always-on (test doubles).
+    func startAlwaysOn(_ request: AlwaysOnRequest) async throws -> any AlwaysOnCapture {
+        throw EngineError.sourceUnavailable
+    }
 
     /// Engines without stage reporting (test doubles): the plain prepare, no events.
     func prepareModels(onEvent: @escaping @Sendable (PrepareEvent) -> Void) async throws {

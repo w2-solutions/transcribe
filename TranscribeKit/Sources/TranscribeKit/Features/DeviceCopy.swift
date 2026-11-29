@@ -53,9 +53,12 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Sync and this device's "Sync audio" are both on, so audio moves through iCloud too. Always false while sync is
     /// off (the switch acts only while sync is on).
     public var audioSyncOn: Bool
+    /// Always-on listening is on on this device (`settings.alwaysOn`): the built-in microphone stays on and the last hour
+    /// of sound is kept, so no privacy line may say the app listens only while recording.
+    public var alwaysOn: Bool
 
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
-                updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false) {
+                updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -63,6 +66,7 @@ public struct DeviceCopy: Sendable, Equatable {
         self.updatesAvailable = updatesAvailable
         self.macAudio = macAudio
         self.audioSyncOn = audioSyncOn && syncOn
+        self.alwaysOn = alwaysOn
     }
 
     private var noun: String { platform.noun }
@@ -279,6 +283,13 @@ public struct DeviceCopy: Sendable, Equatable {
             : " When you record Mac audio, the sound of calls and other apps is recorded too and stays on this Mac."
     }
 
+    /// The always-on sentence of the privacy explanation (always-on on). Like `macAudioLine`, it comes right after the
+    /// branch's first statement (after the Mac audio sentence), before any closing absolute. Keep going counts as saving.
+    private var alwaysOnLine: String {
+        guard alwaysOn else { return "" }
+        return " With always-on, the built-in microphone stays on and the last hour of sound is kept on this \(noun) only. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it. Unsaved sound is never transcribed, synced or shared; what you save, including what Keep going saves, becomes a normal recording."
+    }
+
     /// Settings → Privacy explanation.
     public var privacyDetail: String {
         let claudeLine = " Claude on this Mac can read your transcripts and speaker names, and what it reads is sent to Anthropic."
@@ -286,7 +297,7 @@ public struct DeviceCopy: Sendable, Equatable {
             let base = (audioSyncOn
                 ? "Audio, transcripts, speaker labels, folders and voice profiles sync through your private iCloud. Speech is processed on each device."
                 : "Transcripts, speaker labels, folders and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
-                + macAudioLine
+                + macAudioLine + alwaysOnLine
             if claudeOn { return base + claudeLine + updateLine + " Transcribe shares nothing else." }
             if isMac { return base + updateLine + " Nothing is shared with anyone else." }
             // The iPhone cannot see the Mac's switch, and synced transcripts can be read there.
@@ -294,13 +305,14 @@ public struct DeviceCopy: Sendable, Equatable {
         }
         if cloudCopyKept {
             return "Sync is off. Transcripts, speaker labels, folders, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
-                + macAudioLine + (claudeOn ? claudeLine : "") + updateLine
+                + macAudioLine + alwaysOnLine + (claudeOn ? claudeLine : "") + updateLine
         }
         if claudeOn {
-            return "Audio, transcripts and voice profiles are stored only on this \(noun)." + macAudioLine + claudeLine + updateLine
+            return "Audio, transcripts and voice profiles are stored only on this \(noun)." + macAudioLine + alwaysOnLine + claudeLine
+                + updateLine
                 + " Audio and voice samples are never shared."
         }
-        return "Audio, transcripts and voice profiles are stored only on this \(noun)." + macAudioLine + updateLine
+        return "Audio, transcripts and voice profiles are stored only on this \(noun)." + macAudioLine + alwaysOnLine + updateLine
             + " Voice profiles are never synced or shared."
     }
 

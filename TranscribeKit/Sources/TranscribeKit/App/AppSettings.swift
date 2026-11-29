@@ -33,9 +33,23 @@ public final class AppSettings {
         static let syncAudio = "settings.syncAudio"
         static let syncAudioLastSweep = "sync.audio.lastSweep"
         static let syncAudioIntroShown = "sync.audio.introShown"
+        static let alwaysOn = "settings.alwaysOn"
+        static let alwaysOnConsentShown = "alwaysOn.consentShown"
+        static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
+        static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    /// Put before the four always-on keys: "fake." in plain fake-engine runs (not UI tests, which have a suite of their
+    /// own), so a fake run's switch, consent and Keep going
+    /// never change the installed app's (a Debug Mac build shares this Mac's defaults with /Applications/Transcribe.app,
+    /// while its buffer is in `Transcribe-Fake/`). Empty otherwise.
+    @ObservationIgnored private let alwaysOnKeyPrefix: String
+    public static let fakeAlwaysOnKeyPrefix = "fake."
+    private var alwaysOnKey: String { alwaysOnKeyPrefix + Key.alwaysOn }
+    private var alwaysOnConsentShownKey: String { alwaysOnKeyPrefix + Key.alwaysOnConsentShown }
+    private var alwaysOnKeepFromKey: String { alwaysOnKeyPrefix + Key.alwaysOnKeepFrom }
+    private var alwaysOnOffNoticeSentKey: String { alwaysOnKeyPrefix + Key.alwaysOnOffNoticeSent }
 
     /// The store these settings live in (the UI-test suite under `-uiTesting`), for per-Mac state kept outside
     /// AppSettings, such as `ShortcutSettings`.
@@ -60,6 +74,37 @@ public final class AppSettings {
     /// except in Debug builds with the real engine (decision 25); the key is written only when the switch flips, so
     /// an absent key keeps reading the default.
     public var syncAudio: Bool { didSet { defaults.set(syncAudio, forKey: Key.syncAudio) } }
+    /// "Always-on listening" on this device (Settings → Always-on). Per device, never synced: the iPhone and the Mac
+    /// each have their own. Off by default.
+    public var alwaysOn: Bool { didSet { defaults.set(alwaysOn, forKey: alwaysOnKey) } }                        // default false
+
+    /// Reads `alwaysOn` again from the defaults, which another copy of Transcribe on this Mac shares and may have
+    /// changed since this copy read it (`AlwaysOnController.otherCopyMayHaveQuit`).
+    public func reloadAlwaysOn() {
+        let stored = defaults.object(forKey: alwaysOnKey) as? Bool ?? false
+        if stored != alwaysOn { alwaysOn = stored }
+    }
+
+    /// The always-on consent sheet was answered with Turn On on this device. Bookkeeping, not a user setting; per
+    /// device, never synced.
+    public var alwaysOnConsentShown: Bool {
+        get { defaults.bool(forKey: alwaysOnConsentShownKey) }
+        set { defaults.set(newValue, forKey: alwaysOnConsentShownKey) }
+    }
+
+    /// Keep going holds the buffer from this moment (nil while Keep going is off). Survives a relaunch, a crash and an
+    /// update. Bookkeeping, not a user setting; per device, never synced.
+    public var alwaysOnKeepFrom: Date? {
+        get { defaults.object(forKey: alwaysOnKeepFromKey) as? Date }
+        set { defaults.set(newValue, forKey: alwaysOnKeepFromKey) }
+    }
+
+    /// iPhone: this off episode already posted its "Always-on is off" notification after a background launch; cleared
+    /// when always-on listens again. Bookkeeping, not a user setting; per device, never synced.
+    public var alwaysOnOffNoticeSent: Bool {
+        get { defaults.bool(forKey: alwaysOnOffNoticeSentKey) }
+        set { defaults.set(newValue, forKey: alwaysOnOffNoticeSentKey) }
+    }
 
     /// The iCloud environment ("Development" or "Production") this device's sync state was made in; see
     /// `SyncCoordinator.cloudEnvironment`. Not a user setting.
@@ -83,8 +128,10 @@ public final class AppSettings {
     }
 
     /// `syncAudioDefault`: what "Sync audio" reads while its key is absent (false in Debug real-engine runs).
-    public init(defaults: UserDefaults, syncAudioDefault: Bool = true) {
+    /// `alwaysOnKeyPrefix`: see the property ("fake." in plain fake-engine runs).
+    public init(defaults: UserDefaults, syncAudioDefault: Bool = true, alwaysOnKeyPrefix: String = "") {
         self.defaults = defaults
+        self.alwaysOnKeyPrefix = alwaysOnKeyPrefix
         identifySpeakers = defaults.object(forKey: Key.identifySpeakers) as? Bool ?? true
         recogniseVoices = defaults.object(forKey: Key.recogniseVoices) as? Bool ?? true
         language = Self.decode(defaults.string(forKey: Key.language))
@@ -95,6 +142,7 @@ public final class AppSettings {
         recordingSource = defaults.string(forKey: Key.recordingSource).flatMap(CaptureSources.init(rawValue:)) ?? .microphone
         macAudioExplained = defaults.object(forKey: Key.macAudioExplained) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
+        alwaysOn = defaults.object(forKey: alwaysOnKeyPrefix + Key.alwaysOn) as? Bool ?? false
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

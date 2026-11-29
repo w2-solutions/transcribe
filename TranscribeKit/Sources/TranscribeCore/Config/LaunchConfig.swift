@@ -77,6 +77,18 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envSyncAudio = "TRANSCRIBE_SYNC_AUDIO"  // "off": the switch starts off; "intro": the one-time
                                                               // notice may show (fake engine and UI tests only)
     public static let envShortcuts = "TRANSCRIBE_SHORTCUTS"        // sim (fake engine and UI tests only)
+    public static let envAlwaysOn = "TRANSCRIBE_ALWAYS_ON"         // on,consent,buffer:<1-120> (fake engine and UI tests only)
+    public static let envAlwaysOnFact = "TRANSCRIBE_ALWAYS_ON_FACT" // one of `alwaysOnFacts` (fake engine and UI tests only)
+    /// DEBUG only: honour the always-on setting in a Debug build running the real engine.
+    public static let argAlwaysOnDebug = "-alwaysOnDebug"
+    /// DEBUG only: `-alwaysOnSessionMode measurement|default` forces the iPhone's always-on session mode.
+    public static let argAlwaysOnSessionMode = "-alwaysOnSessionMode"
+    /// What `TRANSCRIBE_ALWAYS_ON_FACT` may name (design §16): the fake capture plays `call`, `micSilent`,
+    /// `noBuiltInMic` and `cannotMix`; the fake conditions `lowPower`, `hot` and `storage`; the environment `otherCopy`.
+    public static let alwaysOnFacts: Set<String> = ["call", "lowPower", "hot", "storage", "noBuiltInMic", "otherCopy",
+                                                    "cannotMix", "micSilent"]
+    /// The longest buffer `TRANSCRIBE_ALWAYS_ON=buffer:<minutes>` seeds.
+    public static let alwaysOnBufferMaxMinutes = 120
 
     public var useFakeEngine: Bool
     public var uiTesting: Bool
@@ -124,6 +136,25 @@ public struct LaunchConfig: Sendable, Equatable {
     /// app honours it only in DEBUG builds. A simulated session never registers system shortcuts, never posts events
     /// and never touches the general pasteboard.
     public var shortcutSimulation: Bool
+    /// Always-on starts on with its consent seen (`TRANSCRIBE_ALWAYS_ON=on`). Honoured in UI tests only, whose settings
+    /// are a fresh suite of their own, so it never changes this device's defaults.
+    public var alwaysOnOn: Bool
+    /// Always-on starts off with its consent not yet seen (`TRANSCRIBE_ALWAYS_ON=consent`), so the switch opens the
+    /// consent sheet. Read only with the fake engine or `-uiTesting`; the app applies it in UI tests only.
+    public var alwaysOnConsent: Bool
+    /// Minutes of synthetic buffer seeded at launch, ending now (`TRANSCRIBE_ALWAYS_ON=buffer:<1-120>`), into the run's
+    /// own root. Read only with the fake engine or `-uiTesting`.
+    public var alwaysOnBuffer: Int?
+    /// The fact the fake always-on capture, the fake conditions or the environment plays out
+    /// (`TRANSCRIBE_ALWAYS_ON_FACT`, one of `alwaysOnFacts`). Read only with the fake engine or `-uiTesting`, in DEBUG
+    /// builds; Release ignores it.
+    public var alwaysOnFact: String?
+    /// `-alwaysOnDebug`: a Debug build running the real engine honours the always-on setting. Read only in DEBUG builds;
+    /// Release ignores it (always-on is always in a Release build).
+    public var alwaysOnDebug: Bool
+    /// `-alwaysOnSessionMode measurement|default`: the iPhone's always-on session tries only that mode. Read only in
+    /// DEBUG builds; Release ignores it.
+    public var alwaysOnSessionMode: String?
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -152,6 +183,49 @@ public struct LaunchConfig: Sendable, Equatable {
         shortcutSimulation = testRun && environment[Self.envShortcuts]?.trimmingCharacters(in: .whitespaces).lowercased() == "sim"
         source = testRun ? Self.trimmed(environment[Self.envSource]).flatMap(CaptureSources.init(rawValue:)) : nil
         macAudio = (testRun ? Self.trimmed(environment[Self.envMacAudio]).flatMap(FakeMacAudio.init(rawValue:)) : nil) ?? .granted
+        let alwaysOn = testRun ? Self.parseAlwaysOn(environment[Self.envAlwaysOn]) : (on: false, consent: false, buffer: nil)
+        alwaysOnOn = uiTesting && alwaysOn.on
+        alwaysOnConsent = alwaysOn.consent
+        alwaysOnBuffer = alwaysOn.buffer
+        #if DEBUG
+        alwaysOnFact = testRun ? Self.trimmed(environment[Self.envAlwaysOnFact]).flatMap {
+            Self.alwaysOnFacts.contains($0) ? $0 : nil
+        } : nil
+        alwaysOnDebug = arguments.contains(Self.argAlwaysOnDebug)
+        alwaysOnSessionMode = Self.parseSessionMode(arguments)
+        #else
+        // A Release build has the real engine even with `-useFakeEngine`, so a condition fact or `otherCopy` would
+        // only blind real always-on listening to Low Power Mode, heat or storage.
+        alwaysOnFact = nil
+        alwaysOnDebug = false
+        alwaysOnSessionMode = nil
+        #endif
+    }
+
+    /// "on,consent,buffer:20": a comma list, any order, spaces and case around each value ignored. Unknown values are
+    /// skipped; a buffer outside 1...`alwaysOnBufferMaxMinutes` minutes is none.
+    static func parseAlwaysOn(_ raw: String?) -> (on: Bool, consent: Bool, buffer: Int?) {
+        var result: (on: Bool, consent: Bool, buffer: Int?) = (false, false, nil)
+        guard let raw else { return result }
+        for part in raw.split(separator: ",") {
+            let value = part.trimmingCharacters(in: .whitespaces).lowercased()
+            if value == "on" {
+                result.on = true
+            } else if value == "consent" {
+                result.consent = true
+            } else if value.hasPrefix("buffer:"), let minutes = Int(value.dropFirst("buffer:".count)),
+                      (1...alwaysOnBufferMaxMinutes).contains(minutes) {
+                result.buffer = minutes
+            }
+        }
+        return result
+    }
+
+    /// The value after `-alwaysOnSessionMode` when it is `measurement` or `default`; else nil.
+    static func parseSessionMode(_ arguments: [String]) -> String? {
+        guard let i = arguments.firstIndex(of: argAlwaysOnSessionMode), i + 1 < arguments.count else { return nil }
+        let mode = arguments[i + 1].trimmingCharacters(in: .whitespaces).lowercased()
+        return [CaptureDetail.SessionMode.measurement, CaptureDetail.SessionMode.default].contains(mode) ? mode : nil
     }
     /// The value with spaces around it removed; nil when absent.
     private static func trimmed(_ raw: String?) -> String? {

@@ -26,6 +26,7 @@ struct LibraryView: View {
     @State private var renaming: Renaming?
     @State private var folderEditor: FolderEditor?
     @State private var alert: LibraryAlert?
+    @State private var isShowingAlwaysOnPanel = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct PendingDelete: Identifiable { let id: UUID }
@@ -82,6 +83,7 @@ struct LibraryView: View {
             MicDeniedSheet { importAfterMicSheet = true }
         }
         .sheet(isPresented: $isShowingFolders) { FoldersSheet() }
+        .modifier(AlwaysOnLibraryPresentation(isPanelPresented: $isShowingAlwaysOnPanel))
         .alert("Rename recording",
                isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
@@ -300,10 +302,17 @@ struct LibraryView: View {
 
     private var showsPill: Bool { env.recorder.isActive && !router.isRecordingPresented }
 
+    /// Always-on's pill takes the recording pill's place while the setting is on and no recording runs (a running
+    /// recording pauses always-on, and its own pill says so).
+    private var showsAlwaysOnPill: Bool { env.settings.alwaysOn && !env.recorder.isActive }
+
     private var bottomBar: some View {
         VStack(spacing: 14) {
             if showsPill {
                 RecordingPill()
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if showsAlwaysOnPill {
+                AlwaysOnPill(isPanelPresented: $isShowingAlwaysOnPanel)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             if isImporting {
@@ -333,6 +342,7 @@ struct LibraryView: View {
             }
         }
         .animation(.snappy, value: showsPill)
+        .animation(.snappy, value: showsAlwaysOnPill)
         .padding(.bottom, -6)
     }
 
@@ -404,10 +414,8 @@ struct LibraryView: View {
     private func delete(_ id: UUID) {
         pendingDelete = nil
         let fileName = recordings.first { $0.id == id }?.audioFileName
-        if let fileName, env.player.loadedURL == env.paths.audioURL(fileName: fileName) { env.player.stop() }
         Task {
-            await env.coordinator.cancel(id)
-            do { try env.store.delete(id: id) } catch { show(error) }
+            do { try await env.deleteRecording(id, audioFileName: fileName) } catch { show(error) }
         }
     }
 
@@ -417,6 +425,24 @@ struct LibraryView: View {
 }
 
 // MARK: - Helpers
+
+extension AppEnvironment {
+    /// The Library's delete: the player stops if it holds this recording's audio, processing is cancelled, then the
+    /// row, its speakers and its audio go (`LibraryStoring.delete`). Always-on's toast Delete uses it too.
+    func deleteRecording(_ id: UUID, audioFileName: String?) async throws {
+        if let audioFileName, player.loadedURL == paths.audioURL(fileName: audioFileName) { player.stop() }
+        await coordinator.cancel(id)
+        try store.delete(id: id)
+    }
+
+    /// `deleteRecording(_:audioFileName:)`, reading the audio file's name from the store.
+    func deleteRecording(_ id: UUID) async throws {
+        var descriptor = FetchDescriptor<Recording>(predicate: #Predicate { $0.id == id })
+        descriptor.fetchLimit = 1
+        let fileName = try? container.mainContext.fetch(descriptor).first?.audioFileName
+        try await deleteRecording(id, audioFileName: fileName)
+    }
+}
 
 /// The Folders chip: looks like `FilterChip` but is a `Menu` label (folders, "New folder…", "Manage folders…").
 private struct FolderChipLabel: View {
@@ -441,6 +467,21 @@ private struct FolderChipLabel: View {
             }
         }
         .contentShape(Capsule())
+    }
+}
+
+/// Always-on on the Library: the panel the pill opens (a sheet), and the toast after a save or a Keep going part,
+/// which the panel shows itself while it is open. Open goes to the saved recording's transcript.
+private struct AlwaysOnLibraryPresentation: ViewModifier {
+    @Binding var isPanelPresented: Bool
+    @Environment(Router.self) private var router
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $isPanelPresented) {
+                AlwaysOnPanel(onOpen: { router.showTranscript($0, replacingPath: true) })
+            }
+            .alwaysOnToast(isSuppressed: isPanelPresented, onOpen: { router.showTranscript($0, replacingPath: true) })
     }
 }
 

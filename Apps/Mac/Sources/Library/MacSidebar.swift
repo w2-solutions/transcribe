@@ -6,7 +6,8 @@ import TranscribeKit
 
 /// The Mac sidebar (§5): Library (All Recordings, Favourites, Unnamed, Folders) and People (Voices, with a dashed
 /// badge counting voices waiting for a name), then the update reminder (only while an update waits), the shortcuts'
-/// permission note (only until Settings → Shortcuts has been opened), the privacy footer and a glass New Recording pill.
+/// permission note (only until Settings → Shortcuts has been opened), the always-on chip (only while the setting is
+/// on), the privacy footer and a glass New Recording pill.
 struct MacSidebar: View {
     let onRecord: () -> Void
 
@@ -98,12 +99,20 @@ struct MacSidebar: View {
             // Deleted by sync while its Delete prompt is open: the held folder is gone, close the prompt.
             if let folder = pendingFolderDelete, GoneModels.isGone(folder) { pendingFolderDelete = nil }
         }
+        // Turned off (from the chip's own panel, Settings or the menu bar): the chip leaves the footer with its
+        // popover, so the panel's flag is cleared here rather than left to SwiftUI writing the binding back.
+        // Otherwise the main window's toast host could stay quiet (losing Keep going's "Saved" toast with Open and
+        // Delete) and the popover would open by itself when always-on is turned on again.
+        .onChange(of: env.settings.alwaysOn) { _, on in
+            if !on { selection.alwaysOnPanelOpen = false }
+        }
     }
 
     private var footer: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let version = updater.pendingVersion { updateReminder(version) }
             ShortcutsReminder()
+            if env.settings.alwaysOn { AlwaysOnSidebarChip() }
             syncFooter
             Button(action: onRecord) {
                 HStack(spacing: 10) {

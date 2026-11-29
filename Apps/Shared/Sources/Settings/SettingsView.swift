@@ -13,6 +13,10 @@ struct SettingsView: View {
     @State private var toastText: String?
     @State private var toastIcon = "checkmark"
     @State private var toastID = AX.Settings.copiedToast
+    #if os(macOS)
+    @Environment(MacSelection.self) private var selection
+    @Environment(MacWindowOpener.self) private var opener
+    #endif
 
     var body: some View {
         @Bindable var settings = env.settings
@@ -47,6 +51,9 @@ struct SettingsView: View {
                     .accessibilityIdentifier(AX.Settings.copyMatchLogRow)
                 }
                 footnote("Speaker separation runs on-device once a recording ends.")
+
+                // ALWAYS-ON (both platforms): off by default, per device. The first switch-on shows the consent sheet.
+                AlwaysOnSettingsSection()
 
                 #if os(macOS)
                 // RECORDING (Mac only, when Mac audio can be recorded): microphone, both, or Mac audio only.
@@ -167,6 +174,8 @@ struct SettingsView: View {
         .largeNavigationTitle()
         .screenBackground()
         .toast(toastText, systemImage: toastIcon, id: toastID)
+        // Turning always-on off while Keep going holds audio saves it first: "Saved 1 h 14 min" with Open and Delete.
+        .alwaysOnToast(onOpen: openSavedRecording)
         .task { await env.models.refresh() }
     }
 
@@ -198,6 +207,17 @@ struct SettingsView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16)
             .padding(.top, 6)
+    }
+
+    /// An always-on toast's Open: the saved recording's transcript (the iPhone's stack, or the Mac's main window).
+    private func openSavedRecording(_ id: UUID) {
+        #if os(macOS)
+        if selection.sidebar == .voices { selection.sidebar = .all }
+        selection.recording = id
+        opener.showApp()
+        #else
+        router.showTranscript(id, replacingPath: true)
+        #endif
     }
 
     /// Back to Voices when the user came from there; otherwise push it.
