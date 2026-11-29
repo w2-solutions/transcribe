@@ -4,13 +4,13 @@ import TranscribeDesign
 import TranscribeKit
 
 extension AppEnvironment {
-    /// Device wording with the sync and Sync audio switches (and, on the Mac, the Claude switch, the updater and Mac
-    /// audio) applied ("Saved to your voices and synced with iCloud", "Delete from all your devices?", "This iPhone and
-    /// your iCloud"). Shared views read their copy here so it follows them.
+    /// Device wording with the sync and Sync audio switches, always-on (and, on the Mac, the Claude switch, the
+    /// updater and Mac audio) applied ("Saved to your voices and synced with iCloud", "Delete from all your devices?",
+    /// "This iPhone and your iCloud"). Shared views read their copy here so it follows them.
     var copy: DeviceCopy {
         DeviceCopy(syncOn: sync != nil && settings.syncEnabled, cloudCopyKept: sync?.keepsCloudCopy ?? false, claudeOn: claudeAccessOn,
                    updatesAvailable: updatesAvailable, audioSyncOn: sync != nil && settings.syncEnabled && settings.syncAudio,
-                   macAudio: engine.systemAudioAvailable)
+                   macAudio: engine.systemAudioAvailable, alwaysOn: settings.alwaysOn)
     }
 
     /// This engine can record Mac audio (the Mac with a capture that supports it; never the iPhone). While false no

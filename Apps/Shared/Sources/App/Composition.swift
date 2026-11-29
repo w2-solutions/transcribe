@@ -18,11 +18,18 @@ import TranscribeFakes
         var engine: any SpeechEngine = FluidSpeechEngine(modelsRoot: Self.modelsRoot(), prepareLog: prepareLog,
                                                          activity: activity)
         var seeder: AppEnvironment.Seeder? = nil
+        var alwaysOnSeeder: AppEnvironment.AlwaysOnSeeder? = nil
         #if DEBUG
         if config.useFakeEngine {
             // The same start rule as the real engine, so leaving the app mid-setup pauses it here too.
             engine = FakeSpeechEngine(config: config, paths: paths, activity: activity)
             seeder = { seed, context, paths, clock in try Seeds.apply(seed, context: context, paths: paths, clock: clock) }
+        }
+        if config.useFakeEngine || config.uiTesting {
+            // `TRANSCRIBE_ALWAYS_ON=buffer:<min>`: a synthetic buffer in the run's own root, never the real one.
+            alwaysOnSeeder = { minutes, end, directory in
+                _ = try AlwaysOnSeed.writeBuffer(minutes: minutes, endingAt: end, directory: directory)
+            }
         }
         #endif
         let identity = PlatformServices.deviceIdentity(uiTesting: config.uiTesting)
@@ -38,9 +45,15 @@ import TranscribeFakes
         let env = try! AppEnvironment(config: config, engine: engine, background: background, deviceIdentity: identity, seeder: seeder,
                                       syncTransport: transport, audio: audio,
                                       syncAudioDefault: Self.syncAudioDefault(config: config), activity: activity,
-                                      activityPhase: PlatformServices.activityPhase)
+                                      activityPhase: PlatformServices.activityPhase,
+                                      alwaysOnInThisBuild: Self.alwaysOnInThisBuild(config: config),
+                                      alwaysOnSeeder: alwaysOnSeeder)
+        // The iPhone's always-on notices (none on the Mac or in UI tests).
+        env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.
         env.models.announce = { AccessibilityNotification.Announcement($0).post() }
+        // VoiceOver hears every always-on toast ("Saved the last 5 min") as it is shown.
+        env.alwaysOn.announce = { AccessibilityNotification.Announcement($0).post() }
         #if DEBUG
         // UI tests only (§8.6): the scenario's sync bookkeeping goes into the in-memory store, and `fake:*` scenarios
         // other than `fresh` start with the switch on, in this run's own defaults suite. Seeding never touches sync
@@ -110,6 +123,20 @@ import TranscribeFakes
     static func syncAudioDefault(config: LaunchConfig) -> Bool {
         #if DEBUG
         return config.useFakeEngine || config.uiTesting
+        #else
+        return true
+        #endif
+    }
+
+    /// Always-on is off in a Debug build unless launched with `-alwaysOnDebug` (design §12), as Sync audio's default
+    /// is decided: a team-signed Debug Mac build shares its container and defaults with /Applications/Transcribe.app,
+    /// whose buffer and Keep going it must never touch. UI tests have it: their settings are a defaults suite of their
+    /// own and their buffer is in their own root. A plain fake-engine run keeps its buffer in `Transcribe-Fake/` and its
+    /// always-on keys under "fake." (`AppSettings.fakeAlwaysOnKeyPrefix`), so its switch and Keep going never change
+    /// the installed app's; it still needs `-alwaysOnDebug`, like every Debug run. Release builds always have it.
+    static func alwaysOnInThisBuild(config: LaunchConfig) -> Bool {
+        #if DEBUG
+        return config.uiTesting || config.alwaysOnDebug
         #else
         return true
         #endif

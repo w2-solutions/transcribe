@@ -457,6 +457,32 @@ public actor FluidSpeechEngine: SpeechEngine {
     /// The loaded ASR models for live text, shared with the batch manager. Nil until prepared.
     func liveModels() -> AsrModels? { isReady ? asrModels : nil }
 
+    // MARK: Always-on
+
+    /// Always-on listening: the built-in microphone (`MicrophoneCapture(profile: .alwaysOn)`) into the rolling buffer
+    /// in `request.directory`. No models, no live text. Throws `AlwaysOnFailure` (`.micDenied` unless access is
+    /// granted).
+    public func startAlwaysOn(_ request: AlwaysOnRequest) async throws -> any AlwaysOnCapture {
+        guard await microphonePermission() == .granted else { throw AlwaysOnFailure.micDenied }
+        let source = MicrophoneCapture(profile: .alwaysOn, sessionModeOverride: request.sessionModeOverride)
+        return try await startAlwaysOn(request, source: source, recorder: BufferRecorder(directory: request.directory))
+    }
+
+    /// Always-on from any stamped source (the microphone in the app, a scripted source in tests). An
+    /// `AlwaysOnFailure` from the start passes through; anything else becomes `.other`.
+    func startAlwaysOn(_ request: AlwaysOnRequest, source: any StampedCaptureSource,
+                       recorder: BufferRecorder) async throws -> FluidAlwaysOnCapture {
+        let capture = FluidAlwaysOnCapture(request: request, source: source, recorder: recorder)
+        do {
+            try await capture.start()
+        } catch let failure as AlwaysOnFailure {
+            throw failure
+        } catch {
+            throw AlwaysOnFailure.other(String(describing: type(of: error)))
+        }
+        return capture
+    }
+
     // MARK: Post-processing
 
     public func transcribe(_ audio: URL, language: LanguageHint,

@@ -115,6 +115,9 @@ struct MacRootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
+        // Always-on's toasts (saves from the menu bar while Transcribe is in front, Keep going's parts): Open selects
+        // the saved recording. Quiet while the sidebar chip's panel is open: it shows its own.
+        .alwaysOnToast(isSuppressed: selection.alwaysOnPanelOpen, onOpen: { show(recording: $0) })
         .onChange(of: router.isRecordingPresented) { _, presented in
             if presented { openWindow(id: "recording") } else { dismissWindow(id: "recording") }
         }

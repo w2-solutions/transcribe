@@ -38,33 +38,38 @@ nonisolated final class MacActivityBridge: BackgroundTaskBridge {
     }
 }
 
-/// Keeps the Mac awake while a recording is being captured (the processing activity above covers the rest). Owned by
-/// the app, not a window: closing the main window during a recording must not let the Mac sleep.
+/// Keeps the Mac awake while a recording or a dictation is being captured (the processing activity above covers the
+/// rest), and while a recording plays during always-on listening: its `kAudioHardwarePropertySleepingIsAllowed` covers
+/// the player's output IO too (`KeepAwake`). Owned by the app, not a window: closing the main window during a recording must not let the
+/// Mac sleep.
 @MainActor final class CaptureActivity {
     private var activity: NSObjectProtocol?
+    private var heldReason: String?
     private var following = false
 
-    /// Follows `isActive` for the life of the app, whichever windows are open. Calling it again does nothing.
-    func follow(_ isActive: @escaping @MainActor @Sendable () -> Bool) {
+    /// Follows `reason` (nil lets the Mac sleep) for the life of the app, whichever windows are open. Calling it again
+    /// does nothing.
+    func follow(_ reason: @escaping @MainActor @Sendable () -> String?) {
         guard !following else { return }
         following = true
-        observe(isActive)
+        observe(reason)
     }
 
-    private func observe(_ isActive: @escaping @MainActor @Sendable () -> Bool) {
-        let active = withObservationTracking { isActive() } onChange: { [weak self] in
-            Task { @MainActor in self?.observe(isActive) }
+    private func observe(_ reason: @escaping @MainActor @Sendable () -> String?) {
+        let current = withObservationTracking { reason() } onChange: { [weak self] in
+            Task { @MainActor in self?.observe(reason) }
         }
-        set(active: active)
+        set(reason: current)
     }
 
-    func set(active: Bool) {
-        if active, activity == nil {
-            activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
-                                                             reason: "Recording a conversation")
-        } else if !active, let activity {
-            ProcessInfo.processInfo.endActivity(activity)
-            self.activity = nil
+    /// Holds one activity under `reason`; a new reason begins its activity before the old one ends, so there is no gap.
+    func set(reason: String?) {
+        guard reason != heldReason else { return }
+        let previous = activity
+        activity = reason.map {
+            ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: $0)
         }
+        heldReason = reason
+        if let previous { ProcessInfo.processInfo.endActivity(previous) }
     }
 }

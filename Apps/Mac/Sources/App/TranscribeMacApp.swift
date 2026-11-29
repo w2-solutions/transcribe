@@ -22,8 +22,15 @@ import TranscribeMCPHost
     /// Global shortcuts and dictation (Mac only): created here, so they work with every window closed. Shortcuts are
     /// refused until `env.isLaunched`, which this init's task also starts.
     @State private var shortcuts: MacShortcuts
-    /// Keeps the Mac awake while a meeting or a dictation captures audio. Started once here, not from a window.
+    /// Keeps the Mac awake while a meeting or a dictation captures audio, or a recording plays. Started once here, not
+    /// from a window.
     @State private var captureActivity: CaptureActivity
+    /// Tells macOS that always-on listens (idle sleep still allowed) while it holds the microphone and no recording
+    /// runs. Started once here, not from a window.
+    @State private var listeningActivity: ListeningActivity
+    /// Sleep and wake, fast user switching, the other copy quitting and display changes, for always-on. Always-on
+    /// itself arms at the end of `env.onLaunch()` below; another copy's check is `env.otherCopyRunning` (MacShortcuts).
+    @State private var alwaysOnWatcher: MacAlwaysOnWatcher
     @Environment(\.scenePhase) private var scenePhase
     @NSApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
 
@@ -79,8 +86,17 @@ import TranscribeMCPHost
         _selection = State(initialValue: selection)
         _shortcuts = State(initialValue: shortcuts)
         let captureActivity = CaptureActivity()
-        captureActivity.follow { [env] in env.recorder.isActive || dictation.isBusy }
+        captureActivity.follow { [env] in
+            KeepAwake.reason(recording: env.recorder.isActive, dictating: dictation.isBusy, playing: env.player.isPlaying,
+                             alwaysOnHolds: env.alwaysOn.holdsSession)
+        }
         _captureActivity = State(initialValue: captureActivity)
+        let listeningActivity = ListeningActivity()
+        listeningActivity.follow { [env] in env.alwaysOn.holdsSession && !env.recorder.isActive }
+        _listeningActivity = State(initialValue: listeningActivity)
+        let alwaysOnWatcher = MacAlwaysOnWatcher(alwaysOn: env.alwaysOn, settings: env.settings)
+        alwaysOnWatcher.start()
+        _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
         Task { @MainActor in
             // After Relaunch Transcribe (the Accessibility setup): wait for the old copy to quit first, so this one
             // registers shortcuts and binds Claude's ports without meeting it.
