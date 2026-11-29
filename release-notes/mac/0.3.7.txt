@@ -1,0 +1,7 @@
+Always-on listening is new, and off by default. Turn it on in Settings → Always-on and Transcribe keeps the built-in microphone on and holds the last hour of sound on the device, so you can save something after it was said. Save the last 5 minutes, the last 15 minutes or the whole hour, or type the number of minutes you want. What you save becomes a normal recording.
+
+Sound older than an hour is deleted while Transcribe runs, or the next time it opens. Keep going keeps everything until you turn it off, then saves it as a recording. Unsaved sound is never transcribed, synced or shared.
+
+Always-on pauses while you record or dictate, in Low Power Mode, when the device is hot and when storage is almost full. On the Mac it uses the built-in microphone only, so a Mac without one can't use it. The menu bar icon shows a ring while it listens, and the menu has the same Save items.
+
+Recording people without their agreement is against the law in many places.
