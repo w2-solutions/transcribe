@@ -19,7 +19,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Claude access | `claude-access.md` | "Claude access (MCP)": server, pairing, helper |
 | Shortcuts, dictation, menu bar | `shortcuts-dictation.md` | "Global shortcuts and dictation", "Menu bar item" |
 | Mac updates | `mac-updates.md` | "Mac updates (Sparkle)", the update key, delta updates, the update end-to-end test |
-| Mac release | `mac-release.md` | "Building and releasing the Mac app" (Release, DMG, signing), "Publishing the Mac app" |
+| Mac release | `mac-release.md` | "Building and releasing the Mac app" (Release, DMG, signing), "Publishing the Mac app", "Team access: Tom shipping like Liam" |
 | Model setup | `model-setup.md` | "Setup after install or update" |
 | iPhone build and TestFlight | `iphone-build-testflight.md` | "Building and installing on the iPhone", "Releasing the iPhone app to TestFlight" |
 
@@ -177,7 +177,7 @@ Measured on the real iPhone 15 (2026-11-25): Parakeet TDT v3 loads on its A16 ch
 When Liam says "ship it", merge the work to `main`: commit, push the branch, open a pull request, and merge it once the checks pass. `main` is what gets released:
 
 - iPhone: the merge uploads a TestFlight build through CI only if it changes the iPhone version (see the iPhone bullet below and "Releasing the iPhone app to TestFlight"). Watch the run; if the runner is offline, say so.
-- Mac: only when the Mac app changed and Liam wants a new version out (it reaches the download page and, from 0.3.0, every installed copy): bump TranscribeMac `MARKETING_VERSION` in `project.yml` and add `release-notes/mac/<version>.txt`; the merge starts `mac-release.yml`, which waits for Liam's approval of the `mac-release` deployment in the Actions tab, then builds, notarises, signs and publishes. Watch the run (see "Publishing the Mac app").
+- Mac: only when the Mac app changed and Liam wants a new version out (it reaches the download page and, from 0.3.0, every installed copy): bump TranscribeMac `MARKETING_VERSION` in `project.yml` and add `release-notes/mac/<version>.txt`; the merge starts `mac-release.yml`, which waits for Liam's or Tom's approval of the `mac-release` deployment in the Actions tab, then builds, notarises, signs and publishes. Watch the run (see "Publishing the Mac app").
 - iPhone: a TestFlight build is uploaded only when the merge changes the iPhone version (the Transcribe target's `MARKETING_VERSION`; decided 2026-11-25 at Liam's request), or by hand (`gh workflow run testflight.yml --ref main`). Keep the iPhone version equal to the Mac's when both ship (both 0.3.7 from 2026-11-30; before that the iPhone was 0.3.4 and the Mac 0.3.6).
 
 Run `swift test` before merging. A merge that changes the store schema or CloudKit record types needs the checks in "Building and installing on the iPhone" and the Production schema deploy first. Audio sync (two new record types and an index) ships only after the steps in "Releasing audio sync (0.3.4)".

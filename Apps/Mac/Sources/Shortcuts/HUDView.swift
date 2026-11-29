@@ -71,11 +71,7 @@ struct HUDView: View {
                         .accessibilityIdentifier(AX.Dictation.hudDetail)
                 }
                 if let liveText {
-                    Text(liveText)
-                        .font(DS.Typo.meta)
-                        .foregroundStyle(DS.Colour.ink)
-                        .lineLimit(2)
-                        .truncationMode(.head)
+                    LiveTextTail(text: liveText)
                 }
             }
             .frame(minWidth: 180, maxWidth: 340, alignment: .leading)
@@ -89,6 +85,27 @@ struct HUDView: View {
         .glassEffect(.regular, in: .capsule)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Dictation.hud)
+    }
+}
+
+/// The newest live words, at most two lines: the whole text laid out behind a window as tall as the same text
+/// limited to two lines, and anchored to its bottom, so earlier lines move up out of view as words arrive.
+/// (`lineLimit(2)` with head truncation shortens only the last line, so it showed the first words, then "…" and the
+/// newest ones.)
+private struct LiveTextTail: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .lineLimit(2)
+            .hidden()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .bottomLeading) {
+                Text(text).fixedSize(horizontal: false, vertical: true)
+            }
+            .clipped()
+            .font(DS.Typo.meta)
+            .foregroundStyle(DS.Colour.ink)
     }
 }
 
