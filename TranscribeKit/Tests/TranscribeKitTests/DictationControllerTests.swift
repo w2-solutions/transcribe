@@ -312,7 +312,9 @@ struct DictationControllerTests {
         #expect(await dictationWait { await r.base.callCount("separateSpeakers") == 1 })
 
         #expect(await r.pressAndListen())
-        #expect(await r.coordinator.runningID == nil)
+        // The hold is counted before the pre-empted job has unwound (`acquireExclusiveEngine` records it, then awaits
+        // the job), so wait for the job to be back in the queue rather than reading it at once.
+        #expect(await dictationWait { await r.coordinator.runningID == nil })
         #expect(await r.coordinator.queuedIDs == [id])
         #expect(await dictationWait { (try? r.h.recording(id).queueReason) == .waitingForTurn })
         #expect(try r.h.recording(id).attemptCount == 0, "the attempt was given back")
