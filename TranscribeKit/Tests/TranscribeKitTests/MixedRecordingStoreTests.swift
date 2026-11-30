@@ -139,6 +139,41 @@ struct MixedRecordingStoreTests {
         #expect(FileManager.default.fileExists(atPath: rig.h.paths.audioURL(fileName: r.audioFileName).path))
     }
 
+    /// Issue #33 end to end: the fake call's voices pause between syllables, so the far side (Karan, only ever on Mac
+    /// audio) scores under 0.80 when every frame of its clean spans counts, and `mixed` would make it ask-only and
+    /// learn nothing. The pipeline's share counts only the frames where it is sounding on the mix: `system`, near 1.0.
+    @Test func theFarSideOfACallWithPausesIsSystemNotMixed() async throws {
+        let rig = try await Rig()
+        defer { rig.h.cleanup() }
+        let id = try rig.capture(.both)
+        let audio = rig.h.paths.audioURL(fileName: try rig.h.recording(id).audioFileName)
+        let keys = Set(rig.script.segments.map(\.speakerKey))
+        let spans = Dictionary(uniqueKeysWithValues: keys.map { ($0, CleanSpeech.spans(for: $0, in: rig.script.segments)) })
+        let plan = ProcessingPipeline.sourcePlan(sources: .both, audio: audio, spans: spans,
+                                                 policy: ProcessingCoordinator.attributionPolicy)
+        #expect(plan.gated && plan.mixFrames == plan.stemFrames && plan.stemFrames == 2000)
+        #expect(plan.attribution.mapValues(\.source) == ["S1": .mic, "S2": .system, "S3": .mixed])
+        let far = try #require(plan.attribution["S2"])
+        #expect(far.gated && (far.share ?? 0) >= 0.95 && far.voicedFrames >= 50 && far.voicedFrames < far.coveredFrames)
+        // An ordinary speaker keeps about three quarters of its frames voiced, far above the 0.4 guard (pinned: the
+        // fake voices sound for 70% of each syllable). The third voice, on the system stem for the first half of
+        // each segment, gets 0.517 with the hangover (244 of 472 voiced frames), still in the middle band.
+        #expect(plan.attribution.values.allSatisfy { abs(($0.voicedShare ?? 0) - 0.761) < 0.01 })
+        #expect(far.voicedFrames == 491 && far.systemFrames == 491 && far.coveredFrames == 645)
+        let third = try #require(plan.attribution["S3"])
+        #expect(third.voicedFrames == 472 && third.systemFrames == 244 && third.source == .mixed)
+        // The rule before the fix, on the same files: the far side is mixed.
+        let old = ProcessingPipeline.sourcePlan(sources: .both, audio: audio, spans: spans,
+                                                policy: ProcessingCoordinator.attributionPolicy, readMix: false)
+        #expect(!old.gated && old.mixFrames == nil)
+        #expect(old.attribution["S2"]?.source == .mixed && (old.attribution["S2"]?.share ?? 1) < 0.80)
+
+        // Through the whole pipeline: stored as system, traced with the gated share, and learnable.
+        let r = try await rig.run(id)
+        #expect(r.speaker("S2")?.captureSource == "system")
+        #expect((rig.trace(r.speaker("S2"))?.systemShare ?? 0) >= 0.95)
+    }
+
     @Test func bothModeWithoutStemsMakesEverySpeakerMixed() async throws {
         let rig = try await Rig()
         defer { rig.h.cleanup() }
