@@ -1,0 +1,333 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// One recording in the iPhone Library and the Mac list (redesign §2.1.1, §3.4, §4.6): a plain row on the ground
+/// colour, no card.
+///
+/// ```
+/// ●  Weekly sync                                ★   12:48
+///    Morning. Before we start, can we go through what's
+///    left on the list from last week? Sure. The supplier…
+///    Liam and 1 other                     [Work] [Ideas] +1
+/// ```
+///
+/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title, the favourite star and
+/// the duration. Line 2: the two-line preview. Line 3: the speaker text, or the status while the recording is not
+/// ready (one indicator, never two), and up to two tag chips that filter by their tag. At accessibility text sizes
+/// the title takes 2 lines, the preview 3, and the chips move to a line of their own.
+///
+/// VoiceOver reads the row as one element (`LibraryRowText.accessibilitySummary`, the status as its value) followed by
+/// the tag chips as buttons ("Filter by tag Work"). Its custom actions come from `recordingRowActions(...)`, which
+/// the caller applies to the row. Accessibility ids: the row `library.card.<i>`; the summary element
+/// `library.card.<i>.status` (value `recording`, `processing`, `waiting`, `failed`, `new` or `ready`), wrapped while
+/// the result is unseen in a container `library.card.<i>.unseen`; the chips `library.card.<i>.tag.<j>`.
+struct RecordingRow: View {
+    enum Metrics { case phone, mac }
+
+    let recording: Recording
+    let index: Int
+    let tags: [Tag]
+    let status: LibraryRowStatus
+    let metrics: Metrics
+    let isSelected: Bool
+    let onTagTap: (UUID) -> Void
+    let onOpen: (() -> Void)?
+
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.recordingRowAccessibilityActions) private var actions
+    /// The height of the title's first line (17 pt headline on a 22 pt line), so the unseen dot centres on it at any
+    /// text size, also when the title wraps to two lines.
+    @ScaledMetric(relativeTo: .headline) private var phoneTitleLine: CGFloat = 22
+    /// The favourite star grows with the text beside it.
+    @ScaledMetric(relativeTo: .footnote) private var phoneStar: CGFloat = 11
+
+    /// - Parameters:
+    ///   - index: the row's place in display order (`library.card.<index>`), counting duplicate rows in grouped view.
+    ///   - tags: the recording's tags in display order (`recording.tags(resolvingIn:)`).
+    ///   - status: `LibraryRowStatus.make(...)` with the processing monitor's snapshot for this recording.
+    ///   - isSelected: the Mac list's selection (an `accentFill` rounded rectangle behind the row).
+    ///   - onTagTap: a tag chip was tapped: filter by that tag.
+    ///   - onOpen: the row's tap and VoiceOver's default action (open the transcript; the Mac selects). nil when the
+    ///     caller handles taps itself.
+    init(recording: Recording, index: Int, tags: [Tag], status: LibraryRowStatus, metrics: Metrics,
+         isSelected: Bool = false, onTagTap: @escaping (UUID) -> Void, onOpen: (() -> Void)? = nil) {
+        self.recording = recording; self.index = index; self.tags = tags; self.status = status
+        self.metrics = metrics; self.isSelected = isSelected; self.onTagTap = onTagTap; self.onOpen = onOpen
+    }
+
+    /// The most tag chips a row shows; the rest are "+N".
+    static let maxTagChips = 2
+
+    var body: some View {
+        // Deleted (by sync from another device) while the row is still on screen, e.g. during its removal: it would
+        // only show stale values, so it shows nothing (`GoneModels`).
+        if !GoneModels.isGone(recording) { row }
+    }
+
+    private var isLarge: Bool { metrics == .phone && dynamicTypeSize.isAccessibilitySize }
+    private var m: RowMetrics { RowMetrics(metrics) }
+    private var shownTags: ArraySlice<Tag> { tags.prefix(Self.maxTagChips) }
+    private var moreTags: Int { Swift.max(0, tags.count - Self.maxTagChips) }
+
+    @ViewBuilder private var row: some View {
+        let content = VStack(alignment: .leading, spacing: 0) {
+            titleLine
+            preview.padding(.top, m.titleToPreview)
+            metaLine.padding(.top, m.previewToMeta)
+            if isLarge, !tags.isEmpty {
+                FlowLayout(spacing: 6, lineSpacing: 6) { tagChips }
+                    .padding(.top, 6)
+            }
+        }
+        .padding(.horizontal, m.inset)
+        .padding(.vertical, m.verticalInset)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { selection }
+        .background { summaryElement }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Library.card(index))
+        if let onOpen {
+            content.onTapGesture(perform: onOpen)
+        } else {
+            content
+        }
+    }
+
+    // MARK: Line 1
+
+    private var titleLine: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(recording.displayTitle)
+                .font(DS.Typo.listTitle)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(isLarge ? 2 : 1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .overlay(alignment: .topLeading) { if isUnseen { unseenDot } }
+            if recording.isFavourite {
+                Image(systemName: "star.fill")
+                    .font(.system(size: metrics == .phone ? phoneStar : m.starSize))
+                    .foregroundStyle(DS.Colour.favourite)
+            }
+            if recording.stage != .capturing {
+                Text(DisplayFormat.duration(recording.duration))
+                    .font(DS.Typo.mono)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize()
+            }
+        }
+        .frame(minHeight: m.titleLine)
+        .accessibilityHidden(true)
+    }
+
+    private var isUnseen: Bool { status == .ready(isNew: true) }
+
+    /// The accent dot (8 pt; 6 pt in the Mac's narrower 12 pt inset) centred in the leading inset and on the title's
+    /// first line.
+    private var unseenDot: some View {
+        let size: CGFloat = metrics == .phone ? 8 : 6
+        return Circle()
+            .fill(DS.Colour.accent)
+            .frame(width: size, height: size)
+            .frame(height: metrics == .phone ? phoneTitleLine : m.titleLine)
+            .offset(x: -(m.inset + size) / 2)
+    }
+
+    // MARK: Line 2
+
+    private var preview: some View {
+        let preview = LibraryCardPreview.make(previewText: recording.previewText, stage: recording.stage,
+                                              noSpeech: recording.noSpeech,
+                                              queueReason: ProcessingViewState.queueReason(
+                                                  snapshot: env.monitor.snapshot(for: recording.id),
+                                                  stored: recording.queueReason))
+        // Two lines kept even for a one-line preview, so rows keep one rhythm and a row does not jump when its text
+        // arrives; at accessibility sizes three lines, not reserved.
+        return Text(preview.text)
+            .font(DS.Typo.listBody)
+            .foregroundStyle(DS.Colour.secondary)
+            .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+    }
+
+    // MARK: Line 3
+
+    private var metaLine: some View {
+        HStack(alignment: .center, spacing: 8) {
+            leadingMeta
+                .accessibilityHidden(true)
+            Spacer(minLength: 8)
+            if !isLarge { HStack(spacing: 6) { tagChips } }
+        }
+        .frame(minHeight: m.metaLine)
+    }
+
+    @ViewBuilder private var leadingMeta: some View {
+        switch status {
+        case .recording:
+            HStack(spacing: 4) {
+                PulsingRecordDot(isPulsing: true)
+                Text(LibraryRowStatus.recordingText)
+                    .font(DS.Typo.listMeta.weight(.medium))
+                    .foregroundStyle(Self.recordText)
+            }
+        case .processing(let text, let fraction):
+            HStack(spacing: 6) {
+                RowProgressRing(fraction: fraction).frame(width: 12, height: 12)
+                metaText(text)
+            }
+        case .waiting(let text):
+            metaText(text)
+        case .failed:
+            Text(LibraryRowStatus.failedText)
+                .font(DS.Typo.listMeta)
+                .foregroundStyle(DS.Colour.destructive)
+                .lineLimit(1)
+        case .ready:
+            metaText(speakerText)
+        }
+    }
+
+    private func metaText(_ text: String) -> some View {
+        Text(text)
+            .font(DS.Typo.listMeta)
+            .foregroundStyle(DS.Colour.secondary)
+            .lineLimit(isLarge ? 2 : 1)
+            .truncationMode(.tail)
+    }
+
+    /// Record red as text: `recordStrong` on the light ground (4.5:1; `record` is 3.4:1), `record` on the dark one.
+    private static let recordText = Color.adaptive(light: DS.Colour.recordStrong, dark: DS.Colour.record)
+
+    private var speakerText: String { LibraryRowText.speakers(of: recording) }
+
+    /// Up to two chips, each its own button (borderless, so the row's tap does not fire), then "+N" as plain text that
+    /// is part of the row's tap.
+    @ViewBuilder private var tagChips: some View {
+        ForEach(Array(shownTags.enumerated()), id: \.element.id) { j, tag in
+            Button {
+                onTagTap(tag.id)
+            } label: {
+                TagChip(name: tag.name, size: .row)
+                    // A 44 pt touch target on the iPhone without making line 3 taller.
+                    .padding(.vertical, m.chipHitPadding)
+                    .contentShape(Rectangle())
+                    .padding(.vertical, -m.chipHitPadding)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(LibraryRowText.tagFilterLabel(tag.name))
+            .accessibilityIdentifier(AX.Library.cardTag(index, j))
+        }
+        if moreTags > 0 {
+            Text("+\(moreTags)")
+                .font(m.moreFont)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize()
+                .accessibilityHidden(true)
+        }
+    }
+
+    // MARK: Background
+
+    @ViewBuilder private var selection: some View {
+        if isSelected {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.accentFill)
+        }
+    }
+
+    // MARK: Accessibility
+
+    /// The row as VoiceOver reads it: one element covering the whole row, sorted before the tag chips. It carries the
+    /// status id and value that UI tests wait on ("processing finished" is `new` or `ready`, redesign §7.5).
+    @ViewBuilder private var summaryElement: some View {
+        let element = Color.clear
+            .accessibilityElement()
+            .accessibilityLabel(summary)
+            .accessibilityValue(status.accessibilityValue)
+            .accessibilityHint(onOpen == nil ? "" : "Opens the transcript")
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { onOpen?() }
+            .accessibilityActions {
+                if let actions {
+                    Button(actions.favouriteTitle, action: actions.toggleFavourite)
+                    Button(RecordingRowMenuCopy.tagsPicker, action: actions.openTags)
+                    if let copy = actions.copyTranscript { Button(RecordingRowMenuCopy.copyTranscript, action: copy) }
+                    Button(RecordingRowMenuCopy.delete, action: actions.delete)
+                }
+            }
+            .accessibilityIdentifier(AX.Library.cardStatus(index))
+            .accessibilitySortPriority(1)
+        if isUnseen {
+            element
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(AX.Library.cardUnseen(index))
+                .accessibilitySortPriority(1)
+        } else {
+            element
+        }
+    }
+
+    /// "Weekly sync, 12 minutes 48 seconds, Liam and 1 other, tagged Work, Ideas and 1 more. Favourite." While the
+    /// recording is not ready, the status text takes the speakers' place ("…, Transcribing… 1/3."). "New" is the
+    /// element's value, so it is not repeated in the label.
+    private var summary: String {
+        let middle = status.text ?? speakerText
+        let duration = recording.stage == .capturing ? "" : DisplayFormat.spokenDuration(recording.duration)
+        return LibraryRowText.accessibilitySummary(title: recording.displayTitle, spokenDuration: duration,
+                                                   speakers: middle, tags: tags.map(\.name),
+                                                   isFavourite: recording.isFavourite, isNew: false)
+    }
+}
+
+/// The row's sizes for each platform (redesign §2.1.1: 118 pt on the iPhone; §3.4: about 92 pt on the Mac).
+private struct RowMetrics {
+    let inset: CGFloat
+    let verticalInset: CGFloat
+    let titleLine: CGFloat
+    let titleToPreview: CGFloat
+    let previewToMeta: CGFloat
+    let metaLine: CGFloat
+    let starSize: CGFloat
+    let chipHitPadding: CGFloat
+    let moreFont: Font
+
+    init(_ metrics: RecordingRow.Metrics) {
+        switch metrics {
+        case .phone:
+            inset = 20; verticalInset = 12; titleLine = 22; titleToPreview = 4; previewToMeta = 6; metaLine = 22
+            starSize = 11; chipHitPadding = 11
+        case .mac:
+            inset = 12; verticalInset = 10; titleLine = 18; titleToPreview = 3; previewToMeta = 5; metaLine = 18
+            starSize = 10; chipHitPadding = 0
+        }
+        #if os(macOS)
+        moreFont = DS.Typo.listMeta
+        #else
+        moreFont = DS.Typo.caption
+        #endif
+    }
+}
+
+/// The 12 pt accent progress ring of a processing row (accent 16% track).
+private struct RowProgressRing: View {
+    let fraction: Double
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(DS.Colour.accent.opacity(0.16), lineWidth: 2)
+            Circle()
+                .trim(from: 0, to: Swift.max(0.04, Swift.min(1, fraction)))
+                .stroke(DS.Colour.accent, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.snappy, value: fraction)
+        }
+        .padding(1)
+        .accessibilityHidden(true)
+    }
+}
