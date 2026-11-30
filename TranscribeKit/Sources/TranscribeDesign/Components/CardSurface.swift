@@ -1,16 +1,19 @@
 import SwiftUI
 
-extension DS.Colour {
-    /// Text/icons drawn on an `ink` fill (white in light mode, near-black in dark mode).
-    static let onInk = Color.adaptive(light: Color.white, dark: Color(hex: 0x0E1116))
-}
-
 public extension View {
-    /// AmbientBackground behind the whole screen + hides scroll content background. Every screen root uses it.
+    /// The plain ground behind the whole screen + hides the scroll content background. Every screen root uses it.
+    /// Content sits on paper: no blobs (the recording screen alone uses `ambientBackground(drift:)`).
     func screenBackground() -> some View {
         self
             .scrollContentBackground(.hidden)
-            .background { AmbientBackground() }
+            .background { DS.Colour.ground.ignoresSafeArea() }
+    }
+
+    /// The recording screen's background: the ground with one soft peach bloom (`AmbientBackground`).
+    func ambientBackground(drift: Bool) -> some View {
+        self
+            .scrollContentBackground(.hidden)
+            .background { AmbientBackground(drift: drift) }
     }
 
     /// Plain content card: cardFill, 1 pt cardStroke, radius 28 default, shadow (0, 6, blur 24) at 0.07. NOT glass.

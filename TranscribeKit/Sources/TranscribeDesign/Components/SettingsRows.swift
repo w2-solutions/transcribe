@@ -23,8 +23,27 @@ public struct IconTile: View {
     }
 }
 
+/// Row metrics. The iPhone keeps its touch-sized rows; the Mac uses a desktop density (a Settings tab hosts these
+/// cards in a 600 pt pane): rows 36 pt, no icon tiles, 12 pt insets, a radius-12 card without a shadow.
+enum SettingsDensity {
+    #if os(macOS)
+    static let rowHeight: CGFloat = 36
+    static let leading: CGFloat = 12, trailing: CGFloat = 12
+    static let dividerLeading: CGFloat = 12, dividerTrailing: CGFloat = 12
+    static let cardRadius: CGFloat = 12
+    static let showsIconTiles = false
+    #else
+    static let rowHeight: CGFloat = DS.Size.settingsRow
+    static let leading: CGFloat = 16, trailing: CGFloat = 14
+    static let dividerLeading: CGFloat = 58, dividerTrailing: CGFloat = 0
+    static let cardRadius: CGFloat = DS.Radius.card
+    static let showsIconTiles = true
+    #endif
+}
+
 public struct SettingsCard<Content: View>: View {
-    /// Plain card radius 28, rows separated by dividers inset to the text column (58 pt).
+    /// iPhone: plain card radius 28, rows separated by dividers inset to the text column (58 pt).
+    /// Mac: radius 12, no shadow, dividers inset 12 on both sides.
     let content: Content
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
 
@@ -33,13 +52,23 @@ public struct SettingsCard<Content: View>: View {
             Group(subviews: content) { subviews in
                 ForEach(subviews) { subview in
                     if subview.id != subviews.first?.id {
-                        Rectangle().fill(DS.Colour.divider).frame(height: 1).padding(.leading, 58)
+                        Rectangle().fill(DS.Colour.divider).frame(height: 1)
+                            .padding(.leading, SettingsDensity.dividerLeading)
+                            .padding(.trailing, SettingsDensity.dividerTrailing)
                     }
                     subview
                 }
             }
         }
+        #if os(macOS)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: SettingsDensity.cardRadius, style: .continuous)
+            shape.fill(DS.Colour.cardFill)
+                .overlay { shape.strokeBorder(DS.Colour.divider, lineWidth: 1) }
+        }
+        #else
         .cardSurface(padding: EdgeInsets())
+        #endif
     }
 }
 
@@ -57,7 +86,7 @@ public struct ToggleRow: View {
     public var body: some View {
         Toggle(isOn: $isOn) {
             HStack(spacing: 12) {
-                IconTile(systemImage: systemImage, tint: tint)
+                if SettingsDensity.showsIconTiles { IconTile(systemImage: systemImage, tint: tint) }
                 Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
             }
             #if os(macOS)
@@ -67,9 +96,9 @@ public struct ToggleRow: View {
         }
         .toggleStyle(.switch)
         .tint(DS.Colour.accent)
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.leading, SettingsDensity.leading)
+        .padding(.trailing, SettingsDensity.trailing)
+        .frame(minHeight: SettingsDensity.rowHeight)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
     }
@@ -92,7 +121,7 @@ public struct ValueRow: View {
 
     public var body: some View {
         HStack(spacing: 12) {
-            IconTile(systemImage: systemImage, tint: tint)
+            if SettingsDensity.showsIconTiles { IconTile(systemImage: systemImage, tint: tint) }
             Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(titleColor).lineLimit(1)
             Spacer(minLength: 8)
             HStack(spacing: 8) {
@@ -118,9 +147,9 @@ public struct ValueRow: View {
                 }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.leading, SettingsDensity.leading)
+        .padding(.trailing, SettingsDensity.trailing)
+        .frame(minHeight: SettingsDensity.rowHeight)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
