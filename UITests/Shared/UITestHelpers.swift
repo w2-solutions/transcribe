@@ -234,15 +234,41 @@ extension XCUIApplication {
             format: "identifier BEGINSWITH %@ AND (label == %@ OR value == %@)", prefix, name, name)).firstMatch
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "No tag filter “\(name)”", file: file, line: line)
         #if !os(macOS)
-        let bar = element(AX.Library.filterBar)
-        var swipes = 0
-        while !chip.isHittable && bar.exists && swipes < 4 {
-            bar.swipeLeft(velocity: .slow)
-            swipes += 1
-        }
+        scrollChipBar(to: chip)
         #endif
         chip.press()
     }
+
+    #if !os(macOS)
+    /// iPhone: scrolls the Library's chip bar sideways until the chip can be tapped, towards whichever side it is
+    /// on (a chip selected from elsewhere scrolls the bar, so All can end up off its leading edge).
+    @MainActor func scrollChipBar(to chip: XCUIElement) {
+        let bar = element(AX.Library.filterBar)
+        var swipes = 0
+        while chip.exists && !chip.isHittable && bar.exists && swipes < 6 {
+            if chip.frame.midX < bar.frame.midX { bar.swipeRight(velocity: .slow) } else { bar.swipeLeft(velocity: .slow) }
+            swipes += 1
+        }
+    }
+
+    /// iPhone: presses a chip of the Library's chip bar by identifier (`AX.Library.filter("all")`, …), scrolling the
+    /// bar to it first.
+    @MainActor func pressFilterChip(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let chip = waitFor(id, file: file, line: line)
+        scrollChipBar(to: chip)
+        chip.press()
+    }
+
+    /// iPhone: opens the Library's title menu. The inline title "Recordings" is a button VoiceOver reads as
+    /// "Recordings, Actions Menu" (no identifier reaches the tree, so it is found by its label).
+    @MainActor func openLibraryTitleMenu(file: StaticString = #filePath, line: UInt = #line) {
+        let bar = navigationBars["Recordings"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 10), "No Library navigation bar", file: file, line: line)
+        let title = bar.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Recordings")).firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5), "The Library title is not a menu", file: file, line: line)
+        title.press()
+    }
+    #endif
 
     /// Opens the tag picker for a Library row: the row's trailing swipe "Tags" on the iPhone; on the Mac, selects
     /// the row and presses ⌘T (File → Tags…). Waits for `tags.sheet`.
