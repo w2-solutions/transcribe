@@ -22,6 +22,7 @@ enum ResolvedRoute: Equatable {
         case .recording: return .recording
         case .voices: return .voices
         case .settings: return .settings
+        case .settingsPage: return .settings    // D step 1: the root for now; package D pushes the page
         case .modelSettings: return .models
         case .attributions: return .attributions
         case .transcript(let ref):

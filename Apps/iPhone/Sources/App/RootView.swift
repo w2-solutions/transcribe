@@ -15,6 +15,7 @@ struct RootView: View {
                     case .voices: VoicesView()
                     case .voice(let id): VoiceDetailView(profileID: id)
                     case .settings: SettingsView()
+                    case .settingsPage: SettingsView()  // D step 1 placeholder: package D pushes the real pages
                     case .modelSettings: ModelSettingsView()
                     case .language: LanguagePickerView()
                     case .attributions: AttributionsView()

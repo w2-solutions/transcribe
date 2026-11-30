@@ -244,7 +244,7 @@ private struct MacSettingsRoot: View {
                     case .transcript(let id): TranscriptView(recordingID: id)
                     case .voices: VoicesView()
                     case .voice(let id): VoiceDetailView(profileID: id)
-                    case .settings: SettingsView()
+                    case .settings, .settingsPage: SettingsView()
                     case .modelSettings: ModelSettingsView()
                     case .language: LanguagePickerView()
                     case .attributions: AttributionsView()

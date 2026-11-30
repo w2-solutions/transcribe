@@ -214,7 +214,7 @@ struct MacRootView: View {
         case .transcript(let id): TranscriptView(recordingID: id)
         case .voices: MacVoiceList()
         case .voice(let id): VoiceDetailView(profileID: id)
-        case .settings: SettingsView()
+        case .settings, .settingsPage: SettingsView()
         case .modelSettings: ModelSettingsView()
         case .language: LanguagePickerView()
         case .attributions: AttributionsView()
@@ -237,7 +237,7 @@ struct MacRootView: View {
             selection.sidebar = .voices
             selection.voice = id
             router.path = []
-        case .settings, .modelSettings, .language, .attributions:
+        case .settings, .settingsPage, .modelSettings, .language, .attributions:
             router.path = []
             openSettings()
         default:
