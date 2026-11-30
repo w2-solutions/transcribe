@@ -214,6 +214,39 @@ struct MigrationV6Tests {
         #expect(r[ID.recordingC]?.tagIDs == [ID.clients] && r[ID.recordingC]?.folder?.id == ID.clients)
     }
 
+    /// D was put in a folder whose record has not arrived (its link waits in the sync row). A tag edit there keeps that
+    /// folder as a tag and as the pending primary, so it is still sent as D's folder, and D carries both tags once the
+    /// folder arrives and the fetch resolves the link (review 2026-11-30: the edit used to replace the folder).
+    @Test func aTagEditKeepsAFolderThatHasNotArrived() async throws {
+        let (root, storeURL, _) = try copyV5Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let context = container.mainContext
+        let s = store(context, root: root)
+        let g = try s.createTag(name: "G")
+        try s.addTag(g, toRecording: ID.recordingD)
+        let d = try #require(try recordings(context)[ID.recordingD])
+        #expect(d.tagIDSet == [ID.unresolvedFolder, g])
+        #expect(d.folder == nil)
+        let detector = ChangeDetector(store: s, clock: .frozen(Seeds.Dates.d))
+        let row = try #require(try detector.stateRow(named: SyncRecordID(type: .recording, entityID: ID.recordingD).recordName))
+        #expect(row.unresolvedLinks["folderID"] == ID.unresolvedFolder.uuidString)
+        let fields = RecordProjector.fields(.recording(d), unresolved: row.unresolvedLinks)
+        #expect(fields["folderID"] == .string(ID.unresolvedFolder.uuidString))
+        #expect(fields["tagIDs"] == .strings([ID.unresolvedFolder.uuidString, g.uuidString]))   // the primary first
+        // Removing G again leaves the folder's tag, never nothing.
+        try s.removeTag(g, fromRecording: ID.recordingD)
+        #expect(d.tagIDSet == [ID.unresolvedFolder] && d.folder == nil)
+        try s.addTag(g, toRecording: ID.recordingD)
+
+        context.insert(TranscribeKit.Tag(id: ID.unresolvedFolder, name: "Late", createdAt: V5FixtureWriter.date(day: 20, hour: 7, minute: 0)))
+        let applier = RemoteApplier(store: s, detector: detector, clock: .frozen(Seeds.Dates.d), modelKey: nil)
+        try applier.finishFetch(touchedProfiles: [])
+        #expect(d.folder?.id == ID.unresolvedFolder)
+        #expect(Set(d.tags.map(\.name)) == ["Late", "G"])
+        #expect(row.unresolvedLinks.isEmpty)
+    }
+
     // MARK: Older libraries
 
     @Test func v4ToV6ReadsFoldersAsTags() throws {

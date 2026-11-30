@@ -41,6 +41,11 @@ extension SyncSuites {
             await t.cloud.injectUpdate(account: "account-1", SyncRecord(id: record.id, fields: fields))
         }
 
+        /// The list as a V6 device sends it: the primary tag first, then the others sorted (`SyncValue.tagList`).
+        private func wire(_ ids: [UUID], primary: UUID) -> SyncValue {
+            .strings([primary.uuidString] + ids.filter { $0 != primary }.map(\.uuidString).sorted())
+        }
+
         private func expectTags(_ t: TwoDevices, _ id: UUID, _ expected: Set<UUID>, primary: UUID?,
                                 sourceLocation: SourceLocation = #_sourceLocation) {
             for d in t.devices {
@@ -102,7 +107,7 @@ extension SyncSuites {
             expectTags(t, t.r1, [ids[0], ids[1]], primary: ids[0])
             expectTags(t, t.r2, [client], primary: client)
             #expect(Set(t.b.recording(t.r1)?.tags.map(\.name) ?? []) == ["Work", "Ideas"])
-            #expect(try await server(t, t.r1).fields["tagIDs"] == .uuids([ids[0], ids[1]]))
+            #expect(try await server(t, t.r1).fields["tagIDs"] == wire([ids[0], ids[1]], primary: ids[0]))
             #expect(try await server(t, t.r1).fields["folderID"] == .string(ids[0].uuidString))   // what 0.3.8 shows
             expectConverged(t.devices)
         }
@@ -259,7 +264,7 @@ extension SyncSuites {
             await t.settleBoth()
             expectTags(t, t.r1, Set(ids), primary: ids[0])
             for d in t.devices { #expect(d.recording(t.r1)?.title == "From 0.3.8", "\(d.name)") }
-            #expect(try await server(t, t.r1).fields["tagIDs"] == .uuids(ids))
+            #expect(try await server(t, t.r1).fields["tagIDs"] == wire(ids, primary: ids[0]))
             expectConverged(t.devices)
         }
 
@@ -279,7 +284,7 @@ extension SyncSuites {
             await t.settleBoth()
             expectTags(t, t.r1, Set(ids), primary: ids[0])
             for d in t.devices { #expect(d.recording(t.r1)?.title == "Re-created", "\(d.name)") }
-            #expect(try await server(t, t.r1).fields["tagIDs"] == .uuids(ids))
+            #expect(try await server(t, t.r1).fields["tagIDs"] == wire(ids, primary: ids[0]))
             expectConverged(t.devices)
         }
 
@@ -296,7 +301,7 @@ extension SyncSuites {
             try await olderBuildSaves(t, t.r1) { $0["folderID"] = .string(ids[2].uuidString) }
             await t.settleBoth()
             expectTags(t, t.r1, [ids[1], ids[2]], primary: ids[2])
-            #expect(try await server(t, t.r1).fields["tagIDs"] == .uuids([ids[1], ids[2]]))
+            #expect(try await server(t, t.r1).fields["tagIDs"] == wire([ids[1], ids[2]], primary: ids[2]))
             expectConverged(t.devices)
 
             try await olderBuildSaves(t, t.r1) { $0["folderID"] = .null }
@@ -343,7 +348,7 @@ extension SyncSuites {
             #expect(r.tagIDSet == [ids[0]])   // the primary only
             try t.b.store.rename(id: t.r1, title: "Edited on B")
             await t.b.sync.syncNow()
-            #expect(try await server(t, t.r1).fields["tagIDs"] == .uuids(ids))
+            #expect(try await server(t, t.r1).fields["tagIDs"] == wire(ids, primary: ids[0]))
             await t.settleBoth()
             expectTags(t, t.r1, Set(ids), primary: ids[0])
             for d in t.devices { #expect(d.recording(t.r1)?.title == "Edited on B", "\(d.name)") }
@@ -442,6 +447,161 @@ extension SyncSuites {
                 #expect(d.stateRow(SyncRecordID(type: .recording, entityID: t.r1))?.unresolvedLinks.isEmpty == true, "\(d.name)")
             }
             #expect(await t.cloud.sequence(account: "account-1") == before + 1)   // only the injected tag
+            expectConverged(t.devices)
+        }
+
+        // MARK: Review 2026-11-30: no tag is lost
+
+        /// Makes r1 tagged F, G and H (F the primary, being the oldest) on both devices.
+        private func fgh(_ t: TwoDevices) async throws -> (f: UUID, g: UUID, h: UUID) {
+            let ids = try tags(["F", "G", "H"], on: t.a)
+            try t.a.store.setTags(recordingID: t.r1, tagIDs: Set(ids))
+            await t.settleBoth()
+            expectTags(t, t.r1, Set(ids), primary: ids[0])
+            return (ids[0], ids[1], ids[2])
+        }
+
+        /// A device whose list was never written (derived from its folder) joins with no base against a server list
+        /// with another primary: both sides' tags are kept, as for a written list, and the server's folder is not
+        /// read as replaced by a local move.
+        @Test(arguments: [false, true])
+        func aJoinWithNoBaseKeepsTheServersTags(writtenOnB: Bool) async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let ids = try tags(["Home", "Work"], on: t.a)
+            let (home, work) = (ids[0], ids[1])
+            if writtenOnB {
+                try t.a.store.addTag(home, toRecording: t.r1)
+            } else {
+                try t.a.store.move(recordingID: t.r1, toFolder: home)   // the list stays derived
+            }
+            await t.settleBoth()
+            #expect((t.b.recording(t.r1)?.tagIDs == nil) == !writtenOnB)
+            // A removes the iCloud copy (B pauses), turns sync on again and retags r1 Work; B then joins.
+            try await t.a.sync.disable(removeCloudCopy: true)
+            await t.b.sync.syncNow()
+            await t.a.sync.enable()
+            try t.a.store.setTags(recordingID: t.r1, tagIDs: [work])
+            await t.a.sync.syncNow()
+            await t.b.sync.enable()
+            await t.settleBoth()
+            for d in t.devices { #expect(d.recording(t.r1)?.tagIDSet == [home, work], "\(d.name)") }
+            #expect(Set(try await server(t, t.r1).fields["tagIDs"]?.stringsValue ?? []) == [home.uuidString, work.uuidString])
+            expectConverged(t.devices)
+        }
+
+        /// A V6 device removes the primary tag F of [F, G, H] (G becomes primary) while 0.3.8 moves the recording
+        /// from F to H; 0.3.8's save meets A's, keeps its folder and re-sends folder H with the list untouched. Nobody
+        /// removed G, so it stays.
+        @Test(arguments: [false, true])
+        func anOlderBuildsMoveAfterAPrimaryChangeKeepsTheOtherTags(deleteTheTag: Bool) async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let (f, g, h) = try await fgh(t)
+            if deleteTheTag {
+                try t.a.store.deleteTag(id: f)
+            } else {
+                try t.a.store.removeTag(f, fromRecording: t.r1)
+            }
+            await t.a.sync.syncNow()
+            #expect(t.a.recording(t.r1)?.folder?.id == g)
+            try await olderBuildSaves(t, t.r1) { $0["folderID"] = .string(h.uuidString) }
+            await t.settleBoth()
+            expectTags(t, t.r1, [g, h], primary: h)
+            expectConverged(t.devices)
+        }
+
+        /// The same between two V6 devices: A removes F, B uses the legacy "Move to folder" H (the app's menus until
+        /// they move to tags), which leaves the same set with another primary.
+        @Test func aLegacyMoveAgainstARemovedPrimaryKeepsTheOtherTags() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let (f, g, h) = try await fgh(t)
+            try t.a.store.removeTag(f, fromRecording: t.r1)
+            try t.b.store.move(recordingID: t.r1, toFolder: h)
+            await t.a.sync.syncNow()
+            await t.b.sync.syncNow()
+            await t.settleBoth()
+            expectTags(t, t.r1, [g, h], primary: h)
+            expectConverged(t.devices)
+        }
+
+        /// The primary tag is part of the list's hash (sent first), so a V6 device that changes only the primary
+        /// changes the `tags` group too, and "folder changed, tags unchanged" can only be an older build.
+        @Test func theWireListPutsThePrimaryFirst() {
+            let a = UUID(uuidString: "A0000000-0000-4000-8000-000000000000")!
+            let b = UUID(uuidString: "B0000000-0000-4000-8000-000000000000")!
+            #expect(SyncValue.tagList([b, a]) == .strings([a.uuidString, b.uuidString]))
+            #expect(SyncValue.tagList([a, b], primary: b) == .strings([b.uuidString, a.uuidString]))
+            #expect(SyncValue.tagList([a], primary: b) == .strings([a.uuidString]))   // a primary outside the list
+            #expect(SyncValue.tagList([], primary: b) == .strings([SyncSchema.noTagsMarker]))
+        }
+
+        /// B fetched r1 while it was on 0.3.8 (no list, a base without the `tags` group) and then upgraded. Its first
+        /// tag edit is built from the primary tag alone, so it goes out as a create, meets the server's copy and
+        /// merges: the tags other devices added are kept.
+        @Test func aLateUpgradedDevicesFirstTagEditKeepsTheOtherDevicesTags() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let ids = try tags(["Work", "Home", "Ideas"], on: t.a)
+            try t.a.store.setTags(recordingID: t.r1, tagIDs: [ids[0], ids[1]])
+            await t.settleBoth()
+            try makeStale(t.b, t.r1)
+            #expect(t.b.recording(t.r1)?.tagIDSet == [ids[0]])
+            try t.b.store.addTag(ids[2], toRecording: t.r1)
+            await t.settleBoth()
+            expectTags(t, t.r1, Set(ids), primary: ids[0])
+            expectConverged(t.devices)
+        }
+
+        /// The same first tag edit on a recording another device deleted before this one fetched the delete: the
+        /// create goes through (the server has no copy), so delete wins as for `unknownItem`: the recording goes here
+        /// and the record just created is deleted again.
+        @Test func aLateUpgradedDevicesFirstTagEditNeverBringsBackADeletedRecording() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let ids = try tags(["Work", "Home"], on: t.a)
+            try t.a.store.setTags(recordingID: t.r1, tagIDs: [ids[0]])
+            await t.settleBoth()
+            try makeStale(t.b, t.r1)
+            try t.a.store.delete(id: t.r1)
+            await t.a.sync.syncNow()
+            try t.b.store.addTag(ids[1], toRecording: t.r1)
+            await t.b.sync.flushAndEnqueue()
+            try await t.b.transport.sendChanges()   // before B fetches the delete
+            #expect(t.b.recording(t.r1) == nil)
+            await t.settleBoth()
+            for d in t.devices { #expect(d.recording(t.r1) == nil, "\(d.name)") }
+            #expect(await t.cloud.record(account: "account-1", recordName: recordName(t.r1)) == nil)
+            expectConverged(t.devices)
+        }
+
+        /// As if `device` had fetched the recording on 0.3.8 and then upgraded: no list, and a base that agrees.
+        private func makeStale(_ device: FakeDevice, _ id: UUID) throws {
+            let r = try #require(device.recording(id))
+            r.tagIDs = nil
+            let row = try #require(device.stateRow(SyncRecordID(type: .recording, entityID: id)))
+            row.baseHashes = RecordProjector.hashes(.recording(r))
+            try device.context.save()
+            #expect(device.pending == 0)
+        }
+
+        /// 0.3.8 puts r1 in a folder whose record has not reached B yet; B tags r1 meanwhile. The folder stays one of
+        /// r1's tags (and its primary, which 0.3.8 shows) on every device once it arrives.
+        @Test func aTagAddedBeforeTheFolderArrivesKeepsTheFolder() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let late = Folder(name: "Late", createdAt: t.a.clock.date)
+            try await olderBuildSaves(t, t.r1) { $0["folderID"] = .string(late.id.uuidString) }
+            await t.settleBoth()
+            let g = try t.b.store.createTag(name: "G")
+            try t.b.store.addTag(g, toRecording: t.r1)
+            #expect(t.b.recording(t.r1)?.tagIDSet == [late.id, g])
+            await t.settleBoth()
+            #expect(try await server(t, t.r1).fields["folderID"] == .string(late.id.uuidString))
+            await t.cloud.inject(account: "account-1", RecordProjector.record(.folder(late)))
+            await t.settleBoth()
+            expectTags(t, t.r1, [late.id, g], primary: late.id)
             expectConverged(t.devices)
         }
     }
