@@ -303,6 +303,8 @@ struct MacRootView: View {
     /// Over the list column, trailing: the record control (or, while recording, the live strip with its stop button),
     /// then the Settings gear in its own glass group.
     @ToolbarContentBuilder private var listToolbar: some ToolbarContent {
+        // Pushes the items to the list column's trailing edge, whatever the record control's width.
+        ToolbarSpacer(.flexible, placement: .primaryAction)
         if env.recorder.isActive {
             ToolbarItem(placement: .primaryAction) {
                 MacToolbarLiveStrip()

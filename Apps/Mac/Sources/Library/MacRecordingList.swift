@@ -447,8 +447,33 @@ struct MacRecordingList: View {
     }
 }
 
-/// Step 6 of package E (drag and drop) fills this in; until then it changes nothing.
+/// A row as a drag source (redesign §3.10): onto a sidebar tag or Favourites inside Transcribe, or into another app
+/// as the transcript with speakers and times. The text is worked out when the drag starts, and only for a finished
+/// transcript. The preview is the title on a small glass capsule.
 private struct RecordingDragSource: ViewModifier {
     let recording: Recording
-    func body(content: Content) -> some View { content }
+    @Environment(AppEnvironment.self) private var env
+
+    func body(content: Content) -> some View {
+        if recording.stage == .capturing {
+            content
+        } else {
+            content.draggable(item()) {
+                Text(recording.displayTitle)
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .glassEffect(.regular, in: .capsule)
+            }
+        }
+    }
+
+    private func item() -> RecordingDragItem {
+        guard recording.stage == .ready, let document = recording.transcript else { return RecordingDragItem(id: recording.id) }
+        let text = RecordingText.copy(recording, document: document, style: .withSpeakersAndTimes,
+                                      hideFillers: env.settings.removeFillers)
+        return RecordingDragItem(id: recording.id, text: text)
+    }
 }

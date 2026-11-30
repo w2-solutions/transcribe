@@ -394,13 +394,32 @@ private struct TagDeleteRequest: Equatable {
     let count: Int
 }
 
-/// Step 6 of package E (drag and drop) fills these in; until then they change nothing.
+/// A sidebar tag row as a drop target: recordings dropped on it gain the tag (redesign §3.10).
 private struct TagDropTarget: ViewModifier {
     let tagID: UUID
     @Binding var isTargeted: Bool
-    func body(content: Content) -> some View { content }
+    @Environment(AppEnvironment.self) private var env
+
+    func body(content: Content) -> some View {
+        content.dropDestination(for: RecordingDragItem.self) { items, _ in
+            guard !items.isEmpty else { return false }
+            do { try env.store.addTag(tagID, toRecordings: items.map(\.id)) } catch { return false }
+            return true
+        } isTargeted: { targeted in
+            isTargeted = targeted
+        }
+    }
 }
 
+/// Favourites as a drop target: recordings dropped on it become favourites. All Recordings takes no drop.
 private struct FavouritesDropTarget: ViewModifier {
-    func body(content: Content) -> some View { content }
+    @Environment(AppEnvironment.self) private var env
+
+    func body(content: Content) -> some View {
+        content.dropDestination(for: RecordingDragItem.self) { items, _ in
+            guard !items.isEmpty else { return false }
+            for item in items { try? env.store.setFavourite(id: item.id, true) }
+            return true
+        }
+    }
 }
