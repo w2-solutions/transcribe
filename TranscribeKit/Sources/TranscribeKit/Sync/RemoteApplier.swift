@@ -224,15 +224,23 @@ final class RemoteApplier {
     /// together after a merge, so the folder is always one of the tags:
     ///
     /// - **A folder move alone** (the server's `folder` group changed and its `tags` group did not, and this device
-    ///   takes the folder): an older build's "Move to folder" (or a V6 device whose tags were never written there).
-    ///   On a recording whose tags were written here it replaces the previous primary tag and keeps the others;
-    ///   "No folder" removes only the primary. The list then differs from the server's and is sent, so the other V6
-    ///   devices get it explicitly (each makes the same translation, so it converges). A recording whose tags were
-    ///   never written here needs nothing: its tags follow the folder.
+    ///   takes the folder): an older build's "Move to folder". A V6 device never sends that alone, since its primary
+    ///   tag is part of the list's value (`SyncValue.tagList`). On a recording whose tags were written here it
+    ///   replaces the previous primary tag with the new folder and keeps the others; "No folder" removes only the
+    ///   primary. When the new folder is already one of the tags, nothing is removed and only the primary changes:
+    ///   the older build may have moved from a primary this device no longer has (its save met a V6 change of the
+    ///   primary, kept its own folder and re-sent it), and removing this device's primary would then drop a tag
+    ///   nobody removed (review 2026-11-30). The cost is that such a move keeps its old folder as a tag here (a tag
+    ///   kept, never one lost). The list then differs from the server's and is sent, so the other V6 devices get it
+    ///   explicitly (each makes the same translation, so it converges). A recording whose tags were never written
+    ///   here needs nothing: its tags follow the folder.
     /// - **Otherwise a folder outside the list** (the server's list and folder come from different writers, or this
     ///   device's own folder move meets a new server list) is added to the list, so it shows as a tag. When this device
-    ///   keeps its own folder move, the server's folder leaves the list (the move replaces it, as above). As the tags
-    ///   group was applied, this is not sent by itself: the device that wrote the list sends the translated one.
+    ///   moved its own folder since it last agreed with the server and keeps that move, the server's folder leaves the
+    ///   list (the move replaces it, as above). With no agreed base (a join, an account merge, a restore) nothing here
+    ///   was moved, so both sides' tags are kept (review 2026-11-30: a derived list used to lose the server's primary).
+    ///   As the tags group was applied, this is not sent by itself: the device that wrote the list sends the
+    ///   translated one.
     ///
     /// It also notes the list's ids whose tag has not arrived (`noteMissingTags`).
     private func reconcileTags(_ r: Recording, before: TagsBefore, actions: [String: MergePolicy.Action], server: SyncRecord,
@@ -242,13 +250,16 @@ final class RemoteApplier {
         let primary = r.folder?.id ?? unresolved["folderID"].flatMap(UUID.init(uuidString:))
         if before.explicit, actions[G.folder] == .takeServer, serverHashes[G.tags] == base[G.tags], let ids = r.tagIDs {
             var next = Set(ids)
-            if let old = before.primary { next.remove(old) }
-            if let serverFolder { next.insert(serverFolder) }
+            if serverFolder.map({ !next.contains($0) }) ?? true {
+                if let old = before.primary { next.remove(old) }
+                if let serverFolder { next.insert(serverFolder) }
+            }
             let sorted = LibraryStore.sortedIDs(Array(next))
             if sorted != ids { r.tagIDs = sorted }
         } else if let ids = r.tagIDs, let primary, !ids.contains(primary) {
             var next = Set(ids)
-            if actions[G.folder] == .keepLocal, let serverFolder { next.remove(serverFolder) }
+            // keepLocal against an agreed base means this device moved the folder since then.
+            if actions[G.folder] == .keepLocal, !base.isEmpty, let serverFolder { next.remove(serverFolder) }
             next.insert(primary)
             r.tagIDs = LibraryStore.sortedIDs(Array(next))
         }

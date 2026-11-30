@@ -272,8 +272,21 @@ extension SyncValue {
     static func bytes(_ d: Data?) -> SyncValue { d.map(SyncValue.bytes) ?? .null }
     /// A set of ids, sorted so that order never counts as a change.
     static func uuids(_ ids: [UUID]) -> SyncValue { .strings(Array(Set(ids.map(\.uuidString))).sorted()) }
-    /// A recording's written tag list: its ids as `uuids`, or `SyncSchema.noTagsMarker` when it has none.
-    static func tagList(_ ids: [UUID]) -> SyncValue { ids.isEmpty ? .strings([SyncSchema.noTagsMarker]) : uuids(ids) }
+    /// A recording's written tag list: its primary tag first (when it is in the list), then the others sorted, or
+    /// `SyncSchema.noTagsMarker` when it has none.
+    ///
+    /// The primary is in the list's value so that a V6 device that changes only the primary (the same set, another
+    /// folder: a legacy "Move to folder" whose result matches another device's) also changes the `tags` group. Then
+    /// "the folder changed and the list did not" can only be an older build's folder move, which is what
+    /// `RemoteApplier.reconcileTags` translates. Every V5 base lacks the group (the list was never written), so this
+    /// changes no hash an older build agreed.
+    static func tagList(_ ids: [UUID], primary: UUID? = nil) -> SyncValue {
+        guard !ids.isEmpty else { return .strings([SyncSchema.noTagsMarker]) }
+        var sorted = Array(Set(ids.map(\.uuidString))).sorted()
+        guard let first = primary?.uuidString, let i = sorted.firstIndex(of: first) else { return .strings(sorted) }
+        sorted.remove(at: i)
+        return .strings([first] + sorted)
+    }
     static func floats(_ values: [Float]) -> SyncValue { .bytes(packFloats(values)) }
 
     /// Milliseconds since 1970, rounded to the nearest millisecond (so `Date(ms)` round-trips exactly).

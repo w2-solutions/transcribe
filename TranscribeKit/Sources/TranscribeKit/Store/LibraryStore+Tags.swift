@@ -50,7 +50,7 @@ public extension LibraryStore {
     func setTags(recordingID: UUID, tagIDs: Set<UUID>) throws {
         let r = try recording(recordingID)
         let index = try tagIndex()
-        let current = Set(r.effectiveTagIDs)
+        let current = currentTagIDs(of: r)
         for id in tagIDs where !current.contains(id) && index[id] == nil { throw StoreError.notFound("tag \(id)") }
         let pending = current.filter { index[$0] == nil }
         if changeTags(of: r, to: tagIDs.union(pending), index: index) { try context.save() }
@@ -60,12 +60,12 @@ public extension LibraryStore {
         let r = try recording(recordingID)
         let index = try tagIndex()
         guard index[tagID] != nil else { throw StoreError.notFound("tag \(tagID)") }
-        if changeTags(of: r, to: r.tagIDSet.union([tagID]), index: index) { try context.save() }
+        if changeTags(of: r, to: currentTagIDs(of: r).union([tagID]), index: index) { try context.save() }
     }
 
     func removeTag(_ tagID: UUID, fromRecording recordingID: UUID) throws {
         let r = try recording(recordingID)
-        if changeTags(of: r, to: r.tagIDSet.subtracting([tagID]), index: try tagIndex()) { try context.save() }
+        if changeTags(of: r, to: currentTagIDs(of: r).subtracting([tagID]), index: try tagIndex()) { try context.save() }
     }
 
     @discardableResult
@@ -84,7 +84,7 @@ public extension LibraryStore {
             inserted = true
         }
         index[tag.id] = tag
-        let changed = changeTags(of: r, to: r.tagIDSet.union([tag.id]), index: index)
+        let changed = changeTags(of: r, to: currentTagIDs(of: r).union([tag.id]), index: index)
         if changed || inserted { try context.save() }
         return tag.id
     }
@@ -94,7 +94,7 @@ public extension LibraryStore {
         guard index[tagID] != nil else { throw StoreError.notFound("tag \(tagID)") }
         var changed = false
         for r in try recordings(recordingIDs) {
-            changed = changeTags(of: r, to: r.tagIDSet.union([tagID]), index: index) || changed
+            changed = changeTags(of: r, to: currentTagIDs(of: r).union([tagID]), index: index) || changed
         }
         if changed { try context.save() }
     }
@@ -103,7 +103,7 @@ public extension LibraryStore {
         let index = try tagIndex()
         var changed = false
         for r in try recordings(recordingIDs) {
-            changed = changeTags(of: r, to: r.tagIDSet.subtracting([tagID]), index: index) || changed
+            changed = changeTags(of: r, to: currentTagIDs(of: r).subtracting([tagID]), index: index) || changed
         }
         if changed { try context.save() }
     }
@@ -148,12 +148,48 @@ extension LibraryStore {
         return try context.fetch(FetchDescriptor<Recording>(predicate: #Predicate { wanted.contains($0.id) }))
     }
 
-    /// Gives the recording the tag set `next` when it differs from what it has now (written or derived from its
-    /// folder). Returns whether anything changed; does not save.
+    /// The recording's tags as a local edit starts from: `tagIDSet`, plus the folder it was put in elsewhere whose
+    /// record has not arrived here yet (kept in its sync row's `unresolvedLinks`, and still sent as its folder). The
+    /// sync merge counts that folder as a tag (`RemoteApplier.TagsBefore`), so the store must too: an edit that left it
+    /// out would replace the folder on the wire, and the pending link would then be dropped when the folder arrived
+    /// (review 2026-11-30).
+    func currentTagIDs(of r: Recording) -> Set<UUID> {
+        var ids = r.tagIDSet
+        if let pending = pendingFolderID(of: r) { ids.insert(pending) }
+        return ids
+    }
+
+    /// The id of the recording's folder whose record has not arrived (only while `folder` is nil).
+    func pendingFolderID(of r: Recording) -> UUID? {
+        guard r.folder == nil, let row = syncRow(of: r) else { return nil }
+        return row.unresolvedLinks["folderID"].flatMap(UUID.init(uuidString:))
+    }
+
+    /// The recording's sync row, when sync has seen it.
+    func syncRow(of r: Recording) -> SyncRecordState? {
+        let name = SyncRecordID(type: .recording, entityID: r.id).recordName
+        return try? context.fetch(FetchDescriptor<SyncRecordState>(predicate: #Predicate { $0.recordName == name })).first
+    }
+
+    /// Gives the recording the tag set `next` when it differs from what it has now (`currentTagIDs`). A folder that
+    /// has not arrived stays the primary tag while it is in `next` (its link stays pending, so it is still sent as the
+    /// folder and resolves when it arrives). Ids with no tag here are noted in the sync row, so they resolve or expire
+    /// as fetched ones do (`RemoteApplier.finishFetch`). Returns whether anything changed; does not save.
     @discardableResult
     func changeTags(of r: Recording, to next: Set<UUID>, index: [UUID: Folder]) -> Bool {
-        guard next != r.tagIDSet else { return false }
-        writeTags(next, to: r, index: index)
+        let pending = pendingFolderID(of: r)
+        var current = r.tagIDSet
+        if let pending { current.insert(pending) }
+        guard next != current else { return false }
+        writeTags(next, to: r, index: index, pendingPrimary: pending)
+        if let row = syncRow(of: r) {
+            var links = row.unresolvedLinks
+            noteMissingTags(of: r, unresolved: &links)
+            if links != row.unresolvedLinks {
+                row.unresolvedLinks = links
+                row.updatedAt = clock.now   // the missing ids' lifetime starts now
+            }
+        }
         return true
     }
 
@@ -161,12 +197,17 @@ extension LibraryStore {
     /// order they were added in) and keeps its primary tag (`folder`) inside them: `preferredPrimary` when it is in the
     /// set and on this device, else the current primary when still in the set, else the oldest tag in the set that is
     /// on this device (`Folder.olderFirst`, as sync's same-name repair orders tags), else none. Does not save.
+    /// `pendingPrimary` is the recording's folder whose record has not arrived (`pendingFolderID`): while it is in the
+    /// set and nothing is preferred, the folder stays nil and its pending link is left as it is.
     ///
     /// Sync's apply and merge (and its same-name repair) use this too, so a recording's primary tag follows the same
     /// rule whoever wrote the set.
-    func writeTags(_ ids: Set<UUID>, to r: Recording, index: [UUID: Folder], preferredPrimary: UUID? = nil) {
+    func writeTags(_ ids: Set<UUID>, to r: Recording, index: [UUID: Folder], preferredPrimary: UUID? = nil,
+                   pendingPrimary: UUID? = nil) {
         let sorted = ids.sorted { $0.uuidString < $1.uuidString }
         if r.tagIDs != sorted { r.tagIDs = sorted }
+        let prefersOther = preferredPrimary.map { ids.contains($0) && index[$0] != nil } ?? false
+        if let pendingPrimary, r.folder == nil, ids.contains(pendingPrimary), !prefersOther { return }
         let primary = Self.primaryTagID(preferred: preferredPrimary, current: r.folder?.id, among: ids, index: index)
         if r.folder?.id != primary { r.folder = primary.flatMap { index[$0] } }
     }
