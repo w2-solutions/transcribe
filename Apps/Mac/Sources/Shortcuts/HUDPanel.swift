@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SwiftUI
+import TranscribeDesign
 import TranscribeKit
 
 /// The floating notice the shortcuts show over other apps: a borderless panel that never becomes key or main and
@@ -194,15 +195,15 @@ final class HUDPresenter {
     }
 }
 
-/// Reports the HUD content's own size, so the panel can be exactly as big as the notice (a transparent margin would
-/// still catch clicks meant for the app below while a notice is clickable).
+/// Reports the HUD content's own size as drawn, so the panel can be exactly as big as the notice (a transparent margin
+/// would still catch clicks meant for the app below while a notice is clickable). `NaturalSizeLayout`, not
+/// `.fixedSize()`: that measured wrapped text as one line, so two lines of live text were cut off at the bottom.
 private struct HUDSizeReader: View {
     let content: () -> AnyView
     let onSize: (CGSize) -> Void
 
     var body: some View {
-        content()
-            .fixedSize()
+        NaturalSizeLayout { content() }
             .onGeometryChange(for: CGSize.self) { $0.size } action: { onSize($0) }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
