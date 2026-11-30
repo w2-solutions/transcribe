@@ -117,6 +117,7 @@ struct TurnRow: View, Equatable {
                 .accessibilityIdentifier(AX.Transcript.TurnMenu.changeSpeaker(index))
             }
         }
+        .tint(DS.Colour.ink)   // menu glyphs in ink: accent means only "playing now"
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Transcript.turn(index))
     }

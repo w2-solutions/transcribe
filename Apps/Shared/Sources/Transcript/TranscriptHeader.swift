@@ -115,6 +115,7 @@ struct TranscriptTagsLine: View {
             #endif
             .accessibilityIdentifier(AX.Transcript.addTag)
         }
+        .tint(DS.Colour.ink)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Tags")
         .accessibilityIdentifier(AX.Transcript.tags)
