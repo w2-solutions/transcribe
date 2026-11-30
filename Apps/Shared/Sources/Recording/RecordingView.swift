@@ -128,7 +128,7 @@ struct RecordingView: View {
             Spacer(minLength: 8)
             statusCapsule
             Spacer(minLength: 8)
-            moreMenu
+            RecordingMoreMenu(isStopping: isStopping, showsTags: $showsTags, isConfirmingDiscard: $isConfirmingDiscard)
         }
     }
 
@@ -149,53 +149,6 @@ struct RecordingView: View {
         #else
         GlassCircleButton(systemImage: systemImage, accessibilityLabel: label, action: action)
         #endif
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Picker(selection: Binding(get: { env.settings.language }, set: { env.settings.language = $0 })) {
-                Text("Automatic").tag(LanguageHint.automatic)
-                ForEach(Languages.parakeetV3, id: \.code) { language in
-                    Text(language.name).tag(LanguageHint.language(language.code))
-                }
-            } label: {
-                Label("Language", systemImage: "globe")
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier(AX.Recording.Menu.language)
-            Button("Tags…", systemImage: "tag") { showsTags = true }
-                .disabled(recorder.recordingID == nil)
-                .accessibilityIdentifier(AX.Recording.Menu.tags)
-            Divider()
-            Button(title("Discard recording…", mac: "Discard Recording…"), systemImage: "trash", role: .destructive) {
-                isConfirmingDiscard = true
-            }
-            .accessibilityIdentifier(AX.Recording.Menu.discard)
-        } label: {
-            #if os(macOS)
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.ink)
-                .frame(width: 32, height: 32)
-                .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
-            #else
-            Image(systemName: "ellipsis")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(DS.Colour.ink)
-                .frame(width: DS.Size.toolbarButton, height: DS.Size.toolbarButton)
-                .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
-            #endif
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .tint(DS.Colour.ink)
-        .fixedSize()
-        .disabled(isStopping || recorder.state == .stopping || !recorder.isActive)
-        .accessibilityLabel("More options")
-        .accessibilityIdentifier(AX.Recording.moreButton)
     }
 
     private var statusCapsule: some View {
@@ -652,5 +605,64 @@ private struct LiveCardAccessibility: ViewModifier {
                 .accessibilityAddTraits(.updatesFrequently)
                 .accessibilityIdentifier(AX.Recording.liveTranscript)
         }
+    }
+}
+
+/// The recording screen's ⋯ menu: this recording's Language and Tags…, and Discard recording…. A view of its own, so
+/// it is not rebuilt with every tick of the elapsed time and every word of the live text: an open menu rebuilt under
+/// the finger dropped the tap on its item.
+private struct RecordingMoreMenu: View {
+    @Environment(AppEnvironment.self) private var env
+    let isStopping: Bool
+    @Binding var showsTags: Bool
+    @Binding var isConfirmingDiscard: Bool
+
+    private var recorder: RecorderController { env.recorder }
+
+    var body: some View {
+        Menu {
+            Picker(selection: Binding(get: { env.settings.language }, set: { env.settings.language = $0 })) {
+                Text("Automatic").tag(LanguageHint.automatic)
+                ForEach(Languages.parakeetV3, id: \.code) { language in
+                    Text(language.name).tag(LanguageHint.language(language.code))
+                }
+            } label: {
+                Label("Language", systemImage: "globe")
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier(AX.Recording.Menu.language)
+            Button("Tags…", systemImage: "tag") { showsTags = true }
+                .disabled(recorder.recordingID == nil)
+                .accessibilityIdentifier(AX.Recording.Menu.tags)
+            Divider()
+            Button(CopyControl.title("Discard recording…", mac: "Discard Recording…"), systemImage: "trash", role: .destructive) {
+                isConfirmingDiscard = true
+            }
+            .accessibilityIdentifier(AX.Recording.Menu.discard)
+        } label: {
+            #if os(macOS)
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.ink)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
+            #else
+            Image(systemName: "ellipsis")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(DS.Colour.ink)
+                .frame(width: DS.Size.toolbarButton, height: DS.Size.toolbarButton)
+                .contentShape(Circle())
+                .glassEffect(.regular.interactive(), in: .circle)
+            #endif
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .tint(DS.Colour.ink)
+        .fixedSize()
+        .disabled(isStopping || recorder.state == .stopping || !recorder.isActive)
+        .accessibilityLabel("More options")
+        .accessibilityIdentifier(AX.Recording.moreButton)
     }
 }
