@@ -241,12 +241,29 @@ extension XCUIApplication {
 
     #if !os(macOS)
     /// iPhone: scrolls the Library's chip bar sideways until the chip can be tapped, towards whichever side it is
-    /// on (a chip selected from elsewhere scrolls the bar, so All can end up off its leading edge).
+    /// on (a chip selected from elsewhere scrolls the bar, so All can end up off its leading edge). Reads frames, not
+    /// `isHittable`: a chip scrolled past the leading edge has no activation point, and asking throws. The chips'
+    /// visible stretch ends at the divider and fade before the group toggle.
     @MainActor func scrollChipBar(to chip: XCUIElement) {
         let bar = element(AX.Library.filterBar)
+        guard bar.exists else { return }
+        let toggle = element(AX.Library.groupToggle)
+        func bounds() -> (CGFloat, CGFloat) {
+            let b = bar.frame
+            let right = toggle.exists ? toggle.frame.minX - 9 - 16 : b.maxX
+            return (max(b.minX, 0), min(right, windows.firstMatch.frame.maxX))
+        }
         var swipes = 0
-        while chip.exists && !chip.isHittable && bar.exists && swipes < 6 {
-            if chip.frame.midX < bar.frame.midX { bar.swipeRight(velocity: .slow) } else { bar.swipeLeft(velocity: .slow) }
+        while chip.exists && swipes < 6 {
+            let (left, right) = bounds()
+            let c = chip.frame
+            if c.minX >= left - 0.5 && c.maxX <= right + 0.5 { return }
+            // Swipe on the chips, left of the toggle.
+            let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+                .withOffset(CGVector(dx: (right - bar.frame.minX) / 2, dy: 0))
+            let distance = min(c.minX < left ? left - c.minX + 24 : c.maxX - right + 24, (right - left) * 0.8)
+            let end = start.withOffset(CGVector(dx: c.minX < left ? distance : -distance, dy: 0))
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
             swipes += 1
         }
     }
