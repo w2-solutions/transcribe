@@ -13,6 +13,13 @@ final class FirstRunFlowTests: FlowTestCase {
         Int(((element.value as? String) ?? "").replacingOccurrences(of: "%", with: "")) ?? -1
     }
 
+    /// The first element with this identifier in an accessibility snapshot.
+    private func find(_ id: String, in node: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+        if node.identifier == id { return node }
+        for child in node.children { if let hit = find(id, in: child) { return hit } }
+        return nil
+    }
+
     /// Every query here costs about a second on a simulator clone, and setup lasts 20 s, so each element is read
     /// once (no separate wait before a label check) and the step 3 check, the longest stage (19 s), comes last.
     @MainActor func testFirstLaunchShowsSetupProgress() {
@@ -25,7 +32,8 @@ final class FirstRunFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Setup.id(AX.Setup.library, .typicalTime)), contains: "can take a little while")
         XCTAssertFalse(app.element(AX.Setup.id(AX.Setup.library, .timeLeft)).exists, "No time left on a first install")
         Wait.label(app.element(AX.Setup.id(AX.Setup.library, .recordNote)), contains: "You can record now")
-        XCTAssertFalse(app.element(AX.Library.modelsDownloadButton).exists, "Nothing to download")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Download")).firstMatch.exists,
+                       "Nothing to download")
 
         let bar = app.element(progress)
         let first = percent(bar)
@@ -38,9 +46,21 @@ final class FirstRunFlowTests: FlowTestCase {
 
         // Ready: the card says so briefly, then goes.
         app.waitForGone(AX.Library.modelsCard, timeout: 30)
-        app.waitFor(AX.Library.settingsButton).press()
-        app.waitFor(AX.Settings.screen)
-        Wait.label(app.waitFor(AX.Settings.modelRow), contains: "Parakeet", timeout: 10)
+        assertModelsReadyInSettings(app)
+    }
+
+    /// Settings → Speech models reads "Ready" (redesign §2.6: the row no longer names the model), and its screen says
+    /// both models are included and ready.
+    @MainActor private func assertModelsReadyInSettings(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.openSettings(file: file, line: line)
+        let row = app.scrollTo(AX.Settings.modelRow, file: file, line: line)
+        Wait.check(row, "the models row reads Ready", timeout: 10, file: file, line: line) {
+            $0.label.contains("Ready") && !$0.label.contains("Getting ready")
+        }
+        row.press()
+        app.waitFor(AX.ModelSettings.screen, file: file, line: line)
+        Wait.label(app.waitFor(AX.ModelSettings.speechRow, file: file, line: line), contains: "Included · Ready",
+                   file: file, line: line)
     }
 
     /// A recording made during setup waits, says so, then finishes on its own once setup is done.
@@ -53,25 +73,33 @@ final class FirstRunFlowTests: FlowTestCase {
         Wait.label(elapsed, changesFrom: elapsed.label, timeout: 5)
         app.element(AX.Recording.stopButton).press()
 
+        // The processing screen's waiting state is checked in testAWaitingRecordingShowsThatNothingHasStarted: setup
+        // lasts 20 s, and every read here (about a second each) brings the Library checks closer to its end.
         app.waitFor(AX.Transcript.screen)
-        Wait.label(app.waitFor(AX.Processing.heading), contains: "Waiting for setup to finish")
-        app.waitFor(AX.Setup.id(AX.Setup.processing, .progress))
 
-        // Back on the Library the setup card counts it and the recording's card waits too. Both are read in one
-        // check: on a slow simulator clone setup may be close to done by now.
+        // Back on the Library the recording's row waits, and setup shows as the status capsule (the library is no
+        // longer empty), whose sheet counts the waiting recording. The row is read in one snapshot, at once.
         app.goBack()
-        let status = app.element(AX.Library.cardStatus(0))
-        Wait.check(app.waitFor(AX.Setup.id(AX.Setup.library, .waitingNote)), "the waiting recording is counted") { note in
-            note.label.contains("1 recording will be processed when setup finishes.")
-                && status.exists && status.label.contains("Waiting for setup")
-        }
+        let capsule = app.waitFor(AX.Library.modelsCard)
+        guard let screen = try? app.snapshot() else { return XCTFail("No accessibility snapshot") }
+        let row = find(AX.Library.cardStatus(0), in: screen)
+        XCTAssertEqual(row?.value as? String, "waiting", "The row waits for setup")
+        XCTAssertTrue(row?.label.contains("Waiting for setup") == true, row?.label ?? "<no row status>")
+        capsule.press()
+        app.waitFor(AX.Library.setupSheet)
+        Wait.label(app.element(AX.Setup.id(AX.Setup.library, .waitingNote)),
+                   contains: "1 recording will be processed when setup finishes.")
 
-        // The waiting recording then finishes on its own with two unnamed speakers.
-        app.waitFor(AX.Library.cardNameLink(0), timeout: 45)
+        // The setup sheet closes itself once setup is ready, and the waiting recording finishes on its own.
+        app.waitForGone(AX.Library.setupSheet, timeout: 45)
+        app.waitForFinished(card: 0)
         app.waitForGone(AX.Library.modelsCard, timeout: 10)
         app.openCard(0)
         app.waitFor(AX.Transcript.screen)
-        Wait.label(app.waitFor(AX.Transcript.newVoicesBanner), contains: "2 new voices", timeout: 10)
+        // Two unnamed speakers, named quietly in the header (no banner).
+        Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 10), equals: "Speaker 1")
+        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No new-voices banner")
     }
 
     /// While a recording waits for setup nothing of it has started: no step row spins, the setup line is labelled
@@ -88,11 +116,6 @@ final class FirstRunFlowTests: FlowTestCase {
         // One snapshot of the whole screen, read at once: element queries take a second or more each here, and
         // setup would be over before a chain of them finished.
         guard let screen = try? app.snapshot() else { return XCTFail("No accessibility snapshot") }
-        func find(_ id: String, in node: XCUIElementSnapshot) -> XCUIElementSnapshot? {
-            if node.identifier == id { return node }
-            for child in node.children { if let hit = find(id, in: child) { return hit } }
-            return nil
-        }
         func text(_ id: String) -> String { find(id, in: screen).map { "\($0.label)|\($0.value ?? "")" } ?? "<missing>" }
         XCTAssertTrue(text(AX.Processing.heading).contains("Waiting for setup to finish"),
                       "still waiting when read: \(text(AX.Processing.heading))")
@@ -105,6 +128,7 @@ final class FirstRunFlowTests: FlowTestCase {
                       text(AX.Transcript.pendingPlaceholder))
         XCTAssertTrue(text(AX.Setup.id(AX.Setup.processing, .step)).contains("Setup in progress"),
                       text(AX.Setup.id(AX.Setup.processing, .step)))
+        XCTAssertNotNil(find(AX.Setup.id(AX.Setup.processing, .progress), in: screen), "The setup bar shows while waiting")
         // Then it is processed on its own.
         app.waitForGone(AX.Setup.id(AX.Setup.processing, .progress), timeout: 40)
     }
@@ -116,8 +140,7 @@ final class FirstRunFlowTests: FlowTestCase {
         let card = app.element(AX.Library.modelsCard)
         let appeared = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"), object: card)
         XCTAssertEqual(XCTWaiter().wait(for: [appeared], timeout: 3), .timedOut, "No setup card on a warm launch")
-        app.waitFor(AX.Library.settingsButton).press()
-        Wait.label(app.waitFor(AX.Settings.modelRow), contains: "Parakeet")
+        assertModelsReadyInSettings(app)
     }
 
     /// Leaving mid-setup: setup pauses while away and carries on from where it was on return.
@@ -149,7 +172,6 @@ final class FirstRunFlowTests: FlowTestCase {
             XCTAssertGreaterThanOrEqual(after, 25, "The work done before leaving is kept (\(after)%)")
         }
         app.waitForGone(AX.Library.modelsCard, timeout: 40)
-        app.waitFor(AX.Library.settingsButton).press()
-        Wait.label(app.waitFor(AX.Settings.modelRow), contains: "Parakeet", timeout: 10)
+        assertModelsReadyInSettings(app)
     }
 }
