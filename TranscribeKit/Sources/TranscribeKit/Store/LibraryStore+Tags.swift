@@ -35,33 +35,14 @@ public extension LibraryStore {
             return
         }
         // Merge into the tag that already has the name, as sync's same-name repair would; the survivor keeps its name.
-        var index = try tagIndex()
-        index[id] = nil
-        for r in try context.fetch(FetchDescriptor<Recording>()) where r.hasTag(id) || r.folder?.id == id {
-            if let ids = r.tagIDs {
-                var next = Set(ids)
-                next.remove(id)
-                next.insert(survivor.id)
-                writeTags(next, to: r, index: index, preferredPrimary: r.folder?.id == id ? survivor.id : nil)
-            } else {
-                r.folder = survivor
-            }
-        }
+        try retag(from: id, to: survivor)
         context.delete(tag)
         try context.save()
     }
 
     func deleteTag(id: UUID) throws {
         let tag = try folder(id)
-        var index = try tagIndex()
-        index[id] = nil
-        for r in try context.fetch(FetchDescriptor<Recording>()) where r.hasTag(id) || r.folder?.id == id {
-            if let ids = r.tagIDs {
-                writeTags(Set(ids).subtracting([id]), to: r, index: index)
-            } else {
-                r.folder = nil
-            }
-        }
+        try removeTagEverywhere(id)
         context.delete(tag)
         try context.save()
     }
@@ -188,6 +169,45 @@ extension LibraryStore {
         if r.tagIDs != sorted { r.tagIDs = sorted }
         let primary = Self.primaryTagID(preferred: preferredPrimary, current: r.folder?.id, among: ids, index: index)
         if r.folder?.id != primary { r.folder = primary.flatMap { index[$0] } }
+    }
+
+    /// Takes the tag `id` off every recording before the tag itself is deleted (here or by sync): explicit tag lists
+    /// lose it and get a primary tag inside what is left (`writeTags`), and a recording whose tags were never written
+    /// here only loses its folder. Recordings are kept. Does not save.
+    ///
+    /// The local delete and a delete that arrives from another device (`remoteDelete`) both use it, so every device
+    /// strips the id the same way, and the writes sync as ordinary recording edits (a device that fetched the
+    /// recording with the id before the delete reached it strips it and sends the list again).
+    func removeTagEverywhere(_ id: UUID) throws {
+        var index = try tagIndex()
+        index[id] = nil
+        for r in try context.fetch(FetchDescriptor<Recording>()) where r.hasTag(id) || r.folder?.id == id {
+            if let ids = r.tagIDs {
+                writeTags(Set(ids).subtracting([id]), to: r, index: index)
+            } else {
+                r.folder = nil
+            }
+        }
+    }
+
+    /// Moves every recording from tag `loserID` to `survivor`, before the loser is deleted: a rename onto a taken name
+    /// here, and sync's same-name repair (`InvariantRepair`), so both reach the same lists. An explicit list swaps the
+    /// id (de-duplicated) and keeps the survivor as primary where the loser was; a recording whose tags were never
+    /// written here only moves its folder. Does not save.
+    func retag(from loserID: UUID, to survivor: Folder) throws {
+        var index = try tagIndex()
+        index[loserID] = nil
+        index[survivor.id] = survivor
+        for r in try context.fetch(FetchDescriptor<Recording>()) where r.hasTag(loserID) || r.folder?.id == loserID {
+            if let ids = r.tagIDs {
+                var next = Set(ids)
+                next.remove(loserID)
+                next.insert(survivor.id)
+                writeTags(next, to: r, index: index, preferredPrimary: r.folder?.id == loserID ? survivor.id : nil)
+            } else {
+                r.folder = survivor
+            }
+        }
     }
 
     /// The primary-tag rule of `writeTags`, pure.

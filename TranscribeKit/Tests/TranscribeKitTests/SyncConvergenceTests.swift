@@ -24,6 +24,18 @@ extension SyncSuites {
                 #expect(profiles.filter(\.isMe).count <= 1, "\(d.name) has more than one me")
                 let folderNames = ((try? d.context.fetch(FetchDescriptor<Folder>())) ?? []).map { InvariantRepair.folderKey($0.name) }
                 #expect(Set(folderNames).count == folderNames.count, "\(d.name) has duplicate folders \(folderNames)")
+                // V6 tags: every written list holds the recording's primary tag, and names tags that exist here, or
+                // that the device has noted as missing (a tag deleted or merged away while another device's list
+                // still named it can be carried back by a union; the note drops it after `unresolvedLinkLifetime`).
+                let tagIDs = Set(((try? d.context.fetch(FetchDescriptor<Folder>())) ?? []).map(\.id))
+                for r in (try? d.context.fetch(FetchDescriptor<Recording>())) ?? [] {
+                    guard let ids = r.tagIDs else { continue }
+                    let row = d.stateRow(SyncRecordID(type: .recording, entityID: r.id))
+                    let noted = Set((row?.unresolvedLinks[LibraryStore.missingTagsKey] ?? "").split(separator: ",")
+                        .compactMap { UUID(uuidString: String($0)) })
+                    #expect(Set(ids).subtracting(tagIDs).isSubset(of: noted), "\(d.name) \(r.id) names a tag it does not have")
+                    if let primary = r.folder?.id { #expect(ids.contains(primary), "\(d.name) \(r.id) primary outside its tags") }
+                }
                 #expect(d.sync.status == .idle(lastSync: d.clock.date), "\(d.name) \(d.sync.status)")
             }
             if !run.undetected.isEmpty || run.devices.contains(where: { $0.pending > 0 }) {

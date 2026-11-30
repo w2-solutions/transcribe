@@ -292,11 +292,11 @@ public struct DeviceCopy: Sendable, Equatable {
 
     /// Settings → Privacy explanation.
     public var privacyDetail: String {
-        let claudeLine = " Claude on this Mac can read your transcripts and speaker names, and what it reads is sent to Anthropic."
+        let claudeLine = " Claude on this Mac can read your transcripts, tags and speaker names, and what it reads is sent to Anthropic."
         if syncOn {
             let base = (audioSyncOn
-                ? "Audio, transcripts, speaker labels, folders and voice profiles sync through your private iCloud. Speech is processed on each device."
-                : "Transcripts, speaker labels, folders and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
+                ? "Audio, transcripts, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
+                : "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
                 + macAudioLine + alwaysOnLine
             if claudeOn { return base + claudeLine + updateLine + " Transcribe shares nothing else." }
             if isMac { return base + updateLine + " Nothing is shared with anyone else." }
@@ -304,7 +304,7 @@ public struct DeviceCopy: Sendable, Equatable {
             return base + " If you let Claude read transcripts on your Mac, synced transcripts can be read there too."
         }
         if cloudCopyKept {
-            return "Sync is off. Transcripts, speaker labels, folders, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
+            return "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
                 + macAudioLine + alwaysOnLine + (claudeOn ? claudeLine : "") + updateLine
         }
         if claudeOn {
@@ -380,9 +380,15 @@ public struct DeviceCopy: Sendable, Equatable {
             : "Tap the red button to record a conversation. Speakers are separated when you stop."
     }
 
-    /// A folder with nothing in it yet.
+    /// A folder with nothing in it yet. Kept for the folder UI until the apps move to tags; use `emptyTag(_:)`.
     public func emptyFolder(_ name: String) -> String {
         "Nothing in \(name) yet. \(isMac ? "Control-click" : "Touch and hold") a recording to move it here."
+    }
+
+    /// A tag filter that matches no recording. A recording can have many tags, so this says how to add one, not move
+    /// anything; it names no gesture, since the tag picker opens from several places on both platforms.
+    public func emptyTag(_ name: String) -> String {
+        "No recordings are tagged \(name) yet. Add the tag from a recording's menu."
     }
 
     /// Voice profile with no recordings.
