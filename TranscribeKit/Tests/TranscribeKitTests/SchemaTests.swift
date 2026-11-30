@@ -8,12 +8,12 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV5() {
+    @Test func migrationPlanListsV1ToV6() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 5)
+        #expect(schemas.count == 6)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
-                && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self)
-        #expect(TranscribeMigrationPlan.stages.count == 4)
+                && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self)
+        #expect(TranscribeMigrationPlan.stages.count == 5)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -30,11 +30,16 @@ struct SchemaTests {
         #expect(TranscribeSchemaV5.versionIdentifier == Schema.Version(5, 0, 0))
         #expect(TranscribeSchemaV5.models.count == 9)
         #expect(Set(TranscribeSchemaV5.models.map { String(describing: $0) }) == v4Names)
+        // V6 adds a field, no entity: a tag is the `Folder` entity, which keeps its name.
+        #expect(TranscribeSchemaV6.versionIdentifier == Schema.Version(6, 0, 0))
+        #expect(TranscribeSchemaV6.models.count == 9)
+        #expect(Set(TranscribeSchemaV6.models.map { String(describing: $0) }) == v4Names)
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV5.Recording.self && VoiceNegative.self == TranscribeSchemaV5.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV5.SyncRecordState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV5.RecordingSpeaker.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV5.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV5.VoiceGroupLabel.self)
+        #expect(Recording.self == TranscribeSchemaV6.Recording.self && VoiceNegative.self == TranscribeSchemaV6.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV6.SyncRecordState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV6.RecordingSpeaker.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV6.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV6.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV6.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV6.Folder.self)
     }
 
     /// Samples added at the same moment (a seed, a merge) keep one order on every draw: by id.

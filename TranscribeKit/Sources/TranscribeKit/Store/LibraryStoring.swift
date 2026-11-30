@@ -63,9 +63,43 @@ public protocol LibraryStoring: AnyObject, Sendable {
     func setFavourite(id: UUID, _ isFavourite: Bool) throws
     func markSeen(id: UUID) throws
     func delete(id: UUID) throws                              // row, speakers, audio file; samples keep vectors
-    func createFolder(name: String) throws -> UUID
-    func renameFolder(id: UUID, name: String) throws
-    func deleteFolder(id: UUID) throws
+
+    // MARK: Tags (V6; a tag is a `Folder`, see `Tag`)
+    // Every tag write on a recording changes the recording's row in the same save, so sync's change detector picks
+    // the recording up the way it picks up a folder move.
+
+    /// Finds or makes the tag named `name` (trimmed; matched by `Folder.nameKey`, so "work " finds "Work"). Returns the
+    /// existing tag's id without saving when one matches (the oldest, when several do), else inserts a tag and saves.
+    /// Throws `StoreError.invalidName` for an empty name. Never touches a recording.
+    @discardableResult func createTag(name: String) throws -> UUID
+    /// Renames the tag (trimmed; `StoreError.invalidName` when empty). A name taken by another tag merges this tag into
+    /// that one: every recording with this tag gets the other tag instead (and keeps its primary tag on it when this
+    /// was the primary), then this tag is deleted; the surviving tag keeps its own name. A rename to the same name in
+    /// other letter case renames in place. Recordings are never deleted.
+    func renameTag(id: UUID, name: String) throws
+    /// Takes the tag off every recording (the next tag becomes the primary where it was), then deletes the tag.
+    /// Recordings are never deleted.
+    func deleteTag(id: UUID) throws
+    /// Sets the recording's tags. Every id new to the recording must name a tag on this device
+    /// (`StoreError.notFound` otherwise); ids the recording already carries whose tag has not arrived yet are kept,
+    /// since no screen can show them to remove. An empty set is a real "no tags". Saves only when something changed.
+    func setTags(recordingID: UUID, tagIDs: Set<UUID>) throws
+    /// Adds one tag to the recording (nothing when it already has it).
+    func addTag(_ tagID: UUID, toRecording recordingID: UUID) throws
+    /// Removes one tag from the recording (nothing when it does not have it).
+    func removeTag(_ tagID: UUID, fromRecording recordingID: UUID) throws
+    /// Finds or makes the tag named `name` (as `createTag`) and adds it to the recording, in one save: the picker's
+    /// "Add 'Client X'" row. Returns the tag's id.
+    @discardableResult func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID
+    /// Adds the tag to every listed recording in one save (Mac multi-select, drag onto a sidebar tag). Recordings that
+    /// no longer exist (deleted by sync while selected) are skipped; the tag must exist.
+    func addTag(_ tagID: UUID, toRecordings recordingIDs: [UUID]) throws
+    /// Removes the tag from every listed recording in one save. Missing recordings are skipped.
+    func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws
+
+    /// The legacy "Move to folder": replaces the recording's primary tag with `folderID` (its other tags stay), or
+    /// removes the primary tag for nil ("No folder"). A recording whose tags were never written here (pre-V6 data)
+    /// just changes its folder, exactly as before tags. Kept for the app until its folder UI is replaced by tags.
     func move(recordingID: UUID, toFolder folderID: UUID?) throws
 
     // MARK: Speakers and voices
@@ -115,6 +149,15 @@ public extension LibraryStoring {
 
     /// Stores that keep no downloaded audio (test doubles) have nothing to adopt.
     @discardableResult func adoptStrayDownloads() throws -> Int { 0 }
+
+    // MARK: Folder entry points (thin wrappers over the tag API, until the app's folder UI moves to tags)
+
+    /// `createTag(name:)`: a folder is a tag, so a name that exists returns that folder.
+    func createFolder(name: String) throws -> UUID { try createTag(name: name) }
+    /// `renameTag(id:name:)`, which merges on a taken name.
+    func renameFolder(id: UUID, name: String) throws { try renameTag(id: id, name: name) }
+    /// `deleteTag(id:)`: recordings are kept.
+    func deleteFolder(id: UUID) throws { try deleteTag(id: id) }
 
     /// Stores that do not keep labels (test doubles) throw.
     @discardableResult func setGroupLabel(_ ref: SampleGroupRef, text: String) throws -> UUID? {

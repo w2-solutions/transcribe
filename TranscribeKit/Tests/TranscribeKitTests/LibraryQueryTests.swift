@@ -45,10 +45,13 @@ struct LibraryQueryTests {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         let folder = Folder(name: "Project", createdAt: Seeds.Dates.a)
         container.mainContext.insert(folder)
-        let b = try #require(all.first { $0.id == Seeds.ID.recordingB })
-        b.folder = folder
+        // C's tags were never written, so its folder is its tag (as for every recording from before tags).
+        let c = try #require(all.first { $0.id == Seeds.ID.recordingC })
+        c.folder = folder
         try container.mainContext.save()
-        #expect(LibraryQuery(filter: .folder(folder.id)).apply(to: all).map(\.id) == [Seeds.ID.recordingB])
+        #expect(LibraryQuery(filter: .folder(folder.id)).apply(to: all).map(\.id) == [Seeds.ID.recordingC])
+        // A folder filter is a tag filter: B carries Ideas as its second tag.
+        #expect(LibraryQuery(filter: .folder(Seeds.ID.tagIdeas)).apply(to: all).map(\.id) == [Seeds.ID.recordingB])
         #expect(LibraryQuery(filter: .folder(UUID())).apply(to: all).isEmpty)
         #expect(LibraryQuery.folderChipTitle(filter: .folder(folder.id), folders: [(folder.id, "Project")]) == "Project")
         #expect(LibraryQuery.folderChipTitle(filter: .all, folders: [(folder.id, "Project")]) == "Folders")

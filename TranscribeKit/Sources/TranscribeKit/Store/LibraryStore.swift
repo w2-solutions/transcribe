@@ -720,35 +720,7 @@ public final class LibraryStore: LibraryStoring {
         context.delete(r)
     }
 
-    public func createFolder(name: String) throws -> UUID {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
-        let folder = Folder(name: trimmed, createdAt: clock.now)
-        context.insert(folder)
-        try context.save()
-        return folder.id
-    }
-
-    public func renameFolder(id: UUID, name: String) throws {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
-        try folder(id).name = trimmed
-        try context.save()
-    }
-
-    /// Recordings in the folder stay in the library (nullify).
-    public func deleteFolder(id: UUID) throws {
-        let f = try folder(id)
-        for r in f.recordings { r.folder = nil }
-        context.delete(f)
-        try context.save()
-    }
-
-    public func move(recordingID: UUID, toFolder folderID: UUID?) throws {
-        let r = try recording(recordingID)
-        r.folder = try folderID.map { try folder($0) }
-        try context.save()
-    }
+    // Tags (and the folder entry points that wrap them) are in `LibraryStore+Tags.swift`.
 
     // MARK: Speakers and voices
 

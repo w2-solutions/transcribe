@@ -199,8 +199,9 @@ struct LibraryReaderTests {
         try context.save()
         let items = try await all().items
         #expect(items[0].folder == "Work" && items[0].language == "en" && items[0].device == "Mac")
-        #expect(items[1].folder == nil && items[1].language == nil && items[1].device == "iPhone")
-        #expect(items[2].device == nil)
+        // B's folder is its primary tag in the seed (Work of Work and Ideas); C has no tag.
+        #expect(items[1].folder == "Work" && items[1].language == nil && items[1].device == "iPhone")
+        #expect(items[2].folder == nil && items[2].device == nil)
     }
 
     @Test func transcriptForNotReadyIsNil() async throws {

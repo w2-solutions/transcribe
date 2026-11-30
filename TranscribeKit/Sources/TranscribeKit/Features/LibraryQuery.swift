@@ -1,10 +1,13 @@
 import Foundation
+import SwiftData
 import TranscribeCore
 
 /// The Library filter chips (§6.1).
 public enum LibraryFilter: Hashable, Sendable {
     case all
     case favourites
+    /// Recordings that carry this tag (a folder before V6: `Recording.tagIDSet`, so the legacy folder counts).
+    /// Kept for the app's folder UI; new code uses `LibraryQuery.selectedTagIDs`, which combines with every filter.
     case folder(UUID)
     case unnamed
 
@@ -23,10 +26,14 @@ public enum LibraryFilter: Hashable, Sendable {
 public struct LibraryQuery: Equatable, Sendable {
     public var filter: LibraryFilter
     public var searchText: String
+    /// Tags a recording must all carry (AND: each chip narrows the list). Empty means no tag constraint. Combines with
+    /// `filter` and the search.
+    public var selectedTagIDs: Set<UUID>
 
-    public init(filter: LibraryFilter = .all, searchText: String = "") {
+    public init(filter: LibraryFilter = .all, searchText: String = "", selectedTagIDs: Set<UUID> = []) {
         self.filter = filter
         self.searchText = searchText
+        self.selectedTagIDs = selectedTagIDs
     }
 
     /// The trimmed, lower-cased search term; empty means "no search".
@@ -34,36 +41,105 @@ public struct LibraryQuery: Equatable, Sendable {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// True when a filter or a search term narrows the list (used to choose "No recordings match").
-    public var isNarrowing: Bool { filter != .all || !normalisedSearch.isEmpty }
+    /// True when a filter, a tag or a search term narrows the list (used to choose "No recordings match").
+    public var isNarrowing: Bool { filter != .all || !selectedTagIDs.isEmpty || !normalisedSearch.isEmpty }
 
-    /// Newest first; filtered by the chip, then by a case-insensitive `contains` on `searchText`.
+    /// Newest first; filtered by the chip and the selected tags, then by a case-insensitive `contains` on
+    /// `searchText`, the title or a tag's name. `tags` are the library's tags, for matching tag names; when nil and a
+    /// search term is set, they are fetched once from the recordings' context.
     @MainActor
-    public func apply(to recordings: [Recording]) -> [Recording] {
-        recordings
-            .filter(matches)
+    public func apply(to recordings: [Recording], tags: [Tag]? = nil) -> [Recording] {
+        let names = normalisedSearch.isEmpty ? [:] : Self.lowercasedNames(tags ?? Self.fetchTags(near: recordings))
+        return recordings
+            .filter { matches($0, tagNames: names) }
             .sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
     }
 
+    /// Whether the recording passes the chip, the selected tags and the search. `tagNames` maps tag ids to
+    /// lower-cased names for the search; when nil, the recording's own tags are resolved (one fetch).
     @MainActor
-    public func matches(_ recording: Recording) -> Bool {
+    public func matches(_ recording: Recording, tagNames: [UUID: String]? = nil) -> Bool {
         switch filter {
         case .all: break
         case .favourites: guard recording.isFavourite else { return false }
-        case .folder(let id): guard recording.folder?.id == id else { return false }
+        case .folder(let id): guard recording.hasTag(id) else { return false }
         case .unnamed: guard !recording.speakersNeedingName.isEmpty else { return false }
         }
+        if !selectedTagIDs.isEmpty, !selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }
         let term = normalisedSearch
         guard !term.isEmpty else { return true }
-        // searchText is stored lower-cased; the title is checked too so a fresh rename is always found.
+        // searchText is stored lower-cased; the title is checked too so a fresh rename is always found. Tag names are
+        // matched here, not stored in searchText, so renaming a tag never rewrites its recordings.
         if recording.searchText.contains(term) { return true }
-        return recording.displayTitle.lowercased().contains(term)
+        if recording.displayTitle.lowercased().contains(term) { return true }
+        if let tagNames {
+            return recording.effectiveTagIDs.contains { tagNames[$0]?.contains(term) == true }
+        }
+        return recording.tags.contains { $0.name.lowercased().contains(term) }
     }
 
     /// The Folders chip title: the selected folder's name, else "Folders".
     public static func folderChipTitle(filter: LibraryFilter, folders: [(id: UUID, name: String)]) -> String {
         if case .folder(let id) = filter, let folder = folders.first(where: { $0.id == id }) { return folder.name }
         return "Folders"
+    }
+
+    // MARK: Tags
+
+    /// The recordings grouped by tag, for "Group by tag": one section per tag that holds at least one of the
+    /// recordings, tags in display order (`Folder.displayOrder`: by name, case-insensitive, localized standard
+    /// compare), then "Untagged" (`tag == nil`) last, for recordings with no tag among `tags`. A recording with
+    /// several tags appears in each of its sections. Recordings keep their incoming order in every section. Tags with
+    /// no recordings are left out, and so is an empty "Untagged".
+    @MainActor
+    public static func groupedByTag(_ recordings: [Recording], tags: [Tag]) -> [TagSection] {
+        let byID = Dictionary(tags.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var members: [UUID: [Recording]] = [:]
+        var untagged: [Recording] = []
+        for r in recordings {
+            let known = Set(r.effectiveTagIDs).filter { byID[$0] != nil }
+            if known.isEmpty { untagged.append(r) }
+            for id in known { members[id, default: []].append(r) }
+        }
+        var sections = byID.values.sorted(by: Folder.displayOrder).compactMap { tag in
+            members[tag.id].map { TagSection(tag: tag, recordings: $0) }
+        }
+        if !untagged.isEmpty { sections.append(TagSection(tag: nil, recordings: untagged)) }
+        return sections
+    }
+
+    /// How many of the recordings carry each tag (written or derived from the folder). Tags no recording carries are
+    /// absent (read them as 0).
+    @MainActor
+    public static func tagCounts(_ recordings: [Recording]) -> [UUID: Int] {
+        var counts: [UUID: Int] = [:]
+        for r in recordings { for id in r.tagIDSet { counts[id, default: 0] += 1 } }
+        return counts
+    }
+
+    @MainActor
+    static func lowercasedNames(_ tags: [Tag]) -> [UUID: String] {
+        Dictionary(tags.map { ($0.id, $0.name.lowercased()) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    @MainActor
+    static func fetchTags(near recordings: [Recording]) -> [Tag] {
+        guard let context = recordings.lazy.compactMap(\.modelContext).first else { return [] }
+        return (try? context.fetch(FetchDescriptor<Tag>())) ?? []
+    }
+}
+
+/// One section of `LibraryQuery.groupedByTag`: a tag and its recordings, or "Untagged" when `tag` is nil.
+public struct TagSection: Identifiable {
+    /// nil: the "Untagged" section, always last.
+    public let tag: Tag?
+    public let recordings: [Recording]
+    /// The tag's id; nil for "Untagged".
+    public var id: UUID? { tag?.id }
+
+    public init(tag: Tag?, recordings: [Recording]) {
+        self.tag = tag
+        self.recordings = recordings
     }
 }
 

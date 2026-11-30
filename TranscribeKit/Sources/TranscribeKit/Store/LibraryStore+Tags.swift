@@ -1,0 +1,200 @@
+import Foundation
+import SwiftData
+import TranscribeCore
+
+/// Tags (schema V6; a tag is a `Folder`). Every method is one transaction with at most one save, like the rest of the
+/// store. A recording's tags are its `effectiveTagIDs`: `tagIDs` once written here, else its legacy folder. Writes keep
+/// three rules:
+///
+/// - A recording whose tags were never written here (`tagIDs == nil`, pre-V6 data) keeps nil whenever only its folder
+///   needs to change (a merge, a delete, a legacy move), so the upgrade never turns derived tags into written ones
+///   behind the user's back. Any other change writes the full set.
+/// - `Recording.folder` (the primary tag, the one folder builds before V6 show) always stays inside the written set:
+///   the tag the caller prefers, else the current primary, else the oldest tag on this device (`Folder.olderFirst`).
+/// - Ids of tags that have not arrived here are kept in a recording's list and skipped when it is shown.
+public extension LibraryStore {
+    @discardableResult
+    func createTag(name: String) throws -> UUID {
+        let trimmed = Self.trimmed(name)
+        guard !trimmed.isEmpty else { throw StoreError.invalidName }
+        if let existing = try existingTag(named: trimmed) { return existing.id }
+        let tag = Folder(name: trimmed, createdAt: clock.now)
+        context.insert(tag)
+        try context.save()
+        return tag.id
+    }
+
+    func renameTag(id: UUID, name: String) throws {
+        let trimmed = Self.trimmed(name)
+        guard !trimmed.isEmpty else { throw StoreError.invalidName }
+        let tag = try folder(id)
+        guard let survivor = try existingTag(named: trimmed, excluding: id) else {
+            guard tag.name != trimmed else { return }
+            tag.name = trimmed
+            try context.save()
+            return
+        }
+        // Merge into the tag that already has the name, as sync's same-name repair would; the survivor keeps its name.
+        var index = try tagIndex()
+        index[id] = nil
+        for r in try context.fetch(FetchDescriptor<Recording>()) where r.hasTag(id) || r.folder?.id == id {
+            if let ids = r.tagIDs {
+                var next = Set(ids)
+                next.remove(id)
+                next.insert(survivor.id)
+                writeTags(next, to: r, index: index, preferredPrimary: r.folder?.id == id ? survivor.id : nil)
+            } else {
+                r.folder = survivor
+            }
+        }
+        context.delete(tag)
+        try context.save()
+    }
+
+    func deleteTag(id: UUID) throws {
+        let tag = try folder(id)
+        var index = try tagIndex()
+        index[id] = nil
+        for r in try context.fetch(FetchDescriptor<Recording>()) where r.hasTag(id) || r.folder?.id == id {
+            if let ids = r.tagIDs {
+                writeTags(Set(ids).subtracting([id]), to: r, index: index)
+            } else {
+                r.folder = nil
+            }
+        }
+        context.delete(tag)
+        try context.save()
+    }
+
+    func setTags(recordingID: UUID, tagIDs: Set<UUID>) throws {
+        let r = try recording(recordingID)
+        let index = try tagIndex()
+        let current = Set(r.effectiveTagIDs)
+        for id in tagIDs where !current.contains(id) && index[id] == nil { throw StoreError.notFound("tag \(id)") }
+        let pending = current.filter { index[$0] == nil }
+        if changeTags(of: r, to: tagIDs.union(pending), index: index) { try context.save() }
+    }
+
+    func addTag(_ tagID: UUID, toRecording recordingID: UUID) throws {
+        let r = try recording(recordingID)
+        let index = try tagIndex()
+        guard index[tagID] != nil else { throw StoreError.notFound("tag \(tagID)") }
+        if changeTags(of: r, to: r.tagIDSet.union([tagID]), index: index) { try context.save() }
+    }
+
+    func removeTag(_ tagID: UUID, fromRecording recordingID: UUID) throws {
+        let r = try recording(recordingID)
+        if changeTags(of: r, to: r.tagIDSet.subtracting([tagID]), index: try tagIndex()) { try context.save() }
+    }
+
+    @discardableResult
+    func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID {
+        let trimmed = Self.trimmed(name)
+        guard !trimmed.isEmpty else { throw StoreError.invalidName }
+        let r = try recording(recordingID)
+        var index = try tagIndex()
+        var inserted = false
+        let tag: Folder
+        if let existing = try existingTag(named: trimmed) {
+            tag = existing
+        } else {
+            tag = Folder(name: trimmed, createdAt: clock.now)
+            context.insert(tag)
+            inserted = true
+        }
+        index[tag.id] = tag
+        let changed = changeTags(of: r, to: r.tagIDSet.union([tag.id]), index: index)
+        if changed || inserted { try context.save() }
+        return tag.id
+    }
+
+    func addTag(_ tagID: UUID, toRecordings recordingIDs: [UUID]) throws {
+        let index = try tagIndex()
+        guard index[tagID] != nil else { throw StoreError.notFound("tag \(tagID)") }
+        var changed = false
+        for r in try recordings(recordingIDs) {
+            changed = changeTags(of: r, to: r.tagIDSet.union([tagID]), index: index) || changed
+        }
+        if changed { try context.save() }
+    }
+
+    func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws {
+        let index = try tagIndex()
+        var changed = false
+        for r in try recordings(recordingIDs) {
+            changed = changeTags(of: r, to: r.tagIDSet.subtracting([tagID]), index: index) || changed
+        }
+        if changed { try context.save() }
+    }
+
+    func move(recordingID: UUID, toFolder folderID: UUID?) throws {
+        let r = try recording(recordingID)
+        let target = try folderID.map { try folder($0) }
+        guard let ids = r.tagIDs else {
+            guard r.folder?.id != folderID else { return }
+            r.folder = target
+            try context.save()
+            return
+        }
+        var next = Set(ids)
+        if let primary = r.folder?.id { next.remove(primary) }
+        if let target { next.insert(target.id) }
+        let before = (ids, r.folder?.id)
+        writeTags(next, to: r, index: try tagIndex(), preferredPrimary: target?.id)
+        if before != (r.tagIDs ?? [], r.folder?.id) { try context.save() }
+    }
+}
+
+extension LibraryStore {
+    /// Every tag on this device by id.
+    func tagIndex() throws -> [UUID: Folder] {
+        Dictionary(try context.fetch(FetchDescriptor<Folder>()).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// The tag whose name is `name` by `Folder.nameKey` (the oldest when several are: a library from before tags, or
+    /// with sync off, can hold two "Work" folders), other than `excluding`.
+    func existingTag(named name: String, excluding: UUID? = nil) throws -> Folder? {
+        let key = Folder.nameKey(name)
+        return try context.fetch(FetchDescriptor<Folder>())
+            .filter { $0.id != excluding && Folder.nameKey($0.name) == key }
+            .sorted(by: Folder.olderFirst)
+            .first
+    }
+
+    /// The listed recordings that exist; missing ones are skipped.
+    func recordings(_ ids: [UUID]) throws -> [Recording] {
+        let wanted = Set(ids)
+        return try context.fetch(FetchDescriptor<Recording>(predicate: #Predicate { wanted.contains($0.id) }))
+    }
+
+    /// Gives the recording the tag set `next` when it differs from what it has now (written or derived from its
+    /// folder). Returns whether anything changed; does not save.
+    @discardableResult
+    func changeTags(of r: Recording, to next: Set<UUID>, index: [UUID: Folder]) -> Bool {
+        guard next != r.tagIDSet else { return false }
+        writeTags(next, to: r, index: index)
+        return true
+    }
+
+    /// Writes `ids` as the recording's tags (sorted by `uuidString`, so the list is the same on every device whatever
+    /// order they were added in) and keeps its primary tag (`folder`) inside them: `preferredPrimary` when it is in the
+    /// set and on this device, else the current primary when still in the set, else the oldest tag in the set that is
+    /// on this device (`Folder.olderFirst`, as sync's same-name repair orders tags), else none. Does not save.
+    ///
+    /// Sync's apply and merge (and its same-name repair) use this too, so a recording's primary tag follows the same
+    /// rule whoever wrote the set.
+    func writeTags(_ ids: Set<UUID>, to r: Recording, index: [UUID: Folder], preferredPrimary: UUID? = nil) {
+        let sorted = ids.sorted { $0.uuidString < $1.uuidString }
+        if r.tagIDs != sorted { r.tagIDs = sorted }
+        let primary = Self.primaryTagID(preferred: preferredPrimary, current: r.folder?.id, among: ids, index: index)
+        if r.folder?.id != primary { r.folder = primary.flatMap { index[$0] } }
+    }
+
+    /// The primary-tag rule of `writeTags`, pure.
+    nonisolated static func primaryTagID(preferred: UUID?, current: UUID?, among ids: Set<UUID>,
+                                         index: [UUID: Folder]) -> UUID? {
+        if let preferred, ids.contains(preferred), index[preferred] != nil { return preferred }
+        if let current, ids.contains(current), index[current] != nil { return current }
+        return ids.compactMap { index[$0] }.sorted(by: Folder.olderFirst).first?.id
+    }
+}
