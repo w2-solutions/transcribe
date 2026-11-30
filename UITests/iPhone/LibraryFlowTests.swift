@@ -62,6 +62,29 @@ final class LibraryFlowTests: FlowTestCase {
         app.assertCount(0, of: AX.Library.card)
     }
 
+    /// Search matches tag names too (B is the only recording tagged Ideas).
+    @MainActor func testSearchMatchesTagNames() {
+        let app = UITestApp.launch(seed: "library")
+        app.waitFor(AX.Library.card(2), timeout: 20)
+        app.element(AX.Library.searchButton).press()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "The search field should appear")
+        field.press()
+        field.typeText("Ideas")
+        app.assertCount(1, of: AX.Library.card)
+        Wait.label(app.element(AX.Library.cardStatus(0)), contains: "tagged Ideas")
+    }
+
+    /// An empty library (setup done) shows two quiet lines and no chip bar: nothing to filter yet.
+    @MainActor func testEmptyLibrary() {
+        let app = UITestApp.launch(seed: "empty")
+        Wait.label(app.waitFor(AX.Library.emptyState, timeout: 20), contains: "No recordings yet")
+        XCTAssertFalse(app.element(AX.Library.filterBar).exists, "No chip bar without favourites or tags")
+        XCTAssertFalse(app.element(AX.Library.modelsCard).exists, "No setup card once setup is done")
+        XCTAssertFalse(app.element(AX.Library.card(0)).exists)
+        app.waitFor(AX.Library.recordButton)
+    }
+
     /// The title menu holds the rare actions: Group by tag (the same setting as the chip bar's toggle), Manage tags…
     /// and Import audio file….
     @MainActor func testTitleMenu() {
