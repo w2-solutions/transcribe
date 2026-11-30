@@ -22,6 +22,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Mac release | `mac-release.md` | "Building and releasing the Mac app" (Release, DMG, signing), "Publishing the Mac app", "Team access: Tom shipping like Liam" |
 | Model setup | `model-setup.md` | "Setup after install or update" |
 | iPhone build and TestFlight | `iphone-build-testflight.md` | "Building and installing on the iPhone", "Releasing the iPhone app to TestFlight" |
+| iPhone models as an asset pack (prototype) | `iphone-models-pack.md` | The `TRANSCRIBE_MODELS=pack` build (off by default), the pack id, the fetcher, the stable folder, what was measured through TestFlight |
 
 Keeping it this way:
 

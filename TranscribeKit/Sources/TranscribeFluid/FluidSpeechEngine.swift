@@ -14,6 +14,12 @@ import TranscribeCore
 /// written. `FluidRuntime.lockDown()` puts FluidAudio in offline mode before any loader runs. Every prepare writes
 /// one `PrepareRecord` (per-stage timings) to `prepareLog` when there is one, and a summary line to the unified log.
 ///
+/// Prototype (2026-11-30): a build whose models are not in the app passes a `SpeechModelsFetcher`. The first prepare
+/// then asks it for the models root before the first stage (`PrepareEvent.downloading` while it downloads) and loads
+/// from the folder it returns; until that has worked once in the process the status reads installed (a prepare may
+/// run) or failed with the fetcher's message, and `paths` still points at the root given to `init`. FluidAudio
+/// itself never downloads anything either way.
+///
 /// Progress: `prepareModels(onEvent:)` sends a `PreparePlan` (expected seconds per stage, from `PrepareEstimates` and
 /// the prepare log) and a started/finished pair per stage, to the caller that started the prepare only.
 ///
@@ -51,8 +57,18 @@ public actor FluidSpeechEngine: SpeechEngine {
         kind: .fluid, asrDisplayName: "Parakeet", asrModelID: FluidModelPaths.asrModelID,
         embeddingModel: .communityOneResNet34)
 
-    public nonisolated let paths: FluidModelPaths
-    let modelsRoot: URL
+    /// Where the models are read from: the root given to `init`, or the fetcher's once it has returned one.
+    public nonisolated var paths: FluidModelPaths { pathsBox.withLock { $0 } }
+    private let pathsBox: Mutex<FluidModelPaths>
+    nonisolated var modelsRoot: URL { paths.root }
+    /// Gets the models onto the device when they are not in the app; nil when they ship in the bundle.
+    private let fetcher: (any SpeechModelsFetcher)?
+    /// `paths` is where the models really are: always without a fetcher, else once the fetcher has returned.
+    private var modelsResolved: Bool
+    /// Why the last fetch failed, worded for the user; cleared by the next prepare.
+    private var fetchFailure: String?
+    /// How long the fetch of the running prepare took and whether it downloaded (for its `PrepareRecord`).
+    private var lastFetch: (seconds: Double, downloaded: Bool)?
     /// Where each prepare's `PrepareRecord` is appended (`<AppPaths.root>/prepare-log.jsonl`), or nil to only log it.
     let prepareLog: URL?
     /// The last prepare's record (tests).
@@ -98,15 +114,17 @@ public actor FluidSpeechEngine: SpeechEngine {
     static let minimumASRSeconds = ASRConstants.minimumAudioDurationSeconds
 
     /// No I/O: the app builds this engine even for fake-engine runs. `prepareLog` is only written by a prepare.
-    public init(modelsRoot: URL, prepareLog: URL? = nil, activity: AppActivity = AppActivity()) {
-        self.init(modelsRoot: modelsRoot, prepareLog: prepareLog, activity: activity,
+    public init(modelsRoot: URL, fetcher: (any SpeechModelsFetcher)? = nil, prepareLog: URL? = nil,
+                activity: AppActivity = AppActivity()) {
+        self.init(modelsRoot: modelsRoot, fetcher: fetcher, prepareLog: prepareLog, activity: activity,
                   captureFactory: { MicrophoneCapture() }, sourceFactory: Self.makeCaptureSource)
     }
 
     /// Tests inject a scripted capture source, a Neural Engine probe and a hook between a stage's work and its
     /// verdict. `captureFactory` makes microphone sources; `sourceFactory`, when given, makes every source instead
     /// (Mac audio tests). Without it, Mac audio uses the real sources.
-    init(modelsRoot: URL, prepareLog: URL? = nil, activity: AppActivity = AppActivity(),
+    init(modelsRoot: URL, fetcher: (any SpeechModelsFetcher)? = nil, prepareLog: URL? = nil,
+         activity: AppActivity = AppActivity(),
          afterStageWork: (@Sendable (String) async -> Void)? = nil,
          neuralEngineProbe: @escaping @Sendable () -> Bool = { PrepareLog.neuralEngineAvailable() },
          captureFactory: @escaping @Sendable () -> any CaptureSource,
@@ -115,8 +133,9 @@ public actor FluidSpeechEngine: SpeechEngine {
         self.activity = activity
         self.afterStageWork = afterStageWork
         self.neuralEngineProbe = neuralEngineProbe
-        self.modelsRoot = modelsRoot
-        self.paths = FluidModelPaths(root: modelsRoot)
+        self.pathsBox = Mutex(FluidModelPaths(root: modelsRoot))
+        self.fetcher = fetcher
+        self.modelsResolved = fetcher == nil
         self.prepareLog = prepareLog
         self.captureFactory = sourceFactory ?? { sources, stems in
             sources == .microphone ? captureFactory() : Self.makeCaptureSource(sources, stems)
@@ -163,6 +182,8 @@ public actor FluidSpeechEngine: SpeechEngine {
     public func modelStatus() async -> ModelStatus {
         if isReady { return .ready }
         if prepareTask != nil { return .preparing }
+        // Not fetched yet in this process: a prepare may run (it fetches first), unless the last fetch failed.
+        if !modelsResolved { return fetchFailure.map { .failed($0) } ?? .installed }
         guard paths.allInstalled else { return .failed(ModelStatus.missingFromAppMessage) }
         if let loadFailure { return .failed(loadFailure) }
         return .installed
@@ -178,9 +199,9 @@ public actor FluidSpeechEngine: SpeechEngine {
             do { try await prepareTask.value } catch { throw FluidErrorMapping.engineError(error) }
             return
         }
-        guard paths.allInstalled else { throw EngineError.modelsMissing }
+        if modelsResolved { guard paths.allInstalled else { throw EngineError.modelsMissing } }
         eventSink = onEvent
-        let task = Task { try await self.loadAndWarmUp() }
+        let task = Task { try await self.fetchThenLoad() }
         prepareTask = task
         defer { prepareTask = nil; eventSink = nil }
         do {
@@ -201,6 +222,45 @@ public actor FluidSpeechEngine: SpeechEngine {
         }
     }
 
+    /// The prepare's work: fetch the models first when this build has a fetcher and it has not returned a root in
+    /// this process yet, then load them.
+    private func fetchThenLoad() async throws {
+        if !modelsResolved, let fetcher { try await fetchModels(with: fetcher) }
+        guard paths.allInstalled else { throw EngineError.modelsMissing }
+        try await loadAndWarmUp()
+    }
+
+    /// Asks the fetcher for the models root and reads the models from there from now on. A failure is kept as the
+    /// status's reason until the next prepare and thrown as `EngineError.failed` with the fetcher's message; a
+    /// cancellation is a pause, as for a stage. A root whose files are incomplete fails the same way.
+    private func fetchModels(with fetcher: any SpeechModelsFetcher) async throws {
+        fetchFailure = nil
+        let clock = ContinuousClock()
+        let start = clock.now
+        let sink = eventSink
+        let downloaded = Mutex(false)
+        do {
+            let root = try await fetcher.fetch(onProgress: { fraction in
+                downloaded.withLock { $0 = true }
+                sink?(.downloading(fraction: fraction))
+            })
+            let fetched = FluidModelPaths(root: root)
+            guard fetched.allInstalled else { throw SpeechModelsFetchError.incomplete }
+            pathsBox.withLock { $0 = fetched }
+            modelsResolved = true
+            let seconds = PrepareLog.seconds(clock.now - start)
+            let didDownload = downloaded.withLock { $0 }
+            lastFetch = (seconds, didDownload)
+            log.notice("Speech models fetched in \(seconds, format: .fixed(precision: 2)) s (downloaded: \(didDownload, privacy: .public))")
+        } catch {
+            if Self.isCancellation(error) { throw error }
+            let message = (error as? SpeechModelsFetchError)?.message ?? SpeechModelsFetchError.downloadFailed.message
+            fetchFailure = message
+            log.error("Fetching the speech models failed: \(FluidErrorMapping.describe(error), privacy: .public)")
+            throw EngineError.failed(message)
+        }
+    }
+
     /// Load every model (compiling for the Neural Engine on first use after an install), then a 1 s silent warm-up
     /// transcription. One `PrepareRecord` is written whatever the outcome.
     private func loadAndWarmUp() async throws {
@@ -211,6 +271,15 @@ public actor FluidSpeechEngine: SpeechEngine {
         record.backgroundInference = activity.backgroundInference
         record.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         if hasPaused { record.resumesPause = true }
+        if fetcher != nil {
+            record.modelsSource = "fetched"
+            record.modelsRoot = paths.root.path
+        }
+        if let fetch = lastFetch {
+            record.fetchSeconds = fetch.seconds
+            record.fetchDownloaded = fetch.downloaded
+            lastFetch = nil
+        }
         func finish(_ outcome: String) {
             record.outcome = outcome
             record.nemotronWarmUpOK = nemotronLoaded

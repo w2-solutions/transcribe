@@ -56,6 +56,10 @@ public struct PreparePlan: Sendable, Equatable {
 /// What a running prepare reports (`SpeechEngine.prepareModels(onEvent:)`): a plan, then a started/finished pair per
 /// stage. A stage that throws or is refused sends no `stageFinished`.
 public enum PrepareEvent: Sendable, Equatable {
+    /// The models are being downloaded first (`SpeechModelsFetcher`; only a build whose models are not in the app,
+    /// and only when they are not on the device yet). Sent before the plan, as often as the download reports:
+    /// 0...1, or nil while the size is not known.
+    case downloading(fraction: Double?)
     case planned(PreparePlan)
     case stageStarted(PrepareStage)
     /// The stage's work returned: its compile is done, whether or not its models were kept.
