@@ -8,7 +8,7 @@ paths:
 
 # iPhone speech models as an asset pack (prototype)
 
-A prototype on the branch `iphone-models-asset-pack` (2026-11-30, at Liam's request): the iPhone's speech models as an Apple-hosted Background Assets pack instead of files in the app, so an app update does not download them again. Not released and not decided: by default every build still ships its models in the app, as `CLAUDE.md` says ("Models ship in the app"). Read this before building, uploading or testing a pack build. The always-loaded rules, and the index of the other rule files, are in `CLAUDE.md`.
+A prototype on the branch `iphone-models-asset-pack` (2026-11-30, at Liam's request): the iPhone's speech models as an Apple-hosted Background Assets pack instead of files in the app, so an app update does not download them again. Not released and not decided: by default every build still ships its models in the app, as `CLAUDE.md` says ("Models ship in the app"). Run against TestFlight on 2026-11-30 (see "Measured"): an update no longer downloads the models, but every launch then sets the models up again (about 25 to 30 s), so it is not ready to adopt. Read this before building, uploading or testing a pack build. The always-loaded rules, and the index of the other rule files, are in `CLAUDE.md`.
 
 ## Why
 
@@ -41,21 +41,29 @@ A TestFlight update downloads the whole app again, models included: 697.7 MB for
 - `swift test` (all suites passed on 2026-11-30): `SetupProgress` (the download's line and share, the stages after it, a pause during it, no download), and `FluidEngineNoModelsTests` (a fetcher that fails, a fetched folder without models). Gated, with the real models: `FluidEngineTests` 11b prepares from a fetched root and transcribes (passed on the Mac, 14.8 s).
 - Checked by hand on 2026-11-30: the simulator Debug build; the Mac Debug build (compiled without signing, not launched); a Release device build with `TRANSCRIBE_MODELS=pack` and no signing (27 MB, no `BundledModels`, the right `TranscribeModelsPack`, the extension in `Extensions/`); the three guard failures of `check-models.sh`; `models-pack.sh build` (648 MB, every path under `Contents/SpeechModels-c523cdb2/`).
 
-## The test still to run (needs Liam: it uploads to App Store Connect)
+## Measured on the iPhone 15 through TestFlight (2026-11-30, on mobile data)
 
-1. `./scripts/models-pack.sh build`, then `./scripts/models-pack.sh upload dist/SpeechModels-c523cdb2.aar` (a 648 MB upload). Wait for "Ready for Internal Testing".
-2. `gh workflow run testflight.yml --ref iphone-models-asset-pack -f models=pack` (W2 Team gets the build).
-3. Update the phone in TestFlight with the byte counter running (pymobiledevice3's `pcapd` over USB, as on 2026-11-30). This update comes from a build with the models inside, so the app itself should download the pack at first launch: check the "Downloading speech models" card, that setup finishes, and a transcription.
-4. Upload a second pack build the same way and update again. The result that matters: the App Store process downloads tens of MB, not about 700, nothing downloads the pack again, and the app is ready after the usual setup.
-5. Copy the prepare log: `fetchDownloaded` false on the later launches, and a relaunch of the same build still sets up in about a second.
+Bytes counted per process from the phone's packet headers over USB (pymobiledevice3's `pcapd`), as for the 697.7 MB measurement.
 
-To go back: upload a normal build (`models=bundle`) with a higher build number. The pack then stays on the phone (see below).
+- The pack: `models-pack.sh upload` took 4 minutes from start to `READY_FOR_TESTING` (version 1 of `SpeechModels-c523cdb2`), with no review for internal testing.
+- 0.3.7 (118, models inside) to 0.3.7 (120, the first pack build): the App Store process (`appstored`) received 5.9 MB. Nothing downloaded the pack with the update, as `firstInstallation` says; once the app was opened, the system's `backgroundassets` process received 695 MB.
+- 0.3.7 (120) to 0.3.7 (121), the same code and the same pack: `appstored` received 5.9 MB and `backgroundassets` 0.01 MB. The app found the pack on the phone in 0.16 s (`fetchDownloaded` false) and set up in 32.2 s, a usual cold setup after an update.
+- Core ML loads all three models from the folder `AssetPackManager.url(for:)` returns.
+- **The problem: a relaunch is not warm.** A second launch of build 120 set up in 28.5 s (Parakeet 26.0 s) where a build with the models inside takes 0.4 to 1.1 s; its plan expected every stage warm. So with the pack, every launch compiles Parakeet for the Neural Engine again. Not yet known why: the phone's log hides the folder's path, so whether it differs between launches is unconfirmed. The pack is not stored in the app group's container (that holds only Background Assets' own small files).
+- Signing: automatic signing with the API key registered the extension's App ID and turned App Groups on for it, but assigned no group, and the archive failed ("doesn't match the entitlements file's value for the com.apple.security.application-groups entitlement"). The group was ticked by hand in the developer portal (Identifiers, `ai.w2solutions.transcribe.AssetDownloader`, App Groups, Edit); the next run signed and uploaded. Build 119 was used by the failed run.
+
+After this test the phone, and every W2 Team tester who updated, is on pack build 121. To go back: upload a normal build (`models=bundle`) with a higher build number. The pack then stays on the phone (see "Open decisions").
+
+## Next
+
+1. Find out why a relaunch is cold: log the folder `url(for:)` returns in the prepare record, and try loading from a folder that stays the same between launches (a copy-on-write clone of the pack's folder in the app's own storage, made once per pack id). `CLAUDE.md`'s "do not rebuild" of the stable-copy route was about the cold setup after an install, which no folder avoids; this is about the launches in between.
+2. The first launch after the download: the app was not running when the download ended on 2026-11-30, and no prepare was recorded until it was launched again. See whether setup carries on by itself when the app stays in front, and what happens when it does not.
 
 ## Not yet verified (as of 2026-11-30)
 
-- Everything that needs Apple: the pack upload and its processing; whether automatic signing with the API key registers the extension's App ID and the app group capability by itself; the download with a first install; the app's own download and its progress; that an update leaves the pack alone; behaviour offline at the first launch; cellular rules for the pack; App Review (the first App Store submission must include the pack).
-- That Core ML loads the models from the folder `AssetPackManager.url(for:)` returns, and that a relaunch stays warm there: the URL is only promised for the life of the process, and if it differs between launches the compiled models may be compiled again each time.
-- The setup card during a download has not been seen in a running app, and no UI test covers it (the fake engine has no download).
+- With a first install (not an update): that the pack downloads as part of installing the app. Behaviour offline at the first launch; cellular rules for the pack (it downloaded over mobile data on 2026-11-30 without asking); App Review (the first App Store submission must include the pack).
+- Why a relaunch is cold with the pack (see "Measured"), and that the first launch finishes setup by itself after its download.
+- The setup card during a download: Liam saw it downloading on 2026-11-30, but its wording, bar and end were not checked, and no UI test covers it (the fake engine has no download).
 - A `bundle` build with the three Background Assets keys and the extension on a real phone (a Debug install, a TestFlight build): expected to do nothing, not tried. Nor a `TRANSCRIBE_SYNC=NO` device build with the extension.
 - Of the UI tests, only `SmokeTests` and `FirstRunFlowTests` were run with this branch (7 tests on an iOS 27 simulator, passed 2026-11-30): the app installs and launches with the extension inside, and the setup card behaves as before. The other iPhone UI tests and the Mac UI tests have not been rerun.
 
