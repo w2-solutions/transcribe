@@ -133,6 +133,9 @@ enum AX {
         static func turnMark(_ i: Int) -> String { "transcript.turn.\(i).mark" }        // bookmark glyph
         /// The Mac audio glyph beside a turn's chip, for a speaker heard through Mac audio (label "Heard through Mac audio").
         static func turnSource(_ i: Int) -> String { "transcript.turn.\(i).source" }
+        /// The speaker's colour bar down a turn (round 3; label "Speaker colour", value the colour's name, "Cyan").
+        /// Hidden while VoiceOver or Switch Control runs.
+        static func turnBar(_ i: Int) -> String { "transcript.turn.\(i).bar" }
         static let copyButton = "transcript.copyButton"
         static let copiedToast = "transcript.copiedToast"
         // Redesign (F0): the speakers line, tags in the header, the ask's dismiss, Back to now, the Copy menu and

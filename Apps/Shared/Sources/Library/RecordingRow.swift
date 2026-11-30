@@ -184,8 +184,30 @@ struct RecordingRow: View {
                 .foregroundStyle(DS.Colour.destructive)
                 .lineLimit(1)
         case .ready:
-            metaText(speakerText)
+            speakerLine
         }
+    }
+
+    /// "Liam and 1 other" with each named person in their colour's text shade (round 3); the joining words and "1 other"
+    /// stay secondary. VoiceOver reads the row summary, which is unchanged.
+    private var speakerLine: some View {
+        let parts = LibraryRowText.speakerParts(of: recording)
+        let text = parts.reduce(Text(verbatim: "")) { line, part in
+            switch part {
+            case .person(let name, let slot, _):
+                let name = Text(verbatim: name)
+                    .foregroundStyle(slot.map { SpeakerPalette.colour(slot: $0).text } ?? DS.Colour.secondary)
+                    .fontWeight(.medium)
+                return Text("\(line)\(name)")
+            case .text(let string):
+                return Text("\(line)\(Text(verbatim: string))")
+            }
+        }
+        return text
+            .font(DS.Typo.listMeta)
+            .foregroundStyle(DS.Colour.secondary)
+            .lineLimit(isLarge ? 2 : 1)
+            .truncationMode(.tail)
     }
 
     private func metaText(_ text: String) -> some View {

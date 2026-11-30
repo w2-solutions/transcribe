@@ -11,10 +11,11 @@ struct TurnHighlights: Equatable {
     static let none = TurnHighlights()
 }
 
-/// One speaker turn of the ready transcript (redesign §2.3.3, §4.9): a header line (the speaker's dot and name when
-/// the speaker changes, the Mac audio and bookmark glyphs, the time at the trailing edge), then the text. Tapping
-/// anywhere on the turn plays from its start (and pauses when it is already playing); the name and the time are
-/// their own buttons and win over that tap. The playing turn has a 3 pt accent bar in the margin.
+/// One speaker turn of the ready transcript (redesign §2.3.3, §4.9; round 3): a 3 pt bar in the speaker's colour down
+/// the whole turn's leading edge (every turn, also where the name is not repeated), a header line (the speaker's name
+/// in their colour when the speaker changes, the Mac audio and bookmark glyphs, the time at the trailing edge), then
+/// the text in ink. Tapping anywhere on the turn plays from its start (and pauses when it is already playing); the
+/// name and the time are their own buttons and win over that tap. The playing turn sits on a soft accent wash.
 ///
 /// Equatable on its values only: the list applies `.equatable()`, so a playback tick that moves the highlight
 /// re-renders just the rows whose highlight changed. Taps go through the shared `actions` box, which always holds
@@ -76,24 +77,19 @@ struct TurnRow: View, Equatable {
                 .accessibilitySortPriority(2)
         }
         .background {
-            // The pressed flash after a tap, and the Mac's hover: a quiet fill bleeding 8 pt past the text.
-            RoundedRectangle(cornerRadius: flash ? 12 : 8, style: .continuous)
-                .fill(DS.Colour.neutralFill)
-                .padding(.horizontal, -8)
+            // The playing turn's wash (accent, soft enough that the now-playing phrase's own mark still reads on it),
+            // the pressed flash after a tap, and the Mac's hover: one rounded fill that reaches from just outside the
+            // speaker bar to 8 pt past the text, so the bar always sits inside it.
+            RoundedRectangle(cornerRadius: flash ? 12 : 10, style: .continuous)
+                .fill(flash || (isHovered && canPlay && !isPlayingTurn) ? DS.Colour.neutralFill : Self.playingWash)
+                .padding(.leading, -Self.washLeading)
+                .padding(.trailing, -8)
                 .padding(.vertical, -6)
-                .opacity(flash || (isHovered && canPlay) ? 1 : 0)
+                .opacity(flash || isPlayingTurn || (isHovered && canPlay) ? 1 : 0)
+                .animation(.easeOut(duration: 0.2), value: isPlayingTurn)
                 .accessibilityHidden(true)
         }
-        .overlay(alignment: .leading) {
-            if isPlayingTurn {
-                Capsule(style: .continuous)
-                    .fill(DS.Colour.accent)
-                    .frame(width: 3)
-                    .offset(x: -10)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
-            }
-        }
+        .overlay(alignment: .leading) { speakerBar }
         .contentShape(Rectangle())
         // Always reported: without the audio here the screen pulses the bottom slot; while recording it does nothing.
         .onTapGesture { onPlay() }
@@ -151,14 +147,10 @@ struct TurnRow: View, Equatable {
         HStack(spacing: 8) {
             if showsSpeaker, let speaker {
                 Button { onChip() } label: {
-                    HStack(spacing: 6) {
-                        SpeakerDot(slot: speaker.slot)
-                        Text(speaker.chipStyle == .suggested ? "\(speaker.chipName)?" : speaker.chipName)
-                            .font(DS.Typo.subheadline.weight(.semibold))
-                            .foregroundStyle(speaker.isLabelled ? SpeakerPalette.colour(slot: speaker.slot).text
-                                             : DS.Colour.secondary)
-                            .lineLimit(1)
-                    }
+                    Text(speaker.chipStyle == .suggested ? "\(speaker.chipName)?" : speaker.chipName)
+                        .font(DS.Typo.subheadline.weight(Self.nameWeight(speaker)))
+                        .foregroundStyle(Self.nameColour(speaker))
+                        .lineLimit(1)
                     .frame(minHeight: DS.Space.hit)
                     .contentShape(Rectangle())
                 }
@@ -221,6 +213,44 @@ struct TurnRow: View, Equatable {
         }
     }
 
+    // MARK: Speaker colour
+
+    /// The speaker's bar down the turn's leading edge (round 3): 3 pt, in the speaker's dot colour, on every turn
+    /// that has a speaker (also where the name is not repeated), hanging in the reading column's margin so the text
+    /// keeps its measure. A suggested speaker ("Karan?") draws in its own slot, like its dashed chip, never in the
+    /// suggested person's colour. While VoiceOver or Switch Control runs it is hidden; otherwise it is an element
+    /// (`transcript.turn.<i>.bar`, value the colour's name) so UI tests can check it.
+    @ViewBuilder private var speakerBar: some View {
+        if let speaker {
+            Capsule(style: .continuous)
+                .fill(SpeakerPalette.colour(slot: speaker.slot).dot)
+                .frame(width: Self.barWidth)
+                .padding(.vertical, 1)
+                .offset(x: -Self.barInset)
+                .modifier(BarAccessibility(index: index, colourName: SpeakerPalette.name(slot: speaker.slot)))
+        }
+    }
+
+    static let barWidth: CGFloat = 3
+    /// From the text's leading edge to the bar's leading edge (the bar sits in the 20 pt margin).
+    static let barInset: CGFloat = 12
+    /// The playing wash and the flash reach this far left of the text: 4 pt past the bar.
+    static let washLeading: CGFloat = 16
+
+    /// The playing turn's wash: accent at 6% (light) / 11% (dark), under the phrase mark's 10%.
+    static let playingWash = Color.adaptive(light: Color(hex: 0x2457F5, opacity: 0.06),
+                                            dark: Color(hex: 0x5B82FF, opacity: 0.11))
+
+    /// Every speaker's name is drawn in its colour's text shade; a suggestion ("Karan?") stays secondary, as before.
+    static func nameColour(_ s: TranscriptSpeaker) -> Color {
+        s.chipStyle == .suggested ? DS.Colour.secondary : SpeakerPalette.colour(slot: s.slot).text
+    }
+
+    /// A person (named or recognised) is semibold; an unnamed voice ("Speaker 2") regular, lighter.
+    static func nameWeight(_ s: TranscriptSpeaker) -> Font.Weight {
+        s.chipStyle == .unnamed ? .regular : .semibold
+    }
+
     private func chipHint(_ s: TranscriptSpeaker) -> String {
         switch s.chipStyle {
         case .unnamed: "Name this speaker"
@@ -241,6 +271,27 @@ private struct ChangeSpeakerAction: ViewModifier {
             content.accessibilityAction(named: CopyControl.title("Change speaker…", mac: "Change Speaker…"), perform)
         } else {
             content
+        }
+    }
+}
+
+/// The speaker bar is decoration for VoiceOver and Switch Control (the turn already names its speaker); without them
+/// it is an element with an identifier and the colour's name, which UI tests read.
+private struct BarAccessibility: ViewModifier {
+    let index: Int
+    let colourName: String
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+
+    func body(content: Content) -> some View {
+        if voiceOver || switchControl {
+            content.accessibilityHidden(true)
+        } else {
+            content
+                .accessibilityElement()
+                .accessibilityLabel("Speaker colour")
+                .accessibilityValue(colourName)
+                .accessibilityIdentifier(AX.Transcript.turnBar(index))
         }
     }
 }
