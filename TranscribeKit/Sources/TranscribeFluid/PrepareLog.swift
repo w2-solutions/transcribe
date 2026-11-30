@@ -89,6 +89,9 @@ struct PrepareRecord: Codable, Sendable, Equatable {
     /// (false: they were on the device already). Only on the prepare that fetched.
     var fetchSeconds: Double?
     var fetchDownloaded: Bool?
+    /// The folder a build with fetched models loaded them from (the stable folder, or the pack's own if cloning
+    /// failed), to see whether it stays the same from launch to launch.
+    var modelsRoot: String?
 
     /// A record for a prepare starting now.
     static func begin(at date: Date = Date()) -> PrepareRecord {

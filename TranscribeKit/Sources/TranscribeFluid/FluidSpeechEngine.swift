@@ -271,7 +271,10 @@ public actor FluidSpeechEngine: SpeechEngine {
         record.backgroundInference = activity.backgroundInference
         record.lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
         if hasPaused { record.resumesPause = true }
-        if fetcher != nil { record.modelsSource = "fetched" }
+        if fetcher != nil {
+            record.modelsSource = "fetched"
+            record.modelsRoot = paths.root.path
+        }
         if let fetch = lastFetch {
             record.fetchSeconds = fetch.seconds
             record.fetchDownloaded = fetch.downloaded
