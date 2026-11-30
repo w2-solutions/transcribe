@@ -8,7 +8,7 @@ import SwiftUI
 /// | filled (named) | slot fill | none | slot text |
 /// | autoLabelled | slot fill | none | slot text, then a 9 pt `checkmark` in `secondary` inside the capsule |
 /// | suggested | clear | 1 pt dashed [3,2] slot colour | slot text, "Karan?" |
-/// | unnamed | clear | 1 pt dashed [3,2] slot colour at 45% (100% Increase Contrast) | `secondary` |
+/// | unnamed | clear | 1 pt dashed [3,2] slot colour at 45% (dark 70%, Increase Contrast 100%) | `secondary` |
 ///
 /// Every style leads with the slot dot; 13 pt semibold; padding 0/10/0/8; 26 (compact) or 28 (regular) tall.
 public struct SpeakerChip: View {
@@ -20,6 +20,7 @@ public struct SpeakerChip: View {
     let size: Size
 
     private let a11y = DesignAccessibility()
+    @Environment(\.colorScheme) private var colorScheme
 
     public init(name: String, slot: Int, style: Style, size: Size = .regular) {
         self.name = name; self.slot = slot; self.style = style; self.size = size
@@ -73,12 +74,17 @@ public struct SpeakerChip: View {
         }
     }
 
+    /// 45% on the light ground; the slot dots are dark, so 70% on the dark ground keeps the dashes visible.
+    private var unnamedOutlineOpacity: Double {
+        a11y.increaseContrast ? 1 : (colorScheme == .dark ? 0.7 : 0.45)
+    }
+
     @ViewBuilder private var capsule: some View {
         let dash = StrokeStyle(lineWidth: 1, dash: [3, 2])
         switch style {
         case .filled, .autoLabelled: Capsule(style: .continuous).fill(palette.fill)
         case .unnamed:
-            Capsule(style: .continuous).strokeBorder(palette.dot.opacity(a11y.increaseContrast ? 1 : 0.45), style: dash)
+            Capsule(style: .continuous).strokeBorder(palette.dot.opacity(unnamedOutlineOpacity), style: dash)
         case .suggested: Capsule(style: .continuous).strokeBorder(palette.dot, style: dash)
         }
     }

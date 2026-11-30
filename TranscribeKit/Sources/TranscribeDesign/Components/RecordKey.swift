@@ -86,16 +86,19 @@ public struct RecordKey: View {
     /// the inner hairline that keeps the disc from melting into a dark ground.
     private var core: some View {
         let m = metrics
+        // The disc's corner (33) eases to the square's (20) while the fills crossfade. Under Reduce Motion nothing
+        // changes shape: the disc and the square each keep theirs and only crossfade.
         let radius = isSquare ? m.squareRadius : m.core / 2
-        let shape = RoundedRectangle(cornerRadius: radius, style: .circular)
+        let disc = RoundedRectangle(cornerRadius: a11y.reduceMotion ? m.core / 2 : radius, style: .circular)
+        let square = RoundedRectangle(cornerRadius: a11y.reduceMotion ? m.squareRadius : radius, style: .circular)
         let ground = RadialGradient(colors: [Color(hex: 0x1B212B), Color(hex: 0x0B0E13)],
                                     center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: m.core * 0.62)
         return ZStack {
-            shape.fill(ground)
+            disc.fill(ground)
                 .opacity(isSquare ? 0 : (mode == .disabled ? 0.4 : 1))
-            shape.fill(mode == .paused ? DS.Colour.ink : DS.Colour.record)
+            square.fill(mode == .paused ? DS.Colour.ink : DS.Colour.record)
                 .opacity(isSquare ? 1 : 0)
-            shape.strokeBorder(Color.white.opacity(a11y.increaseContrast ? 0.30 : 0.14), lineWidth: 1)
+            disc.strokeBorder(Color.white.opacity(a11y.increaseContrast ? 0.30 : 0.14), lineWidth: 1)
                 .opacity(isSquare ? 0 : (mode == .disabled ? 0.4 : 1))
         }
         .frame(width: m.core, height: m.core)

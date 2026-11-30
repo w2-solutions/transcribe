@@ -63,7 +63,9 @@ public struct LiveStrip: View {
             }
             .padding(.leading, 8)
             .padding(.trailing, 20)
-            .frame(width: 196, height: 56)
+            // 196 wide; a long "Paused 1:02:05" widens it rather than clipping the time.
+            .frame(minWidth: 196, minHeight: 56, maxHeight: 56)
+            .fixedSize(horizontal: true, vertical: false)
             .background { Capsule(style: .continuous).fill(fill) }
             .contentShape(Capsule())
         }
@@ -113,12 +115,14 @@ public struct LiveStrip: View {
             }
         }
         .padding(.trailing, 4)
+        // About 150 wide whatever the toolbar offers; a long time widens it.
         .frame(minWidth: 150, minHeight: 30, maxHeight: 30)
+        .fixedSize(horizontal: true, vertical: false)
         .background { Capsule(style: .continuous).fill(fill) }
         .glassEffect(.clear.interactive(), in: .capsule)
         .animation(a11y.reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: isPaused)
-        // A container, so the caller's id names the strip and never reaches the stop button.
-        .accessibilityElement(children: .contain)
+        // The caller's id lands on the strip body's button (the element with the "Show recording" label); the stop
+        // button keeps its own `stopAccessibilityID`.
     }
 
     private var time: some View {

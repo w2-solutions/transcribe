@@ -74,21 +74,32 @@ import Testing
         let heights = RecordKeyGeometry.restingHeights(tallest: 30)
         let spec: [CGFloat] = [7.0, 15.5, 23.4, 30.0, 18.8, 26.3, 8.9]
         for (h, s) in zip(heights, spec) { #expect(abs(h - s) < 0.06) }
-        #expect(RecordKeyGeometry.hero.restingHeights == heights)
-        #expect(RecordKeyGeometry.window.restingHeights.max() == 22)
+        #expect(RecordKeyGeometry.hero.restingHeights == RecordKeyGeometry.restingHeights(tallest: 34))
+        #expect(RecordKeyGeometry.window.restingHeights.max() == 26)
     }
 
-    @Test func barLayoutIsCentredAndSpecSized() {
-        let hero = RecordKeyGeometry.hero.layout
-        #expect(abs(hero.totalWidth - 39.6) < 0.0001)
-        #expect(hero.centres.count == 7)
-        #expect(hero.centres[3] == 0)
-        for i in 0..<7 { #expect(abs(hero.centres[i] + hero.centres[6 - i]) < 0.0001) }
-        #expect(abs((hero.centres[1] - hero.centres[0]) - 6.0) < 0.0001)
-        // The outer bars' edges are the group's edges.
-        #expect(abs((hero.centres[6] + hero.barWidth / 2) - hero.totalWidth / 2) < 0.0001)
-        let window = RecordKeyGeometry.window.layout
-        #expect(abs(window.totalWidth - (7 * 2.8 + 6 * 1.9)) < 0.0001)
+    @Test func barLayoutIsCentred() {
+        let spec = RecordKeyGeometry.barLayout(width: 3.6, gap: 2.4)
+        #expect(abs(spec.totalWidth - 39.6) < 0.0001)
+        #expect(abs((spec.centres[1] - spec.centres[0]) - 6.0) < 0.0001)
+        for layout in [spec, RecordKeyGeometry.hero.layout, RecordKeyGeometry.window.layout] {
+            #expect(layout.centres.count == 7)
+            #expect(layout.centres[3] == 0)
+            for i in 0..<7 { #expect(abs(layout.centres[i] + layout.centres[6 - i]) < 0.0001) }
+            // The outer bars' edges are the group's edges.
+            #expect(abs((layout.centres[6] + layout.barWidth / 2) - layout.totalWidth / 2) < 0.0001)
+        }
+    }
+
+    /// The key's bars keep the icon's silhouette: width, gap and tallest bar in the icon's 62 : 42 : 640.
+    @Test func keyBarsHaveTheIconsProportions() {
+        for m in [RecordKeyGeometry.hero, RecordKeyGeometry.window] {
+            #expect(abs(m.barWidth / m.restingTallest - 62.0 / 640) < 0.0001)
+            #expect(abs(m.barGap / m.restingTallest - 42.0 / 640) < 0.0001)
+            #expect(abs(m.layout.totalWidth / m.restingTallest - 686.0 / 640) < 0.0001)
+            // The loudest live bar is as tall as the idle key's tallest bar.
+            #expect(m.liveMax == m.restingTallest)
+        }
     }
 
     @Test func liveHeightsTakeTheLastSevenLevels() {
@@ -142,10 +153,10 @@ import Testing
         let hero = RecordKeyGeometry.hero
         #expect([hero.hit, hero.ring, hero.ringWidth, hero.ringWidthIncreasedContrast, hero.core, hero.squareRadius]
                 == [84, 76, 3, 4, 66, 20])
-        #expect([hero.barWidth, hero.barGap, hero.liveMin, hero.liveMax] == [3.6, 2.4, 3, 34])
+        #expect([hero.liveMin, hero.liveMax, hero.restingTallest] == [3, 34, 34])
         let window = RecordKeyGeometry.window
         #expect([window.hit, window.ring, window.ringWidth, window.core, window.squareRadius] == [64, 58, 2.5, 50, 15])
-        #expect([window.barWidth, window.barGap, window.liveMin, window.liveMax] == [2.8, 1.9, 2, 26])
+        #expect([window.liveMin, window.liveMax, window.restingTallest] == [2, 26, 26])
         // The bars always fit inside the core, at rest and at their loudest.
         for m in [hero, window, RecordKeyGeometry.glyph] {
             #expect(m.layout.totalWidth < m.core)

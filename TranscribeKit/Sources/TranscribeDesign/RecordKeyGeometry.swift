@@ -60,7 +60,7 @@ public enum RecordKeyGeometry {
     public static let soundThreshold: Float = 0.05
 
     /// The bar layout for a bar width and gap: each bar's centre relative to the group's centre, and the group's
-    /// width (hero 3.6 + 2.4 → 39.6).
+    /// width (3.6 + 2.4 → 39.6).
     public static func barLayout(width: CGFloat, gap: CGFloat) -> BarLayout {
         let pitch = width + gap
         let mid = CGFloat(barCount - 1) / 2
@@ -139,11 +139,21 @@ public enum RecordKeyGeometry {
         public var restingHeights: [CGFloat] { RecordKeyGeometry.restingHeights(tallest: restingTallest) }
     }
 
+    /// A bar width and gap in the icon's proportion for a tallest bar (62 and 42 for 640), so the seven bars keep
+    /// the icon's silhouette at any size: 34 → 3.29 and 2.23 (34.4 wide).
+    public static func iconBarWidthAndGap(tallest: CGFloat) -> (width: CGFloat, gap: CGFloat) {
+        (tallest * iconBarWidth / iconTallest, tallest * (iconBarPitch - iconBarWidth) / iconTallest)
+    }
+
+    /// The bars rest at the icon's shape with the tallest at the live meter's ceiling (34 hero, 26 window), so the
+    /// loudest live bar is exactly as tall as the idle key's tallest bar.
     public static let hero = Metrics(hit: 84, ring: 76, ringWidth: 3, ringWidthIncreasedContrast: 4, core: 66,
-                                     squareRadius: 20, barWidth: 3.6, barGap: 2.4, restingTallest: 30,
+                                     squareRadius: 20, barWidth: iconBarWidthAndGap(tallest: 34).width,
+                                     barGap: iconBarWidthAndGap(tallest: 34).gap, restingTallest: 34,
                                      liveMin: 3, liveMax: 34)
     public static let window = Metrics(hit: 64, ring: 58, ringWidth: 2.5, ringWidthIncreasedContrast: 3.5, core: 50,
-                                       squareRadius: 15, barWidth: 2.8, barGap: 1.9, restingTallest: 22,
+                                       squareRadius: 15, barWidth: iconBarWidthAndGap(tallest: 26).width,
+                                       barGap: iconBarWidthAndGap(tallest: 26).gap, restingTallest: 26,
                                        liveMin: 2, liveMax: 26)
     /// The Mac toolbar's static glyph (`RecordKeyGlyph`): a 20 pt key, 18 pt core, 1.5 pt ring, 9 pt tallest bar.
     public static let glyph = Metrics(hit: 20, ring: 20, ringWidth: 1.5, ringWidthIncreasedContrast: 1.5, core: 18,
