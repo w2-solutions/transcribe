@@ -106,6 +106,7 @@ public struct MatchTrace: Sendable, Codable, Equatable {
     /// microphone-only recording.
     public var speakerSource: String?
     /// The share of the speaker's clean speech heard on Mac audio, rounded to 2 places (v3); nil unless attributed.
+    /// From 2026-11-30 (issue #33) counted over the frames where the speaker is sounding on the mix (`SourceAttribution`).
     public var systemShare: Float?
 
     public init(version: Int = MatchTrace.currentVersion, key: SpeakerKey, cleanSeconds: Double, kind: TraceKind,

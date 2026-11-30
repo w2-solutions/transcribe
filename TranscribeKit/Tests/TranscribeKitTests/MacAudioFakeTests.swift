@@ -186,7 +186,7 @@ struct MacAudioFakeTests {
     }
 
     /// The fake Both recording writes the same stems as `SyntheticAudio.writeStems` (both use
-    /// `FakeScript.stemSegments`), so the real attribution finds `callVoices`' three sources in them.
+    /// `FakeScript.stemSegments`), so the real attribution finds `callVoices`' three sources in them, gated on the mix.
     @Test func callVoicesStemsAttributeEachSpeaker() async throws {
         let script = FakeScript.named(.callVoices)
         let (request, dir) = try request(sources: .both)
@@ -194,10 +194,32 @@ struct MacAudioFakeTests {
         let audio = try await FakeLiveRecording(script: script, speed: .instant, request: request).stop()
         let stems = try #require(audio.stems)
         let levels = try SourceAttribution.levels(ofWAV: stems.system)
+        let mix = try SourceAttribution.levels(ofWAV: request.audioURL)
+        #expect(mix.frameSeconds == levels.frameSeconds && mix.dbfs.count == levels.dbfs.count)
         let spans = Dictionary(grouping: script.segments, by: \.speakerKey).mapValues { $0.map(\.range) }
-        let result = SourceAttribution.attribute(speakers: spans, levels: levels)
+        let result = SourceAttribution.attribute(speakers: spans, levels: levels, mix: mix)
         #expect(result.mapValues(\.source) == script.speakerSources)
         #expect(script.speakerSources == ["S1": .mic, "S2": .system, "S3": .mixed])
+        #expect((result["S2"]?.share ?? 0) >= 0.95)
+    }
+
+    /// The fake voices pause between syllables like speech (issue #33): about a quarter of the frames inside a turn
+    /// are silent. So without the mix (the ungated share of before 2026-11-30) the far side scores under 0.80 and is
+    /// `mixed`, as it did on two real calls; the gate is what makes it `system`.
+    @Test func theFakeVoicesPauseLikeSpeechSoTheUngatedShareMissesTheFarSide() async throws {
+        let script = FakeScript.named(.callVoices)
+        let (request, dir) = try request(sources: .both)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let audio = try await FakeLiveRecording(script: script, speed: .instant, request: request).stop()
+        let levels = try SourceAttribution.levels(ofWAV: try #require(audio.stems).system)
+        let far = script.segments.filter { $0.speakerKey == "S2" }.map(\.range)
+        let farFrames = far.flatMap { r in
+            levels.dbfs.indices.filter { (Double($0) + 0.5) * levels.frameSeconds >= r.start && (Double($0) + 0.5) * levels.frameSeconds < r.end }
+        }
+        let pauses = farFrames.filter { levels.dbfs[$0] < -55 }.count
+        #expect(Double(pauses) / Double(farFrames.count) > 0.15)
+        let ungated = SourceAttribution.attribute(speakers: ["S2": far], levels: levels)["S2"]
+        #expect(ungated?.source == .mixed && (ungated?.share ?? 1) < 0.80 && (ungated?.share ?? 0) > 0.70)
     }
 
     @Test func silentMacAudioLeavesTheSystemStemEmpty() async throws {
