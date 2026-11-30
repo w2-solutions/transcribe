@@ -25,7 +25,7 @@ struct TranscriptSpeakersLine: View {
                     .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
                     if speaker.heardThroughMacAudio {
                         Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.caption2.weight(.semibold))
                             .foregroundStyle(DS.Colour.secondary)
                             .help(RecordingSourceCopy.heardThroughMacAudio)
                             .accessibilityLabel(RecordingSourceCopy.heardThroughMacAudio)
@@ -76,7 +76,7 @@ struct TranscriptTagsLine: View {
     var body: some View {
         FlowLayout(spacing: 6, lineSpacing: 6) {
             Image(systemName: "tag")
-                .font(.system(size: 11, weight: .medium))
+                .font(.caption2.weight(.medium))
                 .foregroundStyle(DS.Colour.tertiary)
                 .frame(minHeight: chipHeight)
                 .accessibilityHidden(true)
@@ -133,7 +133,7 @@ struct TranscriptTagsLine: View {
 private struct TightLabelStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) {
-            configuration.icon.font(.system(size: 11, weight: .semibold))
+            configuration.icon.font(.caption2.weight(.semibold))
             configuration.title
         }
     }

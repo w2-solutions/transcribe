@@ -191,6 +191,7 @@ struct RecordingView: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
+        .tint(DS.Colour.ink)
         .fixedSize()
         .disabled(isStopping || recorder.state == .stopping || !recorder.isActive)
         .accessibilityLabel("More options")

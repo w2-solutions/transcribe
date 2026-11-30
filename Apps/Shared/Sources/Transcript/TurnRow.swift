@@ -131,7 +131,7 @@ struct TurnRow: View, Equatable {
 
     @ViewBuilder private var header: some View {
         if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 leading
                 timestampView
             }
@@ -161,7 +161,7 @@ struct TurnRow: View, Equatable {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, -12)   // a 44 pt hit area on a 20 pt line
+                .padding(.vertical, hitBleed)   // a 44 pt hit area on a 20 pt line
                 .accessibilityLabel(TranscriptSpeakersLine.chipLabel(speaker))
                 .accessibilityHint(chipHint(speaker))
                 .accessibilityIdentifier(AX.Transcript.turnChip(index))
@@ -169,7 +169,7 @@ struct TurnRow: View, Equatable {
             if let speaker, speaker.heardThroughMacAudio, showsSpeaker {
                 // Heard through Mac audio (the far side of a call): a quiet glyph beside the name.
                 Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(DS.Colour.secondary)
                     .help(RecordingSourceCopy.heardThroughMacAudio)
                     .accessibilityLabel(RecordingSourceCopy.heardThroughMacAudio)
@@ -177,13 +177,17 @@ struct TurnRow: View, Equatable {
             }
             if hasMark {
                 Image(systemName: "bookmark.fill")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(DS.Colour.accent)
                     .accessibilityLabel("Marked moment")
                     .accessibilityIdentifier(AX.Transcript.turnMark(index))
             }
         }
     }
+
+    /// The name and time buttons keep a 44 pt hit area that bleeds over the 20 pt header line; at accessibility sizes
+    /// the header stacks and the text is taller than 44 pt anyway, so nothing bleeds.
+    private var hitBleed: CGFloat { dynamicTypeSize.isAccessibilitySize ? 0 : -12 }
 
     @ViewBuilder private var timestampView: some View {
         let label = Text(timestamp)
@@ -198,7 +202,7 @@ struct TurnRow: View, Equatable {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.vertical, -12)
+            .padding(.vertical, hitBleed)
             .accessibilityLabel(timestamp)
             .accessibilityHint("Plays from here")
             .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))

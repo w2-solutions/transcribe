@@ -143,12 +143,14 @@ struct AskRow: View {
                     }
                 }
             } else {
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     playDisc
                     sentence
                         .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 2) { buttons }
+                        .layoutPriority(1)
+                    HStack(spacing: 0) { buttons }
                         .fixedSize()
+                        .padding(.trailing, -12)   // the × keeps its 44 pt hit area; its glyph lines up with the times
                 }
             }
         }
@@ -197,9 +199,9 @@ struct AskRow: View {
             .accessibilityIdentifier(AX.Transcript.askNo)
         Button(action: onDismiss) {
             Image(systemName: "xmark")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.footnote.weight(.semibold))
                 .foregroundStyle(DS.Colour.tertiary)
-                .frame(width: DS.Space.hit, height: DS.Space.hit)
+                .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -213,8 +215,8 @@ struct AskRow: View {
             Text(title)
                 .font(DS.Typo.subheadline.weight(weight))
                 .foregroundStyle(colour)
-                .padding(.horizontal, 8)
-                .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
+                .padding(.horizontal, 7)
+                .frame(minHeight: DS.Space.hit)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

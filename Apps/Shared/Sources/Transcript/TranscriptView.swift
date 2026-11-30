@@ -284,7 +284,7 @@ struct TranscriptView: View {
                                        hits: hits, currentHit: current, playingTurn: playingTurn,
                                        flashTurn: flashTurn, actions: turnActions(recording, state, audio: audio),
                                        onPlayingTurnHeight: { scroll.playingTurnHeight = $0 })
-                        .padding(.top, 24)
+                        .padding(.top, 18)
                 }
             }
             .readingColumn()
@@ -356,6 +356,11 @@ struct TranscriptView: View {
     @ToolbarContentBuilder
     private func toolbar(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                          processing: Bool) -> some ToolbarContent {
+        #if os(macOS)
+        // The detail column's own items sit at the window's trailing edge (top right), apart from the list column's
+        // record control and gear.
+        ToolbarSpacer(.flexible, placement: .primaryAction)
+        #endif
         ToolbarItemGroup(placement: .trailingBar) {
             TranscriptMoreMenu(
                 layout: processing ? .processing : .ready,
