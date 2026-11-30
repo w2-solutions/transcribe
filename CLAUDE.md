@@ -83,7 +83,7 @@ Both were drawn before the Mac app and sync, and still show voices kept per devi
 
 - Ground `#EEF1F5`, ink `#0E1116`, secondary text `#4A5361`.
 - Accent blue `#2457F5` (active playback, selection, links and the unseen-result dot); record red `#E5484D` (recording only).
-- Speaker colours carry identity from "Speaker N" through to the named person: six slots (teal `#0E7C86`, rose `#C2255C`, violet `#6741D9`, green `#2B8A3E`, slate `#3B5BA9`, brown `#8C5A2B`), the same slot before and after naming. Amber `#B4530A` is the warning colour only (`DS.Colour.warning`, `warningText`); no person is ever amber (decided 2026-11-30 at Liam's request; this replaces amber for unnamed).
+- Speaker colours (12 slots, `SpeakerPalette`): slots 0 to 5 are the app icon's prism colours (cyan `#0094B8`, orange `#E07020`, purple `#7E5BB8`, green `#2E9E5B`, yellow `#FFC72C`, red `#C42A2F`), the only defaults; 6 to 11 only by choice. A person's colour (`VoiceProfile.colourSlot`) is set on the Voice profile and drawn wherever they are named. Amber `#B4530A` is the warning colour only; no person is ever amber.
 - Unnamed speakers use a quiet dashed outline chip in their own slot colour, with no call to action; saved voices use a filled chip; only a suggestion ("Karan?") asks anything. Transcript turns name their speaker in plain text only when the speaker changes.
 
 ## Decisions
