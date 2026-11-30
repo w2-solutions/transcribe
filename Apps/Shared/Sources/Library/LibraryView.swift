@@ -117,6 +117,8 @@ struct LibraryView: View {
             }
         }
         .listStyle(.plain)
+        // Scrolling puts the keyboard away; the dock comes back with Search as "Close search".
+        .scrollDismissesKeyboard(.immediately)
         .modifier(PullToSync())
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
@@ -536,14 +538,16 @@ struct LibraryView: View {
     private var bottomBar: some View {
         VStack(spacing: 10) {
             statusSlot
-            if !searchFocused {
+            // iOS 27 puts the active search field at the bottom with its own close button, so the dock steps aside
+            // for the whole search (not only while the keyboard is up): one close control, no second row of buttons.
+            if !isSearchPresented {
                 dockRow.transition(.opacity)
             }
         }
         .padding(.bottom, 4)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy, value: slotStatus)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy, value: showsAlwaysOnPill)
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy, value: searchFocused)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .snappy, value: isSearchPresented)
     }
 
     private var dockRow: some View {
@@ -570,19 +574,13 @@ struct LibraryView: View {
                    value: minimised)
     }
 
-    /// Search opens the drawer field at the top. Once the keyboard is down again the circle closes the search.
+    /// Search opens the search field with the keyboard up; the field's own close button ends the search.
     private var searchButton: some View {
-        let closes = isSearchPresented && !searchFocused
-        return GlassCircleButton(systemImage: closes ? "xmark" : "magnifyingglass", size: .large,
-                                 accessibilityLabel: closes ? "Close search" : "Search") {
-            if closes {
-                isSearchPresented = false
-            } else {
-                isSearchPresented = true
-                Task { @MainActor in
-                    await Task.yield()
-                    searchFocused = true
-                }
+        GlassCircleButton(systemImage: "magnifyingglass", size: .large, accessibilityLabel: "Search") {
+            isSearchPresented = true
+            Task { @MainActor in
+                await Task.yield()
+                searchFocused = true
             }
         }
         .accessibilityIdentifier(AX.Library.searchButton)
