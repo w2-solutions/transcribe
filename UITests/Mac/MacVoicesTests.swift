@@ -1,7 +1,8 @@
 import XCTest
 
-/// People → Voices on the Mac with the `askKaran` seed (Liam and Karan saved; recording C's Speaker 2 waiting for a
-/// name): the list, a profile in the detail column, rename and merge.
+/// People → Voices on the Mac with the `askKaran` seed (Liam and Karan saved; recording D's Speaker 2 suggested as
+/// Karan and recording C's Speaker 2 waiting for a name): the list (saved voices, then the collapsed "Unnamed voices"
+/// group, with no badge anywhere), search, a profile in the detail column, rename, merge and Add Sample.
 final class MacVoicesTests: FlowTestCase {
     @MainActor private func launchVoices() -> XCUIApplication {
         let app = UITestApp.launch(seed: "askKaran", route: "voices")
@@ -9,22 +10,47 @@ final class MacVoicesTests: FlowTestCase {
         return app
     }
 
+    /// Saved voices by name, then "Unnamed voices · 2" collapsed (D's suggested Speaker 2 reads "Karan?", then C's
+    /// Speaker 2), the privacy line, and no badge or count on the sidebar's Voices (redesign §1.3: nothing nags).
     @MainActor func testListShowsSavedAndWaitingVoices() {
         let app = launchVoices()
         app.waitFor(AX.Voices.profile("liam"))
         app.waitFor(AX.Voices.profile("karan"))
-        app.waitFor(AX.Voices.waiting(0))
         Wait.label(app.waitFor(AX.Voices.privacyCard), contains: "this Mac only")
-        // The sidebar's dashed badge counts the voices waiting for a name (the row reads it out with its title).
-        Wait.label(app.element(AX.Mac.sidebarVoices), contains: "waiting for a name")
         app.waitFor(AX.Mac.detailEmpty)
+        XCTAssertTrue(app.text("2 saved", in: app.waitFor(AX.Mac.listHeader)).exists, "The header counts saved voices")
 
-        // "Name…" on a waiting voice opens the name sheet over the main window.
+        // The sidebar's Voices has no badge, and its label counts nothing.
+        let sidebar = app.waitFor(AX.Mac.sidebarVoices)
+        XCTAssertFalse(app.element(AX.Mac.sidebarVoicesBadge).exists, "No badge on Voices")
+        XCTAssertFalse(sidebar.label.contains("waiting"), "The Voices item counts nothing: \(sidebar.label)")
+
+        // The unnamed group starts collapsed and says how many it holds.
+        Wait.label(app.waitFor(AX.Voices.waitingSection), equals: "Unnamed voices · 2")
+        XCTAssertFalse(app.element(AX.Voices.waiting(0)).exists, "Collapsed until opened")
+        app.openUnnamedVoices()
+        app.waitFor(AX.Voices.waiting(1))
+        XCTAssertFalse(app.element(AX.Voices.waiting(2)).exists)
+        Wait.label(app.waitFor(AX.Voices.waitingName(0)), equals: "Name Karan?")
+        Wait.label(app.waitFor(AX.Voices.waitingName(1)), equals: "Name Speaker 2")
+
+        // "Name" on a waiting voice opens the name sheet over the main window.
         app.element(AX.Voices.waitingName(0)).click()
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 2")
         app.element(AX.NameSpeaker.closeButton).click()
         app.waitForGone(AX.NameSpeaker.sheet)
+    }
+
+    /// The search field narrows the saved voices.
+    @MainActor func testSearchNarrowsTheSavedVoices() {
+        let app = launchVoices()
+        app.waitFor(AX.Voices.profile("liam"))
+        let field = app.waitFor(AX.Mac.voiceSearch)
+        field.click()
+        field.typeText("kar")
+        app.waitFor(AX.Voices.profile("karan"))
+        app.waitForGone(AX.Voices.profile("liam"))
     }
 
     @MainActor func testSelectingAVoiceShowsItsProfile() {

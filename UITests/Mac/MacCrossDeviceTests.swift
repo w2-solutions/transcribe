@@ -6,6 +6,9 @@ import XCTest
 /// speech. (The spec names `knownVoices`, but Karan speaks only 4.6 s in conversation A, under the 5 s needed to add
 /// a sample, so confirming there teaches the Mac nothing.) `ChannelAwareStoreTests.macCrossDeviceFlowThroughTheFakeEngine`
 /// runs the same flow in `swift test`.
+///
+/// Redesign: the "Recognised Liam and Karan" banner is gone. Recognised voices read as their plain names (a filled
+/// chip, never "Karan?") in the speakers line and on the turns, and only a concrete question shows: the ask line.
 final class MacCrossDeviceTests: FlowTestCase {
     @MainActor private func record(_ app: XCUIApplication, cards: Int) {
         app.shortcut("n")
@@ -15,6 +18,7 @@ final class MacCrossDeviceTests: FlowTestCase {
         app.element(AX.Recording.stopButton).click()
         app.waitForGone(AX.Mac.recordingWindow)
         app.waitFor(AX.Transcript.screen, timeout: 15)
+        app.waitForFinished(card: 0, timeout: 15)
         app.assertCount(cards, of: AX.Library.card)
     }
 
@@ -27,11 +31,15 @@ final class MacCrossDeviceTests: FlowTestCase {
         // asked about and not auto-labelled.
         record(app, cards: 4)
         Wait.label(app.waitFor(AX.Transcript.askBanner, timeout: 15), contains: "Karan")
+        // The line says why it asks: Karan was named on the iPhone.
+        Wait.label(app.waitFor(AX.Transcript.askDetail), contains: "iPhone")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
+        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Karan?")
+        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan?")
 
-        // The name sheet says why it asks: Karan was named on the iPhone.
-        app.element(AX.Transcript.turnChip(1)).click()
+        // The name sheet says the same: Karan was named on the iPhone.
+        app.element(AX.Transcript.speaker(2)).click()
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.askPrompt), contains: "Karan was named on your iPhone")
         app.element(AX.NameSpeaker.closeButton).click()
@@ -41,14 +49,15 @@ final class MacCrossDeviceTests: FlowTestCase {
         app.element(AX.Transcript.askYes).click()
         app.waitForGone(AX.Transcript.askBanner)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
+        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
 
-        // Second Mac recording: Karan is now auto-labelled.
+        // Second Mac recording: Karan is now auto-labelled, with nothing to confirm and no banner about it.
         record(app, cards: 5)
-        let banner = app.waitFor(AX.Transcript.recognisedBanner, timeout: 15)
-        Wait.label(banner, contains: "Liam", timeout: 10)
-        Wait.label(banner, contains: "Karan")
-        XCTAssertFalse(app.element(AX.Transcript.askBanner).exists)
+        Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 15), equals: "Liam")
+        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
+        XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "Karan is no longer asked about")
+        XCTAssertFalse(app.element(AX.Transcript.recognisedBanner).exists, "No “Recognised” banner")
     }
 }

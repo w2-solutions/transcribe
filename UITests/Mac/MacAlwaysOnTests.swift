@@ -1,6 +1,7 @@
 import XCTest
 
-/// Always-on listening on the Mac with the fake engine (design §11, §16): Settings → Always-on and the consent sheet,
+/// Always-on listening on the Mac with the fake engine (design §11, §16): its section on Settings' Recording tab and the
+/// consent sheet, "Always-On Listening…" in the record control's menu,
 /// the sidebar chip's panel popover (a save, Keep going), the footnotes where it cannot run, and the menu bar item's
 /// label and Save items, read through Accessibility.
 ///
@@ -15,8 +16,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         app.waitFor(AX.Mac.sidebarFooter)
         XCTAssertFalse(app.element(AX.Mac.sidebarAlwaysOn).exists, "No chip while always-on is off")
 
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "recording")
         let toggle = app.scrollTo(AX.AlwaysOn.settingsToggle)
         Wait.switchState(toggle, on: false)
         Wait.label(app.element(AX.AlwaysOn.settingsFootnote), contains: "Keeps the last hour of sound from this Mac")
@@ -41,6 +41,25 @@ final class MacAlwaysOnTests: FlowTestCase {
 
         // The main window's sidebar shows the chip.
         Wait.label(app.waitFor(AX.Mac.sidebarAlwaysOn), contains: "Listening", timeout: 15)
+    }
+
+    /// "Always-On Listening…" in the record control's menu (redesign §3.5.1) while always-on is off: the first time it
+    /// asks for consent in the main window; Turn On starts listening, and the item is no longer offered.
+    @MainActor func testRecordControlMenuTurnsAlwaysOnOn() {
+        let app = launch(alwaysOn: "consent")
+        app.waitFor(AX.Mac.main, timeout: 20)
+        XCTAssertFalse(app.element(AX.Mac.sidebarAlwaysOn).exists, "No chip while always-on is off")
+        app.chooseFromMenu(AX.Mac.toolbarRecordSourceMenu, item: "Always-On Listening…")
+        app.waitFor(AX.AlwaysOn.consentSheet)
+        XCTAssertFalse(app.element(AX.Mac.recordingWindow).exists, "The menu item records nothing")
+        app.button(AX.AlwaysOn.consentTurnOn, title: "Turn On").click()
+        app.waitForGone(AX.AlwaysOn.consentSheet)
+        Wait.label(app.waitFor(AX.Mac.sidebarAlwaysOn, timeout: 15), contains: "Listening", timeout: 15)
+
+        app.waitFor(AX.Mac.toolbarRecordSourceMenu).press(forDuration: 1.0)
+        XCTAssertTrue(app.menuItems["Import Audio…"].firstMatch.waitForExistence(timeout: 5), "The menu is open")
+        XCTAssertFalse(app.menuItems["Always-On Listening…"].exists, "Not offered while always-on is on")
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     // MARK: The sidebar chip's panel
@@ -145,8 +164,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         app.waitForGone(AX.Library.card(0), timeout: 15)
 
         // On again from Settings: the chip is back, and its popover stays closed.
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "recording")
         app.scrollTo(AX.AlwaysOn.settingsToggle).flipSwitch()
         Wait.switchState(app.element(AX.AlwaysOn.settingsToggle), on: true)
         XCTAssertFalse(app.element(AX.AlwaysOn.consentSheet).exists, "Consent was already given")
@@ -161,8 +179,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         app.waitFor(AX.Mac.main, timeout: 20)
         Wait.label(app.waitFor(AX.Mac.sidebarAlwaysOn), equals: "Not available", timeout: 15)
 
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "recording")
         Wait.label(app.scrollTo(AX.AlwaysOn.settingsUnavailable),
                    equals: "This Mac has no built-in microphone, so always-on can't run here.")
         // This copy may still turn it off.
@@ -183,8 +200,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         app.typeKey(.escape, modifierFlags: [])
         app.waitForGone(AX.AlwaysOn.panel)
 
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "recording")
         Wait.label(app.scrollTo(AX.AlwaysOn.settingsUnavailable),
                    equals: "Always-on runs in the other copy of Transcribe that's open.")
         Wait.check(app.element(AX.AlwaysOn.settingsToggle), "switch disabled") { !$0.toggleControl.isEnabled }
