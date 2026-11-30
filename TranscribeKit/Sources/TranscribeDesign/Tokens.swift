@@ -16,8 +16,6 @@ public enum DS {
         public static let record       = Color(hex: 0xE5484D)
         /// Record red for fills that carry white text (the live strip): white on it is about 5.5:1, where `record` is 3.9:1.
         public static let recordStrong = Color(hex: 0xC8363C)
-        /// The favourite star and the favourite swipe tint.
-        public static let favourite    = Color(hex: 0xE8A317)
         public static let destructive  = Color.adaptive(light: Color(hex: 0xC62828), dark: Color(hex: 0xFF6B6B))
         /// Amber, for warnings only (a paused sync, a silent Mac audio source, a voice that needs a new sample). Never a
         /// person: an unnamed voice is a finished state and is drawn in its slot colour.

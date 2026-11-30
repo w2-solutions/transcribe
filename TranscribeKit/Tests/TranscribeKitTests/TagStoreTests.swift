@@ -105,7 +105,7 @@ struct TagStoreTests {
         // B has Work and Ideas; renaming Work to "ideas" merges Work into Ideas, which keeps its own name.
         try h.store.renameTag(id: ID.tagWork, name: " ideas")
         #expect(throws: StoreError.self) { try h.store.folder(ID.tagWork) }
-        #expect(try h.store.folder(ID.tagIdeas).name == "Ideas")
+        #expect(try h.store.folder(ID.tagIdeas).name == "💡 Ideas")
         let b = try h.recording(ID.recordingB)
         #expect(b.tagIDs == [ID.tagIdeas] && b.folder?.id == ID.tagIdeas)
 
@@ -113,7 +113,7 @@ struct TagStoreTests {
         try h.store.renameTag(id: ID.tagPersonal, name: "Ideas")
         let a = try h.recording(ID.recordingA), c = try h.recording(ID.recordingC)
         #expect(a.tagIDs == [ID.tagIdeas] && a.folder?.id == ID.tagIdeas)
-        #expect(c.tagIDs == nil && c.folder?.id == ID.tagIdeas && c.tags.map(\.name) == ["Ideas"])
+        #expect(c.tagIDs == nil && c.folder?.id == ID.tagIdeas && c.tags.map(\.title) == ["Ideas"])
         #expect(try h.count(Folder.self) == 1 && (try h.count(Recording.self)) == 3)
     }
 
@@ -154,7 +154,7 @@ struct TagStoreTests {
         #expect(c.folder?.id == ID.tagPersonal)   // Work went: the oldest left
         try h.store.setTags(recordingID: ID.recordingC, tagIDs: [ID.tagIdeas, ID.tagPersonal, ID.tagWork])
         #expect(c.folder?.id == ID.tagPersonal)   // the current primary stays
-        #expect(c.tags.map(\.name) == ["Ideas", "Personal", "Work"])
+        #expect(c.tags.map(\.title) == ["Ideas", "Personal", "Work"])
 
         // An empty set is a real "no tags", never nil.
         try h.store.setTags(recordingID: ID.recordingC, tagIDs: [])
@@ -184,7 +184,7 @@ struct TagStoreTests {
         // Once it arrives it shows, by name.
         h.context.insert(Folder(id: arriving, name: "Arrived", createdAt: Seeds.Dates.a))
         a.tagIDs = sorted([ID.tagIdeas, arriving])
-        #expect(a.tags.map(\.name) == ["Arrived", "Ideas"])
+        #expect(a.tags.map(\.title) == ["Arrived", "Ideas"])
     }
 
     @Test func addAndRemoveOneTag() throws {
@@ -267,7 +267,7 @@ struct TagStoreTests {
         let apple = try h.store.createTag(name: "apple")
         try h.store.setTags(recordingID: ID.recordingC, tagIDs: [ten, two, apple, ID.tagWork])
         let c = try h.recording(ID.recordingC)
-        #expect(c.tags.map(\.name) == ["apple", "tag 2", "Tag 10", "Work"])
+        #expect(c.tags.map(\.title) == ["apple", "tag 2", "Tag 10", "Work"])
         let byID = try h.store.tagIndex()
         #expect(c.tags(resolvingIn: byID).map(\.id) == c.tags.map(\.id))
         c.tagIDs = [ID.tagWork, ID.tagWork]   // a duplicate shows once
@@ -298,11 +298,13 @@ struct TagStoreTests {
         let tags = try h.context.fetch(FetchDescriptor<Folder>()).sorted(by: Folder.displayOrder)
         #expect(tags.map(\.name) == Seeds.expectedTagNames(.library))
         #expect(Set(tags.map(\.id)) == [ID.tagWork, ID.tagPersonal, ID.tagIdeas])
-        #expect(try h.store.folder(ID.tagWork).name == "Work" && (try h.store.folder(ID.tagIdeas).name == "Ideas"))
+        #expect(try h.store.folder(ID.tagWork).name == "💼 Work" && (try h.store.folder(ID.tagIdeas).name == "💡 Ideas"))
+        // Work and Ideas carry their own emoji; Personal draws its keyword default.
+        #expect(try h.store.folder(ID.tagPersonal).emoji == nil && (try h.store.folder(ID.tagPersonal).displayEmoji) == "🙂")
         let a = try h.recording(ID.recordingA), b = try h.recording(ID.recordingB), c = try h.recording(ID.recordingC)
         #expect(a.tagIDs == [ID.tagWork] && a.folder?.id == ID.tagWork)
         #expect(b.tagIDs == sorted([ID.tagWork, ID.tagIdeas]) && b.folder?.id == ID.tagWork)
-        #expect(b.tags.map(\.name) == ["Ideas", "Work"])
+        #expect(b.tags.map(\.title) == ["Ideas", "Work"])
         #expect(c.tagIDs == nil && c.folder == nil && c.tags.isEmpty)
         #expect(LibraryQuery.tagCounts([a, b, c]) == [ID.tagWork: 2, ID.tagIdeas: 1])
     }
@@ -312,7 +314,7 @@ struct TagStoreTests {
         let h = try WP3Harness()
         defer { h.cleanup() }
         try h.seed(seed)
-        let names = try h.context.fetch(FetchDescriptor<Folder>()).map(\.name).sorted()
+        let names = try h.context.fetch(FetchDescriptor<Folder>()).sorted(by: Folder.displayOrder).map(\.name)
         #expect(names == Seeds.expectedTagNames(seed))
     }
 }

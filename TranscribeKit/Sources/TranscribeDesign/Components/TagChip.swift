@@ -1,21 +1,27 @@
 import SwiftUI
 
-/// A tag on a recording: a quiet neutral capsule with the tag's name. Never dashed, never a speaker colour, no glyph,
-/// so a tag never reads as a person. Selected (an active filter or a drop target) is ink with `onInk` text.
-/// Replaces `FolderChipLabel`. Not a button: the caller wraps it (a row's chip filters, a header's chip has a menu).
+/// A tag on a recording: a quiet neutral capsule with the tag's emoji then its title (redesign round 2, D2: the emoji
+/// makes tags distinct; there is no tag glyph). Never dashed, never a speaker colour, so a tag never reads as a person.
+/// Selected (an active filter or a drop target) is ink with `onInk` text. Not a button: the caller wraps it (a row's
+/// chip filters, a header's chip has a menu). Pass `Folder.displayEmoji` and `Folder.title` (TranscribeKit), so a tag
+/// without its own emoji draws its default one.
 public struct TagChip: View {
     public enum Size: Sendable { case row /*22 iPhone, 18 Mac*/, header /*24 iPhone, 20 Mac*/ }
 
     /// Names longer than this are cut with a tail ellipsis in rows (the full name stays in the VoiceOver label).
     public static let rowNameLimit = 20
 
-    let name: String
+    let emoji: String
+    let title: String
     let size: Size
     let isSelected: Bool
     private let a11y = DesignAccessibility()
 
-    public init(name: String, size: Size = .row, isSelected: Bool = false) {
-        self.name = name; self.size = size; self.isSelected = isSelected
+    /// - Parameters:
+    ///   - emoji: the emoji drawn first (`Folder.displayEmoji`; always one).
+    ///   - title: the tag's title without its emoji (`Folder.title`); may be empty for a tag named only by an emoji.
+    public init(emoji: String, title: String, size: Size = .row, isSelected: Bool = false) {
+        self.emoji = emoji; self.title = title; self.size = size; self.isSelected = isSelected
     }
 
     #if os(macOS)
@@ -34,41 +40,50 @@ public struct TagChip: View {
         return String(name.prefix(rowNameLimit)).trimmingCharacters(in: .whitespaces) + "…"
     }
 
+    /// What VoiceOver reads: "Tag, Work" (the title; the emoji alone when there is no title).
+    static func accessibilityLabel(emoji: String, title: String) -> String { "Tag, \(title.isEmpty ? emoji : title)" }
+
     public var body: some View {
-        Text(Self.displayName(name, size: size))
-            .font(Self.font)
-            .foregroundStyle(isSelected ? DS.Colour.onInk : DS.Colour.secondary)
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .padding(.horizontal, 8)
-            .padding(.vertical, verticalPadding)
-            .frame(minHeight: height)
-            .background {
-                Capsule(style: .continuous).fill(isSelected ? DS.Colour.ink : DS.Colour.neutralFill)
+        HStack(spacing: 4) {
+            Text(emoji)
+                .font(Self.font)
+            if !title.isEmpty {
+                Text(Self.displayName(title, size: size))
+                    .font(Self.font)
             }
-            .overlay {
-                if a11y.increaseContrast && !isSelected {
-                    Capsule(style: .continuous).strokeBorder(DS.Colour.secondary.opacity(0.55), lineWidth: 1)
-                }
+        }
+        .foregroundStyle(isSelected ? DS.Colour.onInk : DS.Colour.secondary)
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.horizontal, 8)
+        .padding(.vertical, verticalPadding)
+        .frame(minHeight: height)
+        .background {
+            Capsule(style: .continuous).fill(isSelected ? DS.Colour.ink : DS.Colour.neutralFill)
+        }
+        .overlay {
+            if a11y.increaseContrast && !isSelected {
+                Capsule(style: .continuous).strokeBorder(DS.Colour.secondary.opacity(0.55), lineWidth: 1)
             }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Tag, \(name)")
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.accessibilityLabel(emoji: emoji, title: title))
     }
 }
 
 #Preview("Tag chips") {
     VStack(alignment: .leading, spacing: 12) {
         HStack(spacing: 6) {
-            TagChip(name: "Work")
-            TagChip(name: "Ideas")
-            TagChip(name: "A very long client project name")
+            TagChip(emoji: "💼", title: "Work")
+            TagChip(emoji: "💡", title: "Ideas")
+            TagChip(emoji: "📌", title: "A very long client project name")
         }
         HStack(spacing: 6) {
-            TagChip(name: "Work", size: .header)
-            TagChip(name: "Ideas", size: .header, isSelected: true)
+            TagChip(emoji: "💼", title: "Work", size: .header)
+            TagChip(emoji: "💡", title: "Ideas", size: .header, isSelected: true)
         }
-        TagChip(name: "Work").designAccessibility(increaseContrast: true)
+        TagChip(emoji: "🙂", title: "Personal").designAccessibility(increaseContrast: true)
     }
     .padding()
     .screenBackground()

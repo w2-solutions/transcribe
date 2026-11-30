@@ -26,11 +26,14 @@ struct LibraryQueryTests {
         #expect(result.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB, Seeds.ID.recordingC])
     }
 
-    @Test func favouritesKeepsOnlyFavourites() throws {
+    /// Favourites are gone from the Library (redesign round 2, D7): B is still a favourite in the store (the field
+    /// syncs), and no filter narrows to it.
+    @Test func noFilterNarrowsToFavourites() throws {
         let (container, all, paths) = try librarySeed()
         defer { try? FileManager.default.removeItem(at: paths.root) }
         _ = container
-        #expect(LibraryQuery(filter: .favourites).apply(to: all).map(\.id) == [Seeds.ID.recordingB])
+        #expect(all.first { $0.id == Seeds.ID.recordingB }?.isFavourite == true)
+        #expect(LibraryQuery(filter: .all).apply(to: all).count == 3)
     }
 
     @Test func tagFilterMatchesAFolderFromBeforeTags() throws {
@@ -67,9 +70,9 @@ struct LibraryQueryTests {
         let (container, all, paths) = try librarySeed()
         defer { try? FileManager.default.removeItem(at: paths.root) }
         _ = container
-        #expect(LibraryQuery(filter: .favourites, searchText: "karan").apply(to: all).map(\.id) == [Seeds.ID.recordingB])
-        #expect(LibraryQuery(filter: .favourites, searchText: "morning").apply(to: all).isEmpty)
-        #expect(LibraryQuery(filter: .favourites).isNarrowing)
+        #expect(LibraryQuery(filter: .tag(Seeds.ID.tagIdeas), searchText: "karan").apply(to: all).map(\.id) == [Seeds.ID.recordingB])
+        #expect(LibraryQuery(filter: .tag(Seeds.ID.tagIdeas), searchText: "morning").apply(to: all).isEmpty)
+        #expect(LibraryQuery(filter: .tag(Seeds.ID.tagIdeas)).isNarrowing)
         #expect(LibraryQuery(searchText: " x ").isNarrowing)
         #expect(!LibraryQuery(searchText: "   ").isNarrowing)
     }
@@ -84,7 +87,7 @@ struct LibraryQueryTests {
     }
 
     @Test func filterSlugsMatchTheAccessibilityCatalogue() {
-        #expect([LibraryFilter.all, .favourites, .tag(UUID())].map(\.slug) == ["all", "favourites", "tag"])
+        #expect([LibraryFilter.all, .tag(UUID())].map(\.slug) == ["all", "tag"])
     }
 
     // MARK: Row status and preview

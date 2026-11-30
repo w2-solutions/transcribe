@@ -65,12 +65,12 @@ private struct VerticalHitShape: Shape {
     VStack(alignment: .leading, spacing: 16) {
         HStack(spacing: 8) {
             FilterChip(title: "All", isSelected: true) {}
-            FilterChip(title: "Favourites", isSelected: false) {}
+            FilterChip(title: "💼 Work", isSelected: false) {}
             FilterChip(title: "Work", isSelected: false) {}
         }
         HStack(spacing: 8) {
             FilterChip(title: "All", isSelected: true, size: .compact) {}
-            FilterChip(title: "Favourites", isSelected: false, size: .compact) {}
+            FilterChip(title: "💼 Work", isSelected: false, size: .compact) {}
             FilterChip(title: "Ideas", isSelected: false, size: .compact) {}
             FilterChip(title: "Work", isSelected: false, size: .compact) {}
         }

@@ -59,22 +59,23 @@ final class NamingSpyStore: LibraryStoring {
     func recoveryCandidates() throws -> [RecoverySnapshot] { [] }
     func repairCaptured(id: UUID, duration: TimeInterval, peaks: [Float]) throws {}
     func rename(id: UUID, title: String?) throws {}
-    func setFavourite(id: UUID, _ isFavourite: Bool) throws {}
     func markSeen(id: UUID) throws {}
     func delete(id: UUID) throws {}
-    func createTag(name: String) throws -> UUID { UUID() }
+    func createTag(name: String, emoji: String?) throws -> UUID { UUID() }
+    func setTagEmoji(id: UUID, emoji: String?) throws {}
     func renameTag(id: UUID, name: String) throws {}
     func deleteTag(id: UUID) throws {}
     func setTags(recordingID: UUID, tagIDs: Set<UUID>) throws {}
     func addTag(_ tagID: UUID, toRecording recordingID: UUID) throws {}
     func removeTag(_ tagID: UUID, fromRecording recordingID: UUID) throws {}
-    func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID { UUID() }
+    func addTag(named name: String, emoji: String?, toRecording recordingID: UUID) throws -> UUID { UUID() }
     func addTag(_ tagID: UUID, toRecordings recordingIDs: [UUID]) throws {}
     func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws {}
     func rejectSuggestion(recordingID: UUID, key: SpeakerKey) throws {}
     func setAutoLabel(profileID: UUID, _ on: Bool) throws {}
     func setIsMe(profileID: UUID?) throws {}
     func renameProfile(profileID: UUID, name: String) throws {}
+    func setProfileColour(profileID: UUID, slot: Int) throws {}
     func mergeProfiles(source: UUID, into target: UUID) throws {}
     func forgetProfile(_ profileID: UUID) throws {}
     func addSample(profileID: UUID, fromSpeaker recordingSpeakerID: UUID) throws -> NameResult { nameResult }

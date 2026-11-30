@@ -493,7 +493,7 @@ public final class LibraryStore: LibraryStoring {
         deleteSpeakers(of: r)
         let slots = ColourAssigner.assign(drafts.map { ColourRequest(key: $0.key, ordinal: $0.ordinal, profileSlot: nil) })
         for d in drafts.sorted(by: { $0.ordinal < $1.ordinal }) {
-            let s = RecordingSpeaker(key: d.key, ordinal: d.ordinal, colourSlot: slots[d.key] ?? (d.ordinal - 1) % SpeakerSlots.count)
+            let s = RecordingSpeaker(key: d.key, ordinal: d.ordinal, colourSlot: slots[d.key] ?? (d.ordinal - 1) % SpeakerSlots.defaultCount)
             context.insert(s)
             s.cleanSeconds = d.cleanSeconds
             s.totalSeconds = d.totalSeconds
@@ -693,7 +693,9 @@ public final class LibraryStore: LibraryStoring {
         try context.save()
     }
 
-    public func setFavourite(id: UUID, _ isFavourite: Bool) throws {
+    /// The favourite flag (redesign round 2, D7: the app no longer shows or sets favourites). The field stays in the
+    /// schema and syncs as before, so older builds keep theirs; the sync tests use this to change it. Internal.
+    func setFavourite(id: UUID, _ isFavourite: Bool) throws {
         try recording(id).isFavourite = isFavourite
         try context.save()
     }
@@ -950,7 +952,7 @@ public final class LibraryStore: LibraryStoring {
         let ordinal = (r.speakers.map(\.ordinal).max() ?? 0) + 1
         let slot: Int
         if let preferredSlot, !used.contains(preferredSlot) { slot = preferredSlot }
-        else { slot = (0..<SpeakerSlots.count).first { !used.contains($0) } ?? (ordinal - 1) % SpeakerSlots.count }
+        else { slot = (0..<SpeakerSlots.defaultCount).first { !used.contains($0) } ?? (ordinal - 1) % SpeakerSlots.defaultCount }
         let s = RecordingSpeaker(key: "U\(n)", ordinal: ordinal, colourSlot: slot)
         context.insert(s)
         // A speaker the user made has no attribution: in a recording of both streams it is mixed (it learns nothing
@@ -982,6 +984,14 @@ public final class LibraryStore: LibraryStoring {
         let p = try profile(profileID)
         p.name = trimmed
         for speaker in p.speakers { if let r = speaker.recording { rebuildSearchText(r) } }
+        try context.save()
+    }
+
+    public func setProfileColour(profileID: UUID, slot: Int) throws {
+        guard SpeakerSlots.isValid(slot) else { throw StoreError.invalidSlot(slot) }
+        let p = try profile(profileID)
+        guard p.colourSlot != slot else { return }
+        p.colourSlot = slot
         try context.save()
     }
 

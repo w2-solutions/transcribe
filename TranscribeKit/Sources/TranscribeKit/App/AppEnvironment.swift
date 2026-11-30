@@ -24,6 +24,8 @@ public final class AppEnvironment {
     public let settings: AppSettings
     /// The transcript's dismissed "Is this Karan?" questions, per device, in the same defaults suite as `settings`.
     public let askDismissals: AskDismissals
+    /// The "Group by tag" sections collapsed on this device (redesign round 2, D3).
+    public let collapsedTagSections: CollapsedTagSections
     public let monitor: ProcessingMonitor
     public let coordinator: ProcessingCoordinator
     public let models: ModelManager
@@ -101,6 +103,7 @@ public final class AppEnvironment {
         }
         self.settings = settings
         self.askDismissals = AskDismissals(defaults: defaults)
+        self.collapsedTagSections = CollapsedTagSections(defaults: defaults)
         let monitor = ProcessingMonitor()
         self.monitor = monitor
         let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,

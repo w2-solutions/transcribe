@@ -13,30 +13,42 @@ import TranscribeCore
 ///   the tag the caller prefers, else the current primary, else the oldest tag on this device (`Folder.olderFirst`).
 /// - Ids of tags that have not arrived here are kept in a recording's list and skipped when it is shown.
 public extension LibraryStore {
+    /// See `LibraryStoring.createTag(name:emoji:)`.
     @discardableResult
-    func createTag(name: String) throws -> UUID {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty, trimmed.count <= Folder.maxNameLength else { throw StoreError.invalidName }
-        if let existing = try existingTag(named: trimmed) { return existing.id }
-        let tag = Folder(name: trimmed, createdAt: clock.now)
+    func createTag(name: String, emoji: String?) throws -> UUID {
+        let full = try Self.validTagName(name, emoji: emoji)
+        if let existing = try existingTag(named: full) { return existing.id }
+        let tag = Folder(name: full, createdAt: clock.now)
         context.insert(tag)
         try context.save()
         return tag.id
     }
 
+    /// See `LibraryStoring.renameTag(id:name:)`.
     func renameTag(id: UUID, name: String) throws {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty, trimmed.count <= Folder.maxNameLength else { throw StoreError.invalidName }
         let tag = try folder(id)
-        guard let survivor = try existingTag(named: trimmed, excluding: id) else {
-            guard tag.name != trimmed else { return }
-            tag.name = trimmed
+        let typed = TagName.split(name)
+        let full = try Self.validTagName(typed.title, emoji: typed.emoji ?? tag.emoji)
+        guard let survivor = try existingTag(named: full, excluding: id) else {
+            guard tag.name != full else { return }
+            tag.name = full
             try context.save()
             return
         }
         // Merge into the tag that already has the name, as sync's same-name repair would; the survivor keeps its name.
         try retag(from: id, to: survivor)
         context.delete(tag)
+        try context.save()
+    }
+
+    /// See `LibraryStoring.setTagEmoji(id:emoji:)`.
+    func setTagEmoji(id: UUID, emoji: String?) throws {
+        let tag = try folder(id)
+        let title = tag.title
+        guard !title.isEmpty else { throw StoreError.invalidName }
+        let full = try Self.validTagName(title, emoji: emoji, keepTitleEmoji: false)
+        guard tag.name != full else { return }
+        tag.name = full
         try context.save()
     }
 
@@ -68,18 +80,18 @@ public extension LibraryStore {
         if changeTags(of: r, to: currentTagIDs(of: r).subtracting([tagID]), index: try tagIndex()) { try context.save() }
     }
 
+    /// See `LibraryStoring.addTag(named:emoji:toRecording:)`.
     @discardableResult
-    func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty, trimmed.count <= Folder.maxNameLength else { throw StoreError.invalidName }
+    func addTag(named name: String, emoji: String?, toRecording recordingID: UUID) throws -> UUID {
+        let full = try Self.validTagName(name, emoji: emoji)
         let r = try recording(recordingID)
         var index = try tagIndex()
         var inserted = false
         let tag: Folder
-        if let existing = try existingTag(named: trimmed) {
+        if let existing = try existingTag(named: full) {
             tag = existing
         } else {
-            tag = Folder(name: trimmed, createdAt: clock.now)
+            tag = Folder(name: full, createdAt: clock.now)
             context.insert(tag)
             inserted = true
         }
@@ -139,14 +151,30 @@ extension LibraryStore {
         Dictionary(try context.fetch(FetchDescriptor<Folder>()).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// The tag whose name is `name` by `Folder.nameKey` (the oldest when several are: a library from before tags, or
-    /// with sync off, can hold two "Work" folders), other than `excluding`.
+    /// The tag that `name` names (`Folder.sameTag`: the same `nameKey`, or the same title whatever the emoji, so
+    /// "work" finds "💼 Work"; the oldest when several do: a library from before tags, or with sync off, can hold two
+    /// "Work" folders), other than `excluding`. A tag with exactly the name wins over one with only the title.
     func existingTag(named name: String, excluding: UUID? = nil) throws -> Folder? {
         let key = Folder.nameKey(name)
-        return try context.fetch(FetchDescriptor<Folder>())
-            .filter { $0.id != excluding && Folder.nameKey($0.name) == key }
+        let candidates = try context.fetch(FetchDescriptor<Folder>())
+            .filter { $0.id != excluding && Folder.sameTag($0.name, name) }
             .sorted(by: Folder.olderFirst)
-            .first
+        return candidates.first { Folder.nameKey($0.name) == key } ?? candidates.first
+    }
+
+    /// The stored name for a typed tag name and an optional emoji: the title (the name without a leading emoji,
+    /// trimmed) must be 1 to `Folder.maxNameLength` characters, and `emoji`, when given, exactly one emoji
+    /// (`StoreError.invalidName` otherwise). `emoji` replaces an emoji typed in `name`; with `keepTitleEmoji` false a
+    /// nil `emoji` clears it.
+    nonisolated static func validTagName(_ name: String, emoji: String?, keepTitleEmoji: Bool = true) throws -> String {
+        let typed = TagName.split(name)
+        guard !typed.title.isEmpty, typed.title.count <= Folder.maxNameLength else { throw StoreError.invalidName }
+        var chosen = keepTitleEmoji ? typed.emoji : nil
+        if let emoji {
+            guard let valid = TagName.normalisedEmoji(emoji) else { throw StoreError.invalidName }
+            chosen = valid
+        }
+        return TagName.compose(emoji: chosen, title: typed.title)
     }
 
     /// The listed recordings that exist; missing ones are skipped.

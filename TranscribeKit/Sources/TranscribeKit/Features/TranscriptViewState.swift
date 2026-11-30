@@ -29,8 +29,10 @@ public struct TranscriptSpeaker: Sendable, Equatable, Identifiable {
         self.cleanSeconds = cleanSeconds; self.totalSeconds = totalSeconds; self.source = source
     }
 
-    @MainActor public init(_ speaker: RecordingSpeaker, suggestedName: String?) {
-        self.init(key: speaker.key, ordinal: speaker.ordinal, slot: speaker.colourSlot, label: speaker.label,
+    /// - Parameter slot: the slot to draw in, from `Recording.displaySlots`; nil uses `speaker.displaySlot` (the
+    ///   person's colour when named or auto-labelled, else the speaker's own).
+    @MainActor public init(_ speaker: RecordingSpeaker, suggestedName: String?, slot: Int? = nil) {
+        self.init(key: speaker.key, ordinal: speaker.ordinal, slot: slot ?? speaker.displaySlot, label: speaker.label,
                   name: speaker.displayName, profileID: speaker.profile?.id,
                   suggestedProfileID: speaker.suggestedProfileID, suggestedName: suggestedName,
                   cleanSeconds: speaker.cleanSeconds, totalSeconds: speaker.totalSeconds, source: speaker.source)
@@ -111,8 +113,9 @@ public struct TranscriptViewState: Sendable, Equatable {
 
     /// `profileNames` resolves `suggestedProfileID` → name for the ask banner and suggested chips.
     @MainActor public init(recording: Recording, document: TranscriptDocument?, profileNames: [UUID: String]) {
+        let slots = recording.displaySlots
         let speakers = recording.speakers.map { s in
-            TranscriptSpeaker(s, suggestedName: s.suggestedProfileID.flatMap { profileNames[$0] })
+            TranscriptSpeaker(s, suggestedName: s.suggestedProfileID.flatMap { profileNames[$0] }, slot: slots[s.key])
         }
         self.init(stage: recording.stage, document: document, speakers: speakers, marks: recording.marks,
                   duration: recording.duration, noSpeech: recording.noSpeech, failureMessage: recording.failureMessage)

@@ -195,11 +195,11 @@ struct LibraryReaderTests {
         try #require(recordings.first { $0.id == Seeds.ID.recordingB }).captureChannel = CaptureChannel.iphone
         try context.save()
         let items = try await all().items
-        #expect(items[0].tags == ["Work"] && items[0].language == "en" && items[0].device == "Mac")
+        #expect(items[0].tags == ["💼 Work"] && items[0].language == "en" && items[0].device == "Mac")
         // B has two tags, in display order (by name); C has none.
-        #expect(items[1].tags == ["Ideas", "Work"] && items[1].language == nil && items[1].device == "iPhone")
+        #expect(items[1].tags == ["💡 Ideas", "💼 Work"] && items[1].language == nil && items[1].device == "iPhone")
         #expect(items[2].tags.isEmpty && items[2].device == nil)
-        #expect(try await reader.transcript(id: Seeds.ID.recordingB)?.summary.tags == ["Ideas", "Work"])
+        #expect(try await reader.transcript(id: Seeds.ID.recordingB)?.summary.tags == ["💡 Ideas", "💼 Work"])
     }
 
     // MARK: Tags
@@ -214,7 +214,10 @@ struct LibraryReaderTests {
         #expect(try await all(MCPRecordingQuery(tag: "work", limit: 1)).total == 2)
         let day = Calendar.current.startOfDay(for: Seeds.Dates.a)
         #expect(try await all(MCPRecordingQuery(to: day, tag: "Work")).total == 0)
-        #expect(try await all(MCPRecordingQuery(terms: ["budget"], tag: "Work")).items.allSatisfy { $0.tags.contains("Work") })
+        #expect(try await all(MCPRecordingQuery(terms: ["budget"], tag: "Work")).items.allSatisfy { $0.tags.contains("💼 Work") })
+        // The name with its emoji works too, and a different emoji still finds the tag by its title.
+        #expect(try await all(MCPRecordingQuery(tag: "💼 work")).items.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB])
+        #expect(try await all(MCPRecordingQuery(tag: "📁 Ideas")).items.map(\.id) == [Seeds.ID.recordingB])
         // An empty tag reads as no tag.
         #expect(try await all(MCPRecordingQuery(tag: "  ")).total == 3)
     }
@@ -228,7 +231,7 @@ struct LibraryReaderTests {
         let personal = try await all(MCPRecordingQuery(tag: "personal"))
         #expect(personal.total == 0 && personal.knownTags == nil)
         let unknown = try await all(MCPRecordingQuery(tag: "Wrok"))
-        #expect(unknown.total == 0 && unknown.items.isEmpty && unknown.knownTags == ["Ideas", "Personal", "Work"])
+        #expect(unknown.total == 0 && unknown.items.isEmpty && unknown.knownTags == ["💡 Ideas", "Personal", "💼 Work"])
         #expect(try await all(MCPRecordingQuery(terms: ["budget"])).knownTags == nil)
     }
 
@@ -256,10 +259,10 @@ struct LibraryReaderTests {
         try context.save()
         let work = try await all(MCPRecordingQuery(tag: "WORK"))
         #expect(work.items.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB, Seeds.ID.recordingC])
-        #expect(work.items[1].tags == ["Ideas", "Work"], "one name for the two same-name tags")
+        #expect(work.items[1].tags == ["💡 Ideas", "💼 Work"], "one name for the two same-title tags")
         #expect(work.items[2].tags == ["work "], "the tag that has not arrived is skipped")
         let unknown = try await all(MCPRecordingQuery(tag: "nope"))
-        #expect(unknown.knownTags == ["Ideas", "Personal", "Work"])
+        #expect(unknown.knownTags == ["💡 Ideas", "Personal", "💼 Work"])
     }
 
     @Test func transcriptForNotReadyIsNil() async throws {

@@ -34,7 +34,6 @@ struct TagQueryTests {
         #expect(ids(LibraryQuery(selectedTagIDs: [ID.tagWork, ID.tagPersonal])).isEmpty)
         #expect(ids(LibraryQuery(selectedTagIDs: [UUID()])).isEmpty)
         // Tags combine with the chip filter and the search.
-        #expect(ids(LibraryQuery(filter: .favourites, selectedTagIDs: [ID.tagWork])) == [ID.recordingB])
         #expect(ids(LibraryQuery(searchText: "karan", selectedTagIDs: [ID.tagIdeas])) == [ID.recordingB])
         #expect(ids(LibraryQuery(filter: .tag(ID.tagWork), selectedTagIDs: [ID.tagIdeas])) == [ID.recordingB])
         #expect(LibraryQuery(selectedTagIDs: [ID.tagWork]).isNarrowing && !LibraryQuery().isNarrowing)
@@ -96,7 +95,7 @@ struct TagQueryTests {
         let newestFirst = LibraryQuery().apply(to: all)
         let sections = LibraryQuery.groupedByTag(newestFirst, tags: tags)
         // Tags by name, Personal (no recordings) left out, Untagged last; B in both of its tags; incoming order kept.
-        #expect(sections.map { $0.tag?.name } == ["Ideas", "Work", nil])
+        #expect(sections.map { $0.tag?.title } == ["Ideas", "Work", nil])
         #expect(sections.map(\.id) == [ID.tagIdeas, ID.tagWork, nil])
         #expect(sections[0].recordings.map(\.id) == [ID.recordingB])
         #expect(sections[1].recordings.map(\.id) == [ID.recordingA, ID.recordingB])
@@ -105,7 +104,7 @@ struct TagQueryTests {
         #expect(LibraryQuery.groupedByTag(oldestFirst, tags: tags)[1].recordings.map(\.id) == [ID.recordingB, ID.recordingA])
         // No empty Untagged section; nothing at all for no recordings.
         let tagged = newestFirst.filter { $0.id != ID.recordingC }
-        #expect(LibraryQuery.groupedByTag(tagged, tags: tags).map { $0.tag?.name } == ["Ideas", "Work"])
+        #expect(LibraryQuery.groupedByTag(tagged, tags: tags).map { $0.tag?.title } == ["Ideas", "Work"])
         #expect(LibraryQuery.groupedByTag([], tags: tags).isEmpty)
         // A recording whose only tag is not among the tags given (not arrived) is untagged.
         #expect(LibraryQuery.groupedByTag(newestFirst, tags: tags.filter { $0.id != ID.tagWork })

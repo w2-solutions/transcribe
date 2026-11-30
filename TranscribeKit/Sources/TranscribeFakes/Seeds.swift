@@ -93,7 +93,7 @@ public enum Seeds {
     public static func expectedTagNames(_ seed: SeedName) -> [String] {
         switch seed {
         case .firstRun, .empty, .twoSpeakersUnnamed, .processingHeld, .failedProcessing: []
-        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls: ["Ideas", "Personal", "Work"]
+        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls: ["💡 Ideas", "Personal", "💼 Work"]
         }
     }
 
@@ -199,11 +199,12 @@ struct SeedBuilder {
     }
 
     /// Work, Personal and Ideas; A tagged Work, B Work and Ideas (Work, the oldest, is its primary tag), C untagged
-    /// (never written, as a recording from before tags), Personal on no recording.
+    /// (never written, as a recording from before tags), Personal on no recording. Work and Ideas carry their own emoji
+    /// ("💼 Work", "💡 Ideas"); Personal has none and draws its default (🙂, by keyword), so both paths show.
     func libraryTags() {
-        let work = addTag(id: Seeds.ID.tagWork, name: "Work", createdAt: Seeds.Dates.tagWork)
+        let work = addTag(id: Seeds.ID.tagWork, name: "💼 Work", createdAt: Seeds.Dates.tagWork)
         _ = addTag(id: Seeds.ID.tagPersonal, name: "Personal", createdAt: Seeds.Dates.tagPersonal)
-        let ideas = addTag(id: Seeds.ID.tagIdeas, name: "Ideas", createdAt: Seeds.Dates.tagIdeas)
+        let ideas = addTag(id: Seeds.ID.tagIdeas, name: "💡 Ideas", createdAt: Seeds.Dates.tagIdeas)
         let recordings = (try? context.fetch(FetchDescriptor<Recording>())) ?? []
         for r in recordings {
             switch r.id {
@@ -281,7 +282,8 @@ struct SeedBuilder {
         finish(r)
     }
 
-    /// B (0:24): Conversation B. `named` → S1 Liam / S2 Karan (favourite); otherwise B′ with both unnamed.
+    /// B (0:24): Conversation B. `named` → S1 Liam / S2 Karan; otherwise B′ with both unnamed. `named` B keeps
+    /// `isFavourite` set: the app no longer shows favourites, but the field still syncs (the sync tests read it).
     mutating func recordingB(id: UUID, named: Bool) throws {
         let r = try makeRecording(id: id, createdAt: Seeds.Dates.b, turns: SeedContent.conversationB,
                                   duration: SeedContent.conversationBDuration, stage: .ready, speakers: true)

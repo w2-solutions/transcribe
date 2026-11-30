@@ -6,7 +6,7 @@ public enum ToolCatalog {
     public static let listRecordings = "list_recordings"
     public static let getTranscript = "get_transcript"
 
-    public static let listRecordingsDescription = "Lists the user's recordings from the Transcribe app, newest first: id, title, date and time, length, tags, the device it was recorded on, and the speakers with how each name was decided. Only finished recordings are listed. Use query to search titles, transcript text and speaker names (every word must appear, case-insensitive); each result then shows its first matching line with a time. Use speaker to find recordings where a person spoke, tag to list the recordings with one tag (the whole tag name, case-insensitive; when no tag has that name, the reply lists the tags there are), and from_date/to_date (YYYY-MM-DD, the user's time zone) to limit dates. Pass a recording's id to get_transcript to read it."
+    public static let listRecordingsDescription = "Lists the user's recordings from the Transcribe app, newest first: id, title, date and time, length, tags, the device it was recorded on, and the speakers with how each name was decided. Only finished recordings are listed. Use query to search titles, transcript text and speaker names (every word must appear, case-insensitive); each result then shows its first matching line with a time. Use speaker to find recordings where a person spoke, tag to list the recordings with one tag (the whole tag name, with or without its emoji, case-insensitive; when no tag has that name, the reply lists the tags there are), and from_date/to_date (YYYY-MM-DD, the user's time zone) to limit dates. Pass a recording's id to get_transcript to read it."
 
     public static let getTranscriptDescription = "Returns one recording's transcript as lines of \"[start–end] Speaker: text\", with times from the start of the recording, after a header listing the speakers and how each name was decided. Names marked (auto) were recognised automatically and not confirmed. Long transcripts come in parts of about 30,000 characters: when the result ends with next_cursor, call again with that cursor and the same recording_id to continue. Use start_seconds and end_seconds to read only part of a recording."
 
@@ -17,7 +17,7 @@ public enum ToolCatalog {
             "speaker": ["type": "string",
                         "description": "Only recordings where a speaker with this name spoke (named by the user or recognised automatically; guesses are not counted). Case-insensitive; part of a name is fine."],
             "tag": ["type": "string",
-                    "description": "Only recordings with this tag. The whole tag name, case-insensitive. When no tag has this name, the reply lists the tags there are."],
+                    "description": "Only recordings with this tag. The whole tag name, with or without its emoji, case-insensitive. When no tag has this name, the reply lists the tags there are."],
             "from_date": ["type": "string",
                           "description": "Earliest date, YYYY-MM-DD or an ISO 8601 date-time, in the user's time zone."],
             "to_date": ["type": "string", "description": "Latest date, inclusive, YYYY-MM-DD or an ISO 8601 date-time."],

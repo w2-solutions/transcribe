@@ -2,20 +2,18 @@ import Foundation
 import SwiftData
 import TranscribeCore
 
-/// The Library's filter: the iPhone chip bar (All, Favourites, one chip per tag) and the Mac sidebar.
+/// The Library's filter: the iPhone chip bar (All, one chip per tag) and the Mac sidebar. Favourites are gone
+/// (redesign round 2, D7; `Recording.isFavourite` stays in the schema and syncs, unseen).
 public enum LibraryFilter: Hashable, Sendable {
     case all
-    case favourites
     /// Recordings that carry this tag (`Recording.tagIDSet`, so a folder from before V6 counts): the Library's
     /// single-selection tag chip and the Mac sidebar's tag rows.
     case tag(UUID)
 
-    /// The accessibility slug: all | favourites | tag (`AX.Library.filter(_:)` for the first two,
-    /// `AX.Library.tagFilter(_:)` for a tag chip).
+    /// The accessibility slug: all | tag (`AX.Library.filter(_:)` for All, `AX.Library.tagFilter(_:)` for a tag chip).
     public var slug: String {
         switch self {
         case .all: "all"
-        case .favourites: "favourites"
         case .tag: "tag"
         }
     }
@@ -44,7 +42,8 @@ public struct LibraryQuery: Equatable, Sendable {
     public var isNarrowing: Bool { filter != .all || !selectedTagIDs.isEmpty || !normalisedSearch.isEmpty }
 
     /// Newest first; filtered by the chip and the selected tags, then by a case-insensitive `contains` on
-    /// `searchText`, the title or a tag's name. `tags` are the library's tags, for matching tag names; when nil and a
+    /// `searchText`, the title or a tag's name (its full name, emoji included, and so its title too: "work" and
+    /// "💼 work" both find a recording tagged "💼 Work"). `tags` are the library's tags, for matching tag names; when nil and a
     /// search term is set, they are fetched once from the recordings' context.
     @MainActor
     public func apply(to recordings: [Recording], tags: [Tag]? = nil) -> [Recording] {
@@ -60,7 +59,6 @@ public struct LibraryQuery: Equatable, Sendable {
     public func matches(_ recording: Recording, tagNames: [UUID: String]? = nil) -> Bool {
         switch filter {
         case .all: break
-        case .favourites: guard recording.isFavourite else { return false }
         case .tag(let id): guard recording.hasTag(id) else { return false }
         }
         if !selectedTagIDs.isEmpty, !selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }

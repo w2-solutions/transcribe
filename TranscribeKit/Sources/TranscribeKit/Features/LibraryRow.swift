@@ -56,10 +56,11 @@ public enum LibraryRowText {
         return (shown, names.count - shown.count)
     }
 
-    /// "Weekly sync, 12 minutes 48 seconds, Liam and 1 other, tagged Ideas, Work and 1 more. Favourite. New."
-    /// Parts that are empty are left out; `tags` are every tag name, in display order (the first two are read out).
+    /// "Weekly sync, 12 minutes 48 seconds, Liam and 1 other, tagged Ideas, Work and 1 more. New."
+    /// Parts that are empty are left out; `tags` are every tag's title (`Folder.title`, no emoji), in display order
+    /// (the first two are read out).
     public static func accessibilitySummary(title: String, spokenDuration: String, speakers: String,
-                                            tags: [String], isFavourite: Bool, isNew: Bool) -> String {
+                                            tags: [String], isNew: Bool) -> String {
         var parts = [title, spokenDuration, speakers].filter { !$0.isEmpty }
         let chips = self.tags(tags)
         if !chips.shown.isEmpty {
@@ -67,7 +68,6 @@ public enum LibraryRowText {
         }
         var text = parts.joined(separator: ", ")
         if !text.isEmpty { text += "." }
-        if isFavourite { text += (text.isEmpty ? "" : " ") + "Favourite." }
         if isNew { text += (text.isEmpty ? "" : " ") + "New." }
         return text
     }

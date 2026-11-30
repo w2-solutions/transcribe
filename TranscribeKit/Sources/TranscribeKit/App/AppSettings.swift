@@ -88,7 +88,8 @@ public final class AppSettings {
     /// The sidebar notice "Mac audio needs a one-time OK": a background start fell back to the microphone, the
     /// explainer is still unanswered, and the chosen source still includes Mac audio.
     public var macAudioNeedsOK: Bool { macAudioFallbackSeen && !macAudioExplained && recordingSource.includesSystemAudio }
-    /// The Library lists recordings in sections by tag (under All and Favourites only). Per device, never synced.
+    /// The Library lists recordings in sections by tag (under All only). Per device, never synced. Which sections are
+    /// collapsed is `CollapsedTagSections`.
     public var libraryGroupByTag: Bool { didSet { defaults.set(libraryGroupByTag, forKey: Key.libraryGroupByTag) } }  // default false
     /// Voices: the "Unnamed voices" group is expanded. Per device, never synced.
     public var unnamedVoicesExpanded: Bool {

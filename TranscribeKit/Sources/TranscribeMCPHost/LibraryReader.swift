@@ -26,11 +26,11 @@ public actor LibraryReader: MCPLibrary {
         let profiles = try profileNames(context)
         let tags = try tagIndex(context)
         let speakerNeedle = q.speaker.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
-        // A tag name matches every tag with the same key (two same-name tags only exist until a sync repairs them).
+        // A tag name matches every tag with the same key (two same-name tags only exist until a sync repairs them), and
+        // every tag with the same title whatever its emoji ("work" and "💼 Work" both find "💼 Work"; `Tag.sameTag`).
         var wanted: Set<UUID>?
         if let tag = q.tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-            let key = Tag.nameKey(tag)
-            let ids = Set(tags.values.filter { Tag.nameKey($0.name) == key }.map(\.id))
+            let ids = Set(tags.values.filter { Tag.sameTag($0.name, tag) }.map(\.id))
             guard !ids.isEmpty else { return MCPRecordingPage(items: [], total: 0, knownTags: Self.names(Array(tags.values))) }
             wanted = ids
         }
@@ -108,10 +108,14 @@ public actor LibraryReader: MCPLibrary {
         Dictionary(try context.fetch(FetchDescriptor<Tag>()).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// Tag names in display order, one per name key: two same-name tags read as one.
+    /// Tag names (with their emoji, as stored: "💼 Work") in display order, one per tag as the store matches them
+    /// (`Tag.sameTag`): two same-name or same-title tags read as one, the oldest's name.
     static func names(_ tags: [Tag]) -> [String] {
-        var seen = Set<String>()
-        return tags.sorted(by: Tag.displayOrder).compactMap { seen.insert(Tag.nameKey($0.name)).inserted ? $0.name : nil }
+        var kept: [Tag] = []
+        for tag in tags.sorted(by: Tag.olderFirst) where !kept.contains(where: { Tag.sameTag($0.name, tag.name) }) {
+            kept.append(tag)
+        }
+        return kept.sorted(by: Tag.displayOrder).map(\.name)
     }
 
     private static func summary(_ r: Recording, profiles: [UUID: (name: String, isMe: Bool)],

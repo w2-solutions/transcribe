@@ -20,10 +20,17 @@ public struct TagOption: Sendable, Equatable, Identifiable {
         self.init(id: tag.id, name: tag.name, count: count, isApplied: isApplied, createdAt: tag.createdAt)
     }
 
-    /// `Folder.displayOrder` for options: by name (`localizedStandardCompare`), then oldest first at millisecond
+    /// The tag's own emoji, or nil (`TagName.split`).
+    public var emoji: String? { TagName.split(name).emoji }
+    /// The name without its emoji ("Work").
+    public var title: String { TagName.split(name).title }
+    /// The emoji the tag draws: its own, else its default (as `Folder.displayEmoji`).
+    public var displayEmoji: String { emoji ?? TagName.defaultEmoji(title: title, id: id) }
+
+    /// `Folder.displayOrder` for options: by title (`localizedStandardCompare`), then oldest first at millisecond
     /// precision, then by id, so the picker lists tags in the order the rest of the app does.
     public static func displayOrder(_ a: TagOption, _ b: TagOption) -> Bool {
-        switch a.name.localizedStandardCompare(b.name) {
+        switch a.title.localizedStandardCompare(b.title) {
         case .orderedAscending: return true
         case .orderedDescending: return false
         case .orderedSame:
@@ -67,15 +74,15 @@ public struct TagPickerModel: Sendable, Equatable {
         Self.clamp(query.trimmingCharacters(in: .whitespacesAndNewlines)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The options to list: with a query, the names that start with it (by `nameKey`) before those that contain it;
-    /// in apply mode the applied tags first. Each part in display order.
+    /// The options to list: with a query, the titles that start with it (by `Folder.titleKey`, so a typed emoji is
+    /// ignored) before those that contain it; in apply mode the applied tags first. Each part in display order.
     public var visibleOptions: [TagOption] {
-        let key = Self.nameKey(trimmedQuery)
-        let matching = key.isEmpty ? options : options.filter { Self.nameKey($0.name).contains(key) }
+        let key = Folder.titleKey(trimmedQuery)
+        let matching = key.isEmpty ? options : options.filter { Folder.titleKey($0.name).contains(key) }
         func rank(_ option: TagOption) -> Int {
             var rank = 0
             if mode == .apply, !option.isApplied { rank += 2 }
-            if !key.isEmpty, !Self.nameKey(option.name).hasPrefix(key) { rank += 1 }
+            if !key.isEmpty, !Folder.titleKey(option.name).hasPrefix(key) { rank += 1 }
             return rank
         }
         return matching.sorted { a, b in
@@ -84,12 +91,23 @@ public struct TagPickerModel: Sendable, Equatable {
         }
     }
 
-    /// The name of the "Create “x”" row: the trimmed query, when it is not empty and no tag already has that name.
+    /// The name of the "Create “x”" row: the trimmed query, when it has a title and no tag already has that name or
+    /// title (typing "work" finds "💼 Work"; see `exactMatch`).
     public var createName: String? {
         let name = trimmedQuery
+        guard !TagName.split(name).title.isEmpty else { return nil }
+        return exactMatch == nil ? name : nil
+    }
+
+    /// The tag the query names exactly, by name or by title ("work" and "💼 work" both find "💼 Work"): Return toggles
+    /// it instead of creating a tag. The oldest when several match.
+    public var exactMatch: TagOption? {
+        let name = trimmedQuery
         guard !name.isEmpty else { return nil }
-        let key = Self.nameKey(name)
-        return options.contains { Self.nameKey($0.name) == key } ? nil : name
+        return options.filter { Folder.sameTag($0.name, name) }.min { a, b in
+            let ma = SyncMillis.millis(a.createdAt), mb = SyncMillis.millis(b.createdAt)
+            return ma != mb ? ma < mb : a.id.uuidString < b.id.uuidString
+        }
     }
 
     /// Cuts text at 40 characters: every tag text field applies this as the user types, so no "too long" error exists.
@@ -97,22 +115,22 @@ public struct TagPickerModel: Sendable, Equatable {
         text.count > maxLength ? String(text.prefix(maxLength)) : text
     }
 
-    /// Renaming tag `id` to `name`: invalid when the trimmed name is empty or over 40 characters; unchanged when it is
-    /// the tag's own name; a merge when another tag already has the name (by `nameKey`); otherwise a rename (a change
-    /// of case only is a rename).
+    /// Renaming tag `id` to `name` (a title, or a name with its own emoji): invalid when the title is empty or over 40
+    /// characters; unchanged when the result is the tag's own name; a merge when another tag already has that name or
+    /// title (`Folder.sameTag`); otherwise a rename (a change of case only is a rename). The tag keeps its emoji unless
+    /// `name` carries one (`LibraryStore.renameTag` does the same), so `.rename` holds the full new name ("💼 Clients").
     public static func renameOutcome(id: UUID, to name: String, among options: [TagOption]) -> TagRenameOutcome {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= maxLength else { return .invalid }
-        let key = nameKey(trimmed)
-        if let other = options.first(where: { $0.id != id && nameKey($0.name) == key }) {
+        let typed = TagName.split(name)
+        guard !typed.title.isEmpty, typed.title.count <= maxLength else { return .invalid }
+        let own = options.first(where: { $0.id == id })
+        let target = TagName.compose(emoji: typed.emoji ?? own?.emoji, title: typed.title)
+        if let other = options.first(where: { $0.id != id && Folder.sameTag($0.name, target) }) {
             return .merge(intoID: other.id, name: other.name)
         }
-        if options.first(where: { $0.id == id })?.name == trimmed { return .unchanged }
-        return .rename(trimmed)
+        if own?.name == target { return .unchanged }
+        return .rename(target)
     }
 
-    /// `Folder.nameKey`: trimmed and lower-cased.
-    static func nameKey(_ name: String) -> String { Folder.nameKey(name) }
 }
 
 /// The tag picker's and tag management's wording (redesign §6, Tags).
@@ -160,19 +178,35 @@ public enum TagCopy {
     /// mode says whether the recording carries it), "Ideas, 1 recording" (managing tags).
     public static func highlightAnnouncement(_ option: TagOption, applies: Bool) -> String {
         let count = "\(option.count) \(option.count == 1 ? "recording" : "recordings")"
-        guard applies else { return "\(option.name), \(count)" }
-        return "\(option.name), \(option.isApplied ? "applied" : "not applied"), \(count)"
+        let title = option.title.isEmpty ? option.name : option.title
+        guard applies else { return "\(title), \(count)" }
+        return "\(title), \(option.isApplied ? "applied" : "not applied"), \(count)"
     }
 
-    /// A tag chip's VoiceOver label: "Tag, Work".
-    public static func chipLabel(_ name: String) -> String { "Tag, \(name)" }
+    /// A tag chip's VoiceOver label: "Tag, Work". Pass the title (`Folder.title`), not the name with its emoji.
+    public static func chipLabel(_ title: String) -> String { "Tag, \(title)" }
 
-    /// A grouped Library section's header: "Work · 2", or "No tag · 1" for the untagged section (`name` nil).
-    public static func sectionHeader(_ name: String?, count: Int) -> String { "\(name ?? noTag) · \(count)" }
+    /// A grouped Library section's header text after its emoji: "Work · 2", or "No tag · 1" for the untagged section
+    /// (`title` nil). Pass the title (`Folder.title`); the header draws `Folder.displayEmoji` before it.
+    public static func sectionHeader(_ title: String?, count: Int) -> String { "\(title ?? noTag) · \(count)" }
 
     /// The section header's VoiceOver label: "Work, 2 recordings".
-    public static func sectionAccessibilityLabel(_ name: String?, count: Int) -> String {
-        "\(name ?? noTag), \(count) \(count == 1 ? "recording" : "recordings")"
+    public static func sectionAccessibilityLabel(_ title: String?, count: Int) -> String {
+        "\(title ?? noTag), \(count) \(count == 1 ? "recording" : "recordings")"
     }
-    public static let sectionAccessibilityHint = "Shows only these recordings"
+
+    /// The section header button's VoiceOver value (D3: the header collapses its section): "Collapsed" or "Expanded".
+    public static func sectionAccessibilityValue(isCollapsed: Bool) -> String { isCollapsed ? "Collapsed" : "Expanded" }
+
+    /// The section header button's VoiceOver hint: what a tap does now.
+    public static func sectionAccessibilityHint(isCollapsed: Bool) -> String {
+        isCollapsed ? "Shows these recordings" : "Hides these recordings"
+    }
+
+    /// The emoji picker's title, its "no emoji" choice (the tag then draws its default) and its VoiceOver labels.
+    public static let emojiPickerTitle = "Emoji"
+    public static let emojiDefault = "Default"
+    public static func emojiAccessibilityLabel(_ emoji: String, selected: Bool) -> String {
+        selected ? "\(emoji), selected" : emoji
+    }
 }

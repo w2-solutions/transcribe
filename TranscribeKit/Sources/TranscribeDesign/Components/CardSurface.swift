@@ -52,7 +52,7 @@ public extension View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface()
-        Text("Favourites").font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(height: 36).plainCapsule()
+        Text("All").font(.subheadline.weight(.medium)).padding(.horizontal, 16).frame(height: 36).plainCapsule()
         Text("Moment marked 0:14").padding(.horizontal, 16).padding(.vertical, 10).floatingGlass(Capsule())
     }
     .padding(16)
