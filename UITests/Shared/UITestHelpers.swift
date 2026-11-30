@@ -355,6 +355,27 @@ extension XCUIApplication {
     }
 }
 
+#if os(iOS)
+extension XCUIApplication {
+    /// The general pasteboard's text, read the way a person would (iPhone): pasted into `field` (on screen, empty) with
+    /// its edit menu's Paste. The test runner cannot read the pasteboard itself: iOS gives a background app nothing.
+    /// A one-line field turns each line break into a space, so "Liam · 0:01\nHey" reads "Liam · 0:01 Hey".
+    @MainActor func pastedText(into field: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> String {
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "No field to paste into", file: file, line: line)
+        let before = field.value as? String ?? ""
+        field.press(forDuration: 1.2)
+        let paste = descendants(matching: .any).matching(NSPredicate(
+            format: "label == 'Paste' AND elementType != %d", XCUIElement.ElementType.staticText.rawValue)).firstMatch
+        XCTAssertTrue(paste.waitForExistence(timeout: 5), "No Paste in the field's edit menu", file: file, line: line)
+        paste.tap()
+        Wait.check(field, "text pasted into \(field.identifier)", file: file, line: line) {
+            ($0.value as? String ?? before) != before
+        }
+        return field.value as? String ?? ""
+    }
+}
+#endif
+
 /// Every flow test stops at its first failure (XCTest attaches a screenshot of that moment).
 class FlowTestCase: XCTestCase {
     override func setUp() {
