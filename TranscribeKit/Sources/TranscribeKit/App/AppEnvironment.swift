@@ -22,6 +22,8 @@ public final class AppEnvironment {
     public let container: ModelContainer
     public let store: any LibraryStoring
     public let settings: AppSettings
+    /// The transcript's dismissed "Is this Karan?" questions, per device, in the same defaults suite as `settings`.
+    public let askDismissals: AskDismissals
     public let monitor: ProcessingMonitor
     public let coordinator: ProcessingCoordinator
     public let models: ModelManager
@@ -98,6 +100,7 @@ public final class AppEnvironment {
             settings.alwaysOnConsentShown = config.alwaysOnOn
         }
         self.settings = settings
+        self.askDismissals = AskDismissals(defaults: defaults)
         let monitor = ProcessingMonitor()
         self.monitor = monitor
         let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,

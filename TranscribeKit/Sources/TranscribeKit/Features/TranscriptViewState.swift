@@ -170,10 +170,11 @@ public struct TranscriptViewState: Sendable, Equatable {
 
     // MARK: Turn text
 
-    /// Turn timestamp, rounded to the nearest second (words start 0.1 s into a segment; mockups show 0:01, 0:07, 0:15, 0:20).
+    /// Turn timestamp, rounded to the nearest second (words start 0.1 s into a segment; mockups show 0:01, 0:07, 0:15,
+    /// 0:20), in the long form ("0:00:07") on every turn of a recording of an hour or more, as every copy writes it.
     public func timestamp(_ i: Int) -> String {
         guard turns.indices.contains(i) else { return "" }
-        return DisplayFormat.duration(turns[i].range.start.rounded())
+        return DisplayFormat.turnTime(turns[i].range.start, longForm: DisplayFormat.usesLongTimes(duration: duration))
     }
 
     /// The text shown for turn `i` (filler words removed when the setting is on; the stored transcript is untouched).
