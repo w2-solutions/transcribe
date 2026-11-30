@@ -47,6 +47,16 @@ import TranscribeCore
         #expect(message.action == nil)
     }
 
+    /// Redesign §5.5: the menu bar's HUD names the source it records.
+    @Test func recordingStartedNamesTheSource() {
+        let both = MenuBarCopy.recordingStarted(source: .both)
+        #expect(both.title == "Recording started")
+        #expect(both.detail == "Microphone and Mac audio.")
+        #expect(both.tone == .record && both.action == nil && both.symbol == "record.circle.fill")
+        #expect(MenuBarCopy.recordingStarted(source: .microphone).detail == "Microphone.")
+        #expect(MenuBarCopy.recordingStarted(source: .macAudio).detail == "Mac audio only.")
+    }
+
     @Test func aDictationBlocksANewRecording() {
         let state = Self.resolve(.idle, dictationBusy: true)
         #expect(state.recordTitle == "New Recording")

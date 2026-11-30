@@ -76,7 +76,7 @@ struct TranscriptFormatterTests {
         Karan · 0:07
         Uh yes, testing the transcription app.
 
-        Liam · 1:15
+        Liam · 1:16
         Awesome.
         """)
     }
@@ -90,7 +90,7 @@ struct TranscriptFormatterTests {
         Karan · 0:07
         Yes, testing the transcription app.
 
-        Liam · 1:15
+        Liam · 1:16
         Awesome.
         """)
         let plain = TranscriptFormatter.plainText(document, format: .textOnly, removeFillers: true, speakerName: name)
@@ -102,7 +102,8 @@ struct TranscriptFormatterTests {
         let turns = [t(0, nil, 1.0, "First paragraph."), t(1, nil, 3725, "Much later.")]
         let doc = TranscriptDocument(words: turns.flatMap(\.words), turns: turns, asrModelID: "test")
         let text = TranscriptFormatter.plainText(doc, format: .withSpeakers, removeFillers: false, speakerName: name)
-        #expect(text == "0:01\nFirst paragraph.\n\n1:02:05\nMuch later.")
+        // The transcript reaches an hour, so every line uses the long form.
+        #expect(text == "0:00:01\nFirst paragraph.\n\n1:02:05\nMuch later.")
     }
 
     @Test func usesTheOverrideAndSkipsEmptyTurns() {
@@ -110,6 +111,22 @@ struct TranscriptFormatterTests {
         let doc = TranscriptDocument(words: turns.flatMap(\.words), turns: turns, asrModelID: "test")
         let text = TranscriptFormatter.plainText(doc, format: .withSpeakers, removeFillers: true, speakerName: name)
         #expect(text == "Priya · 0:02\nOver to you.\n\nKaran · 0:04\nThanks.")
+    }
+
+    /// Times round to the nearest second, as the screen shows them: a turn at 75.5 s reads 1:16 in both (it read 1:15 in
+    /// copies before the redesign).
+    @Test func aTurnAt75Point5SecondsReads1Colon16() {
+        let text = TranscriptFormatter.plainText(document, format: .withSpeakers, removeFillers: false, speakerName: name)
+        #expect(text.hasSuffix("Liam · 1:16\nAwesome."))
+    }
+
+    /// The older entry point delegates to `TranscriptCopy.body`.
+    @Test func plainTextDelegatesToTranscriptCopy() {
+        for format in CopyFormat.allCases {
+            let style: TranscriptCopy.Style = format == .textOnly ? .textOnly : .withSpeakersAndTimes
+            #expect(TranscriptFormatter.plainText(document, format: format, removeFillers: true, speakerName: name)
+                    == TranscriptCopy.body(document, style: style, hideFillers: true, longForm: false, name: name))
+        }
     }
 
     @Test func offFormatsWithSpeakersAndEmptyDocumentIsEmpty() {

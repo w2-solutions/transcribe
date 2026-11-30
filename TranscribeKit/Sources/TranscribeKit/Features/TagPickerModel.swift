@@ -15,6 +15,11 @@ public struct TagOption: Sendable, Equatable, Identifiable {
         self.id = id; self.name = name; self.count = count; self.isApplied = isApplied; self.createdAt = createdAt
     }
 
+    /// A stored tag, with how many recordings carry it and whether the recordings being tagged all do.
+    @MainActor public init(_ tag: Folder, count: Int, isApplied: Bool) {
+        self.init(id: tag.id, name: tag.name, count: count, isApplied: isApplied, createdAt: tag.createdAt)
+    }
+
     /// `Folder.displayOrder` for options: by name (`localizedStandardCompare`), then oldest first at millisecond
     /// precision, then by id, so the picker lists tags in the order the rest of the app does.
     public static func displayOrder(_ a: TagOption, _ b: TagOption) -> Bool {

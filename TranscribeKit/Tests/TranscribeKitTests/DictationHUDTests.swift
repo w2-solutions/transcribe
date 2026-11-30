@@ -90,6 +90,28 @@ import Testing
         #expect(DictationHUD.notReady.seconds == 1.5)
     }
 
+    /// Redesign §5.5: the shortcut's HUD names the source and the key.
+    @Test func meetingStartedNamesTheSourceAndTheKey() {
+        let both = DictationHUD.meetingStarted(bindings: Self.defaults, source: .both)
+        #expect(both.title == "Recording started")
+        #expect(both.detail == "Microphone and Mac audio. Press fn Z again to stop.")
+        #expect(both.tone == .record && both.symbol == "record.circle.fill" && both.action == nil)
+        #expect(DictationHUD.meetingStarted(bindings: Self.defaults, source: .microphone).detail
+                == "Microphone. Press fn Z again to stop.")
+        #expect(DictationHUD.meetingStarted(bindings: Self.allOff, source: .both).detail == "Microphone and Mac audio.",
+                "no key bound")
+    }
+
+    @Test func recordingMicrophoneFallback() {
+        let m = DictationHUD.recordingMicrophoneFallback
+        #expect(m.symbol == "mic.fill")
+        #expect(m.title == "Recording the microphone")
+        #expect(m.detail == "Open Transcribe once to add Mac audio.")
+        #expect(m.tone == .record)
+        #expect(m.seconds == 4)
+        #expect(m.action == .openApp)
+    }
+
     @Test func clausesForShortcutsSetToOffAreLeftOut() {
         let hint = Self.message(.tooShortHint(.hold), Self.allOff)
         #expect(hint.detail == nil)

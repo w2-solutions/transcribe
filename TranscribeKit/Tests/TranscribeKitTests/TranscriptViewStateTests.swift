@@ -171,6 +171,13 @@ struct TranscriptViewStateTests {
         #expect(a.turns.indices.map(a.timestamp) == ["0:01", "0:11", "0:16"])
     }
 
+    /// Redesign §5.1: a recording of an hour or more shows every turn in the long form, as its copies do.
+    @Test func timestampsUseTheLongFormFromAnHour() {
+        let long = TranscriptViewState(stage: .ready, document: Self.docB, speakers: [], duration: 3600)
+        #expect(long.turns.indices.map(long.timestamp) == ["0:00:01", "0:00:07", "0:00:15", "0:00:20"])
+        #expect(long.timestamp(99) == "")
+    }
+
     @Test func overridesDecideTheTurnSpeaker() {
         var doc = Self.docA
         doc.turns[1].speakerKeyOverride = "S1"

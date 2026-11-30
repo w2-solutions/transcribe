@@ -45,6 +45,11 @@ public enum LibraryRowText {
         }
     }
 
+    /// `speakers(_:)` for a stored recording's speakers.
+    @MainActor public static func speakers(of recording: Recording) -> String {
+        speakers(recording.speakers.map(RowSpeaker.init))
+    }
+
     /// The tag chips a row shows: the first `max` names (in display order) and how many more there are.
     public static func tags(_ names: [String], max: Int = 2) -> (shown: [String], more: Int) {
         let shown = Array(names.prefix(Swift.max(0, max)))
