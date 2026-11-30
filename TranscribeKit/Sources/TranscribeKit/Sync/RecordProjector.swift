@@ -176,6 +176,9 @@ struct RecordProjector {
                  "title": .string(r.title),
                  "isFavourite": .bool(r.isFavourite),
                  "folderID": link("folderID", r.folder?.id),
+                 // V6. nil (never written here: the tags derive from the folder) is unknown: it hashes as missing and
+                 // is never sent. An empty list is a real "no tags", sent as `SyncSchema.noTagsMarker`.
+                 "tagIDs": r.tagIDs.map(SyncValue.tagList) ?? .null,
                  "duration": .double(r.duration), "noSpeech": .bool(r.noSpeech), "marks": .doubles(r.marks),
                  "peaks": .floats(r.peaks), "asrModelID": .string(r.asrModelID),
                  "embeddingModelKey": .string(r.embeddingModelKey),

@@ -277,14 +277,40 @@ struct SyncRandomRun {
                 guard let r = pick(ready) else { return "fav (none)" }
                 try store.setFavourite(id: r.id, !r.isFavourite)
                 label = "fav"
-            case 62..<67:
+            case 62..<64:
+                // The legacy "Move to folder" (replaces the primary tag), as the apps still call it.
                 guard let r = pick(ready) else { return "move (none)" }
                 let f = Bool.random(using: &rng) ? pick(folders) : nil
                 try store.move(recordingID: r.id, toFolder: f?.id)
                 label = "move"
+            case 64..<67:
+                // V6 tags: add one, remove one, or set a random subset (the last tag removed included).
+                guard let r = pick(ready) else { return "tag (none)" }
+                switch Int.random(in: 0..<3, using: &rng) {
+                case 0:
+                    guard let f = pick(folders) else { return "tag add (none)" }
+                    try store.addTag(f.id, toRecording: r.id)
+                    label = "tag add"
+                case 1:
+                    guard let t = pick(r.effectiveTagIDs.sorted { $0.uuidString < $1.uuidString }) else { return "tag remove (none)" }
+                    try store.removeTag(t, fromRecording: r.id)
+                    label = "tag remove"
+                default:
+                    let subset = folders.filter { _ in Bool.random(using: &rng) }.map(\.id)
+                    try store.setTags(recordingID: r.id, tagIDs: Set(subset).union(r.tagIDSet.filter { id in
+                        !folders.contains { $0.id == id }
+                    }))
+                    label = "tag set \(subset.count)"
+                }
             case 67..<70:
-                _ = try store.createFolder(name: pick(["Work", "work", "Home", "Ideas"])!)
-                label = "folder"
+                let name = pick(["Work", "work", "Home", "Ideas"])!
+                if Bool.random(using: &rng), let r = pick(ready) {
+                    _ = try store.addTag(named: name, toRecording: r.id)
+                    label = "tag named"
+                } else {
+                    _ = try store.createFolder(name: name)
+                    label = "folder"
+                }
             case 70..<76:
                 guard let r = pick(ready) else { return "rename (none)" }
                 try store.rename(id: r.id, title: pick(["Standup", "Call", "Notes", ""])!)

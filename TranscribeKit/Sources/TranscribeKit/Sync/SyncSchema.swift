@@ -8,10 +8,19 @@ import TranscribeCore
 /// SHA-256 of the JSON of its `[field: SyncValue]`, encoded with sorted keys. A field missing from a record hashes
 /// as `.null`, so an older record without a new optional field compares equal to one that has it as nil.
 ///
-/// A field added to an existing group after that group's hashes were first agreed with the server
-/// (`addedFields`) is left out of the group's values, and so out of its hash, while it is null. So every record that
-/// does not use it (all of them, right after the upgrade) hashes exactly as the base hashes an older build agreed,
-/// and the upgrade queues nothing. A value changes the hash as any field does.
+/// A field added after a type's hashes were first agreed with the server (`addedFields`) is left out of its group's
+/// values, and so out of its hash, while it is null or an empty list. So every record that does not use it (all of
+/// them, right after the upgrade) hashes exactly as the base hashes an older build agreed, and the upgrade queues
+/// nothing. A value changes the hash as any field does. Two rules make that hold for a new group as well as for a
+/// field added to an existing one (V6 `tags`):
+///
+/// - An empty list counts as missing. On the wire an empty list and a missing field are the same (CloudKit stores
+///   neither, and `CKRecordCodec` reads both back as an empty list), so a record an older build wrote hashes alike
+///   whether it was decoded by the codec or kept by `FakeCloud` without the field. (A field that must be able to say
+///   "empty" says it with a value: a recording with no tags sends `noTagsMarker`.)
+/// - A group whose every field is an added field, all missing, is left out of the hashes, so a type that gains a group
+///   keeps the exact hash map of older builds until the group is used. `MergePolicy` compares groups as optionals, so
+///   a group missing on a side merges like any other value.
 public enum SyncSchema {
     /// The record schema version this build writes and understands. A fetched record with a higher `sv` pauses sync.
     public static let version: Int64 = 1
@@ -20,6 +29,8 @@ public enum SyncSchema {
     public enum Group {
         // Recording
         public static let meta = "meta", title = "title", fav = "fav", folder = "folder", result = "result"
+        /// V6: the recording's tags (`tagIDs`); `folder` (the legacy `folderID`) is kept as its primary tag.
+        public static let tags = "tags"
         // Speaker
         public static let ident = "ident", stats = "stats", label = "label", rejected = "rejected"
         // VoiceProfile (meta is shared)
@@ -36,6 +47,9 @@ public enum SyncSchema {
              Group.title: ["title"],
              Group.fav: ["isFavourite"],
              Group.folder: ["folderID"],
+             // V6 (2026-11-30): a group of its own, so tagging merges apart from the primary tag that older builds
+             // read and write as the recording's folder.
+             Group.tags: ["tagIDs"],
              Group.result: ["duration", "noSpeech", "marks", "peaks", "asrModelID", "embeddingModelKey", "transcript"]]
         case .speaker:
             [Group.ident: ["recordingID", "key", "ordinal", "colourSlot", "cleanSeconds", "vector", "embeddingModelKey",
@@ -70,9 +84,17 @@ public enum SyncSchema {
         }
     }
 
+    /// The recording's `tagIDs` after its last tag was removed: one element that is not an id. A missing field means
+    /// unknown (a record an older build wrote, or a device that never wrote the recording's tags), so a clear has to
+    /// be a value of its own to reach the other devices, and it must never look like "missing" (an empty list reads
+    /// as missing: CloudKit stores none, and the codec decodes an absent list as empty). Readers drop it with every
+    /// other string that is not a UUID, so it reads as no tags.
+    public static let noTagsMarker = "none"
+
     /// Fields added to an existing group after its hashes were agreed (see the type's doc): omitted while null.
     public static func addedFields(_ type: SyncRecordType) -> Set<String> {
         switch type {
+        case .recording: ["tagIDs"]        // V6 (2026-11-30)
         case .speaker: ["captureSource"]   // V5 (2026-11-26)
         default: []
         }
@@ -99,22 +121,39 @@ public enum SyncSchema {
         return 1
     }
 
-    /// The values of one group (missing fields read as `.null`; an `addedFields` field that is null is left out).
+    /// The values of one group (missing fields read as `.null`; an `addedFields` field that is null or an empty list
+    /// is left out).
     public static func values(_ fields: [String: SyncValue], group: String, type: SyncRecordType) -> [String: SyncValue] {
         var out: [String: SyncValue] = [:]
         let added = addedFields(type)
         for f in groups(type)[group] ?? [] {
             let value = fields[f] ?? .null
-            if value == .null, added.contains(f) { continue }
+            if added.contains(f), isMissing(value) { continue }
             out[f] = value
         }
         return out
     }
 
-    /// [group: hex sha256] for a record's fields.
+    /// An added field's value that counts as absent: null, or an empty list (absent on the wire too).
+    static func isMissing(_ value: SyncValue) -> Bool {
+        switch value {
+        case .null: true
+        case .strings(let a): a.isEmpty
+        case .doubles(let a): a.isEmpty
+        default: false
+        }
+    }
+
+    /// [group: hex sha256] for a record's fields. A group made only of added fields, all missing, has no entry (see the
+    /// type's doc); every other group always has one.
     public static func hashes(_ fields: [String: SyncValue], type: SyncRecordType) -> [String: String] {
         var out: [String: String] = [:]
-        for g in groups(type).keys { out[g] = hash(values(fields, group: g, type: type)) }
+        let added = addedFields(type)
+        for (g, members) in groups(type) {
+            let v = values(fields, group: g, type: type)
+            if v.isEmpty, members.allSatisfy(added.contains) { continue }
+            out[g] = hash(v)
+        }
         return out
     }
 
@@ -233,6 +272,8 @@ extension SyncValue {
     static func bytes(_ d: Data?) -> SyncValue { d.map(SyncValue.bytes) ?? .null }
     /// A set of ids, sorted so that order never counts as a change.
     static func uuids(_ ids: [UUID]) -> SyncValue { .strings(Array(Set(ids.map(\.uuidString))).sorted()) }
+    /// A recording's written tag list: its ids as `uuids`, or `SyncSchema.noTagsMarker` when it has none.
+    static func tagList(_ ids: [UUID]) -> SyncValue { ids.isEmpty ? .strings([SyncSchema.noTagsMarker]) : uuids(ids) }
     static func floats(_ values: [Float]) -> SyncValue { .bytes(packFloats(values)) }
 
     /// Milliseconds since 1970, rounded to the nearest millisecond (so `Date(ms)` round-trips exactly).

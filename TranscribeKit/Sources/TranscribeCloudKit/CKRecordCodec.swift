@@ -13,7 +13,10 @@ import TranscribeKit
 ///   two agree on a real library. A field this build does not know (a newer build's optional field) is decoded by
 ///   its CloudKit type.
 /// - Dates travel as their canonical Int64 milliseconds, so they round-trip exactly. Empty lists are stored as
-///   absent and read back as empty: the projector never writes a list as `.null`.
+///   absent and read back as empty: the projector never writes a list as `.null`, except an added list field (V6
+///   `tagIDs`), whose `.null` means unknown and is never sent (see `encode`). It reads back as an empty list, which
+///   `SyncSchema` hashes as missing. The projector never writes `tagIDs` empty: a recording with no tags sends
+///   `SyncSchema.noTagsMarker`, so a clear is a value and an absent field always means unknown.
 /// - `systemFields` is `CKRecord.encodeSystemFields` (secure keyed archive). A save with no system fields goes out as a
 ///   new record, so a record already on the server fails with `serverRecordChanged` and the coordinator merges.
 public struct CKRecordCodec: Sendable {
@@ -53,7 +56,8 @@ public struct CKRecordCodec: Sendable {
             k = ["createdAt": .dateMillis, "source": .string, "captureChannel": .string, "captureDetail": .string,
                  "language": .string, "title": .string, "isFavourite": .int, "folderID": .string, "duration": .double,
                  "noSpeech": .int, "marks": .doubles, "peaks": .bytes, "asrModelID": .string,
-                 "embeddingModelKey": .string, "transcript": .asset]
+                 "embeddingModelKey": .string, "transcript": .asset,
+                 "tagIDs": .strings]   // V6 (2026-11-30): the recording's tag (Folder) ids
         case .speaker:
             k = ["recordingID": .string, "key": .string, "ordinal": .int, "colourSlot": .int, "cleanSeconds": .double,
                  "vector": .bytes, "embeddingModelKey": .string, "vectorCoherence": .double, "turnCount": .int,
@@ -114,7 +118,8 @@ public struct CKRecordCodec: Sendable {
             case .asset(let data):
                 ck[name] = try writeAsset(data, recordName: record.id.recordName)
             case .null where added.contains(name):
-                // A field added after its group was first agreed (V5 `captureSource`) is never sent as a clear:
+                // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`) is never sent as a
+                // clear while null (unknown; a recording with no tags sends `SyncSchema.noTagsMarker` instead):
                 // setting nil puts the key in `changedKeys()` and the save would delete the server's value. A device
                 // upgraded from a build without the field holds nil for records it fetched back then, so sending
                 // nil would wipe the source another device recorded. Nothing legitimately clears such a field.
