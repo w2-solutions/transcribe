@@ -32,6 +32,10 @@ targets:
     sources:
       - Apps/iPhone/Sources
       - Apps/iPhone/Resources
+      # The app icon: one Icon Composer document (Liquid Glass, light, dark, tinted and clear) for both apps, which
+      # actool compiles into Assets.car (and AppIcon.icns on the Mac) as AppIcon. See design/render-icon.sh.
+      - path: design/AppIcon.icon
+        buildPhase: resources
       - Apps/Shared
       # The speech models (filled by scripts/fetch-models.sh, gitignored apart from its README). A folder
       # reference, so it is copied verbatim as Transcribe.app/BundledModels: never flattened or compiled.
@@ -121,6 +125,10 @@ targets:
     sources:
       - Apps/Mac/Sources
       - Apps/Mac/Resources
+      # The app icon: one Icon Composer document (Liquid Glass, light, dark, tinted and clear) for both apps, which
+      # actool compiles into Assets.car (and AppIcon.icns on the Mac) as AppIcon. See design/render-icon.sh.
+      - path: design/AppIcon.icon
+        buildPhase: resources
       - Apps/Shared
       # The same speech models as the iPhone, copied verbatim into Transcribe.app/Contents/Resources/BundledModels
       # in every configuration (the sandboxed app cannot read TRANSCRIBE_MODELS_DIR).
