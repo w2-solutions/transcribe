@@ -161,6 +161,8 @@ enum AX {
         static let addTag = "transcript.addTag"
         static let askDismiss = "transcript.askBanner.dismiss"
         static let backToNow = "transcript.backToNow"
+        // Redesign (C): Find in transcript moved into ⋯, so the bar has its own close button.
+        static let searchClose = "transcript.searchClose"
         enum CopyMenu {
             static let withSpeakers = "transcript.copy.withSpeakers"
             static let textOnly = "transcript.copy.textOnly"

@@ -1,0 +1,140 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// The transcript's header (redesign §2.3.2), which scrolls with the text: the speakers line, the "Is this Karan?"
+/// line, and the tags line. Nothing here asks the user to name anyone: an unnamed voice is a finished state, named
+/// by tapping its chip (or ⋯ Name speakers…).
+struct TranscriptSpeakersLine: View {
+    let speakers: [TranscriptSpeaker]
+    let onTap: (TranscriptSpeaker) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(speakers) { speaker in
+                HStack(spacing: 4) {
+                    Button { onTap(speaker) } label: {
+                        SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: Self.chipStyle(speaker),
+                                    size: .compact)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Self.chipLabel(speaker))
+                    .accessibilityHint(Self.chipHint(speaker))
+                    .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
+                    if speaker.heardThroughMacAudio {
+                        Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(DS.Colour.secondary)
+                            .help(RecordingSourceCopy.heardThroughMacAudio)
+                            .accessibilityLabel(RecordingSourceCopy.heardThroughMacAudio)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Speakers")
+        .accessibilityIdentifier(AX.Transcript.speakers)
+    }
+
+    static func chipStyle(_ s: TranscriptSpeaker) -> SpeakerChip.Style {
+        switch s.chipStyle {
+        case .unnamed: .unnamed
+        case .suggested: .suggested
+        case .filled(let recognised): recognised ? .autoLabelled : .filled
+        }
+    }
+
+    /// The chip name as shown ("Speaker 2", "Karan?", "Karan"); UI tests read it.
+    static func chipLabel(_ s: TranscriptSpeaker) -> String {
+        s.chipStyle == .suggested ? "\(s.chipName)?" : s.name
+    }
+
+    static func chipHint(_ s: TranscriptSpeaker) -> String {
+        switch s.chipStyle {
+        case .unnamed: "Not named yet. Name this speaker."
+        case .suggested: "Confirm or change who this is"
+        case .filled(let recognised):
+            s.profileID == nil ? "Change who this is"
+                : (recognised ? "Recognised automatically. Opens voice profile." : "Opens voice profile")
+        }
+    }
+}
+
+/// `🏷 [Work] [Ideas]  + Add tag` (redesign §2.3.2 item 3). A chip filters the Library by its tag; its context menu
+/// removes it from this recording or shows the recordings tagged with it. "Add tag" opens the tag picker.
+struct TranscriptTagsLine: View {
+    let tags: [Tag]
+    let onAddTag: () -> Void
+    let onShowTag: (UUID) -> Void
+    let onRemoveTag: (UUID) -> Void
+    /// Mac: "Add tag" opens the picker as a popover anchored to it (the iPhone uses a sheet from the screen).
+    @Binding var addTagPopover: Bool
+    let recordingID: UUID
+
+    var body: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            Image(systemName: "tag")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DS.Colour.tertiary)
+                .frame(minHeight: chipHeight)
+                .accessibilityHidden(true)
+            ForEach(Array(tags.enumerated()), id: \.element.id) { j, tag in
+                Button { onShowTag(tag.id) } label: {
+                    TagChip(name: tag.name, size: .header)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button(CopyControl.title("Remove tag", mac: "Remove Tag"), systemImage: "minus.circle") {
+                        onRemoveTag(tag.id)
+                    }
+                    Button(CopyControl.title("Show recordings tagged \(tag.name)", mac: "Show Recordings Tagged \(tag.name)"),
+                           systemImage: "line.3.horizontal.decrease") { onShowTag(tag.id) }
+                }
+                .accessibilityLabel("Tag, \(tag.name)")
+                .accessibilityHint("Shows recordings tagged \(tag.name)")
+                .accessibilityAction(named: "Remove tag") { onRemoveTag(tag.id) }
+                .accessibilityIdentifier(AX.Transcript.tag(j))
+            }
+            Button(action: onAddTag) {
+                Label("Add tag", systemImage: "plus")
+                    .labelStyle(TightLabelStyle())
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .padding(.horizontal, 4)
+                    .frame(minHeight: chipHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            #if os(macOS)
+            .popover(isPresented: $addTagPopover, arrowEdge: .bottom) {
+                TagPicker(mode: .apply(recordingID: recordingID))
+            }
+            #endif
+            .accessibilityIdentifier(AX.Transcript.addTag)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Tags")
+        .accessibilityIdentifier(AX.Transcript.tags)
+    }
+
+    private var chipHeight: CGFloat {
+        #if os(macOS)
+        20
+        #else
+        24
+        #endif
+    }
+}
+
+/// Icon then title 4 pt apart, centred on each other.
+private struct TightLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.icon.font(.system(size: 11, weight: .semibold))
+            configuration.title
+        }
+    }
+}

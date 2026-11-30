@@ -105,6 +105,123 @@ struct RecognisedBanner: View {
     }
 }
 
+/// "Is this Karan?" (redesign §4.8): one quiet line inside the header, no card.
+///
+/// `▶  Speaker 2 sounds like Karan.          Yes   No   ×`
+///
+/// Yes confirms, No stores the negative and opens naming, × ("Not now") hides the line for this recording on this
+/// device (`AskDismissals`); the "Karan?" chip in the speakers line still opens the question in the naming sheet. At
+/// accessibility text sizes the buttons wrap to a second line.
+struct AskRow: View {
+    let speaker: TranscriptSpeaker
+    /// The other-device copy (`DeviceCopy.askFromOtherDevice`) when the voice was learned elsewhere; nil gives
+    /// "Speaker 2 sounds like Karan."
+    var detail: String? = nil
+    /// False without local audio: no play disc.
+    var canPlay: Bool = true
+    let isPlaying: Bool
+    let onPlay: () -> Void
+    let onYes: () -> Void
+    let onNo: () -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var name: String { speaker.suggestedName ?? speaker.name }
+
+    var body: some View {
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        playDisc
+                        sentence
+                    }
+                    HStack(spacing: 4) {
+                        buttons
+                        Spacer(minLength: 0)
+                    }
+                }
+            } else {
+                HStack(spacing: 10) {
+                    playDisc
+                    sentence
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 2) { buttons }
+                        .fixedSize()
+                }
+            }
+        }
+        .frame(minHeight: 36)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Is this \(name)?")
+        .accessibilityIdentifier(AX.Transcript.askBanner)
+    }
+
+    @ViewBuilder private var playDisc: some View {
+        if canPlay {
+            let palette = SpeakerPalette.colour(slot: speaker.slot)
+            Button(action: onPlay) {
+                Circle()
+                    .fill(palette.fill)
+                    .frame(width: 28, height: 28)
+                    .overlay {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(palette.text)
+                    }
+                    .frame(width: DS.Space.hit, height: DS.Space.hit)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, -8)   // the 44 pt hit area overlaps the margin; the disc lines up with the text
+            .accessibilityLabel(isPlaying ? "Pause clip" : "Play a clip of \(speaker.name)")
+            .accessibilityIdentifier(AX.Transcript.askPlay)
+        }
+    }
+
+    private var sentence: some View {
+        Text(detail ?? "\(speaker.name) sounds like \(name).")
+            .font(DS.Typo.subheadline)
+            .foregroundStyle(DS.Colour.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(AX.Transcript.askDetail)
+    }
+
+    @ViewBuilder private var buttons: some View {
+        textButton("Yes", weight: .semibold, colour: DS.Colour.ink, action: onYes)
+            .accessibilityLabel("Yes, this is \(name)")
+            .accessibilityIdentifier(AX.Transcript.askYes)
+        textButton("No", weight: .regular, colour: DS.Colour.secondary, action: onNo)
+            .accessibilityLabel("No, not \(name)")
+            .accessibilityIdentifier(AX.Transcript.askNo)
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.tertiary)
+                .frame(width: DS.Space.hit, height: DS.Space.hit)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Not now")
+        .accessibilityLabel("Not now")
+        .accessibilityIdentifier(AX.Transcript.askDismiss)
+    }
+
+    private func textButton(_ title: String, weight: Font.Weight, colour: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(DS.Typo.subheadline.weight(weight))
+                .foregroundStyle(colour)
+                .padding(.horizontal, 8)
+                .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Before the redesign: the card version of the ask (no longer used; package F2 deletes it).
 /// "Is this Karan?" (§6.6): plain card with play, Yes and No.
 struct AskBanner: View {
     let speaker: TranscriptSpeaker

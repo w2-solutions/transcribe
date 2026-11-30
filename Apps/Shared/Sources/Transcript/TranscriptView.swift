@@ -1,36 +1,59 @@
+import Combine
 import SwiftData
 import SwiftUI
 import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Screens 3, 4 and 6 (§6.3–§6.6): one view that changes with the recording's stage.
-/// - processing (queued…matching) and capturing: speaker-less paragraphs under "Speakers pending" with WP5's
-///   processing panel (or its collapsed pill); when the stage reaches ready the panel stays 0.8 s, then goes.
-/// - ready: banner (failed > noSpeech > ask > newVoices > recognised), meta line, turn list, Copy and the player.
-/// - failed: the failed card, plus paragraphs when a transcript exists.
+/// The transcript screen (redesign §2.3), shared by the iPhone (pushed) and the Mac (the detail column). One view
+/// that changes with the recording's stage:
+/// - processing (queued…matching) and capturing: speaker-less paragraphs with the processing panel (or its collapsed
+///   pill); when the stage reaches ready the panel stays 0.8 s, then goes.
+/// - ready and failed: the header (speakers, the "Is this Karan?" line, tags; the failed or no-speech card), then the
+///   turns on the plain ground. Tapping a turn plays from it, the list follows playback until the user scrolls, and
+///   "Back to now" brings the playing turn back. The bottom slot holds the player, or the audio banner when the audio
+///   is not on this device. Copy is at the top right, beside ⋯.
 struct TranscriptView: View {
     let recordingID: UUID
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Query private var matches: [Recording]
     @Query private var profiles: [VoiceProfile]
-    @Query(sort: \Folder.name) private var folders: [Folder]
+    @Query private var allTags: [Folder]
 
     @State private var cache = DocumentCache()
+    @State private var exports = ExportCache()
     @State private var panelCollapsed = false
     @State private var panelHeight: CGFloat = 470
     @State private var completing = false
+    // Find in transcript
     @State private var isSearching = false
     @State private var query = ""
     @State private var hitIndex = 0
-    @State private var lastTappedTurn: Int?
+    @State private var searchFocusRequest = 0
+    // Feedback
     @State private var toast: String?
+    @State private var didCopy = false
+    @State private var copyGeneration = 0
     @State private var errorMessage: String?
+    // Rename, delete, tags, export
     @State private var isRenaming = false
     @State private var renameText = ""
     @State private var isConfirmingDelete = false
+    @State private var showsTagSheet = false
+    @State private var showsTagPopover = false
+    @State private var isExporting = false
+    @State private var exportItem: TranscriptExport?
+    // Playback: tap to play, follow, Back to now
+    @State private var follow = FollowPlayback()
+    @State private var playingTurn: Int?
+    @State private var position = ScrollPosition(idType: UUID.self)
+    @State private var scroll = ScrollBookkeeping()
+    @State private var flashTurn: Int?
+    @State private var flashCount = 0
+    @State private var slotPulse = 0
 
     init(recordingID: UUID) {
         self.recordingID = recordingID
@@ -52,6 +75,20 @@ struct TranscriptView: View {
         } message: {
             Text(errorMessage ?? "")
         }
+        // Every copy of this transcript (the Copy control, ⇧⌘C and ⌥⇧⌘C on the Mac) gives the same feedback here.
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.didCopy)) { note in
+            guard (note.object as? UUID) == recordingID, let style = note.userInfo?["style"] as? TranscriptCopy.Style
+            else { return }
+            showCopied(style)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.exportRequest)) { note in
+            guard (note.object as? UUID) == recordingID, let recording = matches.first else { return }
+            startExport(recording)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.findRequest)) { note in
+            guard (note.object as? UUID) == recordingID else { return }
+            openFind()
+        }
     }
 
     // MARK: Content
@@ -66,11 +103,34 @@ struct TranscriptView: View {
         let audio = env.audioState(recording)
         Group {
             if isProcessingLayout {
-                processingShell(recording, state)
+                processingShell(recording, state, audio: audio)
             } else {
                 ready(recording, state, audio: audio)
             }
         }
+        .navigationTitle(recording.displayTitle)
+        .navigationSubtitle(subtitle(recording))
+        .inlineNavigationTitle()
+        .toolbar { toolbar(recording, state, audio: audio, processing: isProcessingLayout) }
+        .alert("Rename recording", isPresented: $isRenaming) {
+            TextField("Title", text: $renameText)
+                .inputCapitalization(.sentences)
+                .accessibilityIdentifier(AX.Transcript.Menu.renameField)
+            Button("Save") { rename(recording) }
+                .accessibilityIdentifier(AX.Transcript.Menu.renameSave)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Leave it empty to use the date.")
+        }
+        .confirmationDialog(env.copy.deleteTranscriptTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
+            Button(CopyControl.title("Delete recording", mac: "Delete Recording"), role: .destructive) { delete(recording) }
+                .accessibilityIdentifier(AX.Transcript.Menu.deleteConfirm)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(env.copy.deleteTranscriptMessage)
+        }
+        .sheet(isPresented: $showsTagSheet) { TagPicker(mode: .apply(recordingID: recordingID)) }
+        .transcriptExporter(isPresented: $isExporting, export: exportItem) { errorMessage = $0 }
         .onAppear {
             loadAudio(recording)
             markSeenIfNeeded(recording)
@@ -95,39 +155,54 @@ struct TranscriptView: View {
             }
             if new == .ready { markSeenIfNeeded(recording) }
         }
+        #if os(iOS)
+        .sensoryFeedback(.selection, trigger: flashCount)
+        #endif
     }
 
-    // MARK: Processing (§6.3)
+    /// "Wed 18 Nov · 2:29 pm · 12:48"; untitled (the title is the date already): "12:48".
+    private func subtitle(_ recording: Recording) -> String {
+        let length = DisplayFormat.duration(recording.duration)
+        return recording.title == nil ? length : "\(DisplayFormat.cardDate(recording.createdAt)) · \(length)"
+    }
 
-    private func processingShell(_ recording: Recording, _ state: TranscriptViewState) -> some View {
+    // MARK: Processing (§6.3, redesign §2.3.4)
+
+    private func processingShell(_ recording: Recording, _ state: TranscriptViewState,
+                                 audio: RecordingAudioState) -> some View {
         let showsPanel = recording.stage.isProcessing || completing
+        let canPlay = audio.canPlay && !env.recorder.isActive
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Text("Transcript")
-                        .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
-                        .foregroundStyle(DS.Colour.ink)
-                    Spacer()
-                    StatusPill("Speakers pending")
-                        .accessibilityIdentifier(AX.Transcript.speakersPendingPill)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    tagsLine(recording)
+                    HStack {
+                        StatusPill("Speakers pending")
+                            .accessibilityIdentifier(AX.Transcript.speakersPendingPill)
+                        Spacer(minLength: 0)
+                    }
                 }
+                .padding(.bottom, 20)
                 if state.turns.isEmpty {
                     // Waiting for setup can take a while (and longer if the app was left): never "in a moment" then.
                     Text(waitsForSetup(recording)
                          ? ProcessingViewState.modelsPlaceholder : "Your transcript appears here in a moment.")
-                        .font(DS.Typo.cardBody)
+                        .font(DS.Typo.subheadline)
                         .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier(AX.Transcript.pendingPlaceholder)
                 } else {
-                    ForEach(Array(state.turns.enumerated()), id: \.element.id) { i, _ in
-                        PendingParagraph(timestamp: state.timestamp(i),
-                                         text: state.displayText(i, removeFillers: env.settings.removeFillers))
+                    LazyVStack(alignment: .leading, spacing: 24) {
+                        ForEach(Array(state.turns.enumerated()), id: \.element.id) { i, turn in
+                            PendingParagraph(timestamp: state.timestamp(i),
+                                             text: state.displayText(i, removeFillers: env.settings.removeFillers),
+                                             canPlay: canPlay,
+                                             onPlay: { togglePendingPlayback(recording, from: turn.range.start) })
+                        }
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .cardSurface(padding: EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20))
-            .padding(.horizontal, DS.Space.screenInset)
+            .readingColumn()
             .padding(.top, 8)
             .padding(.bottom, showsPanel && !panelCollapsed ? panelHeight + 16 : 24)
         }
@@ -156,9 +231,18 @@ struct TranscriptView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
-        .navigationTitle(DisplayFormat.shortDate(recording.createdAt))
-        .inlineNavigationTitle()
         .screenBackground()
+    }
+
+    /// A pending paragraph plays from its start; tapping again while this file plays pauses (the processing layout
+    /// has no player bar).
+    private func togglePendingPlayback(_ recording: Recording, from start: TimeInterval) {
+        let player = env.player
+        if player.loadedURL == audioURL(recording), player.isPlaying { player.pause(); return }
+        loadAudio(recording)
+        player.seek(to: start)
+        player.play()
+        flashCount += 1
     }
 
     /// The recording waits for the speech-model setup (the live reason first, as the panel reads it).
@@ -181,44 +265,70 @@ struct TranscriptView: View {
         withAnimation(reduceMotion ? nil : .snappy) { panelCollapsed = collapsed }
     }
 
-    // MARK: Ready / failed (§6.4–§6.6)
+    // MARK: Ready / failed (§6.4–§6.6, redesign §2.3)
 
     private func ready(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState) -> some View {
         let removeFillers = env.settings.removeFillers
         let hits = isSearching ? state.searchHits(query, removeFillers: removeFillers) : []
         let current = hits.isEmpty ? nil : hits[Swift.min(hitIndex, hits.count - 1)]
         let url = audioURL(recording)
-        // Audio not on this device (not in iCloud, not downloaded yet, or not syncing here): no player, no clips, no
-        // audio to share; the banner says where it is and what happens next.
-        let hasAudio = audio.canPlay
-        return ScrollViewReader { proxy in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !hasAudio {
-                        AudioBanner(state: audio, recordingID: recording.id)
-                    }
-                    banner(recording, state, hasAudio: hasAudio)
-                    TranscriptMetaLine(date: recording.createdAt, duration: recording.duration)
-                    if !state.turns.isEmpty {
-                        TranscriptTurnList(state: state, removeFillers: removeFillers, audioURL: url, canPlay: hasAudio,
-                                           hits: hits, currentHit: current, lastTappedTurn: $lastTappedTurn,
-                                           actions: turnActions(recording, state))
-                            .cardSurface(padding: EdgeInsets(top: 16, leading: 18, bottom: 16, trailing: 18))
-                    }
+        let player = env.player
+        let playsHere = player.loadedURL == url && player.isPlaying && player.playingClipID == nil
+        // A turn plays only with the audio on this device and no recording running.
+        let canPlay = audio.canPlay && !env.recorder.isActive
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                header(recording, state, hasAudio: audio.canPlay)
+                if !state.turns.isEmpty {
+                    TranscriptTurnList(state: state, removeFillers: removeFillers, audioURL: url, canPlay: canPlay,
+                                       hits: hits, currentHit: current, playingTurn: playingTurn,
+                                       flashTurn: flashTurn, actions: turnActions(recording, state, audio: audio),
+                                       onPlayingTurnHeight: { scroll.playingTurnHeight = $0 })
+                        .padding(.top, 24)
                 }
-                .padding(.horizontal, DS.Space.screenInset)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
             }
-            .onChange(of: current) { _, hit in
-                guard let hit, state.turns.indices.contains(hit.turnIndex) else { return }
-                withAnimation(reduceMotion ? nil : .snappy) {
-                    proxy.scrollTo(state.turns[hit.turnIndex].id, anchor: .center)
-                }
+            .readingColumn()
+            .padding(.top, 8)
+            .padding(.bottom, 24)
+        }
+        .scrollPosition($position)
+        .onScrollPhaseChange { _, phase in
+            // Programmatic scrolls report `.animating` and never turn following off.
+            if phase == .tracking || phase == .interacting { apply(.userScrolled, state) }
+        }
+        .onScrollTargetVisibilityChange(idType: UUID.self, threshold: 0.05) { ids in
+            scroll.visibleIDs = Set(ids)
+            reportPlayingTurnVisibility(state)
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
+            scroll.viewportHeight = height
+        }
+        .background {
+            PlayingTurnProbe(turns: state.turns, audioURL: url, playingTurn: $playingTurn)
+        }
+        .onChange(of: playingTurn) { _, turn in
+            reportPlayingTurnVisibility(state)
+            apply(.playingTurnChanged(turn), state)
+        }
+        .onChange(of: playsHere) { _, playing in apply(playing ? .playbackStarted : .playbackPaused, state) }
+        .onChange(of: voiceOverEnabled, initial: true) { _, on in apply(.voiceOver(on), state) }
+        .onChange(of: current) { _, hit in
+            guard let hit, state.turns.indices.contains(hit.turnIndex) else { return }
+            apply(.searchStepped, state)
+            withAnimation(reduceMotion ? nil : .snappy) {
+                position.scrollTo(id: state.turns[hit.turnIndex].id, anchor: .center)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Transcript.screen)
+        .overlay(alignment: .bottom) {
+            if follow.showsBackToNow {
+                BackToNowButton(direction: follow.backToNowDirection) { apply(.backToNow, state) }
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: follow.showsBackToNow)
         .safeAreaBar(edge: .top) {
             if isSearching {
                 TranscriptSearchBar(query: $query,
@@ -226,115 +336,154 @@ struct TranscriptView: View {
                                         current: hits.isEmpty ? nil : Swift.min(hitIndex, hits.count - 1), total: hits.count),
                                     canStep: !hits.isEmpty,
                                     onPrevious: { stepHit(-1, total: hits.count) },
-                                    onNext: { stepHit(1, total: hits.count) })
+                                    onNext: { stepHit(1, total: hits.count) },
+                                    onClose: { closeFind() },
+                                    focusRequest: searchFocusRequest)
             }
         }
         .safeAreaBar(edge: .bottom) {
-            // Copy shows in every ready state; the player hides while a recording runs (§6.4).
             TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
                              marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
-                             showsCopy: !state.turns.isEmpty, showsPlayer: !env.recorder.isActive, hasAudio: hasAudio,
-                             onCopy: { copyAll(state, document: cache.document(recording.transcriptData)) })
+                             showsPlayer: !env.recorder.isActive, audio: audio, recordingID: recording.id,
+                             pulse: slotPulse, onScrub: { apply(.scrubbed, state) })
         }
         // The search field sits at the top; keep the player at the bottom behind the keyboard.
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .onChange(of: query) { hitIndex = 0 }
-        .navigationTitle(recording.title ?? "Transcript")
-        .navigationSubtitle(DisplayFormat.cardDate(recording.createdAt))
-        .inlineNavigationTitle()
-        .toolbar { toolbar(recording, state, hasAudio: hasAudio) }
-        .alert("Rename recording", isPresented: $isRenaming) {
-            TextField("Title", text: $renameText)
-                .inputCapitalization(.sentences)
-                .accessibilityIdentifier(AX.Transcript.Menu.renameField)
-            Button("Save") { rename(recording) }
-                .accessibilityIdentifier(AX.Transcript.Menu.renameSave)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Leave it empty to use the date.")
-        }
-        .confirmationDialog(env.copy.deleteTranscriptTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
-            Button("Delete recording", role: .destructive) { delete(recording) }
-                .accessibilityIdentifier(AX.Transcript.Menu.deleteConfirm)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(env.copy.deleteTranscriptMessage)
-        }
         .screenBackground()
     }
 
     @ToolbarContentBuilder
-    private func toolbar(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some ToolbarContent {
+    private func toolbar(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
+                         processing: Bool) -> some ToolbarContent {
         ToolbarItemGroup(placement: .trailingBar) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy) {
-                    isSearching.toggle()
-                    if !isSearching { query = "" }
-                }
-            } label: {
-                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
-            }
-            .tint(DS.Colour.ink)
-            .accessibilityLabel(isSearching ? "Close search" : "Search transcript")
-            .accessibilityIdentifier(AX.Transcript.searchButton)
-
             TranscriptMoreMenu(
+                layout: processing ? .processing : .ready,
                 isFavourite: recording.isFavourite,
-                folderID: recording.folder?.id,
-                folders: folders,
-                shareText: { shareText(recording, state) },
-                audioURL: hasAudio ? audioURL(recording) : nil,
+                showsNameSpeakers: !state.speakersNeedingName.isEmpty,
+                hideFillers: Binding(get: { env.settings.removeFillers }, set: { env.settings.removeFillers = $0 }),
+                audioURL: audio.canPlay ? audioURL(recording) : nil,
                 shareTitle: recording.displayTitle,
+                onFind: { openFind() },
                 onRename: {
                     renameText = recording.title ?? ""
                     isRenaming = true
                 },
+                onTags: { showsTagSheet = true },
                 onToggleFavourite: { perform { try env.store.setFavourite(id: recordingID, !recording.isFavourite) } },
-                onMove: { folder in perform { try env.store.move(recordingID: recordingID, toFolder: folder) } },
+                onNameSpeakers: { nameSpeakers(state) },
                 onDelete: { isConfirmingDelete = true })
             .tint(DS.Colour.ink)
+            // Shown whenever there is text: ready or failed with turns (also while a recording runs elsewhere), and
+            // the processing layout once paragraphs exist.
+            if !state.turns.isEmpty {
+                CopyControl(layout: processing ? .processing : .ready, didCopy: didCopy,
+                            onCopy: { style in
+                                TranscriptCommands.copy(recording, style: style, hideFillers: env.settings.removeFillers)
+                            },
+                            share: processing ? nil : exports.export(recording, document: cache.document(recording.transcriptData),
+                                                                     tags: recording.tags(resolvingIn: tagsByID),
+                                                                     hideFillers: env.settings.removeFillers),
+                            onExport: processing ? nil : { startExport(recording) })
+                    .tint(DS.Colour.ink)
+            }
         }
     }
 
-    // MARK: Banner
+    // MARK: Header (redesign §2.3.2)
 
     @ViewBuilder
-    private func banner(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
-        switch state.banner {
-        case .failed(let message):
-            FailedCard(message: message) {
-                Task { await env.coordinator.retry(recordingID) }
+    private func header(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let speakers = shownSpeakers(state)
+            if state.phase == .ready, !speakers.isEmpty {
+                TranscriptSpeakersLine(speakers: speakers) { speakerTapped($0, state: state) }
             }
-        case .noSpeech:
-            NoSpeechCard(canPlay: hasAudio)
-        case .ask(let speaker):
-            AskBanner(speaker: speaker, detail: askDetail(speaker, recording: recording), canPlay: hasAudio,
-                      isPlaying: env.player.playingClipID == askClipID(speaker.key),
-                      onPlay: { playAskClip(speaker, recording: recording, state: state) },
-                      onYes: { perform { _ = try env.store.confirmSuggestion(recordingID: recordingID, key: speaker.key) } },
-                      onNo: {
-                          perform {
-                              try env.store.rejectSuggestion(recordingID: recordingID, key: speaker.key)
-                              router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key))
-                          }
-                      })
-        case .newVoices(let speakers):
-            NewVoicesBanner(count: speakers.count) {
-                guard let first = speakers.first else { return }
-                router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: first.key, mode: .name,
-                                                      followUps: speakers.dropFirst().map(\.key)))
+            if case .ask(let speaker) = state.banner,
+               !env.askDismissals.isDismissed(recordingID: recordingID, speaker: speaker.key) {
+                AskRow(speaker: speaker, detail: askDetail(speaker, recording: recording), canPlay: hasAudio,
+                       isPlaying: env.player.playingClipID == askClipID(speaker.key),
+                       onPlay: { playAskClip(speaker, recording: recording, state: state) },
+                       onYes: { perform { _ = try env.store.confirmSuggestion(recordingID: recordingID, key: speaker.key) } },
+                       onNo: {
+                           perform {
+                               try env.store.rejectSuggestion(recordingID: recordingID, key: speaker.key)
+                               router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key))
+                           }
+                       },
+                       onDismiss: {
+                           withAnimation(reduceMotion ? nil : .snappy) {
+                               env.askDismissals.dismiss(recordingID: recordingID, speaker: speaker.key)
+                           }
+                       })
+                    .transition(.opacity)
             }
-        case .recognised(let names):
-            RecognisedBanner(names: names) { router.path.append(.voices) }
-        case .none:
-            EmptyView()
+            tagsLine(recording)
+            switch state.banner {
+            case .failed(let message):
+                FailedCard(message: message) {
+                    Task { await env.coordinator.retry(recordingID) }
+                }
+                .padding(.top, 6)
+            case .noSpeech:
+                NoSpeechCard(canPlay: hasAudio)
+                    .padding(.top, 6)
+            default:
+                EmptyView()
+            }
         }
+    }
+
+    /// The speakers line: every speaker with a turn here (a speaker whose turns all moved elsewhere is left out).
+    private func shownSpeakers(_ state: TranscriptViewState) -> [TranscriptSpeaker] {
+        let heard = Set(state.turns.compactMap(\.effectiveSpeakerKey))
+        return state.speakers.filter { heard.contains($0.key) }
+    }
+
+    private func tagsLine(_ recording: Recording) -> some View {
+        TranscriptTagsLine(tags: recording.tags(resolvingIn: tagsByID),
+                           onAddTag: {
+                               #if os(macOS)
+                               showsTagPopover = true
+                               #else
+                               showsTagSheet = true
+                               #endif
+                           },
+                           onShowTag: { router.showLibrary(tag: $0) },
+                           onRemoveTag: { id in perform { try env.store.removeTag(id, fromRecording: recordingID) } },
+                           addTagPopover: $showsTagPopover,
+                           recordingID: recordingID)
+    }
+
+    /// A speaker chip (or a turn's name): a saved voice opens its profile; an unnamed or suggested voice opens naming,
+    /// with the other voices still to name after it.
+    private func speakerTapped(_ speaker: TranscriptSpeaker, state: TranscriptViewState) {
+        switch speaker.chipStyle {
+        case .unnamed, .suggested:
+            let rest = state.speakersNeedingName.map(\.key).filter { $0 != speaker.key }
+            router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key, mode: .name, followUps: rest))
+        case .filled:
+            if let profileID = speaker.profileID {
+                router.path.append(.voice(profileID))
+            } else {
+                router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key,
+                                                      mode: .correct(turnID: nil)))
+            }
+        }
+    }
+
+    /// ⋯ Name speakers…: the walk through every voice that has no name yet, in ordinal order.
+    private func nameSpeakers(_ state: TranscriptViewState) {
+        let needing = state.speakersNeedingName
+        guard let first = needing.first else { return }
+        router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: first.key, mode: .name,
+                                              followUps: needing.dropFirst().map(\.key)))
     }
 
     private func askClipID(_ key: SpeakerKey) -> String { "ask-\(recordingID.uuidString)-\(key)" }
 
-    /// Under "Is this Karan?": why it asks when Karan was learned on another device (§7), else nil (the banner then
-    /// says "Speaker 2 sounds like Karan.").
+    /// Why it asks when Karan was learned on another device (§7), else nil (the line then says "Speaker 2 sounds like
+    /// Karan.").
     private func askDetail(_ speaker: TranscriptSpeaker, recording: Recording) -> String? {
         let suggested = speaker.suggestedProfileID.flatMap { id in profiles.first { $0.id == id } }
         return NameSpeakerModel.askPrompt(suggested: suggested, recordingChannel: recording.captureChannel, copy: env.copy)
@@ -351,63 +500,159 @@ struct TranscriptView: View {
         env.player.playClip(url: audioURL(recording), range: clip, id: id)
     }
 
-    // MARK: Turn actions
+    // MARK: Turn actions (redesign §4.9)
 
-    private func turnActions(_ recording: Recording, _ state: TranscriptViewState) -> TurnActions {
+    private func turnActions(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState) -> TurnActions {
         TurnActions(
             chip: { i in
                 guard let speaker = state.speaker(forTurn: i) else { return }
-                switch speaker.chipStyle {
-                case .unnamed, .suggested:
-                    router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key))
-                case .filled:
-                    if let profileID = speaker.profileID {
-                        router.path.append(.voice(profileID))
-                    } else {
-                        router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key,
-                                                              mode: .correct(turnID: nil)))
-                    }
-                }
+                speakerTapped(speaker, state: state)
             },
-            timestamp: { i in
-                guard state.turns.indices.contains(i) else { return }
-                loadAudio(recording)
-                env.player.seek(to: state.turns[i].range.start)
-                withAnimation(reduceMotion ? nil : .snappy) { lastTappedTurn = i }
-            },
+            play: { i in playFrom(i, recording: recording, state: state, audio: audio) },
             changeSpeaker: { i in
                 guard state.turns.indices.contains(i), let key = state.turns[i].effectiveSpeakerKey else { return }
                 router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key,
                                                       mode: .correct(turnID: state.turns[i].id)))
             },
-            copy: { i in
-                Pasteboard.copy(state.displayText(i, removeFillers: env.settings.removeFillers))
+            copyTurn: { i in
+                guard state.turns.indices.contains(i) else { return }
+                Pasteboard.copy(RecordingText.copyTurn(recording, turn: state.turns[i],
+                                                       hideFillers: env.settings.removeFillers))
                 showToast("Copied")
             },
-            tap: { i in
-                withAnimation(reduceMotion ? nil : .snappy) { lastTappedTurn = i }
+            copyText: { i in
+                Pasteboard.copy(state.displayText(i, removeFillers: env.settings.removeFillers))
+                showToast("Copied")
             })
     }
 
-    // MARK: Copy, share, rename, delete
-
-    private func speakerName(_ state: TranscriptViewState) -> (SpeakerKey) -> String {
-        { key in state.speaker(key)?.name ?? "Speaker" }
+    /// Tap a turn: play from its start, or pause when it is the turn playing now. Without the audio here the bottom
+    /// slot pulses and VoiceOver reads where the audio is; while a recording runs nothing happens.
+    private func playFrom(_ i: Int, recording: Recording, state: TranscriptViewState, audio: RecordingAudioState) {
+        guard state.turns.indices.contains(i), !env.recorder.isActive else { return }
+        guard audio.canPlay else {
+            slotPulse += 1
+            if let text = env.copy.audioBanner(audio)?.text { AccessibilityNotification.Announcement(text).post() }
+            return
+        }
+        let player = env.player
+        flash(i)
+        if playingTurn == i, player.loadedURL == audioURL(recording), player.isPlaying, player.playingClipID == nil {
+            player.pause()
+            return
+        }
+        loadAudio(recording)
+        player.seek(to: state.turns[i].range.start)
+        // The tapped turn is on screen: following picks up from it without scrolling.
+        apply(.tappedTurn(i), state)
+        apply(.playingTurnVisibility(visible: true, isBelow: false), state)
+        player.play()
     }
 
-    private func copyAll(_ state: TranscriptViewState, document: TranscriptDocument?) {
-        guard let document else { return }
-        let format: CopyFormat = env.settings.autoCopy == .off ? .withSpeakers : env.settings.autoCopy
-        Pasteboard.copy(TranscriptFormatter.plainText(document, format: format, removeFillers: env.settings.removeFillers,
-                                                      speakerName: speakerName(state)))
-        showToast("Copied")
+    /// The 0.25 s pressed flash behind a tapped turn, with the selection haptic (iPhone).
+    private func flash(_ i: Int) {
+        flashTurn = i
+        flashCount += 1
+        let count = flashCount
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard flashCount == count else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { flashTurn = nil }
+        }
     }
 
-    private func shareText(_ recording: Recording, _ state: TranscriptViewState) -> String {
-        guard let document = cache.document(recording.transcriptData) else { return recording.displayTitle }
-        let body = TranscriptFormatter.plainText(document, format: .withSpeakers, removeFillers: env.settings.removeFillers,
-                                                 speakerName: speakerName(state))
-        return recording.displayTitle + "\n\n" + body
+    // MARK: Follow playback (redesign §4.12)
+
+    /// Feeds `FollowPlayback` and scrolls to the turn it returns.
+    private func apply(_ event: FollowPlayback.Event, _ state: TranscriptViewState) {
+        var next = follow
+        let target = next.handle(event)
+        if next != follow { follow = next }
+        if let target { scrollToTurn(target, state) }
+    }
+
+    /// Whether the playing turn is on screen, and which way it is when not (from the scroll view's visible targets).
+    private func reportPlayingTurnVisibility(_ state: TranscriptViewState) {
+        guard let turn = playingTurn, state.turns.indices.contains(turn) else { return }
+        let visible = scroll.visibleIDs.contains(state.turns[turn].id)
+        var isBelow = true
+        if !visible, !scroll.visibleIDs.isEmpty {
+            let shown = state.turns.indices.filter { scroll.visibleIDs.contains(state.turns[$0].id) }
+            if let last = shown.last { isBelow = turn > last }
+        }
+        apply(.playingTurnVisibility(visible: visible, isBelow: isBelow), state)
+    }
+
+    /// Brings turn `i` to 30% from the top (a turn taller than 70% of the screen to its top). A long transcript's
+    /// lazy layout can land off target, so once the scroll has settled it checks once more and corrects without
+    /// animation.
+    private func scrollToTurn(_ i: Int, _ state: TranscriptViewState) {
+        guard state.turns.indices.contains(i) else { return }
+        let id = state.turns[i].id
+        let tall = scroll.viewportHeight > 0 && scroll.playingTurnHeight > scroll.viewportHeight * 0.7
+        let anchor: UnitPoint = tall ? .top : UnitPoint(x: 0.5, y: 0.3)
+        scroll.generation += 1
+        let generation = scroll.generation
+        let correct = {
+            Task {
+                try? await Task.sleep(for: .milliseconds(120))
+                guard scroll.generation == generation, !scroll.visibleIDs.contains(id) else { return }
+                position.scrollTo(id: id, anchor: anchor)
+            }
+        }
+        if reduceMotion {
+            position.scrollTo(id: id, anchor: anchor)
+            _ = correct()
+        } else {
+            withAnimation(.smooth(duration: 0.35)) {
+                position.scrollTo(id: id, anchor: anchor)
+            } completion: {
+                _ = correct()
+            }
+        }
+    }
+
+    // MARK: Find
+
+    private func openFind() {
+        withAnimation(reduceMotion ? nil : .snappy) { isSearching = true }
+        searchFocusRequest += 1
+    }
+
+    private func closeFind() {
+        withAnimation(reduceMotion ? nil : .snappy) {
+            isSearching = false
+            query = ""
+        }
+    }
+
+    private func stepHit(_ delta: Int, total: Int) {
+        guard total > 0 else { return }
+        hitIndex = (hitIndex + delta + total) % total
+    }
+
+    // MARK: Copy, export, rename, delete
+
+    /// The Copy glyph morphs to a checkmark for 1.5 s and the toast says how it was copied (VoiceOver heard the same
+    /// words from `TranscriptCommands.copy`).
+    private func showCopied(_ style: TranscriptCopy.Style) {
+        let hasSpeakers = matches.first.flatMap { cache.document($0.transcriptData) }?
+            .turns.contains { $0.effectiveSpeakerKey != nil } ?? true
+        showToast(TranscriptCommands.copiedText(style, hasSpeakers: hasSpeakers))
+        withAnimation(reduceMotion ? nil : .snappy) { didCopy = true }
+        copyGeneration += 1
+        let generation = copyGeneration
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard copyGeneration == generation else { return }
+            withAnimation(reduceMotion ? nil : .snappy) { didCopy = false }
+        }
+    }
+
+    private func startExport(_ recording: Recording) {
+        guard let export = TranscriptCommands.export(recording, hideFillers: env.settings.removeFillers) else { return }
+        exportItem = export
+        isExporting = true
     }
 
     private func rename(_ recording: Recording) {
@@ -431,6 +676,10 @@ struct TranscriptView: View {
 
     private var profileNames: [UUID: String] {
         Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private var tagsByID: [UUID: Folder] {
+        Dictionary(allTags.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     private func audioURL(_ recording: Recording) -> URL { env.paths.audioURL(fileName: recording.audioFileName) }
@@ -457,20 +706,60 @@ struct TranscriptView: View {
             toast = text
         }
     }
+}
 
-    private func stepHit(_ delta: Int, total: Int) {
-        guard total > 0 else { return }
-        hitIndex = (hitIndex + delta + total) % total
+private extension View {
+    /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.
+    func readingColumn() -> some View {
+        frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity)
+    }
+}
+
+/// Scroll state the follow logic reads but no view draws, kept out of `@State` values so a scroll never re-renders the
+/// screen.
+@MainActor
+private final class ScrollBookkeeping {
+    var visibleIDs: Set<UUID> = []
+    var viewportHeight: CGFloat = 0
+    var playingTurnHeight: CGFloat = 0
+    var generation = 0
+}
+
+/// "Back to now" (redesign §4.12): a 36 pt glass capsule 10 pt above the bottom slot, pointing towards the playing
+/// turn. Never shown while VoiceOver runs (`FollowPlayback.showsBackToNow`).
+private struct BackToNowButton: View {
+    let direction: FollowPlayback.Direction
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: direction == .up ? "arrow.up" : "arrow.down")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Back to now")
+                    .font(DS.Typo.callout14.weight(.medium))
+            }
+            .foregroundStyle(DS.Colour.ink)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 36)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel("Back to now")
+        .accessibilityIdentifier(AX.Transcript.backToNow)
     }
 }
 
 /// Per-turn callbacks (by turn index).
 struct TurnActions {
     var chip: (Int) -> Void
-    var timestamp: (Int) -> Void
+    var play: (Int) -> Void
     var changeSpeaker: (Int) -> Void
-    var copy: (Int) -> Void
-    var tap: (Int) -> Void
+    var copyTurn: (Int) -> Void
+    var copyText: (Int) -> Void
 }
 
 /// One stable reference the rows call through, refreshed with the latest callbacks on every list render,
@@ -481,18 +770,21 @@ final class TurnActionsBox {
     func update(_ actions: TurnActions) -> Bool { current = actions; return true }
 }
 
-/// The ready turn list. It does not read the playback position itself: `NowPlayingProbe` does, and only
-/// writes `nowPlaying` when the highlighted phrase changes (about once per phrase, not 20 times a second).
+/// The ready turn list. It does not read the playback position itself: `NowPlayingProbe` does, and only writes
+/// `nowPlaying` when the highlighted phrase changes (about once per phrase, not 20 times a second);
+/// `PlayingTurnProbe` (in the screen) writes `playingTurn` once per turn.
 private struct TranscriptTurnList: View {
     let state: TranscriptViewState
     let removeFillers: Bool
     let audioURL: URL
-    /// False without local audio: timestamps are plain text, not "play from here".
+    /// False without local audio or while a recording runs: timestamps are plain text, not "play from here".
     let canPlay: Bool
     let hits: [TranscriptViewState.TextSpan]
     let currentHit: TranscriptViewState.TextSpan?
-    @Binding var lastTappedTurn: Int?
+    let playingTurn: Int?
+    let flashTurn: Int?
     let actions: TurnActions
+    let onPlayingTurnHeight: (CGFloat) -> Void
     @State private var nowPlaying: TranscriptViewState.TextSpan?
     @State private var box = TurnActionsBox()
 
@@ -500,29 +792,40 @@ private struct TranscriptTurnList: View {
         let _ = box.update(actions)
         let marked = state.markedTurnIndices
         let hitsByTurn = Dictionary(grouping: hits, by: \.turnIndex)
-        LazyVStack(alignment: .leading, spacing: 0) {
+        LazyVStack(alignment: .leading, spacing: 24) {
             ForEach(Array(state.turns.enumerated()), id: \.element.id) { i, turn in
-                VStack(alignment: .leading, spacing: 0) {
-                    if i > 0 {
-                        Rectangle().fill(DS.Colour.divider).frame(height: 1).padding(.vertical, 16)
+                let speaker = state.speaker(forTurn: i)
+                let showsSpeaker = speaker != nil
+                    && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey)
+                TurnRow(index: i,
+                        speaker: speaker,
+                        timestamp: state.timestamp(i),
+                        spokenTime: DisplayFormat.spokenDuration(turn.range.start.rounded()),
+                        text: state.displayText(i, removeFillers: removeFillers),
+                        hasMark: marked.contains(i),
+                        highlights: TurnHighlights(
+                            nowPlaying: nowPlaying?.turnIndex == i ? nowPlaying?.range : nil,
+                            searchHits: hitsByTurn[i]?.map(\.range) ?? [],
+                            currentHit: currentHit?.turnIndex == i ? currentHit?.range : nil),
+                        showsSpeaker: showsSpeaker,
+                        isPlayingTurn: playingTurn == i,
+                        flash: flashTurn == i,
+                        canPlay: canPlay,
+                        actions: box)
+                    .equatable()
+                    .background {
+                        if playingTurn == i {
+                            GeometryReader { geo in
+                                Color.clear
+                                    .onAppear { onPlayingTurnHeight(geo.size.height) }
+                                    .onChange(of: geo.size.height) { _, h in onPlayingTurnHeight(h) }
+                            }
+                        }
                     }
-                    TurnRow(index: i,
-                            speaker: state.speaker(forTurn: i),
-                            timestamp: state.timestamp(i),
-                            text: state.displayText(i, removeFillers: removeFillers),
-                            hasMark: marked.contains(i),
-                            highlights: TurnHighlights(
-                                nowPlaying: nowPlaying?.turnIndex == i ? nowPlaying?.range : nil,
-                                searchHits: hitsByTurn[i]?.map(\.range) ?? [],
-                                currentHit: currentHit?.turnIndex == i ? currentHit?.range : nil),
-                            showsChangeLink: nowPlaying?.turnIndex == i || lastTappedTurn == i,
-                            canPlay: canPlay,
-                            actions: box)
-                        .equatable()
-                }
-                .id(turn.id)
+                    .id(turn.id)
             }
         }
+        .scrollTargetLayout()
         .background {
             NowPlayingProbe(state: state, removeFillers: removeFillers, audioURL: audioURL, nowPlaying: $nowPlaying)
         }
@@ -547,6 +850,25 @@ private struct NowPlayingProbe: View {
     }
 }
 
+/// Observes the 20 Hz playback position and publishes the turn that holds it only when that turn changes (about
+/// once a turn), while this recording's file is loaded and playing or paused part-way (a voice clip does not count).
+private struct PlayingTurnProbe: View {
+    let turns: [Turn]
+    let audioURL: URL
+    @Binding var playingTurn: Int?
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        let player = env.player
+        let isActive = player.loadedURL == audioURL && player.playingClipID == nil
+            && (player.isPlaying || player.currentTime > 0)
+        let turn = isActive ? SpeakerTimeline.turnIndex(at: player.currentTime, in: turns) : nil
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: turn, initial: true) { _, new in if playingTurn != new { playingTurn = new } }
+    }
+}
+
 /// Decodes the transcript blob once per change (the `transcript` accessor decodes on every read).
 @MainActor
 final class DocumentCache {
@@ -559,5 +881,31 @@ final class DocumentCache {
             decoded = data.flatMap { try? TranscriptDocument.decode($0) }
         }
         return decoded
+    }
+}
+
+/// The Copy menu's Share… file, built again only when the transcript, title, tags or Hide filler words change (the
+/// toolbar is rebuilt once a turn while playing).
+@MainActor
+private final class ExportCache {
+    private struct Key: Equatable {
+        var document: TranscriptDocument
+        var title: String?
+        var tags: [String]
+        var speakers: [String]
+        var hideFillers: Bool
+    }
+    private var key: Key?
+    private var value: TranscriptExport?
+
+    func export(_ recording: Recording, document: TranscriptDocument?, tags: [Tag], hideFillers: Bool) -> TranscriptExport? {
+        guard let document else { return nil }
+        let next = Key(document: document, title: recording.title, tags: tags.map(\.name),
+                       speakers: recording.sortedSpeakers.map(\.displayName), hideFillers: hideFillers)
+        if next != key {
+            key = next
+            value = RecordingText.export(recording, document: document, tags: tags, hideFillers: hideFillers)
+        }
+        return value
     }
 }
