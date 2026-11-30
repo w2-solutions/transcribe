@@ -288,7 +288,8 @@ struct LibraryView: View {
                         }
                     }
                     .padding(.leading, 20)
-                    .padding(.trailing, tags.isEmpty ? 16 : 4)
+                    // Room past the last chip, so it scrolls clear of the fade by the group toggle.
+                    .padding(.trailing, 16)
                     // The chips' 44 pt touch area reaches past their 32 pt capsules.
                     .padding(.vertical, 4)
                 }
