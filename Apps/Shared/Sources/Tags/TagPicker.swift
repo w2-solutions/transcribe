@@ -8,6 +8,10 @@ import TranscribeKit
 /// (no Save). Typing filters the tags; a name no tag has offers "Create “X”", which in apply mode also tags the
 /// recording. Manage mode lists every tag to rename (merging when the name is taken) or delete.
 ///
+/// Round 2 (D2): every row leads with its tag's emoji, itself a button that opens `TagEmojiPicker` for that tag (also
+/// "Change emoji…" in the row's menu). "Create “X”" shows the emoji the new tag will get (one typed before the name,
+/// else a suggestion from the name), and a tap on it chooses another before the tag is made.
+///
 /// iPhone: present it as a `.sheet` (it brings its own navigation bar, Done and detents). Mac: present it as a
 /// `.popover` anchored to the control that opened it (280 pt wide, up to 360 tall); Return toggles the highlighted
 /// row or creates, ↑/↓ move the highlight, Esc closes.
@@ -39,6 +43,11 @@ struct TagPicker: View {
     @State private var deleting: TagDeletion?
     @State private var errorMessage: String?
     @State private var feedback = 0
+    /// The emoji picker is open: for the tag about to be created, or for an existing tag.
+    @State private var emojiTarget: EmojiTarget?
+    /// The emoji chosen for the tag about to be created (`createEmojiChosen`; nil there means "Default").
+    @State private var createEmoji: String?
+    @State private var createEmojiChosen = false
 
     // MARK: Model
 
@@ -83,6 +92,7 @@ struct TagPicker: View {
             .onChange(of: query) { _, new in
                 let clamped = TagPickerModel.clamp(new)
                 if clamped != new { query = clamped }
+                if new.isEmpty { createEmojiChosen = false; createEmoji = nil }
                 #if os(macOS)
                 highlight = model.trimmedQuery.isEmpty || rows.isEmpty ? nil : 0
                 #endif
@@ -108,6 +118,7 @@ struct TagPicker: View {
                 if let renaming, !present.contains(renaming.id) { self.renaming = nil }
                 if let merging, !present.contains(merging.id) || !present.contains(merging.intoID) { self.merging = nil }
                 if let deleting, !present.contains(deleting.id) { self.deleting = nil }
+                if case .tag(let id)? = emojiTarget, !present.contains(id) { emojiTarget = nil }
             }
             .onChange(of: recordings.map(\.id)) { _, ids in
                 if let recordingID, !ids.contains(recordingID) { dismiss() }
@@ -161,7 +172,44 @@ struct TagPicker: View {
     private static let macRowHeight: CGFloat = 28
     private static let macListMaxHeight: CGFloat = 268
 
-    private var content: some View {
+    @ViewBuilder private var content: some View {
+        if let emojiTarget {
+            macEmojiPage(emojiTarget)
+        } else {
+            macList
+        }
+    }
+
+    /// The emoji picker in the popover's place, with a back button (no popover over a popover).
+    private func macEmojiPage(_ target: EmojiTarget) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                Button {
+                    emojiTarget = nil
+                    fieldFocused = true
+                } label: {
+                    Label(title, systemImage: "chevron.left")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier(AX.Tags.emojiDone)
+                Spacer(minLength: 8)
+                Text(TagCopy.emojiPickerTitle)
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.ink)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target)) {
+                emojiTarget = nil
+                fieldFocused = true
+            }
+        }
+        .frame(width: 312)
+        .onExitCommand { emojiTarget = nil }
+    }
+
+    private var macList: some View {
         let rows = rows
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -250,22 +298,27 @@ struct TagPicker: View {
         Group {
             switch row {
             case .create(let name):
-                Button { create(name) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "plus.circle")
-                            .foregroundStyle(DS.Colour.accentText)
-                            .frame(width: 16)
-                        Text(TagCopy.createRow(name))
-                            .foregroundStyle(DS.Colour.ink)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    createEmojiButton(name, size: 16)
+                    Button { create(name) } label: {
+                        HStack(spacing: 8) {
+                            Text(TagCopy.createRow(TagName.split(name).title))
+                                .foregroundStyle(DS.Colour.ink)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            Spacer(minLength: 0)
+                            Image(systemName: "plus")
+                                .font(DS.Typo.listMeta.weight(.semibold))
+                                .foregroundStyle(DS.Colour.accentText)
+                        }
+                        .font(DS.Typo.listBody)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
                     }
-                    .font(DS.Typo.listBody)
-                    .macPickerRow(highlighted: highlighted)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.Tags.create)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(AX.Tags.create)
+                .macPickerRow(highlighted: highlighted)
             case .option(let option, let i):
                 optionRow(option, index: i, highlighted: highlighted)
             }
@@ -284,7 +337,8 @@ struct TagPicker: View {
                     .opacity(applied ? 1 : 0)
                     .frame(width: 16)
             }
-            Text(option.name)
+            emojiButton(option, index: i, size: 16)
+            Text(option.title)
                 .font(DS.Typo.listBody)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(1)
@@ -341,6 +395,23 @@ struct TagPicker: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $emojiTarget) { target in
+            NavigationStack {
+                TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target)) { emojiTarget = nil }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+                    .navigationTitle(TagCopy.emojiPickerTitle)
+                    .inlineNavigationTitle()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button(TagCopy.done) { emojiTarget = nil }
+                                .accessibilityIdentifier(AX.Tags.emojiDone)
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private var field: some View {
@@ -374,24 +445,27 @@ struct TagPicker: View {
         .onTapGesture { fieldFocused = true }
     }
 
+    /// "[💼] Create “Clients” +": the emoji the new tag gets (tap to choose another), then the row that creates it.
     private func createRow(_ name: String) -> some View {
-        Button { create(name) } label: {
-            HStack(spacing: 12) {
-                Image(systemName: "plus.circle")
-                    .font(DS.Typo.rowTitle)
-                    .foregroundStyle(DS.Colour.accentText)
-                    .frame(width: 22)
-                Text(TagCopy.createRow(name))
-                    .font(DS.Typo.rowTitle)
-                    .foregroundStyle(DS.Colour.ink)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
+        HStack(spacing: 10) {
+            createEmojiButton(name, size: 22)
+            Button { create(name) } label: {
+                HStack(spacing: 12) {
+                    Text(TagCopy.createRow(TagName.split(name).title))
+                        .font(DS.Typo.rowTitle)
+                        .foregroundStyle(DS.Colour.ink)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    Image(systemName: "plus.circle.fill")
+                        .font(DS.Typo.rowTitle)
+                        .foregroundStyle(DS.Colour.accentText)
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier(AX.Tags.create)
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(AX.Tags.create)
     }
 
     @ViewBuilder private func optionRow(_ option: TagOption, index i: Int) -> some View {
@@ -404,7 +478,8 @@ struct TagPicker: View {
                     .opacity(applied ? 1 : 0)
                     .frame(width: 22)
             }
-            Text(option.name)
+            emojiButton(option, index: i, size: 22)
+            Text(option.title)
                 .font(DS.Typo.rowTitle)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(2)
@@ -426,6 +501,11 @@ struct TagPicker: View {
                 }
                 .tint(DS.Colour.secondary)
                 .accessibilityIdentifier(AX.Tags.optionRename(i))
+                Button { emojiTarget = .tag(option.id) } label: {
+                    Label("Emoji…", systemImage: "face.smiling")
+                }
+                .tint(DS.Colour.ink)
+                .accessibilityIdentifier(AX.Tags.optionEmoji(i))
             }
     }
 
@@ -433,35 +513,124 @@ struct TagPicker: View {
 
     // MARK: Shared pieces
 
-    /// The row as a toggle (apply mode) or plain (manage mode), with Rename… and Delete… in its context menu.
+    /// The row as a toggle (apply mode) or plain (manage mode), with Change emoji…, Rename… and Delete… in its
+    /// context menu. Its emoji is a button of its own (the rest of the row toggles), so the row is not one Button.
     @ViewBuilder private func optionContainer(_ option: TagOption, index i: Int, label: some View) -> some View {
         let countText = option.count == 1 ? "1 recording" : "\(option.count) recordings"
+        let name = option.title.isEmpty ? option.displayEmoji : option.title
         Group {
             if recordingID != nil {
-                Button { toggle(option.id) } label: { label }
-                    .buttonStyle(.plain)
+                label
+                    .onTapGesture { toggle(option.id) }
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(option.name)
+                    .accessibilityLabel(name)
                     .accessibilityValue(countText)
                     .accessibilityAddTraits(isApplied(option.id) ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { toggle(option.id) }
             } else {
                 label
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(option.name)
+                    .accessibilityLabel(name)
                     .accessibilityValue(countText)
             }
         }
         .contextMenu {
+            Button(emojiMenuTitle, systemImage: "face.smiling") { emojiTarget = .tag(option.id) }
+                .accessibilityIdentifier(AX.Tags.optionEmoji(i))
             Button("Rename…", systemImage: "pencil") { askRename(option) }
                 .accessibilityIdentifier(AX.Tags.optionRename(i))
             Button("Delete…", systemImage: "trash", role: .destructive) { askDelete(option) }
                 .accessibilityIdentifier(AX.Tags.optionDelete(i))
         }
         .accessibilityActions {
+            Button(emojiMenuTitle) { emojiTarget = .tag(option.id) }
             Button("Rename…") { askRename(option) }
             Button("Delete…") { askDelete(option) }
         }
         .accessibilityIdentifier(AX.Tags.option(i))
+    }
+
+    #if os(macOS)
+    private var emojiMenuTitle: String { "Change Emoji…" }
+    #else
+    private var emojiMenuTitle: String { "Change emoji…" }
+    #endif
+
+    // MARK: Emoji (round 2, D2)
+
+    /// A tag row's emoji: a tap opens the emoji picker for that tag.
+    private func emojiButton(_ option: TagOption, index i: Int, size: CGFloat) -> some View {
+        Button { emojiTarget = .tag(option.id) } label: {
+            Text(option.displayEmoji)
+                .font(.system(size: size * 0.82))
+                .frame(width: size + 4, height: size + 4)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityHidden(true)
+    }
+
+    /// The create row's emoji: what the new tag will get; a tap chooses another (or "Default").
+    private func createEmojiButton(_ name: String, size: CGFloat) -> some View {
+        let emoji = createRowEmoji(name)
+        return Button { emojiTarget = .create } label: {
+            Group {
+                if let emoji {
+                    Text(emoji).font(.system(size: size * 0.82))
+                } else {
+                    Image(systemName: "face.dashed")
+                        .font(.system(size: size * 0.75))
+                        .foregroundStyle(DS.Colour.tertiary)
+                }
+            }
+            .frame(width: size + 4, height: size + 4)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(emoji.map { "Emoji, \($0)" } ?? "Emoji, default")
+        .accessibilityHint("Chooses the new tag's emoji")
+        .accessibilityIdentifier(AX.Tags.createEmoji)
+    }
+
+    /// The emoji "Create “X”" will give the new tag: one typed before the name, else the one chosen here, else a
+    /// suggestion from the name (its keyword emoji, or a steady pick by the title). Nil: the default (chosen here).
+    private func createRowEmoji(_ name: String) -> String? {
+        let typed = TagName.split(name)
+        if let emoji = typed.emoji { return emoji }
+        if createEmojiChosen { return createEmoji }
+        return Self.suggestedEmoji(title: typed.title)
+    }
+
+    /// A suggestion for a new tag: its keyword emoji, else a fallback picked by the title (FNV-1a), so the row's emoji
+    /// stays put while the user types the same name.
+    static func suggestedEmoji(title: String) -> String {
+        if let keyword = TagName.keywordEmoji(title) { return keyword }
+        var hash: UInt32 = 2_166_136_261
+        for byte in title.lowercased().utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
+        return TagName.fallbacks[Int(hash % UInt32(TagName.fallbacks.count))]
+    }
+
+    private func emojiBinding(_ target: EmojiTarget) -> Binding<String?> {
+        switch target {
+        case .create:
+            return Binding(get: { createEmojiChosen ? createEmoji : createRowEmoji(model.trimmedQuery) },
+                           set: { createEmoji = $0; createEmojiChosen = true })
+        case .tag(let id):
+            return Binding(get: { allTags.first { $0.id == id && !GoneModels.isGone($0) }?.emoji },
+                           set: { new in
+                               do { try env.store.setTagEmoji(id: id, emoji: new); feedback += 1 } catch {
+                                   errorMessage = LibraryErrors.message(for: error)
+                               }
+                           })
+        }
+    }
+
+    private func emojiTitle(_ target: EmojiTarget) -> String {
+        switch target {
+        case .create: TagName.split(model.trimmedQuery).title
+        case .tag(let id): allTags.first { $0.id == id && !GoneModels.isGone($0) }?.title ?? ""
+        }
     }
 
     private var emptyState: some View {
@@ -495,8 +664,7 @@ struct TagPicker: View {
         let model = model
         if let name = model.createName {
             create(name)
-        } else if recordingID != nil,
-                  let exact = model.options.first(where: { Folder.nameKey($0.name) == Folder.nameKey(model.trimmedQuery) }) {
+        } else if recordingID != nil, let exact = model.exactMatch {
             toggle(exact.id)
             fieldFocused = true
         }
@@ -506,13 +674,17 @@ struct TagPicker: View {
     /// "Create “X”": in apply mode the new tag goes on the recording at once (the store returns the existing tag when
     /// the name was taken meanwhile). The field clears and keeps the focus for the next name.
     private func create(_ name: String) {
+        let title = TagName.split(name).title
+        let emoji = createRowEmoji(name)
         do {
             if let recordingID {
-                let id = try env.store.addTag(named: name, toRecording: recordingID)
+                let id = try env.store.addTag(named: title, emoji: emoji, toRecording: recordingID)
                 appliedOrder = (appliedOrder ?? []).union([id])
             } else {
-                _ = try env.store.createTag(name: name)
+                _ = try env.store.createTag(name: title, emoji: emoji)
             }
+            createEmojiChosen = false
+            createEmoji = nil
             query = ""
             feedback += 1
             fieldFocused = true
@@ -538,7 +710,8 @@ struct TagPicker: View {
     }
 
     private func askRename(_ option: TagOption) {
-        renameText = option.name
+        // The title only: the tag keeps its emoji (`renameOutcome`), changed with Change emoji….
+        renameText = option.title
         renaming = TagRename(id: option.id, name: option.name)
     }
 
@@ -594,6 +767,19 @@ private enum PickerRow: Identifiable {
         switch self {
         case .create: "create"
         case .option(let option, _): option.id.uuidString
+        }
+    }
+}
+
+/// What the emoji picker is choosing for.
+private enum EmojiTarget: Identifiable, Equatable {
+    case create
+    case tag(UUID)
+
+    var id: String {
+        switch self {
+        case .create: "create"
+        case .tag(let id): id.uuidString
         }
     }
 }

@@ -7,7 +7,8 @@ import TranscribeKit
 
 extension View {
     /// A recording row's context menu and VoiceOver actions, shared by the iPhone Library and the Mac list (redesign
-    /// §4.6): Rename… · Tags ▸ · Favourite · Copy transcript · Share… · Delete. Favourite, the tag toggles and Copy are
+    /// §4.6; favourites removed in round 2): Rename… · Tags ▸ · Copy transcript · Share… · Delete. The tag toggles and
+    /// Copy are
     /// applied here; Rename, the tag picker and Delete hand back to the screen, which owns those alerts, the picker and
     /// the delete confirmation. Empty while the recording is capturing or gone (deleted by sync while on screen).
     ///
@@ -15,7 +16,7 @@ extension View {
     ///   - tags: the recording's tags in display order (`recording.tags(resolvingIn:)` with the list's one dictionary);
     ///     Share's header lists them.
     ///   - allTags: every tag; the Tags submenu offers the first 8 in display order.
-    ///   - onError: a failed favourite, tag or copy write. nil: the modifier shows its own alert.
+    ///   - onError: a failed tag or copy write. nil: the modifier shows its own alert.
     func recordingRowActions(recording: Recording, tags: [Tag], allTags: [Tag], onRename: @escaping () -> Void,
                              onTagsPicker: @escaping () -> Void, onDelete: @escaping () -> Void,
                              onError: ((Error) -> Void)? = nil) -> some View {
@@ -24,12 +25,10 @@ extension View {
     }
 }
 
-/// The handlers `RecordingRow` turns into VoiceOver custom actions on its summary element (Favourite, Tags…, Copy
+/// The handlers `RecordingRow` turns into VoiceOver custom actions on its summary element (Tags…, Copy
 /// transcript, Delete). `recordingRowActions` puts them in the environment of the row it wraps, so the actions and
 /// the context menu always do the same thing.
 struct RecordingRowAccessibilityActions {
-    var favouriteTitle: String
-    var toggleFavourite: () -> Void
     var openTags: () -> Void
     /// nil while the recording has nothing to copy (not ready, or no speech).
     var copyTranscript: (() -> Void)?
@@ -45,16 +44,13 @@ enum RecordingRowMenuCopy {
     static let rename = "Rename…"
     static let tags = "Tags"
     static let tagsPicker = "Tags…"
-    static let favourite = "Favourite"
     static let share = "Share…"
     static let delete = "Delete"
     #if os(macOS)
     static let findTag = "Add or Find a Tag…"
-    static let unfavourite = "Remove from Favourites"
     static let copyTranscript = "Copy Transcript"
     #else
     static let findTag = "Add or find a tag…"
-    static let unfavourite = "Remove from favourites"
     static let copyTranscript = "Copy transcript"
     #endif
     /// The Tags submenu lists at most this many tags; the picker has the rest.
@@ -96,10 +92,6 @@ private struct RecordingRowMenu: ViewModifier {
     @ViewBuilder private var menu: some View {
         Button(RecordingRowMenuCopy.rename, systemImage: "pencil", action: onRename)
         tagsMenu
-        Button(recording.isFavourite ? RecordingRowMenuCopy.unfavourite : RecordingRowMenuCopy.favourite,
-               systemImage: recording.isFavourite ? "star.slash" : "star") {
-            setFavourite(!recording.isFavourite)
-        }
         if hasText {
             Button(RecordingRowMenuCopy.copyTranscript, systemImage: "doc.on.doc", action: copyTranscript)
             RowShareLink(recording: recording, tags: tags, hideFillers: env.settings.removeFillers)
@@ -111,36 +103,29 @@ private struct RecordingRowMenu: ViewModifier {
     /// Up to 8 tags as checkmark toggles that apply at once, then the picker; with no tags yet, the picker alone.
     @ViewBuilder private var tagsMenu: some View {
         if allTags.isEmpty {
-            Button(RecordingRowMenuCopy.tagsPicker, systemImage: "tag", action: onTagsPicker)
+            Button(RecordingRowMenuCopy.tagsPicker, systemImage: "face.smiling", action: onTagsPicker)
         } else {
             Menu {
                 ForEach(allTags.sorted(by: Folder.displayOrder).prefix(RecordingRowMenuCopy.menuTagLimit)) { tag in
-                    Toggle(tag.name, isOn: Binding(get: { recording.hasTag(tag.id) },
+                    Toggle(tag.title.isEmpty ? tag.displayEmoji : "\(tag.displayEmoji)  \(tag.title)", isOn: Binding(get: { recording.hasTag(tag.id) },
                                                    set: { setTag(tag.id, on: $0) }))
                 }
                 Divider()
                 Button(RecordingRowMenuCopy.findTag, action: onTagsPicker)
             } label: {
-                Label(RecordingRowMenuCopy.tags, systemImage: "tag")
+                Label(RecordingRowMenuCopy.tags, systemImage: "face.smiling")
             }
         }
     }
 
     private var accessibilityActions: RecordingRowAccessibilityActions {
         RecordingRowAccessibilityActions(
-            favouriteTitle: recording.isFavourite ? RecordingRowMenuCopy.unfavourite : RecordingRowMenuCopy.favourite,
-            toggleFavourite: { setFavourite(!recording.isFavourite) },
             openTags: onTagsPicker,
             copyTranscript: hasText ? { copyTranscript() } : nil,
             delete: onDelete)
     }
 
     // MARK: Actions
-
-    private func setFavourite(_ on: Bool) {
-        guard !GoneModels.isGone(recording) else { return }
-        do { try env.store.setFavourite(id: recording.id, on) } catch { report(error, title: "Something went wrong") }
-    }
 
     private func setTag(_ id: UUID, on: Bool) {
         guard !GoneModels.isGone(recording) else { return }

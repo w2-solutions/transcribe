@@ -6,8 +6,9 @@ import TranscribeKit
 import UniformTypeIdentifiers
 
 /// The iPhone Library (redesign §2.1): the user's recordings first. An inline-large "Recordings" title with a title
-/// menu for rare actions and a Settings gear; a chip bar (All, Favourites, one chip per tag, the group toggle) only
-/// once a favourite or a tag exists; plain rows (`RecordingRow`), flat or grouped by tag; a status slot for what is
+/// menu for rare actions and a Settings gear; a chip bar (the group toggle, All, one chip per tag with its emoji) only
+/// once a tag exists; plain rows (`RecordingRow`), flat or grouped by tag (each section collapsible, round 2 D3); a
+/// status slot for what is
 /// going on (always-on, setup, an import, sync trouble); and the dock: Search, the record key (the live strip while a
 /// recording is minimised) and Voices.
 struct LibraryView: View {
@@ -69,24 +70,23 @@ struct LibraryView: View {
         let id: String
         let tag: Tag?
         let entries: [Entry]
+        let isCollapsed: Bool
     }
 
     // MARK: Derived
 
     private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
     private var tagsByID: [UUID: Tag] { Dictionary(tagModels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
-    private var hasFavourites: Bool { recordings.contains(where: \.isFavourite) }
     private var selectedTag: UUID? { if case .tag(let id) = query.filter { id } else { nil } }
 
-    /// The chip bar shows once there is something to choose between: a favourite or a tag (and never on an empty
-    /// library).
+    /// The chip bar shows once there is something to choose between: a tag (and never on an empty library).
     private var showsChipBar: Bool {
-        !recordings.isEmpty && (hasFavourites || !tagModels.isEmpty || query.filter != .all)
+        !recordings.isEmpty && (!tagModels.isEmpty || query.filter != .all)
     }
 
-    /// Group by tag applies under All and Favourites only; a selected tag chip shows its flat list.
+    /// Group by tag applies under All only; a selected tag chip shows its flat list.
     private var isGrouped: Bool {
-        env.settings.libraryGroupByTag && !tagModels.isEmpty && (query.filter == .all || query.filter == .favourites)
+        env.settings.libraryGroupByTag && !tagModels.isEmpty && query.filter == .all
     }
 
     private var recordingMinimised: Bool { env.recorder.isActive && !router.isRecordingPresented }
@@ -108,7 +108,9 @@ struct LibraryView: View {
             } else if isGrouped {
                 ForEach(Array(sections(visible, tags: tags).enumerated()), id: \.element.id) { s, section in
                     Section {
-                        ForEach(section.entries) { entry in row(entry, tags: tags, byID: byID) }
+                        if !section.isCollapsed {
+                            ForEach(section.entries) { entry in row(entry, tags: tags, byID: byID) }
+                        }
                     } header: {
                         sectionHeader(section, index: s)
                     }
@@ -129,6 +131,7 @@ struct LibraryView: View {
         .contentMargins(.bottom, 12, for: .scrollContent)
         .animation(reduceMotion ? nil : .snappy, value: visible.map(\.id))
         .animation(reduceMotion ? nil : .snappy, value: isGrouped)
+        .animation(reduceMotion ? nil : .snappy, value: env.collapsedTagSections.set)
         .overlay { centredEmptyText }
     }
 
@@ -174,8 +177,9 @@ struct LibraryView: View {
             }
             .modifier(RecordHaptics(started: startCount, refused: refusedCount))
             .onChange(of: tagModels.map(\.id)) { _, ids in
-                // A selected tag deleted here or by sync: back to All.
+                // A selected tag deleted here or by sync: back to All. A deleted tag's collapsed state is forgotten.
                 if let id = selectedTag, !ids.contains(id) { query.filter = .all }
+                env.collapsedTagSections.prune(existing: ids)
             }
             .onChange(of: recordings.map(\.id)) { _, ids in closePrompts(keeping: ids) }
             .onChange(of: isSearchPresented) { _, presented in
@@ -255,7 +259,7 @@ struct LibraryView: View {
         Toggle(isOn: $settings.libraryGroupByTag) { Label("Group by tag", systemImage: "rectangle.stack") }
             .disabled(tagModels.isEmpty || selectedTag != nil)
             .accessibilityIdentifier(AX.Library.TitleMenu.groupByTag)
-        Button("Manage tags…", systemImage: "tag") { tagPicker = TagPickerRequest(mode: .manage) }
+        Button("Manage tags…", systemImage: "face.smiling") { tagPicker = TagPickerRequest(mode: .manage) }
             .accessibilityIdentifier(AX.Library.TitleMenu.manageTags)
         Divider()
         Button("Import audio file…", systemImage: "square.and.arrow.down") { isImporterPresented = true }
@@ -289,18 +293,13 @@ struct LibraryView: View {
                         FilterChip(title: "All", isSelected: query.filter == .all, size: .compact) { query.filter = .all }
                             .id(ChipID.all)
                             .accessibilityIdentifier(AX.Library.filter("all"))
-                        if hasFavourites || query.filter == .favourites {
-                            FilterChip(title: "Favourites", isSelected: query.filter == .favourites, size: .compact) {
-                                toggle(.favourites)
-                            }
-                            .id(ChipID.favourites)
-                            .accessibilityIdentifier(AX.Library.filter("favourites"))
-                        }
                         ForEach(Array(tags.enumerated()), id: \.element.id) { i, tag in
-                            FilterChip(title: tag.name, isSelected: query.filter == .tag(tag.id), size: .compact) {
+                            FilterChip(title: tag.title.isEmpty ? tag.displayEmoji : "\(tag.displayEmoji) \(tag.title)",
+                                       isSelected: query.filter == .tag(tag.id), size: .compact) {
                                 toggle(.tag(tag.id))
                             }
                             .id(ChipID.tag(tag.id))
+                            .accessibilityLabel(tag.title.isEmpty ? tag.displayEmoji : tag.title)
                             .accessibilityIdentifier(AX.Library.tagFilter(i))
                         }
                     }
@@ -335,66 +334,84 @@ struct LibraryView: View {
     }
 
     private enum ChipID: Hashable {
-        case all, favourites, tag(UUID)
+        case all, tag(UUID)
         init(_ filter: LibraryFilter) {
             switch filter {
-            case .favourites: self = .favourites
             case .tag(let id): self = .tag(id)
             default: self = .all
             }
         }
     }
 
-    /// Tapping the selected chip goes back to All (`LibraryFlowTests` relies on it for Favourites).
+    /// Tapping the selected chip goes back to All.
     private func toggle(_ filter: LibraryFilter) {
         query.filter = query.filter == filter ? .all : filter
     }
 
     // MARK: Rows
 
+    /// The grouped view's sections. `library.card.<i>` counts the rows drawn: a collapsed section's rows take no index.
     private func sections(_ visible: [Recording], tags: [Tag]) -> [SectionEntries] {
         var index = 0
+        let collapsed = env.collapsedTagSections
         return LibraryQuery.groupedByTag(visible, tags: tags).map { section in
             let key = section.tag?.id.uuidString ?? "none"
+            let isCollapsed = collapsed.isCollapsed(section.tag?.id)
             let count = section.recordings.count
             let entries = section.recordings.enumerated().map { j, r in
-                defer { index += 1 }
+                defer { if !isCollapsed { index += 1 } }
                 return Entry(id: "\(key)-\(r.id.uuidString)", recording: r, index: index, isFirst: j == 0,
                              isLast: j == count - 1)
             }
-            return SectionEntries(id: key, tag: section.tag, entries: entries)
+            return SectionEntries(id: key, tag: section.tag, entries: entries, isCollapsed: isCollapsed)
         }
     }
 
+    /// "💼 Work · 2 ⌄": a tap collapses or expands the section (round 2, D3; remembered on this device). To show
+    /// only one tag's recordings, its chip in the chip bar.
     private func sectionHeader(_ section: SectionEntries, index s: Int) -> some View {
-        let name = section.tag?.name ?? TagCopy.noTag
+        let title = section.tag.map { $0.title.isEmpty ? $0.displayEmoji : $0.title }
         let count = section.entries.count
-        let label = HStack(spacing: 0) {
-            Text(name)
-                .font(DS.Typo.listMeta.weight(.semibold))
-                .foregroundStyle(DS.Colour.ink)
-                .lineLimit(1)
-            Text(" · \(count)")
-                .font(DS.Typo.listMeta)
-                .foregroundStyle(DS.Colour.tertiary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 20)
-        .frame(minHeight: 28)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-        return Group {
-            if let tag = section.tag {
-                Button { query.filter = .tag(tag.id) } label: { label }
-                    .buttonStyle(.plain)
-                    .accessibilityHint(TagCopy.sectionAccessibilityHint)
-            } else {
-                label
+        let collapsed = section.isCollapsed
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy) { env.collapsedTagSections.toggle(section.tag?.id) }
+        } label: {
+            HStack(spacing: 6) {
+                Text(section.tag?.displayEmoji ?? "🏷️")
+                    .font(DS.Typo.listMeta)
+                    .opacity(section.tag == nil ? 0 : 1)
+                    .overlay {
+                        if section.tag == nil {
+                            Circle().strokeBorder(DS.Colour.tertiary, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                                .padding(2)
+                        }
+                    }
+                HStack(spacing: 0) {
+                    Text(title ?? TagCopy.noTag)
+                        .font(DS.Typo.listMeta.weight(.semibold))
+                        .foregroundStyle(DS.Colour.ink)
+                        .lineLimit(1)
+                    Text(" · \(count)")
+                        .font(DS.Typo.listMeta)
+                        .foregroundStyle(DS.Colour.tertiary)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.down")
+                    .font(DS.Typo.listMeta.weight(.semibold))
+                    .foregroundStyle(DS.Colour.chevron)
+                    .rotationEffect(.degrees(collapsed ? -90 : 0))
             }
+            .padding(.horizontal, 20)
+            .frame(minHeight: 36)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(TagCopy.sectionAccessibilityLabel(section.tag?.name, count: count))
-        .accessibilityAddTraits(section.tag == nil ? .isHeader : [.isHeader, .isButton])
+        .accessibilityLabel(TagCopy.sectionAccessibilityLabel(title, count: count))
+        .accessibilityValue(TagCopy.sectionAccessibilityValue(isCollapsed: collapsed))
+        .accessibilityHint(TagCopy.sectionAccessibilityHint(isCollapsed: collapsed))
+        .accessibilityAddTraits([.isHeader, .isButton])
         .accessibilityIdentifier(AX.Library.section(s))
         .listRowInsets(EdgeInsets())
         .background(DS.Colour.ground)
@@ -433,15 +450,6 @@ struct LibraryView: View {
             .listRowSeparator(entry.isFirst ? .hidden : .automatic, edges: .top)
             .listRowSeparator(entry.isLast ? .hidden : .automatic, edges: .bottom)
             .modifier(RowSwipeActions(isEnabled: !voiceOverEnabled && !switchControlEnabled) {
-                Button {
-                    setFavourite(recording, !recording.isFavourite)
-                } label: {
-                    Label(recording.isFavourite ? "Remove from favourites" : "Favourite",
-                          systemImage: recording.isFavourite ? "star.slash" : "star")
-                }
-                .tint(DS.Colour.favourite)
-                .accessibilityIdentifier(AX.Library.cardFavourite(i))
-            } trailing: {
                 if recording.stage != .capturing {
                     Button(role: .destructive) {
                         pendingDelete = PendingDelete(id: recording.id, entryID: entry.id)
@@ -453,7 +461,7 @@ struct LibraryView: View {
                     Button {
                         tagPicker = TagPickerRequest(mode: .apply(recordingID: recording.id))
                     } label: {
-                        Label("Tags", systemImage: "tag")
+                        Label("Tags", systemImage: "face.smiling")
                     }
                     .tint(DS.Colour.ink)
                     .accessibilityIdentifier(AX.Library.cardTags(i))
@@ -543,8 +551,7 @@ struct LibraryView: View {
         if !query.normalisedSearch.isEmpty {
             return "Nothing found for “\(query.searchText.trimmingCharacters(in: .whitespaces))”."
         }
-        if let id = selectedTag { return DeviceCopy().emptyTag(tagsByID[id]?.name ?? "") }
-        if query.filter == .favourites { return "No favourites yet." }
+        if let id = selectedTag { return DeviceCopy().emptyTag(tagsByID[id]?.title ?? "") }
         return ""
     }
 
@@ -778,10 +785,6 @@ struct LibraryView: View {
         }
     }
 
-    private func setFavourite(_ recording: Recording, _ on: Bool) {
-        do { try env.store.setFavourite(id: recording.id, on) } catch { show(error) }
-    }
-
     private func saveRename() {
         guard let renaming else { return }
         let title = renaming.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -854,18 +857,15 @@ private struct MatchedGlass: ViewModifier {
     }
 }
 
-/// A row's swipes: Favourite leading, Delete and Tags trailing. Left off while VoiceOver or Switch Control runs: UIKit
-/// exposes swipe actions as custom actions too, twice over, beside the row summary's own four (Favourite, Tags…,
-/// Copy transcript, Delete), so a row read out ten actions instead of those four.
-private struct RowSwipeActions<Leading: View, Trailing: View>: ViewModifier {
+/// A row's swipes: Delete and Tags trailing. Left off while VoiceOver or Switch Control runs: UIKit exposes swipe
+/// actions as custom actions too, twice over, beside the row summary's own three (Tags…, Copy transcript, Delete).
+private struct RowSwipeActions<Trailing: View>: ViewModifier {
     let isEnabled: Bool
-    @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
     func body(content: Content) -> some View {
         if isEnabled {
             content
-                .swipeActions(edge: .leading, allowsFullSwipe: true, content: leading)
                 .swipeActions(edge: .trailing, allowsFullSwipe: false, content: trailing)
         } else {
             content

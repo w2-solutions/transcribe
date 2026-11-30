@@ -19,6 +19,8 @@ enum TranscriptCommands {
     static let findRequest = Notification.Name("ai.w2solutions.transcribe.transcriptFindRequest")
     /// Asks the open transcript of the recording (`object`) to show its tag picker (Mac ⌘T).
     static let tagsRequest = Notification.Name("ai.w2solutions.transcribe.transcriptTagsRequest")
+    /// Asks the open transcript of the recording (`object`) to start renaming its title in place (round 2, D1).
+    static let renameRequest = Notification.Name("ai.w2solutions.transcribe.transcriptRenameRequest")
 
     /// "Copied with speakers and times" / "Copied as text": the toast and the VoiceOver announcement.
     static func copiedText(_ style: TranscriptCopy.Style, hasSpeakers: Bool = true) -> String {
@@ -88,6 +90,16 @@ enum TranscriptCommands {
     static func requestTags(recordingID: UUID) -> Bool {
         guard isShown(recordingID) else { return false }
         NotificationCenter.default.post(name: tagsRequest, object: recordingID)
+        return true
+    }
+
+    /// Rename… for a recording whose transcript is on screen (the Mac list's row menu, the Mac's selected row): its
+    /// title turns into a field in place (round 2, D1). False when none is on screen; the caller then renames its own
+    /// way.
+    @discardableResult
+    static func requestRename(recordingID: UUID) -> Bool {
+        guard isShown(recordingID) else { return false }
+        NotificationCenter.default.post(name: renameRequest, object: recordingID)
         return true
     }
 

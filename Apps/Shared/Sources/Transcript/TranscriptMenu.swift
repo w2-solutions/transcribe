@@ -3,15 +3,14 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The ⋯ menu of a transcript (redesign §2.3.1, §2.3.4). Ready and failed: Find in transcript, Rename…, Tags…,
-/// Favourite, Name speakers… (while a voice has no name), Hide filler words, Share audio… (with local audio) and
-/// Delete recording. Processing: Rename…, Tags…, Favourite and Delete recording. Copy and Share live in the Copy
+/// The ⋯ menu of a transcript (redesign §2.3.1, §2.3.4). Ready and failed: Find in transcript, Rename… (starts the
+/// title's in-place edit), Tags…, Name speakers… (while a voice has no name), Hide filler words, Share audio… (with
+/// local audio) and Delete recording. Processing: Rename…, Tags… and Delete recording. Copy and Share live in the Copy
 /// control beside it.
 struct TranscriptMoreMenu: View {
     enum Layout { case ready, processing }
 
     let layout: Layout
-    let isFavourite: Bool
     /// "Name speakers…" shows only while a voice in this recording has no name.
     var showsNameSpeakers: Bool = false
     var hideFillers: Binding<Bool>? = nil
@@ -21,7 +20,6 @@ struct TranscriptMoreMenu: View {
     var onFind: () -> Void = {}
     let onRename: () -> Void
     let onTags: () -> Void
-    let onToggleFavourite: () -> Void
     var onNameSpeakers: () -> Void = {}
     /// False while the recording is still being captured: deleting it would pull the file from under the recorder
     /// (the recording screen's Discard is the way to throw it away).
@@ -36,11 +34,8 @@ struct TranscriptMoreMenu: View {
             }
             Button("Rename…", systemImage: "pencil", action: onRename)
                 .accessibilityIdentifier(AX.Transcript.Menu.rename)
-            Button("Tags…", systemImage: "tag", action: onTags)
+            Button("Tags…", systemImage: "face.smiling", action: onTags)
                 .accessibilityIdentifier(AX.Transcript.Menu.tags)
-            Button(isFavourite ? title("Remove from favourites", mac: "Remove from Favourites") : "Favourite",
-                   systemImage: isFavourite ? "star.slash" : "star", action: onToggleFavourite)
-                .accessibilityIdentifier(AX.Transcript.Menu.favourite)
             if layout == .ready {
                 if showsNameSpeakers {
                     Button(title("Name speakers…", mac: "Name Speakers…"), systemImage: "person.2", action: onNameSpeakers)

@@ -6,10 +6,9 @@ enum AX {
         static let screen = "library.screen"
         static let searchButton = "library.searchButton"
         static let settingsButton = "library.settingsButton"
-        static func filter(_ f: String) -> String { "library.filter.\(f)" }        // all | favourites (tags: tagFilter)
+        static func filter(_ f: String) -> String { "library.filter.\(f)" }        // all (tags: tagFilter)
         static func card(_ i: Int) -> String { "library.card.\(i)" }
         static func cardStatus(_ i: Int) -> String { "library.card.\(i).status" } // value: new | ready | processing | waiting | failed | recording
-        static func cardFavourite(_ i: Int) -> String { "library.card.\(i).favourite" } // swipe action
         static func cardDelete(_ i: Int) -> String { "library.card.\(i).delete" }       // swipe action
         static let deleteConfirm = "library.deleteConfirm"
         static let importButton = "library.importButton"
@@ -162,10 +161,10 @@ enum AX {
         }
         enum Menu {
             static let rename = "transcript.menu.rename"
-            static let favourite = "transcript.menu.favourite"
             static let shareText = "transcript.menu.shareText"
             static let shareAudio = "transcript.menu.shareAudio"
             static let delete = "transcript.menu.delete"
+            /// The Library row's Rename… alert (the transcript renames in place: `Transcript.titleField`).
             static let renameField = "transcript.renameField"
             static let renameSave = "transcript.renameSave"
             static let deleteConfirm = "transcript.deleteConfirm"
@@ -486,6 +485,7 @@ enum AX {
     enum Mac {
         static let main = "screen.mac.main"
         static let sidebarAll = "mac.sidebar.all"
+        /// Retired in round 2 (favourites removed): nothing carries it; tests check it stays gone.
         static let sidebarFavourites = "mac.sidebar.favourites"
         static let sidebarVoices = "mac.sidebar.voices"
         static let sidebarFooter = "mac.sidebar.footer"
@@ -513,7 +513,8 @@ enum AX {
         static let recordingSearch = "mac.list.recordings.search"
         static let recordingSearchClear = "mac.list.recordings.searchClear"
         static let voiceSearch = "mac.list.voices.search"
-        // Redesign (F0): the toolbar gear and stop, the list header, sidebar Tags and the Mac audio notice.
+        // Redesign (F0): the Settings row and the stop button, the list header, sidebar Tags and the Mac audio notice.
+        /// The "Settings" row at the foot of the sidebar (round 2, D6; the toolbar gear before).
         static let settingsButton = "mac.settingsButton"
         static let toolbarStop = "mac.toolbar.stop"
         static let listHeader = "mac.list.header"
@@ -521,6 +522,8 @@ enum AX {
         static let sidebarNewTag = "mac.sidebar.newTag"
         static func sidebarTag(_ i: Int) -> String { "mac.sidebar.tag.\(i)" }
         static func sidebarTagRename(_ i: Int) -> String { "mac.sidebar.tag.\(i).rename" }
+        /// A sidebar tag's Change Emoji… (round 2): `TagEmojiPicker` in a popover.
+        static func sidebarTagEmoji(_ i: Int) -> String { "mac.sidebar.tag.\(i).emoji" }
         static func sidebarTagDelete(_ i: Int) -> String { "mac.sidebar.tag.\(i).delete" }
         static let tagDeleteConfirm = "mac.sidebar.tagDelete.confirm"
         static let tagDeleteCancel = "mac.sidebar.tagDelete.cancel"

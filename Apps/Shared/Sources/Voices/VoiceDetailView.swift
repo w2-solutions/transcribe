@@ -458,6 +458,10 @@ struct VoiceDetailView: View {
     private func actionsCard(_ profile: VoiceProfile) -> some View {
         let others = allProfiles.filter { $0.id != profile.id }
         return VStack(spacing: 0) {
+            colourRow(profile)
+
+            divider(inset: 50)
+
             Button { sheet = .merge } label: {
                 HStack(spacing: 12) {
                     actionIcon("arrow.triangle.merge").foregroundStyle(DS.Colour.secondary)
@@ -519,6 +523,28 @@ struct VoiceDetailView: View {
         .cardSurface(padding: EdgeInsets())
     }
 
+    /// "Colour": the person's colour (round 2, D4), from 12 swatches with the app icon's six first. It applies at once
+    /// to every recording they are named or auto-labelled in, on every device (it syncs with the profile).
+    private func colourRow(_ profile: VoiceProfile) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                actionIcon("paintpalette").foregroundStyle(DS.Colour.secondary)
+                Text("Colour").font(.callout).foregroundStyle(DS.Colour.ink)
+                Spacer(minLength: 8)
+                Text(SpeakerPalette.name(slot: profile.colourSlot))
+                    .font(.callout)
+                    .foregroundStyle(DS.Colour.secondary)
+            }
+            .accessibilityElement(children: .combine)
+            SpeakerColourPicker(slot: Binding(get: { profile.colourSlot }, set: { setColour(profile, $0) }))
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.VoiceDetail.colourRow)
+    }
+
     private func actionIcon(_ name: String) -> some View {
         Image(systemName: name)
             .font(.system(size: 17, weight: .medium))
@@ -531,6 +557,10 @@ struct VoiceDetailView: View {
     }
 
     // MARK: Store calls
+
+    private func setColour(_ profile: VoiceProfile, _ slot: Int) {
+        do { try env.store.setProfileColour(profileID: profile.id, slot: slot) } catch { errorText = Self.describe(error) }
+    }
 
     private func setAutoLabel(_ profile: VoiceProfile, _ on: Bool) {
         do { try env.store.setAutoLabel(profileID: profile.id, on) } catch { errorText = Self.describe(error) }

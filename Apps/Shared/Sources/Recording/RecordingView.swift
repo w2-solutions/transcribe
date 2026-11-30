@@ -631,7 +631,7 @@ private struct RecordingMoreMenu: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier(AX.Recording.Menu.language)
-            Button("Tags…", systemImage: "tag") { showsTags = true }
+            Button("Tags…", systemImage: "face.smiling") { showsTags = true }
                 .disabled(recorder.recordingID == nil)
                 .accessibilityIdentifier(AX.Recording.Menu.tags)
             Divider()

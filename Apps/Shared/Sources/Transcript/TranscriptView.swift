@@ -40,8 +40,8 @@ struct TranscriptView: View {
     @State private var copyGeneration = 0
     @State private var errorMessage: String?
     // Rename, delete, tags, export
-    @State private var isRenaming = false
-    @State private var renameText = ""
+    /// The title is being renamed in place (`TranscriptTitle`).
+    @State private var isEditingTitle = false
     @State private var isConfirmingDelete = false
     @State private var showsTagSheet = false
     @State private var showsTagPopover = false
@@ -94,6 +94,10 @@ struct TranscriptView: View {
             guard (note.object as? UUID) == recordingID else { return }
             openFind()
         }
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.renameRequest)) { note in
+            guard (note.object as? UUID) == recordingID else { return }
+            isEditingTitle = true
+        }
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.tagsRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
             // Anchored to "Add tag" while the header is on screen; scrolled away, the sheet (as ⋯ Tags…).
@@ -122,21 +126,13 @@ struct TranscriptView: View {
                 ready(recording, state, audio: audio)
             }
         }
+        // The bar draws `TranscriptTitle` (one tap renames); the navigation title still names the screen for the back
+        // button, the Window menu and VoiceOver's screen change.
         .navigationTitle(recording.displayTitle)
-        .navigationSubtitle(subtitle(recording))
         .macWindowTitle(recording.displayTitle, subtitle: subtitle(recording))
         .inlineNavigationTitle()
         .toolbar { toolbar(recording, state, audio: audio, processing: isProcessingLayout) }
-        .alert("Rename recording", isPresented: $isRenaming) {
-            TextField("Title", text: $renameText)
-                .inputCapitalization(.sentences)
-                .accessibilityIdentifier(AX.Transcript.Menu.renameField)
-            Button("Save") { rename(recording) }
-                .accessibilityIdentifier(AX.Transcript.Menu.renameSave)
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("Leave it empty to use the date.")
-        }
+        .onChange(of: recordingID) { isEditingTitle = false }
         .confirmationDialog(env.copy.deleteTranscriptTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button(CopyControl.title("Delete recording", mac: "Delete Recording"), role: .destructive) { delete(recording) }
                 .accessibilityIdentifier(AX.Transcript.Menu.deleteConfirm)
@@ -383,14 +379,21 @@ struct TranscriptView: View {
         // The transcript's title and "date · length", at the leading edge of the detail column's toolbar, over the
         // transcript it names (the window's own title, which sat over the list column, is removed by MacRootView).
         // (`.navigation` would put it after the sidebar toggle, over the list column: the detail column's own items
-        // start at its leading edge, and the flexible spacer then pushes Share, ⋯ and Copy to the right.)
+        // start at its leading edge, and the flexible spacer then pushes Share, ⋯ and Copy to the right.) One click
+        // renames it in place (round 2, D1).
         ToolbarItem(placement: .primaryAction) {
-            MacTranscriptTitle(title: recording.displayTitle, subtitle: subtitle(recording))
+            titleView(recording)
         }
         .sharedBackgroundVisibility(.hidden)
         // The detail column's own items sit at the window's trailing edge (top right), apart from the list column's
         // record control and gear.
         ToolbarSpacer(.flexible, placement: .primaryAction)
+        #else
+        // The title and "date · length" in the bar's middle; one tap renames it in place (round 2, D1).
+        ToolbarItem(placement: .principal) {
+            titleView(recording)
+        }
+        .sharedBackgroundVisibility(.hidden)
         #endif
         // Share… of the named .txt: on the Mac its own toolbar item before ⋯ (redesign §3.2); on the iPhone it is in
         // the Copy menu.
@@ -412,18 +415,13 @@ struct TranscriptView: View {
         ToolbarItemGroup(placement: .trailingBar) {
             TranscriptMoreMenu(
                 layout: processing ? .processing : .ready,
-                isFavourite: recording.isFavourite,
                 showsNameSpeakers: !state.speakersNeedingName.isEmpty,
                 hideFillers: Binding(get: { env.settings.removeFillers }, set: { env.settings.removeFillers = $0 }),
                 audioURL: audio.canPlay ? audioURL(recording) : nil,
                 shareTitle: recording.displayTitle,
                 onFind: { openFind() },
-                onRename: {
-                    renameText = recording.title ?? ""
-                    isRenaming = true
-                },
+                onRename: { isEditingTitle = true },
                 onTags: { showsTagSheet = true },
-                onToggleFavourite: { perform { try env.store.setFavourite(id: recordingID, !recording.isFavourite) } },
                 onNameSpeakers: { nameSpeakers(state) },
                 canDelete: recording.stage != .capturing,
                 onDelete: { isConfirmingDelete = true })
@@ -456,7 +454,10 @@ struct TranscriptView: View {
         VStack(alignment: .leading, spacing: 10) {
             let speakers = shownSpeakers(state)
             if state.phase == .ready, !speakers.isEmpty {
-                TranscriptSpeakersLine(speakers: speakers) { speakerTapped($0, state: state) }
+                TranscriptSpeakersLine(speakers: speakers, onTap: { speakerTapped($0, state: state) },
+                                       onSetColour: { id, slot in
+                                           perform { try env.store.setProfileColour(profileID: id, slot: slot) }
+                                       })
             }
             if let speaker = state.askingSpeaker(isDismissed: {
                 env.askDismissals.isDismissed(recordingID: recordingID, speaker: $0)
@@ -724,9 +725,12 @@ struct TranscriptView: View {
         isExporting = true
     }
 
-    private func rename(_ recording: Recording) {
-        let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-        perform { try env.store.rename(id: recordingID, title: title.isEmpty ? nil : title) }
+    /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the date shows again.
+    private func titleView(_ recording: Recording) -> some View {
+        TranscriptTitle(title: recording.title, dateTitle: DisplayFormat.cardDate(recording.createdAt),
+                        subtitle: subtitle(recording), isEditing: $isEditingTitle) { title in
+            perform { try env.store.rename(id: recordingID, title: title) }
+        }
     }
 
     private func delete(_ recording: Recording) {
@@ -781,34 +785,6 @@ struct TranscriptView: View {
     }
 }
 
-#if os(macOS)
-/// The Mac transcript's title in the detail column's toolbar: the title in 13 pt semibold ink over its date and length
-/// in 11 pt secondary, each on one line (cut at the end when the column is narrow; the help tag has both in full).
-private struct MacTranscriptTitle: View {
-    let title: String
-    let subtitle: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.ink)
-            Text(subtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(DS.Colour.secondary)
-                .monospacedDigit()
-        }
-        .lineLimit(1)
-        .truncationMode(.tail)
-        .padding(.leading, 6)
-        .frame(maxWidth: 360, alignment: .leading)
-        .help("\(title)\n\(subtitle)")
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityIdentifier(AX.Transcript.macTitle)
-    }
-}
-#endif
 
 private extension View {
     /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.

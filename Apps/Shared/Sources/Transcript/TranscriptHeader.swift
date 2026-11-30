@@ -5,10 +5,13 @@ import TranscribeKit
 
 /// The transcript's header (redesign §2.3.2), which scrolls with the text: the speakers line, the "Is this Karan?"
 /// line, and the tags line. Nothing here asks the user to name anyone: an unnamed voice is a finished state, named
-/// by tapping its chip (or ⋯ Name speakers…).
+/// by tapping its chip (or ⋯ Name speakers…). A named person's chip has a context menu with their colour (round 2,
+/// D4; the same choice as the Voice profile's Colour row).
 struct TranscriptSpeakersLine: View {
     let speakers: [TranscriptSpeaker]
     let onTap: (TranscriptSpeaker) -> Void
+    /// Sets a saved person's colour (profile id, palette slot 0 to 11).
+    var onSetColour: ((UUID, Int) -> Void)? = nil
 
     var body: some View {
         FlowLayout(spacing: 6, lineSpacing: 6) {
@@ -20,6 +23,11 @@ struct TranscriptSpeakersLine: View {
                             .phoneHitHeight(drawn: 26)
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if let profileID = speaker.profileID, speaker.isLabelled, let onSetColour {
+                            colourMenu(speaker, profileID: profileID, onSetColour: onSetColour)
+                        }
+                    }
                     .accessibilityLabel(Self.chipLabel(speaker))
                     .accessibilityHint(Self.chipHint(speaker))
                     .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
@@ -36,6 +44,19 @@ struct TranscriptSpeakersLine: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Speakers")
         .accessibilityIdentifier(AX.Transcript.speakers)
+    }
+
+    /// "Colour ▸ Cyan ✓, Orange, …": the person's colour, applied at once everywhere they appear.
+    private func colourMenu(_ speaker: TranscriptSpeaker, profileID: UUID,
+                            onSetColour: @escaping (UUID, Int) -> Void) -> some View {
+        Picker(selection: Binding(get: { SpeakerSlots.wrapped(speaker.slot) }, set: { onSetColour(profileID, $0) })) {
+            ForEach(Array(SpeakerPalette.allSlots), id: \.self) { slot in
+                Text(SpeakerPalette.name(slot: slot)).tag(slot)
+            }
+        } label: {
+            Label(CopyControl.title("Colour", mac: "Colour"), systemImage: "paintpalette")
+        }
+        .pickerStyle(.menu)
     }
 
     static func chipStyle(_ s: TranscriptSpeaker) -> SpeakerChip.Style {
@@ -62,7 +83,7 @@ struct TranscriptSpeakersLine: View {
     }
 }
 
-/// `🏷 [Work] [Ideas]  + Add tag` (redesign §2.3.2 item 3). A chip filters the Library by its tag; its context menu
+/// `[💼 Work] [💡 Ideas]  + Add tag` (redesign §2.3.2 item 3; round 2: each chip leads with its emoji, no tag glyph). A chip filters the Library by its tag; its context menu
 /// removes it from this recording or shows the recordings tagged with it. "Add tag" opens the tag picker.
 struct TranscriptTagsLine: View {
     let tags: [Tag]
@@ -75,14 +96,10 @@ struct TranscriptTagsLine: View {
 
     var body: some View {
         FlowLayout(spacing: 6, lineSpacing: 6) {
-            Image(systemName: "tag")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(DS.Colour.tertiary)
-                .frame(minHeight: chipHeight)
-                .accessibilityHidden(true)
             ForEach(Array(tags.enumerated()), id: \.element.id) { j, tag in
+                let title = tag.title.isEmpty ? tag.displayEmoji : tag.title
                 Button { onShowTag(tag.id) } label: {
-                    TagChip(name: tag.name, size: .header)
+                    TagChip(emoji: tag.displayEmoji, title: tag.title, size: .header)
                         .phoneHitHeight(drawn: chipHeight)
                 }
                 .buttonStyle(.plain)
@@ -90,11 +107,11 @@ struct TranscriptTagsLine: View {
                     Button(CopyControl.title("Remove tag", mac: "Remove Tag"), systemImage: "minus.circle") {
                         onRemoveTag(tag.id)
                     }
-                    Button(CopyControl.title("Show recordings tagged \(tag.name)", mac: "Show Recordings Tagged \(tag.name)"),
+                    Button(CopyControl.title("Show recordings tagged \(title)", mac: "Show Recordings Tagged \(title)"),
                            systemImage: "line.3.horizontal.decrease") { onShowTag(tag.id) }
                 }
-                .accessibilityLabel("Tag, \(tag.name)")
-                .accessibilityHint("Shows recordings tagged \(tag.name)")
+                .accessibilityLabel(TagCopy.chipLabel(title))
+                .accessibilityHint("Shows recordings tagged \(title)")
                 .accessibilityAction(named: "Remove tag") { onRemoveTag(tag.id) }
                 .accessibilityIdentifier(AX.Transcript.tag(j))
             }

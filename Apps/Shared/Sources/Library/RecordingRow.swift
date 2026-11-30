@@ -7,14 +7,13 @@ import TranscribeKit
 /// colour, no card.
 ///
 /// ```
-/// ●  Weekly sync                                ★   12:48
+/// ●  Weekly sync                                    12:48
 ///    Morning. Before we start, can we go through what's
 ///    left on the list from last week? Sure. The supplier…
-///    Liam and 1 other                     [Work] [Ideas] +1
+///    Liam and 1 other                  [💼 Work] [💡 Ideas] +1
 /// ```
 ///
-/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title, the favourite star and
-/// the duration. Line 2: the two-line preview. Line 3: the speaker text, or the status while the recording is not
+/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title and the duration. Line 2: the two-line preview. Line 3: the speaker text, or the status while the recording is not
 /// ready (one indicator, never two), and up to two tag chips that filter by their tag. At accessibility text sizes
 /// the title takes 2 lines, the preview 3, and the chips move to a line of their own.
 ///
@@ -41,8 +40,6 @@ struct RecordingRow: View {
     /// The height of the title's first line (17 pt headline on a 22 pt line), so the unseen dot centres on it at any
     /// text size, also when the title wraps to two lines.
     @ScaledMetric(relativeTo: .headline) private var phoneTitleLine: CGFloat = 22
-    /// The favourite star grows with the text beside it.
-    @ScaledMetric(relativeTo: .footnote) private var phoneStar: CGFloat = 11
 
     /// - Parameters:
     ///   - index: the row's place in display order (`library.card.<index>`), counting duplicate rows in grouped view.
@@ -108,11 +105,6 @@ struct RecordingRow: View {
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay(alignment: .topLeading) { if isUnseen { unseenDot } }
-            if recording.isFavourite {
-                Image(systemName: "star.fill")
-                    .font(.system(size: metrics == .phone ? phoneStar : m.starSize))
-                    .foregroundStyle(DS.Colour.favourite)
-            }
             if recording.stage != .capturing {
                 Text(DisplayFormat.duration(recording.duration))
                     .font(DS.Typo.mono)
@@ -216,14 +208,14 @@ struct RecordingRow: View {
             Button {
                 onTagTap(tag.id)
             } label: {
-                TagChip(name: tag.name, size: .row)
+                TagChip(emoji: tag.displayEmoji, title: tag.title, size: .row)
                     // A 44 pt touch target on the iPhone without making line 3 taller.
                     .padding(.vertical, m.chipHitPadding)
                     .contentShape(Rectangle())
                     .padding(.vertical, -m.chipHitPadding)
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel(LibraryRowText.tagFilterLabel(tag.name))
+            .accessibilityLabel(LibraryRowText.tagFilterLabel(tag.title.isEmpty ? tag.displayEmoji : tag.title))
             .accessibilityIdentifier(AX.Library.cardTag(index, j))
         }
         if moreTags > 0 {
@@ -257,7 +249,6 @@ struct RecordingRow: View {
             .accessibilityAction { onOpen?() }
             .accessibilityActions {
                 if let actions {
-                    Button(actions.favouriteTitle, action: actions.toggleFavourite)
                     Button(RecordingRowMenuCopy.tagsPicker, action: actions.openTags)
                     if let copy = actions.copyTranscript { Button(RecordingRowMenuCopy.copyTranscript, action: copy) }
                     Button(RecordingRowMenuCopy.delete, action: actions.delete)
@@ -275,15 +266,16 @@ struct RecordingRow: View {
         }
     }
 
-    /// "Weekly sync, 12 minutes 48 seconds, Liam and 1 other, tagged Work, Ideas and 1 more. Favourite." While the
+    /// "Weekly sync, 12 minutes 48 seconds, Liam and 1 other, tagged Work, Ideas and 1 more." While the
     /// recording is not ready, the status text takes the speakers' place ("…, Transcribing… 1/3."). "New" is the
     /// element's value, so it is not repeated in the label.
     private var summary: String {
         let middle = status.text ?? speakerText
         let duration = recording.stage == .capturing ? "" : DisplayFormat.spokenDuration(recording.duration)
         return LibraryRowText.accessibilitySummary(title: recording.displayTitle, spokenDuration: duration,
-                                                   speakers: middle, tags: tags.map(\.name),
-                                                   isFavourite: recording.isFavourite, isNew: false)
+                                                   speakers: middle,
+                                                   tags: tags.map { $0.title.isEmpty ? $0.displayEmoji : $0.title },
+                                                   isNew: false)
     }
 }
 
@@ -295,7 +287,6 @@ private struct RowMetrics {
     let titleToPreview: CGFloat
     let previewToMeta: CGFloat
     let metaLine: CGFloat
-    let starSize: CGFloat
     let chipHitPadding: CGFloat
     let moreFont: Font
 
@@ -303,10 +294,10 @@ private struct RowMetrics {
         switch metrics {
         case .phone:
             inset = 20; verticalInset = 12; titleLine = 22; titleToPreview = 4; previewToMeta = 6; metaLine = 22
-            starSize = 11; chipHitPadding = 11
+            chipHitPadding = 11
         case .mac:
             inset = 12; verticalInset = 10; titleLine = 18; titleToPreview = 3; previewToMeta = 5; metaLine = 18
-            starSize = 10; chipHitPadding = 0
+            chipHitPadding = 0
         }
         #if os(macOS)
         moreFont = DS.Typo.listMeta
