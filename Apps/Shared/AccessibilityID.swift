@@ -103,6 +103,10 @@ enum AX {
     enum Transcript {
         /// Mac: the transcript's title and date in the detail column's toolbar.
         static let macTitle = "transcript.macTitle"
+        /// Round 2 (D1): the title itself, one click or tap to edit (a button; label = the title), and the text field
+        /// that replaces it in place (Return or clicking away saves, Esc cancels).
+        static let title = "transcript.title"
+        static let titleField = "transcript.titleField"
         static let screen = "transcript.screen"
         static let searchButton = "transcript.searchButton"
         static let moreButton = "transcript.moreButton"
@@ -237,6 +241,8 @@ enum AX {
         static func sampleOrigin(_ i: Int) -> String { "voiceDetail.sample.\(i).origin" }      // "Named by you" …
         static func sampleRemove(_ i: Int) -> String { "voiceDetail.sample.\(i).remove" }      // context-menu item
         static let removeSampleConfirm = "voiceDetail.removeSampleConfirm"
+        /// The Voice profile's "Colour" row (round 2, D4), holding `SpeakerColourPicker`.
+        static let colourRow = "voiceDetail.colourRow"
         // Voice sample groups (§7). `n` is the group's 0-based position within its channel.
         static let samplesNote = "voiceDetail.samplesNote"                                      // grouping note / default note
         static func group(_ channel: String, _ n: Int) -> String { "voiceDetail.group.\(channel).\(n)" }   // "Close · 3"
@@ -536,6 +542,25 @@ enum AX {
         static let renameSave = "tags.renameSave"
         static let mergeConfirm = "tags.mergeConfirm"
         static let deleteConfirm = "tags.deleteConfirm"
+        // Round 2 (D2): tag emoji.
+        /// The emoji button on the "Create “X”" row (opens the emoji picker for the new tag; label = its emoji).
+        static let createEmoji = "tags.create.emoji"
+        /// A tag row's "Change Emoji…" (context menu, iPhone swipe action).
+        static func optionEmoji(_ i: Int) -> String { "tags.option.\(i).emoji" }
+        /// `TagEmojiPicker`: the whole picker, its type-or-paste field, "Default" and each suggested emoji (`i` counts
+        /// across `TagName.suggestions`, group by group).
+        static let emojiPicker = "tags.emojiPicker"
+        static let emojiField = "tags.emojiPicker.field"
+        static let emojiDefault = "tags.emojiPicker.default"
+        static func emojiOption(_ i: Int) -> String { "tags.emojiPicker.option.\(i)" }
+        /// The sheet (iPhone) or popover (Mac) the emoji picker comes in, and its Done.
+        static let emojiDone = "tags.emojiPicker.done"
+    }
+
+    /// `SpeakerColourPicker` (round 2, D4): one swatch per palette slot (0 to 11; label = the colour's name).
+    enum SpeakerColours {
+        static let picker = "speakerColour.picker"
+        static func swatch(_ slot: Int) -> String { "speakerColour.swatch.\(slot)" }
     }
 
     enum Attributions {
