@@ -132,6 +132,50 @@ final class MacShortcutsTests: FlowTestCase {
         app.assertCount(1, of: AX.Library.card)
     }
 
+    /// Always-on is the microphone's standby, never its owner: the meeting shortcut still starts a recording while it
+    /// listens, always-on pauses for it, and listens again once it stops.
+    @MainActor func testSimulatedMeetingShortcutStartsWhileAlwaysOnListens() {
+        let app = UITestApp.launch(seed: "empty", script: "newVoices", now: nil,
+                                   extraEnvironment: Self.simulated.merging(Self.alwaysOnListening) { _, new in new })
+        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.Library.emptyState)
+        let chip = app.waitFor(AX.Mac.sidebarAlwaysOn, timeout: 15)
+        Wait.label(chip, contains: "Listening", timeout: 15)
+
+        simulate(app, "Start or Stop Recording")
+        app.waitFor(AX.Mac.recordingWindow)
+        let elapsed = app.waitFor(AX.Recording.elapsed)
+        Wait.label(elapsed, changesFrom: elapsed.textValue, timeout: 5)
+        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), equals: "Paused while recording")
+
+        simulate(app, "Start or Stop Recording")
+        app.waitForGone(AX.Mac.recordingWindow)
+        app.waitFor(AX.Transcript.screen, timeout: 15)
+        app.assertCount(1, of: AX.Library.card)
+        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), contains: "Listening", timeout: 15)
+    }
+
+    /// Simulated dictation still delivers its text while always-on listens, and adds no recording.
+    @MainActor func testSimulatedDictationDeliversWhileAlwaysOnListens() {
+        let app = UITestApp.launch(seed: "empty", now: nil,
+                                   extraEnvironment: Self.simulated.merging(Self.alwaysOnListening) { _, new in new })
+        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.Library.emptyState)
+        Wait.label(app.waitFor(AX.Mac.sidebarAlwaysOn, timeout: 15), contains: "Listening", timeout: 15)
+
+        simulate(app, "Dictate: Press")
+        Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
+        // The dictation holds the microphone from the press, so always-on has handed it over.
+        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), equals: "Paused while dictating")
+        simulate(app, "Dictate: Release")
+        Wait.label(app.element(AX.Dictation.hudTitle), equals: "Copied — press ⌘V", timeout: 15)
+        Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
+
+        app.waitFor(AX.Library.emptyState)
+        app.assertCount(0, of: AX.Library.card)
+        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), contains: "Listening", timeout: 15)
+    }
+
     @MainActor func testDictationRefusedWhileRecording() {
         let app = UITestApp.launch(seed: "empty", script: "newVoices", extraEnvironment: Self.simulated)
         app.waitFor(AX.Mac.main, timeout: 20)
@@ -176,6 +220,9 @@ final class MacShortcutsTests: FlowTestCase {
     private enum Action: String, CaseIterable { case toggleRecording, dictateHold, dictateToggle }
 
     private static let simulated = ["TRANSCRIBE_SHORTCUTS": "sim"]
+    /// Always-on on, with its consent seen (UI tests only). These launches run the real clock (`now: nil`): with a
+    /// frozen clock the fake always-on capture's segments soon read as future-dated (design §16).
+    private static let alwaysOnListening = ["TRANSCRIBE_ALWAYS_ON": "on"]
 
     private func recorder(_ action: Action) -> String { AX.Shortcuts.recorder(action.rawValue) }
 

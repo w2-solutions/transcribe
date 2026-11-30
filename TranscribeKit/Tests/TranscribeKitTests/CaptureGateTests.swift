@@ -25,6 +25,55 @@ struct CaptureGateTests {
         #expect(gate.owner == nil)
         #expect(CaptureGate.dictationBusyMessage == "Finish dictating first.")
     }
+
+    /// Records what the gate tells its standby.
+    @MainActor final class SpyStandby: CaptureStandby {
+        var calls: [String] = []
+        var released = false
+        func ownerClaimed(_ who: CaptureGate.Owner) { calls.append("claimed \(who)") }
+        func microphoneReleased() async {
+            calls.append("awaited")
+            released = true
+        }
+        func ownerReleased() { calls.append("released") }
+    }
+
+    @Test func theStandbyHearsClaimsAndReleasesThatChangeTheOwner() async {
+        let gate = CaptureGate()
+        let standby = SpyStandby()
+        gate.standby = standby
+        #expect(gate.claim(.meeting))
+        #expect(standby.calls == ["claimed meeting"])
+        #expect(!gate.claim(.dictation), "a refused claim does not reach the standby")
+        #expect(!gate.claim(.meeting))
+        gate.release(.dictation)   // not the owner: a late release does not either
+        #expect(standby.calls == ["claimed meeting"])
+        await gate.awaitMicrophone()
+        #expect(standby.released)
+        gate.release(.meeting)
+        gate.release(.meeting)
+        #expect(standby.calls == ["claimed meeting", "awaited", "released"])
+        #expect(gate.claim(.dictation))
+        gate.release(.dictation)
+        #expect(standby.calls.suffix(2) == ["claimed dictation", "released"])
+    }
+
+    @Test func awaitingTheMicrophoneWithNoStandbyReturnsAtOnce() async {
+        let gate = CaptureGate()
+        #expect(gate.claim(.meeting))
+        await gate.awaitMicrophone()
+        #expect(gate.owner == .meeting)
+    }
+
+    @Test func theStandbyIsHeldWeakly() {
+        let gate = CaptureGate()
+        do {
+            let standby = SpyStandby()
+            gate.standby = standby
+            #expect(gate.standby != nil)
+        }
+        #expect(gate.standby == nil)
+    }
 }
 
 /// The fake engine, except that starting a capture fails.

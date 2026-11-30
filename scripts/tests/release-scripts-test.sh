@@ -157,6 +157,19 @@ expect_rc "project.yml: TranscribeMac has NSAudioCaptureUsageDescription" 0 info
 expect_rc "project.yml: the iPhone app (no Mac audio) does not" 1 info_key Transcribe NSAudioCaptureUsageDescription
 expect_rc "project.yml: no system-audio entitlement anywhere" 1 grep -rn 'system-audio' project.yml Apps/Mac/TranscribeMac.entitlements \
   Apps/Mac/TranscribeMac.local.entitlements
+# info_has TARGET KEY TEXT: TARGET's KEY in project.yml contains TEXT.
+info_has() {
+  awk -v target="$1" -v key="$2" -v text="$3" '
+    /^  [^ #]/ { t = ($0 ~ ("^  " target ":")) }
+    t && $1 == key ":" && index($0, text) { found = 1 }
+    END { exit !found }
+  ' project.yml
+}
+# Always-on listening (2026-11-28): both microphone strings say that it keeps the last hour.
+expect_rc "project.yml: the iPhone's microphone string mentions always-on" 0 info_has Transcribe NSMicrophoneUsageDescription \
+  "If you turn on always-on, it keeps listening and holds the last hour of sound on this iPhone."
+expect_rc "project.yml: the Mac's microphone string mentions always-on" 0 info_has TranscribeMac NSMicrophoneUsageDescription \
+  "If you turn on always-on, it keeps listening and holds the last hour of sound from the built-in microphone."
 expect_rc "release-mac.sh --check-info-plist needs a file" 2 ./scripts/release-mac.sh --check-info-plist
 if [ "$(uname -s)" = Darwin ]; then
   # info_plist FILE KEY=VALUE...: a minimal Info.plist with string values ("KEY=" is an empty string).

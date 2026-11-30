@@ -61,6 +61,10 @@ public enum CaptureChannel {
 /// `sources` and `outputRoute` (Mac audio, 2026-11-26) are optional and log-only too. Both are nil for a
 /// microphone-only recording, and nil keys are left out of the JSON, so a microphone-only detail encodes byte for
 /// byte as it did before they existed (and builds that do not know them ignore them when decoding).
+///
+/// `sessionMode` (always-on listening, 2026-11-28) is the iOS session mode an always-on capture ran with, so a
+/// `.default` front end is visible in the matching log. It is nil for every other capture and left out of the JSON
+/// then, so those details also encode byte for byte as before.
 public struct CaptureDetail: Codable, Sendable, Equatable {
     /// Values of `input`.
     public enum Input {
@@ -82,6 +86,11 @@ public struct CaptureDetail: Codable, Sendable, Equatable {
         public static let other = "other"
     }
 
+    /// Values of `sessionMode`: the `AVAudioSession` mode of an always-on capture (log-only).
+    public enum SessionMode {
+        public static let measurement = "measurement", `default` = "default"
+    }
+
     public var hardwareModel: String          // "iPhone15,4", "Mac15,3"
     public var input: String?                 // one of `Input`
     public var inputName: String?             // device name (never exported to the matching log)
@@ -89,12 +98,14 @@ public struct CaptureDetail: Codable, Sendable, Equatable {
     public var routeChanged: Bool             // input changed during the recording
     public var sources: String?               // one of `Sources`; nil = microphone only (log-only)
     public var outputRoute: String?           // one of `OutputRoute`; only when Mac audio was recorded (log-only)
+    public var sessionMode: String?           // one of `SessionMode`; only for an always-on capture (log-only)
 
     public init(hardwareModel: String, input: String?, inputName: String? = nil, inputModelUID: String? = nil,
-                routeChanged: Bool = false, sources: String? = nil, outputRoute: String? = nil) {
+                routeChanged: Bool = false, sources: String? = nil, outputRoute: String? = nil,
+                sessionMode: String? = nil) {
         self.hardwareModel = hardwareModel; self.input = input; self.inputName = inputName
         self.inputModelUID = inputModelUID; self.routeChanged = routeChanged
-        self.sources = sources; self.outputRoute = outputRoute
+        self.sources = sources; self.outputRoute = outputRoute; self.sessionMode = sessionMode
     }
 
     /// What the recording captured; a missing or unknown `sources` reads as the microphone.

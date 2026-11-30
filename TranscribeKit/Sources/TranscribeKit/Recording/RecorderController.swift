@@ -73,7 +73,8 @@ public final class RecorderController {
 
     /// Asks for mic permission if undetermined (only when `sources` include the microphone). Throws
     /// EngineError.microphoneDenied, or `.sourceUnavailable` for Mac audio on an engine without it.
-    /// Creates the Recording row (.capturing), calls coordinator.suspendForCapture(), starts the engine session.
+    /// Creates the Recording row (.capturing), calls coordinator.suspendForCapture(), waits for always-on listening (the
+    /// gate's standby, stopped by the claim) to let go of the microphone, starts the engine session.
     /// Calling it while a recording is active returns the active id; calling it while another start is in
     /// flight throws `EngineError.failed("Already starting")`. During a dictation (the capture gate is taken) it
     /// throws `EngineError.failed(CaptureGate.dictationBusyMessage)` and creates nothing.
@@ -114,6 +115,8 @@ public final class RecorderController {
             let request = RecordingRequest(audioURL: paths.audioURL(fileName: fileName), liveText: live,
                                            language: settings.language, sources: sources,
                                            stems: sources == .both ? paths.stems(recordingID: id) : nil)
+            // Always-on listening (the gate's standby) began stopping at the claim; the microphone is ours once it has.
+            await gate.awaitMicrophone()
             let session = try await engine.startRecording(request)
             self.session = session
             recordingID = id

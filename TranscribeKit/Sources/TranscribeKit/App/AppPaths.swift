@@ -18,6 +18,10 @@ public struct AppPaths: Sendable {
     /// Dictation audio (Mac): one short WAV per dictation, deleted as soon as it is transcribed, and leftovers at
     /// launch (`clearDictationFiles`). Never in Audio/, never in the library, never synced, excluded from backups.
     public var dictationDirectory: URL { root.appendingPathComponent("Dictation", isDirectory: true) }
+    /// Always-on listening's rolling buffer: `ao1_<startMs>_<run>_<seq>.wav` segments of the last hour (and what Keep
+    /// going holds). Outside `Audio/`, so the orphan sweep never sees it; never backed up; never cleared wholesale at
+    /// launch (`AlwaysOnController.prepareOnLaunch` repairs and prunes it). Not created by `prepare()`.
+    public var alwaysOnDirectory: URL { root.appendingPathComponent("AlwaysOn", isDirectory: true) }
 
     public init(config: LaunchConfig) {
         if config.uiTesting {
@@ -82,6 +86,25 @@ public struct AppPaths: Sendable {
         values.isExcludedFromBackup = true
         var url = dictationDirectory
         try url.setResourceValues(values)
+    }
+
+    /// Creates `AlwaysOn/`, excludes it from backups and, on iOS, gives it protection
+    /// `.completeUntilFirstUserAuthentication` (the buffer is written while the iPhone is locked).
+    public func prepareAlwaysOn() throws {
+        try FileManager.default.createDirectory(at: alwaysOnDirectory, withIntermediateDirectories: true)
+        #if os(iOS)
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                              ofItemAtPath: alwaysOnDirectory.path)
+        #endif
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var url = alwaysOnDirectory
+        try url.setResourceValues(values)
+    }
+
+    /// Deletes `AlwaysOn/` and everything in it (best effort): always-on was turned off, or is not in this build.
+    public func removeAlwaysOn() {
+        try? FileManager.default.removeItem(at: alwaysOnDirectory)
     }
 
     /// "Dictation/dictation-<uuid>.wav": the prefix tells the fake engine it is dictation.

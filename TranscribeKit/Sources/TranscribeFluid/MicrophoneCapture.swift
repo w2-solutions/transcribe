@@ -235,12 +235,42 @@ private final class OneShotFeeder: @unchecked Sendable {
 
 // MARK: - Microphone
 
-/// Real capture (§5.9): `AVAudioSession` `.playAndRecord` / `.measurement` / `.allowBluetoothHFP` on iOS,
-/// an `AVAudioEngine` input tap feeding one stateful converter to 16 kHz mono Float32, and the session
-/// notifications mapped to `CaptureSourceEvent`s.
+/// An always-on microphone error that keeps the underlying `NSError` code (an `AVAudioSession` OSStatus such as
+/// '!rec' or '!pri'), so `FluidAlwaysOnCapture` can map it through `AudioSessionErrorTable`. Only the always-on
+/// profile throws it; the standard profile wraps every error in `EngineError.failed`, as before.
+struct MicrophoneSessionError: Error, Sendable, Equatable {
+    var code: Int
+    var message: String
+}
+
+/// Real capture (§5.9): an `AVAudioEngine` input tap feeding one stateful converter to 16 kHz mono Float32, and the
+/// session notifications mapped to `CaptureSourceEvent`s. The iOS session comes from `MicrophoneSessionPlan`.
+///
+/// Profiles:
+/// - `.standard` (recordings, dictation): `.playAndRecord` / `.measurement` / `.allowBluetoothHFP` on iOS, with no
+///   preference against system alerts and no preferred input (reset explicitly). Any input; losing the old device
+///   (`.oldDeviceUnavailable`) is a lost route. Errors are `EngineError.failed`.
+/// - `.alwaysOn` (always-on listening): the built-in microphone only. On iOS a mixable session (`.mixWithOthers`,
+///   A2DP, speaker), each mode of `MicrophoneSessionPlan.alwaysOnModes` tried in turn and accepted only when it reads
+///   back as mixable with a built-in input (when the active session's input is not built in, the built-in microphone
+///   is asked for once more on it before the mode is refused); the accepted mode goes in `detail.sessionMode`. Only input loss counts:
+///   after a route change (other than our own category change) or a change of the available inputs, the built-in
+///   microphone is asked for again, and only if it still is not the input is the route lost. On the Mac the input
+///   node is pinned to the built-in device before its format is read (start, resume and configuration changes);
+///   the output node and the main mixer are never touched. Errors are `AlwaysOnFailure` or `MicrophoneSessionError`.
 actor MicrophoneCapture: StampedCaptureSource {
+    enum Profile: Sendable, Equatable {
+        case standard, alwaysOn
+    }
+
     private let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "MicrophoneCapture")
+    private let alwaysOnLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "alwaysOn")
     private let engine = AVAudioEngine()
+    nonisolated let profile: Profile
+    /// iOS always-on only: try just this session mode (DEBUG `-alwaysOnSessionMode`).
+    private let sessionModeOverride: String?
+    /// The iOS always-on session mode that was accepted (log-only, `CaptureDetail.sessionMode`).
+    private var acceptedMode: String?
     private var deliver: (@Sendable (StampedInput) -> Void)?
     private var converter: TapConverter?
     private var tapInstalled = false
@@ -250,7 +280,10 @@ actor MicrophoneCapture: StampedCaptureSource {
     /// The input this capture started on, plus whether it changed while recording (log-only).
     private var detail: CaptureDetail?
 
-    init() {}
+    init(profile: Profile = .standard, sessionModeOverride: String? = nil) {
+        self.profile = profile
+        self.sessionModeOverride = sessionModeOverride
+    }
 
     func captureDetail() async -> CaptureDetail? { detail }
 
@@ -264,10 +297,11 @@ actor MicrophoneCapture: StampedCaptureSource {
             try engine.start()
             running = true
             detail = detectDetail()
+            detail?.sessionMode = acceptedMode
             observeNotifications()
         } catch {
             teardown()
-            throw EngineError.failed("Could not start the microphone: \(FluidErrorMapping.describe(error))")
+            throw failure(error, action: "start")
         }
     }
 
@@ -288,7 +322,7 @@ actor MicrophoneCapture: StampedCaptureSource {
             try engine.start()
             running = true
         } catch {
-            throw EngineError.failed("Could not resume the microphone: \(FluidErrorMapping.describe(error))")
+            throw failure(error, action: "resume")
         }
     }
 
@@ -298,9 +332,31 @@ actor MicrophoneCapture: StampedCaptureSource {
         teardown()
     }
 
+    /// What a start or resume throws: `EngineError.failed` for the standard profile (as before always-on);
+    /// for always-on, an `AlwaysOnFailure` or `EngineError` as thrown, anything else as `MicrophoneSessionError`
+    /// with its `NSError` code.
+    private func failure(_ error: any Error, action: String) -> any Error {
+        switch profile {
+        case .standard:
+            return EngineError.failed("Could not \(action) the microphone: \(FluidErrorMapping.describe(error))")
+        case .alwaysOn:
+            return Self.alwaysOnError(error)
+        }
+    }
+
+    static func alwaysOnError(_ error: any Error) -> any Error {
+        if error is AlwaysOnFailure || error is EngineError || error is MicrophoneSessionError { return error }
+        let ns = error as NSError
+        return MicrophoneSessionError(code: ns.code, message: FluidErrorMapping.describe(error))
+    }
+
     // MARK: Engine
 
     private func installTapIfNeeded() throws {
+        #if os(macOS)
+        // Always-on: the built-in microphone, pinned before the format is read (the format is the device's).
+        if profile == .alwaysOn { try pinBuiltInInput() }
+        #endif
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -333,6 +389,28 @@ actor MicrophoneCapture: StampedCaptureSource {
         }
     }
 
+    #if os(macOS)
+    /// Points the input node at the built-in microphone and checks it took (`noBuiltInMic`, `notBuiltIn`). Set only
+    /// when it differs, so a configuration change's rebuild does not set it again and cause another change.
+    private func pinBuiltInInput() throws {
+        let id = try BuiltInMicrophone.find()
+        let unit = engine.inputNode.auAudioUnit
+        if unit.deviceID != id {
+            do {
+                try unit.setDeviceID(id)
+            } catch {
+                let code = AudioSessionErrorTable.fourCC((error as NSError).code)
+                alwaysOnLog.error("Could not select the built-in microphone: \(code, privacy: .public)")
+                throw AlwaysOnFailure.notBuiltIn
+            }
+        }
+        guard unit.deviceID == id else {
+            alwaysOnLog.error("The built-in microphone did not become the input")
+            throw AlwaysOnFailure.notBuiltIn
+        }
+    }
+    #endif
+
     private func teardown() {
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
@@ -344,6 +422,11 @@ actor MicrophoneCapture: StampedCaptureSource {
         running = false
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
+        if profile == .alwaysOn {
+            // Reset both always-on preferences before deactivating, so the next session (a recording's) starts clean.
+            try? session.setPreferredInput(nil)
+            try? session.setPrefersNoInterruptionsFromSystemAlerts(false)
+        }
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         // The category outlives deactivation: leave none of the recording category behind, or later playback
         // would go to the earpiece (.playAndRecord without .defaultToSpeaker).
@@ -354,11 +437,91 @@ actor MicrophoneCapture: StampedCaptureSource {
     private func activateSession() throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .measurement, options: [.allowBluetoothHFP])
-        try session.setPreferredIOBufferDuration(0.02)
-        try session.setActive(true)
+        switch profile {
+        case .standard:
+            let plan = MicrophoneSessionPlan.plan(profile: .standard)
+            try session.setCategory(plan.avCategory, mode: plan.avMode, options: plan.avOptions)
+            // The two always-on preferences, reset explicitly. A failure here must not stop a recording.
+            do {
+                try session.setPrefersNoInterruptionsFromSystemAlerts(plan.prefersNoInterruptionsFromSystemAlerts)
+                try session.setPreferredInput(nil)
+            } catch {
+                log.error("Could not reset the session preferences: \(FluidErrorMapping.describe(error), privacy: .public)")
+            }
+            try session.setPreferredIOBufferDuration(plan.ioBufferDuration)
+            try session.setActive(true)
+        case .alwaysOn:
+            try activateAlwaysOnSession(session)
+        }
         #endif
     }
+
+    #if os(iOS)
+    /// Tries each always-on mode until one reads back as mixable with a built-in input (`MicrophoneSessionPlan
+    /// .firstAccepted`: a configuration refusal also moves on to the next mode); throws the last refusal.
+    private func activateAlwaysOnSession(_ session: AVAudioSession) throws {
+        let plans = MicrophoneSessionPlan.attempts(profile: .alwaysOn, sessionModeOverride: sessionModeOverride)
+        let plan = try MicrophoneSessionPlan.firstAccepted(plans, attempt: { plan in
+            do {
+                try session.setCategory(plan.avCategory, mode: plan.avMode, options: plan.avOptions)
+                try session.setPrefersNoInterruptionsFromSystemAlerts(plan.prefersNoInterruptionsFromSystemAlerts)
+                guard let builtIn = Self.builtInPort(session) else { throw AlwaysOnFailure.noBuiltInMic }
+                try session.setPreferredInput(builtIn)
+                try session.setPreferredIOBufferDuration(plan.ioBufferDuration)
+                try session.setActive(true)
+            } catch {
+                throw Self.alwaysOnError(error)
+            }
+            // The preference set before activation may not take with a headset or CarPlay attached: ask once more on
+            // the active session before the read-back refuses the mode.
+            let input = Self.checkBuiltInInput(session)
+            if input == .builtInAfterReassert {
+                alwaysOnLog.info("The session activated off the built-in microphone; asked for it again and got it")
+            }
+            return (session.categoryOptions.contains(.mixWithOthers), input != .notBuiltIn)
+        }, refused: { plan, failure in
+            alwaysOnLog.notice("Session mode \(plan.mode, privacy: .public) refused: \(String(describing: failure), privacy: .public)")
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        })
+        acceptedMode = plan.mode
+        let readBack = session.mode == .measurement ? "measurement" : session.mode == .default ? "default" : "other"
+        let otherPlaying = session.isOtherAudioPlaying
+        let silenceHint = session.secondaryAudioShouldBeSilencedHint
+        alwaysOnLog.info("Session mode \(plan.mode, privacy: .public) (read back \(readBack, privacy: .public)) otherAudioPlaying=\(otherPlaying, privacy: .public) secondaryAudioShouldBeSilenced=\(silenceHint, privacy: .public)")
+    }
+
+    private static func builtInPort(_ session: AVAudioSession) -> AVAudioSessionPortDescription? {
+        session.availableInputs?.first { $0.portType == .builtInMic }
+    }
+
+    private static func inputIsBuiltIn(_ session: AVAudioSession) -> Bool {
+        session.currentRoute.inputs.first?.portType == .builtInMic
+    }
+
+    /// The active session's input, with the built-in preference set again once when it is not the input
+    /// (`MicrophoneSessionPlan.builtInInput`).
+    private static func checkBuiltInInput(_ session: AVAudioSession) -> MicrophoneSessionPlan.InputCheck {
+        MicrophoneSessionPlan.builtInInput(isBuiltIn: { inputIsBuiltIn(session) }, reassert: {
+            guard let builtIn = builtInPort(session) else { throw AlwaysOnFailure.noBuiltInMic }
+            try session.setPreferredInput(builtIn)
+        })
+    }
+
+    /// Always-on: after a route or available-inputs change, keep the built-in microphone as the input; only when it
+    /// cannot be made the input again is the route lost. An output-only change (headphones unplugged) delivers nothing.
+    private func checkAlwaysOnInput() {
+        guard profile == .alwaysOn, running, !stopped, let deliver else { return }
+        switch Self.checkBuiltInInput(AVAudioSession.sharedInstance()) {
+        case .builtIn:
+            return
+        case .builtInAfterReassert:
+            alwaysOnLog.info("The input moved off the built-in microphone; asked for it again")
+        case .notBuiltIn:
+            alwaysOnLog.notice("The built-in microphone is no longer the input")
+            deliver(.event(.routeLost))
+        }
+    }
+    #endif
 
     /// Reads the current input route. Detection is log-only: it never throws, and anything unreadable is "unknown".
     private func detectDetail() -> CaptureDetail {
@@ -401,15 +564,29 @@ actor MicrophoneCapture: StampedCaptureSource {
             let context = note.userInfo?[AVAudioSession.resumptionContextKey] as? AVAudioSession.ResumptionContext
             deliver(.event(.interruptionEnded(shouldResume: context?.recommendation == .shouldResume)))
         })
+        let profile = self.profile
         observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: nil) {
             [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   let reason = AVAudioSession.RouteChangeReason(rawValue: raw) else { return }
             // Our own category changes are not a new input.
             if reason != .categoryChange { Task { await self?.noteRouteChanged() } }
-            guard reason == .oldDeviceUnavailable else { return }
-            deliver(.event(.routeLost))
+            switch profile {
+            case .standard:
+                guard reason == .oldDeviceUnavailable else { return }
+                deliver(.event(.routeLost))
+            case .alwaysOn:
+                // Only input loss counts: re-read the input (an output-only change delivers nothing).
+                guard reason != .categoryChange else { return }
+                Task { await self?.checkAlwaysOnInput() }
+            }
         })
+        if profile == .alwaysOn {
+            observers.append(center.addObserver(forName: AVAudioSession.availableInputsChangeNotification,
+                                                object: session, queue: nil) { [weak self] _ in
+                Task { await self?.checkAlwaysOnInput() }
+            })
+        }
         observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session,
                                             queue: nil) { _ in
             deliver(.event(.mediaServicesReset))
@@ -427,6 +604,9 @@ actor MicrophoneCapture: StampedCaptureSource {
             try installTapIfNeeded()
             engine.prepare()
             try engine.start()
+            #if os(iOS)
+            checkAlwaysOnInput()
+            #endif
         } catch {
             running = false
             log.error("Restart after configuration change failed: \(FluidErrorMapping.describe(error), privacy: .public)")

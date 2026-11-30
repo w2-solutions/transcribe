@@ -260,11 +260,13 @@ extension DeviceCopyTests {
         #expect(DeviceCopy(platform: .mac, claudeOn: false) == mac)
         for platform in DevicePlatform.allCases {
             for (sync, kept) in [(false, false), (true, false), (false, true)] {
-                let off = DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept)
-                let on = DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept, claudeOn: true)
-                #expect(on.voicesFooter == off.voicesFooter && on.voicesIntro == off.voicesIntro)
-                #expect(on.modelsIntro == off.modelsIntro && on.modelsReady == off.modelsReady)
-                #expect(on.micDeniedBody == off.micDeniedBody)
+                for always in [false, true] {
+                    let off = DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept, alwaysOn: always)
+                    let on = DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept, claudeOn: true, alwaysOn: always)
+                    #expect(on.voicesFooter == off.voicesFooter && on.voicesIntro == off.voicesIntro)
+                    #expect(on.modelsIntro == off.modelsIntro && on.modelsReady == off.modelsReady)
+                    #expect(on.micDeniedBody == off.micDeniedBody)
+                }
             }
         }
     }
@@ -279,10 +281,13 @@ extension DeviceCopyTests {
         let forbidden = ["nothing is shared", "Nothing is shared", "Nothing is uploaded", "Nothing leaves", "never synced or shared"]
         for platform in DevicePlatform.allCases {
             for (sync, kept) in [(false, false), (true, false), (false, true), (true, true)] {
-                let c = DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept, claudeOn: true)
-                for text in [c.sidebarFooter, c.privacyValue, c.privacyDetail, c.nothingLeaves] {
-                    for phrase in forbidden {
-                        #expect(!text.contains(phrase), "\(platform) sync \(sync) kept \(kept): “\(text)” says “\(phrase)”")
+                for always in [false, true] {
+                    let c = DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept, claudeOn: true, alwaysOn: always)
+                    for text in [c.sidebarFooter, c.privacyValue, c.privacyDetail, c.nothingLeaves] {
+                        for phrase in forbidden {
+                            #expect(!text.contains(phrase),
+                                    "\(platform) sync \(sync) kept \(kept) always-on \(always): “\(text)” says “\(phrase)”")
+                        }
                     }
                 }
             }
@@ -302,19 +307,22 @@ extension DeviceCopyTests {
         let absolutes = ["nothing else", "Nothing is shared", "never shared", "never synced or shared"]
         for s in Self.states {
             for audio in [false, true] {
-                let c = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude,
-                                   updatesAvailable: true, audioSyncOn: audio)
-                let detail = c.privacyDetail
-                let range = try #require(detail.range(of: Self.updateLine),
-                                         "sync \(s.sync) kept \(s.kept) claude \(s.claude) audio \(audio): \(detail)")
-                let after = String(detail[range.upperBound...])
-                let before = String(detail[..<range.lowerBound])
-                for phrase in absolutes {
-                    #expect(!before.contains(phrase), "“\(phrase)” comes before the update line: \(detail)")
+                for always in [false, true] {
+                    let c = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude,
+                                       updatesAvailable: true, audioSyncOn: audio, alwaysOn: always)
+                    let tag = "sync \(s.sync) kept \(s.kept) claude \(s.claude) audio \(audio) always-on \(always)"
+                    let detail = c.privacyDetail
+                    let range = try #require(detail.range(of: Self.updateLine), "\(tag): \(detail)")
+                    let after = String(detail[range.upperBound...])
+                    let before = String(detail[..<range.lowerBound])
+                    for phrase in absolutes {
+                        #expect(!before.contains(phrase), "“\(phrase)” comes before the update line: \(detail)")
+                    }
+                    // The same text without the updater, with the update line taken out.
+                    let off = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude,
+                                         audioSyncOn: audio, alwaysOn: always)
+                    #expect(before + after == off.privacyDetail, "\(tag)")
                 }
-                // The same text without the updater, with the update line taken out.
-                let off = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude, audioSyncOn: audio)
-                #expect(before + after == off.privacyDetail, "sync \(s.sync) kept \(s.kept) claude \(s.claude) audio \(audio)")
             }
         }
     }
@@ -340,11 +348,15 @@ extension DeviceCopyTests {
     @Test func iPhoneIgnoresUpdates() {
         for platform in [DevicePlatform.iPhone, .iPad] {
             for s in Self.states {
-                let off = DeviceCopy(platform: platform, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude)
-                let on = DeviceCopy(platform: platform, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude, updatesAvailable: true)
-                #expect(on.privacyDetail == off.privacyDetail)
-                #expect(on.modelsIntro == off.modelsIntro)
-                #expect(!on.privacyDetail.contains("w2solutions.ai"))
+                for always in [false, true] {
+                    let off = DeviceCopy(platform: platform, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude,
+                                         alwaysOn: always)
+                    let on = DeviceCopy(platform: platform, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude,
+                                        updatesAvailable: true, alwaysOn: always)
+                    #expect(on.privacyDetail == off.privacyDetail)
+                    #expect(on.modelsIntro == off.modelsIntro)
+                    #expect(!on.privacyDetail.contains("w2solutions.ai"))
+                }
             }
         }
     }
@@ -364,13 +376,16 @@ extension DeviceCopyTests {
     /// updater on.
     @Test func otherStringsAreUnchanged() {
         for s in Self.states {
-            let off = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude)
-            let on = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude, updatesAvailable: true)
-            #expect(on.sidebarFooter == off.sidebarFooter)
-            #expect(on.nothingLeaves == off.nothingLeaves)
-            #expect(on.privacyValue == off.privacyValue)
-            #expect(on.voicesFooter == off.voicesFooter && on.voicesIntro == off.voicesIntro)
-            #expect(on.modelsReady == off.modelsReady && on.micDeniedBody == off.micDeniedBody)
+            for always in [false, true] {
+                let off = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude, alwaysOn: always)
+                let on = DeviceCopy(platform: .mac, syncOn: s.sync, cloudCopyKept: s.kept, claudeOn: s.claude,
+                                    updatesAvailable: true, alwaysOn: always)
+                #expect(on.sidebarFooter == off.sidebarFooter)
+                #expect(on.nothingLeaves == off.nothingLeaves)
+                #expect(on.privacyValue == off.privacyValue)
+                #expect(on.voicesFooter == off.voicesFooter && on.voicesIntro == off.voicesIntro)
+                #expect(on.modelsReady == off.modelsReady && on.micDeniedBody == off.micDeniedBody)
+            }
         }
         #expect(DeviceCopy(platform: .mac, updatesAvailable: true).sidebarFooter == "On-device. Nothing is uploaded.")
         #expect(DeviceCopy(platform: .mac) == DeviceCopy(platform: .mac, updatesAvailable: false))
@@ -380,10 +395,13 @@ extension DeviceCopyTests {
     @Test func claudeForbiddenPhrasesWithUpdates() {
         let forbidden = ["nothing is shared", "Nothing is shared", "Nothing is uploaded", "Nothing leaves", "never synced or shared"]
         for (sync, kept) in [(false, false), (true, false), (false, true)] {
-            let c = DeviceCopy(platform: .mac, syncOn: sync, cloudCopyKept: kept, claudeOn: true, updatesAvailable: true)
-            for text in [c.sidebarFooter, c.privacyValue, c.privacyDetail, c.nothingLeaves] {
-                for phrase in forbidden {
-                    #expect(!text.contains(phrase), "sync \(sync) kept \(kept): “\(text)” says “\(phrase)”")
+            for always in [false, true] {
+                let c = DeviceCopy(platform: .mac, syncOn: sync, cloudCopyKept: kept, claudeOn: true, updatesAvailable: true,
+                                   alwaysOn: always)
+                for text in [c.sidebarFooter, c.privacyValue, c.privacyDetail, c.nothingLeaves] {
+                    for phrase in forbidden {
+                        #expect(!text.contains(phrase), "sync \(sync) kept \(kept) always-on \(always): “\(text)” says “\(phrase)”")
+                    }
                 }
             }
         }
@@ -427,8 +445,11 @@ extension DeviceCopyTests {
                     for claude in [false, true] {
                         for updates in [false, true] {
                             for audio in [false, true] {
-                                copies.append(DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept, claudeOn: claude,
-                                                         updatesAvailable: updates, audioSyncOn: audio))
+                                for always in [false, true] {
+                                    copies.append(DeviceCopy(platform: platform, syncOn: sync, cloudCopyKept: kept,
+                                                             claudeOn: claude, updatesAvailable: updates, audioSyncOn: audio,
+                                                             alwaysOn: always))
+                                }
                             }
                         }
                     }
@@ -519,7 +540,7 @@ extension DeviceCopyTests {
     @Test func forbiddenPhrasesSweep() {
         let withAudio = ["Audio stays", "never syncs", "never leaves", "Audio on this", "audio from the device that recorded it"]
         for c in Self.everyCopy {
-            let tag = "\(c.platform) sync \(c.syncOn) kept \(c.cloudCopyKept) claude \(c.claudeOn) updates \(c.updatesAvailable) audio \(c.audioSyncOn)"
+            let tag = "\(c.platform) sync \(c.syncOn) kept \(c.cloudCopyKept) claude \(c.claudeOn) updates \(c.updatesAvailable) audio \(c.audioSyncOn) always-on \(c.alwaysOn)"
             let texts = Self.allStrings(c)
             if c.audioSyncOn {
                 for text in texts {
@@ -542,5 +563,108 @@ extension DeviceCopyTests {
                 #expect(!text.contains("end-to-end"), "\(tag): “\(text)”")
             }
         }
+    }
+}
+
+/// Always-on listening (design §14): with it on, every privacy explanation says the built-in microphone stays on and
+/// the last hour is kept, right after the branch's first statement and before its closing statement; no string may
+/// still say the app listens only while recording.
+@Suite struct DeviceCopyAlwaysOnTests {
+    static func line(_ noun: String) -> String {
+        " With always-on, the built-in microphone stays on and the last hour of sound is kept on this \(noun) only. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it. Unsaved sound is never transcribed, synced or shared; what you save, including what Keep going saves, becomes a normal recording."
+    }
+
+    static let forbidden = ["only when you record", "only while recording", "Nothing is recorded", "never listens",
+                            "microphone is off", "deleted for good", "deleted after an hour"]
+
+    /// The closing statements of the privacy branches: the always-on sentence must come before each.
+    static let closings = [" Transcribe shares nothing else.", " Nothing is shared with anyone else.",
+                           " If you let Claude read transcripts on your Mac, synced transcripts can be read there too.",
+                           " Audio and voice samples are never shared.", " Voice profiles are never synced or shared.",
+                           DeviceCopyClaudeTests.claudeLine, DeviceCopyUpdatesTests.updateLine]
+
+    static var everyCopy: [DeviceCopy] {
+        var copies: [DeviceCopy] = []
+        for c in DeviceCopyAudioTests.everyCopy where c.alwaysOn {
+            for macAudio in [false, true] {
+                var copy = c
+                copy.macAudio = macAudio
+                copies.append(copy)
+            }
+        }
+        return copies
+    }
+
+    static func tag(_ c: DeviceCopy) -> String {
+        "\(c.platform) sync \(c.syncOn) kept \(c.cloudCopyKept) claude \(c.claudeOn) updates \(c.updatesAvailable) audio \(c.audioSyncOn) mac audio \(c.macAudio)"
+    }
+
+    @Test func offByDefaultAndUnchangedWhenOff() {
+        #expect(!DeviceCopy(platform: .iPhone).alwaysOn)
+        #expect(DeviceCopy(platform: .mac) == DeviceCopy(platform: .mac, alwaysOn: false))
+        for c in DeviceCopyAudioTests.everyCopy where !c.alwaysOn {
+            #expect(!c.privacyDetail.contains("always-on"), "\(Self.tag(c))")
+        }
+    }
+
+    @Test func everyBranchCarriesTheLineAfterItsFirstStatementAndBeforeItsClosing() throws {
+        for on in Self.everyCopy {
+            var off = on
+            off.alwaysOn = false
+            let line = Self.line(on.platform.noun)
+            let detail = on.privacyDetail
+            let range = try #require(detail.range(of: line), "\(Self.tag(on)): \(detail)")
+            let before = String(detail[..<range.lowerBound]), after = String(detail[range.upperBound...])
+            // Taking the sentence out gives the text without always-on.
+            #expect(before + after == off.privacyDetail, "\(Self.tag(on))")
+            // Only the branch's first statement (and the Mac audio sentence) comes before it, no closing statement…
+            for closing in Self.closings {
+                #expect(!before.contains(closing), "\(Self.tag(on)): “\(closing)” comes before the always-on line")
+            }
+            if on.platform == .mac && on.macAudio {
+                #expect(before.hasSuffix(" When you record Mac audio, the sound of calls and other apps is recorded too and "
+                                         + (on.audioSyncOn ? "syncs with the recording's audio." : "stays on this Mac.")),
+                        "\(Self.tag(on)): \(before)")
+            }
+            // …and what follows is the branch's closing, or nothing.
+            #expect(after.isEmpty || Self.closings.contains { after.hasPrefix($0) }, "\(Self.tag(on)): \(after)")
+        }
+    }
+
+    @Test func exactLocalWording() {
+        #expect(DeviceCopy(platform: .iPhone, alwaysOn: true).privacyDetail
+                == "Audio, transcripts and voice profiles are stored only on this iPhone." + Self.line("iPhone")
+                    + " Voice profiles are never synced or shared.")
+        #expect(DeviceCopy(platform: .mac, claudeOn: true, alwaysOn: true).privacyDetail
+                == "Audio, transcripts and voice profiles are stored only on this Mac." + Self.line("Mac")
+                    + DeviceCopyClaudeTests.claudeLine + " Audio and voice samples are never shared.")
+        #expect(DeviceCopy(platform: .iPhone, syncOn: true, alwaysOn: true).privacyDetail
+                == DeviceCopyAudioTests.audioOffBase("iPhone") + Self.line("iPhone") + DeviceCopyAudioTests.iPhoneClaude)
+        #expect(DeviceCopy(platform: .mac, macAudio: true, alwaysOn: true).privacyDetail
+                == "Audio, transcripts and voice profiles are stored only on this Mac." + DeviceCopyMacAudioTests.line
+                    + Self.line("Mac") + " Voice profiles are never synced or shared.")
+    }
+
+    @Test func forbiddenPhrasesSweep() {
+        for c in Self.everyCopy {
+            for text in DeviceCopyAudioTests.allStrings(c) {
+                for phrase in Self.forbidden {
+                    #expect(!text.contains(phrase), "\(Self.tag(c)): “\(text)” says “\(phrase)”")
+                }
+            }
+        }
+    }
+
+    /// Only the privacy explanation changes; the short lines (the sidebar footer included) stay as they were.
+    @Test func otherStringsAreUnchanged() {
+        for on in Self.everyCopy {
+            var off = on
+            off.alwaysOn = false
+            var onStrings = DeviceCopyAudioTests.allStrings(on), offStrings = DeviceCopyAudioTests.allStrings(off)
+            onStrings.removeAll { $0 == on.privacyDetail }
+            offStrings.removeAll { $0 == off.privacyDetail }
+            #expect(onStrings == offStrings, "\(Self.tag(on))")
+        }
+        #expect(DeviceCopy(platform: .mac, alwaysOn: true).sidebarFooter == "On-device. Nothing is uploaded.")
     }
 }

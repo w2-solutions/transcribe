@@ -16,6 +16,12 @@ import UIKit
 
     static let platform: DevicePlatform = .iPhone
 
+    /// Always-on's notices (design §8): local notifications, none in UI tests (they would ask for permission and
+    /// post on the simulator).
+    static func alwaysOnNotifier(uiTesting: Bool) -> (any AlwaysOnNotifying)? {
+        uiTesting ? nil : LocalNotifier()
+    }
+
     /// The app's state now, for `AppActivity` (§ background prepare): the iPhone app is suspended in the background,
     /// so the speech-model prepare follows it. Read at launch, when `UIApplication` exists.
     static var activityPhase: (@MainActor () -> AppPhase)? {

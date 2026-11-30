@@ -70,6 +70,9 @@ struct MatchLog: Codable, Equatable {
         /// and, with Mac audio, where the Mac's sound played (`CaptureDetail.outputRoute`).
         var sources: String?
         var outputRoute: String?
+        /// The session mode an always-on recording was captured with (`CaptureDetail.sessionMode`: "measurement" or
+        /// "default"), so a `.default` front end shows here; nil for every other recording (always-on, 2026-11-28).
+        var sessionMode: String? = nil
         var speakers: [Speaker]
         /// Speakers "Same as Speaker N" removed: the speaker they became is `movedTo`.
         var movedSpeakers: [MovedSpeakerTrace]
@@ -162,6 +165,7 @@ extension LibraryStore {
             let detail = CaptureDetail.decode(r.captureDetailJSON)
             return MatchLog.RecordingRow(id: r.id, createdAt: r.createdAt, channel: r.captureChannel,
                                          input: detail?.input, sources: detail?.sources, outputRoute: detail?.outputRoute,
+                                         sessionMode: detail?.sessionMode,
                                          speakers: r.sortedSpeakers.map { s in
                 MatchLog.Speaker(key: s.key, ordinal: s.ordinal, cleanSeconds: s.cleanSeconds, coherence: s.vectorCoherence,
                                  label: s.labelRaw, profileID: s.profile?.id, suggestedProfileID: s.suggestedProfileID,

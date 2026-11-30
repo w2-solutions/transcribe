@@ -44,17 +44,34 @@ public actor FakeSpeechEngine: SpeechEngine {
 
     /// Calls per method name ("transcribe", "separateSpeakers", "embedVoice", …).
     public private(set) var callCounts: [String: Int] = [:]
+    /// Every counted call in order ("startRecording", "startAlwaysOn", "transcribe", …), plus what `log(_:)` adds:
+    /// the always-on captures this engine makes add "alwaysOn.roll", "alwaysOn.resume" and "alwaysOn.stop". The last
+    /// `callLogLimit` entries are kept.
+    public private(set) var callLog: [String] = []
+    static let callLogLimit = 1_000
+
+    /// Always-on: when set, `startAlwaysOn` returns what this makes (tests: a `ScriptedAlwaysOnCapture`) instead of a
+    /// `FakeAlwaysOnCapture`.
+    public var alwaysOnFactory: (@Sendable (AlwaysOnRequest) -> any AlwaysOnCapture)?
+    /// The fact the fake always-on capture plays out (`TRANSCRIBE_ALWAYS_ON_FACT`, from `LaunchConfig.alwaysOnFact`
+    /// unless the init names one; see `FakeAlwaysOnFact`).
+    public var alwaysOnFact: String?
+    /// Tests: awaited inside `startAlwaysOn` after the permission check, before the capture is made, so a test can
+    /// hold a start in flight.
+    public var alwaysOnBeforeStart: (@Sendable () async -> Void)?
     /// Peak number of model calls running at once (must stay ≤ 1).
     public private(set) var maxConcurrentCalls = 0
     private var inFlight = 0
 
-    public init(config: LaunchConfig, paths: AppPaths, activity: AppActivity? = nil) {
-        self.init(config: config, script: FakeScript.named(config.script), activity: activity)
+    public init(config: LaunchConfig, paths: AppPaths, activity: AppActivity? = nil, alwaysOnFact: String? = nil) {
+        self.init(config: config, script: FakeScript.named(config.script), activity: activity, alwaysOnFact: alwaysOnFact)
     }
 
-    /// Tests: inject a script directly, and optionally a hook before each prepare stage.
+    /// Tests: inject a script directly, and optionally a hook before each prepare stage and an always-on factory.
     public init(config: LaunchConfig, script: FakeScript, activity: AppActivity? = nil,
-                beforeStage: (@Sendable (PrepareStage) async -> Void)? = nil) {
+                beforeStage: (@Sendable (PrepareStage) async -> Void)? = nil,
+                alwaysOnFact: String? = nil,
+                alwaysOnFactory: (@Sendable (AlwaysOnRequest) -> any AlwaysOnCapture)? = nil) {
         self.script = script
         self.speed = config.speed
         self.status = .installed
@@ -68,6 +85,9 @@ public actor FakeSpeechEngine: SpeechEngine {
         #endif
         self.activity = activity
         self.beforeStage = beforeStage
+        // `TRANSCRIBE_ALWAYS_ON_FACT` (read only in fake-engine and UI-test runs) unless the caller names one.
+        self.alwaysOnFact = alwaysOnFact ?? config.alwaysOnFact
+        self.alwaysOnFactory = alwaysOnFactory
     }
 
     /// The first prepare on this device (`models == .missing`), per stage at demo speed, in run order: 20 s in all,
@@ -79,6 +99,25 @@ public actor FakeSpeechEngine: SpeechEngine {
 
     public func callCount(_ name: String) -> Int { callCounts[name, default: 0] }
 
+    /// Adds an entry to `callLog` (tests use it to put an always-on capture's calls in order with the engine's).
+    public func log(_ entry: String) {
+        callLog.append(entry)
+        if callLog.count > Self.callLogLimit { callLog.removeFirst(callLog.count - Self.callLogLimit) }
+    }
+
+    private func count(_ name: String) {
+        callCounts[name, default: 0] += 1
+        log(name)
+    }
+
+    public func setAlwaysOnFactory(_ factory: (@Sendable (AlwaysOnRequest) -> any AlwaysOnCapture)?) {
+        alwaysOnFactory = factory
+    }
+
+    public func setAlwaysOnFact(_ fact: String?) { alwaysOnFact = fact }
+
+    public func setAlwaysOnBeforeStart(_ hook: (@Sendable () async -> Void)?) { alwaysOnBeforeStart = hook }
+
     // MARK: Timing
 
     private var stepSeconds: Double { speed == .instant ? 0.15 : 1.5 }
@@ -89,7 +128,7 @@ public actor FakeSpeechEngine: SpeechEngine {
     }
 
     private func enter(_ name: String) {
-        callCounts[name, default: 0] += 1
+        count(name)
         inFlight += 1
         maxConcurrentCalls = Swift.max(maxConcurrentCalls, inFlight)
     }
@@ -178,10 +217,27 @@ public actor FakeSpeechEngine: SpeechEngine {
         if request.sources.includesMicrophone {
             guard mic == .granted else { throw EngineError.microphoneDenied }
         }
-        callCounts["startRecording", default: 0] += 1
+        count("startRecording")
         let session = FakeLiveRecording(script: script, speed: speed, request: request, macAudio: macAudio)
         await session.begin()
         return session
+    }
+
+    /// Always-on: refuses without microphone access (`AlwaysOnFailure.micDenied`, as the real engine does), then
+    /// returns `alwaysOnFactory`'s capture, or a started `FakeAlwaysOnCapture` playing `alwaysOnFact` (which throws
+    /// that fact's start failure, if it has one). The fake capture's calls go into `callLog` as "alwaysOn.<call>".
+    public func startAlwaysOn(_ request: AlwaysOnRequest) async throws -> any AlwaysOnCapture {
+        guard mic == .granted else { throw AlwaysOnFailure.micDenied }
+        count("startAlwaysOn")
+        await alwaysOnBeforeStart?()
+        if let alwaysOnFactory { return alwaysOnFactory(request) }
+        let capture = FakeAlwaysOnCapture(request: request, speed: speed, fact: alwaysOnFact,
+                                          onCall: { [weak self] call in
+            guard call != "start" else { return }
+            await self?.log("alwaysOn.\(call)")
+        })
+        try await capture.start()
+        return capture
     }
 
     // MARK: Post-processing
