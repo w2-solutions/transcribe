@@ -8,8 +8,10 @@ import TranscribeKit
 /// Esc cancels; an empty field clears the title, so the recording shows its date again. An untitled recording starts
 /// with an empty field whose placeholder is the date title. ⋯ Rename… sets `isEditing` to start the same edit.
 ///
-/// iPhone: the navigation bar's principal item (title over "date · length"; the field alone while editing). Mac: the
-/// leading item of the detail column's toolbar (the field takes the title's line; the date line stays).
+/// The title is always a text field drawn as plain text (`TitleTextField`, a UIKit / AppKit field: in the toolbar a
+/// SwiftUI field's focus state does not work), so the system's own tap or click focuses it. iPhone: the navigation bar's
+/// principal item, the title over "date · length" (the date line hides while editing). Mac: the leading item of the
+/// detail column's toolbar, the title over its date line.
 struct TranscriptTitle: View {
     /// The recording's own title (nil when untitled).
     let title: String?
@@ -22,134 +24,99 @@ struct TranscriptTitle: View {
     let onCommit: (String?) -> Void
 
     @State private var text = ""
-    @State private var selection: TextSelection?
     @State private var cancelled = false
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     private var shown: String { title ?? dateTitle }
 
     var body: some View {
-        Group {
-            if isEditing { editing } else { label }
-        }
-        #if os(macOS)
-        .padding(.leading, 6)
-        .frame(maxWidth: 360, alignment: .leading)
-        #endif
-        .accessibilityElement(children: .contain)
-        #if os(macOS)
-        .accessibilityIdentifier(AX.Transcript.macTitle)
-        #endif
-    }
-
-    // MARK: Showing
-
-    private var label: some View {
-        Button {
-            isEditing = true
-        } label: {
-            VStack(alignment: Self.alignment, spacing: 0) {
-                Text(shown)
-                    .font(Self.titleFont)
-                    .foregroundStyle(DS.Colour.ink)
+        VStack(alignment: Self.alignment, spacing: Self.lineSpacing) {
+            field
+            if showsSubtitle {
                 Text(subtitle)
                     .font(Self.subtitleFont)
                     .foregroundStyle(DS.Colour.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .accessibilityLabel(subtitle)
             }
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         #if os(macOS)
-        .help("\(shown)\n\(subtitle)\nClick to rename")
+        .padding(.leading, 6)
+        .frame(maxWidth: 360, alignment: .leading)
+        .help("\(shown)\n\(subtitle)")
         #endif
-        .accessibilityLabel(shown)
-        .accessibilityValue(subtitle)
-        .accessibilityHint("Renames the recording")
-        .accessibilityAddTraits(.isHeader)
+        .onAppear { text = shown }
+        .onChange(of: shown) { _, new in if !focused { text = new } }
+        .onChange(of: isEditing) { _, editing in
+            // ⋯ Rename… (or the Mac's rename request) asks for the edit; ending it elsewhere puts the focus down.
+            if editing, !focused { focused = true } else if !editing, focused { focused = false }
+        }
+        .onChange(of: focused) { _, isFocused in
+            if isFocused { begin() } else { end() }
+        }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Transcript.title)
     }
 
-    // MARK: Editing
-
-    @ViewBuilder private var editing: some View {
+    private var showsSubtitle: Bool {
         #if os(macOS)
-        VStack(alignment: .leading, spacing: 1) {
-            field
-            Text(subtitle)
-                .font(Self.subtitleFont)
-                .foregroundStyle(DS.Colour.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
-        }
+        true
         #else
-        field
+        !focused
         #endif
     }
 
     private var field: some View {
-        TextField(dateTitle, text: $text, selection: $selection)
-            .textFieldStyle(.plain)
-            .font(Self.titleFont)
-            .foregroundStyle(DS.Colour.ink)
-            .multilineTextAlignment(Self.textAlignment)
-            .inputCapitalization(.sentences)
-            .submitLabel(.done)
-            .focused($focused)
-            .onSubmit(commit)
-            .onKeyPress(.escape) { cancel(); return .handled }
-            #if os(macOS)
-            .onExitCommand(perform: cancel)
-            #endif
-            .onChange(of: focused) { _, isFocused in
-                // Clicking or tapping away saves (Esc has already cancelled).
-                if !isFocused { commit() }
+        TitleTextField(text: $text, placeholder: dateTitle, isFocused: $focused, onCancel: cancel)
+            .padding(.horizontal, focused ? Self.fieldInset : 0)
+            .frame(maxWidth: Self.fieldWidth)
+            .frame(height: focused ? Self.fieldHeight : Self.textHeight)
+            .background {
+                if focused {
+                    RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous).fill(DS.Colour.neutralFill)
+                }
             }
-            .padding(.horizontal, Self.fieldInset)
-            .frame(width: Self.fieldWidth, height: Self.fieldHeight)
-            .background(RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous).fill(DS.Colour.neutralFill))
-            .overlay(RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous)
-                .strokeBorder(DS.Colour.accent.opacity(0.6), lineWidth: 1))
-            .accessibilityLabel("Title")
-            .accessibilityHint("Leave it empty to show the date")
-            .accessibilityIdentifier(AX.Transcript.titleField)
-            .task { await begin() }
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous)
+                        .strokeBorder(DS.Colour.accent.opacity(0.6), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityLabel(focused ? "Title" : shown)
+            .accessibilityHint(focused ? "Leave it empty to show the date" : "Renames the recording")
     }
 
-    /// Fills the field with the title, focuses it and selects all of it. A second try a beat later covers the iPhone
-    /// menu (⋯ Rename…), whose dismissal can take the focus back.
-    private func begin() async {
+    // MARK: Editing
+
+    /// The field took the focus (a tap, a click or Rename…): it holds the title alone (empty when untitled, so the
+    /// date shows as the placeholder), all selected.
+    private func begin() {
         cancelled = false
+        if !isEditing { isEditing = true }
+        // The field selects all of it as it takes the focus.
         text = title ?? ""
-        await Task.yield()
-        focused = true
-        selectAll()
-        try? await Task.sleep(for: .milliseconds(350))
-        guard isEditing, !Task.isCancelled else { return }
-        if !focused {
-            focused = true
+    }
+
+    /// The focus went (Return, a tap or click elsewhere, Esc): save unless Esc cancelled, then show the title again.
+    private func end() {
+        defer {
+            if isEditing { isEditing = false }
+            cancelled = false
         }
-        selectAll()
-    }
-
-    private func selectAll() {
-        selection = TextSelection(range: text.startIndex..<text.endIndex)
-    }
-
-    private func commit() {
-        guard isEditing, !cancelled else { return }
+        guard !cancelled else { text = shown; return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        isEditing = false
         let new: String? = trimmed.isEmpty ? nil : trimmed
+        // Until the store's change arrives, show what was typed (or the date for an empty field).
+        text = new ?? dateTitle
         if new != title { onCommit(new) }
     }
 
     private func cancel() {
-        guard isEditing else { return }
+        guard focused else { return }
         cancelled = true
-        isEditing = false
+        focused = false
     }
 
     // MARK: Metrics
@@ -157,20 +124,24 @@ struct TranscriptTitle: View {
     #if os(macOS)
     private static let alignment: HorizontalAlignment = .leading
     private static let textAlignment: TextAlignment = .leading
+    private static let lineSpacing: CGFloat = 0
     private static let titleFont = Font.system(size: 13, weight: .semibold)
     private static let subtitleFont = Font.system(size: 11)
-    private static let fieldWidth: CGFloat = 280
+    private static let fieldWidth: CGFloat = 320
     private static let fieldHeight: CGFloat = 20
+    private static let textHeight: CGFloat = 17
     private static let fieldInset: CGFloat = 4
     private static let fieldRadius: CGFloat = 5
     #else
     private static let alignment: HorizontalAlignment = .center
     private static let textAlignment: TextAlignment = .center
+    private static let lineSpacing: CGFloat = 0
     private static let titleFont = Font.headline
     private static let subtitleFont = Font.caption
-    private static let fieldWidth: CGFloat = 240
+    private static let fieldWidth: CGFloat = 200
     private static let fieldHeight: CGFloat = 34
-    private static let fieldInset: CGFloat = 10
+    private static let textHeight: CGFloat = 24
+    private static let fieldInset: CGFloat = 8
     private static let fieldRadius: CGFloat = 10
     #endif
 }

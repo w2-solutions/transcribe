@@ -392,26 +392,25 @@ struct TagPicker: View {
                         .accessibilityIdentifier(AX.Tags.done)
                 }
             }
+            .navigationDestination(item: $emojiTarget) { emojiPage($0) }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .sheet(item: $emojiTarget) { target in
-            NavigationStack {
-                TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target)) { emojiTarget = nil }
-                    .padding(.horizontal, 16)
-                    .padding(.top, 4)
-                    .navigationTitle(TagCopy.emojiPickerTitle)
-                    .inlineNavigationTitle()
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button(TagCopy.done) { emojiTarget = nil }
-                                .accessibilityIdentifier(AX.Tags.emojiDone)
-                        }
-                    }
+    }
+
+    /// The emoji picker, pushed inside the tag sheet (its back button returns to the tags; a pick returns too).
+    private func emojiPage(_ target: EmojiTarget) -> some View {
+        TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target)) { emojiTarget = nil }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .navigationTitle(TagCopy.emojiPickerTitle)
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(TagCopy.done) { emojiTarget = nil }
+                        .accessibilityIdentifier(AX.Tags.emojiDone)
+                }
             }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
     }
 
     private var field: some View {
@@ -772,7 +771,7 @@ private enum PickerRow: Identifiable {
 }
 
 /// What the emoji picker is choosing for.
-private enum EmojiTarget: Identifiable, Equatable {
+private enum EmojiTarget: Identifiable, Hashable {
     case create
     case tag(UUID)
 
