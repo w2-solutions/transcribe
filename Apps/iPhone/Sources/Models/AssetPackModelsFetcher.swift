@@ -21,7 +21,8 @@ import TranscribeFluid
 /// The models are not loaded from the pack's own folder: loaded from there they were compiled again on every
 /// launch (28.5 s, measured 2026-11-30). They are cloned once into `StableModelsFolder` (the caches folder,
 /// copy-on-write, no second copy on disk) and loaded from that; later launches return that folder without
-/// touching Background Assets at all. Whether this makes relaunches warm is the experiment of build 122.
+/// touching Background Assets at all. Measured on build 122 (2026-11-30): the clone took 0.18 s and a relaunch set
+/// up in 0.3 s.
 nonisolated struct AssetPackModelsFetcher: SpeechModelsFetcher {
     /// The asset pack's id, which is also the folder inside it that holds the models.
     let packID: String

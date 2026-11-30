@@ -5,9 +5,9 @@ import Foundation
 ///
 /// Why: loaded straight from an asset pack's folder, the models were compiled for the Neural Engine again on every
 /// launch (28.5 s on an iPhone 15, where a build with the models in its bundle relaunches in about a second).
-/// Background Assets only promises that folder for the life of one process. This is the experiment that tests
-/// whether a folder with a lasting path makes relaunches warm again. It does nothing about the setup after an
-/// install or update, which iOS always runs cold wherever the files are.
+/// Background Assets only promises that folder for the life of one process. Loaded from this folder instead, a
+/// relaunch set up in 0.3 s (TestFlight build 122, 2026-11-30). It does nothing about the setup after an install
+/// or update, which iOS always runs cold wherever the files are.
 ///
 /// Layout: `<base>/<id>/` holds the three model folders, as `BundledModels/` does; `id` is the asset pack's id, so
 /// new models get a new folder. `adopt` copies with `FileManager.copyItem`, which on APFS makes copy-on-write
