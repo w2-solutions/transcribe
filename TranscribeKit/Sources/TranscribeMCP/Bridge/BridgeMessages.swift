@@ -35,6 +35,24 @@ public enum BridgeMessages {
         "This Claude app isn't allowed in Transcribe now (it may have been removed there), so Transcribe is asking again. In Transcribe, check that the code is \(code) and click Allow, then ask again."
     }
 
+    /// What `transcribe-mcp pair` prints in Terminal (the first part of the command copied by Add to Claude Code).
+    public static func setup(_ outcome: StdioBridge.SetupOutcome, name: String) -> String {
+        let later = "Transcribe will ask you to allow \(name) the first time it reads."
+        switch outcome {
+        case .allowed: return "Transcribe: \(name) can now read your transcripts."
+        case .alreadyAllowed: return "Transcribe: \(name) is already allowed to read your transcripts."
+        case .expired, .noTicket:
+            return "Transcribe: this setup command is over 10 minutes old or was already used. \(later) To skip that, copy a new command in Transcribe (Settings → Claude)."
+        case .denied: return "Transcribe: \(name) was not allowed a moment ago. Ask again in a few minutes."
+        case .notOpen: return "Transcribe isn't open, so it couldn't allow \(name) yet. \(later)"
+        case .notSharing:
+            return "Transcribe isn't sharing with Claude (Settings → Claude → “Let Claude read transcripts”), so it couldn't allow \(name) yet. \(later)"
+        case .busy: return "Transcribe has too many permission requests right now. \(later)"
+        case .stateUnavailable: return stateUnavailable
+        case .failed: return "Transcribe couldn't confirm the setup. \(later)"
+        }
+    }
+
     /// Any other HTTP status, or a URL error's `NSURLError` code.
     public static func httpError(_ code: Int) -> String {
         "Transcribe returned an error (HTTP \(code)). Try again; if it keeps happening, turn Settings → Claude off and on in Transcribe."

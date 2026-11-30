@@ -153,9 +153,12 @@ public final class ClaudeAccess {
         refresh()
     }
 
-    /// What Settings copies; nil while off.
+    /// What one of the Add to Claude buttons hands over; nil while off. Each call makes a new one-time setup ticket
+    /// (10 minutes, memory only): the Claude app set up with it is allowed without the prompt, because the user chose
+    /// the button here. Call it from the button's action only, never while drawing.
     public func setup(helperPath: String) -> ClientSetup? {
-        isEnabled ? ClientSetup(helperPath: helperPath, appVersion: serverVersion) : nil
+        guard isEnabled else { return nil }
+        return ClientSetup(helperPath: helperPath, appVersion: serverVersion, ticket: registry.mintTicket(now: Date()))
     }
 
     /// The port the endpoint checks requests against (tests).
@@ -164,8 +167,13 @@ public final class ClaudeAccess {
     // MARK: - Private
 
     private func registryChanged(_ change: PairingRegistry.Change) {
+        // A setup ticket allowed a client from the endpoint: save it, like Allow. (Auto-allow adds clients there too; a
+        // persisting session never has auto-allow, so that needs no save.)
+        if change == .allowedByTicket {
+            Self.log.info("pairing allowed by ticket")
+            persist()
+        }
         refresh()
-        // Auto-allow adds clients from the endpoint; a persisting session never has auto-allow, so nothing to save.
         if change == .newRequest { onNewRequest?() }
     }
 

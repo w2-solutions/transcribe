@@ -6,8 +6,9 @@ import TranscribeMCP
 import TranscribeMCPHost
 
 /// Settings → Claude (Mac only, §2.1): "Let Claude read transcripts" (off by default), its status, the setup rows for
-/// Claude Code and Claude Desktop, any Claude app waiting for permission (with its code, Allow and Don't Allow), and
-/// the Allowed apps, each with Remove. Read-only access; what Claude reads goes to Anthropic, and the text under the
+/// Claude Code and Claude Desktop (each hands over a one-time setup ticket, so the Claude app added with it is allowed
+/// without a prompt), any Claude app waiting for permission (with its code, Allow and Don't Allow), and the Allowed
+/// apps, each with Remove. Read-only access; what Claude reads goes to Anthropic, and the text under the
 /// card says so.
 struct ClaudeSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
@@ -42,7 +43,7 @@ struct ClaudeSettingsSection: View {
             }
             note(explanation, id: AX.Claude.explanation)
             if on {
-                note("Each Claude app must be allowed once: the first time it tries to read, Transcribe asks you, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. Nothing secret is stored in Claude's settings, but other apps on this Mac that can read your files could use an allowed app's permission, so turn this off when you stop using it.",
+                note("Adding Claude with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. A Claude app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in Claude's settings, but other apps on this Mac that can read your files could use an allowed app's permission, so turn this off when you stop using it.",
                      id: AX.Claude.allowNote)
                 if showDesktopHelp {
                     note("In Claude, open Settings → Developer → Edit Config. Inside the braces after \"mcpServers\", paste the copied text (add a comma if another server is listed there), save, then quit and reopen Claude.",
@@ -185,7 +186,7 @@ struct ClaudeSettingsSection: View {
 
     // MARK: Actions
 
-    /// nil while off.
+    /// nil while off. Each read makes a new one-time setup ticket, so read it once per click, in the action.
     private var setup: ClientSetup? { claude.setup(helperPath: HelperLocation.path) }
 
     private func addToClaudeCode() {
@@ -199,7 +200,7 @@ struct ClaudeSettingsSection: View {
         Task {
             do {
                 if try await ClaudeDesktopInstaller.install(setup) {
-                    showToast("In Claude, click Install. The first time Claude reads, allow it here.", "checkmark")
+                    showToast("In Claude, click Install.", "checkmark")
                 }
             } catch {
                 showDesktopHelp = true

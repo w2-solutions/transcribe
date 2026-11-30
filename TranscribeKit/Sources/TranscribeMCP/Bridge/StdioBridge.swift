@@ -15,8 +15,24 @@ import Foundation
 /// Transcribe) is replaced when every port that answers says, unsigned, that it does not know the client and none
 /// verifies or says otherwise.
 ///
+/// Setup tickets: a helper started with `--ticket` (from Add to Claude Code or Add to Claude Desktop in Transcribe)
+/// pairs without the Allow prompt while the ticket is good (`redeem`): it proves it holds the ticket, and trusts the
+/// pairing only when the app proves the same, so nothing else on a port can stand in for Transcribe. A ticket that is
+/// no longer good is given up for good, and the helper asks the ordinary way.
+///
 /// When every port refuses the connection, the helper may start the app once (`refusedFlow`).
 public actor StdioBridge {
+    /// How `setUp` ended.
+    public enum SetupOutcome: Sendable, Equatable {
+        case allowed, alreadyAllowed, expired, noTicket, denied, notOpen, notSharing, busy, stateUnavailable, failed
+    }
+
+    /// How one try with the ticket ended.
+    private enum Redeemed: Sendable {
+        case allowed(HelperIdentity)
+        case expired, denied, busy, allRefused, notSharing, stateUnavailable, failed
+    }
+
     /// How a refused call ended.
     private enum Outcome: Sendable {
         case answer(Data?)
@@ -51,8 +67,14 @@ public actor StdioBridge {
     private let lostRetryDelay: Duration
     /// Sent as `MCP-Protocol-Version`; set by the client's initialize.
     private var protocolVersion = MCPVersion.latest
-    /// Who this helper speaks for, from initialize's `clientInfo`.
-    private var clientName = ClientName.fallback
+    /// Who this helper speaks for: `--client` when the config gave one, else from initialize's `clientInfo`.
+    private var clientName: String
+    private let nameIsFixed: Bool
+    /// The setup ticket from the command line, until it is spent (`ticketUsable`).
+    private let ticket: String?
+    private var ticketSpent = false
+    /// The try with the ticket that initialize started; calls wait for it, so two exchanges never race.
+    private var settingUp: Task<Void, Never>?
     /// The port that last gave a signed answer: tried first next time.
     private var lastGoodPort: UInt16?
     /// At most one launch per helper process (D16).
@@ -63,7 +85,10 @@ public actor StdioBridge {
     public init(transport: any AppTransport, launcher: any AppLaunching, identities: HelperIdentityStore,
                 ports: [UInt16] = WellKnownPorts.all, serverVersion: String, launchWait: Duration = .seconds(12),
                 switchOffGrace: Duration = .seconds(5), poll: Duration = .milliseconds(250),
-                lostRetryDelay: Duration = .milliseconds(150)) {
+                lostRetryDelay: Duration = .milliseconds(150), clientName: String? = nil, ticket: String? = nil) {
+        self.clientName = clientName ?? ClientName.fallback
+        nameIsFixed = clientName != nil
+        self.ticket = ticket
         self.transport = transport; self.launcher = launcher; self.identities = identities
         self.ports = ports.isEmpty ? WellKnownPorts.all : ports
         self.local = MCPServer(version: serverVersion, library: nil)
@@ -84,7 +109,10 @@ public actor StdioBridge {
         }
         if case .request(_, "initialize", let params) = message {
             protocolVersion = MCPVersion.negotiate(params?["protocolVersion"]?.string)
-            clientName = ClientName.display(clientInfo: params?["clientInfo"])
+            if !nameIsFixed { clientName = ClientName.display(clientInfo: params?["clientInfo"]) }
+            // Claude Desktop starts the helper straight after Install, often long before the first read: use the ticket
+            // now, while it is good. Not awaited, so the handshake never waits for the app.
+            if ticketUsable, settingUp == nil { settingUp = Task { await self.setUpAtStart() } }
         }
         switch await local.handle(line) {
         case .message(let d), .badRequest(let d): return d
@@ -106,12 +134,13 @@ public actor StdioBridge {
 
     /// Pairs, or sends the call, across the ports.
     private func step(_ line: Data, id: RPCID) async -> Step {
+        await settingUp?.value
         let identity: HelperIdentity
         do { identity = try identities.loadOrCreate(name: clientName) } catch {
             Self.note("couldn't save its state")
             return .answer(Self.error(id, BridgeMessages.stateUnavailable))
         }
-        guard let credentials = identity.credentials else { return await pair(line, id: id, identity: identity, again: false) }
+        guard let credentials = identity.credentials else { return await pairFresh(line, id: id, identity: identity, again: false) }
         switch await call(line, credentials: credentials) {
         case .verified(.pairing(.unknown)): return await pairAgain(line, id: id, identity: identity)
         case .verified(let reply): return .answer(render(reply, id: id, identity: noteVerified(reply, identity)))
@@ -137,7 +166,7 @@ public actor StdioBridge {
         do { fresh = try identities.loadOrCreate(name: clientName) } catch {
             return .answer(Self.error(id, BridgeMessages.stateUnavailable))
         }
-        return await pair(line, id: id, identity: fresh, again: false)
+        return await pairFresh(line, id: id, identity: fresh, again: false)
     }
 
     /// Records the first verified 200 or 202 under a pairing; from then on it is never replaced automatically.
@@ -161,7 +190,141 @@ public actor StdioBridge {
         do { fresh = try identities.loadOrCreate(name: clientName) } catch {
             return .answer(Self.error(id, BridgeMessages.stateUnavailable))
         }
-        return await pair(line, id: id, identity: fresh, again: true)
+        return await pairFresh(line, id: id, identity: fresh, again: true)
+    }
+
+    // MARK: - Setup tickets
+
+    /// A ticket that may still work: given on the command line, and not yet taken to an answer by any helper process.
+    private var ticketUsable: Bool {
+        guard let ticket, !ticketSpent else { return false }
+        return !identities.isTicketUsed(ticket)
+    }
+
+    private func spendTicket() {
+        ticketSpent = true
+        if let ticket { identities.markTicketUsed(ticket) }
+    }
+
+    /// At initialize: pairs with the ticket if this Claude app is not paired yet. Never asks the user.
+    private func setUpAtStart() async {
+        guard let identity = try? identities.loadOrCreate(name: clientName), identity.credentials == nil else { return }
+        _ = await redeem(identity)
+    }
+
+    /// `transcribe-mcp pair`: makes sure this Claude app is allowed, using the ticket, and says how it went. A pairing
+    /// that is already there is checked with a ping (which carries nothing); one the app no longer allows is replaced.
+    /// Never asks the user and never starts the app.
+    public func setUp() async -> (SetupOutcome, name: String) {
+        guard ticket != nil else { return (.noTicket, clientName) }
+        var identity: HelperIdentity
+        do { identity = try identities.loadOrCreate(name: clientName) } catch { return (.stateUnavailable, clientName) }
+        if let credentials = identity.credentials {
+            switch await call(Data(#"{"jsonrpc":"2.0","id":0,"method":"ping"}"#.utf8), credentials: credentials) {
+            case .verified(.message), .verified(.accepted):
+                _ = noteVerified(.accepted, identity)
+                return (.alreadyAllowed, clientName)
+            case .verified(.pairing(.denied)): return (.denied, clientName)
+            case .verified: identities.forget(identity)
+            case .unknownEverywhere where !identity.verified: identities.forget(identity)
+            case .allRefused: return (.notOpen, clientName)
+            case .failed(BridgeMessages.notSharing): return (.notSharing, clientName)
+            case .failed, .unknownEverywhere: return (.failed, clientName)
+            }
+            do { identity = try identities.loadOrCreate(name: clientName) } catch { return (.stateUnavailable, clientName) }
+        }
+        guard ticketUsable else { return (.expired, clientName) }
+        switch await redeem(identity) {
+        case .allowed: return (.allowed, clientName)
+        case .expired: return (.expired, clientName)
+        case .denied: return (.denied, clientName)
+        case .busy: return (.busy, clientName)
+        case .allRefused: return (.notOpen, clientName)
+        case .notSharing: return (.notSharing, clientName)
+        case .stateUnavailable: return (.stateUnavailable, clientName)
+        case .failed: return (.failed, clientName)
+        }
+    }
+
+    /// An identity with no pairing: with a ticket that may still work, pairs with it and sends the call; otherwise (or
+    /// when the ticket is no longer good) asks the user, as before.
+    private func pairFresh(_ line: Data, id: RPCID, identity: HelperIdentity, again: Bool) async -> Step {
+        if ticketUsable {
+            switch await redeem(identity) {
+            case .allowed(let paired):
+                guard let credentials = paired.credentials else { break }
+                switch await call(line, credentials: credentials) {
+                case .verified(let reply): return .answer(render(reply, id: id, identity: paired))
+                case .allRefused: return .allRefused
+                case .failed(let text), .unknownEverywhere(let text): return .answer(Self.error(id, text))
+                }
+            case .allRefused: return .allRefused
+            case .stateUnavailable: return .answer(Self.error(id, BridgeMessages.stateUnavailable))
+            case .expired, .denied, .busy, .notSharing, .failed: break
+            }
+        }
+        return await pair(line, id: id, identity: identity, again: again)
+    }
+
+    /// Pairs with the setup ticket, port by port: commit, then reveal with proof of the ticket, with a fresh nonce for
+    /// each port (a revealed nonce is never used again). Only an "allowed" that carries the app's own proof counts:
+    /// anything else that answers does not hold the ticket, so it is not the Transcribe the user clicked in, and the
+    /// next port is tried. "Expired" from one port is believed only once no other port allowed it; then the ticket is
+    /// given up for good.
+    private func redeem(_ identity: HelperIdentity) async -> Redeemed {
+        guard let ticket, ticketUsable else { return .expired }
+        var refused = 0, expired = false, denied = false, busy = false, notServing = false
+        for port in orderedPorts() {
+            let nonce = PairingCrypto.newNonce()
+            let request = PairingRequest(clientID: identity.clientID, clientName: identity.name, publicKey: identity.publicKey,
+                                         commitment: PairingCrypto.commitment(clientID: identity.clientID,
+                                                                              clientPublicKey: identity.publicKey,
+                                                                              clientNonce: nonce))
+            switch await transport.pair(request, port: port) {
+            case .reveal(let appKey, let appNonce):
+                guard let pairing = identity.pinned(appPublicKey: appKey, appNonce: appNonce, clientNonce: nonce)?.pairing,
+                      let proof = PairingCrypto.ticketProof(ticket: ticket, pairing: pairing),
+                      let expected = PairingCrypto.ticketAnswer(ticket: ticket, pairing: pairing) else { continue }
+                let reveal = PairingReveal(clientID: identity.clientID, publicKey: identity.publicKey, clientNonce: nonce,
+                                           ticketProof: proof)
+                switch await transport.reveal(reveal, port: port) {
+                case .allowedByTicket(let answer):
+                    guard PairingCrypto.sameProof(answer, expected) else {
+                        Self.note("a setup answer did not verify")
+                        continue
+                    }
+                    spendTicket()
+                    lastGoodPort = port
+                    Self.note("set up with Transcribe: allowed")
+                    do {
+                        let saved = try identities.pin(identity, appPublicKey: appKey, appNonce: appNonce, clientNonce: nonce)
+                        // The app proved it holds the ticket and allowed this pairing: as good as a verified call.
+                        return .allowed((try? identities.markVerified(saved)) ?? saved)
+                    } catch {
+                        return .stateUnavailable
+                    }
+                case .ticketExpired: expired = true
+                case .status(.denied): denied = true
+                case .notServing: notServing = true
+                default: continue
+                }
+            case .status(.denied): denied = true
+            case .refused: refused += 1
+            case .busy: busy = true
+            case .notServing: notServing = true
+            default: continue
+            }
+        }
+        if refused == ports.count { return .allRefused }
+        if expired {
+            Self.note("set up with Transcribe: the ticket is no longer good")
+            spendTicket()
+            return .expired
+        }
+        if denied { return .denied }
+        if busy { return .busy }
+        if notServing { return .notSharing }
+        return .failed
     }
 
     /// Pairs, commit then reveal (`PairingCrypto`): sends a commitment to a fresh nonce to the first port that answers
@@ -192,7 +355,7 @@ public actor StdioBridge {
             // Something that accepts and never answers may hold this port: keep looking (see `call`).
             case .timedOut: timedOut = true
             case .notServing: notServing = true
-            case .status, .connectionLost, .invalid: continue
+            case .status, .connectionLost, .invalid, .allowedByTicket, .ticketExpired: continue
             }
         }
         if refused == ports.count { return .allRefused }
@@ -226,7 +389,8 @@ public actor StdioBridge {
         case .connectionLost: return Self.error(id, BridgeMessages.connectionLost)
         // The exchange expired, was restarted by another helper for this Claude app, or did not match: the next call
         // gets a signed "unknown" and asks again.
-        case .reveal, .busy, .conflict, .refused, .invalid: return Self.error(id, BridgeMessages.unauthorized)
+        case .reveal, .busy, .conflict, .refused, .invalid, .allowedByTicket, .ticketExpired:
+            return Self.error(id, BridgeMessages.unauthorized)
         }
     }
 

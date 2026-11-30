@@ -66,11 +66,11 @@ final class BridgeEndToEndTests {
         return port
     }
 
-    func bridge(ports: [UInt16], canLaunch: Bool = false) -> StdioBridge {
+    func bridge(ports: [UInt16], canLaunch: Bool = false, clientName: String? = nil, ticket: String? = nil) -> StdioBridge {
         let mac = FakeMac()
         return StdioBridge(transport: URLSessionAppTransport(timeout: 5), launcher: FakeLauncher(mac: mac, canLaunch: canLaunch),
                            identities: state.store, ports: ports, serverVersion: "2.0", launchWait: .milliseconds(200),
-                           switchOffGrace: .milliseconds(100), poll: .milliseconds(10))
+                           switchOffGrace: .milliseconds(100), poll: .milliseconds(10), clientName: clientName, ticket: ticket)
     }
 
     static let getTranscript = request(4, "tools/call", ["name": "get_transcript",
@@ -354,6 +354,82 @@ final class BridgeEndToEndTests {
         let free = try await Self.freePort()
         let reply = await bridge(ports: [free], canLaunch: false).handle(line: listCall)
         #expect(reply.toolText?.text == BridgeMessages.notOpen)
+    }
+
+    // MARK: - Setup tickets
+
+    static let initializeAsCLI = request(1, "initialize", ["protocolVersion": "2025-11-25", "capabilities": [:],
+                                                           "clientInfo": ["name": "cli", "version": "1"]])
+
+    /// Add to Claude Code: the pasted command's `transcribe-mcp pair` allows Claude Code with the ticket, nothing is
+    /// ever shown to the user, and the helper Claude starts afterwards (no ticket, any `clientInfo`) reads at once.
+    @Test func ticketSetupThenReadWithoutAPrompt() async throws {
+        let app = try await startApp()
+        let ticket = app.registry.mintTicket(now: Date())
+        let (outcome, name) = await bridge(ports: [app.port], clientName: "Claude Code", ticket: ticket).setUp()
+        #expect(outcome == .allowed && name == "Claude Code")
+        #expect(app.registry.pendingRequests(now: Date()).isEmpty)
+        #expect(app.registry.allowedClients.map(\.name) == ["Claude Code"])
+        #expect(state.store.load(name: "Claude Code")?.verified == true)
+
+        let session = await run(bridge(ports: [app.port], clientName: "Claude Code"), [Self.initializeAsCLI, listCall])
+        #expect(session[7]?["result"]?["isError"] != true)
+        #expect((session[7]?["result"]?["content"]?[0]?["text"]?.string ?? "").contains("Team sync"))
+        #expect(app.registry.pendingRequests(now: Date()).isEmpty && app.registry.allowedClients.count == 1)
+
+        // Pasting the same command again: already allowed (checked with a ping), and the ticket is not tried again.
+        #expect(await bridge(ports: [app.port], clientName: "Claude Code", ticket: ticket).setUp().0 == .alreadyAllowed)
+        // The ticket worked once: another Claude app holding it is not allowed, and nothing is shown.
+        #expect(await bridge(ports: [app.port], clientName: "Claude Desktop", ticket: ticket).setUp().0 == .expired)
+        #expect(app.registry.allowedClients.count == 1 && app.registry.pendingRequests(now: Date()).isEmpty)
+    }
+
+    /// Add to Claude Desktop: the ticket is in the helper's arguments, and the helper uses it at initialize.
+    @Test func ticketInArgumentsIsUsedAtInitialize() async throws {
+        let app = try await startApp()
+        let helper = bridge(ports: [app.port], clientName: "Claude Desktop", ticket: app.registry.mintTicket(now: Date()))
+        _ = await helper.handle(line: Self.initializeAsCLI)
+        for _ in 0..<200 where app.registry.allowedClients.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(app.registry.allowedClients.map(\.name) == ["Claude Desktop"])
+        let reply = await helper.handle(line: listCall)
+        #expect(reply.toolText?.isError == false)
+        #expect(app.registry.pendingRequests(now: Date()).isEmpty)
+    }
+
+    /// A ticket that is no longer good (here: one Transcribe never made) shows nothing by itself; the first read then
+    /// asks the ordinary way, with a code, and the ticket is never tried again.
+    @Test func deadTicketFallsBackToThePrompt() async throws {
+        let app = try await startApp()
+        let dead = PairingCrypto.newTicket()
+        #expect(await bridge(ports: [app.port], clientName: "Claude Code", ticket: dead).setUp().0 == .expired)
+        #expect(app.registry.pendingRequests(now: Date()).isEmpty && app.registry.allowedClients.isEmpty)
+        #expect(state.store.isTicketUsed(dead))
+
+        let session = await run(bridge(ports: [app.port], clientName: "Claude Code", ticket: dead), [Self.initializeAsCLI, listCall])
+        let pending = try #require(app.registry.pendingRequests(now: Date()).first)
+        #expect(pending.name == "Claude Code")
+        #expect(session[7]?["result"]?["content"]?[0]?["text"] == .string(BridgeMessages.permissionNeeded(code: pending.code)))
+    }
+
+    /// Another Transcribe (another macOS user's, say) holds the earlier port. It does not hold the ticket, so the
+    /// helper does not pair with it and goes on to the one the user clicked in; the other one shows nothing.
+    @Test func ticketSkipsAnotherTranscribeOnAnEarlierPort() async throws {
+        let other = try await startApp()
+        let app = try await startApp()
+        let ticket = app.registry.mintTicket(now: Date())
+        #expect(await bridge(ports: [other.port, app.port], clientName: "Claude Code", ticket: ticket).setUp().0 == .allowed)
+        #expect(app.registry.allowedClients.count == 1)
+        #expect(other.registry.allowedClients.isEmpty && other.registry.pendingRequests(now: Date()).isEmpty)
+        #expect(state.store.load(name: "Claude Code")?.appPublicKey == app.registry.appPublicKey)
+    }
+
+    @Test func setUpSaysWhenTranscribeIsNotOpen() async throws {
+        let port = try await Self.freePort()
+        let ticket = PairingCrypto.newTicket()
+        #expect(await bridge(ports: [port], clientName: "Claude Code", ticket: ticket).setUp().0 == .notOpen)
+        // Not taken to an answer, so it may still be used.
+        #expect(!state.store.isTicketUsed(ticket))
+        #expect(await bridge(ports: [port], clientName: "Claude Code").setUp().0 == .noTicket)
     }
 }
 
