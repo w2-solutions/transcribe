@@ -197,17 +197,20 @@ struct MacSidebar: View {
     /// had not been explained yet. A click shows the explainer, which records nothing from here.
     private var macAudioNote: some View {
         Button { starter.explainWithoutRecording() } label: {
-            HStack(spacing: 5) {
+            // Two lines in a narrow sidebar rather than a cut-off sentence; one line is a capsule.
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: "speaker.wave.2").font(.system(size: 10, weight: .bold))
-                Text(RecordingSourceCopy.needsOKNotice)
+                // A non-breaking hyphen keeps "one-time" together when the line wraps.
+                Text(RecordingSourceCopy.needsOKNotice.replacingOccurrences(of: "-", with: "\u{2011}"))
                     .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(DS.Colour.ink)
             .padding(.horizontal, 9)
-            .frame(height: 24)
-            .background(Capsule(style: .continuous).fill(DS.Colour.neutralFill))
+            .padding(.vertical, 4)
+            .frame(minHeight: 24)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DS.Colour.neutralFill))
             .frame(minHeight: DS.Space.hit)
             .contentShape(Rectangle())
         }

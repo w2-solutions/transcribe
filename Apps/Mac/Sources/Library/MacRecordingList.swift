@@ -101,8 +101,19 @@ struct MacRecordingList: View {
             .focused($listFocused)
             .focusEffectDisabled()
             .onMoveCommand { direction in move(direction, in: order, proxy: proxy) }
+            // Tags… (⌘T): the picker hangs off the recording's row, so the row must be on screen. A recording the
+            // sidebar item or the search hides brings back All Recordings first.
             .onChange(of: selection.tagPickerRequest) { _, id in
-                if let id { withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(rowID(sections, id)) } }
+                guard let id else { return }
+                if !order.contains(where: { $0.id == id }) {
+                    searchText = ""
+                    selection.sidebar = .all
+                }
+                Task { @MainActor in
+                    await Task.yield()
+                    let current = displaySections(query.apply(to: recordings, tags: tagModels))
+                    withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(rowID(current, id)) }
+                }
             }
         }
         .accessibilityElement(children: .contain)

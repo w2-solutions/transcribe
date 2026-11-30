@@ -143,7 +143,8 @@ struct MacVoiceList: View {
                 .foregroundStyle(DS.Colour.secondary)
                 .accessibilityIdentifier(AX.Voices.waitingSection)
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, 12)
     }
 
     /// The privacy sentence (sync-aware) and "Speaker settings".
@@ -231,7 +232,7 @@ struct MacVoiceList: View {
     }
 
     private func waitingRowMain(_ row: WaitingVoiceRow, index i: Int) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             VoiceAvatar(initial: "", slot: row.slot, style: .unnamed, diameter: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(displayName(row))
@@ -241,7 +242,8 @@ struct MacVoiceList: View {
                 Text("\(row.dateText) · \(Text(row.durationText).font(DS.Typo.monoSmall)) recording")
                     .font(DS.Typo.listMeta)
                     .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             LinkButton("Name", font: DS.Typo.listMeta.weight(.semibold)) {

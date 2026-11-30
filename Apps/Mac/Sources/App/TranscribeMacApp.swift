@@ -177,7 +177,7 @@ import TranscribeMCPHost
 
         // The menu bar item: start or stop a recording from any app, open Transcribe or Settings, quit (MacMenuBar).
         MenuBarExtra {
-            MacMenuBarMenu(env: env, shortcuts: shortcuts)
+            MacMenuBarMenu(env: env, shortcuts: shortcuts, selection: selection)
         } label: {
             MacMenuBarLabel(env: env, dictation: shortcuts.dictation)
         }

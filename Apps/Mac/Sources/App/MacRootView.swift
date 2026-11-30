@@ -186,15 +186,21 @@ struct MacRootView: View {
     #endif
 
     #if DEBUG
-    /// Fake-engine screenshot hooks (session only, never saved beyond the fake suite): `TRANSCRIBE_MAC_SIDEBAR` =
-    /// `favourites`, `voices` or `tag:<name>` selects a sidebar item, `TRANSCRIBE_GROUP_BY_TAG=1` turns on Group by
-    /// tag, `TRANSCRIBE_APPEARANCE=dark` draws every window dark (the app's appearance, not the setting). Read only
-    /// with the fake engine.
+    /// Screenshot hooks, read only with the fake engine: `TRANSCRIBE_MAC_SIDEBAR` = `favourites`, `voices` or
+    /// `tag:<name>` selects a sidebar item; `TRANSCRIBE_APPEARANCE=dark` draws every window dark (the app's appearance,
+    /// not the setting). Two change settings, so only in UI-test runs, whose settings are a fresh suite:
+    /// `TRANSCRIBE_GROUP_BY_TAG=1` turns on Group by tag, `TRANSCRIBE_UNNAMED_EXPANDED=1` opens "Unnamed voices",
+    /// `TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN=1` shows "Mac audio needs a one-time OK".
     private func applyScreenshotHooks() {
-        guard env.config.useFakeEngine else { return }
+        guard env.config.useFakeEngine || env.config.uiTesting else { return }
         let environment = ProcessInfo.processInfo.environment
         if environment["TRANSCRIBE_APPEARANCE"] == "dark" { NSApplication.shared.appearance = NSAppearance(named: .darkAqua) }
-        if environment["TRANSCRIBE_GROUP_BY_TAG"] == "1" { env.settings.libraryGroupByTag = true }
+        if env.config.uiTesting {
+            if environment["TRANSCRIBE_GROUP_BY_TAG"] == "1" { env.settings.libraryGroupByTag = true }
+            if environment["TRANSCRIBE_UNNAMED_EXPANDED"] == "1" { env.settings.unnamedVoicesExpanded = true }
+            // As after a shortcut start that fell back to the microphone: the sidebar's one-time OK.
+            if environment["TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN"] == "1" { env.settings.macAudioFallbackSeen = true }
+        }
         guard let item = environment["TRANSCRIBE_MAC_SIDEBAR"] else { return }
         switch item {
         case "favourites": selection.sidebar = .favourites
