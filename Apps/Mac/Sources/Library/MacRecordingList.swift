@@ -48,6 +48,8 @@ struct MacRecordingList: View {
         let tag: Tag?
         let count: Int
         let rows: [DisplayRow]
+        /// Collapsed in Group by tag (D3): only the header draws; its rows are left out of the arrow keys' order.
+        var isCollapsed = false
     }
 
     private var query: LibraryQuery {
@@ -56,7 +58,7 @@ struct MacRecordingList: View {
 
     private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
 
-    /// Grouping applies under All Recordings and Favourites, never inside a tag (redesign §0).
+    /// Grouping applies under All Recordings, never inside a tag (redesign §0).
     private var isGrouped: Bool { env.settings.libraryGroupByTag && selection.sidebar.tagID == nil && !tagModels.isEmpty }
 
     var body: some View {
@@ -105,8 +107,13 @@ struct MacRecordingList: View {
             .onChange(of: selection.tagPickerRequest) { _, id in
                 guard let id else { return }
                 if !order.contains(where: { $0.id == id }) {
-                    searchText = ""
-                    selection.sidebar = .all
+                    if let hidden = sections.first(where: { $0.isCollapsed && $0.rows.contains { $0.recording.id == id } }) {
+                        // Only in collapsed sections: open the first, so the row the picker hangs off is on screen.
+                        env.collapsedTagSections.setCollapsed(hidden.tag?.id, false)
+                    } else {
+                        searchText = ""
+                        selection.sidebar = .all
+                    }
                 }
                 Task { @MainActor in
                     await Task.yield()
@@ -178,8 +185,7 @@ struct MacRecordingList: View {
     private var title: String {
         switch selection.sidebar {
         case .all, .voices: "All Recordings"
-        case .favourites: "Favourites"
-        case .tag(let id): tagModels.first { $0.id == id }?.name ?? "All Recordings"
+        case .tag(let id): tagModels.first { $0.id == id }.map { "\($0.displayEmoji) \($0.title)" } ?? "All Recordings"
         }
     }
 
@@ -281,8 +287,7 @@ struct MacRecordingList: View {
             return "Nothing found for “\(searchText.trimmingCharacters(in: .whitespaces))”."
         }
         switch selection.sidebar {
-        case .favourites: return "No favourites yet."
-        case .tag: return DeviceCopy(platform: .mac).emptyTag(title)
+        case .tag(let id): return DeviceCopy(platform: .mac).emptyTag(tagModels.first { $0.id == id }?.title ?? title)
         case .all, .voices: return "Nothing here yet."
         }
     }
@@ -300,28 +305,36 @@ struct MacRecordingList: View {
         guard isGrouped else {
             return [DisplaySection(id: "all", tag: nil, count: visible.count, rows: make(visible, section: "all"))]
         }
+        let collapsed = env.collapsedTagSections
         return LibraryQuery.groupedByTag(visible, tags: tagModels).map { section in
             let id = section.tag?.id.uuidString ?? "untagged"
             return DisplaySection(id: id, tag: section.tag, count: section.recordings.count,
-                                  rows: make(section.recordings, section: id))
+                                  rows: make(section.recordings, section: id),
+                                  isCollapsed: collapsed.isCollapsed(section.tag?.id))
         }
     }
 
-    /// The recordings in display order, each once (the arrow keys move through these).
+    /// The recordings in display order, each once (the arrow keys move through these). Rows of collapsed sections are
+    /// not on screen, so they are left out; a recording also in an open section stays reachable there.
     private func uniqueOrder(_ sections: [DisplaySection]) -> [Recording] {
         var seen = Set<UUID>()
-        return sections.flatMap(\.rows).map(\.recording).filter { seen.insert($0.id).inserted }
+        return sections.filter { !$0.isCollapsed }.flatMap(\.rows).map(\.recording).filter { seen.insert($0.id).inserted }
     }
 
-    /// The first displayed row of a recording, for scrolling to it.
+    /// The first displayed row of a recording, for scrolling to it (open sections first, then any).
     private func rowID(_ sections: [DisplaySection], _ id: UUID) -> String {
-        sections.flatMap(\.rows).first { $0.recording.id == id }?.id ?? id.uuidString
+        let open = sections.filter { !$0.isCollapsed }.flatMap(\.rows)
+        return (open.first { $0.recording.id == id } ?? sections.flatMap(\.rows).first { $0.recording.id == id })?.id
+            ?? id.uuidString
     }
 
-    /// Each recording's first displayed row index: only that row anchors its tag picker (grouped view repeats rows).
+    /// Each recording's first row on screen: only that row anchors its tag picker (grouped view repeats rows, and a
+    /// collapsed section draws none).
     private func firstRows(_ sections: [DisplaySection]) -> [UUID: Int] {
         var first: [UUID: Int] = [:]
-        for row in sections.flatMap(\.rows) where first[row.recording.id] == nil { first[row.recording.id] = row.index }
+        for row in sections.filter({ !$0.isCollapsed }).flatMap(\.rows) where first[row.recording.id] == nil {
+            first[row.recording.id] = row.index
+        }
         return first
     }
 
@@ -330,7 +343,9 @@ struct MacRecordingList: View {
             ForEach(Array(sections.enumerated()), id: \.element.id) { i, section in
                 if isGrouped {
                     Section {
-                        sectionRows(section, tagsByID: tagsByID, firstRows: firstRows)
+                        if !section.isCollapsed {
+                            sectionRows(section, tagsByID: tagsByID, firstRows: firstRows)
+                        }
                     } header: {
                         sectionHeader(section, index: i)
                     }
@@ -350,32 +365,54 @@ struct MacRecordingList: View {
         }
     }
 
-    /// "Work · 4": a button that selects that tag in the sidebar (which turns grouping off by rule).
+    /// "⌄ 💼 Work · 4": a button that collapses or expands its section (D3), animated, remembered per Mac
+    /// (`env.collapsedTagSections`, never synced). The selected recording stays selected when its section collapses.
+    /// Right-click: Show Only This Tag (selects it in the sidebar, which turns grouping off by rule).
     private func sectionHeader(_ section: DisplaySection, index i: Int) -> some View {
-        let name = section.tag?.name
+        let title = section.tag?.title
+        let collapsed = section.isCollapsed
         return Button {
-            if let id = section.tag?.id { selection.sidebar = .tag(id) }
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                env.collapsedTagSections.toggle(section.tag?.id)
+            }
         } label: {
-            HStack(spacing: 0) {
-                Text((name ?? TagCopy.noTag).uppercased())
+            HStack(spacing: 6) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(DS.Colour.tertiary)
+                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .frame(width: 10)
+                if let tag = section.tag {
+                    Text(tag.displayEmoji)
+                        .font(.system(size: 13))
+                        .frame(width: 18)
+                }
+                Text(title ?? TagCopy.noTag)
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(DS.Colour.secondary)
-                Text(" · \(section.count)")
+                    .lineLimit(1)
+                Text("\(section.count)")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(DS.Colour.tertiary)
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.3)
-            .padding(.horizontal, 12)
-            .frame(height: 28)
+            .padding(.horizontal, 10)
+            .frame(height: 30)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(DS.Colour.ground)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(section.tag == nil)
-        .accessibilityLabel(TagCopy.sectionAccessibilityLabel(name, count: section.count))
-        .accessibilityHint(section.tag == nil ? "" : TagCopy.sectionAccessibilityHint)
-        .accessibilityAddTraits(.isHeader)
+        .contextMenu {
+            if let id = section.tag?.id {
+                Button("Show Only This Tag") { selection.sidebar = .tag(id) }
+            }
+        }
+        .help(collapsed ? "Show these recordings" : "Hide these recordings")
+        .accessibilityLabel(TagCopy.sectionAccessibilityLabel(title, count: section.count))
+        .accessibilityValue(TagCopy.sectionAccessibilityValue(isCollapsed: collapsed))
+        .accessibilityHint(TagCopy.sectionAccessibilityHint(isCollapsed: collapsed))
+        .accessibilityAddTraits([.isHeader, .isButton])
         .accessibilityIdentifier(AX.Library.section(i))
     }
 
@@ -400,7 +437,7 @@ struct MacRecordingList: View {
                             onTagTap: { selection.sidebar = .tag($0) },
                             onOpen: { open(recording) })
             .recordingRowActions(recording: recording, tags: rowTags, allTags: tags,
-                                 onRename: { renaming = Renaming(id: recording.id, title: recording.title ?? "") },
+                                 onRename: { rename(recording) },
                                  onTagsPicker: { selection.tagPickerRequest = recording.id },
                                  onDelete: { pendingDelete = recording.id },
                                  onError: { errorText = LibraryErrors.message(for: $0) })
@@ -442,6 +479,24 @@ struct MacRecordingList: View {
         listFocused = true
     }
 
+    /// Rename… (round 2, D1): selects the recording and turns its transcript's title into a field in place. A
+    /// recording with no transcript to show (one being captured) falls back to the Rename alert.
+    private func rename(_ recording: Recording) {
+        let id = recording.id
+        if TranscriptCommands.requestRename(recordingID: id) { return }
+        let fallback = Renaming(id: id, title: recording.title ?? "")
+        guard recording.stage != .capturing else { renaming = fallback; return }
+        selection.recording = id
+        Task { @MainActor in
+            // The transcript appears a frame or two after the selection changes.
+            for _ in 0..<20 {
+                try? await Task.sleep(for: .milliseconds(25))
+                if TranscriptCommands.requestRename(recordingID: id) { return }
+            }
+            renaming = fallback
+        }
+    }
+
     private func saveRename() {
         guard let renaming else { return }
         let title = renaming.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -469,7 +524,7 @@ struct MacRecordingList: View {
     }
 }
 
-/// A row as a drag source (redesign §3.10): onto a sidebar tag or Favourites inside Transcribe, or into another app
+/// A row as a drag source (redesign §3.10): onto a sidebar tag inside Transcribe, or into another app
 /// as the transcript with speakers and times. The text is worked out when the drag starts, and only for a finished
 /// transcript. The preview is the title on a small glass capsule.
 private struct RecordingDragSource: ViewModifier {

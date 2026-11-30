@@ -43,9 +43,16 @@ struct MacRootView: View {
         } content: {
             contentColumn
                 .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
-                // The record control and the Settings gear sit over the list column, so both stay with the sidebar
-                // collapsed (redesign §3.2). The detail column owns its own items (Share, ⋯, Copy).
-                .toolbar { listToolbar }
+                // The record control floats at the bottom centre of the list column (round 2, D6: the Voice Memos
+                // place, and the iPhone's), so it stays with the sidebar collapsed; while recording the live strip
+                // takes its place. A bar, not an overlay: the list's content is inset and its last row never hides
+                // behind it. The detail column owns the toolbar's items (Share, ⋯, Copy).
+                .safeAreaBar(edge: .bottom, spacing: 0) {
+                    MacRecordDock(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
+                }
+                // The list column's toolbar is empty now, but it must still claim its width: without an item of its
+                // own, the detail column's leading items (the transcript's title) slide over the list column.
+                .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }
         } detail: {
             NavigationStack(path: $router.path) {
                 detailRoot
@@ -192,34 +199,49 @@ struct MacRootView: View {
     #endif
 
     #if DEBUG
-    /// Screenshot hooks, read only with the fake engine: `TRANSCRIBE_MAC_SIDEBAR` = `favourites`, `voices` or
-    /// `tag:<name>` selects a sidebar item; `TRANSCRIBE_APPEARANCE=dark` or `light` draws every window so (the app's
-    /// appearance, not the setting), whatever the Mac's own appearance. Two change settings, so only in UI-test runs, whose settings are a fresh suite:
-    /// `TRANSCRIBE_GROUP_BY_TAG=1` turns on Group by tag, `TRANSCRIBE_UNNAMED_EXPANDED=1` opens "Unnamed voices",
-    /// `TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN=1` shows "Mac audio needs a one-time OK".
+    /// Screenshot hooks, read only with the fake engine: `TRANSCRIBE_MAC_SIDEBAR` = `voices` or `tag:<title>` (a tag's
+    /// title, with or without its emoji) selects a sidebar item; `TRANSCRIBE_APPEARANCE=dark` or `light` draws every
+    /// window so (the app's appearance, not the setting), whatever the Mac's own appearance. Some change settings, so
+    /// only in UI-test runs, whose settings are a fresh suite: `TRANSCRIBE_GROUP_BY_TAG=1` turns on Group by tag,
+    /// `TRANSCRIBE_COLLAPSED_TAGS=<title>,…` collapses those tag sections (`untagged` is "No tag"),
+    /// `TRANSCRIBE_UNNAMED_EXPANDED=1` opens "Unnamed voices", `TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN=1` shows "Mac audio
+    /// needs a one-time OK". `TRANSCRIBE_MAC_SELECT=<index>` selects that recording (newest first), so its transcript
+    /// shows beside the list.
     private func applyScreenshotHooks() {
         guard env.config.useFakeEngine || env.config.uiTesting else { return }
+        DebugWindowSnapshot.scheduleIfAsked()
         let environment = ProcessInfo.processInfo.environment
         switch environment["TRANSCRIBE_APPEARANCE"] {
         case "dark": NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         case "light": NSApplication.shared.appearance = NSAppearance(named: .aqua)
         default: break
         }
+        let tags = (try? env.container.mainContext.fetch(FetchDescriptor<Tag>())) ?? []
+        func tag(named name: String) -> Tag? { tags.first { Folder.sameTag($0.name, name) } }
         if env.config.uiTesting {
             if environment["TRANSCRIBE_GROUP_BY_TAG"] == "1" { env.settings.libraryGroupByTag = true }
+            if let list = environment["TRANSCRIBE_COLLAPSED_TAGS"] {
+                for name in list.split(separator: ",").map(String.init) {
+                    if name == "untagged" { env.collapsedTagSections.setCollapsed(nil, true) }
+                    else if let t = tag(named: name) { env.collapsedTagSections.setCollapsed(t.id, true) }
+                }
+            }
             if environment["TRANSCRIBE_UNNAMED_EXPANDED"] == "1" { env.settings.unnamedVoicesExpanded = true }
             // As after a shortcut start that fell back to the microphone: the sidebar's one-time OK.
             if environment["TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN"] == "1" { env.settings.macAudioFallbackSeen = true }
         }
-        guard let item = environment["TRANSCRIBE_MAC_SIDEBAR"] else { return }
-        switch item {
-        case "favourites": selection.sidebar = .favourites
-        case "voices": selection.sidebar = .voices
-        default:
-            guard item.hasPrefix("tag:") else { return }
-            let name = String(item.dropFirst(4))
-            let tags = (try? env.container.mainContext.fetch(FetchDescriptor<Tag>())) ?? []
-            if let tag = tags.first(where: { $0.name == name }) { selection.sidebar = .tag(tag.id) }
+        if let item = environment["TRANSCRIBE_MAC_SIDEBAR"] {
+            if item == "voices" {
+                selection.sidebar = .voices
+            } else if item.hasPrefix("tag:"), let t = tag(named: String(item.dropFirst(4))) {
+                selection.sidebar = .tag(t.id)
+            }
+        }
+        if let raw = environment["TRANSCRIBE_MAC_SELECT"], let index = Int(raw) {
+            var d = FetchDescriptor<Recording>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+            d.fetchLimit = index + 1
+            let recordings = (try? env.container.mainContext.fetch(d)) ?? []
+            if recordings.indices.contains(index) { selection.recording = recordings[index].id }
         }
     }
     #endif
@@ -266,9 +288,6 @@ struct MacRootView: View {
         EmptyDetailText(voices: selection.sidebar == .voices)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
-        // Keeps the list column's record control and gear over the list column, where they sit while a transcript
-        // (whose own items fill the detail's toolbar) is showing.
-        .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(AX.Mac.detailEmpty)
     }
@@ -323,34 +342,7 @@ struct MacRootView: View {
         router.path = []
     }
 
-    // MARK: Toolbar
-
-    /// Over the list column, trailing: the record control (or, while recording, the live strip with its stop button),
-    /// then the Settings gear in its own glass group.
-    @ToolbarContentBuilder private var listToolbar: some ToolbarContent {
-        // Pushes the items to the list column's trailing edge, whatever the record control's width.
-        ToolbarSpacer(.flexible, placement: .primaryAction)
-        if env.recorder.isActive {
-            ToolbarItem(placement: .primaryAction) {
-                MacToolbarLiveStrip()
-            }
-            .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .primaryAction) {
-                MacRecordControl(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
-            }
-            // Its own capsule, as the live strip that takes its place has.
-            .sharedBackgroundVisibility(.hidden)
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            SettingsLink {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .help("Settings (⌘,)")
-            .accessibilityIdentifier(AX.Mac.settingsButton)
-        }
-    }
+    // MARK: Record dock
 
     /// The record control: records with this Mac's current source.
     private func record() { starter.start(origin: .recordControl) }

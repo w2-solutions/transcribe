@@ -5,7 +5,7 @@ import TranscribeKit
 
 /// What the Mac sidebar has selected (redesign §3.3).
 enum SidebarItem: Hashable {
-    case all, favourites
+    case all
     case tag(UUID)
     case voices
 
@@ -13,7 +13,6 @@ enum SidebarItem: Hashable {
     var libraryFilter: LibraryFilter? {
         switch self {
         case .all: .all
-        case .favourites: .favourites
         case .tag(let id): .tag(id)
         case .voices: nil
         }

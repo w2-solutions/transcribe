@@ -4,10 +4,11 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac sidebar (redesign §3.3): Library (All Recordings, Favourites), Tags (one row per tag by name, with "+" in
-/// the header) and People (Voices). No counts anywhere: the list column's header carries the count. The footer stacks,
-/// each line only while its rule says: the update reminder, "Mac audio needs a one-time OK", "Shortcuts need
-/// permission", the always-on chip, and the privacy or iCloud status line (a button that opens Settings at iCloud).
+/// The Mac sidebar (redesign §3.3, round 2): Library (All Recordings), Tags (one row per tag by title, each with its
+/// emoji, "+" in the header) and People (Voices). No counts anywhere: the list column's header carries the count. The
+/// footer stacks, each line only while its rule says: the update reminder, "Mac audio needs a one-time OK", "Shortcuts
+/// need permission", the always-on chip, the Settings row (always; round 2, D6) and the privacy or iCloud status line
+/// (a button that opens Settings at iCloud).
 struct MacSidebar: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
@@ -23,6 +24,8 @@ struct MacSidebar: View {
     @State private var renaming: TagNameEdit?
     @State private var merging: TagMergeRequest?
     @State private var pendingDelete: TagDeleteRequest?
+    /// The tag whose Change Emoji… popover is open.
+    @State private var emojiEditing: UUID?
     @State private var errorText: String?
     @State private var statusHovered = false
 
@@ -74,6 +77,9 @@ struct MacSidebar: View {
             // Deleted by sync while its prompt is open: close the prompt.
             if let id = pendingDelete?.id, !ids.contains(id) { pendingDelete = nil }
             if let id = renaming?.id, !ids.contains(id) { renaming = nil }
+            if let id = emojiEditing, !ids.contains(id) { emojiEditing = nil }
+            // Forget collapsed sections of tags that are gone (per device, never synced).
+            env.collapsedTagSections.prune(existing: ids)
             if let merge = merging, !ids.contains(merge.id) || !ids.contains(merge.intoID) { merging = nil }
         }
         // A tag chip in a transcript ("Show recordings tagged …") asks for the Library filtered by it.
@@ -97,10 +103,6 @@ struct MacSidebar: View {
                 Label("All Recordings", systemImage: "waveform")
                     .tag(SidebarItem.all)
                     .accessibilityIdentifier(AX.Mac.sidebarAll)
-                Label("Favourites", systemImage: "star")
-                    .tag(SidebarItem.favourites)
-                    .modifier(FavouritesDropTarget())
-                    .accessibilityIdentifier(AX.Mac.sidebarFavourites)
             }
             Section {
                 tagRows
@@ -127,12 +129,20 @@ struct MacSidebar: View {
         TagSidebarRow(tag: tag)
             .tag(SidebarItem.tag(tag.id))
             .contextMenu {
-                Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.name, text: tag.name) }
+                Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.title, text: tag.title) }
                     .accessibilityIdentifier(AX.Mac.sidebarTagRename(i))
+                Button("Change Emoji…") { emojiEditing = tag.id }
+                    .accessibilityIdentifier(AX.Mac.sidebarTagEmoji(i))
+                Divider()
                 Button("Delete…", role: .destructive) {
-                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.name, count: count)
+                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.title, count: count)
                 }
                 .accessibilityIdentifier(AX.Mac.sidebarTagDelete(i))
+            }
+            .popover(isPresented: Binding(get: { emojiEditing == tag.id },
+                                          set: { if !$0, emojiEditing == tag.id { emojiEditing = nil } }),
+                     arrowEdge: .trailing) {
+                TagEmojiPicker(emoji: emojiBinding(tag), title: tag.title, onPick: { emojiEditing = nil })
             }
             .accessibilityIdentifier(AX.Mac.sidebarTag(i))
     }
@@ -158,6 +168,7 @@ struct MacSidebar: View {
             if env.macAudioAvailable, env.settings.macAudioNeedsOK, !env.recorder.isActive { macAudioNote }
             ShortcutsReminder()
             if env.settings.alwaysOn { AlwaysOnSidebarChip() }
+            SidebarSettingsRow()
             statusLine
         }
         .padding(.horizontal, 10)
@@ -270,8 +281,11 @@ struct MacSidebar: View {
         newTag = nil
         let name = edit.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
+        // An emoji typed first is the tag's own; else the keyword table's suggestion ("Work" → 💼), when it has one.
+        // With neither the tag draws its stable default (`Folder.displayEmoji`).
+        let parts = TagName.split(name)
         do {
-            let id = try env.store.createTag(name: name)
+            let id = try env.store.createTag(name: name, emoji: parts.emoji ?? TagName.keywordEmoji(parts.title))
             selection.sidebar = .tag(id)
         } catch {
             errorText = LibraryErrors.message(for: error)
@@ -318,6 +332,13 @@ struct MacSidebar: View {
 
     // MARK: Bindings
 
+    /// The tag's own emoji; nil clears it, so the default draws (`setTagEmoji`).
+    private func emojiBinding(_ tag: Tag) -> Binding<String?> {
+        Binding(get: { tag.emoji }, set: { emoji in
+            do { try env.store.setTagEmoji(id: tag.id, emoji: emoji) } catch { errorText = LibraryErrors.message(for: error) }
+        })
+    }
+
     private func present<T>(_ value: Binding<T?>) -> Binding<Bool> {
         Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
     }
@@ -329,14 +350,20 @@ struct MacSidebar: View {
     }
 }
 
-/// One tag row: the tag glyph and its name; while a recording is dragged over it, the selected tag chip's ink fill
-/// (adding the tag on drop).
+/// One tag row: its emoji (its own or its default) in the icon's place and its title; while a recording is dragged
+/// over it, the selected tag chip's ink fill (adding the tag on drop).
 private struct TagSidebarRow: View {
     let tag: Tag
     @State private var isTargeted = false
 
     var body: some View {
-        Label(tag.name, systemImage: "tag")
+        Label {
+            Text(tag.title)
+        } icon: {
+            Text(tag.displayEmoji)
+                .font(.system(size: 13))
+                .accessibilityHidden(true)
+        }
             .lineLimit(1)
             .modifier(OnInkWhileTargeted(isTargeted: isTargeted))
             .background {
@@ -345,7 +372,7 @@ private struct TagSidebarRow: View {
                 }
             }
             .modifier(TagDropTarget(tagID: tag.id, isTargeted: $isTargeted))
-            .accessibilityLabel(TagCopy.chipLabel(tag.name))
+            .accessibilityLabel(TagCopy.chipLabel(tag.title))
     }
 }
 
@@ -416,15 +443,29 @@ private struct TagDropTarget: ViewModifier {
     }
 }
 
-/// Favourites as a drop target: recordings dropped on it become favourites. All Recordings takes no drop.
-private struct FavouritesDropTarget: ViewModifier {
-    @Environment(AppEnvironment.self) private var env
+/// "Settings" at the foot of the sidebar (round 2, D6), above the privacy line: where a Mac app's window-level
+/// settings entry sits (Music, Mail, Notes put theirs in the sidebar's foot), always in reach and never competing with
+/// the record key. The app menu's Settings… and ⌘, stay.
+private struct SidebarSettingsRow: View {
+    @State private var hovered = false
 
-    func body(content: Content) -> some View {
-        content.dropDestination(for: RecordingDragItem.self) { items, _ in
-            guard !items.isEmpty else { return false }
-            for item in items { try? env.store.setFavourite(id: item.id, true) }
-            return true
+    var body: some View {
+        SettingsLink {
+            Label("Settings", systemImage: "gearshape")
+                .font(DS.Typo.listBody)
+                .foregroundStyle(hovered ? DS.Colour.ink : DS.Colour.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .frame(height: 28)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(hovered ? DS.Colour.neutralFill : Color.clear)
+                }
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("Settings (⌘,)")
+        .accessibilityIdentifier(AX.Mac.settingsButton)
     }
 }

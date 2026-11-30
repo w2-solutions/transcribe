@@ -3,14 +3,44 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The toolbar's one record control (redesign §3.5.1): the record key itself, prominent, with "Record" beside it, in a
-/// capsule the size of the live strip that replaces it while recording. A click records with this Mac's source
-/// through `MacRecordingStarter`; touch and hold (or the chevron) opens its menu: pick another source (remembered,
-/// then recorded with), import audio, or turn on always-on listening. Without Mac audio it is a plain button with no
-/// menu.
+/// The main window's one record control (round 2, D6): floating on glass at the bottom centre of the list column, the
+/// place Voice Memos uses and the iPhone Library's dock has. Idle it is the app's record key at window size with an
+/// attached chevron; while recording, the live strip with its stop button takes the same place.
 ///
-/// It is a custom toolbar view drawn by SwiftUI (`RecordKeyMark`), never a toolbar image: AppKit greyed the image
-/// label whenever another app was in front, which is exactly when a call is recorded.
+/// Placed by `MacRootView` in a `safeAreaBar(edge: .bottom)` over the list column (recordings and voices), so the
+/// list's content is inset and its last row is never hidden behind it.
+struct MacRecordDock: View {
+    let onRecord: () -> Void
+    let onPick: (CaptureSources) -> Void
+    let onImport: () -> Void
+
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if env.recorder.isActive {
+                MacLiveStripDock()
+                    .transition(.blurReplace)
+            } else {
+                MacRecordControl(onRecord: onRecord, onPick: onPick, onImport: onImport)
+                    .transition(.blurReplace)
+            }
+        }
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: env.recorder.isActive)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8)
+        .padding(.bottom, 16)
+    }
+}
+
+/// The record key and its chevron (D6). A click on the key records with this Mac's source through
+/// `MacRecordingStarter`; the chevron (`mac.toolbar.record.menu`) or a right-click on the key opens the menu: pick
+/// another source (remembered, then recorded with), import audio, or turn on always-on listening. Without Mac audio
+/// there is no chevron and the menu has no sources (a right-click still offers Import and Always-On).
+///
+/// Drawn by SwiftUI (`RecordKey`), so it stays in colour in an inactive window, which is exactly when a call is
+/// recorded. The key and the chevron share one glass container, so they read as one attached control.
 struct MacRecordControl: View {
     let onRecord: () -> Void
     let onPick: (CaptureSources) -> Void
@@ -19,93 +49,79 @@ struct MacRecordControl: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacRecordingStarter.self) private var starter
     @Environment(MacSelection.self) private var selection
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
+
+    /// The key's ring, about 52 pt (the window-size key is 58).
+    static let keyScale: CGFloat = 0.9
+    static let chevronSide: CGFloat = 28
+    static let chevronGap: CGFloat = 4
 
     var body: some View {
         let source = env.recordingSource
         let blocked = starter.isBlockedByDictation
         let help = blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source)
-        HStack(spacing: 0) {
-            if env.macAudioAvailable {
-                Menu {
-                    menuContent
-                } label: {
-                    face
-                } primaryAction: {
-                    onRecord()
+        // The key itself sits on the column's centre line; the chevron hangs off its trailing side, balanced by an
+        // empty slot of the same width on the other side, so the control reads as centred however wide the column is.
+        GlassEffectContainer(spacing: 6) {
+            HStack(spacing: Self.chevronGap) {
+                if env.macAudioAvailable {
+                    Color.clear.frame(width: Self.chevronSide, height: Self.chevronSide).accessibilityHidden(true)
                 }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(help)
-                .accessibilityLabel("Start recording")
-                .accessibilityValue(RecordingSourceCopy.title(source))
-                .accessibilityIdentifier(AX.Mac.toolbarRecordSourceMenu)
-                // The same menu on a click, for people who never touch and hold.
-                Menu {
-                    menuContent
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(DS.Colour.secondary)
-                        .frame(width: 22, height: 30)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.button)
-                .buttonStyle(.plain)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .help(RecordingSourceCopy.recordFromTitle)
-                .accessibilityLabel(RecordingSourceCopy.recordFromTitle)
-                .accessibilityIdentifier(AX.Mac.toolbarRecordMenu)
-            } else {
-                Button(action: onRecord) { face }
-                    .buttonStyle(.plain)
+                key(blocked: blocked)
                     .help(help)
-                    .accessibilityLabel("Start recording")
-                    .accessibilityIdentifier(AX.Mac.toolbarRecord)
+                    .accessibilityValue(env.macAudioAvailable ? RecordingSourceCopy.title(source) : "")
+                    .accessibilityIdentifier(env.macAudioAvailable ? AX.Mac.toolbarRecordSourceMenu : AX.Mac.toolbarRecord)
+                if env.macAudioAvailable {
+                    chevron
+                        .disabled(blocked)
+                }
             }
         }
-        .padding(.trailing, env.macAudioAvailable ? 4 : 10)
-        .frame(height: 30)
-        .background {
-            Capsule(style: .continuous)
-                .fill(DS.Colour.neutralFill.opacity(isHovered ? 1 : 0.6))
-        }
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .onHover { isHovered = $0 }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
-        .disabled(blocked)
     }
 
-    /// The key and "Record": the app's record key at 24 pt, in colour whatever the window's state.
-    private var face: some View {
-        HStack(spacing: 7) {
-            RecordKeyMark(diameter: 24)
-            Text(RecordingSourceCopy.recordTitle)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.ink)
+    private func key(blocked: Bool) -> some View {
+        let full = RecordKeyGeometry.window.hit
+        let mode: RecordKey.Mode = starter.isStarting ? .starting : (blocked ? .disabled : .idle)
+        return RecordKey(mode: mode, size: .window, levels: nil, label: "Start recording", action: onRecord)
+            .longPressMenu { menuContent }
+            .scaleEffect(Self.keyScale)
+            .frame(width: full * Self.keyScale, height: full * Self.keyScale)
+    }
+
+    /// The menu on a click, for people who never right-click: a small glass disc attached to the key.
+    private var chevron: some View {
+        Menu {
+            menuContent
+        } label: {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(DS.Colour.secondary)
+                .frame(width: Self.chevronSide, height: Self.chevronSide)
+                .contentShape(Circle())
         }
-        .padding(.leading, 3)
-        .padding(.trailing, 4)
-        .frame(height: 30)
-        .contentShape(Capsule())
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help(RecordingSourceCopy.recordFromTitle)
+        .accessibilityLabel(RecordingSourceCopy.recordFromTitle)
+        .accessibilityIdentifier(AX.Mac.toolbarRecordMenu)
     }
 
     @ViewBuilder private var menuContent: some View {
-        let current = env.settings.recordingSource
-        Section(RecordingSourceCopy.recordFromTitle) {
-            ForEach(RecordSourceOrder.all, id: \.self) { option in
-                Toggle(isOn: Binding(get: { current == option }, set: { if $0 { onPick(option) } })) {
-                    Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
+        if env.macAudioAvailable {
+            let current = env.settings.recordingSource
+            Section(RecordingSourceCopy.recordFromTitle) {
+                ForEach(RecordSourceOrder.all, id: \.self) { option in
+                    Toggle(isOn: Binding(get: { current == option }, set: { if $0 { onPick(option) } })) {
+                        Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
+                    }
+                    .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))
                 }
-                .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))
             }
+            .disabled(env.recorder.isActive)
+            Divider()
         }
-        .disabled(env.recorder.isActive)
-        Divider()
         Button("Import Audio…", action: onImport)
             .keyboardShortcut("o")
         if AlwaysOnMenuItem.isOffered(env) {
@@ -114,28 +130,47 @@ struct MacRecordControl: View {
     }
 }
 
-/// While recording, the toolbar's live strip (redesign §3.5.2): bars, elapsed time and a stop button. A click on the
-/// strip brings the Recording window to the front.
-struct MacToolbarLiveStrip: View {
+/// While recording, in the record key's place (D6): the live strip (bars, elapsed time, a chevron; a click brings the
+/// Recording window to the front) and a stop button beside it, in one glass container.
+struct MacLiveStripDock: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(MacRecordingStarter.self) private var starter
     @Environment(MacWindowOpener.self) private var opener
+    @State private var stopHovered = false
 
     var body: some View {
         let recorder = env.recorder
         let isPaused: Bool = if case .paused = recorder.state { true } else { false }
-        LiveStrip(size: .toolbar, isPaused: isPaused,
-                  elapsed: DisplayFormat.duration(recorder.elapsed),
-                  spokenElapsed: DisplayFormat.spokenDuration(recorder.elapsed),
-                  levels: recorder,
-                  onShow: {
-                      router.presentRecording()
-                      opener.open("recording")
-                  },
-                  onStop: { Task { await starter.stop() } },
-                  stopAccessibilityID: AX.Mac.toolbarStop)
-            .accessibilityIdentifier(AX.Mac.toolbarRecordingPill)
+        GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                LiveStrip(size: .dock, isPaused: isPaused,
+                          elapsed: DisplayFormat.duration(recorder.elapsed),
+                          spokenElapsed: DisplayFormat.spokenDuration(recorder.elapsed),
+                          levels: recorder,
+                          onShow: {
+                              router.presentRecording()
+                              opener.open("recording")
+                          },
+                          onStop: nil)
+                    .help("Show the recording")
+                    .accessibilityIdentifier(AX.Mac.toolbarRecordingPill)
+                Button { Task { await starter.stop() } } label: {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(DS.Colour.record)
+                        .frame(width: 16, height: 16)
+                        .frame(width: 48, height: 48)
+                        .background(Circle().fill(DS.Colour.neutralFill.opacity(stopHovered ? 1 : 0.6)))
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .onHover { stopHovered = $0 }
+                .help("Stop Recording (⌘.)")
+                .accessibilityLabel("Stop recording")
+                .accessibilityIdentifier(AX.Mac.toolbarStop)
+            }
+        }
     }
 }
 
