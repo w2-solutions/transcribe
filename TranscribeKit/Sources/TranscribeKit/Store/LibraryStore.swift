@@ -747,6 +747,9 @@ public final class LibraryStore: LibraryStoring {
         // Captured before any change: the person this voice was labelled as, and the person it was suggested as.
         let previous = (s.label == .autoLabelled || s.label == .named) ? s.profile : nil
         let priorSuggestion = s.label == .suggested ? s.suggestedProfileID : nil
+        // The slot the user saw the speaker in (an unnamed speaker moves off a named person's colour at display time),
+        // so a new person keeps that colour when it is free.
+        let drawnSlot = r.displaySlots[s.key] ?? s.colourSlot
         let result: NameResult
         var changedProfile: VoiceProfile?
 
@@ -756,7 +759,7 @@ public final class LibraryStore: LibraryStoring {
             if remember, let q = priorSuggestion, let suggested = try? profile(q) { addNegative(to: suggested, from: s) }
             if remember && s.canBeRemembered && s.source != .mixed, let vector = s.vector, let modelKey = s.embeddingModelKey {
                 let owned = Set(try allProfiles().map(\.colourSlot))
-                let slot = ColourAssigner.slotForNewProfile(speakerSlot: s.colourSlot, profileSlots: owned)
+                let slot = ColourAssigner.slotForNewProfile(speakerSlot: drawnSlot, profileSlots: owned)
                 let p = VoiceProfile(name: name, colourSlot: slot, embeddingModelKey: modelKey, now: clock.now)
                 context.insert(p)
                 let clip = firstClip(for: s.key, in: r)

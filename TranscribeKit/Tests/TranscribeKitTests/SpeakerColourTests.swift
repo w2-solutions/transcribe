@@ -93,6 +93,27 @@ struct SpeakerColourTests {
         #expect(SpeakerSlots.isDefault(try h.store.profile(try #require(next.profileID)).colourSlot))
     }
 
+    /// A speaker drawn away from its stored slot (a person's colour was changed to it) keeps the colour it was drawn in
+    /// when it is named as a new person and nobody owns that colour (`ColourAssigner.slotForNewProfile`'s promise).
+    @Test func aNewPersonKeepsTheColourTheSpeakerWasDrawnIn() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let c = try h.recording(ID.recordingC)
+        // A third, unnamed speaker on slot 0, so C's S2 cannot move to 0 when Liam takes its slot.
+        let s3 = RecordingSpeaker(key: "S3", ordinal: 3, colourSlot: 0)
+        h.context.insert(s3)
+        s3.recording = c
+        try h.context.save()
+        try h.store.setProfileColour(profileID: ID.liam, slot: 1)
+        #expect(c.displaySlots == ["S1": 1, "S2": 2, "S3": 0])
+        #expect(try #require(c.speaker("S2")).colourSlot == 1, "stored slot untouched")
+
+        let result = try h.store.nameSpeaker(recordingID: ID.recordingC, key: "S2", as: .newPerson(name: "Sam"), remember: true)
+        let sam = try h.store.profile(try #require(result.profileID))
+        #expect(sam.colourSlot == 2, "drawn in 2 before naming, so Sam is 2 (not the lowest free, 0)")
+        #expect(try h.recording(ID.recordingC).displaySlots == ["S1": 1, "S2": 2, "S3": 0])
+    }
+
     @Test func everySpeakerAndProfileSlotTheStoreAssignsIsADefault() throws {
         let h = try seeded()
         defer { h.cleanup() }
