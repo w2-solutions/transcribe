@@ -373,13 +373,6 @@ public enum DictationHUD {
                                                                detail: "Open Transcribe once to add Mac audio.",
                                                                tone: .record, seconds: 4, action: .openApp)
 
-    /// The older wording without the source, kept so existing callers compile; use `meetingStarted(bindings:source:)`.
-    /// To be removed once no caller is left (F2).
-    public static func meetingStarted(bindings: ShortcutBindings) -> HUDMessage {
-        HUDMessage(symbol: "record.circle.fill", title: "Recording started",
-                   detail: bindings.toggleRecording.map { "Press \($0.display) again to stop" }, tone: .record, seconds: 2.5)
-    }
-
     public static let meetingSaved = HUDMessage(symbol: "checkmark.circle", title: "Recording saved",
                                                 detail: "Transcribing on this Mac", seconds: 2.5)
 

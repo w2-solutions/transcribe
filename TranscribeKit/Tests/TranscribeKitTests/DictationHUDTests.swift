@@ -82,8 +82,6 @@ import Testing
         #expect(granted.title == "Microphone is on")
         #expect(granted.detail == "Hold fn X and speak.")
         #expect(granted.seconds == 2.5)
-        #expect(DictationHUD.meetingStarted(bindings: Self.defaults).title == "Recording started")
-        #expect(DictationHUD.meetingStarted(bindings: Self.defaults).detail == "Press fn Z again to stop")
         #expect(DictationHUD.meetingSaved.title == "Recording saved")
         #expect(DictationHUD.meetingSaved.detail == "Transcribing on this Mac")
         #expect(DictationHUD.notReady.title == "Transcribe is starting…")
@@ -121,7 +119,6 @@ import Testing
         #expect(Self.message(.tooShortHint(.hold), holdOnly).title == "Hold fn X while you speak")
         #expect(Self.message(.tooShortHint(.hold), holdOnly).detail == nil)
         #expect(Self.message(.micJustGranted, Self.allOff).detail == nil)
-        #expect(DictationHUD.meetingStarted(bindings: Self.allOff).detail == nil)
         let live = DictationHUD.live(state: .listening(.handsFree), escapeConfirmPending: false, modelsReady: true, bindings: Self.allOff)
         #expect(live?.detail == "esc cancels")
     }

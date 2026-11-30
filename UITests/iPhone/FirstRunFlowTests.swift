@@ -104,7 +104,7 @@ final class FirstRunFlowTests: FlowTestCase {
         // Two unnamed speakers, named quietly in the header (no banner).
         Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 10), equals: "Speaker 1")
         Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No new-voices banner")
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No new-voices banner")
     }
 
     /// While a recording waits for setup nothing of it has started: no step row spins, the setup line is labelled

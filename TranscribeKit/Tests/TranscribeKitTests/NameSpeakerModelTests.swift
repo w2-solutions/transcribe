@@ -71,7 +71,6 @@ final class NamingSpyStore: LibraryStoring {
     func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID { UUID() }
     func addTag(_ tagID: UUID, toRecordings recordingIDs: [UUID]) throws {}
     func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws {}
-    func move(recordingID: UUID, toFolder folderID: UUID?) throws {}
     func rejectSuggestion(recordingID: UUID, key: SpeakerKey) throws {}
     func setAutoLabel(profileID: UUID, _ on: Bool) throws {}
     func setIsMe(profileID: UUID?) throws {}

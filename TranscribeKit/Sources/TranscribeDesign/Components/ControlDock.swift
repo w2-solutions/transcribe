@@ -20,7 +20,7 @@ public struct ControlDock<Content: View>: View {
         .safeAreaBar(edge: .bottom) {
             ControlDock {
                 GlassCircleButton(systemImage: "square.and.arrow.down", size: .large, accessibilityLabel: "Import audio file") {}
-                RecordButton(mode: .record, accessibilityLabel: "Start recording") {}
+                RecordKey(mode: .idle, levels: nil, label: "Start recording") {}
                 GlassCircleButton(systemImage: "person.2", size: .large, accessibilityLabel: "Voices") {}
             }
         }

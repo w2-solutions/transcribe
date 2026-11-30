@@ -308,7 +308,7 @@ struct SyncRandomRun {
                     _ = try store.addTag(named: name, toRecording: r.id)
                     label = "tag named"
                 } else {
-                    _ = try store.createFolder(name: name)
+                    _ = try store.createTag(name: name)
                     label = "folder"
                 }
             case 70..<76:
@@ -335,11 +335,11 @@ struct SyncRandomRun {
                 label = "delete"
             case 87..<89:
                 guard let f = pick(folders) else { return "delete folder (none)" }
-                try store.deleteFolder(id: f.id)
+                try store.deleteTag(id: f.id)
                 label = "delete folder"
             case 89..<91:
                 guard let f = pick(folders) else { return "rename folder (none)" }
-                try store.renameFolder(id: f.id, name: pick(["Work", "Later", "Ideas"])!)
+                try store.renameTag(id: f.id, name: pick(["Work", "Later", "Ideas"])!)
                 label = "rename folder"
             case 91..<94:
                 try store.setIsMe(profileID: pick(profiles)?.id)

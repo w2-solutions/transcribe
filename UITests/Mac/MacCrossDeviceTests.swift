@@ -58,6 +58,6 @@ final class MacCrossDeviceTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "Karan is no longer asked about")
-        XCTAssertFalse(app.element(AX.Transcript.recognisedBanner).exists, "No “Recognised” banner")
+        XCTAssertFalse(app.element(RetiredAX.recognisedBanner).exists, "No “Recognised” banner")
     }
 }

@@ -26,13 +26,6 @@ public struct SpeakerChip: View {
         self.name = name; self.slot = slot; self.style = style; self.size = size
     }
 
-    /// The old badge and pencil are gone (no accent badge, no pencils); both parameters are ignored until the last
-    /// call sites move to the plain initialiser.
-    @available(*, deprecated, message: "Use .autoLabelled for a recognised speaker; unnamed chips have no pencil.")
-    public init(name: String, slot: Int, style: Style, size: Size = .regular, recognisedBadge: Bool, showsPencil: Bool) {
-        self.init(name: name, slot: slot, style: style, size: size)
-    }
-
     private var palette: SpeakerColour { SpeakerPalette.colour(slot: slot) }
     private var textColor: Color { style == .unnamed ? DS.Colour.secondary : palette.text }
     private var height: CGFloat { size == .compact ? DS.Size.chipCompact : DS.Size.chipRegular }

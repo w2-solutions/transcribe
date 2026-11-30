@@ -427,3 +427,18 @@ class FlowTestCase: XCTestCase {
         continueAfterFailure = false
     }
 }
+
+/// Identifiers the redesign removed from `AX` (2026-11-30): the tests use them only to check that the old nagging and
+/// folder UI never comes back.
+enum RetiredAX {
+    static func cardNameLink(_ i: Int) -> String { "library.card.\(i).nameLink" }
+    static let recordingTitle = "recording.title"
+    static let recordingDate = "recording.date"
+    static let newVoicesBanner = "transcript.newVoicesBanner"
+    static let recognisedBanner = "transcript.recognisedBanner"
+    static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).changeSpeaker" }
+    static let sidebarUnnamed = "mac.sidebar.unnamed"
+    static let sidebarVoicesBadge = "mac.sidebar.voicesBadge"
+    static let sidebarNewRecording = "mac.sidebar.newRecording"
+    static let sidebarNewRecordingSource = "mac.sidebar.newRecording.source"
+}

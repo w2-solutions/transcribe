@@ -9,7 +9,7 @@ import SwiftUI
 
 /// The record control: the app icon made pressable. A dark disc carrying the icon's seven prism bars inside a
 /// record-red ring (a ring says "press to capture"); while recording, the disc becomes a red rounded square ("stop")
-/// whose seven bars, now white, are the live level meter. Replaces `RecordButton`.
+/// whose seven bars, now white, are the live level meter.
 ///
 /// Callers pass the state label (4.1.5: "Start recording", "Stop recording", …) and set the id with
 /// `.accessibilityIdentifier` on the key. Performance: only the private bars child view reads

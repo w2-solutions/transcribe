@@ -50,10 +50,10 @@ final class MacLibraryTests: FlowTestCase {
     /// with an unnamed speaker reads finished like the others.
     @MainActor func testNoUnnamedFilterAndNoNameLinks() {
         let app = launchLibrary()
-        XCTAssertFalse(app.element(AX.Mac.sidebarUnnamed).exists, "No Unnamed item in the sidebar")
+        XCTAssertFalse(app.element(RetiredAX.sidebarUnnamed).exists, "No Unnamed item in the sidebar")
         for i in 0..<3 {
             app.waitForFinished(card: i, timeout: 10)
-            XCTAssertFalse(app.element(AX.Library.cardNameLink(i)).exists, "Row \(i) offers no Name link")
+            XCTAssertFalse(app.element(RetiredAX.cardNameLink(i)).exists, "Row \(i) offers no Name link")
         }
         // C (card 2) has an unnamed Speaker 2 and still counts as an ordinary finished row.
         Wait.value(app.element(AX.Library.cardStatus(2)), in: ["ready", "new"])

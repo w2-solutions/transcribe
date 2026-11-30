@@ -23,8 +23,8 @@ final class RecordingFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Recording.levelMeterMic).exists)
         XCTAssertFalse(app.element(AX.Recording.levelMeterMacAudio).exists)
         XCTAssertFalse(app.element(AX.Recording.headphonesHint).exists)
-        XCTAssertFalse(app.element(AX.Recording.title).exists, "No “New recording” title")
-        XCTAssertFalse(app.element(AX.Recording.date).exists, "No long date")
+        XCTAssertFalse(app.element(RetiredAX.recordingTitle).exists, "No “New recording” title")
+        XCTAssertFalse(app.element(RetiredAX.recordingDate).exists, "No long date")
         app.waitFor(AX.Recording.statusCapsule)
         app.waitFor(AX.Recording.moreButton)
 
@@ -77,8 +77,8 @@ final class RecordingFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(0)).textValue, "Speaker 1")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Speaker 2")
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No “2 new voices” banner")
-        XCTAssertFalse(app.element(AX.Transcript.recognisedBanner).exists)
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “2 new voices” banner")
+        XCTAssertFalse(app.element(RetiredAX.recognisedBanner).exists)
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists)
 
         // Back in the Library the key is back in the dock, and the row reads finished.
@@ -97,7 +97,7 @@ final class RecordingFlowTests: FlowTestCase {
         // The 90 s script plays at 10× under `instant`. The words start at once: there is no title to make way.
         let card = app.element(AX.Recording.liveTranscript)
         Wait.label(card, contains: "review meeting to Thursday?", timeout: 20)
-        XCTAssertFalse(app.element(AX.Recording.title).exists, "No title on the recording screen")
+        XCTAssertFalse(app.element(RetiredAX.recordingTitle).exists, "No title on the recording screen")
 
         let stop = app.element(AX.Recording.stopButton)
         let pause = app.element(AX.Recording.pauseButton)

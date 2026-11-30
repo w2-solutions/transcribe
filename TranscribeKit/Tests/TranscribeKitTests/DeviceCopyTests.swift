@@ -35,7 +35,6 @@ import Testing
         #expect(c.needsSample == "Needs a new sample on this iPhone")
         #expect(c.capturingPreview == "Tap to go back to the recording.")
         #expect(c.libraryEmptyHint.hasPrefix("Tap the record button"))
-        #expect(c.emptyFolder("Work") == "Nothing in Work yet. Touch and hold a recording to move it here.")
         #expect(c.emptyTag("Work") == "Nothing tagged Work yet. Add tags from a recording's menu or its transcript.")
     }
 
@@ -55,7 +54,6 @@ import Testing
         #expect(c.voicesFooter == "Voice profiles are stored on this Mac only.")
         #expect(c.sidebarFooter == "On-device. Nothing is uploaded.")
         #expect(c.capturingPreview == "Click to go back to the recording.")
-        #expect(c.emptyFolder("Work") == "Nothing in Work yet. Control-click a recording to move it here.")
         #expect(c.emptyTag("Work") == "Nothing tagged Work yet. Add tags from a recording's menu or its transcript.")
         #expect(c.askFromOtherDevice(name: "Karan", other: .iPhone)
                 == "Karan was named on your iPhone. Each microphone hears a voice a little differently, so Transcribe asks once here. Is this Karan?")
@@ -138,7 +136,7 @@ import Testing
     }
 
     /// Folders became tags (schema V6): no sentence about what syncs, or what Claude reads, still says "folder", and
-    /// every one that lists what syncs names tags. `emptyFolder` is the one folder string left, for the folder UI.
+    /// every one that lists what syncs names tags.
     @Test func syncAndPrivacyCopySaysTagsNotFolders() {
         var texts: [String] = []
         for platform in DevicePlatform.allCases {
@@ -446,7 +444,7 @@ extension DeviceCopyTests {
             c.askFromOtherDevice(name: "Karan", other: .iPhone), c.attributionsIntro, c.privacyValue, c.privacyDetail,
             c.voicesIntro, c.modelsIntro, c.modelsReady, c.lowStorageStop, c.nothingLeaves, c.micDeniedBody,
             c.deleteTranscriptTitle, c.deleteTranscriptMessage, c.deleteRecordingTitle, c.deleteRecordingMessage,
-            c.forgetVoiceMessage("Karan"), c.libraryEmptyHint, c.emptyFolder("Work"), c.emptyTag("Work"), c.notInAnyRecording,
+            c.forgetVoiceMessage("Karan"), c.libraryEmptyHint, c.emptyTag("Work"), c.notInAnyRecording,
         ]
         for channel in AudioCopyTests.channels {
             texts.append(c.sampleAudioElsewhere(channel: channel))

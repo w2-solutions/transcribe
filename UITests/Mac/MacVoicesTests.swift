@@ -22,7 +22,7 @@ final class MacVoicesTests: FlowTestCase {
 
         // The sidebar's Voices has no badge, and its label counts nothing.
         let sidebar = app.waitFor(AX.Mac.sidebarVoices)
-        XCTAssertFalse(app.element(AX.Mac.sidebarVoicesBadge).exists, "No badge on Voices")
+        XCTAssertFalse(app.element(RetiredAX.sidebarVoicesBadge).exists, "No badge on Voices")
         XCTAssertFalse(sidebar.label.contains("waiting"), "The Voices item counts nothing: \(sidebar.label)")
 
         // The unnamed group starts collapsed and says how many it holds.

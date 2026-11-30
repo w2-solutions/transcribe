@@ -33,7 +33,7 @@ final class MacRecordingTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.speaker(3)).exists, "Two voices", file: file, line: line)
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Speaker 1", file: file, line: line)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2", file: file, line: line)
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No banner nags to name the voices",
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No banner nags to name the voices",
                        file: file, line: line)
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "Nothing to ask", file: file, line: line)
         app.assertCount(1, of: AX.Library.card, file: file, line: line)

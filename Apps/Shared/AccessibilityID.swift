@@ -6,11 +6,9 @@ enum AX {
         static let screen = "library.screen"
         static let searchButton = "library.searchButton"
         static let settingsButton = "library.settingsButton"
-        static func filter(_ f: String) -> String { "library.filter.\(f)" }        // all | favourites | folders | unnamed
+        static func filter(_ f: String) -> String { "library.filter.\(f)" }        // all | favourites (tags: tagFilter)
         static func card(_ i: Int) -> String { "library.card.\(i)" }
-        static func cardStatus(_ i: Int) -> String { "library.card.\(i).status" } // "Voices recognised" / progress / failed
-        static func cardChip(_ i: Int, _ ordinal: Int) -> String { "library.card.\(i).chip.\(ordinal)" }
-        static func cardNameLink(_ i: Int) -> String { "library.card.\(i).nameLink" }
+        static func cardStatus(_ i: Int) -> String { "library.card.\(i).status" } // value: new | ready | processing | waiting | failed | recording
         static func cardFavourite(_ i: Int) -> String { "library.card.\(i).favourite" } // swipe action
         static func cardDelete(_ i: Int) -> String { "library.card.\(i).delete" }       // swipe action
         static let deleteConfirm = "library.deleteConfirm"
@@ -19,20 +17,9 @@ enum AX {
         static let voicesButton = "library.voicesButton"
         static let recordingPill = "library.recordingPill"
         static let modelsCard = "library.modelsCard"
-        static let modelsDownloadButton = "library.modelsCard.downloadButton"
-        static let modelsProgress = "library.modelsCard.progress"
         static let modelsRetryButton = "library.modelsCard.retryButton"
-        static let cellularConfirm = "library.modelsCard.cellularConfirm"
         static let emptyState = "library.emptyState"
         static let noResults = "library.noResults"
-        static let folderMenu = "library.folderMenu"
-        enum Folders {
-            static let sheet = "folders.sheet"
-            static let newFolderButton = "folders.newFolderButton"
-            static let nameField = "folders.nameField"
-            static func folder(_ i: Int) -> String { "folders.folder.\(i)" }
-            static let doneButton = "folders.doneButton"
-        }
         enum MicDenied {
             static let sheet = "micDenied.sheet"
             static let openSettings = "micDenied.openSettings"
@@ -42,8 +29,8 @@ enum AX {
             static let macAudioOnly = "micDenied.macAudioOnly"
         }
 
-        // Redesign (F0): the title menu, chip bar, grouping, row tags, status slot and the record key's menu.
-        static let titleMenu = "library.titleMenu"
+        // Redesign (F0): the title menu's items (the title menu itself has no id: tests tap the title "Recordings"), the
+        // chip bar, grouping, row tags, status slot and the record key's menu.
         enum TitleMenu {
             static let groupByTag = "library.titleMenu.groupByTag"
             static let manageTags = "library.titleMenu.manageTags"
@@ -76,8 +63,6 @@ enum AX {
         static let minimiseButton = "recording.minimiseButton"
         static let statusCapsule = "recording.statusCapsule"
         static let elapsed = "recording.elapsed"
-        static let title = "recording.title"
-        static let date = "recording.date"
         static let liveTranscript = "recording.liveTranscript"
         static let liveTextNote = "recording.liveTextNote"
         static let levelMeter = "recording.levelMeter"            // the one meter (microphone, or Mac audio only)
@@ -127,10 +112,7 @@ enum AX {
         static let searchNext = "transcript.searchNext"
         static let speakersPendingPill = "transcript.speakersPendingPill"
         static let pendingPlaceholder = "transcript.pendingPlaceholder"
-        static let newVoicesBanner = "transcript.newVoicesBanner"
         static let nameSpeakersButton = "transcript.nameSpeakersButton"
-        static let recognisedBanner = "transcript.recognisedBanner"
-        static let recognisedVoicesLink = "transcript.recognisedBanner.voicesLink"
         static let askBanner = "transcript.askBanner"
         static let askPlay = "transcript.askBanner.play"
         static let askYes = "transcript.askBanner.yes"
@@ -142,7 +124,6 @@ enum AX {
         static let noSpeechCard = "transcript.noSpeechCard"
         static let failedCard = "transcript.failedCard"
         static let retryButton = "transcript.failedCard.retry"
-        static let metaLine = "transcript.metaLine"
         static func turn(_ i: Int) -> String { "transcript.turn.\(i)" }
         static func turnChip(_ i: Int) -> String { "transcript.turn.\(i).chip" }        // label = speaker display name
         static func turnTimestamp(_ i: Int) -> String { "transcript.turn.\(i).timestamp" }
@@ -150,7 +131,6 @@ enum AX {
         static func turnMark(_ i: Int) -> String { "transcript.turn.\(i).mark" }        // bookmark glyph
         /// The Mac audio glyph beside a turn's chip, for a speaker heard through Mac audio (label "Heard through Mac audio").
         static func turnSource(_ i: Int) -> String { "transcript.turn.\(i).source" }
-        static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).changeSpeaker" }
         static let copyButton = "transcript.copyButton"
         static let copiedToast = "transcript.copiedToast"
         // Redesign (F0): the speakers line, tags in the header, the ask's dismiss, Back to now, the Copy menu and
@@ -179,7 +159,6 @@ enum AX {
         enum Menu {
             static let rename = "transcript.menu.rename"
             static let favourite = "transcript.menu.favourite"
-            static let moveToFolder = "transcript.menu.moveToFolder"
             static let shareText = "transcript.menu.shareText"
             static let shareAudio = "transcript.menu.shareAudio"
             static let delete = "transcript.menu.delete"
@@ -229,7 +208,6 @@ enum AX {
         static let privacyCard = "voices.privacyCard"
         static let speakerSettingsLink = "voices.speakerSettingsLink"
         static let emptyState = "voices.emptyState"
-        static let intro = "voices.intro"
         static func waitingAsk(_ i: Int) -> String { "voices.waiting.\(i).ask" }   // other-device ask copy
         static let duplicateBanner = "voices.duplicateBanner"
         static let duplicateBannerMerge = "voices.duplicateBanner.merge"
@@ -277,8 +255,6 @@ enum AX {
         static let screen = "settings.screen"
         static let identifySpeakers = "settings.identifySpeakers"
         static let recogniseVoices = "settings.recogniseVoices"
-        static let voicesRow = "settings.voicesRow"
-        static let runRow = "settings.runRow"
         static let modelRow = "settings.modelRow"
         static let languageRow = "settings.languageRow"
         static let removeFillers = "settings.removeFillers"
@@ -505,10 +481,7 @@ enum AX {
         static let main = "screen.mac.main"
         static let sidebarAll = "mac.sidebar.all"
         static let sidebarFavourites = "mac.sidebar.favourites"
-        static let sidebarUnnamed = "mac.sidebar.unnamed"
         static let sidebarVoices = "mac.sidebar.voices"
-        static let sidebarVoicesBadge = "mac.sidebar.voicesBadge"
-        static let sidebarNewRecording = "mac.sidebar.newRecording"
         static let sidebarFooter = "mac.sidebar.footer"
         /// "Update available · 0.3.1" above the footer while an update waits (D23).
         static let sidebarUpdate = "mac.sidebar.update"
@@ -519,26 +492,18 @@ enum AX {
         static let recordingList = "mac.list.recordings"
         static let voiceList = "mac.list.voices"
         static let detailEmpty = "mac.detail.empty"
+        /// The record button on a Mac that cannot record Mac audio (no source menu).
         static let toolbarRecord = "mac.toolbar.record"
-        /// The toolbar's New Recording when Mac audio is available: a menu whose click records with the current source.
+        /// The toolbar record control: a click records with the current source; touch and hold (or the chevron) opens the
+        /// source menu. Its accessibility value is the source.
         static let toolbarRecordSourceMenu = "mac.toolbar.record.sourceMenu"
         /// The record control's chevron: the same menu on a click.
         static let toolbarRecordMenu = "mac.toolbar.record.menu"
         static func toolbarRecordSource(_ raw: String) -> String { "mac.toolbar.record.source.\(raw)" }
-        /// The sidebar New Recording pill's second line naming the source.
-        static let sidebarNewRecordingSource = "mac.sidebar.newRecording.source"
-        static let toolbarImport = "mac.toolbar.import"
         /// The menu bar item (`MacMenuBarLabel`).
         static let menuBarItem = "mac.menuBar.item"
         static let toolbarRecordingPill = "mac.toolbar.recordingPill"
         static let recordingWindow = "mac.recordingWindow"
-        static func sidebarFolder(_ i: Int) -> String { "mac.sidebar.folder.\(i)" }
-        static func sidebarFolderRename(_ i: Int) -> String { "mac.sidebar.folder.\(i).rename" }
-        static func sidebarFolderDelete(_ i: Int) -> String { "mac.sidebar.folder.\(i).delete" }
-        static let sidebarFolders = "mac.sidebar.folders"
-        static let sidebarNewFolder = "mac.sidebar.newFolder"
-        static let folderDeleteConfirm = "mac.sidebar.folderDelete.confirm"
-        static let folderDeleteCancel = "mac.sidebar.folderDelete.cancel"
         static let recordingSearch = "mac.list.recordings.search"
         static let recordingSearchClear = "mac.list.recordings.searchClear"
         static let voiceSearch = "mac.list.voices.search"

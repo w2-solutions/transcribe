@@ -8,8 +8,6 @@ public enum RecordStartOrigin: Sendable, CaseIterable {
     case recordControl
     /// ⌘N, File → New Recording and File → Record From.
     case menuCommand
-    /// The empty list's record button.
-    case emptyList
     /// The `recording` launch route.
     case launchRoute
     /// The "Start or stop a recording" global shortcut (fn Z).

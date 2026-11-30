@@ -160,7 +160,7 @@ struct MigrationV6Tests {
         let sections = LibraryQuery.groupedByTag(LibraryQuery().apply(to: all), tags: tags)
         #expect(sections.map { $0.tag?.name } == ["Clients", "Work", nil])
         #expect(sections.last?.recordings.map(\.id) == [ID.queued, ID.recordingD, ID.recordingB])
-        #expect(LibraryQuery(filter: .folder(ID.clients)).apply(to: all).map(\.id) == [ID.recordingC])
+        #expect(LibraryQuery(filter: .tag(ID.clients)).apply(to: all).map(\.id) == [ID.recordingC])
 
         // When D's folder arrives and its link resolves (sync sets the folder), D reads as tagged with it.
         let late = TranscribeKit.Tag(id: ID.unresolvedFolder, name: "Late", createdAt: V5FixtureWriter.date(day: 20, hour: 7, minute: 0))

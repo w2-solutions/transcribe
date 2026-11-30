@@ -380,11 +380,6 @@ public struct DeviceCopy: Sendable, Equatable {
             : "Tap the record button to record a conversation. Speakers are separated when you stop."
     }
 
-    /// A folder with nothing in it yet. Kept for the folder UI until the apps move to tags; use `emptyTag(_:)`.
-    public func emptyFolder(_ name: String) -> String {
-        "Nothing in \(name) yet. \(isMac ? "Control-click" : "Touch and hold") a recording to move it here."
-    }
-
     /// A tag filter that matches no recording. A recording can have many tags, so this says how to add one, not move
     /// anything; it names no gesture, since the tag picker opens from several places on both platforms.
     public func emptyTag(_ name: String) -> String {

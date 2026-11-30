@@ -118,7 +118,7 @@ struct VoiceDetailView: View {
         let lead: Text
         let spoken: String
         if profile.needsResample {
-            lead = Text(env.copy.needsSample).foregroundStyle(DS.Colour.unnamedText)
+            lead = Text(env.copy.needsSample).foregroundStyle(DS.Colour.warningText)
             spoken = env.copy.needsSample
         } else if profile.autoLabel {
             lead = Text("\(Image(systemName: "checkmark.circle")) Recognised automatically")
@@ -642,7 +642,7 @@ struct GroupLabelEditor: Identifiable, Equatable {
 }
 
 extension View {
-    /// "Label this group" (voice sample groups §7), in the pattern of `folderNameAlert`: the label field (cut to
+    /// "Label this group" (voice sample groups §7), an alert with a text field: the label field (cut to
     /// `GroupLabelText.maxLength` while typing), Save, Remove Label (only when the group is labelled) and Cancel.
     func groupLabelAlert(editor: Binding<GroupLabelEditor?>, voiceName: String,
                          onSave: @escaping (GroupLabelEditor, String) -> Void,

@@ -226,7 +226,7 @@ struct MacRootView: View {
         if selection.sidebar == .voices {
             MacVoiceList()
         } else {
-            MacRecordingList(onRecord: { starter.start(origin: .emptyList) }, onImport: { urls in Task { await runImport(urls) } })
+            MacRecordingList(onImport: { urls in Task { await runImport(urls) } })
         }
     }
 
@@ -274,7 +274,8 @@ struct MacRootView: View {
         case .transcript(let id): TranscriptView(recordingID: id)
         case .voices: MacVoiceList()
         case .voice(let id): VoiceDetailView(profileID: id)
-        case .settings, .settingsPage: SettingsView()
+        // Settings is its own window on the Mac: `absorb` turns these pushes into it at once.
+        case .settings, .settingsPage: EmptyView()
         case .modelSettings: ModelSettingsView()
         case .language: LanguagePickerView()
         case .attributions: AttributionsView()

@@ -14,7 +14,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.speaker(1)), equals: "Speaker 1")
         Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
         // Unnamed is a finished state: no banner, no question.
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No “2 new voices” banner")
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “2 new voices” banner")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists)
         return app
     }
@@ -35,7 +35,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
         // The other voice stays as it was, still without a banner ("1 new voice" is gone too).
         Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists)
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists)
     }
 
     /// Speaker 2 from a turn's name, typed as a new person: every one of its turns and the speakers line follow, and
@@ -115,7 +115,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "The question is answered")
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No “1 new voice” banner")
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “1 new voice” banner")
     }
 
     /// × hides the line for this recording, also after selecting another recording and coming back; the "Karan?"
@@ -150,7 +150,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library", route: "transcript:0")
         app.waitFor(AX.Transcript.screen, timeout: 20)
         XCTAssertEqual(app.waitFor(AX.Transcript.turnChip(1)).textValue, "Karan")
-        XCTAssertFalse(app.element(AX.Transcript.changeSpeaker(1)).exists, "No “Wrong speaker? Change” link")
+        XCTAssertFalse(app.element(RetiredAX.changeSpeaker(1)).exists, "No “Wrong speaker? Change” link")
 
         // macOS menus may not carry identifiers: the Mac title.
         app.openTurnMenu(1, choose: "Change Speaker…")

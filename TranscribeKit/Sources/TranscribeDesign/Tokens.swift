@@ -24,10 +24,6 @@ public enum DS {
         public static let warning      = Color.adaptive(light: Color(hex: 0xB4530A), dark: Color(hex: 0xF0A060))
         /// Warning text on the ground (4.5:1 or better in both modes).
         public static let warningText  = Color.adaptive(light: Color(hex: 0x8A3F06), dark: Color(hex: 0xF0A060))
-        @available(*, deprecated, renamed: "warning", message: "Amber now means a warning only; unnamed voices use their slot colour.")
-        public static var unnamed: Color { warning }
-        @available(*, deprecated, renamed: "warningText", message: "Amber now means a warning only; unnamed voices use secondary text.")
-        public static var unnamedText: Color { warningText }
         /// Text and glyphs drawn on an `ink` fill (white in light mode, near-black in dark mode): selected chips, the
         /// group toggle when on, a paused record key's bars.
         public static let onInk        = Color.adaptive(light: Color.white, dark: Color(hex: 0x0E1116))

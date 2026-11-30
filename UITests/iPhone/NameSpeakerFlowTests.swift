@@ -17,8 +17,8 @@ final class NameSpeakerFlowTests: FlowTestCase {
         let app = launchUnnamed()
         Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
         Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
-        for id in [AX.Transcript.newVoicesBanner, AX.Transcript.recognisedBanner, AX.Transcript.askBanner,
-                   AX.Transcript.nameSpeakersButton, AX.Transcript.changeSpeaker(0), AX.Transcript.changeSpeaker(1)] {
+        for id in [RetiredAX.newVoicesBanner, RetiredAX.recognisedBanner, AX.Transcript.askBanner,
+                   AX.Transcript.nameSpeakersButton, RetiredAX.changeSpeaker(0), RetiredAX.changeSpeaker(1)] {
             XCTAssertFalse(app.element(id).exists, "\(id) nags about unnamed voices")
         }
         XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'new voice'")).count,
@@ -28,7 +28,7 @@ final class NameSpeakerFlowTests: FlowTestCase {
         app.waitFor(AX.Library.screen)
         // The row reads as finished (seen now), with no name link and no unnamed counter.
         Wait.value(app.waitFor(AX.Library.cardStatus(0)), equals: "ready")
-        XCTAssertFalse(app.element(AX.Library.cardNameLink(0)).exists, "No “Name” link on the row")
+        XCTAssertFalse(app.element(RetiredAX.cardNameLink(0)).exists, "No “Name” link on the row")
         XCTAssertFalse(app.element(AX.Library.filter("unnamed")).exists, "No Unnamed filter")
     }
 
@@ -58,7 +58,7 @@ final class NameSpeakerFlowTests: FlowTestCase {
         XCTAssertTrue(app.element(AX.Transcript.turnText(3)).label.hasPrefix("Karan, "))
         // Speaker 1 stays unnamed, and still nothing nags about it.
         Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists)
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists)
 
         // The new voice is saved on this device.
         app.goBack()

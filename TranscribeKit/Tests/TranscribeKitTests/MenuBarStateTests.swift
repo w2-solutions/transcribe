@@ -40,11 +40,13 @@ import TranscribeCore
     }
 
     @Test func theHUDForARecordingStartedFromTheMenuNamesNoShortcut() {
-        let message = MenuBarCopy.recordingStarted
-        #expect(message.title == "Recording started")
-        #expect(message.detail == nil)
-        #expect(message.tone == .record)
-        #expect(message.action == nil)
+        for source in [CaptureSources.both, .microphone, .macAudio] {
+            let message = MenuBarCopy.recordingStarted(source: source)
+            #expect(message.title == "Recording started")
+            #expect(message.detail?.contains("fn") == false && message.detail?.contains("Press") == false)
+            #expect(message.tone == .record)
+            #expect(message.action == nil)
+        }
     }
 
     /// Redesign §5.5: the menu bar's HUD names the source it records.

@@ -2,8 +2,7 @@ import SwiftUI
 
 /// Lays views out left to right and wraps to a new line when they run out of room, so large Dynamic Type sizes never
 /// clip a row of chips (speakers, tags, saved voices). Items on a line are centred vertically; an item wider than the
-/// line is offered the line's width (a long chip truncates instead of overflowing). Replaces the app's
-/// `ChipFlowLayout` and the Name Speaker sheet's `FlowLayout`.
+/// line is offered the line's width (a long chip truncates instead of overflowing).
 public struct FlowLayout: Layout {
     public var spacing: CGFloat
     public var lineSpacing: CGFloat

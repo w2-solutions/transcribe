@@ -13,7 +13,6 @@ import UniformTypeIdentifiers
 /// A focusable scroll view rather than `List(selection:)`: the rows draw their own selected fill, and AppKit's grey
 /// row highlight would sit behind them. The arrow keys move the selection.
 struct MacRecordingList: View {
-    let onRecord: () -> Void
     let onImport: ([URL]) -> Void
 
     @Environment(AppEnvironment.self) private var env

@@ -16,10 +16,10 @@ final class MacSmokeTests: FlowTestCase {
         // The tags, by name, under their header.
         XCTAssertEqual(app.sidebarTagNames(), ["Ideas", "Personal", "Work"])
         // Gone in the redesign: the Unnamed filter, the New Recording pill and its source line, the Voices badge.
-        XCTAssertFalse(app.element(AX.Mac.sidebarUnnamed).exists, "No Unnamed item in the sidebar")
-        XCTAssertFalse(app.element(AX.Mac.sidebarNewRecording).exists, "No New Recording pill in the sidebar")
-        XCTAssertFalse(app.element(AX.Mac.sidebarNewRecordingSource).exists)
-        XCTAssertFalse(app.element(AX.Mac.sidebarVoicesBadge).exists, "No badge on Voices")
+        XCTAssertFalse(app.element(RetiredAX.sidebarUnnamed).exists, "No Unnamed item in the sidebar")
+        XCTAssertFalse(app.element(RetiredAX.sidebarNewRecording).exists, "No New Recording pill in the sidebar")
+        XCTAssertFalse(app.element(RetiredAX.sidebarNewRecordingSource).exists)
+        XCTAssertFalse(app.element(RetiredAX.sidebarVoicesBadge).exists, "No badge on Voices")
         Wait.label(app.waitFor(AX.Mac.sidebarFooter), contains: "Nothing is uploaded")
 
         // The toolbar: one record control (Mac audio is offered by the fake engine) and the gear.

@@ -2,8 +2,7 @@ import TranscribeCore
 import TranscribeKit
 
 /// User-facing wording for store and import errors shown in alerts (the Library, the Mac list and sidebar, the tag
-/// picker, the always-on toast, the meeting shortcut's HUD). Moved here from `FoldersSheet.swift` so it outlives the
-/// folder UI.
+/// picker, the always-on toast, the meeting shortcut's HUD).
 enum LibraryErrors {
     static func message(for error: Error) -> String {
         switch error {

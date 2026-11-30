@@ -107,7 +107,14 @@ public extension LibraryStore {
         }
         if changed { try context.save() }
     }
+}
 
+extension LibraryStore {
+    /// The folder move from before tags ("Move to folder"): replaces the recording's primary tag with `folderID` (its
+    /// other tags stay), or removes the primary tag for nil ("No folder"). A recording whose tags were never written
+    /// here (pre-V6 data) just changes its folder, as a build from before tags (0.3.8 and earlier) does. The app no
+    /// longer offers it (redesign, 2026-11-30); the sync tests use it to change a folder without writing tags. An
+    /// older build's move arriving from the server is translated in `RemoteApplier.reconcileTags`, not here.
     func move(recordingID: UUID, toFolder folderID: UUID?) throws {
         let r = try recording(recordingID)
         let target = try folderID.map { try folder($0) }

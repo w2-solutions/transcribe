@@ -18,7 +18,7 @@ final class AutoLabelFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(0)).textValue, "Liam")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Karan")
-        XCTAssertFalse(app.element(AX.Transcript.recognisedBanner).exists, "No “Recognised” banner")
+        XCTAssertFalse(app.element(RetiredAX.recognisedBanner).exists, "No “Recognised” banner")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "Nothing to ask")
         XCTAssertFalse(app.element(AX.Transcript.nameSpeakersButton).exists)
 
@@ -57,7 +57,7 @@ final class AutoLabelFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "The question is answered")
-        XCTAssertFalse(app.element(AX.Transcript.newVoicesBanner).exists, "No “1 new voice” banner")
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “1 new voice” banner")
     }
 
     /// × (Not now) hides the line for this recording, also after leaving and coming back; the "Karan?" chip stays and
@@ -89,7 +89,7 @@ final class AutoLabelFlowTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library", route: "transcript:0")
         app.waitFor(AX.Transcript.screen, timeout: 20)
         XCTAssertEqual(app.waitFor(AX.Transcript.turnChip(1)).textValue, "Karan")
-        XCTAssertFalse(app.element(AX.Transcript.changeSpeaker(1)).exists, "No “Wrong speaker? Change” link")
+        XCTAssertFalse(app.element(RetiredAX.changeSpeaker(1)).exists, "No “Wrong speaker? Change” link")
 
         app.openTurnMenu(1, choose: AX.Transcript.TurnMenu.changeSpeaker(1))
         app.waitFor(AX.NameSpeaker.sheet)

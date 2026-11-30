@@ -37,16 +37,6 @@ public enum SpeakerPalette {
     /// slot % 6, negatives → 0
     public static func colour(slot: Int) -> SpeakerColour { colours[slotIndex(slot)] }
 
-    /// The old amber "unnamed" styling, now the warning style (dot `warning`, fill amber 18%, text `warningText`).
-    /// No person is amber any more: unnamed voices use their slot colour. Kept until the last call sites move.
-    @available(*, deprecated, message: "Unnamed voices use their slot colour; amber is DS.Colour.warning.")
-    public static var unnamed: SpeakerColour { warningStyle }
-
-    static let warningStyle = SpeakerColour(
-        dot: DS.Colour.warning,
-        fill: Color.adaptive(light: Color(hex: 0xB4530A, opacity: 0.18), dark: Color(hex: 0xF0A060, opacity: 0.22)),
-        text: DS.Colour.warningText)
-
     private static let discs: [Color] = slots.map { s in
         Color.adaptive(light: Color(hex: mixHex(0xFFFFFF, s.dot, 0.12)), dark: Color(hex: mixHex(0x1A1E25, s.dot, 0.30)))
     }

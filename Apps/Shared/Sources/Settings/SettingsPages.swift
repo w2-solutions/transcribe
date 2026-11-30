@@ -3,14 +3,15 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
+#if os(iOS)
 /// A page pushed from the iPhone's Settings root (redesign §2.6, `Route.settingsPage`):
 /// - iCloud: `SyncSettingsSection`, every control, dialog and string as before (Copy sync log moved to
 ///   Troubleshooting);
 /// - Always-on: `AlwaysOnSettingsSection` unchanged (the switch with the consent sheet the first time, the status,
 ///   the footnotes, the toast after a Keep going save);
 /// - Troubleshooting: Copy voice matching log and Copy sync log.
-/// The Mac-only pages (General, Recording, Shortcuts, Claude, Updates, About) are tabs of the Mac's Settings window;
-/// here they show the Settings root.
+/// The Mac-only pages (General, Recording, Shortcuts, Claude, Updates, About) are tabs of the Mac's Settings window
+/// (`MacSettingsWindow`); here they show the Settings root.
 struct SettingsPageView: View {
     let page: SettingsPage
     @Environment(AppEnvironment.self) private var env
@@ -79,3 +80,4 @@ private struct PageAlwaysOnToast: ViewModifier {
         }
     }
 }
+#endif

@@ -35,9 +35,8 @@ struct TagQueryTests {
         #expect(ids(LibraryQuery(selectedTagIDs: [UUID()])).isEmpty)
         // Tags combine with the chip filter and the search.
         #expect(ids(LibraryQuery(filter: .favourites, selectedTagIDs: [ID.tagWork])) == [ID.recordingB])
-        #expect(ids(LibraryQuery(filter: .unnamed, selectedTagIDs: [ID.tagWork])).isEmpty)
         #expect(ids(LibraryQuery(searchText: "karan", selectedTagIDs: [ID.tagIdeas])) == [ID.recordingB])
-        #expect(ids(LibraryQuery(filter: .folder(ID.tagWork), selectedTagIDs: [ID.tagIdeas])) == [ID.recordingB])
+        #expect(ids(LibraryQuery(filter: .tag(ID.tagWork), selectedTagIDs: [ID.tagIdeas])) == [ID.recordingB])
         #expect(LibraryQuery(selectedTagIDs: [ID.tagWork]).isNarrowing && !LibraryQuery().isNarrowing)
     }
 

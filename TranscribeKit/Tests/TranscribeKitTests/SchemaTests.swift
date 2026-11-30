@@ -187,7 +187,7 @@ struct SchemaTests {
             ])
             _ = try store.applyMatches(id: id, decisions: [:], policy: .default)
             _ = try store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Karan"), remember: true)
-            _ = try store.createFolder(name: "Work")
+            _ = try store.createTag(name: "Work")
             _ = try store.stampCaptureChannels()
         }
 

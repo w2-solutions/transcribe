@@ -142,7 +142,7 @@ struct SyncSettingsSection: View {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Image(systemName: Self.symbol(sync.status))
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(sync.status.isPaused ? DS.Colour.unnamedText : DS.Colour.accentText)
+                    .foregroundStyle(sync.status.isPaused ? DS.Colour.warningText : DS.Colour.accentText)
                     .frame(width: 30)
                     .accessibilityHidden(true)
                 Text(line)

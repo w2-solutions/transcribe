@@ -97,11 +97,6 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// Removes the tag from every listed recording in one save. Missing recordings are skipped.
     func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws
 
-    /// The legacy "Move to folder": replaces the recording's primary tag with `folderID` (its other tags stay), or
-    /// removes the primary tag for nil ("No folder"). A recording whose tags were never written here (pre-V6 data)
-    /// just changes its folder, exactly as before tags. Kept for the app until its folder UI is replaced by tags.
-    func move(recordingID: UUID, toFolder folderID: UUID?) throws
-
     // MARK: Speakers and voices
     func nameSpeaker(recordingID: UUID, key: SpeakerKey, as target: NameTarget, remember: Bool) throws -> NameResult
     func confirmSuggestion(recordingID: UUID, key: SpeakerKey) throws -> NameResult
@@ -149,15 +144,6 @@ public extension LibraryStoring {
 
     /// Stores that keep no downloaded audio (test doubles) have nothing to adopt.
     @discardableResult func adoptStrayDownloads() throws -> Int { 0 }
-
-    // MARK: Folder entry points (thin wrappers over the tag API, until the app's folder UI moves to tags)
-
-    /// `createTag(name:)`: a folder is a tag, so a name that exists returns that folder.
-    func createFolder(name: String) throws -> UUID { try createTag(name: name) }
-    /// `renameTag(id:name:)`, which merges on a taken name.
-    func renameFolder(id: UUID, name: String) throws { try renameTag(id: id, name: name) }
-    /// `deleteTag(id:)`: recordings are kept.
-    func deleteFolder(id: UUID) throws { try deleteTag(id: id) }
 
     /// Stores that do not keep labels (test doubles) throw.
     @discardableResult func setGroupLabel(_ ref: SampleGroupRef, text: String) throws -> UUID? {

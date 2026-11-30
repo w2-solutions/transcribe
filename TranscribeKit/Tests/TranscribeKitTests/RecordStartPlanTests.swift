@@ -52,7 +52,7 @@ struct RecordStartPlanTests {
     }
 
     @Test func anyOtherOriginExplainsFirst() {
-        for origin in [RecordStartOrigin.recordControl, .menuCommand, .emptyList, .launchRoute] {
+        for origin in [RecordStartOrigin.recordControl, .menuCommand, .launchRoute] {
             for active in [false, true] {
                 #expect(RecordStartPlan.decide(source: .both, explained: false, origin: origin, appIsActive: active)
                         == .explainFirst(.both))

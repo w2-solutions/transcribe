@@ -177,7 +177,7 @@ struct DuplicateVoiceBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                BannerIcon(systemImage: "person.2.badge.gearshape", tint: DS.Colour.unnamedText, fill: DS.Colour.neutralFill)
+                BannerIcon(systemImage: "person.2.badge.gearshape", tint: DS.Colour.warningText, fill: DS.Colour.neutralFill)
                 Text(SyncCopy.duplicateTitle(name))
                     .font(.headline)
                     .tracking(-0.2)

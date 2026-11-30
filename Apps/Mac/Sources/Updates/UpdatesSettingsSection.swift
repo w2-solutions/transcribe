@@ -30,7 +30,7 @@ struct UpdatesSettingsSection: View {
                 .accessibilityLabel(title)
                 .accessibilityValue(pending ?? "")
                 .accessibilityIdentifier(AX.Updates.checkNow)
-                ValueRow(systemImage: "info.circle", tint: .neutral, title: "Version", value: SettingsView.versionText, accessory: .none)
+                ValueRow(systemImage: "info.circle", tint: .neutral, title: "Version", value: AboutSettingsSection.versionText, accessory: .none)
                     .accessibilityIdentifier(AX.Settings.versionRow)
             }
             Text(UpdateCopy.note(for: updater.availability))

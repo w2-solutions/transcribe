@@ -2,25 +2,21 @@ import Foundation
 import SwiftData
 import TranscribeCore
 
-/// The Library filter chips (§6.1).
+/// The Library's filter: the iPhone chip bar (All, Favourites, one chip per tag) and the Mac sidebar.
 public enum LibraryFilter: Hashable, Sendable {
     case all
     case favourites
-    /// Recordings that carry this tag (a folder before V6: `Recording.tagIDSet`, so the legacy folder counts).
-    /// Kept for the app's folder UI; new code uses `LibraryQuery.selectedTagIDs`, which combines with every filter.
-    case folder(UUID)
-    /// Recordings that carry this tag: the Library's single-selection tag chip and the Mac sidebar's tag rows.
+    /// Recordings that carry this tag (`Recording.tagIDSet`, so a folder from before V6 counts): the Library's
+    /// single-selection tag chip and the Mac sidebar's tag rows.
     case tag(UUID)
-    case unnamed
 
-    /// The accessibility slug used by `AX.Library.filter(_:)`: all | favourites | folders | tag | unnamed.
+    /// The accessibility slug: all | favourites | tag (`AX.Library.filter(_:)` for the first two,
+    /// `AX.Library.tagFilter(_:)` for a tag chip).
     public var slug: String {
         switch self {
         case .all: "all"
         case .favourites: "favourites"
-        case .folder: "folders"
         case .tag: "tag"
-        case .unnamed: "unnamed"
         }
     }
 }
@@ -65,8 +61,7 @@ public struct LibraryQuery: Equatable, Sendable {
         switch filter {
         case .all: break
         case .favourites: guard recording.isFavourite else { return false }
-        case .folder(let id), .tag(let id): guard recording.hasTag(id) else { return false }
-        case .unnamed: guard !recording.speakersNeedingName.isEmpty else { return false }
+        case .tag(let id): guard recording.hasTag(id) else { return false }
         }
         if !selectedTagIDs.isEmpty, !selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }
         let term = normalisedSearch
@@ -79,12 +74,6 @@ public struct LibraryQuery: Equatable, Sendable {
             return recording.effectiveTagIDs.contains { tagNames[$0]?.contains(term) == true }
         }
         return recording.tags.contains { $0.name.lowercased().contains(term) }
-    }
-
-    /// The Folders chip title: the selected folder's name, else "Folders".
-    public static func folderChipTitle(filter: LibraryFilter, folders: [(id: UUID, name: String)]) -> String {
-        if case .folder(let id) = filter, let folder = folders.first(where: { $0.id == id }) { return folder.name }
-        return "Folders"
     }
 
     // MARK: Tags
@@ -143,50 +132,6 @@ public struct TagSection: Identifiable {
     public init(tag: Tag?, recordings: [Recording]) {
         self.tag = tag
         self.recordings = recordings
-    }
-}
-
-/// What the right-hand side of a Library card's first row shows (§6.1, `RecordingCard` row 1).
-public enum LibraryCardStatus: Equatable, Sendable {
-    /// "✓ Voices recognised" (accent pill).
-    case recognised
-    /// The recording is still being captured.
-    case recording
-    /// "<activeTitle>… <n>/<total>", "Waiting for setup" or "Setup couldn't finish" (progress pill).
-    case processing(text: String, fraction: Double)
-    /// "Couldn't process" (failed pill).
-    case failed
-    /// The duration in mono ("0:20").
-    case duration(String)
-
-    public static let recognisedText = "Voices recognised"
-    public static let recordingText = "Recording"
-    public static let failedText = "Couldn't process"
-
-    /// - Parameter setupFailed: `ModelManager.hasFailed`.
-    public static func make(stage: RecordingStage, queueReason: QueueReason?, hasUnseenResult: Bool,
-                            duration: TimeInterval, snapshot: ProcessingSnapshot?,
-                            setupFailed: Bool = false) -> LibraryCardStatus {
-        if stage == .capturing { return .recording }
-        if stage == .failed { return .failed }
-        if stage.isProcessing {
-            let state = ProcessingViewState(stage: stage, queueReason: queueReason, snapshot: snapshot,
-                                            setupFailed: setupFailed)
-            return .processing(text: state.cardText, fraction: state.overall)
-        }
-        if hasUnseenResult { return .recognised }
-        return .duration(DisplayFormat.duration(duration))
-    }
-
-    /// The text a test or VoiceOver reads.
-    public var text: String {
-        switch self {
-        case .recognised: Self.recognisedText
-        case .recording: Self.recordingText
-        case .processing(let text, _): text
-        case .failed: Self.failedText
-        case .duration(let d): d
-        }
     }
 }
 

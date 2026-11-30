@@ -266,10 +266,10 @@ struct LibraryStoreTests {
         let h = try WP3Harness()
         defer { h.cleanup() }
         try h.seed(.library)
-        #expect(throws: StoreError.invalidName) { _ = try h.store.createFolder(name: "  ") }
+        #expect(throws: StoreError.invalidName) { _ = try h.store.createTag(name: "  ") }
         // A folder is a tag: a taken name returns the seeded Work tag; a new name makes one.
-        #expect(try h.store.createFolder(name: " work ") == Seeds.ID.tagWork)
-        let projects = try h.store.createFolder(name: " Projects ")
+        #expect(try h.store.createTag(name: " work ") == Seeds.ID.tagWork)
+        let projects = try h.store.createTag(name: " Projects ")
         #expect(try h.store.folder(projects).name == "Projects")
         // C (no tags written) moves as before: only its folder changes.
         try h.store.move(recordingID: Seeds.ID.recordingC, toFolder: projects)
@@ -285,9 +285,9 @@ struct LibraryStoreTests {
         try h.store.move(recordingID: Seeds.ID.recordingC, toFolder: nil)
         c = try h.recording(Seeds.ID.recordingC)
         #expect(c.folder == nil && c.tagIDs == nil)
-        try h.store.renameFolder(id: projects, name: "Clients")
+        try h.store.renameTag(id: projects, name: "Clients")
         #expect(try h.store.folder(projects).name == "Clients")
-        try h.store.deleteFolder(id: Seeds.ID.tagWork)
+        try h.store.deleteTag(id: Seeds.ID.tagWork)
         #expect(try h.count(Folder.self) == 3)
         #expect(try h.count(Recording.self) == 3)
         #expect(try h.recording(Seeds.ID.recordingA).folder == nil && (try h.recording(Seeds.ID.recordingA).tagIDs == []))

@@ -98,11 +98,6 @@ public enum MenuBarCopy {
                    detail: RecordingSourceCopy.title(source) + ".", tone: .record, seconds: 2.5)
     }
 
-    /// The older HUD without the source, kept so existing callers compile; use `recordingStarted(source:)`. To be
-    /// removed once no caller is left (F2).
-    public static let recordingStarted = HUDMessage(symbol: "record.circle.fill", title: "Recording started",
-                                                    tone: .record, seconds: 2.5)
-
     // MARK: Always-on
 
     public static let keepGoing = "Keep Going"
