@@ -17,7 +17,7 @@ paths:
 
 # Schema V6: folders become tags
 
-Store schema V6 (`Recording.tagIDs`), the tag store API, and how tags sync. Written 2026-11-30 on branch `ui-redesign`: part 1 (schema, migration, store API, queries, seeds) and part 2 (sync) are built; part 3 (the UI and Claude access) is not. The design is "option B" of the redesign's data survey: the synced `Folder` record is the tag. Sync in general is in `.claude/rules/sync.md`, the V5 field this follows in `.claude/rules/schema-v5.md`.
+Store schema V6 (`Recording.tagIDs`), the tag store API, and how tags sync. Written 2026-11-30 on branch `ui-redesign`: part 1 (schema, migration, store API, queries, seeds), part 2 (sync) and part 3 (Claude access, and the kit's sync, privacy and empty-tag wording) are built; the app UI is not. The design is "option B" of the redesign's data survey: the synced `Folder` record is the tag. Sync in general is in `.claude/rules/sync.md`, the V5 field this follows in `.claude/rules/schema-v5.md`.
 
 ## Decisions
 
@@ -67,7 +67,7 @@ Store schema V6 (`Recording.tagIDs`), the tag store API, and how tags sync. Writ
 
 ## Not yet done (as of 2026-11-30)
 
-- The UI and Claude access (part 3). Until then the apps' folder counts (`folder.recordings.count`) and MCP's `folder:` field read the primary tag only, and the sync and privacy copy still says "folders".
+- The app UI. Until it moves to tags, the apps' folder counts (`folder.recordings.count`) read the primary tag only, and the folder screens still use the folder wrappers and `DeviceCopy.emptyFolder`. The kit's copy already says tags (`SyncCopy.explanation`, `DeviceCopy.privacyDetail`, `DeviceCopy.emptyTag`), so `UITests/Mac/MacSyncTests.testSwitchOnAndOffInSettings` and `UITests/iPhone/SyncSettingsFlowTests.testSwitchIsOffByDefaultAndSaysWhatSyncs`, which look for "…speaker labels, folders and voice profiles sync", fail until they are changed to "tags". Claude access reads tags (see "Tags" in `.claude/rules/claude-access.md`).
 - `MacLibraryTests.testNewFolderAndFolderFilter` assumes the `library` seed has no folders; it fails against the tagged seed until the UI tests move to tags.
 - The late-upgrade backfill above, and a three-way tag merge.
 

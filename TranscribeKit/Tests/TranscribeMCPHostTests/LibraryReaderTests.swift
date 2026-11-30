@@ -184,24 +184,82 @@ struct LibraryReaderTests {
         #expect(try await all(MCPRecordingQuery(to: Seeds.Dates.a)).items.map(\.id) == [Seeds.ID.recordingB, Seeds.ID.recordingC])
     }
 
-    @Test func folderDeviceLanguageFilled() async throws {
+    @Test func tagsDeviceLanguageFilled() async throws {
         defer { try? FileManager.default.removeItem(at: paths.root) }
         try seed(.library)
         let context = container.mainContext
         let recordings = try context.fetch(FetchDescriptor<Recording>())
-        let folder = Folder(name: "Work", createdAt: Seeds.Dates.c)
-        context.insert(folder)
         let a = try #require(recordings.first { $0.id == Seeds.ID.recordingA })
-        a.folder = folder
         a.languageRaw = "en"
         a.captureChannel = CaptureChannel.mac
         try #require(recordings.first { $0.id == Seeds.ID.recordingB }).captureChannel = CaptureChannel.iphone
         try context.save()
         let items = try await all().items
-        #expect(items[0].folder == "Work" && items[0].language == "en" && items[0].device == "Mac")
-        // B's folder is its primary tag in the seed (Work of Work and Ideas); C has no tag.
-        #expect(items[1].folder == "Work" && items[1].language == nil && items[1].device == "iPhone")
-        #expect(items[2].folder == nil && items[2].device == nil)
+        #expect(items[0].tags == ["Work"] && items[0].language == "en" && items[0].device == "Mac")
+        // B has two tags, in display order (by name); C has none.
+        #expect(items[1].tags == ["Ideas", "Work"] && items[1].language == nil && items[1].device == "iPhone")
+        #expect(items[2].tags.isEmpty && items[2].device == nil)
+        #expect(try await reader.transcript(id: Seeds.ID.recordingB)?.summary.tags == ["Ideas", "Work"])
+    }
+
+    // MARK: Tags
+
+    /// `tag` is a whole tag name, case and surrounding spaces ignored, and ANDs with the other filters.
+    @Test func tagFilter() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.library)
+        #expect(try await all(MCPRecordingQuery(tag: "work")).items.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB])
+        #expect(try await all(MCPRecordingQuery(tag: "  IDEAS ")).items.map(\.id) == [Seeds.ID.recordingB])
+        #expect(try await all(MCPRecordingQuery(tag: "Wor")).total == 0, "the whole name, not part of it")
+        #expect(try await all(MCPRecordingQuery(tag: "work", limit: 1)).total == 2)
+        let day = Calendar.current.startOfDay(for: Seeds.Dates.a)
+        #expect(try await all(MCPRecordingQuery(to: day, tag: "Work")).total == 0)
+        #expect(try await all(MCPRecordingQuery(terms: ["budget"], tag: "Work")).items.allSatisfy { $0.tags.contains("Work") })
+        // An empty tag reads as no tag.
+        #expect(try await all(MCPRecordingQuery(tag: "  ")).total == 3)
+    }
+
+    /// A tag that exists but is on no finished recording is an ordinary empty page; a name no tag has comes back with
+    /// every tag's name, in display order, so Claude can try again.
+    @Test func anUnknownTagListsTheTagsThereAre() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        #expect(try await all(MCPRecordingQuery(tag: "Work")).knownTags == [])
+        try seed(.library)
+        let personal = try await all(MCPRecordingQuery(tag: "personal"))
+        #expect(personal.total == 0 && personal.knownTags == nil)
+        let unknown = try await all(MCPRecordingQuery(tag: "Wrok"))
+        #expect(unknown.total == 0 && unknown.items.isEmpty && unknown.knownTags == ["Ideas", "Personal", "Work"])
+        #expect(try await all(MCPRecordingQuery(terms: ["budget"])).knownTags == nil)
+    }
+
+    /// A recording no V6 device has tagged yet reads its folder as its tag; ids of tags that have not arrived are
+    /// skipped; two same-name tags (before a sync repairs them) are one name, and a tag filter finds both.
+    @Test func derivedAndUnresolvedAndSameNameTags() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.library)
+        let context = container.mainContext
+        let recordings = try context.fetch(FetchDescriptor<Recording>())
+        let tags = try context.fetch(FetchDescriptor<Folder>())
+        let personal = try #require(tags.first { $0.id == Seeds.ID.tagPersonal })
+        let c = try #require(recordings.first { $0.id == Seeds.ID.recordingC })
+        c.folder = personal
+        try context.save()
+        #expect(c.tagIDs == nil)
+        #expect(try await all(MCPRecordingQuery(tag: "Personal")).items.map(\.id) == [Seeds.ID.recordingC])
+        #expect(try await all().items.last?.tags == ["Personal"])
+
+        let twin = Folder(name: "work ", createdAt: Seeds.Dates.c)
+        context.insert(twin)
+        c.tagIDs = [twin.id, UUID()]
+        let b = try #require(recordings.first { $0.id == Seeds.ID.recordingB })
+        b.tagIDs = (b.tagIDs ?? []) + [twin.id]
+        try context.save()
+        let work = try await all(MCPRecordingQuery(tag: "WORK"))
+        #expect(work.items.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB, Seeds.ID.recordingC])
+        #expect(work.items[1].tags == ["Ideas", "Work"], "one name for the two same-name tags")
+        #expect(work.items[2].tags == ["work "], "the tag that has not arrived is skipped")
+        let unknown = try await all(MCPRecordingQuery(tag: "nope"))
+        #expect(unknown.knownTags == ["Ideas", "Personal", "Work"])
     }
 
     @Test func transcriptForNotReadyIsNil() async throws {

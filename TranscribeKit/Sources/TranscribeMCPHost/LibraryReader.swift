@@ -24,8 +24,18 @@ public actor LibraryReader: MCPLibrary {
     public func recordings(_ q: MCPRecordingQuery) async throws -> MCPRecordingPage {
         let context = readContext()
         let profiles = try profileNames(context)
+        let tags = try tagIndex(context)
         let speakerNeedle = q.speaker.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        // A tag name matches every tag with the same key (two same-name tags only exist until a sync repairs them).
+        var wanted: Set<UUID>?
+        if let tag = q.tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+            let key = Tag.nameKey(tag)
+            let ids = Set(tags.values.filter { Tag.nameKey($0.name) == key }.map(\.id))
+            guard !ids.isEmpty else { return MCPRecordingPage(items: [], total: 0, knownTags: Self.names(Array(tags.values))) }
+            wanted = ids
+        }
         let matches = try readyRecordings(context).filter { r in
+            if let wanted, wanted.isDisjoint(with: r.tagIDSet) { return false }
             if let from = q.from, r.createdAt < from { return false }
             if let to = q.to, r.createdAt >= to { return false }
             if !q.terms.isEmpty {
@@ -44,7 +54,7 @@ public actor LibraryReader: MCPLibrary {
         let offset = max(0, q.offset), limit = max(0, q.limit)
         let pageItems = offset < matches.count ? Array(matches[offset..<min(matches.count, offset + limit)]) : []
         let items = pageItems.map { r in
-            var summary = Self.summary(r, profiles: profiles)
+            var summary = Self.summary(r, profiles: profiles, tags: tags)
             if !q.terms.isEmpty, let doc = r.transcript {
                 let byKey = Dictionary(summary.speakers.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
                 summary.snippet = Snippet.first(in: doc, terms: q.terms, speakers: byKey)
@@ -60,7 +70,8 @@ public actor LibraryReader: MCPLibrary {
         descriptor.fetchLimit = 1
         guard let r = try context.fetch(descriptor).first, r.stage == .ready else { return nil }
         let document = r.transcript ?? TranscriptDocument(words: [], turns: [], asrModelID: r.asrModelID ?? "")
-        return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context)), document: document)
+        return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: try tagIndex(context)),
+                             document: document)
     }
 
     // MARK: Reading
@@ -91,9 +102,22 @@ public actor LibraryReader: MCPLibrary {
         return names
     }
 
-    private static func summary(_ r: Recording, profiles: [UUID: (name: String, isMe: Bool)]) -> MCPRecordingSummary {
+    /// One fetch for every tag, by id: what a recording's tag ids resolve against (ids of tags that have not arrived
+    /// are skipped, as in the app).
+    private func tagIndex(_ context: ModelContext) throws -> [UUID: Tag] {
+        Dictionary(try context.fetch(FetchDescriptor<Tag>()).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Tag names in display order, one per name key: two same-name tags read as one.
+    static func names(_ tags: [Tag]) -> [String] {
+        var seen = Set<String>()
+        return tags.sorted(by: Tag.displayOrder).compactMap { seen.insert(Tag.nameKey($0.name)).inserted ? $0.name : nil }
+    }
+
+    private static func summary(_ r: Recording, profiles: [UUID: (name: String, isMe: Bool)],
+                                tags: [UUID: Tag]) -> MCPRecordingSummary {
         MCPRecordingSummary(id: r.id, title: r.displayTitle, createdAt: r.createdAt, duration: r.duration,
-                            folder: r.folder?.name, language: r.languageRaw,
+                            tags: names(r.tags(resolvingIn: tags)), language: r.languageRaw,
                             device: DevicePlatform(channel: r.captureChannel)?.noun,
                             speakers: r.sortedSpeakers.map { speaker($0, profiles: profiles) })
     }

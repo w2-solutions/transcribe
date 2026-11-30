@@ -36,6 +36,7 @@ import Testing
         #expect(c.capturingPreview == "Tap to go back to the recording.")
         #expect(c.libraryEmptyHint.hasPrefix("Tap the red button"))
         #expect(c.emptyFolder("Work") == "Nothing in Work yet. Touch and hold a recording to move it here.")
+        #expect(c.emptyTag("Work") == "No recordings are tagged Work yet. Add the tag from a recording's menu.")
     }
 
     @Test func macWording() {
@@ -55,6 +56,7 @@ import Testing
         #expect(c.sidebarFooter == "On-device. Nothing is uploaded.")
         #expect(c.capturingPreview == "Click to go back to the recording.")
         #expect(c.emptyFolder("Work") == "Nothing in Work yet. Control-click a recording to move it here.")
+        #expect(c.emptyTag("Work") == "No recordings are tagged Work yet. Add the tag from a recording's menu.")
         #expect(c.askFromOtherDevice(name: "Karan", other: .iPhone)
                 == "Karan was named on your iPhone. Each microphone hears a voice a little differently, so Transcribe asks once here. Is this Karan?")
     }
@@ -129,16 +131,32 @@ import Testing
     @Test func explanationWithSyncAudioOn() {
         for (platform, noun) in [(DevicePlatform.iPhone, "iPhone"), (.iPad, "iPad")] {
             #expect(SyncCopy.explanation(audio: true, platform: platform)
-                    == "Transcripts, audio, speaker labels, folders and voice profiles sync through your private iCloud. Audio moves on Wi-Fi as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. This \(noun) downloads the last 30 days of audio by itself, and older audio when you open a recording. " + Self.voices)
+                    == "Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud. Audio moves on Wi-Fi as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. This \(noun) downloads the last 30 days of audio by itself, and older audio when you open a recording. " + Self.voices)
         }
         #expect(SyncCopy.explanation(audio: true, platform: .mac)
-                == "Transcripts, audio, speaker labels, folders and voice profiles sync through your private iCloud. Audio moves on Wi-Fi or Ethernet as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. " + Self.voices)
+                == "Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud. Audio moves on Wi-Fi or Ethernet as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. " + Self.voices)
+    }
+
+    /// Folders became tags (schema V6): no sentence about what syncs, or what Claude reads, still says "folder", and
+    /// every one that lists what syncs names tags. `emptyFolder` is the one folder string left, for the folder UI.
+    @Test func syncAndPrivacyCopySaysTagsNotFolders() {
+        var texts: [String] = []
+        for platform in DevicePlatform.allCases {
+            for audio in [false, true] { texts.append(SyncCopy.explanation(audio: audio, platform: platform)) }
+        }
+        let copies = DeviceCopyAudioTests.everyCopy + DeviceCopyAlwaysOnTests.everyCopy
+        texts += copies.map(\.privacyDetail)
+        for text in texts { #expect(!text.localizedCaseInsensitiveContains("folder"), "\(text)") }
+        for text in texts where text.contains("speaker labels") { #expect(text.contains("tags"), "\(text)") }
+        for c in copies where c.claudeOn && c.platform == .mac {
+            #expect(c.privacyDetail.contains("Claude on this Mac can read your transcripts, tags and speaker names"))
+        }
     }
 
     @Test func explanationWithSyncAudioOff() {
         for platform in DevicePlatform.allCases {
             #expect(SyncCopy.explanation(audio: false, platform: platform)
-                    == "Transcripts, speaker labels, folders and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + Self.voices)
+                    == "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + Self.voices)
         }
     }
 
@@ -183,7 +201,7 @@ extension DeviceCopyTests {
                 #expect(text.contains("iCloud"), "\(platform): \(text)")
             }
             #expect(c.privacyDetail
-                    == "Sync is off. Transcripts, speaker labels, folders, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them.")
+                    == "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them.")
             #expect(c.privacyValue == "This \(platform.noun) and your iCloud")
             #expect(c.micDeniedBody == "Transcribe needs the microphone to record. Speech is processed on this \(platform.noun).")
         }
@@ -196,7 +214,7 @@ extension DeviceCopyTests {
 
 /// "Let Claude read transcripts" (Mac, D20, §2.2): with the switch on, no privacy line may say that nothing is shared.
 @Suite struct DeviceCopyClaudeTests {
-    static let claudeLine = " Claude on this Mac can read your transcripts and speaker names, and what it reads is sent to Anthropic."
+    static let claudeLine = " Claude on this Mac can read your transcripts, tags and speaker names, and what it reads is sent to Anthropic."
 
     @Test func claudeOnSidebarFooterAllRows() {
         let rows: [(sync: Bool, kept: Bool, claude: Bool, text: String)] = [
@@ -411,9 +429,9 @@ extension DeviceCopyTests {
 /// Audio sync (§1.4): the strings that change once audio moves through iCloud, and a sweep that no string still says
 /// audio stays where it was recorded.
 @Suite struct DeviceCopyAudioTests {
-    static let audioOnBase = "Audio, transcripts, speaker labels, folders and voice profiles sync through your private iCloud. Speech is processed on each device."
+    static let audioOnBase = "Audio, transcripts, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
     static func audioOffBase(_ noun: String) -> String {
-        "Transcripts, speaker labels, folders and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device."
+        "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device."
     }
     static let iPhoneClaude = " If you let Claude read transcripts on your Mac, synced transcripts can be read there too."
 
@@ -428,7 +446,7 @@ extension DeviceCopyTests {
             c.askFromOtherDevice(name: "Karan", other: .iPhone), c.attributionsIntro, c.privacyValue, c.privacyDetail,
             c.voicesIntro, c.modelsIntro, c.modelsReady, c.lowStorageStop, c.nothingLeaves, c.micDeniedBody,
             c.deleteTranscriptTitle, c.deleteTranscriptMessage, c.deleteRecordingTitle, c.deleteRecordingMessage,
-            c.forgetVoiceMessage("Karan"), c.libraryEmptyHint, c.emptyFolder("Work"), c.notInAnyRecording,
+            c.forgetVoiceMessage("Karan"), c.libraryEmptyHint, c.emptyFolder("Work"), c.emptyTag("Work"), c.notInAnyRecording,
         ]
         for channel in AudioCopyTests.channels {
             texts.append(c.sampleAudioElsewhere(channel: channel))
@@ -491,7 +509,7 @@ extension DeviceCopyTests {
     }
 
     @Test func privacyDetailWithAKeptCopy() {
-        let kept = "Sync is off. Transcripts, speaker labels, folders, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
+        let kept = "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
         #expect(DeviceCopy(platform: .iPhone, cloudCopyKept: true).privacyDetail == kept)
         #expect(DeviceCopy(platform: .mac, cloudCopyKept: true).privacyDetail == kept)
         #expect(DeviceCopy(platform: .mac, cloudCopyKept: true, claudeOn: true, updatesAvailable: true).privacyDetail

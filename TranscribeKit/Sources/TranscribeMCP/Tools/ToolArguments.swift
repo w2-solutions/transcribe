@@ -25,6 +25,9 @@ struct ListArguments: Equatable {
     var speaker: String?
     var from: Date?          // inclusive
     var to: Date?            // exclusive: a bare to_date means "before the next local day"
+    /// A whole tag name, trimmed; nil when absent, blank or not a string. Optional on purpose: a Claude session started
+    /// before the update keeps the old helper's tool list, which has no `tag`, and must still be served as before.
+    var tag: String?
     var offset = 0
     var limit = ListArguments.defaultLimit
 
@@ -34,6 +37,9 @@ struct ListArguments: Equatable {
         }
         if let speaker = a?["speaker"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !speaker.isEmpty {
             self.speaker = speaker
+        }
+        if let tag = a?["tag"]?.string?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
+            self.tag = tag
         }
         if let raw = a?["from_date"]?.string {
             guard let date = DateArgument.parse(raw, timeZone: timeZone, endOfRange: false) else { throw .badDate }
@@ -51,7 +57,7 @@ struct ListArguments: Equatable {
     }
 
     var query: MCPRecordingQuery {
-        MCPRecordingQuery(terms: terms, speaker: speaker, from: from, to: to, offset: offset, limit: limit)
+        MCPRecordingQuery(terms: terms, speaker: speaker, from: from, to: to, tag: tag, offset: offset, limit: limit)
     }
 
     static func cursor(offset: Int) -> String { "o\(offset)" }
