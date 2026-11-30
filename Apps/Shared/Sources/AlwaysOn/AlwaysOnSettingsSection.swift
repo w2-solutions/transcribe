@@ -20,7 +20,7 @@ struct AlwaysOnSettingsSection: View {
         let alwaysOn = env.alwaysOn
         let on = env.settings.alwaysOn
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(AlwaysOnCopy.settingsHeader).padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader(AlwaysOnCopy.settingsHeader)
             SettingsCard {
                 ToggleRow(systemImage: "ear", tint: .accent, title: AlwaysOnCopy.settingsToggle,
                           isOn: Binding(get: { on }, set: { setOn($0) }),

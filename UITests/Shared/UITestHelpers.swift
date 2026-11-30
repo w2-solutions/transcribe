@@ -243,24 +243,25 @@ extension XCUIApplication {
     /// iPhone: scrolls the Library's chip bar sideways until the chip can be tapped, towards whichever side it is
     /// on (a chip selected from elsewhere scrolls the bar, so All can end up off its leading edge). Reads frames, not
     /// `isHittable`: a chip scrolled past the leading edge has no activation point, and asking throws. The chips'
-    /// visible stretch ends at the divider and fade before the group toggle.
+    /// visible stretch starts after the group toggle and its fade (when tags exist) and ends at the window's edge.
     @MainActor func scrollChipBar(to chip: XCUIElement) {
         let bar = element(AX.Library.filterBar)
         guard bar.exists else { return }
         let toggle = element(AX.Library.groupToggle)
         func bounds() -> (CGFloat, CGFloat) {
             let b = bar.frame
-            let right = toggle.exists ? toggle.frame.minX - 9 - 16 : b.maxX
-            return (max(b.minX, 0), min(right, windows.firstMatch.frame.maxX))
+            // The toggle's frame includes its 44 pt touch area; its 8 pt fade follows the 32 pt circle.
+            let left = toggle.exists ? toggle.frame.maxX + 8 : b.minX
+            return (max(left, 0), min(b.maxX, windows.firstMatch.frame.maxX))
         }
         var swipes = 0
         while chip.exists && swipes < 6 {
             let (left, right) = bounds()
             let c = chip.frame
             if c.minX >= left - 0.5 && c.maxX <= right + 0.5 { return }
-            // Swipe on the chips, left of the toggle.
+            // Swipe on the chips, right of the toggle.
             let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-                .withOffset(CGVector(dx: (right - bar.frame.minX) / 2, dy: 0))
+                .withOffset(CGVector(dx: (left + right) / 2 - bar.frame.minX, dy: 0))
             let distance = min(c.minX < left ? left - c.minX + 24 : c.maxX - right + 24, (right - left) * 0.8)
             let end = start.withOffset(CGVector(dx: c.minX < left ? distance : -distance, dy: 0))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)

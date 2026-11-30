@@ -8,7 +8,7 @@ import TranscribeKit
 struct AppearanceSettingsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("General").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("General")
             SettingsCard {
                 AppearanceSettingsRow()
             }

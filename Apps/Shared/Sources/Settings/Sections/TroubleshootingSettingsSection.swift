@@ -14,7 +14,7 @@ struct TroubleshootingSettingsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             #if os(macOS)
-            SectionHeader("Troubleshooting").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("Troubleshooting")
             #endif
             SettingsCard {
                 CopyMatchLogRow(showToast: showToast)

@@ -44,7 +44,7 @@ struct SyncSettingsSection: View {
         // signed in now is never this library's to remove.
         let canRemove = on && sync.status != .paused(.accountChanged) && sync.status != .paused(.noAccount)
         return VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("iCloud").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("iCloud")
             SettingsCard {
                 ToggleRow(systemImage: "icloud", tint: .accent, title: SyncCopy.toggleTitle,
                           isOn: Binding(get: { on }, set: { setOn($0, sync: sync) }))

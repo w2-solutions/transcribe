@@ -9,7 +9,7 @@ import TranscribeKit
 struct TranscriptsSettingsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("Transcripts").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("Transcripts")
             SettingsCard {
                 AutoCopySettingsRow()
                 FillerWordsSettingsRow()

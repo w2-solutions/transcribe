@@ -29,7 +29,7 @@ struct SpeakersSettingsSection: View {
     var body: some View {
         @Bindable var settings = env.settings
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(includesLanguage ? "Recording" : "Speakers").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader(includesLanguage ? "Recording" : "Speakers")
             SettingsCard {
                 if includesLanguage { LanguageSettingsRow() }
                 ToggleRow(systemImage: "person.2.wave.2", tint: .accent, title: "Identify speakers",

@@ -32,6 +32,8 @@ public struct FilterChip: View {
                     .lineLimit(1)
             }
             .padding(.horizontal, padding)
+            // At the largest text sizes the capsule grows with its text instead of pinching it.
+            .padding(.vertical, 4)
             .frame(minHeight: height)
             .background {
                 Capsule(style: .continuous).fill(isSelected ? DS.Colour.ink : DS.Colour.neutralFill)

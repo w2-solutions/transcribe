@@ -18,11 +18,13 @@ extension View {
         #endif
     }
 
-    /// iOS: `.toolbarTitleDisplayMode(.inlineLarge)`: the large title sits in the toolbar row beside the bar's buttons
-    /// instead of in a band of its own under them (redesign §2.1, "words first"). The Library, Voices and Settings use it.
+    /// The title of a top-level pushed screen (Voices, Settings): inline in the toolbar row beside the back button, as
+    /// the Library and the transcript are (redesign §2.1, "words first"). The spec's inline-large draws a band of its
+    /// own under the back button on iOS 27 whenever a back button shows (about 55 pt), so these take the spec's
+    /// day-one fallback, as the Library already does.
     func largeNavigationTitle() -> some View {
         #if os(iOS)
-        toolbarTitleDisplayMode(.inlineLarge)
+        toolbarTitleDisplayMode(.inline)
         #else
         self
         #endif

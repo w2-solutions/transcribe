@@ -23,7 +23,7 @@ struct AboutSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("About").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("About")
             SettingsCard {
                 #if !os(macOS)
                 ModelSettingsRow()

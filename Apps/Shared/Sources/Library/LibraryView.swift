@@ -36,8 +36,12 @@ struct LibraryView: View {
     @State private var syncQuestion: SyncQuestion?
     @Namespace private var dock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
 
-    private struct PendingDelete: Identifiable { let id: UUID }
+    /// `entryID`: the row that asked (in the grouped view a recording has a row in each of its tags' sections), so the
+    /// confirmation points at the row the user swiped, which is on screen.
+    private struct PendingDelete: Identifiable { let id: UUID; let entryID: String }
     private struct Renaming: Identifiable { let id: UUID; var title: String }
     private struct LibraryAlert: Identifiable { let id = UUID(); let title: String; let message: String }
     private struct TagPickerRequest: Identifiable {
@@ -246,10 +250,11 @@ struct LibraryView: View {
     /// The title menu: the Library's rare actions (§2.1.2).
     @ViewBuilder private var titleMenu: some View {
         @Bindable var settings = env.settings
-        if !tagModels.isEmpty {
-            Toggle(isOn: $settings.libraryGroupByTag) { Label("Group by tag", systemImage: "rectangle.stack") }
-                .accessibilityIdentifier(AX.Library.TitleMenu.groupByTag)
-        }
+        // Always present (disabled until a tag exists): iOS 27 keeps the title menu's first set of items, so an item
+        // that only appeared once the tags loaded was missing when the menu was opened early in a session.
+        Toggle(isOn: $settings.libraryGroupByTag) { Label("Group by tag", systemImage: "rectangle.stack") }
+            .disabled(tagModels.isEmpty || selectedTag != nil)
+            .accessibilityIdentifier(AX.Library.TitleMenu.groupByTag)
         Button("Manage tags…", systemImage: "tag") { tagPicker = TagPickerRequest(mode: .manage) }
             .accessibilityIdentifier(AX.Library.TitleMenu.manageTags)
         Divider()
@@ -264,10 +269,20 @@ struct LibraryView: View {
 
     // MARK: Chip bar
 
+    /// The group toggle leads (only while a tag exists), then the filter chips scroll to the screen's trailing edge,
+    /// where the next chip is cut off: the bar visibly carries on. (A toggle at the trailing end, as first built, took
+    /// 64 pt from the chips and hid the third tag entirely behind its fade.)
     private var chipBar: some View {
         @Bindable var settings = env.settings
         let tags = self.tags
-        return HStack(spacing: 8) {
+        return HStack(spacing: 0) {
+            if !tags.isEmpty {
+                IconToggleButton(systemImage: "rectangle.stack", label: "Group by tag", isOn: $settings.libraryGroupByTag)
+                    .disabled(selectedTag != nil)
+                    .padding(.leading, 16)
+                    .padding(.trailing, 4)
+                    .accessibilityIdentifier(AX.Library.groupToggle)
+            }
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -289,40 +304,32 @@ struct LibraryView: View {
                             .accessibilityIdentifier(AX.Library.tagFilter(i))
                         }
                     }
-                    .padding(.leading, 20)
-                    // Room past the last chip, so it scrolls clear of the fade by the group toggle.
-                    .padding(.trailing, 16)
+                    .padding(.leading, tags.isEmpty ? 20 : 8)
+                    .padding(.trailing, 20)
                     // The chips' 44 pt touch area reaches past their 32 pt capsules.
                     .padding(.vertical, 4)
                 }
                 .scrollIndicators(.hidden)
-                // Chips that run under the group toggle fade out rather than stop at a hard edge.
+                // Chips scrolled back under the group toggle fade out rather than stop at a hard edge.
                 .mask {
                     HStack(spacing: 0) {
-                        Color.black
                         if !tags.isEmpty {
-                            LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
-                                .frame(width: 16)
+                            LinearGradient(colors: [.black.opacity(0), .black], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 8)
                         }
+                        Color.black
                     }
                 }
                 .onChange(of: query.filter) { _, filter in
-                    // A chip selected from elsewhere (a row's tag, a transcript, a section header) scrolls into view.
-                    withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(ChipID(filter), anchor: .center) }
+                    // A chip selected from elsewhere (a row's tag, a transcript, a section header) scrolls just into
+                    // view; no anchor, so the chips already showing (All among them) stay put.
+                    withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(ChipID(filter)) }
                 }
             }
-            if !tags.isEmpty {
-                Rectangle()
-                    .fill(DS.Colour.divider)
-                    .frame(width: 1, height: 20)
-                    .accessibilityHidden(true)
-                IconToggleButton(systemImage: "rectangle.stack", label: "Group by tag", isOn: $settings.libraryGroupByTag)
-                    .disabled(selectedTag != nil)
-                    .padding(.trailing, 16)
-                    .accessibilityIdentifier(AX.Library.groupToggle)
-            }
         }
-        .frame(height: 40)
+        // Grows with the chips at large text sizes, up to the size the system's own bars stop at.
+        .frame(minHeight: 40)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Library.filterBar)
     }
@@ -406,7 +413,7 @@ struct LibraryView: View {
             .recordingRowActions(recording: recording, tags: rowTags, allTags: tags,
                                  onRename: { renaming = Renaming(id: recording.id, title: recording.title ?? "") },
                                  onTagsPicker: { tagPicker = TagPickerRequest(mode: .apply(recordingID: recording.id)) },
-                                 onDelete: { pendingDelete = PendingDelete(id: recording.id) },
+                                 onDelete: { pendingDelete = PendingDelete(id: recording.id, entryID: entry.id) },
                                  onError: show)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
@@ -415,7 +422,7 @@ struct LibraryView: View {
             // Hairlines only between rows: none above the first or under the last.
             .listRowSeparator(entry.isFirst ? .hidden : .automatic, edges: .top)
             .listRowSeparator(entry.isLast ? .hidden : .automatic, edges: .bottom)
-            .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            .modifier(RowSwipeActions(isEnabled: !voiceOverEnabled && !switchControlEnabled) {
                 Button {
                     setFavourite(recording, !recording.isFavourite)
                 } label: {
@@ -424,11 +431,10 @@ struct LibraryView: View {
                 }
                 .tint(DS.Colour.favourite)
                 .accessibilityIdentifier(AX.Library.cardFavourite(i))
-            }
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            } trailing: {
                 if recording.stage != .capturing {
                     Button(role: .destructive) {
-                        pendingDelete = PendingDelete(id: recording.id)
+                        pendingDelete = PendingDelete(id: recording.id, entryID: entry.id)
                     } label: {
                         Label("Delete", systemImage: "trash")
                     }
@@ -442,11 +448,11 @@ struct LibraryView: View {
                     .tint(DS.Colour.ink)
                     .accessibilityIdentifier(AX.Library.cardTags(i))
                 }
-            }
-            // On the row, so the iOS 27 popover points at the row being deleted (not the top of the list).
+            })
+            // On the row that asked, so the iOS 27 popover points at the row being deleted (not the top of the list).
             .confirmationDialog(env.copy.deleteRecordingTitle,
-                                isPresented: Binding(get: { pendingDelete?.id == recording.id && entry.id == firstEntryID(of: recording) },
-                                                     set: { if !$0, pendingDelete?.id == recording.id { pendingDelete = nil } }),
+                                isPresented: Binding(get: { pendingDelete?.entryID == entry.id },
+                                                     set: { if !$0, pendingDelete?.entryID == entry.id { pendingDelete = nil } }),
                                 titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { delete(recording.id) }
                     .accessibilityIdentifier(AX.Library.deleteConfirm)
@@ -454,13 +460,6 @@ struct LibraryView: View {
             } message: {
                 Text(env.copy.deleteRecordingMessage)
             }
-    }
-
-    /// In the grouped view a recording can show in several sections; only its first row hosts the delete prompt.
-    private func firstEntryID(of recording: Recording) -> String {
-        guard isGrouped else { return recording.id.uuidString }
-        let first = recording.tags(resolvingIn: tagsByID).first
-        return "\(first?.id.uuidString ?? "none")-\(recording.id.uuidString)"
     }
 
     // MARK: Empty and no-result states
@@ -558,13 +557,15 @@ struct LibraryView: View {
         return ControlDock {
             searchButton
             Group {
+                // The key morphs into the strip; under Reduce Motion they only crossfade (spec 4.1.4), so the
+                // matched glass id that makes the morph is left off.
                 if minimised {
                     DockLiveStrip()
-                        .glassEffectID("recordKey", in: dock)
+                        .modifier(MatchedGlass(id: "recordKey", namespace: dock, isOn: !reduceMotion))
                         .transition(.opacity)
                 } else {
                     recordKey
-                        .glassEffectID("recordKey", in: dock)
+                        .modifier(MatchedGlass(id: "recordKey", namespace: dock, isOn: !reduceMotion))
                         .transition(.opacity)
                 }
             }
@@ -820,6 +821,40 @@ private struct DockLiveStrip: View {
                   onShow: { router.presentRecording() }, onStop: nil)
             .accessibilityHint("Returns to the recording")
             .accessibilityIdentifier(AX.Library.recordingPill)
+    }
+}
+
+/// `glassEffectID` only while `isOn`; otherwise the glass shapes have no match and only crossfade.
+private struct MatchedGlass: ViewModifier {
+    let id: String
+    let namespace: Namespace.ID
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content.glassEffectTransition(.identity)
+        }
+    }
+}
+
+/// A row's swipes: Favourite leading, Delete and Tags trailing. Left off while VoiceOver or Switch Control runs: UIKit
+/// exposes swipe actions as custom actions too, twice over, beside the row summary's own four (Favourite, Tags…,
+/// Copy transcript, Delete), so a row read out ten actions instead of those four.
+private struct RowSwipeActions<Leading: View, Trailing: View>: ViewModifier {
+    let isEnabled: Bool
+    @ViewBuilder let leading: () -> Leading
+    @ViewBuilder let trailing: () -> Trailing
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content
+                .swipeActions(edge: .leading, allowsFullSwipe: true, content: leading)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false, content: trailing)
+        } else {
+            content
+        }
     }
 }
 

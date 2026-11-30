@@ -70,7 +70,9 @@ public struct RecordKey: View {
             // touch-down haptic, touch and hold opens the menu instead, and the lifted preview shows the whole face.
             .modifier(KeyMenu(menu: menu, enabled: acceptsTaps))
             .glassEffect(.regular.interactive(), in: .circle)
-            .modifier(SingleElement(isSingle: levelsAccessibilityID == nil))
+            .modifier(SingleElement(isSingle: levelsAccessibilityID == nil, label: label,
+                                    traits: mode == .idle ? [.isButton, .startsMediaSession] : .isButton,
+                                    isEnabled: acceptsTaps, action: action))
     }
 
     private var face: some View {
@@ -142,13 +144,23 @@ extension RecordKey {
 
 /// Without a level meter id the key is one accessibility element (the button: its label, trait, action and menu).
 /// Hiding the bars alone is not enough: the interactive glass still exposed them as a second element carrying the
-/// caller's id.
+/// caller's id. The element is built from scratch (`.ignore`), not combined: combining turned the inner button into a
+/// second, custom "Start recording" action beside the element's own activation.
 private struct SingleElement: ViewModifier {
     let isSingle: Bool
+    let label: String
+    let traits: AccessibilityTraits
+    let isEnabled: Bool
+    let action: () -> Void
 
     func body(content: Content) -> some View {
         if isSingle {
-            content.accessibilityElement(children: .combine)
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .accessibilityAddTraits(traits)
+                .accessibilityRespondsToUserInteraction(isEnabled)
+                .accessibilityAction { if isEnabled { action() } }
         } else {
             content
         }

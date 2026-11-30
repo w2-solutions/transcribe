@@ -40,13 +40,16 @@ struct SettingsPageView: View {
 
     @ViewBuilder private var content: some View {
         switch page {
+        // Each page is one section under the page's own title: its header would repeat it.
         case .icloud:
             SyncSettingsSection()
+                .settingsSectionHeaderHidden()
         case .alwaysOn:
             AlwaysOnSettingsSection()
+                .settingsSectionHeaderHidden()
         case .troubleshooting:
             TroubleshootingSettingsSection { toast.show($0, systemImage: $1) }
-                .padding(.top, 12)
+                .settingsSectionHeaderHidden()
         default:
             EmptyView()
         }
