@@ -34,9 +34,9 @@ import Testing
         #expect(c.setupResumed == "Carrying on where it left off.")
         #expect(c.needsSample == "Needs a new sample on this iPhone")
         #expect(c.capturingPreview == "Tap to go back to the recording.")
-        #expect(c.libraryEmptyHint.hasPrefix("Tap the red button"))
+        #expect(c.libraryEmptyHint.hasPrefix("Tap the record button"))
         #expect(c.emptyFolder("Work") == "Nothing in Work yet. Touch and hold a recording to move it here.")
-        #expect(c.emptyTag("Work") == "No recordings are tagged Work yet. Add the tag from a recording's menu.")
+        #expect(c.emptyTag("Work") == "Nothing tagged Work yet. Add tags from a recording's menu or its transcript.")
     }
 
     @Test func macWording() {
@@ -56,7 +56,7 @@ import Testing
         #expect(c.sidebarFooter == "On-device. Nothing is uploaded.")
         #expect(c.capturingPreview == "Click to go back to the recording.")
         #expect(c.emptyFolder("Work") == "Nothing in Work yet. Control-click a recording to move it here.")
-        #expect(c.emptyTag("Work") == "No recordings are tagged Work yet. Add the tag from a recording's menu.")
+        #expect(c.emptyTag("Work") == "Nothing tagged Work yet. Add tags from a recording's menu or its transcript.")
         #expect(c.askFromOtherDevice(name: "Karan", other: .iPhone)
                 == "Karan was named on your iPhone. Each microphone hears a voice a little differently, so Transcribe asks once here. Is this Karan?")
     }

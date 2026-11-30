@@ -51,6 +51,21 @@ struct TagStoreTests {
         #expect(Folder.olderFirst(b, a) && Folder.olderFirst(a, c))
     }
 
+    /// A tag name is 1 to 40 characters after trimming; the tag fields cut input at that length, and the store refuses
+    /// anything longer, however it arrives.
+    @Test func aTagNameLongerThanTheLimitIsRefused() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let longest = String(repeating: "a", count: Folder.maxNameLength)
+        let tooLong = longest + "a"
+        #expect(Folder.maxNameLength == 40)
+        #expect(throws: StoreError.invalidName) { _ = try h.store.createTag(name: tooLong) }
+        #expect(throws: StoreError.invalidName) { try h.store.renameTag(id: ID.tagIdeas, name: tooLong) }
+        #expect(throws: StoreError.invalidName) { try h.store.addTag(named: tooLong, toRecording: ID.recordingA) }
+        // Surrounding spaces do not count towards the limit.
+        _ = try h.store.createTag(name: "  \(longest)  ")
+    }
+
     @Test func createTagTrimsAndFindsTheExistingTag() throws {
         let h = try seeded()
         defer { h.cleanup() }

@@ -9,14 +9,17 @@ public enum LibraryFilter: Hashable, Sendable {
     /// Recordings that carry this tag (a folder before V6: `Recording.tagIDSet`, so the legacy folder counts).
     /// Kept for the app's folder UI; new code uses `LibraryQuery.selectedTagIDs`, which combines with every filter.
     case folder(UUID)
+    /// Recordings that carry this tag: the Library's single-selection tag chip and the Mac sidebar's tag rows.
+    case tag(UUID)
     case unnamed
 
-    /// The accessibility slug used by `AX.Library.filter(_:)`: all | favourites | folders | unnamed.
+    /// The accessibility slug used by `AX.Library.filter(_:)`: all | favourites | folders | tag | unnamed.
     public var slug: String {
         switch self {
         case .all: "all"
         case .favourites: "favourites"
         case .folder: "folders"
+        case .tag: "tag"
         case .unnamed: "unnamed"
         }
     }
@@ -62,7 +65,7 @@ public struct LibraryQuery: Equatable, Sendable {
         switch filter {
         case .all: break
         case .favourites: guard recording.isFavourite else { return false }
-        case .folder(let id): guard recording.hasTag(id) else { return false }
+        case .folder(let id), .tag(let id): guard recording.hasTag(id) else { return false }
         case .unnamed: guard !recording.speakersNeedingName.isEmpty else { return false }
         }
         if !selectedTagIDs.isEmpty, !selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }

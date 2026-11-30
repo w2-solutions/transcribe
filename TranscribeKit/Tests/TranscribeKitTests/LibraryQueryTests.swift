@@ -93,8 +93,8 @@ struct LibraryQueryTests {
     }
 
     @Test func filterSlugsMatchTheAccessibilityCatalogue() {
-        #expect([LibraryFilter.all, .favourites, .folder(UUID()), .unnamed].map(\.slug)
-                == ["all", "favourites", "folders", "unnamed"])
+        #expect([LibraryFilter.all, .favourites, .folder(UUID()), .tag(UUID()), .unnamed].map(\.slug)
+                == ["all", "favourites", "folders", "tag", "unnamed"])
     }
 
     // MARK: Card status and preview

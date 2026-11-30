@@ -16,7 +16,7 @@ public extension LibraryStore {
     @discardableResult
     func createTag(name: String) throws -> UUID {
         let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
+        guard !trimmed.isEmpty, trimmed.count <= Folder.maxNameLength else { throw StoreError.invalidName }
         if let existing = try existingTag(named: trimmed) { return existing.id }
         let tag = Folder(name: trimmed, createdAt: clock.now)
         context.insert(tag)
@@ -26,7 +26,7 @@ public extension LibraryStore {
 
     func renameTag(id: UUID, name: String) throws {
         let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
+        guard !trimmed.isEmpty, trimmed.count <= Folder.maxNameLength else { throw StoreError.invalidName }
         let tag = try folder(id)
         guard let survivor = try existingTag(named: trimmed, excluding: id) else {
             guard tag.name != trimmed else { return }
@@ -71,7 +71,7 @@ public extension LibraryStore {
     @discardableResult
     func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID {
         let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
+        guard !trimmed.isEmpty, trimmed.count <= Folder.maxNameLength else { throw StoreError.invalidName }
         let r = try recording(recordingID)
         var index = try tagIndex()
         var inserted = false

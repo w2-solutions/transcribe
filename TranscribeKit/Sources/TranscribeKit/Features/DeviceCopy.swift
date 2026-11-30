@@ -376,8 +376,8 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Library empty state.
     public var libraryEmptyHint: String {
         isMac
-            ? "Click New Recording to record a conversation. Speakers are separated when you stop."
-            : "Tap the red button to record a conversation. Speakers are separated when you stop."
+            ? "Click the record button or press ⌘N to record a conversation. Speakers are separated when you stop."
+            : "Tap the record button to record a conversation. Speakers are separated when you stop."
     }
 
     /// A folder with nothing in it yet. Kept for the folder UI until the apps move to tags; use `emptyTag(_:)`.
@@ -388,7 +388,7 @@ public struct DeviceCopy: Sendable, Equatable {
     /// A tag filter that matches no recording. A recording can have many tags, so this says how to add one, not move
     /// anything; it names no gesture, since the tag picker opens from several places on both platforms.
     public func emptyTag(_ name: String) -> String {
-        "No recordings are tagged \(name) yet. Add the tag from a recording's menu."
+        "Nothing tagged \(name) yet. Add tags from a recording's menu or its transcript."
     }
 
     /// Voice profile with no recordings.

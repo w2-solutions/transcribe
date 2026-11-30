@@ -10,6 +10,9 @@ import TranscribeCore
 // These accessors extend the current schema's types: a later schema moves them with the other computed accessors.
 
 public extension TranscribeSchemaV6.Folder {
+    /// The longest tag name the store accepts, after trimming (every tag text field cuts input at this length).
+    nonisolated static let maxNameLength = 40
+
     /// The key two tag names are the same tag by: trimmed and lower-cased. It is the rule `InvariantRepair.folderKey`
     /// uses to merge same-name folders after a fetch, so a local de-duplication and a repair always agree
     /// (`TagStoreTests.nameKeyIsTheRepairKey` pins the two together).

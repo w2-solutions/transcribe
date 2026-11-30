@@ -41,6 +41,17 @@ struct TagQueryTests {
         #expect(LibraryQuery(selectedTagIDs: [ID.tagWork]).isNarrowing && !LibraryQuery().isNarrowing)
     }
 
+    /// The Library's single tag chip and the Mac sidebar's tag rows: one tag, on top of the search.
+    @Test func theTagFilterShowsOneTagsRecordings() throws {
+        // The container is held: its models die with it.
+        let (container, all, _, paths) = try librarySeed()
+        defer { withExtendedLifetime(container) { try? FileManager.default.removeItem(at: paths.root) } }
+        #expect(Set(LibraryQuery(filter: .tag(ID.tagWork)).apply(to: all).map(\.id)) == [ID.recordingA, ID.recordingB])
+        #expect(LibraryQuery(filter: .tag(ID.tagIdeas)).apply(to: all).map(\.id) == [ID.recordingB])
+        #expect(LibraryQuery(filter: .tag(ID.tagPersonal)).apply(to: all).isEmpty)
+        #expect(LibraryQuery(filter: .tag(ID.tagWork)).isNarrowing)
+    }
+
     @Test func aTagFromTheLegacyFolderFilters() throws {
         let (container, all, tags, paths) = try librarySeed()
         defer { try? FileManager.default.removeItem(at: paths.root) }
