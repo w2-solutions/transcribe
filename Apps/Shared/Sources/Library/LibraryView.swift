@@ -141,7 +141,7 @@ struct LibraryView: View {
             // Day-one check (§2.1.2): on iOS 27 an inline-large title does not open its title menu (the title is
             // plain text, not a button), so the Library takes the spec's fallback, the inline title with the menu.
             .inlineNavigationTitle()
-            .toolbarTitleMenu { titleMenu }
+            .toolbarTitleMenu { titleMenu.tint(DS.Colour.ink) }
             .toolbar { toolbar }
             .modifier(LibrarySearch(isActive: isSearchPresented, text: $query.searchText, isPresented: $isSearchPresented,
                                     focused: $searchFocused))
@@ -400,7 +400,17 @@ struct LibraryView: View {
         .background(DS.Colour.ground)
     }
 
-    private func row(_ entry: Entry, tags: [Tag], byID: [UUID: Tag]) -> some View {
+    /// A recording deleted while the list still draws its old rows (its other section's row in the grouped view, a
+    /// delete by sync) is drawn as nothing: every read of a deleted model traps.
+    @ViewBuilder private func row(_ entry: Entry, tags: [Tag], byID: [UUID: Tag]) -> some View {
+        if GoneModels.isGone(entry.recording) {
+            Color.clear.frame(height: 0).plainRow()
+        } else {
+            liveRow(entry, tags: tags, byID: byID)
+        }
+    }
+
+    private func liveRow(_ entry: Entry, tags: [Tag], byID: [UUID: Tag]) -> some View {
         let recording = entry.recording
         let i = entry.index
         let rowTags = recording.tags(resolvingIn: byID)
@@ -470,7 +480,8 @@ struct LibraryView: View {
         if showsSetupCardWhenEmpty {
             VStack(spacing: 28) {
                 ModelsCard(style: .full, waitingCount: ModelsCard.waitingCount(recordings))
-                emptyText
+                // The card already says "You can record now": the hint would say it twice.
+                emptyText(withHint: false)
             }
             .padding(.horizontal, 20)
             .padding(.top, 12)
@@ -483,23 +494,25 @@ struct LibraryView: View {
     /// The two empty lines, centred in the list area (above the dock), when no setup card leads them.
     @ViewBuilder private var centredEmptyText: some View {
         if recordings.isEmpty, !showsSetupCardWhenEmpty {
-            emptyText
+            emptyText(withHint: true)
                 .padding(.bottom, 80)
                 .transition(.opacity)
         }
     }
 
-    private var emptyText: some View {
+    private func emptyText(withHint: Bool) -> some View {
         VStack(spacing: 6) {
             Text("No recordings yet")
                 .font(DS.Typo.listTitle)
                 .foregroundStyle(DS.Colour.ink)
-            Text(DeviceCopy().libraryEmptyHint)
-                .font(DS.Typo.listBody)
-                .foregroundStyle(DS.Colour.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 300)
+            if withHint {
+                Text(DeviceCopy().libraryEmptyHint)
+                    .font(DS.Typo.listBody)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 300)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
@@ -595,7 +608,9 @@ struct LibraryView: View {
     private var recordKey: some View {
         RecordKey(mode: isStarting ? .starting : .idle, levels: nil,
                   label: isStarting ? "Starting recording" : "Start recording") { record() }
-            .longPressMenu { keyMenu }
+            .longPressMenu { keyMenu.tint(DS.Colour.ink) }
+            // Menu glyphs in ink (the key draws its own colours).
+            .tint(DS.Colour.ink)
             .accessibilityIdentifier(AX.Library.recordButton)
     }
 

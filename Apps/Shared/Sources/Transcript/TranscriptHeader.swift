@@ -17,7 +17,7 @@ struct TranscriptSpeakersLine: View {
                     Button { onTap(speaker) } label: {
                         SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: Self.chipStyle(speaker),
                                     size: .compact)
-                            .contentShape(Capsule())
+                            .phoneHitHeight(drawn: 26)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(Self.chipLabel(speaker))
@@ -83,7 +83,7 @@ struct TranscriptTagsLine: View {
             ForEach(Array(tags.enumerated()), id: \.element.id) { j, tag in
                 Button { onShowTag(tag.id) } label: {
                     TagChip(name: tag.name, size: .header)
-                        .contentShape(Capsule())
+                        .phoneHitHeight(drawn: chipHeight)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
@@ -105,7 +105,7 @@ struct TranscriptTagsLine: View {
                     .foregroundStyle(DS.Colour.secondary)
                     .padding(.horizontal, 4)
                     .frame(minHeight: chipHeight)
-                    .contentShape(Rectangle())
+                    .phoneHitHeight(drawn: chipHeight)
             }
             .buttonStyle(.plain)
             #if os(macOS)
@@ -137,5 +137,18 @@ private struct TightLabelStyle: LabelStyle {
             configuration.icon.font(.caption2.weight(.semibold))
             configuration.title
         }
+    }
+}
+
+extension View {
+    /// iPhone: a 44 pt tall touch area around a control drawn `drawn` points tall, without moving the layout (as the
+    /// Library row's tag chips have). Mac: the drawn shape.
+    @ViewBuilder func phoneHitHeight(drawn: CGFloat) -> some View {
+        #if os(iOS)
+        let bleed = Swift.max(0, (DS.Space.hit - drawn) / 2)
+        padding(.vertical, bleed).contentShape(Rectangle()).padding(.vertical, -bleed)
+        #else
+        contentShape(Rectangle())
+        #endif
     }
 }

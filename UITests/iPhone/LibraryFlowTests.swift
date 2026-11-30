@@ -156,4 +156,28 @@ final class LibraryFlowTests: FlowTestCase {
         app.goBack()
         app.waitFor(AX.Library.screen)
     }
+
+    /// The title menu offers Group by tag as soon as the tag chips show (it was missing when opened early in a session:
+    /// iOS 27 kept the menu's first set of items).
+    @MainActor func testTitleMenuOffersGroupByTagAsSoonAsTagsShow() {
+        let app = UITestApp.launch(seed: "library")
+        app.waitFor(AX.Library.tagFilter(0), timeout: 20)
+        app.openLibraryTitleMenu()
+        let byID = app.element(AX.Library.TitleMenu.groupByTag)
+        let item = byID.waitForExistence(timeout: 3) ? byID : app.buttons["Group by tag"].firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Group by tag is in the title menu")
+        Wait.enabled(item, true)
+    }
+
+    /// With three tags the chip bar shows the start of the last one at the screen's edge, so it visibly scrolls; the
+    /// group toggle leads the bar.
+    @MainActor func testChipBarShowsThatItScrolls() {
+        let app = UITestApp.launch(seed: "library")
+        let work = app.waitFor(AX.Library.tagFilter(2), timeout: 20)
+        let window = app.windows.firstMatch.frame
+        let toggle = app.waitFor(AX.Library.groupToggle)
+        XCTAssertLessThan(toggle.frame.midX, app.element(AX.Library.filter("all")).frame.minX, "The toggle leads")
+        XCTAssertLessThan(work.frame.minX, window.maxX - 12, "Work peeks in at the edge: \(work.frame)")
+        XCTAssertGreaterThan(work.frame.maxX, window.maxX, "and runs off it, so the bar reads as scrolling")
+    }
 }

@@ -54,11 +54,19 @@ struct CopyMatchLogRow: View {
 /// error codes; never titles, text or names).
 struct CopySyncLogRow: View {
     let showToast: (String, String) -> Void
+    @State private var isReading = false
 
     var body: some View {
         Button {
-            Pasteboard.copy(SyncLogExport.text())
-            showToast("Log copied", "checkmark")
+            guard !isReading else { return }
+            isReading = true
+            // Reading the log store can take seconds: off the main actor, so the screen never stalls meanwhile.
+            Task {
+                let text = await Task.detached(priority: .userInitiated) { SyncLogExport.text() }.value
+                Pasteboard.copy(text)
+                showToast("Log copied", "checkmark")
+                isReading = false
+            }
         } label: {
             ValueRow(systemImage: "icloud", tint: .neutral, title: "Copy sync log", value: nil, accessory: .none)
         }

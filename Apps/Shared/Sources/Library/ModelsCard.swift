@@ -54,7 +54,8 @@ struct ModelsCard: View {
             if case .failed = models.status {
                 failure
             } else {
-                SetupStatusView(style: .card, prefix: AX.Setup.library, waitingCount: waitingCount)
+                // On a list (framed) the brief card; the sheet and popover (bare) say everything.
+                SetupStatusView(style: .card, prefix: AX.Setup.library, waitingCount: waitingCount, brief: framed)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

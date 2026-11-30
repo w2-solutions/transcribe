@@ -187,8 +187,10 @@ struct VoicesView: View {
                             Text("\(row.dateText) · \(Text(row.durationText).font(DS.Typo.mono)) recording")
                                 .font(DS.Typo.listBody)
                                 .foregroundStyle(DS.Colour.secondary)
-                                .lineLimit(1)
+                                // At accessibility sizes "Name" has its own line, so the date may wrap rather than cut.
+                                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                                 .minimumScaleFactor(0.8)
+                                .fixedSize(horizontal: false, vertical: dynamicTypeSize.isAccessibilitySize)
                         }
                         Spacer(minLength: 0)
                     }

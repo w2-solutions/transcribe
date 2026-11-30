@@ -197,7 +197,10 @@ struct TagPicker: View {
                     }
                     .frame(height: Swift.min(Self.macListMaxHeight, CGFloat(rows.count) * Self.macRowHeight + 6))
                     .onChange(of: highlight) { _, new in
-                        if let new, rows.indices.contains(new) { proxy.scrollTo(rows[new].id) }
+                        guard let new, rows.indices.contains(new) else { return }
+                        proxy.scrollTo(rows[new].id)
+                        // VoiceOver stays on the field: say which row Return would act on.
+                        AccessibilityNotification.Announcement(announcement(rows[new])).post()
                     }
                 }
             }
@@ -224,6 +227,16 @@ struct TagPicker: View {
         .padding(.horizontal, 8)
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill))
+    }
+
+    private func announcement(_ row: PickerRow) -> String {
+        switch row {
+        case .create(let name): TagCopy.createRow(name)
+        case .option(let option, _):
+            TagCopy.highlightAnnouncement(TagOption(id: option.id, name: option.name, count: option.count,
+                                                    isApplied: isApplied(option.id), createdAt: option.createdAt),
+                                          applies: recordingID != nil)
+        }
     }
 
     private func moveHighlight(_ step: Int) {
@@ -258,6 +271,7 @@ struct TagPicker: View {
             }
         }
         .frame(height: Self.macRowHeight)
+        .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 
     @ViewBuilder private func optionRow(_ option: TagOption, index i: Int, highlighted: Bool) -> some View {

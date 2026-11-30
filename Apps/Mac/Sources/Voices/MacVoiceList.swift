@@ -180,8 +180,11 @@ struct MacVoiceList: View {
                 Text(row.subtitle)
                     .font(DS.Typo.listMeta)
                     .foregroundStyle(row.needsResample ? DS.Colour.warningText : DS.Colour.secondary)
-                    .lineLimit(1)
+                    // Wraps rather than cutting "named 18 Nov" off beside the voice's bars in the narrow column.
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .layoutPriority(1)
             Spacer(minLength: 0)
             MiniBars(peaks: row.bars, color: SpeakerPalette.colour(slot: row.slot).dot, barWidth: 3, spacing: 2, maxHeight: 16)
         }

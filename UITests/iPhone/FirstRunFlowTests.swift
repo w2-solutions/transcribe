@@ -32,6 +32,11 @@ final class FirstRunFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Setup.id(AX.Setup.library, .typicalTime)), contains: "can take a little while")
         XCTAssertFalse(app.element(AX.Setup.id(AX.Setup.library, .timeLeft)).exists, "No time left on a first install")
         Wait.label(app.element(AX.Setup.id(AX.Setup.library, .recordNote)), contains: "You can record now")
+        // The card on the Library is brief: one note; the once-only and keep-open notes are in the setup sheet.
+        XCTAssertFalse(app.element(AX.Setup.id(AX.Setup.library, .onceNote)).exists, "No once-only note on the Library")
+        XCTAssertFalse(app.element(AX.Setup.id(AX.Setup.library, .keepOpenNote)).exists, "No keep-open note on the Library")
+        XCTAssertFalse(app.element(AX.Library.emptyState).label.contains("Tap the record button"),
+                       "The empty lines under the card do not repeat \"You can record now\"")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", "Download")).firstMatch.exists,
                        "Nothing to download")
 

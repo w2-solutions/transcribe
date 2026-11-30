@@ -1,5 +1,6 @@
 import SwiftUI
 import TranscribeCore
+import TranscribeDesign
 import TranscribeKit
 
 // MARK: - The row menu (redesign §4.6)
@@ -77,6 +78,8 @@ private struct RecordingRowMenu: ViewModifier {
                 // A recording deleted (by sync) while its menu is open offers nothing: every action would fail.
                 if offersActions { menu }
             }
+            // Menu glyphs in ink, as in the transcript's menus: accent means only playing, selected or a link.
+            .tint(DS.Colour.ink)
             .environment(\.recordingRowAccessibilityActions, offersActions ? accessibilityActions : nil)
             .alert(failure?.title ?? "", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("OK", role: .cancel) {}

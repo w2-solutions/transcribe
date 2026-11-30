@@ -266,6 +266,32 @@ final class TagsFlowTests: FlowTestCase {
         app.assertCount(3, of: AX.Library.card)
     }
 
+    /// Grouped by tag, a recording under two tags has a row in each section. Deleting it from its second section asks
+    /// on that row (the confirmation used to hang on its first row, elsewhere or off screen), and it goes from both.
+    @MainActor func testGroupedDeleteFromTheSecondSectionAsksOnThatRow() {
+        let app = launchLibrary()
+        app.waitFor(AX.Library.groupToggle).press()
+        Wait.label(app.waitFor(AX.Library.section(1)), equals: "Work, 2 recordings")
+        // Ideas: B (card 0). Work: A (card 1), B (card 2). No tag: C (card 3).
+        let b = app.element(AX.Library.cardStatus(0)).label
+        XCTAssertEqual(app.element(AX.Library.cardStatus(2)).label, b)
+        let row = app.waitFor(AX.Library.card(2))
+        row.swipeLeft()
+        let delete = app.element(AX.Library.cardDelete(2))
+        let deleteButton = delete.waitForExistence(timeout: 2) ? delete : app.buttons["Delete"].firstMatch
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "Swipe should reveal Delete")
+        deleteButton.press()
+        let confirm = app.waitFor(AX.Library.deleteConfirm)
+        let swiped = app.element(AX.Library.card(2)).frame.midY, first = app.element(AX.Library.card(0)).frame.midY
+        XCTAssertLessThan(abs(confirm.frame.midY - swiped), abs(confirm.frame.midY - first),
+                          "The confirmation points at the swiped row, not the recording's first row")
+        confirm.press()
+        // B is gone from Ideas and Work: A under Work, C under No tag.
+        app.assertCount(2, of: AX.Library.card)
+        Wait.label(app.waitFor(AX.Library.section(0)), equals: "Work, 1 recording")
+        Wait.label(app.waitFor(AX.Library.section(1)), equals: "No tag, 1 recording")
+    }
+
     /// Manage tags (title menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
     /// merge, and Merge leaves one tag carrying the recordings of both.
     @MainActor func testRenameWithMerge() {

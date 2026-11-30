@@ -116,6 +116,31 @@ final class PlaybackFlowTests: FlowTestCase {
         Wait.label(play, equals: "Pause")
     }
 
+    /// A seek lands on screen even while paused: a tap on the scrubber 80% along brings the turn at that time into
+    /// view (it used to scroll back to the turn from before the seek, or not at all while paused).
+    @MainActor func testSeekingWhilePausedScrollsToTheNewPosition() {
+        let app = UITestApp.launch(seed: "library", route: "transcript:2",
+                                   extraEnvironment: ["TRANSCRIBE_STRETCH": "5"])
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        let first = app.waitFor(AX.Transcript.turnText(0))
+        let play = app.waitFor(AX.Player.playButton)
+        Wait.label(play, equals: "Play")
+        let window = app.windows.firstMatch
+
+        let scrubber = app.waitFor(AX.Player.scrubber)
+        scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
+        Wait.until(scrubber, "value MATCHES %@", "^[34]:[0-9]{2} of .*", timeout: 5,
+                   "The tap should seek about 80% into the recording")
+        Wait.label(play, equals: "Play")
+        let playing = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'transcript.turn.' AND identifier ENDSWITH '.text' AND value == 'Now playing'"))
+            .firstMatch
+        Wait.check(playing, "the turn at the new position on screen, paused", timeout: 5) {
+            $0.isHittable && $0.frame.minY < window.frame.height * 0.7
+        }
+        XCTAssertFalse(first.isHittable, "The transcript scrolled away from the start")
+    }
+
     // MARK: Copy
 
     /// The Copy control at the top right copies with speakers and times, with no setting to read.

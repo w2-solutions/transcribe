@@ -380,7 +380,17 @@ struct MacRecordingList: View {
         .accessibilityIdentifier(AX.Library.section(i))
     }
 
-    private func row(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool) -> some View {
+    /// A recording deleted while the list still draws its old rows (its other section's row when grouped, a delete by
+    /// sync) is drawn as nothing: every read of a deleted model traps.
+    @ViewBuilder private func row(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool) -> some View {
+        if GoneModels.isGone(recording) {
+            EmptyView()
+        } else {
+            liveRow(recording, index: i, tagsByID: tagsByID, anchorsPicker: anchorsPicker)
+        }
+    }
+
+    private func liveRow(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool) -> some View {
         let rowTags = recording.tags(resolvingIn: tagsByID)
         let status = LibraryRowStatus.make(stage: recording.stage, queueReason: recording.queueReason,
                                            hasUnseenResult: recording.hasUnseenResult,

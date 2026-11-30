@@ -156,6 +156,14 @@ public enum TagCopy {
     /// "Create “Client X”"
     public static func createRow(_ name: String) -> String { "Create “\(name)”" }
 
+    /// What VoiceOver hears as the Mac picker's arrow keys move the highlight: "Work, applied, 2 recordings" (apply
+    /// mode says whether the recording carries it), "Ideas, 1 recording" (managing tags).
+    public static func highlightAnnouncement(_ option: TagOption, applies: Bool) -> String {
+        let count = "\(option.count) \(option.count == 1 ? "recording" : "recordings")"
+        guard applies else { return "\(option.name), \(count)" }
+        return "\(option.name), \(option.isApplied ? "applied" : "not applied"), \(count)"
+    }
+
     /// A tag chip's VoiceOver label: "Tag, Work".
     public static func chipLabel(_ name: String) -> String { "Tag, \(name)" }
 

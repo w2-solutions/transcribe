@@ -51,7 +51,17 @@ public struct StatusCapsule: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .frame(minHeight: 32)
-        .contentShape(Capsule())
+        // A 44 pt touch area around the 32 pt capsule on the iPhone, without moving the layout.
+        .contentShape(Capsule().inset(by: -Self.hitOutset))
+    }
+
+    /// How far the touch area reaches past the 32 pt capsule (the always-on pill uses it too).
+    public static var hitOutset: CGFloat {
+        #if os(iOS)
+        (DS.Space.hit - 32) / 2
+        #else
+        0
+        #endif
     }
 }
 

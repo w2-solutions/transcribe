@@ -30,7 +30,8 @@ struct AlwaysOnPill: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
             .frame(minHeight: 32)
-            .contentShape(Capsule())
+            // A 44 pt touch area around the 32 pt pill on the iPhone (the status capsules' outset).
+            .contentShape(Capsule().inset(by: -StatusCapsule.hitOutset))
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)

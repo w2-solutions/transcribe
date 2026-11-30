@@ -45,6 +45,33 @@ final class MacSmokeTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan")
         app.waitFor(AX.Transcript.copyButton)
         app.waitForGone(AX.Mac.detailEmpty)
+        // The transcript's title and date sit over the detail column, not over the list.
+        let title = app.waitFor(AX.Transcript.macTitle)
+        Wait.label(title, contains: "Wed 18 Nov")
+        XCTAssertGreaterThanOrEqual(title.frame.minX, app.element(AX.Mac.recordingList).frame.maxX,
+                                    "The title is over the transcript, right of the list column")
+    }
+
+    /// The record control: the key with "Record", and a chevron that opens the source menu with a click.
+    @MainActor func testRecordControlChevronOpensItsMenu() {
+        let app = UITestApp.launch(seed: "library")
+        app.waitFor(AX.Mac.main, timeout: 20)
+        let control = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
+        Wait.label(control, equals: "Start recording")
+        app.chooseFromPlainMenu(AX.Mac.toolbarRecordMenu, item: "Microphone",
+                                id: AX.Mac.toolbarRecordSource("microphone"))
+        // Choosing a source records with it.
+        app.waitFor(AX.Mac.toolbarStop, timeout: 10).click()
+        app.waitFor(AX.Mac.toolbarRecordSourceMenu, timeout: 20)
+    }
+
+    /// An empty library: the list says "No recordings yet" and the detail column says nothing (there is nothing to
+    /// select).
+    @MainActor func testEmptyLibraryLeavesTheDetailPlain() {
+        let app = UITestApp.launch(seed: "empty")
+        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.Library.emptyState, timeout: 20)
+        XCTAssertFalse(app.staticTexts["Select a recording"].exists, "Nothing to select, so no instruction")
     }
 
     /// The gear opens Settings, also with the sidebar collapsed (it sits over the list column).
