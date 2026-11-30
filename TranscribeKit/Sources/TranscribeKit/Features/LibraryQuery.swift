@@ -19,18 +19,33 @@ public enum LibraryFilter: Hashable, Sendable {
     }
 }
 
-/// Filter and search over the Library's recordings (§6.1). Pure: it only reads the models it is given.
+/// Filter and search over the Library's recordings (§6.1; round 3: people, When and time of day). Pure: it only reads
+/// the models it is given. Everything combines with AND: the chip filter, the selected tags, the chosen people, the
+/// date range, the time of day and the keyword. Per device, never saved or synced.
 public struct LibraryQuery: Equatable, Sendable {
     public var filter: LibraryFilter
+    /// The keyword: matched against the title, the transcript text and named speakers' names (`Recording.searchText`)
+    /// and the recording's tag names; case and diacritics ignored.
     public var searchText: String
     /// Tags a recording must all carry (AND: each chip narrows the list). Empty means no tag constraint. Combines with
     /// `filter` and the search.
     public var selectedTagIDs: Set<UUID>
+    /// People (`VoiceProfile` ids) who must all be in the recording as a named or auto-labelled speaker; a merely
+    /// suggested speaker never counts. Empty means no person constraint.
+    public var personIDs: Set<UUID>
+    /// The recording must start inside this range (`DateRangeFilter.interval(in:)`); nil means any date.
+    public var dateRange: DateRangeFilter?
+    /// The recording must start at this time of day, in the device's time zone; nil means any time.
+    public var timeOfDay: TimeOfDay?
 
-    public init(filter: LibraryFilter = .all, searchText: String = "", selectedTagIDs: Set<UUID> = []) {
+    public init(filter: LibraryFilter = .all, searchText: String = "", selectedTagIDs: Set<UUID> = [],
+                personIDs: Set<UUID> = [], dateRange: DateRangeFilter? = nil, timeOfDay: TimeOfDay? = nil) {
         self.filter = filter
         self.searchText = searchText
         self.selectedTagIDs = selectedTagIDs
+        self.personIDs = personIDs
+        self.dateRange = dateRange
+        self.timeOfDay = timeOfDay
     }
 
     /// The trimmed, lower-cased search term; empty means "no search".
@@ -38,40 +53,120 @@ public struct LibraryQuery: Equatable, Sendable {
         searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
-    /// True when a filter, a tag or a search term narrows the list (used to choose "No recordings match").
-    public var isNarrowing: Bool { filter != .all || !selectedTagIDs.isEmpty || !normalisedSearch.isEmpty }
+    /// True when a filter, a tag, a person, a date, a time of day or a search term narrows the list (used to choose
+    /// "No recordings match").
+    public var isNarrowing: Bool {
+        filter != .all || hasFilterChips || !normalisedSearch.isEmpty
+    }
 
-    /// Newest first; filtered by the chip and the selected tags, then by a case-insensitive `contains` on
-    /// `searchText`, the title or a tag's name (its full name, emoji included, and so its title too: "work" and
-    /// "💼 work" both find a recording tagged "💼 Work"). `tags` are the library's tags, for matching tag names; when nil and a
-    /// search term is set, they are fetched once from the recordings' context.
+    /// True when at least one removable chip (person, tag, date, time of day) is active.
+    public var hasFilterChips: Bool {
+        !selectedTagIDs.isEmpty || !personIDs.isEmpty || dateRange != nil || timeOfDay != nil
+    }
+
+    /// Newest first; filtered by the chip, the selected tags, the people, the date range and time of day, then by the
+    /// keyword (case and diacritics ignored) in `searchText`, the title or a tag's name (its full name, emoji included,
+    /// and so its title too: "work" and "💼 work" both find a recording tagged "💼 Work").
+    ///
+    /// Everything per recording is resolved once before the loop: `tags` are the library's tags, for matching tag
+    /// names (fetched once from the recordings' context when nil and a keyword is set); `profiles` are the chosen
+    /// people's profiles or all of them (fetched once when nil and people are chosen), walked once into the set of
+    /// recordings each person is named in. No recording's speakers are read inside the loop.
     @MainActor
-    public func apply(to recordings: [Recording], tags: [Tag]? = nil) -> [Recording] {
-        let names = normalisedSearch.isEmpty ? [:] : Self.lowercasedNames(tags ?? Self.fetchTags(near: recordings))
+    public func apply(to recordings: [Recording], tags: [Tag]? = nil, profiles: [VoiceProfile]? = nil,
+                      environment: SearchEnvironment = .current) -> [Recording] {
+        let prepared = prepare(tags: tags, profiles: profiles, near: recordings, environment: environment)
         return recordings
-            .filter { matches($0, tagNames: names) }
+            .filter { prepared.matches($0) }
             .sorted { $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id.uuidString < $1.id.uuidString }
     }
 
-    /// Whether the recording passes the chip, the selected tags and the search. `tagNames` maps tag ids to
-    /// lower-cased names for the search; when nil, the recording's own tags are resolved (one fetch).
+    /// Whether the recording passes the chip, the selected tags, the people, the When filter and the search.
+    /// `tagNames` maps tag ids to lower-cased names for the search; when nil, the recording's own tags are resolved
+    /// (one fetch). The people are read from the recording's own speakers. For many recordings use `apply`.
     @MainActor
-    public func matches(_ recording: Recording, tagNames: [UUID: String]? = nil) -> Bool {
-        switch filter {
-        case .all: break
-        case .tag(let id): guard recording.hasTag(id) else { return false }
+    public func matches(_ recording: Recording, tagNames: [UUID: String]? = nil,
+                        environment: SearchEnvironment = .current) -> Bool {
+        var prepared = Prepared(query: self, environment: environment)
+        if let tagNames { prepared.tagNames = tagNames.mapValues(SearchFold.fold) }
+        else if prepared.term != nil {
+            prepared.tagNames = Dictionary(recording.tags.map { ($0.id, SearchFold.fold($0.name)) },
+                                           uniquingKeysWith: { a, _ in a })
         }
-        if !selectedTagIDs.isEmpty, !selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }
-        let term = normalisedSearch
-        guard !term.isEmpty else { return true }
-        // searchText is stored lower-cased; the title is checked too so a fresh rename is always found. Tag names are
-        // matched here, not stored in searchText, so renaming a tag never rewrites its recordings.
-        if recording.searchText.contains(term) { return true }
-        if recording.displayTitle.lowercased().contains(term) { return true }
-        if let tagNames {
-            return recording.effectiveTagIDs.contains { tagNames[$0]?.contains(term) == true }
+        if !personIDs.isEmpty {
+            let named = Set(recording.speakers.filter(\.isNamedPerson).compactMap { $0.profile?.id })
+            prepared.peopleIn = Dictionary(uniqueKeysWithValues: personIDs.map {
+                ($0, named.contains($0) ? Set([recording.id]) : Set<UUID>())
+            })
         }
-        return recording.tags.contains { $0.name.lowercased().contains(term) }
+        return prepared.matches(recording)
+    }
+
+    @MainActor
+    func prepare(tags: [Tag]?, profiles: [VoiceProfile]?, near recordings: [Recording],
+                 environment: SearchEnvironment) -> Prepared {
+        var prepared = Prepared(query: self, environment: environment)
+        if prepared.term != nil {
+            prepared.tagNames = Dictionary((tags ?? Self.fetchTags(near: recordings)).map { ($0.id, SearchFold.fold($0.name)) },
+                                           uniquingKeysWith: { a, _ in a })
+        }
+        if !personIDs.isEmpty {
+            let chosen = (profiles ?? Self.fetchProfiles(near: recordings)).filter { personIDs.contains($0.id) }
+            var sets = Dictionary(uniqueKeysWithValues: personIDs.map { ($0, Set<UUID>()) })
+            for p in chosen { sets[p.id, default: []].formUnion(Self.recordingIDs(namedFor: p)) }
+            prepared.peopleIn = sets
+        }
+        return prepared
+    }
+
+    /// The ids of the recordings `profile` is a named or auto-labelled speaker in (one walk of its speakers).
+    @MainActor
+    static func recordingIDs(namedFor profile: VoiceProfile) -> Set<UUID> {
+        Set(profile.speakers.filter(\.isNamedPerson).compactMap { $0.recording?.id })
+    }
+
+    /// Everything `matches` needs, resolved once per query.
+    struct Prepared {
+        let query: LibraryQuery
+        let environment: SearchEnvironment
+        /// The folded keyword; nil when there is none.
+        let term: String?
+        let interval: DateInterval?
+        /// Folded tag names by id (keyword only).
+        var tagNames: [UUID: String] = [:]
+        /// For each chosen person, the recordings they are named in.
+        var peopleIn: [UUID: Set<UUID>] = [:]
+
+        init(query: LibraryQuery, environment: SearchEnvironment) {
+            self.query = query
+            self.environment = environment
+            let trimmed = query.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.term = trimmed.isEmpty ? nil : trimmed
+            // A date range that does not resolve (31 November) matches nothing.
+            self.interval = query.dateRange.map { $0.interval(in: environment) ?? DateInterval(start: .distantPast, duration: 0) }
+        }
+
+        @MainActor
+        func matches(_ recording: Recording) -> Bool {
+            switch query.filter {
+            case .all: break
+            case .tag(let id): guard recording.hasTag(id) else { return false }
+            }
+            if !query.selectedTagIDs.isEmpty, !query.selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }
+            if let interval {
+                guard recording.createdAt >= interval.start, recording.createdAt < interval.end else { return false }
+            }
+            if let time = query.timeOfDay, !time.contains(recording.createdAt, in: environment) { return false }
+            for id in query.personIDs where peopleIn[id]?.contains(recording.id) != true { return false }
+            guard let term else { return true }
+            // searchText holds the lower-cased title, transcript and named speakers' names; the title is checked too so
+            // a fresh rename is always found. Tag names are matched here, not stored in searchText, so renaming a tag
+            // never rewrites its recordings.
+            if SearchFold.contains(recording.searchText, term) { return true }
+            if SearchFold.contains(recording.displayTitle, term) { return true }
+            let folded = SearchFold.fold(term)
+            return recording.effectiveTagIDs.contains { tagNames[$0]?.contains(folded) == true }
+        }
     }
 
     // MARK: Tags
@@ -108,14 +203,15 @@ public struct LibraryQuery: Equatable, Sendable {
     }
 
     @MainActor
-    static func lowercasedNames(_ tags: [Tag]) -> [UUID: String] {
-        Dictionary(tags.map { ($0.id, $0.name.lowercased()) }, uniquingKeysWith: { a, _ in a })
-    }
-
-    @MainActor
     static func fetchTags(near recordings: [Recording]) -> [Tag] {
         guard let context = recordings.lazy.compactMap(\.modelContext).first else { return [] }
         return (try? context.fetch(FetchDescriptor<Tag>())) ?? []
+    }
+
+    @MainActor
+    static func fetchProfiles(near recordings: [Recording]) -> [VoiceProfile] {
+        guard let context = recordings.lazy.compactMap(\.modelContext).first else { return [] }
+        return (try? context.fetch(FetchDescriptor<VoiceProfile>())) ?? []
     }
 }
 

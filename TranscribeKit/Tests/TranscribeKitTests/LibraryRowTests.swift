@@ -29,6 +29,31 @@ struct LibraryRowTests {
         #expect(LibraryRowText.speakers(speakers) == expected)
     }
 
+    /// Round 3: the speaker line as parts (each named person with their colour) joins to exactly the string.
+    @Test func speakerPartsJoinToTheSameString() {
+        let p = { (n: String, l: SpeakerLabelState, o: Int, slot: Int) in
+            RowSpeaker(name: n, label: l, cleanSeconds: 20, ordinal: o, slot: slot, profileID: UUID())
+        }
+        let lists: [[RowSpeaker]] = [
+            [], [p("Liam", .named, 1, 0)], [p("Liam", .named, 1, 0), p("Karan", .autoLabelled, 2, 7)],
+            [p("Liam", .named, 1, 0), p("Speaker 2", .unnamed, 2, 1)],
+            [p("Liam", .named, 1, 0), p("Karan", .named, 2, 1), p("Priya", .named, 3, 2), p("Speaker 4", .suggested, 4, 3)],
+            [p("Speaker 1", .unnamed, 1, 0)], [p("Speaker 1", .unnamed, 1, 0), p("Speaker 2", .suggested, 2, 1)],
+            [p("Karan", .autoLabelled, 2, 5), p("Speaker 1", .unnamed, 1, 0), p("Liam", .named, 3, 0)],
+        ]
+        for list in lists {
+            #expect(LibraryRowText.speakerParts(list).map(\.string).joined() == LibraryRowText.speakers(list))
+        }
+        let parts = LibraryRowText.speakerParts(lists[4])
+        #expect(parts.count == 4)
+        #expect(parts.map(\.string) == ["Liam", ", ", "Karan", " and 2 others"])
+        guard case .person(_, let slot, _) = parts[2] else { Issue.record("not a person"); return }
+        #expect(slot == 1)
+        #expect(LibraryRowText.speakerParts(lists[6]) == [.text("2 voices")])
+        // A suggestion's name is never a person part.
+        #expect(LibraryRowText.speakerParts([p("Karan", .suggested, 1, 1)]) == [.text("1 voice")])
+    }
+
     @Test func speakersNamedFirstTwoInOrdinalOrder() {
         let out = LibraryRowText.speakers([Self.s("Karan", .autoLabelled, 2), Self.s("Speaker 1", .unnamed, 1), Self.s("Liam", .named, 3)])
         #expect(out == "Karan, Liam and 1 other")

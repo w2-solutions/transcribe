@@ -7,19 +7,42 @@ public struct RowSpeaker: Sendable, Equatable {
     public var label: SpeakerLabelState
     public var cleanSeconds: Double
     public var ordinal: Int
+    /// The slot the speaker is drawn in (its person's colour when named or auto-labelled); nil when unknown.
+    public var slot: Int?
+    /// The person, when named or auto-labelled with a saved voice.
+    public var profileID: UUID?
 
-    public init(name: String, label: SpeakerLabelState, cleanSeconds: Double, ordinal: Int) {
+    public init(name: String, label: SpeakerLabelState, cleanSeconds: Double, ordinal: Int, slot: Int? = nil,
+                profileID: UUID? = nil) {
         self.name = name; self.label = label; self.cleanSeconds = cleanSeconds; self.ordinal = ordinal
+        self.slot = slot; self.profileID = profileID
     }
 
-    /// The stored speaker, by its display name (a suggested speaker's is "Speaker N", never the suggestion).
-    @MainActor public init(_ speaker: RecordingSpeaker) {
+    /// The stored speaker, by its display name (a suggested speaker's is "Speaker N", never the suggestion), drawn
+    /// in `slot` (from `Recording.displaySlots`; nil uses the speaker's own `displaySlot`).
+    @MainActor public init(_ speaker: RecordingSpeaker, slot: Int? = nil) {
+        let labelled = speaker.label == .named || speaker.label == .autoLabelled
         self.init(name: speaker.displayName, label: speaker.label, cleanSeconds: speaker.cleanSeconds,
-                  ordinal: speaker.ordinal)
+                  ordinal: speaker.ordinal, slot: slot ?? speaker.displaySlot,
+                  profileID: labelled ? speaker.profile?.id : nil)
     }
 
     /// Named by the user or recognised automatically: the row prints the name.
     public var isNamed: Bool { label == .named || label == .autoLabelled }
+}
+
+/// One piece of a row's speaker line: a named person (drawn in their colour) or plain text (", ", " and ",
+/// " and 1 other", "2 voices").
+public enum RowSpeakerPart: Sendable, Equatable {
+    case person(name: String, slot: Int?, profileID: UUID?)
+    case text(String)
+
+    public var string: String {
+        switch self {
+        case .person(let name, _, _): name
+        case .text(let text): text
+        }
+    }
 }
 
 /// The text of a Library row (redesign §2.1.1, §5.3). Pure.
@@ -30,24 +53,40 @@ public enum LibraryRowText {
     /// unnamed and suggested voices with enough clean speech to identify (`MatchPolicy.minIdentifySeconds`), and named
     /// people past the first two. A suggestion is never printed in a list.
     public static func speakers(_ speakers: [RowSpeaker]) -> String {
+        speakerParts(speakers).map(\.string).joined()
+    }
+
+    /// `speakers(_:)` as parts, each named person with their colour slot; joined, they are exactly `speakers(_:)`.
+    public static func speakerParts(_ speakers: [RowSpeaker]) -> [RowSpeakerPart] {
         let sorted = speakers.sorted { $0.ordinal < $1.ordinal }
-        let named = sorted.filter(\.isNamed).map(\.name)
+        let named = sorted.filter(\.isNamed)
         let unnamed = sorted.filter { !$0.isNamed && $0.cleanSeconds >= MatchPolicy.default.minIdentifySeconds }.count
-        let shown = Array(named.prefix(2))
+        let shown = Array(named.prefix(2)).map { RowSpeakerPart.person(name: $0.name, slot: $0.slot, profileID: $0.profileID) }
         let others = unnamed + Swift.max(0, named.count - shown.count)
         switch shown.count {
         case 0:
-            return others == 0 ? "" : others == 1 ? "1 voice" : "\(others) voices"
+            return others == 0 ? [] : [.text(others == 1 ? "1 voice" : "\(others) voices")]
         case 1:
-            return others == 0 ? shown[0] : "\(shown[0]) and \(otherCount(others))"
+            return others == 0 ? shown : [shown[0], .text(" and \(otherCount(others))")]
         default:
-            return others == 0 ? "\(shown[0]) and \(shown[1])" : "\(shown[0]), \(shown[1]) and \(otherCount(others))"
+            return others == 0 ? [shown[0], .text(" and "), shown[1]]
+                : [shown[0], .text(", "), shown[1], .text(" and \(otherCount(others))")]
         }
+    }
+
+    /// `speakerParts(_:)` for a stored recording, each person in the colour the recording draws them in.
+    @MainActor public static func speakerParts(of recording: Recording) -> [RowSpeakerPart] {
+        speakerParts(rowSpeakers(of: recording))
     }
 
     /// `speakers(_:)` for a stored recording's speakers.
     @MainActor public static func speakers(of recording: Recording) -> String {
-        speakers(recording.speakers.map(RowSpeaker.init))
+        speakers(rowSpeakers(of: recording))
+    }
+
+    @MainActor static func rowSpeakers(of recording: Recording) -> [RowSpeaker] {
+        let slots = recording.displaySlots
+        return recording.speakers.map { RowSpeaker($0, slot: slots[$0.key]) }
     }
 
     /// The tag chips a row shows: the first `max` names (in display order) and how many more there are.
