@@ -39,16 +39,9 @@ final class MacSelection {
     var importRequested = false
     /// Tags… (⌘T): the recording whose tag picker the list shows, anchored to its row. Cleared when the picker closes.
     var tagPickerRequest: UUID?
-    /// Export Transcript… (⇧⌘E): the recording the main window exports. Cleared when the exporter closes.
+    /// Export Transcript… (⇧⌘E) with no transcript of it on screen: the recording the main window exports. Cleared
+    /// when the exporter closes.
     var exportRequest: UUID?
-    /// The toast a menu command asks the main window to show ("Copied with speakers and times"); `commandToastCount`
-    /// changes with every request, so the same text shows again.
-    private(set) var commandToast: String?
-    private(set) var commandToastCount = 0
-    func showCommandToast(_ text: String) {
-        commandToast = text
-        commandToastCount += 1
-    }
     /// "Always-On Listening…" (record control menu, menu bar item) the first time: the main window shows the consent
     /// sheet.
     var alwaysOnConsentRequested = false

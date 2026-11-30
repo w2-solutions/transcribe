@@ -66,12 +66,12 @@ struct LibraryRowTests {
     }
 
     @Test func accessibilitySummaryLeavesOutEmptyParts() {
-        #expect(LibraryRowText.accessibilitySummary(title: "Weekly sync", spokenDuration: "0 minutes 20 seconds",
+        #expect(LibraryRowText.accessibilitySummary(title: "Weekly sync", spokenDuration: "20 seconds",
                                                     speakers: "", tags: [], isFavourite: false, isNew: false)
-                == "Weekly sync, 0 minutes 20 seconds.")
-        #expect(LibraryRowText.accessibilitySummary(title: "Weekly sync", spokenDuration: "0 minutes 20 seconds",
+                == "Weekly sync, 20 seconds.")
+        #expect(LibraryRowText.accessibilitySummary(title: "Weekly sync", spokenDuration: "20 seconds",
                                                     speakers: "2 voices", tags: ["Work"], isFavourite: false, isNew: true)
-                == "Weekly sync, 0 minutes 20 seconds, 2 voices, tagged Work. New.")
+                == "Weekly sync, 20 seconds, 2 voices, tagged Work. New.")
         #expect(LibraryRowText.tagFilterLabel("Work") == "Filter by tag Work")
     }
 

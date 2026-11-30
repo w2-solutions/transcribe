@@ -144,6 +144,8 @@ struct LibraryView: View {
             .safeAreaBar(edge: .top) { if showsChipBar { chipBar } }
             .safeAreaBar(edge: .bottom) { bottomBar }
             .screenBackground()
+            // A row's Copy transcript shows the same toast as the transcript's Copy.
+            .copyFeedbackToast()
     }
 
     /// Sheets, alerts, haptics and the state the Library follows.
@@ -587,25 +589,13 @@ struct LibraryView: View {
         .accessibilityIdentifier(AX.Library.searchButton)
     }
 
-    /// The idle key. A `Menu` with a primary action carries it, so a tap records and touch-and-hold opens the key's
-    /// menu: a `.contextMenu` on the key never opened on iOS 27 (the key's own button took the long press and
-    /// recorded). The key draws only; it takes no touches here, so its pressed look does not show in the Library.
+    /// The idle key: a tap records (with the key's pressed look and touch-down haptic), touch and hold opens its menu
+    /// (`RecordKey.longPressMenu`).
     private var recordKey: some View {
-        let label = isStarting ? "Starting recording" : "Start recording"
-        return Menu {
-            keyMenu
-        } label: {
-            RecordKey(mode: isStarting ? .starting : .idle, levels: nil, label: label) { record() }
-                .allowsHitTesting(false)
-        } primaryAction: {
-            record()
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuOrder(.fixed)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isStarting ? [] : .startsMediaSession)
-        .accessibilityIdentifier(AX.Library.recordButton)
+        RecordKey(mode: isStarting ? .starting : .idle, levels: nil,
+                  label: isStarting ? "Starting recording" : "Start recording") { record() }
+            .longPressMenu { keyMenu }
+            .accessibilityIdentifier(AX.Library.recordButton)
     }
 
     /// Touch and hold the record key (§4.1.6): Import, Language, Always-on. A single tap always records.

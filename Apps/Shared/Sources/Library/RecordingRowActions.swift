@@ -56,8 +56,6 @@ enum RecordingRowMenuCopy {
     static let unfavourite = "Remove from favourites"
     static let copyTranscript = "Copy transcript"
     #endif
-    /// VoiceOver hears this after Copy transcript (the row has no toast of its own).
-    static let copiedAnnouncement = "Copied with speakers and times"
     /// The Tags submenu lists at most this many tags; the picker has the rest.
     static let menuTagLimit = 8
 }
@@ -153,16 +151,11 @@ private struct RecordingRowMenu: ViewModifier {
     }
 
     /// The manual copy: always with speakers and times (redesign §0, "Copy settings"); only Hide filler words applies.
+    /// Through `TranscriptCommands`, the one copy path: the toast shows on the transcript when it is open (the Mac's
+    /// selected row), else on the list's `copyFeedbackToast()` host; VoiceOver hears the same words.
     private func copyTranscript() {
-        guard !GoneModels.isGone(recording), let data = recording.transcriptData else { return }
-        do {
-            let document = try TranscriptDocument.decode(data)
-            Pasteboard.copy(RecordingText.copy(recording, document: document, style: .withSpeakersAndTimes,
-                                               hideFillers: env.settings.removeFillers))
-            AccessibilityNotification.Announcement(RecordingRowMenuCopy.copiedAnnouncement).post()
-        } catch {
-            report(error, title: "Couldn't copy the transcript")
-        }
+        guard !GoneModels.isGone(recording), recording.transcriptData != nil else { return }
+        TranscriptCommands.copy(recording, style: .withSpeakersAndTimes, hideFillers: env.settings.removeFillers)
     }
 
     private func report(_ error: Error, title: String) {

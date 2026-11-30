@@ -19,6 +19,7 @@ struct TranscriptView: View {
     @Environment(Router.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
+    @Environment(\.transcriptPlaybackStarted) private var playbackStarted
     @Query private var matches: [Recording]
     @Query private var profiles: [VoiceProfile]
     @Query private var allTags: [Folder]
@@ -70,6 +71,10 @@ struct TranscriptView: View {
             }
         }
         .toast(toast, systemImage: "checkmark", id: AX.Transcript.copiedToast)
+        // While on screen this transcript shows the feedback for copies of its recording made anywhere (the Library
+        // row, the Mac's menu commands) and takes the Mac's export and find requests.
+        .onAppear { TranscriptCommands.transcriptAppeared(recordingID) }
+        .onDisappear { TranscriptCommands.transcriptDisappeared(recordingID) }
         .alert("Something went wrong", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -88,6 +93,15 @@ struct TranscriptView: View {
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.findRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
             openFind()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.tagsRequest)) { note in
+            guard (note.object as? UUID) == recordingID else { return }
+            // Anchored to "Add tag" while the header is on screen; scrolled away, the sheet (as ⋯ Tags…).
+            #if os(macOS)
+            if scroll.headerOnScreen { showsTagPopover = true } else { showsTagSheet = true }
+            #else
+            showsTagSheet = true
+            #endif
         }
     }
 
@@ -110,6 +124,7 @@ struct TranscriptView: View {
         }
         .navigationTitle(recording.displayTitle)
         .navigationSubtitle(subtitle(recording))
+        .macWindowTitle(recording.displayTitle, subtitle: subtitle(recording))
         .inlineNavigationTitle()
         .toolbar { toolbar(recording, state, audio: audio, processing: isProcessingLayout) }
         .alert("Rename recording", isPresented: $isRenaming) {
@@ -243,6 +258,7 @@ struct TranscriptView: View {
         player.seek(to: start)
         player.play()
         flashCount += 1
+        playbackStarted?()
     }
 
     /// The recording waits for the speech-model setup (the live reason first, as the panel reads it).
@@ -303,6 +319,11 @@ struct TranscriptView: View {
         .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
             scroll.viewportHeight = height
         }
+        .onScrollGeometryChange(for: Bool.self) {
+            $0.contentOffset.y + $0.contentInsets.top < 60
+        } action: { _, onScreen in
+            scroll.headerOnScreen = onScreen
+        }
         .background {
             PlayingTurnProbe(turns: state.turns, audioURL: url, playingTurn: $playingTurn)
         }
@@ -361,6 +382,23 @@ struct TranscriptView: View {
         // record control and gear.
         ToolbarSpacer(.flexible, placement: .primaryAction)
         #endif
+        // Share… of the named .txt: on the Mac its own toolbar item before ⋯ (redesign §3.2); on the iPhone it is in
+        // the Copy menu.
+        let share = processing ? nil : exports.export(recording, document: cache.document(recording.transcriptData),
+                                                      tags: recording.tags(resolvingIn: tagsByID),
+                                                      hideFillers: env.settings.removeFillers)
+        #if os(macOS)
+        if let share, !state.turns.isEmpty {
+            ToolbarItem(placement: .primaryAction) {
+                ShareLink(item: share, preview: SharePreview(share.fileName)) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
+                .help("Share transcript")
+                .accessibilityLabel("Share transcript")
+                .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+            }
+        }
+        #endif
         ToolbarItemGroup(placement: .trailingBar) {
             TranscriptMoreMenu(
                 layout: processing ? .processing : .ready,
@@ -386,14 +424,19 @@ struct TranscriptView: View {
                             onCopy: { style in
                                 TranscriptCommands.copy(recording, style: style, hideFillers: env.settings.removeFillers)
                             },
-                            share: processing ? nil : exports.export(recording, document: cache.document(recording.transcriptData),
-                                                                     tags: recording.tags(resolvingIn: tagsByID),
-                                                                     hideFillers: env.settings.removeFillers),
+                            share: Self.sharesInCopyMenu ? share : nil,
                             onExport: processing ? nil : { startExport(recording) })
                     .tint(DS.Colour.ink)
             }
         }
     }
+
+    /// iPhone: Share… is in the Copy menu. Mac: it is a toolbar item of its own, and the Copy menu offers Export….
+    #if os(macOS)
+    private static let sharesInCopyMenu = false
+    #else
+    private static let sharesInCopyMenu = true
+    #endif
 
     // MARK: Header (redesign §2.3.2)
 
@@ -552,6 +595,7 @@ struct TranscriptView: View {
         apply(.tappedTurn(i), state)
         apply(.playingTurnVisibility(visible: true, isBelow: false), state)
         player.play()
+        playbackStarted?()
     }
 
     /// The 0.25 s pressed flash behind a tapped turn, with the selection haptic (iPhone).
@@ -729,6 +773,8 @@ private final class ScrollBookkeeping {
     var visibleIDs: Set<UUID> = []
     var viewportHeight: CGFloat = 0
     var playingTurnHeight: CGFloat = 0
+    /// The header (speakers, tags with "Add tag") is still on screen: ⌘T can anchor the picker to "Add tag".
+    var headerOnScreen = true
     var generation = 0
 }
 
@@ -756,6 +802,12 @@ private struct BackToNowButton: View {
         .accessibilityLabel("Back to now")
         .accessibilityIdentifier(AX.Transcript.backToNow)
     }
+}
+
+extension EnvironmentValues {
+    /// Called after a click or tap on a turn (or a pending paragraph) starts playback. The Mac's main window uses it
+    /// to give the detail column keyboard focus, so Space keeps playing and pausing after a click.
+    @Entry var transcriptPlaybackStarted: (() -> Void)? = nil
 }
 
 /// Per-turn callbacks (by turn index).

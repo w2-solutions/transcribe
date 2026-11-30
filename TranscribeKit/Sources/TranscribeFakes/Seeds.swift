@@ -112,10 +112,19 @@ public enum Seeds {
         }
     }
 
+    /// `TRANSCRIBE_STRETCH=<minutes>` (1–180): recording C becomes long talk repeated to that length (an hour and a
+    /// half gives about 600 turns), to measure following playback on a long transcript. Read only here, so only by
+    /// fake-engine runs (the only ones that seed).
+    public static let stretchEnvironmentKey = "TRANSCRIBE_STRETCH"
+
     @MainActor public static func apply(_ seed: SeedName, context: ModelContext, paths: AppPaths, clock: AppClock) throws {
         try wipe(context)
         try paths.prepare()
         var s = SeedBuilder(context: context, paths: paths)
+        if let raw = ProcessInfo.processInfo.environment[stretchEnvironmentKey], let minutes = Int(raw),
+           (1...180).contains(minutes) {
+            s.stretchMinutes = minutes
+        }
         switch seed {
         case .firstRun, .empty:
             break
@@ -171,6 +180,8 @@ struct SeedBuilder {
     var tom: VoiceProfile?
     /// (sample, recording id, speaker key) for linking sourceSpeakerID once speakers exist.
     var pendingLinks: [(VoiceSample, UUID, SpeakerKey)] = []
+    /// `TRANSCRIBE_STRETCH`: recording C as long talk of this many minutes.
+    var stretchMinutes: Int?
 
     static let modelKey = EmbeddingModelID.fake.key
     static let asrModelID = "fake-parakeet"
@@ -291,9 +302,11 @@ struct SeedBuilder {
 
     /// C (12:48): S1 Liam (named) and an unnamed S2 with 42 s of clean speech.
     mutating func recordingC() throws {
-        let turns = SeedContent.conversationC
+        let stretched = stretchMinutes.map { SeedContent.stretchedLongTalk(minutes: $0) }
+        let turns = stretched?.turns ?? SeedContent.conversationC
         let r = try makeRecording(id: Seeds.ID.recordingC, createdAt: Seeds.Dates.c, turns: turns,
-                                  duration: SeedContent.conversationCDuration, stage: .ready, speakers: true,
+                                  duration: stretched?.duration ?? SeedContent.conversationCDuration, stage: .ready,
+                                  speakers: true,
                                   persons: ["S1": .liam, "S2": .stranger])
         let s1Total = turns.filter { $0.key == "S1" }.reduce(0) { $0 + $1.segment.duration }
         let s2Total = turns.filter { $0.key == "S2" }.reduce(0) { $0 + $1.segment.duration }

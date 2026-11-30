@@ -27,6 +27,8 @@ public struct RecordKey: View {
     let action: () -> Void
     /// Previews and render checks: draw the pressed look without a touch.
     var forcePressed = false
+    /// The touch-and-hold menu (4.1.6), from `longPressMenu(_:)`.
+    var menu: AnyView?
 
     @State private var isPressed = false
     private let a11y = DesignAccessibility()
@@ -53,7 +55,8 @@ public struct RecordKey: View {
             .sensoryFeedback(.impact(weight: .medium), trigger: isPressed) { _, down in down }
             #endif
             // The bars are a sibling of the button, so they can be their own accessibility element (the Mac
-            // recording window's `recording.levelMeter`); they never take a touch.
+            // recording window's `recording.levelMeter`); they never take a touch. Without an id they are not an
+            // element at all: the caller's id then names the button alone.
             .overlay {
                 RecordKeyBars(mode: mode, isPressed: pressed, metrics: metrics, levels: levels,
                               accessibilityID: levelsAccessibilityID)
@@ -61,8 +64,13 @@ public struct RecordKey: View {
                     .opacity(pressed && a11y.reduceMotion ? RecordKeyGeometry.pressedReducedMotionOpacity : 1)
                     .animation(pressAnimation, value: pressed)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(levelsAccessibilityID == nil)
             }
+            // Over the button and its bars, inside the glass: a tap still runs `action` with the pressed look and the
+            // touch-down haptic, touch and hold opens the menu instead, and the lifted preview shows the whole face.
+            .modifier(KeyMenu(menu: menu, enabled: acceptsTaps))
             .glassEffect(.regular.interactive(), in: .circle)
+            .modifier(SingleElement(isSingle: levelsAccessibilityID == nil))
     }
 
     private var face: some View {
@@ -116,11 +124,54 @@ public struct RecordKey: View {
 }
 
 extension RecordKey {
+    /// The menu touch and hold opens (4.1.6: the iPhone Library's idle key). A single tap still records, with the
+    /// key's own pressed look and touch-down haptic; the menu is offered only while the key takes taps.
+    public func longPressMenu<Content: View>(@ViewBuilder _ content: () -> Content) -> RecordKey {
+        var copy = self
+        copy.menu = AnyView(content())
+        return copy
+    }
+
     /// Previews and render checks: the key as it looks while a finger is down.
     func pressedLook(_ on: Bool = true) -> RecordKey {
         var copy = self
         copy.forcePressed = on
         return copy
+    }
+}
+
+/// Without a level meter id the key is one accessibility element (the button: its label, trait, action and menu).
+/// Hiding the bars alone is not enough: the interactive glass still exposed them as a second element carrying the
+/// caller's id.
+private struct SingleElement: ViewModifier {
+    let isSingle: Bool
+
+    func body(content: Content) -> some View {
+        if isSingle {
+            content.accessibilityElement(children: .combine)
+        } else {
+            content
+        }
+    }
+}
+
+/// The key's touch-and-hold menu, lifted as a circle (the hit area), not the square frame.
+private struct KeyMenu: ViewModifier {
+    let menu: AnyView?
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        // A key either always has a menu or never does, so its identity (and its animations) survive mode changes;
+        // while it takes no taps (starting, stopping) the menu is empty, which offers nothing.
+        if let menu {
+            content
+                #if os(iOS)
+                .contentShape(.contextMenuPreview, Circle())
+                #endif
+                .contextMenu { if enabled { menu } }
+        } else {
+            content
+        }
     }
 }
 

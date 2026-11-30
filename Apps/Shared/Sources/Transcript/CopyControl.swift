@@ -5,7 +5,8 @@ import TranscribeKit
 import UniformTypeIdentifiers
 
 /// The one code path for copying, sharing and exporting a stored transcript (redesign §4.11, §5.1). The transcript's
-/// Copy control, its turn menu and, on the Mac, ⇧⌘C, ⌥⇧⌘C, ⇧⌘E and ⌘F (`MacCommands`) all call these, so every copy
+/// Copy control, the Library row menu's Copy transcript and, on the Mac, ⇧⌘C, ⌥⇧⌘C, ⇧⌘E and ⌘F (`MacCommands`) all
+/// call these, so every copy
 /// has the same text (`RecordingText`) and the same feedback: an open transcript of that recording morphs its Copy
 /// glyph to a checkmark and shows the toast; VoiceOver always hears the same words.
 @MainActor
@@ -16,6 +17,8 @@ enum TranscriptCommands {
     static let exportRequest = Notification.Name("ai.w2solutions.transcribe.transcriptExportRequest")
     /// Asks the open transcript of the recording (`object`) to open Find in transcript.
     static let findRequest = Notification.Name("ai.w2solutions.transcribe.transcriptFindRequest")
+    /// Asks the open transcript of the recording (`object`) to show its tag picker (Mac ⌘T).
+    static let tagsRequest = Notification.Name("ai.w2solutions.transcribe.transcriptTagsRequest")
 
     /// "Copied with speakers and times" / "Copied as text": the toast and the VoiceOver announcement.
     static func copiedText(_ style: TranscriptCopy.Style, hasSpeakers: Bool = true) -> String {
@@ -26,8 +29,12 @@ enum TranscriptCommands {
     }
 
     /// Copies the recording's transcript in `style` (Copy, ⇧⌘C: `.withSpeakersAndTimes`; Copy text only, ⌥⇧⌘C:
-    /// `.textOnly`). Never reads a copy setting; `hideFillers` is Hide filler words. Returns false when there is no
-    /// text to copy (nothing is put on the clipboard then).
+    /// `.textOnly`; the Library row menu's Copy transcript). Never reads a copy setting; `hideFillers` is Hide filler
+    /// words. Returns false when there is no text to copy (nothing is put on the clipboard then).
+    ///
+    /// Feedback: an open transcript of the recording morphs its glyph and shows the toast; when none is on screen
+    /// (a copy from a Library row), the screen's `copyFeedbackToast()` host shows the same toast. Either way VoiceOver
+    /// hears the toast's words once.
     @discardableResult
     static func copy(_ recording: Recording, style: TranscriptCopy.Style, hideFillers: Bool) -> Bool {
         guard let document = recording.transcript else { return false }
@@ -35,10 +42,29 @@ enum TranscriptCommands {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         Pasteboard.copy(text)
         let hasSpeakers = document.turns.contains { $0.effectiveSpeakerKey != nil }
-        AccessibilityNotification.Announcement(copiedText(style, hasSpeakers: hasSpeakers)).post()
-        NotificationCenter.default.post(name: didCopy, object: recording.id, userInfo: ["style": style])
+        let words = copiedText(style, hasSpeakers: hasSpeakers)
+        AccessibilityNotification.Announcement(words).post()
+        NotificationCenter.default.post(name: didCopy, object: recording.id,
+                                        userInfo: ["style": style, "text": words,
+                                                   "shownByTranscript": isShown(recording.id)])
         return true
     }
+
+    // MARK: Which transcripts are on screen
+
+    /// Open transcripts by recording id (a count: the Mac can briefly hold the outgoing and incoming view of the same
+    /// recording). Lets a copy made elsewhere know whether a transcript will show its feedback.
+    private static var shown: [UUID: Int] = [:]
+
+    static func transcriptAppeared(_ id: UUID) { shown[id, default: 0] += 1 }
+
+    static func transcriptDisappeared(_ id: UUID) {
+        guard let n = shown[id] else { return }
+        shown[id] = n > 1 ? n - 1 : nil
+    }
+
+    /// A transcript of this recording is on screen (it shows copy feedback and takes export and find requests).
+    static func isShown(_ id: UUID) -> Bool { shown[id] != nil }
 
     /// Share… and Export…: the named `.txt` with the header (title, date and length, speakers, tags) and the body
     /// with speakers and times. Nil without a transcript.
@@ -48,13 +74,56 @@ enum TranscriptCommands {
     }
 
     /// ⇧⌘E on the Mac: the visible transcript of `recordingID` opens its save panel (the same as Copy ▸ Export…).
-    static func requestExport(recordingID: UUID) {
+    /// False when no transcript of it is on screen; the caller then exports `export(_:hideFillers:)` itself.
+    @discardableResult
+    static func requestExport(recordingID: UUID) -> Bool {
+        guard isShown(recordingID) else { return false }
         NotificationCenter.default.post(name: exportRequest, object: recordingID)
+        return true
     }
 
-    /// ⌘F on the Mac while a transcript is shown: opens its Find in transcript bar.
-    static func requestFind(recordingID: UUID) {
+    /// ⌘T on the Mac: the transcript of `recordingID` shows its tag picker, anchored to its "Add tag" while that is on
+    /// screen. False when no transcript of it is on screen (the list then anchors the picker to the row).
+    @discardableResult
+    static func requestTags(recordingID: UUID) -> Bool {
+        guard isShown(recordingID) else { return false }
+        NotificationCenter.default.post(name: tagsRequest, object: recordingID)
+        return true
+    }
+
+    /// ⌘F on the Mac while a transcript is shown: opens its Find in transcript bar. False when none is on screen.
+    @discardableResult
+    static func requestFind(recordingID: UUID) -> Bool {
+        guard isShown(recordingID) else { return false }
         NotificationCenter.default.post(name: findRequest, object: recordingID)
+        return true
+    }
+}
+
+extension View {
+    /// The copy toast for copies no open transcript shows (a Library row's Copy transcript, ⇧⌘C with the transcript
+    /// off screen): the same words and id as the transcript's own toast. Put it on the screen that hosts the rows.
+    func copyFeedbackToast() -> some View {
+        modifier(CopyFeedbackToast())
+    }
+}
+
+private struct CopyFeedbackToast: ViewModifier {
+    @State private var text: String?
+
+    func body(content: Content) -> some View {
+        content
+            .toast(text, systemImage: "checkmark", id: AX.Transcript.copiedToast)
+            .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.didCopy)) { note in
+                guard note.userInfo?["shownByTranscript"] as? Bool == false,
+                      let words = note.userInfo?["text"] as? String else { return }
+                // Nil first, so the same words show again on a second copy.
+                text = nil
+                Task {
+                    await Task.yield()
+                    text = words
+                }
+            }
     }
 }
 

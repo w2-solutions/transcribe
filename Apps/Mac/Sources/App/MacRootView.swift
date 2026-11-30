@@ -20,12 +20,14 @@ struct MacRootView: View {
     @Environment(MacSettingsNavigator.self) private var navigator
 
     @State private var columns = NavigationSplitViewVisibility.all
+    /// The title and subtitle the detail column asks for (`macWindowTitle`); nil shows "Transcribe".
+    @State private var windowTitle: MacWindowTitle?
+    /// The transcript in the detail column has keyboard focus: Space plays and pauses. Set by clicking a turn.
+    @FocusState private var transcriptFocused: Bool
     @State private var isImporterPresented = false
     @State private var importAfterMicSheet = false
     @State private var macAudioAfterMicSheet = false
     @State private var alert: MacAlert?
-    /// Menu commands' toast ("Copied with speakers and times").
-    @State private var commandToast: String?
     /// Export Transcript… (⇧⌘E): the file the exporter writes.
     @State private var pendingExport: TranscriptExport?
 
@@ -50,6 +52,12 @@ struct MacRootView: View {
                     .navigationDestination(for: Route.self) { route in destination(route) }
             }
         }
+        // The window's title is the detail's (redesign §3.1): the transcript's title and its date and length, or
+        // "Transcribe" with nothing selected. A title set inside the detail column never reaches the window, so the
+        // transcript hands it up as a preference and the split view sets it.
+        .navigationTitle(windowTitle?.title ?? "Transcribe")
+        .navigationSubtitle(windowTitle?.subtitle ?? "")
+        .onPreferenceChange(MacWindowTitleKey.self) { windowTitle = $0 }
         // `.contain` gives the split view its own element, so the identifier reaches the accessibility tree.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Mac.main)
@@ -122,17 +130,11 @@ struct MacRootView: View {
         .onChange(of: selection.exportRequest, initial: true) { _, id in
             guard let id else { return }
             selection.exportRequest = nil
-            guard let r = env.libraryRecording(id), let document = r.transcript else { return }
-            pendingExport = RecordingText.export(r, document: document, tags: r.tags, hideFillers: env.settings.removeFillers)
+            guard let r = env.libraryRecording(id) else { return }
+            pendingExport = TranscriptCommands.export(r, hideFillers: env.settings.removeFillers)
         }
-        .toast(commandToast, systemImage: "checkmark", id: AX.Transcript.copiedToast)
-        .onChange(of: selection.commandToastCount) { _, _ in
-            commandToast = nil
-            Task {
-                await Task.yield()
-                commandToast = selection.commandToast
-            }
-        }
+        // Copies no open transcript shows (a row's Copy Transcript for a recording other than the selected one).
+        .copyFeedbackToast()
         .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
         #if DEBUG
         .background { lastDeliveredProbe }
@@ -229,16 +231,27 @@ struct MacRootView: View {
             VoiceDetailView(profileID: id).id(id)
         } else if selection.sidebar != .voices, let id = selection.recording {
             TranscriptView(recordingID: id).id(id)
+                // Clicking a turn plays it and puts keyboard focus here (a click on plain text takes none), so Space
+                // pauses and plays again without first clicking the empty part of the column.
+                .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
                 .focusedSceneValue(\.macTranscriptID, id)
                 .focusedValue(\.macTranscriptFocused, id)
                 .focusable()
+                .focused($transcriptFocused)
                 .focusEffectDisabled()
                 .onKeyPress(.space) {
-                    env.togglePlayback(of: id) ? .handled : .ignored
+                    // A space typed into a field (Find in transcript, a rename) is text, never Play.
+                    if Self.textFieldHasFocus { return .ignored }
+                    return env.togglePlayback(of: id) ? .handled : .ignored
                 }
         } else {
             emptyDetail
         }
+    }
+
+    /// The key window's first responder is a text field's editor (or a text view): keys are typing there.
+    private static var textFieldHasFocus: Bool {
+        NSApp.keyWindow?.firstResponder is NSText
     }
 
     private var emptyDetail: some View {
@@ -247,7 +260,6 @@ struct MacRootView: View {
             .foregroundStyle(DS.Colour.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
-        .navigationTitle("Transcribe")
         // Keeps the list column's record control and gear over the list column, where they sit while a transcript
         // (whose own items fill the detail's toolbar) is showing.
         .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }

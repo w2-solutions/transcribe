@@ -185,9 +185,9 @@ public final class AppEnvironment {
     }
 
     /// Order: activity seeded (iPhone) → paths.prepare → clearDictationFiles (+ detached removal of the old downloaded
-    /// models) → the always-on buffer seed (if config.alwaysOnBuffer) → alwaysOn.prepareOnLaunch (repair and prune the
-    /// buffer, or delete it when the setting is off) → seed (if
-    /// config.seed) → store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
+    /// models) → seed (if config.seed) → the always-on buffer seed (if config.alwaysOnBuffer) →
+    /// alwaysOn.prepareOnLaunch (repair and prune the buffer, or delete it when the setting is off) →
+    /// store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
     /// sync.audio.prepareOnLaunch (audio sync's scratch folders, the first sweep date) → models.refresh →
     /// coordinator.recoverOnLaunch → alwaysOn.launched (arms: the Mac at every launch, the iPhone in front only) →
     /// sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
@@ -214,6 +214,13 @@ public final class AppEnvironment {
         // seeded buffer (fake engine or UI tests) goes through the same repair and pruning as one left by a last run;
         // another copy's buffer is never touched.
         let alwaysOnOtherCopy = alwaysOnOtherCopy(otherCopyRunning: otherCopy)
+        // The library seed (fake engine) first: it touches nothing always-on reads, and a long seeded buffer takes a
+        // few seconds to write and prune, which otherwise showed an empty library meanwhile.
+        if let seed = config.seed, let seeder {
+            do { try seeder(seed, container.mainContext, self.paths, clock) } catch {
+                launchError = "Seed \(seed.rawValue) failed: \(error)"
+            }
+        }
         if let minutes = config.alwaysOnBuffer, let alwaysOnSeeder, !alwaysOnOtherCopy {
             do { try alwaysOnSeeder(minutes, clock.now, paths.alwaysOnDirectory) } catch {
                 launchError = "Always-on buffer seed failed: \(error)"
@@ -223,9 +230,6 @@ public final class AppEnvironment {
         // Builds before bundling downloaded ~704 MB of models into Models/; they now ship in the app.
         let paths = self.paths
         Task.detached(priority: .utility) { paths.removeLegacyModels() }
-        if let seed = config.seed, let seeder {
-            do { try seeder(seed, container.mainContext, paths, clock) } catch { launchError = "Seed \(seed.rawValue) failed: \(error)" }
-        }
         do { _ = try store.stampCaptureChannels() } catch { launchError = "Capture channel stamping failed: \(error)" }
         // A download moved into Audio/ just before a crash: point its row at it before the sweep sees the file.
         do { try store.adoptStrayDownloads() } catch { launchError = "Adopting downloaded audio failed: \(error)" }

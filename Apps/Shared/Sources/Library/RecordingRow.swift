@@ -145,12 +145,14 @@ struct RecordingRow: View {
                                               queueReason: ProcessingViewState.queueReason(
                                                   snapshot: env.monitor.snapshot(for: recording.id),
                                                   stored: recording.queueReason))
-        // Two lines kept even for a one-line preview, so rows keep one rhythm and a row does not jump when its text
-        // arrives; at accessibility sizes three lines, not reserved.
+        // A transcript's preview keeps two lines even when it is short, so rows keep one rhythm. A placeholder
+        // ("Tap to go back to the recording.", "Transcribing…", "No speech found") is a one-line status, so its row
+        // closes up instead of showing an empty second line; it grows once, when the transcript arrives. At
+        // accessibility sizes three lines, never reserved.
         return Text(preview.text)
             .font(DS.Typo.listBody)
             .foregroundStyle(DS.Colour.secondary)
-            .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge)
+            .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge && !preview.isPlaceholder)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)

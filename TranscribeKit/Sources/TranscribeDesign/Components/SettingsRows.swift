@@ -119,39 +119,81 @@ public struct ValueRow: View {
         self.accessory = accessory; self.titleColor = titleColor
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     public var body: some View {
         HStack(spacing: 12) {
             if SettingsDensity.showsIconTiles { IconTile(systemImage: systemImage, tint: tint) }
-            Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(titleColor).lineLimit(1)
-            Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                if case .dots(let slots) = accessory, !slots.isEmpty {
-                    HStack(spacing: -2) {
-                        ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
-                            Circle().fill(SpeakerPalette.colour(slot: slot).dot)
-                                .frame(width: 10, height: 10)
-                                .overlay { Circle().stroke(Color.white, lineWidth: 2) }
-                        }
-                    }
-                }
-                if let value {
-                    Text(value).font(.callout).foregroundStyle(DS.Colour.secondary).lineLimit(1)
-                }
-                switch accessory {
-                case .chevron, .dots:
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(DS.Colour.chevron)
-                case .menu:
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.Colour.secondary)
-                case .none:
-                    EmptyView()
+            // Title and value side by side while both fit on one line; otherwise (a long title, a long value, or any
+            // accessibility text size) the value goes under the title and both wrap instead of truncating.
+            if dynamicTypeSize.isAccessibilitySize {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    sideBySide
+                    stacked
                 }
             }
+            accessoryView
         }
         .padding(.leading, SettingsDensity.leading)
         .padding(.trailing, SettingsDensity.trailing)
         .frame(minHeight: SettingsDensity.rowHeight)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var titleText: some View {
+        Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(titleColor)
+    }
+
+    private var sideBySide: some View {
+        HStack(spacing: 8) {
+            titleText.lineLimit(1).fixedSize()
+            Spacer(minLength: 8)
+            dots
+            if let value {
+                Text(value).font(.callout).foregroundStyle(DS.Colour.secondary).lineLimit(1).fixedSize()
+            }
+        }
+    }
+
+    private var stacked: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                titleText.fixedSize(horizontal: false, vertical: true)
+                if let value {
+                    Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .padding(.vertical, 8)
+            Spacer(minLength: 8)
+            dots
+        }
+    }
+
+    @ViewBuilder private var dots: some View {
+        if case .dots(let slots) = accessory, !slots.isEmpty {
+            HStack(spacing: -2) {
+                ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+                    Circle().fill(SpeakerPalette.colour(slot: slot).dot)
+                        .frame(width: 10, height: 10)
+                        .overlay { Circle().stroke(Color.white, lineWidth: 2) }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var accessoryView: some View {
+        switch accessory {
+        case .chevron, .dots:
+            Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(DS.Colour.chevron)
+        case .menu:
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.Colour.secondary)
+        case .none:
+            EmptyView()
+        }
     }
 }
 

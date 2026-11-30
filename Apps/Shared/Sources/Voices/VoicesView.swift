@@ -257,12 +257,18 @@ struct VoicesView: View {
 
     /// Back to Settings when the user came from there; otherwise push it (the Recording section, with the speaker
     /// switches, is near the top of the iPhone's Settings).
+    /// "Speaker settings": on the iPhone the Settings root (back to it when it is already in the stack); on the Mac the
+    /// Settings window at its Recording tab (`MacRootView` turns a pushed `settingsPage` into that tab).
     private func openSettings() {
+        #if os(macOS)
+        router.path.append(.settingsPage(.recording))
+        #else
         if let i = router.path.lastIndex(of: .settings) {
             router.path.removeSubrange((i + 1)...)
         } else {
             router.path.append(.settings)
         }
+        #endif
     }
 }
 

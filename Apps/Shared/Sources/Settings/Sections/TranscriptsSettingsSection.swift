@@ -47,43 +47,14 @@ struct AutoCopySettingsRow: View {
                 ForEach(CopyFormat.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         } label: {
-            #if os(macOS)
+            // On the iPhone the choice doesn't fit beside the title, so ValueRow puts it under the title.
             ValueRow(systemImage: "doc.on.doc", tint: .neutral, title: Self.title,
                      value: settings.autoCopy.title, accessory: .menu)
-            #else
-            label(value: settings.autoCopy.title)
-            #endif
+                .multilineTextAlignment(.leading)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AX.Settings.autoCopyRow)
     }
 
     static let title = "Copy when a recording finishes"
-
-    #if !os(macOS)
-    /// The iPhone's row: the title and the choice don't fit side by side at 393 pt ("With speakers and times"), so
-    /// the choice sits under the title, like a subtitle, at the same metrics as the other rows.
-    private func label(value: String) -> some View {
-        HStack(spacing: 12) {
-            IconTile(systemImage: "doc.on.doc", tint: .neutral)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(Self.title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .multilineTextAlignment(.leading)
-            Spacer(minLength: 8)
-            Image(systemName: "chevron.up.chevron.down")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.secondary)
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .padding(.vertical, 9)
-        .frame(minHeight: DS.Size.settingsRow)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-    }
-    #endif
 }

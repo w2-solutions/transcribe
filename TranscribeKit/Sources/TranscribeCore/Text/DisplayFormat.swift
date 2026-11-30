@@ -17,9 +17,14 @@ public enum DisplayFormat {
     }
     /// Recordings of an hour or more use the long form on every line, so the times of one transcript line up.
     public static func usesLongTimes(duration: TimeInterval) -> Bool { duration >= 3600 }
-    /// "0 minutes 14 seconds" for VoiceOver
+    /// For VoiceOver, rounded down to whole seconds: "14 seconds", "1 minute 35 seconds", "12 minutes",
+    /// "1 hour 2 minutes 5 seconds". Singular units, and zero parts left out ("0 seconds" only for no time at all).
     public static func spokenDuration(_ t: TimeInterval) -> String {
-        let s = Swift.max(0, Int(t)); return "\(s / 60) minutes \(s % 60) seconds"
+        let s = t.isFinite ? Swift.max(0, Int(t)) : 0
+        let parts = [(s / 3600, "hour"), ((s % 3600) / 60, "minute"), (s % 60, "second")]
+            .filter { $0.0 > 0 }
+            .map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+        return parts.isEmpty ? "0 seconds" : parts.joined(separator: " ")
     }
     /// "Wed 18 Nov · 2:29 pm" (cards, transcript subtitle, appearances)
     public static func cardDate(_ d: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {

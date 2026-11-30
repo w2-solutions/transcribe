@@ -169,3 +169,29 @@ enum Platform {
         #endif
     }
 }
+
+/// The Mac main window's title and subtitle, as the detail column asks for them (redesign §3.1).
+struct MacWindowTitle: Equatable {
+    var title: String
+    var subtitle: String
+}
+
+/// Carries `MacWindowTitle` from the detail column up to `MacRootView`, which sets it on the window.
+struct MacWindowTitleKey: PreferenceKey {
+    static let defaultValue: MacWindowTitle? = nil
+    static func reduce(value: inout MacWindowTitle?, nextValue: () -> MacWindowTitle?) {
+        value = value ?? nextValue()
+    }
+}
+
+extension View {
+    /// Mac: asks the main window to show this title and subtitle while this view is in its detail column (a
+    /// `navigationTitle` there never reaches the window). iPhone: nothing.
+    func macWindowTitle(_ title: String, subtitle: String) -> some View {
+        #if os(macOS)
+        preference(key: MacWindowTitleKey.self, value: MacWindowTitle(title: title, subtitle: subtitle))
+        #else
+        self
+        #endif
+    }
+}

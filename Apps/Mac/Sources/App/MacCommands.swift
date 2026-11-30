@@ -12,20 +12,15 @@ extension FocusedValues {
     @Entry var macTranscriptFocused: UUID?
 }
 
-extension Notification.Name {
-    /// Find (⌘F) with the transcript focused: the transcript with this id (`object`, a UUID) opens its find bar.
-    static let macFindInTranscript = Notification.Name("ai.w2solutions.transcribe.findInTranscript")
-    /// Copy Transcript (⇧⌘C) or Copy Transcript as Text (⌥⇧⌘C) copied this transcript (`object`, a UUID): its Copy
-    /// control may show its checkmark. `userInfo["textOnly"]` is a Bool. The main window shows the toast itself.
-    static let macTranscriptCopied = Notification.Name("ai.w2solutions.transcribe.transcriptCopied")
-}
-
 /// The Mac menu commands (redesign §3.8):
 /// - Transcribe: Check for Updates… or Update Available… (after About), Shortcuts… (after Settings, at the Shortcuts
 ///   tab).
 /// - File: New Recording ⌘N, Record From ▸, Stop Recording ⌘., Import Audio… ⌘O, Tags… ⌘T, Export Transcript… ⇧⌘E.
 /// - Edit: Copy Transcript ⇧⌘C (always with speakers and times), Copy Transcript as Text ⌥⇧⌘C, Copy Last Dictation,
 ///   Find ⌘F (the transcript's find bar while it has focus, else the list's search field).
+///
+/// Copy, Export and Find go through `TranscriptCommands`, the path the transcript's own Copy control uses, so the text,
+/// the glyph, the toast and what VoiceOver hears are the same however the user asked.
 /// - View: Group by Tag ⌃⌘G, Hide Filler Words, Sync Now ⌘R.
 /// - Playback: Play / Pause.
 ///
@@ -144,39 +139,37 @@ struct MacCommands: Commands {
         return r
     }
 
-    /// Tags… (⌘T): the tag picker, anchored to the recording's row in the list.
+    /// Tags… (⌘T): the tag picker, anchored to the transcript's "Add tag" when the transcript is on screen, else to
+    /// the recording's row in the list.
     private func showTags() {
         guard let r = taggable else { return }
+        if TranscriptCommands.requestTags(recordingID: r.id) { return }
         openWindow(id: "main")
         if selection.sidebar == .voices { selection.sidebar = .all }
         selection.recording = r.id
         selection.tagPickerRequest = r.id
     }
 
-    /// Export Transcript… (⇧⌘E): the main window's file exporter with the named `.txt`.
+    /// Export Transcript… (⇧⌘E): the transcript on screen opens its save panel (as Copy ▸ Export…); with no transcript
+    /// of it showing (the main window was closed), the main window's own exporter writes the same file.
     private func export() {
         guard let r = readyRecording else { return }
+        if TranscriptCommands.requestExport(recordingID: r.id) { return }
         openWindow(id: "main")
         selection.exportRequest = r.id
     }
 
     /// Copy Transcript always copies with speakers and times; as Text, the words only. Hide filler words applies.
     private func copy(textOnly: Bool) {
-        guard let r = readyRecording, let document = r.transcript else { return }
-        let text = RecordingText.copy(r, document: document, style: textOnly ? .textOnly : .withSpeakersAndTimes,
-                                      hideFillers: env.settings.removeFillers)
-        Pasteboard.copy(text)
-        selection.showCommandToast(textOnly ? "Copied as text" : "Copied with speakers and times")
-        NotificationCenter.default.post(name: .macTranscriptCopied, object: r.id, userInfo: ["textOnly": textOnly])
+        guard let r = readyRecording else { return }
+        TranscriptCommands.copy(r, style: textOnly ? .textOnly : .withSpeakersAndTimes,
+                                hideFillers: env.settings.removeFillers)
     }
 
     /// Find: the transcript's find bar while the transcript has focus, else the list's search field.
     private func find() {
-        if let id = transcriptHasFocus {
-            NotificationCenter.default.post(name: .macFindInTranscript, object: id)
-        } else {
-            selection.searchFocusRequest += 1
-        }
+        if let id = transcriptHasFocus, TranscriptCommands.requestFind(recordingID: id) { return }
+        selection.searchFocusRequest += 1
     }
 }
 
