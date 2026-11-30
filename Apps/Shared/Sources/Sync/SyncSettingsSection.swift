@@ -23,13 +23,12 @@ extension AppEnvironment {
 
 /// Settings → iCloud (§8.6): the "Sync with iCloud" switch (off by default), the "Sync audio" switch under it (on by
 /// default, acting only while sync is on), what syncs, the status lines, Sync Now, Sync Audio Now and Remove iCloud
-/// Copy…. Turning the switch off asks whether to keep the iCloud copy (`LeaveSyncDialog`); that dialog and Remove iCloud
+/// Copy…. (Copy sync log is in Troubleshooting.) Turning the switch off asks whether to keep the iCloud copy (`LeaveSyncDialog`); that dialog and Remove iCloud
 /// Copy… first say how many recordings' audio is only in iCloud, and offer Download Audio First.
 struct SyncSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
     @State private var isLeaving = false
     @State private var isConfirmingRemove = false
-    @State private var didCopyLog = false
     @State private var question: SyncQuestion?
     @State private var errorText: String?
 
@@ -78,15 +77,7 @@ struct SyncSettingsSection: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier(AX.Sync.now)
                     }
-                    Button {
-                        Pasteboard.copy(SyncLogExport.text())
-                        didCopyLog = true
-                    } label: {
-                        ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy sync log",
-                                 value: didCopyLog ? "Copied" : nil, accessory: .none)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("sync.copyLog")
+                    // Copy sync log lives in Settings → Troubleshooting (`CopySyncLogRow`).
                     if canRemove {
                         Button { isConfirmingRemove = true } label: {
                             ValueRow(systemImage: "trash", tint: .neutral, title: "Remove iCloud Copy…", value: nil,

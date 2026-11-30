@@ -3,16 +3,23 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Troubleshooting (spec 2.6: the iPhone's Troubleshooting page; 3.7: the Mac's About tab): the copy-log
-/// rows. Not shown yet: Copy voice matching log still sits in `SpeakersSettingsSection` and Copy sync log in
-/// `SyncSettingsSection` until the redesign moves them here (Copy sync log joins this card then).
+/// Settings → Troubleshooting (redesign §2.6: the iPhone's Troubleshooting page; §3.7: the Mac's About tab): Copy
+/// voice matching log and, where this copy of the app can sync, Copy sync log. Both copy to this device's clipboard
+/// only and report through the host's toast ("Log copied").
 struct TroubleshootingSettingsSection: View {
+    @Environment(AppEnvironment.self) private var env
     /// Shows a toast on the hosting screen: (text, SF Symbol name).
     let showToast: (String, String) -> Void
 
     var body: some View {
-        SettingsCard {
-            CopyMatchLogRow(showToast: showToast)
+        VStack(alignment: .leading, spacing: 0) {
+            #if os(macOS)
+            SectionHeader("Troubleshooting").padding(.top, 14).padding(.bottom, 6)
+            #endif
+            SettingsCard {
+                CopyMatchLogRow(showToast: showToast)
+                if env.sync != nil { CopySyncLogRow(showToast: showToast) }
+            }
         }
     }
 }
@@ -40,5 +47,23 @@ struct CopyMatchLogRow: View {
         } catch {
             showToast("Couldn't copy the log", "exclamationmark.triangle")
         }
+    }
+}
+
+/// "Copy sync log" (moved here from Settings → iCloud): the sync and audio-sync log lines (record names, sizes,
+/// error codes; never titles, text or names).
+struct CopySyncLogRow: View {
+    let showToast: (String, String) -> Void
+
+    var body: some View {
+        Button {
+            Pasteboard.copy(SyncLogExport.text())
+            showToast("Log copied", "checkmark")
+        } label: {
+            ValueRow(systemImage: "icloud", tint: .neutral, title: "Copy sync log", value: nil, accessory: .none)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Copies what sync did, for troubleshooting. No titles, names or text.")
+        .accessibilityIdentifier("sync.copyLog")
     }
 }

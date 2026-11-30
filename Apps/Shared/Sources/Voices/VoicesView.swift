@@ -4,62 +4,57 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Screen 7 (§6.7): saved voices, speakers waiting for a name, and the per-device privacy note.
+/// Voices (redesign §2.5): the saved voices as plain rows, and the voices nobody has named yet folded away under
+/// "Unnamed voices · 3" (collapsed by default, remembered per device), quiet and last: an unnamed voice is a finished
+/// state, not a to-do. Then the privacy sentence and the Speaker settings link.
 struct VoicesView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Query private var profiles: [VoiceProfile]
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
-    /// Row subtitles are 14 pt in the mockup (between footnote and subheadline); scale with Dynamic Type.
-    @ScaledMetric(relativeTo: .subheadline) private var subtitleSize: CGFloat = 14
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mergeRequest: MergeRequest?
+
+    /// Avatar 40 at a 16 pt inset, then 16 pt to the text: hairlines start under the name.
+    private static let avatar: CGFloat = 40
+    private static let textInset: CGFloat = 72
 
     var body: some View {
         let model = VoicesListModel(profiles: profiles, recordings: recordings)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text(env.copy.voicesIntro)
-                    .font(DS.Typo.subheadline)
-                    .lineSpacing(3)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 4)
-                    .padding(.top, 6)
-                    .accessibilityIdentifier(AX.Voices.intro)
-
                 // After sync (§8.6): two voices with one name, and another device on a different build.
                 ForEach(DuplicateVoiceBanner.duplicates(profiles), id: \.newer) { d in
                     DuplicateVoiceBanner(name: d.name) { mergeRequest = MergeRequest(id: d.newer) }
-                        .padding(.top, 16)
+                        .padding(.horizontal, DS.Space.screenInset)
+                        .padding(.top, 12)
                 }
                 if env.sync?.otherDeviceNeedsUpdate == true {
-                    UpdateOtherDevicesBanner().padding(.top, 16)
+                    UpdateOtherDevicesBanner()
+                        .padding(.horizontal, DS.Space.screenInset)
+                        .padding(.top, 12)
                 }
 
                 if model.saved.isEmpty {
-                    emptyState.padding(.top, 26)
+                    emptyState.padding(.top, 20)
                 } else {
-                    SectionHeader("Saved").padding(.top, 26).padding(.bottom, 8)
-                    DividedCard(dividerInset: 74) {
-                        ForEach(model.saved) { row in
-                            savedRow(row)
-                        }
+                    SectionHeader("Saved")
+                        .padding(.horizontal, 4)
+                        .padding(.top, 20)
+                        .padding(.bottom, 4)
+                    HairlineStack(inset: Self.textInset) {
+                        ForEach(model.saved) { row in savedRow(row) }
                     }
                 }
 
                 if !model.waiting.isEmpty {
-                    SectionHeader("Waiting for a name").padding(.top, 26).padding(.bottom, 8)
-                    DividedCard(dividerInset: 74) {
-                        ForEach(Array(model.waiting.enumerated()), id: \.element.id) { i, row in
-                            waitingRow(row, index: i)
-                        }
-                    }
+                    unnamedSection(model.waiting)
+                        .padding(.top, 20)
                 }
 
-                privacyCard.padding(.top, 26)
+                footer.padding(.top, 28)
             }
-            .padding(.horizontal, DS.Space.screenInset)
             .padding(.bottom, 24)
         }
         .accessibilityElement(children: .contain)
@@ -81,38 +76,47 @@ struct VoicesView: View {
                                           copy: env.copy)
     }
 
+    /// "Karan?" for a suggested voice, else "Speaker 2".
+    private func displayName(_ row: WaitingVoiceRow) -> String {
+        guard row.isSuggested, let r = recordings.first(where: { $0.id == row.recordingID }),
+              let id = r.speaker(row.key)?.suggestedProfileID,
+              let name = profiles.first(where: { $0.id == id })?.name else { return row.name }
+        return "\(name)?"
+    }
+
     // MARK: Saved
 
     private func savedRow(_ row: SavedVoiceRow) -> some View {
         Button { router.path.append(.voice(row.id)) } label: {
-            HStack(spacing: 14) {
-                VoiceAvatar(initial: row.initial, slot: row.slot)
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 16) {
+                VoiceAvatar(initial: row.initial, slot: row.slot, diameter: Self.avatar)
+                VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 8) {
                         Text(row.name)
-                            .font(DS.Typo.headline)
-                            .tracking(-0.2)
+                            .font(DS.Typo.listTitle)
                             .foregroundStyle(DS.Colour.ink)
                             .lineLimit(1)
                         if row.isMe { StatusPill("You", compact: true) }
                     }
                     Text(row.subtitle)
-                        .font(.system(size: subtitleSize))
-                        .foregroundStyle(row.needsResample ? DS.Colour.unnamedText : DS.Colour.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .font(DS.Typo.listBody)
+                        .foregroundStyle(row.needsResample ? DS.Colour.warningText : DS.Colour.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         .truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                MiniBars(peaks: row.bars, color: SpeakerPalette.colour(slot: row.slot).dot, barWidth: 3, spacing: 2, maxHeight: 18)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    MiniBars(peaks: row.bars, color: SpeakerPalette.colour(slot: row.slot).dot, barWidth: 3, spacing: 2,
+                             maxHeight: 18)
+                }
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(DS.Colour.tertiary)
                     .accessibilityHidden(true)
             }
-            .padding(.leading, 16)
-            .padding(.trailing, 14)
-            .frame(minHeight: DS.Size.voiceRow)
+            .padding(.horizontal, DS.Space.screenInset)
+            .padding(.vertical, 8)
+            .frame(minHeight: 64)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -122,50 +126,87 @@ struct VoicesView: View {
         .accessibilityIdentifier(AX.Voices.profile(AX.slug(row.name)))
     }
 
-    // MARK: Waiting
+    // MARK: Unnamed voices
+
+    @ViewBuilder private func unnamedSection(_ rows: [WaitingVoiceRow]) -> some View {
+        @Bindable var settings = env.settings
+        let expanded = settings.unnamedVoicesExpanded
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) { settings.unnamedVoicesExpanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Unnamed voices · \(rows.count)")
+                        .font(DS.Typo.listMeta.weight(.semibold))
+                        .foregroundStyle(DS.Colour.secondary)
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(DS.Colour.tertiary)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+                .padding(.horizontal, 20)
+                .frame(minHeight: DS.Space.hit)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Unnamed voices, \(rows.count)")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityHint(expanded ? "Hides the unnamed voices" : "Shows the unnamed voices")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(AX.Voices.waitingSection)
+
+            if expanded {
+                HairlineStack(inset: Self.textInset) {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
+                        waitingRow(row, index: i)
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+    }
 
     private func waitingRow(_ row: WaitingVoiceRow, index i: Int) -> some View {
+        let name = displayName(row)
         // At accessibility text sizes the Name link moves under the row, so the name never breaks mid-word.
         let layout = dynamicTypeSize.isAccessibilitySize
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 8))
         return VStack(alignment: .leading, spacing: 0) {
             layout {
                 Button { router.showTranscript(row.recordingID) } label: {
-                    HStack(spacing: 14) {
-                        VoiceAvatar(initial: "", slot: nil, style: .unnamed)
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 7) {
-                                SpeakerDot(slot: nil, diameter: 8)
-                                Text(row.name)
-                                    .font(DS.Typo.headline)
-                                    .tracking(-0.2)
-                                    .foregroundStyle(DS.Colour.ink)
-                                    .layoutPriority(1)
-                                if row.isSuggested { StatusPill("Suggested", compact: true) }
-                            }
+                    HStack(spacing: 16) {
+                        VoiceAvatar(initial: "", slot: row.slot, style: .unnamed, diameter: Self.avatar)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(name)
+                                .font(DS.Typo.listTitle)
+                                .foregroundStyle(DS.Colour.ink)
+                                .lineLimit(1)
                             Text("\(row.dateText) · \(Text(row.durationText).font(DS.Typo.mono)) recording")
-                                .font(.system(size: subtitleSize))
+                                .font(DS.Typo.listBody)
                                 .foregroundStyle(DS.Colour.secondary)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
                         Spacer(minLength: 0)
                     }
-                    .frame(minHeight: DS.Size.voiceRow)
+                    .frame(minHeight: 64)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(row.name), \(row.dateText), \(DisplayFormat.spokenDuration(row.duration)) recording")
+                .accessibilityLabel("\(name), \(row.dateText), \(DisplayFormat.spokenDuration(row.duration)) recording")
                 .accessibilityHint("Opens the transcript")
                 .accessibilityIdentifier(AX.Voices.waiting(i))
 
-                LinkButton("Name", font: .callout.weight(.semibold)) {
+                LinkButton("Name", font: DS.Typo.listBody.weight(.semibold)) {
                     router.nameSpeaker(NameSpeakerContext(recordingID: row.recordingID, key: row.key))
                 }
-                .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : 12)
-                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 58 : 0)
-                .accessibilityLabel("Name \(row.name)")
+                .frame(minHeight: DS.Space.hit)
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? Self.textInset - DS.Space.screenInset : 0)
+                .accessibilityLabel("Name \(name)")
                 .accessibilityIdentifier(AX.Voices.waitingName(i))
             }
             if let ask = askPrompt(row) {
@@ -174,75 +215,75 @@ struct VoicesView: View {
                     .lineSpacing(2)
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 58)
-                    .padding(.trailing, 8)
+                    .padding(.leading, Self.textInset - DS.Space.screenInset)
                     .padding(.bottom, 12)
                     .accessibilityIdentifier(AX.Voices.waitingAsk(i))
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 8)
+        .padding(.horizontal, DS.Space.screenInset)
     }
 
-    // MARK: Privacy + empty
+    // MARK: Footer and empty
 
-    private var privacyCard: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Circle()
-                .fill(DS.Colour.neutralFill)
-                .frame(width: 36, height: 36)
-                .overlay {
-                    Image(systemName: "lock.shield")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(DS.Colour.ink)
-                }
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(env.copy.voicesFooter)
-                    .font(DS.Typo.subheadline)
-                    .lineSpacing(3)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                LinkButton("Speaker settings", systemImage: "chevron.right", font: .subheadline.weight(.semibold)) {
-                    openSettings()
-                }
-                .accessibilityIdentifier(AX.Voices.speakerSettingsLink)
+    /// The privacy sentence (sync-aware) and the Speaker settings link, as plain text under the list.
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(env.copy.voicesFooter)
+                .font(DS.Typo.meta)
+                .lineSpacing(2)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            LinkButton("Speaker settings", systemImage: "chevron.right", font: DS.Typo.meta.weight(.semibold)) {
+                openSettings()
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier(AX.Voices.speakerSettingsLink)
         }
-        .cardSurface(padding: EdgeInsets(top: 18, leading: 18, bottom: 8, trailing: 18))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Voices.privacyCard)
     }
 
     private var emptyState: some View {
-        HStack(alignment: .top, spacing: 14) {
-            Circle()
-                .fill(DS.Colour.accentFill)
-                .frame(width: 40, height: 40)
-                .overlay {
-                    Image(systemName: "person.2").font(.system(size: 17, weight: .semibold)).foregroundStyle(DS.Colour.accentText)
-                }
-                .accessibilityHidden(true)
-            Text("No saved voices yet. Name a speaker in any transcript and Transcribe will recognise them next time.")
-                .font(DS.Typo.subheadline)
-                .lineSpacing(3)
-                .foregroundStyle(DS.Colour.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .cardSurface()
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(AX.Voices.emptyState)
+        Text("No saved voices yet. Name a speaker in any transcript and Transcribe will recognise them next time.")
+            .font(DS.Typo.listBody)
+            .lineSpacing(2)
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20)
+            .accessibilityIdentifier(AX.Voices.emptyState)
     }
 
-    /// Back to Settings when the user came from there; otherwise push it.
+    /// Back to Settings when the user came from there; otherwise push it (the Recording section, with the speaker
+    /// switches, is near the top of the iPhone's Settings).
     private func openSettings() {
         if let i = router.path.lastIndex(of: .settings) {
             router.path.removeSubrange((i + 1)...)
         } else {
             router.path.append(.settings)
         }
+    }
+}
+
+/// Plain rows on the ground colour with 1 pt hairlines between them, inset from the leading edge.
+private struct HairlineStack<Content: View>: View {
+    let inset: CGFloat
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Group(subviews: content) { subviews in
+                ForEach(subviews) { subview in
+                    if subview.id != subviews.first?.id {
+                        Rectangle().fill(DS.Colour.divider).frame(height: 1).padding(.leading, inset)
+                            .accessibilityHidden(true)
+                    }
+                    subview
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

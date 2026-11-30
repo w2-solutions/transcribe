@@ -1,0 +1,78 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// A page pushed from the iPhone's Settings root (redesign §2.6, `Route.settingsPage`):
+/// - iCloud: `SyncSettingsSection`, every control, dialog and string as before (Copy sync log moved to
+///   Troubleshooting);
+/// - Always-on: `AlwaysOnSettingsSection` unchanged (the switch with the consent sheet the first time, the status,
+///   the footnotes, the toast after a Keep going save);
+/// - Troubleshooting: Copy voice matching log and Copy sync log.
+/// The Mac-only pages (General, Recording, Shortcuts, Claude, Updates, About) are tabs of the Mac's Settings window;
+/// here they show the Settings root.
+struct SettingsPageView: View {
+    let page: SettingsPage
+    @Environment(AppEnvironment.self) private var env
+    @Environment(Router.self) private var router
+    @State private var toast = SettingsToast()
+
+    var body: some View {
+        if let title = Self.title(page) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    content
+                }
+                .padding(.horizontal, DS.Space.screenInset)
+                .padding(.bottom, 24)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Settings.screen)
+            .navigationTitle(title)
+            .inlineNavigationTitle()
+            .screenBackground()
+            .toast(toast.text, systemImage: toast.icon, id: toast.id)
+            .modifier(PageAlwaysOnToast(isOn: page == .alwaysOn))
+        } else {
+            SettingsView()
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case .icloud:
+            SyncSettingsSection()
+        case .alwaysOn:
+            AlwaysOnSettingsSection()
+        case .troubleshooting:
+            TroubleshootingSettingsSection { toast.show($0, systemImage: $1) }
+                .padding(.top, 12)
+        default:
+            EmptyView()
+        }
+    }
+
+    /// The page's title, or nil for a page the iPhone does not have.
+    static func title(_ page: SettingsPage) -> String? {
+        switch page {
+        case .icloud: "iCloud"
+        case .alwaysOn: "Always-on"
+        case .troubleshooting: "Troubleshooting"
+        case .general, .recording, .shortcuts, .claude, .updates, .about: nil
+        }
+    }
+}
+
+/// The Always-on page's toast after turning it off saves what Keep going held ("Saved 1 h 14 min", Open, Delete).
+private struct PageAlwaysOnToast: ViewModifier {
+    let isOn: Bool
+    @Environment(Router.self) private var router
+
+    func body(content: Content) -> some View {
+        if isOn {
+            content.alwaysOnToast(onOpen: { router.showTranscript($0, replacingPath: true) })
+        } else {
+            content
+        }
+    }
+}

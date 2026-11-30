@@ -18,10 +18,11 @@ extension View {
         #endif
     }
 
-    /// iOS: `.navigationBarTitleDisplayMode(.large)`.
+    /// iOS: `.toolbarTitleDisplayMode(.inlineLarge)`: the large title sits in the toolbar row beside the bar's buttons
+    /// instead of in a band of its own under them (redesign §2.1, "words first"). The Library, Voices and Settings use it.
     func largeNavigationTitle() -> some View {
         #if os(iOS)
-        navigationBarTitleDisplayMode(.large)
+        toolbarTitleDisplayMode(.inlineLarge)
         #else
         self
         #endif

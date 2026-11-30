@@ -22,7 +22,7 @@ enum ResolvedRoute: Equatable {
         case .recording: return .recording
         case .voices: return .voices
         case .settings: return .settings
-        case .settingsPage: return .settings    // D step 1: the root for now; package D pushes the page
+        case .settingsPage: return .settings    // the page itself: `settingsPage(_:)` (iPhone), `MacLaunchRouting` (Mac)
         case .modelSettings: return .models
         case .attributions: return .attributions
         case .transcript(let ref):
@@ -76,6 +76,19 @@ enum ResolvedRoute: Equatable {
         case .voice(let id):
             router.path = [.voices, .voice(id)]
         }
+    }
+
+    /// "settings:<page>": the page asked for. `ResolvedRoute` keeps it as `.settings` (the Mac's launch routing
+    /// switches over it), so each app reads the page from the route itself.
+    static func settingsPage(_ route: LaunchRoute) -> SettingsPage? {
+        if case .settingsPage(let page) = route { return page }
+        return nil
+    }
+
+    /// iPhone: iCloud, Always-on and Troubleshooting push their page over the Settings root; the Mac-only names open
+    /// the root (redesign §5.11).
+    static func apply(page: SettingsPage, router: Router) {
+        router.path = SettingsPageView.title(page) == nil ? [.settings] : [.settings, .settingsPage(page)]
     }
 
     /// "latest" = newest recording; "n" = n-th in library order (newest first).
