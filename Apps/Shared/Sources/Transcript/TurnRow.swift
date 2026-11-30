@@ -73,6 +73,7 @@ struct TurnRow: View, Equatable {
                 .accessibilityAction(named: CopyControl.title("Copy turn", mac: "Copy Turn")) { onCopyTurn() }
                 .modifier(ChangeSpeakerAction(enabled: speaker != nil, perform: onChangeSpeaker))
                 .accessibilityIdentifier(AX.Transcript.turnText(index))
+                .accessibilitySortPriority(2)
         }
         .background {
             // The pressed flash after a tap, and the Mac's hover: a quiet fill bleeding 8 pt past the text.
@@ -166,6 +167,7 @@ struct TurnRow: View, Equatable {
                 .accessibilityLabel(TranscriptSpeakersLine.chipLabel(speaker))
                 .accessibilityHint(chipHint(speaker))
                 .accessibilityIdentifier(AX.Transcript.turnChip(index))
+                .accessibilitySortPriority(3)
             }
             if let speaker, speaker.heardThroughMacAudio, showsSpeaker {
                 // Heard through Mac audio (the far side of a call): a quiet glyph beside the name.
@@ -175,6 +177,7 @@ struct TurnRow: View, Equatable {
                     .help(RecordingSourceCopy.heardThroughMacAudio)
                     .accessibilityLabel(RecordingSourceCopy.heardThroughMacAudio)
                     .accessibilityIdentifier(AX.Transcript.turnSource(index))
+                    .accessibilitySortPriority(3)
             }
             if hasMark {
                 Image(systemName: "bookmark.fill")
@@ -182,6 +185,7 @@ struct TurnRow: View, Equatable {
                     .foregroundStyle(DS.Colour.accent)
                     .accessibilityLabel("Marked moment")
                     .accessibilityIdentifier(AX.Transcript.turnMark(index))
+                    .accessibilitySortPriority(3)
             }
         }
     }
@@ -190,6 +194,7 @@ struct TurnRow: View, Equatable {
     /// the header stacks and the text is taller than 44 pt anyway, so nothing bleeds.
     private var hitBleed: CGFloat { dynamicTypeSize.isAccessibilitySize ? 0 : -12 }
 
+    /// Read last (spec 4.9: name, text, timestamp), and spoken as "7 seconds", not "0:07".
     @ViewBuilder private var timestampView: some View {
         let label = Text(timestamp)
             .font(DS.Typo.monoSmall)
@@ -204,13 +209,15 @@ struct TurnRow: View, Equatable {
             }
             .buttonStyle(.plain)
             .padding(.vertical, hitBleed)
-            .accessibilityLabel(timestamp)
+            .accessibilityLabel(spokenTime)
             .accessibilityHint("Plays from here")
             .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
+            .accessibilitySortPriority(1)
         } else {
             label
-                .accessibilityLabel(timestamp)
+                .accessibilityLabel(spokenTime)
                 .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
+                .accessibilitySortPriority(1)
         }
     }
 

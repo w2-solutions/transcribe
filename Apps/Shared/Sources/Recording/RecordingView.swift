@@ -662,6 +662,7 @@ private struct RecordingMoreMenu: View {
         .tint(DS.Colour.ink)
         .fixedSize()
         .disabled(isStopping || recorder.state == .stopping || !recorder.isActive)
+        .help("More Options")
         .accessibilityLabel("More options")
         .accessibilityIdentifier(AX.Recording.moreButton)
     }

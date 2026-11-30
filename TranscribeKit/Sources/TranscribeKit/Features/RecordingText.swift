@@ -35,7 +35,7 @@ import UniformTypeIdentifiers
         let text = TranscriptCopy.export(document, header: header(r, document: document, tags: tags),
                                          hideFillers: hideFillers, locale: locale, timeZone: timeZone, name: names(r))
         return TranscriptExport(fileName: TranscriptCopy.fileName(title: r.title, start: r.createdAt, timeZone: timeZone),
-                                text: text)
+                                text: text, recordingID: r.id)
     }
 
     /// The export header: the speakers who have a turn in `document`, in ordinal order, and `tags` in display order.
@@ -56,21 +56,63 @@ import UniformTypeIdentifiers
 
 /// A transcript to share, export or drag (redesign §5.1): a UTF-8 plain-text file named `fileName`, or its text for a
 /// plain-text drop.
+///
+/// The file Share and Export hand over is a copy of the transcript, so it never outlives the recording: each one is
+/// written under `tmp/Exports/<recording id>/`, which `removeTemporaryFiles(recordingID:)` empties when the recording
+/// is deleted (here or by sync), and `removeAllTemporaryFiles()` empties at every launch.
 public struct TranscriptExport: Transferable, Sendable, Equatable {
     public let fileName: String
     public let text: String
+    /// The recording the text came from; nil only for a text that belongs to no recording.
+    public let recordingID: UUID?
 
-    public init(fileName: String, text: String) { self.fileName = fileName; self.text = text }
+    public init(fileName: String, text: String, recordingID: UUID? = nil) {
+        self.fileName = fileName
+        self.text = text
+        self.recordingID = recordingID
+    }
 
-    /// Writes the text to `fileName` in a folder of its own under the temporary directory, so two exports of the same
+    /// Where every shared or exported transcript file is written: `tmp/Exports/` (a test's own folder while
+    /// `temporaryRootOverride` is bound).
+    public static var temporaryRoot: URL {
+        temporaryRootOverride
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("Exports", isDirectory: true)
+    }
+
+    /// Tests only: an `Exports` folder of their own, so a parallel launch's cleanup never touches their files.
+    @TaskLocal public static var temporaryRootOverride: URL?
+
+    /// The recording's own folder under `temporaryRoot` ("Unfiled" for a text with no recording).
+    static func temporaryFolder(recordingID: UUID?) -> URL {
+        temporaryRoot.appendingPathComponent(recordingID?.uuidString ?? "Unfiled", isDirectory: true)
+    }
+
+    /// Writes the text to `fileName` in a folder of its own under the recording's folder, so two exports of the same
     /// title never overwrite each other.
     public func writeTemporaryFile() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Export-\(UUID().uuidString)",
-                                                                                    isDirectory: true)
+        let folder = Self.temporaryFolder(recordingID: recordingID)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appendingPathComponent(fileName)
         try Data(text.utf8).write(to: url, options: .atomic)
         return url
+    }
+
+    /// Deletes every file shared or exported from the recording (its transcript is being deleted).
+    public static func removeTemporaryFiles(recordingID: UUID) {
+        try? FileManager.default.removeItem(at: temporaryFolder(recordingID: recordingID))
+    }
+
+    /// Deletes every shared or exported transcript file, including the `Export-<id>` folders earlier builds left
+    /// beside `temporaryRoot`. Run at launch, before anything can share.
+    public static func removeAllTemporaryFiles() {
+        let fm = FileManager.default
+        let root = temporaryRoot
+        try? fm.removeItem(at: root)
+        let tmp = root.deletingLastPathComponent()
+        for name in (try? fm.contentsOfDirectory(atPath: tmp.path)) ?? [] where name.hasPrefix("Export-") {
+            try? fm.removeItem(at: tmp.appendingPathComponent(name, isDirectory: true))
+        }
     }
 
     public static var transferRepresentation: some TransferRepresentation {

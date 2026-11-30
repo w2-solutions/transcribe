@@ -77,6 +77,17 @@ struct TranscriptViewStateTests {
         #expect(s.banner == .ask(ask))
     }
 
+    @Test func dismissingOneQuestionMovesOnToTheNextSuggestion() {
+        let karan = Self.speaker("S2", 2, .suggested, suggested: "Karan")
+        let tom = Self.speaker("S3", 3, .suggested, suggested: "Tom")
+        let s = Self.state([Self.speaker("S1", 1, .unnamed), karan, tom])
+        #expect(s.askingSpeaker { _ in false } == karan)
+        #expect(s.askingSpeaker { $0 == "S2" } == tom, "Karan put aside: Tom is still asked about")
+        #expect(s.askingSpeaker { _ in true } == nil)
+        let silent = Self.state([karan], noSpeech: true)
+        #expect(silent.askingSpeaker { _ in false } == nil, "no speech beats the question")
+    }
+
     @Test func suggestionWithoutAKnownProfileCountsAsANewVoice() {
         let orphan = TranscriptSpeaker(key: "S2", ordinal: 2, slot: 1, label: .suggested, name: "Speaker 2",
                                        suggestedProfileID: UUID(), suggestedName: nil, cleanSeconds: 8, totalSeconds: 9)

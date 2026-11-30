@@ -79,11 +79,39 @@ struct FollowPlaybackTests {
         #expect(f.isFollowing && f.playingTurn == 9 && f.playingTurnVisible)
     }
 
-    @Test func scrubbedFollowsAndScrollsToThePlayingTurn() {
+    @Test func scrubbedFollowsAndScrollsToTheNewPosition() {
         var f = Self.playing()
         _ = f.handle(.userScrolled)
-        #expect(f.handle(.scrubbed) == 3)
-        #expect(f.isFollowing)
+        #expect(f.handle(.scrubbed(to: 40)) == 40, "the turn it landed in, not the one playing before")
+        #expect(f.isFollowing && f.playingTurn == 40)
+        #expect(f.handle(.playingTurnChanged(40)) == nil, "the probe catching up scrolls nothing more")
+    }
+
+    @Test func scrubbedWhilePausedStillScrolls() {
+        var f = Self.playing()
+        _ = f.handle(.playbackPaused)
+        #expect(f.handle(.scrubbed(to: 40)) == 40)
+        #expect(f.handle(.playingTurnChanged(40)) == nil)
+        #expect(!f.isPlaying && f.isFollowing)
+    }
+
+    @Test func dragTicksInTheSameVisibleTurnScrollOnce() {
+        var f = Self.playing()
+        #expect(f.handle(.scrubbed(to: 7)) == 7)
+        #expect(f.handle(.scrubbed(to: 7)) == nil)
+        #expect(f.handle(.scrubbed(to: 8)) == 8)
+        // Scrolled away from it by hand: the same turn is brought back.
+        _ = f.handle(.userScrolled)
+        _ = f.handle(.playingTurnVisibility(visible: false, isBelow: true))
+        #expect(f.handle(.scrubbed(to: 8)) == 8)
+        #expect(f.handle(.scrubbed(to: nil)) == nil, "between turns: nothing to scroll to")
+    }
+
+    @Test func playingTurnChangedToTheSameTurnScrollsNothing() {
+        var f = Self.playing()
+        #expect(f.handle(.tappedTurn(9)) == nil)
+        #expect(f.handle(.playingTurnChanged(9)) == nil, "the tapped turn is on screen already")
+        #expect(f.handle(.playingTurnChanged(10)) == 10)
     }
 
     @Test func backToNowFollowsAndScrollsToThePlayingTurn() {
@@ -114,7 +142,7 @@ struct FollowPlaybackTests {
         _ = f.handle(.voiceOver(true))
         #expect(f.voiceOverRunning && !f.showsBackToNow)
         #expect(f.handle(.backToNow) == nil)
-        #expect(f.handle(.scrubbed) == nil)
+        #expect(f.handle(.scrubbed(to: 9)) == nil)
         #expect(f.handle(.playingTurnChanged(4)) == nil)
         _ = f.handle(.playbackPaused)
         #expect(f.handle(.playbackStarted) == nil)

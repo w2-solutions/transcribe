@@ -184,7 +184,8 @@ public final class AppEnvironment {
         config.alwaysOnFact == "otherCopy" || otherCopyRunning
     }
 
-    /// Order: activity seeded (iPhone) → paths.prepare → clearDictationFiles (+ detached removal of the old downloaded
+    /// Order: activity seeded (iPhone) → paths.prepare → clearDictationFiles → TranscriptExport.removeAllTemporaryFiles
+    /// (+ detached removal of the old downloaded
     /// models) → seed (if config.seed) → the always-on buffer seed (if config.alwaysOnBuffer) →
     /// alwaysOn.prepareOnLaunch (repair and prune the buffer, or delete it when the setting is off) →
     /// store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
@@ -210,6 +211,10 @@ public final class AppEnvironment {
         // Asked once: the answer serves the dictation files and always-on's buffer alike.
         let otherCopy = otherCopyRunning()
         paths.clearDictationFiles(otherCopyRunning: otherCopy, now: Date())
+        // Transcript files a Share or Export wrote last time (copies of text the user may since have deleted). Another
+        // running copy shares the temporary folder and may be sharing right now, so then they wait for a later launch
+        // (a deleted recording's files went with it anyway).
+        if !otherCopy { TranscriptExport.removeAllTemporaryFiles() }
         // Always-on's rolling buffer survives a relaunch: repaired and pruned here, before anything can capture. A
         // seeded buffer (fake engine or UI tests) goes through the same repair and pruning as one left by a last run;
         // another copy's buffer is never touched.

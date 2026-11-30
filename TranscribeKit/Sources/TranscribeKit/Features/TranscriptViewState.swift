@@ -163,6 +163,14 @@ public struct TranscriptViewState: Sendable, Equatable {
         return .none
     }
 
+    /// The speaker the header's ask row asks about ("Is this Karan?"): the first suggestion the user has not
+    /// dismissed with × or Not now (dismissals are per speaker, so one put aside never hides another's question).
+    /// Nil whenever the banner is not an ask (failed, no speech, still processing).
+    public func askingSpeaker(isDismissed: (SpeakerKey) -> Bool) -> TranscriptSpeaker? {
+        guard case .ask = banner else { return nil }
+        return speakers.first { $0.isAskable && !isDismissed($0.key) }
+    }
+
     public static let failedTitle = "Couldn't finish processing"
 
     /// "1 new voice" / "2 new voices"

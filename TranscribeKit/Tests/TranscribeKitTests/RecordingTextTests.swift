@@ -158,13 +158,60 @@ struct RecordingTextTests {
     }
 
     @Test func exportWritesAUTF8FileNamedLikeTheTitle() throws {
-        let export = TranscriptExport(fileName: "Café notes.txt", text: "Liam · 0:01\nSalut, ça va ?")
-        let url = try export.writeTemporaryFile()
-        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-        #expect(url.lastPathComponent == "Café notes.txt")
-        #expect(try String(contentsOf: url, encoding: .utf8) == export.text)
-        let second = try export.writeTemporaryFile()
-        defer { try? FileManager.default.removeItem(at: second.deletingLastPathComponent()) }
-        #expect(second != url, "two exports never overwrite each other")
+        try Self.withOwnExportsFolder { root in
+            let id = UUID()
+            let export = TranscriptExport(fileName: "Café notes.txt", text: "Liam · 0:01\nSalut, ça va ?", recordingID: id)
+            let url = try export.writeTemporaryFile()
+            #expect(url.lastPathComponent == "Café notes.txt")
+            #expect(url.path.hasPrefix(root.appendingPathComponent(id.uuidString).path), "under the recording's folder")
+            #expect(try String(contentsOf: url, encoding: .utf8) == export.text)
+            let second = try export.writeTemporaryFile()
+            #expect(second != url, "two exports never overwrite each other")
+        }
+    }
+
+    @Test func exportCarriesItsRecording() throws {
+        let f = try Fixture()
+        let export = RecordingText.export(f.recording, document: Self.document, tags: [], hideFillers: false)
+        #expect(export.recordingID == f.recording.id)
+    }
+
+    /// Share and Export leave no copy of a transcript behind once its recording is deleted, and none across launches.
+    @Test func exportFilesGoWithTheirRecordingAndAtLaunch() throws {
+        try Self.withOwnExportsFolder { root in
+            let kept = UUID(), deleted = UUID()
+            let keptURL = try TranscriptExport(fileName: "a.txt", text: "a", recordingID: kept).writeTemporaryFile()
+            let goneURL = try TranscriptExport(fileName: "b.txt", text: "b", recordingID: deleted).writeTemporaryFile()
+            TranscriptExport.removeTemporaryFiles(recordingID: deleted)
+            #expect(!FileManager.default.fileExists(atPath: goneURL.path))
+            #expect(FileManager.default.fileExists(atPath: keptURL.path), "another recording's files stay")
+
+            let legacy = root.deletingLastPathComponent().appendingPathComponent("Export-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: legacy, withIntermediateDirectories: true)
+            TranscriptExport.removeAllTemporaryFiles()
+            #expect(!FileManager.default.fileExists(atPath: root.path))
+            #expect(!FileManager.default.fileExists(atPath: legacy.path), "earlier builds' Export-<id> folders go too")
+        }
+    }
+
+    @Test func deletingARecordingDeletesItsSharedFiles() throws {
+        try Self.withOwnExportsFolder { _ in
+            let h = try WP3Harness()
+            defer { h.cleanup() }
+            let id = try h.queuedRecording()
+            let export = RecordingText.export(try h.recording(id), document: Self.document, tags: [], hideFillers: false)
+            let url = try export.writeTemporaryFile()
+            try h.store.delete(id: id)
+            #expect(!FileManager.default.fileExists(atPath: url.path))
+        }
+    }
+
+    /// Runs `body` with `TranscriptExport.temporaryRoot` in a fresh folder of its own, removed afterwards.
+    static func withOwnExportsFolder(_ body: (URL) throws -> Void) throws {
+        let parent = FileManager.default.temporaryDirectory
+            .appendingPathComponent("RecordingTextTests-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let root = parent.appendingPathComponent("Exports", isDirectory: true)
+        try TranscriptExport.$temporaryRootOverride.withValue(root) { try body(root) }
     }
 }

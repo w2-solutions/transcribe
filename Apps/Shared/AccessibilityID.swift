@@ -116,6 +116,8 @@ enum AX {
     }
 
     enum Transcript {
+        /// Mac: the transcript's title and date in the detail column's toolbar.
+        static let macTitle = "transcript.macTitle"
         static let screen = "transcript.screen"
         static let searchButton = "transcript.searchButton"
         static let moreButton = "transcript.moreButton"
@@ -520,6 +522,8 @@ enum AX {
         static let toolbarRecord = "mac.toolbar.record"
         /// The toolbar's New Recording when Mac audio is available: a menu whose click records with the current source.
         static let toolbarRecordSourceMenu = "mac.toolbar.record.sourceMenu"
+        /// The record control's chevron: the same menu on a click.
+        static let toolbarRecordMenu = "mac.toolbar.record.menu"
         static func toolbarRecordSource(_ raw: String) -> String { "mac.toolbar.record.source.\(raw)" }
         /// The sidebar New Recording pill's second line naming the source.
         static let sidebarNewRecordingSource = "mac.sidebar.newRecording.source"

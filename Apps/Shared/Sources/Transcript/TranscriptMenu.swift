@@ -23,6 +23,9 @@ struct TranscriptMoreMenu: View {
     let onTags: () -> Void
     let onToggleFavourite: () -> Void
     var onNameSpeakers: () -> Void = {}
+    /// False while the recording is still being captured: deleting it would pull the file from under the recorder
+    /// (the recording screen's Discard is the way to throw it away).
+    var canDelete: Bool = true
     let onDelete: () -> Void
 
     var body: some View {
@@ -57,14 +60,17 @@ struct TranscriptMoreMenu: View {
                     .accessibilityIdentifier(AX.Transcript.Menu.shareAudio)
                 }
             }
-            Divider()
-            Button(title("Delete recording", mac: "Delete Recording…"), systemImage: "trash", role: .destructive,
-                   action: onDelete)
-                .accessibilityIdentifier(AX.Transcript.Menu.delete)
+            if canDelete {
+                Divider()
+                Button(title("Delete recording", mac: "Delete Recording…"), systemImage: "trash", role: .destructive,
+                       action: onDelete)
+                    .accessibilityIdentifier(AX.Transcript.Menu.delete)
+            }
         } label: {
             Label("More options", systemImage: "ellipsis")
         }
         .menuIndicator(.hidden)
+        .help("More Options")
         .accessibilityLabel("More options")
         .accessibilityIdentifier(AX.Transcript.moreButton)
     }

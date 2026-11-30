@@ -405,8 +405,10 @@ struct MacRecordingList: View {
 
     // MARK: Actions
 
-    /// Up and down arrows move the selection through the visible rows.
-    private func move(_ direction: MoveCommandDirection, in visible: [Recording], proxy: ScrollViewProxy) {
+    /// Up and down arrows move the selection through the visible rows. A recording still being captured is skipped,
+    /// as a click never selects it either (it opens the Recording window).
+    private func move(_ direction: MoveCommandDirection, in rows: [Recording], proxy: ScrollViewProxy) {
+        let visible = rows.filter { $0.stage != .capturing }
         let step: Int
         switch direction {
         case .up: step = -1

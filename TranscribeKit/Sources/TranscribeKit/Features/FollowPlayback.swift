@@ -4,7 +4,7 @@ import Foundation
 /// view sends events and scrolls to the turn `handle` returns.
 ///
 /// Following starts on. Scrolling by hand or stepping through search hits turns it off; a tap on a turn, Play, a seek
-/// and Back to now turn it on again. While VoiceOver runs the transcript never scrolls by itself and Back to now
+/// and Back to now turn it on again. A seek scrolls to where it landed even while paused. While VoiceOver runs the transcript never scrolls by itself and Back to now
 /// never shows, so the VoiceOver cursor is never moved under the user.
 public struct FollowPlayback: Equatable, Sendable {
     public enum Event: Equatable, Sendable {
@@ -13,7 +13,9 @@ public struct FollowPlayback: Equatable, Sendable {
         case playbackPaused
         case userScrolled
         case tappedTurn(Int)
-        case scrubbed
+        /// A seek from the player (a drag or tap on the scrubber, the skip and VoiceOver adjust actions) to a position
+        /// inside `turn` (nil: between turns or past the end).
+        case scrubbed(to: Int?)
         case searchStepped
         case backToNow
         /// Whether the playing turn is on screen, and when not, whether it is below the visible part.
@@ -37,6 +39,8 @@ public struct FollowPlayback: Equatable, Sendable {
     public mutating func handle(_ event: Event) -> Int? {
         switch event {
         case .playingTurnChanged(let turn):
+            // Already known (a tap or a seek told it first): it is on screen or on its way, so no second scroll.
+            guard turn != playingTurn else { return nil }
             playingTurn = turn
             guard isFollowing, isPlaying, !voiceOverRunning else { return nil }
             return turn
@@ -56,7 +60,15 @@ public struct FollowPlayback: Equatable, Sendable {
             playingTurn = turn
             playingTurnVisible = true
             return nil
-        case .scrubbed, .backToNow:
+        case .scrubbed(let turn):
+            // The new position, playing or paused: a seek always brings the turn it landed in on screen, once (each
+            // drag tick that stays in the same visible turn scrolls nothing).
+            let unchanged = turn == playingTurn && isFollowing && playingTurnVisible
+            playingTurn = turn
+            isFollowing = true
+            guard !voiceOverRunning, let turn, !unchanged else { return nil }
+            return turn
+        case .backToNow:
             isFollowing = true
             return voiceOverRunning ? nil : playingTurn
         case .playingTurnVisibility(let visible, let isBelow):

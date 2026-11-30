@@ -308,6 +308,8 @@ struct TranscriptView: View {
             .padding(.bottom, 24)
         }
         .scrollPosition($position)
+        // Paper under glass: text that scrolls under the floating player is obscured, not read through it.
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .onScrollPhaseChange { _, phase in
             // Programmatic scrolls report `.animating` and never turn following off.
             if phase == .tracking || phase == .interacting { apply(.userScrolled, state) }
@@ -366,7 +368,7 @@ struct TranscriptView: View {
             TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
                              marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
                              showsPlayer: !env.recorder.isActive, audio: audio, recordingID: recording.id,
-                             pulse: slotPulse, onScrub: { apply(.scrubbed, state) })
+                             pulse: slotPulse, onScrub: { t in seeked(to: t, state) })
         }
         // The search field sits at the top; keep the player at the bottom behind the keyboard.
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -378,6 +380,14 @@ struct TranscriptView: View {
     private func toolbar(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                          processing: Bool) -> some ToolbarContent {
         #if os(macOS)
+        // The transcript's title and "date · length", at the leading edge of the detail column's toolbar, over the
+        // transcript it names (the window's own title, which sat over the list column, is removed by MacRootView).
+        // (`.navigation` would put it after the sidebar toggle, over the list column: the detail column's own items
+        // start at its leading edge, and the flexible spacer then pushes Share, ⋯ and Copy to the right.)
+        ToolbarItem(placement: .primaryAction) {
+            MacTranscriptTitle(title: recording.displayTitle, subtitle: subtitle(recording))
+        }
+        .sharedBackgroundVisibility(.hidden)
         // The detail column's own items sit at the window's trailing edge (top right), apart from the list column's
         // record control and gear.
         ToolbarSpacer(.flexible, placement: .primaryAction)
@@ -415,6 +425,7 @@ struct TranscriptView: View {
                 onTags: { showsTagSheet = true },
                 onToggleFavourite: { perform { try env.store.setFavourite(id: recordingID, !recording.isFavourite) } },
                 onNameSpeakers: { nameSpeakers(state) },
+                canDelete: recording.stage != .capturing,
                 onDelete: { isConfirmingDelete = true })
             .tint(DS.Colour.ink)
             // Shown whenever there is text: ready or failed with turns (also while a recording runs elsewhere), and
@@ -447,8 +458,9 @@ struct TranscriptView: View {
             if state.phase == .ready, !speakers.isEmpty {
                 TranscriptSpeakersLine(speakers: speakers) { speakerTapped($0, state: state) }
             }
-            if case .ask(let speaker) = state.banner,
-               !env.askDismissals.isDismissed(recordingID: recordingID, speaker: speaker.key) {
+            if let speaker = state.askingSpeaker(isDismissed: {
+                env.askDismissals.isDismissed(recordingID: recordingID, speaker: $0)
+            }) {
                 AskRow(speaker: speaker, detail: askDetail(speaker, recording: recording), canPlay: hasAudio,
                        isPlaying: env.player.playingClipID == askClipID(speaker.key),
                        onPlay: { playAskClip(speaker, recording: recording, state: state) },
@@ -566,11 +578,11 @@ struct TranscriptView: View {
                 guard state.turns.indices.contains(i) else { return }
                 Pasteboard.copy(RecordingText.copyTurn(recording, turn: state.turns[i],
                                                        hideFillers: env.settings.removeFillers))
-                showToast("Copied")
+                showToast("Copied", announce: true)
             },
             copyText: { i in
                 Pasteboard.copy(state.displayText(i, removeFillers: env.settings.removeFillers))
-                showToast("Copied")
+                showToast("Copied", announce: true)
             })
     }
 
@@ -618,6 +630,14 @@ struct TranscriptView: View {
         let target = next.handle(event)
         if next != follow { follow = next }
         if let target { scrollToTurn(target, state) }
+    }
+
+    /// A seek from the player: the turn at the new position is the playing turn at once (the probe would only catch
+    /// up on a later render), and following brings it on screen, playing or paused.
+    private func seeked(to time: TimeInterval, _ state: TranscriptViewState) {
+        let turn = SpeakerTimeline.turnIndex(at: time, in: state.turns)
+        apply(.scrubbed(to: turn), state)
+        if playingTurn != turn { playingTurn = turn }
     }
 
     /// Whether the playing turn is on screen, and which way it is when not (from the scroll view's visible targets).
@@ -710,6 +730,8 @@ struct TranscriptView: View {
     }
 
     private func delete(_ recording: Recording) {
+        // Never under the recorder: a recording still being captured is thrown away with Discard on its own screen.
+        guard recording.stage != .capturing else { return }
         let player = env.player
         if player.loadedURL == audioURL(recording) { player.stop() }
         Task {
@@ -748,7 +770,9 @@ struct TranscriptView: View {
         do { try work() } catch { errorMessage = NameSpeakerModel.message(for: error) }
     }
 
-    private func showToast(_ text: String) {
+    /// `announce`: VoiceOver hears it too (a whole-transcript copy is announced by `TranscriptCommands.copy`).
+    private func showToast(_ text: String, announce: Bool = false) {
+        if announce { AccessibilityNotification.Announcement(text).post() }
         toast = nil
         Task {
             await Task.yield()
@@ -756,6 +780,35 @@ struct TranscriptView: View {
         }
     }
 }
+
+#if os(macOS)
+/// The Mac transcript's title in the detail column's toolbar: the title in 13 pt semibold ink over its date and length
+/// in 11 pt secondary, each on one line (cut at the end when the column is narrow; the help tag has both in full).
+private struct MacTranscriptTitle: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.ink)
+            Text(subtitle)
+                .font(.system(size: 11))
+                .foregroundStyle(DS.Colour.secondary)
+                .monospacedDigit()
+        }
+        .lineLimit(1)
+        .truncationMode(.tail)
+        .padding(.leading, 6)
+        .frame(maxWidth: 360, alignment: .leading)
+        .help("\(title)\n\(subtitle)")
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier(AX.Transcript.macTitle)
+    }
+}
+#endif
 
 private extension View {
     /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.

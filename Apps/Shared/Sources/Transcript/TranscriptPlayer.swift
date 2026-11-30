@@ -21,8 +21,8 @@ struct TranscriptPlayer: View {
     let recordingID: UUID
     /// Bumped when a tapped turn could not play: the slot pulses once (scale 1.03 over 0.2 s; none under Reduce Motion).
     var pulse: Int = 0
-    /// The user dragged the scrubber (follow playback picks up from there).
-    var onScrub: () -> Void = {}
+    /// The user moved the playhead (drag, tap, skip or VoiceOver adjust) to this time; follow playback scrolls there.
+    var onScrub: (TimeInterval) -> Void = { _ in }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -88,7 +88,7 @@ private struct LivePlayerBar: View {
     let audioURL: URL
     let fallbackDuration: TimeInterval
     let marks: [TimeInterval]
-    let onScrub: () -> Void
+    let onScrub: (TimeInterval) -> Void
     let bars: (Int) -> [WaveformBars.Bar]
     @Environment(AppEnvironment.self) private var env
 
@@ -105,7 +105,7 @@ private struct LivePlayerBar: View {
                       ensureLoaded()
                       if player.playingClipID != nil { player.play() } else { player.toggle() }
                   },
-                  onSeek: { t in ensureLoaded(); player.seek(to: t); onScrub() },
+                  onSeek: { t in ensureLoaded(); player.seek(to: t); onScrub(t) },
                   onCycleRate: { player.cycleRate() })
     }
 

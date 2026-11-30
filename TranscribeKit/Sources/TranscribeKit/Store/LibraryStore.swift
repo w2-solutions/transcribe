@@ -716,6 +716,8 @@ public final class LibraryStore: LibraryStoring {
     /// Shared by `delete(id:)` and a remote delete (§8.4), so both have the same side effects. Does not save.
     func removeRecordingRow(_ r: Recording) {
         removeAudio(of: r)
+        // Copies of the transcript that Share or Export wrote go with it.
+        TranscriptExport.removeTemporaryFiles(recordingID: r.id)
         deleteSpeakers(of: r)
         context.delete(r)
     }
