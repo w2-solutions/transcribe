@@ -128,6 +128,31 @@ final class SyncSettingsFlowTests: FlowTestCase {
         Wait.label(app.scrollTo(AX.Sync.status), contains: "Up to date", timeout: 15)
     }
 
+    /// Sync trouble shows on the Library as one quiet capsule above the dock (redesign §2.1.5), never a banner: with the
+    /// account question kept for later it reads "iCloud needs a decision" and opens the question again; answered, it
+    /// goes. Healthy sync shows nothing.
+    @MainActor func testSyncQuestionShowsTheLibraryCapsule() {
+        let app = UITestApp.launch(seed: "library", sync: "accountSwitched")
+        app.waitFor(AX.Sync.Account.sheet, timeout: 20)
+        app.waitFor(AX.Sync.Account.keepPaused).press()
+        app.waitForGone(AX.Sync.Account.sheet)
+        let capsule = app.waitFor(AX.Library.syncCapsule)
+        Wait.label(capsule, contains: "iCloud needs a decision")
+        XCTAssertGreaterThan(capsule.frame.minY, app.windows.firstMatch.frame.height * 0.7, "The capsule sits above the dock")
+        XCTAssertLessThan(capsule.frame.maxY, app.element(AX.Library.recordButton).frame.minY, "Above the record key")
+        capsule.press()
+        app.waitFor(AX.Sync.Account.sheet)
+        app.waitFor(AX.Sync.Account.merge).press()
+        app.waitForGone(AX.Sync.Account.sheet)
+        app.waitForGone(AX.Library.syncCapsule, timeout: 15)
+
+        // Healthy sync: no capsule.
+        let healthy = UITestApp.launch(seed: "library", sync: "fresh")
+        healthy.waitFor(AX.Library.card(2), timeout: 20)
+        XCTAssertFalse(healthy.element(AX.Library.syncCapsule).exists, "No capsule while sync is fine")
+        XCTAssertFalse(healthy.element(AX.Library.statusSlot).exists, "Nothing above the dock")
+    }
+
     /// The root's iCloud row and Privacy row follow the switch.
     @MainActor func testPrivacyFollowsTheSwitch() {
         let app = UITestApp.launch(seed: "library", route: "settings", sync: "fresh")
