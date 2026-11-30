@@ -19,6 +19,9 @@ import TranscribeKit
 
     static let platform: DevicePlatform = .mac
 
+    /// None: the Mac app always ships its speech models inside the app (its updates are Sparkle deltas).
+    static func modelsFetcher() -> (any SpeechModelsFetcher)? { nil }
+
     /// None: the Mac never posts always-on notices (it re-arms at every launch, and its pauses show in the menu bar).
     static func alwaysOnNotifier(uiTesting: Bool) -> (any AlwaysOnNotifying)? { nil }
 

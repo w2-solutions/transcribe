@@ -82,6 +82,13 @@ struct PrepareRecord: Codable, Sendable, Equatable {
     /// The hardware model (`PrepareLog.hardwareModel()`, e.g. "iPhone15,4"), so timings restored from another
     /// device's backup are not read as this one's. Older lines have none.
     var hwModel: String?
+    /// "fetched" when this build's models are not in the app (`SpeechModelsFetcher`); lines of a build that ships
+    /// them in its bundle, and older lines, have none.
+    var modelsSource: String?
+    /// How long this prepare's fetch of the models took before its first stage, and whether it downloaded them
+    /// (false: they were on the device already). Only on the prepare that fetched.
+    var fetchSeconds: Double?
+    var fetchDownloaded: Bool?
 
     /// A record for a prepare starting now.
     static func begin(at date: Date = Date()) -> PrepareRecord {

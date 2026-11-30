@@ -15,8 +15,9 @@ import TranscribeFakes
         let activity = Self.appActivity()
         // The prepare log is the real library's: never for UI tests or the fake engine.
         let prepareLog = config.uiTesting || config.useFakeEngine ? nil : paths.prepareLogURL
-        var engine: any SpeechEngine = FluidSpeechEngine(modelsRoot: Self.modelsRoot(), prepareLog: prepareLog,
-                                                         activity: activity)
+        var engine: any SpeechEngine = FluidSpeechEngine(modelsRoot: Self.modelsRoot(),
+                                                         fetcher: Self.modelsFetcher(config: config),
+                                                         prepareLog: prepareLog, activity: activity)
         var seeder: AppEnvironment.Seeder? = nil
         var alwaysOnSeeder: AppEnvironment.AlwaysOnSeeder? = nil
         #if DEBUG
@@ -162,6 +163,18 @@ import TranscribeFakes
         }
         #endif
         return FluidModelPaths.bundledRoot()
+    }
+
+    /// Prototype: an iPhone build whose models are an asset pack, not files in the app, gets them through this
+    /// (`PlatformServices.modelsFetcher`). Nil for every other build, for UI tests and fake-engine runs (their engine
+    /// never loads models), and in a DEBUG run pointed at a complete folder with `TRANSCRIBE_MODELS_DIR`.
+    static func modelsFetcher(config: LaunchConfig) -> (any SpeechModelsFetcher)? {
+        if config.uiTesting || config.useFakeEngine { return nil }
+        #if DEBUG
+        if let dir = ProcessInfo.processInfo.environment["TRANSCRIBE_MODELS_DIR"], !dir.isEmpty,
+           FluidModelPaths(root: URL(fileURLWithPath: dir, isDirectory: true)).allInstalled { return nil }
+        #endif
+        return PlatformServices.modelsFetcher()
     }
 
     /// Whether the speech-model prepare may use the Neural Engine in the background (`AppActivity`). Only a build
