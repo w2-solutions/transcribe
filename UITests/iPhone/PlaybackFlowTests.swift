@@ -83,10 +83,13 @@ final class PlaybackFlowTests: FlowTestCase {
         let window = app.windows.firstMatch
         XCTAssertFalse(app.element(AX.Transcript.backToNow).exists, "No Back to now before playback")
 
-        // The lowest turn whose text is on screen, below the middle of the window.
+        // The lowest turn whose text is on screen, below the middle of the window and clear of the player (text that
+        // runs under the player's hard bottom edge is obscured, and a tap there lands on the bar's band, not the turn).
+        let playerTop = app.waitFor(AX.Player.bar).frame.minY
         let low = (1...12).last { i in
             let text = app.element(AX.Transcript.turnText(i))
             return text.exists && text.isHittable && text.frame.minY > window.frame.height * 0.5
+                && text.frame.maxY < playerTop
         }
         guard let low else { return XCTFail("No turn on the lower half of the screen") }
         let lowText = app.element(AX.Transcript.turnText(low))
