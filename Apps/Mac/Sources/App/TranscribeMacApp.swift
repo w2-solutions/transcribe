@@ -67,7 +67,7 @@ import TranscribeMCPHost
             publicKey: Bundle.main.infoDictionary?["SUPublicEDKey"] as? String)
         let router = Router()
         let selection = MacSelection()
-        let shortcuts = MacShortcuts(env: env, router: router, selection: selection)
+        let shortcuts = MacShortcuts(env: env, router: router, selection: selection, navigator: MacSettingsNavigator())
         let dictation = shortcuts.dictation
         // The reminder follows the recorder only; the permission prompt and a postponed install wait for a dictation
         // too.
@@ -166,9 +166,9 @@ import TranscribeMCPHost
         // Never reopened at launch: the window only makes sense while a recording runs.
         .restorationBehavior(.disabled)
 
+        // Settings (⌘, and the toolbar gear): tabs, each 600 × 560 (MacSettingsWindow).
         Settings {
-            MacSettingsRoot()
-                .frame(width: 520, height: 640)
+            MacSettingsWindow()
                 .modifier(SceneEnvironment(env: env, claude: claude, updater: updater, router: router, selection: selection,
                                            shortcuts: shortcuts))
                 .task { updater.startIfNeeded() }
@@ -223,45 +223,11 @@ private struct SceneEnvironment: ViewModifier {
             .environment(shortcuts.permissions)
             .environment(shortcuts.dictation)
             .environment(shortcuts.opener)
+            .environment(shortcuts.starter)
+            .environment(shortcuts.navigator)
             .modelContainer(env.container)
             .tint(DS.Colour.accent)
             .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
             .transaction { if env.config.uiTesting { $0.disablesAnimations = true } }
-    }
-}
-
-/// The Settings window (⌘,): the shared Settings screen in its own navigation stack, with its own router so its
-/// pushes (Speech models, Language, Acknowledgements) never move the main window.
-private struct MacSettingsRoot: View {
-    @State private var router = Router()
-
-    var body: some View {
-        @Bindable var router = router
-        NavigationStack(path: $router.path) {
-            SettingsView()
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .transcript(let id): TranscriptView(recordingID: id)
-                    case .voices: VoicesView()
-                    case .voice(let id): VoiceDetailView(profileID: id)
-                    case .settings, .settingsPage: SettingsView()
-                    case .modelSettings: ModelSettingsView()
-                    case .language: LanguagePickerView()
-                    case .attributions: AttributionsView()
-                    }
-                }
-        }
-        // Voices and transcripts reached from here name speakers through this router's sheet.
-        .sheet(item: $router.sheet) { sheet in
-            switch sheet {
-            case .nameSpeaker(let ctx):
-                NameSpeakerSheet(context: ctx).sheetSizing(minWidth: 480, minHeight: 560)
-            }
-        }
-        // The root is Settings: "Speaker settings" in Voices goes back to it instead of stacking a second one.
-        .onChange(of: router.path) { _, path in
-            if path.last == .settings { router.path = [] }
-        }
-        .environment(router)
     }
 }

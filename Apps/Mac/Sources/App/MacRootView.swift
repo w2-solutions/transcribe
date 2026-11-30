@@ -16,34 +16,34 @@ struct MacRootView: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @Environment(\.openSettings) private var openSettings
 
+    @Environment(MacRecordingStarter.self) private var starter
+    @Environment(MacSettingsNavigator.self) private var navigator
+
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var isImporterPresented = false
-    @State private var isShowingMicDenied = false
     @State private var importAfterMicSheet = false
-    /// The microphone was denied while recording both: the sheet also offers to record Mac audio only.
-    @State private var micDeniedDuringBoth = false
     @State private var macAudioAfterMicSheet = false
-    /// The sources waiting for the Mac audio explainer's Continue (first use of Mac audio on this Mac).
-    @State private var explainerSources: CaptureSources?
-    @State private var isStarting = false
     @State private var alert: MacAlert?
+    /// Menu commands' toast ("Copied with speakers and times").
+    @State private var commandToast: String?
+    /// Export Transcript… (⇧⌘E): the file the exporter writes.
+    @State private var pendingExport: TranscriptExport?
 
     private struct MacAlert: Identifiable { let id = UUID(); let title: String; let message: String }
-    private struct ExplainerRequest: Identifiable {
-        let sources: CaptureSources
-        var id: String { sources.rawValue }
-    }
 
     var body: some View {
         @Bindable var router = router
+        @Bindable var starter = starter
+        @Bindable var selection = selection
         NavigationSplitView(columnVisibility: $columns) {
-            MacSidebar(onRecord: record)
-                .navigationSplitViewColumnWidth(min: 220, ideal: 240, max: 300)
+            MacSidebar()
+                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
         } content: {
             contentColumn
-                .navigationSplitViewColumnWidth(min: 320, ideal: 380, max: 460)
-                // The sidebar carries the app name and the column its own heading, as in the mockup.
-                .navigationTitle("")
+                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                // The record control and the Settings gear sit over the list column, so both stay with the sidebar
+                // collapsed (redesign §3.2). The detail column owns its own items (Share, ⋯, Copy).
+                .toolbar { listToolbar }
         } detail: {
             NavigationStack(path: $router.path) {
                 detailRoot
@@ -53,7 +53,6 @@ struct MacRootView: View {
         // `.contain` gives the split view its own element, so the identifier reaches the accessibility tree.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Mac.main)
-        .toolbar { toolbar }
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
@@ -61,28 +60,32 @@ struct MacRootView: View {
                 NameSpeakerSheet(context: ctx).sheetSizing(minWidth: 480, minHeight: 560)
             }
         }
-        .sheet(isPresented: $isShowingMicDenied, onDismiss: {
+        // A start from inside the app met a denied microphone (MacRecordingStarter).
+        .sheet(item: $starter.micDenied, onDismiss: {
             if importAfterMicSheet { importAfterMicSheet = false; isImporterPresented = true }
             if macAudioAfterMicSheet {
                 macAudioAfterMicSheet = false
-                env.settings.recordingSource = .macAudio
-                startRecording(sources: .macAudio)
+                starter.recordMacAudioOnlyAfterDenial()
             }
-        }) {
+        }) { request in
             MicDeniedSheet(onImportInstead: { importAfterMicSheet = true },
-                           onMacAudioOnly: micDeniedDuringBoth ? { macAudioAfterMicSheet = true } : nil)
+                           onMacAudioOnly: request.duringBoth ? { macAudioAfterMicSheet = true } : nil)
                 .sheetSizing(minWidth: 480, minHeight: 360)
         }
-        .sheet(item: Binding(get: { explainerSources.map(ExplainerRequest.init) },
-                             set: { if $0 == nil { explainerSources = nil } })) { request in
-            MacAudioExplainerSheet(
-                onContinue: {
-                    env.settings.macAudioExplained = true
-                    explainerSources = nil
-                    startRecording(sources: request.sources)
-                },
-                onCancel: { explainerSources = nil })
+        // The first Mac audio recording from inside the app, or the sidebar's one-time OK (redesign §3.5.4). Esc and
+        // a dismissal by any other means are Cancel.
+        .sheet(item: Binding(get: { starter.explainer }, set: { if $0 == nil { starter.explainerCancel() } })) { _ in
+            MacAudioExplainerSheet(onContinue: { starter.explainerContinue() },
+                                   onMicrophoneOnly: { starter.explainerMicrophoneOnly() },
+                                   onCancel: { starter.explainerCancel() })
         }
+        .alert("Can't record", isPresented: Binding(get: { starter.failure != nil }, set: { if !$0 { starter.failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(starter.failure ?? "")
+        }
+        // "Always-On Listening…" from the record control's menu or the menu bar item, the first time.
+        .sheet(isPresented: $selection.alwaysOnConsentRequested) { AlwaysOnConsentSheet() }
         .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: [.audio, .movie],
                       allowsMultipleSelection: true) { result in
             switch result {
@@ -107,6 +110,28 @@ struct MacRootView: View {
             Button("OK", role: .cancel) { env.recorder.acknowledgeSystemStop() }
         } message: { stop in
             Text(RecordingStatus.systemStopMessage(stop.reason))
+        }
+        .fileExporter(isPresented: Binding(get: { pendingExport != nil }, set: { if !$0 { pendingExport = nil } }),
+                      item: pendingExport, contentTypes: [.plainText],
+                      defaultFilename: pendingExport?.fileName) { result in
+            pendingExport = nil
+            if case .failure(let error) = result {
+                alert = MacAlert(title: "Couldn't export", message: LibraryErrors.message(for: error))
+            }
+        }
+        .onChange(of: selection.exportRequest, initial: true) { _, id in
+            guard let id else { return }
+            selection.exportRequest = nil
+            guard let r = env.libraryRecording(id), let document = r.transcript else { return }
+            pendingExport = RecordingText.export(r, document: document, tags: r.tags, hideFillers: env.settings.removeFillers)
+        }
+        .toast(commandToast, systemImage: "checkmark", id: AX.Transcript.copiedToast)
+        .onChange(of: selection.commandToastCount) { _, _ in
+            commandToast = nil
+            Task {
+                await Task.yield()
+                commandToast = selection.commandToast
+            }
         }
         .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
         #if DEBUG
@@ -133,22 +158,15 @@ struct MacRootView: View {
             selection.importRequested = false
             isImporterPresented = true
         }
-        .onChange(of: selection.recordRequested, initial: true) { _, requested in
-            guard requested else { return }
-            selection.recordRequested = false
-            record()
-        }
-        // File → Record From: the chosen source, already saved as this Mac's setting.
-        .onChange(of: selection.recordSourceRequest, initial: true) { _, source in
-            guard let source else { return }
-            selection.recordSourceRequest = nil
-            startRecording(sources: source)
-        }
         .task {
             await env.onLaunch()
+            #if DEBUG
+            applyScreenshotHooks()
+            #endif
             if let route = env.config.route {
-                MacLaunchRouting.apply(await LaunchRouting.resolve(route, env: env), selection: selection,
-                                       router: router, env: env, openSettings: { openSettings() })
+                MacLaunchRouting.apply(await LaunchRouting.resolve(route, env: env), raw: route, selection: selection,
+                                       starter: starter, navigator: navigator, router: router, env: env,
+                                       openSettings: { openSettings() })
             }
         }
     }
@@ -167,13 +185,36 @@ struct MacRootView: View {
     }
     #endif
 
+    #if DEBUG
+    /// Fake-engine screenshot hooks (session only, never saved beyond the fake suite): `TRANSCRIBE_MAC_SIDEBAR` =
+    /// `favourites`, `voices` or `tag:<name>` selects a sidebar item, `TRANSCRIBE_GROUP_BY_TAG=1` turns on Group by
+    /// tag, `TRANSCRIBE_APPEARANCE=dark` draws every window dark (the app's appearance, not the setting). Read only
+    /// with the fake engine.
+    private func applyScreenshotHooks() {
+        guard env.config.useFakeEngine else { return }
+        let environment = ProcessInfo.processInfo.environment
+        if environment["TRANSCRIBE_APPEARANCE"] == "dark" { NSApplication.shared.appearance = NSAppearance(named: .darkAqua) }
+        if environment["TRANSCRIBE_GROUP_BY_TAG"] == "1" { env.settings.libraryGroupByTag = true }
+        guard let item = environment["TRANSCRIBE_MAC_SIDEBAR"] else { return }
+        switch item {
+        case "favourites": selection.sidebar = .favourites
+        case "voices": selection.sidebar = .voices
+        default:
+            guard item.hasPrefix("tag:") else { return }
+            let name = String(item.dropFirst(4))
+            let tags = (try? env.container.mainContext.fetch(FetchDescriptor<Tag>())) ?? []
+            if let tag = tags.first(where: { $0.name == name }) { selection.sidebar = .tag(tag.id) }
+        }
+    }
+    #endif
+
     // MARK: Columns
 
     @ViewBuilder private var contentColumn: some View {
         if selection.sidebar == .voices {
             MacVoiceList()
         } else {
-            MacRecordingList(onRecord: record, onImport: { urls in Task { await runImport(urls) } })
+            MacRecordingList(onRecord: { starter.start(origin: .emptyList) }, onImport: { urls in Task { await runImport(urls) } })
         }
     }
 
@@ -183,6 +224,7 @@ struct MacRootView: View {
         } else if selection.sidebar != .voices, let id = selection.recording {
             TranscriptView(recordingID: id).id(id)
                 .focusedSceneValue(\.macTranscriptID, id)
+                .focusedValue(\.macTranscriptFocused, id)
                 .focusable()
                 .focusEffectDisabled()
                 .onKeyPress(.space) {
@@ -194,17 +236,15 @@ struct MacRootView: View {
     }
 
     private var emptyDetail: some View {
-        VStack(spacing: 8) {
-            Image(systemName: selection.sidebar == .voices ? "person.2" : "waveform")
-                .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(DS.Colour.tertiary)
-                .accessibilityHidden(true)
-            Text(selection.sidebar == .voices ? "Select a voice" : "Select a recording")
-                .font(DS.Typo.headline)
-                .foregroundStyle(DS.Colour.secondary)
-        }
+        Text(selection.sidebar == .voices ? "Select a voice" : "Select a recording")
+            .font(DS.Typo.listTitle)
+            .foregroundStyle(DS.Colour.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
+        .navigationTitle("Transcribe")
+        // Keeps the list column's record control and gear over the list column, where they sit while a transcript
+        // (whose own items fill the detail's toolbar) is showing.
+        .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier(AX.Mac.detailEmpty)
     }
@@ -237,8 +277,15 @@ struct MacRootView: View {
             selection.sidebar = .voices
             selection.voice = id
             router.path = []
-        case .settings, .settingsPage, .modelSettings, .language, .attributions:
+        case .settingsPage(let page):
+            // "Speaker settings" and the other shared links that name a page land on its tab.
             router.path = []
+            navigator.tab = MacSettingsTab(page)
+            openSettings()
+        case .settings, .modelSettings, .language, .attributions:
+            router.path = []
+            if first == .modelSettings || first == .language { navigator.tab = .recording }
+            if first == .attributions { navigator.tab = .about }
             openSettings()
         default:
             break
@@ -253,86 +300,34 @@ struct MacRootView: View {
 
     // MARK: Toolbar
 
-    @ToolbarContentBuilder private var toolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .navigation) {
-            if env.recorder.isActive && !router.isRecordingPresented {
-                RecordingPill()
-                    .accessibilityIdentifier(AX.Mac.toolbarRecordingPill)
+    /// Over the list column, trailing: the record control (or, while recording, the live strip with its stop button),
+    /// then the Settings gear in its own glass group.
+    @ToolbarContentBuilder private var listToolbar: some ToolbarContent {
+        if env.recorder.isActive {
+            ToolbarItem(placement: .primaryAction) {
+                MacToolbarLiveStrip()
+            }
+            .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .primaryAction) {
+                MacRecordControl(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
             }
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            if let sync = env.sync, env.settings.syncEnabled {
-                Button("Sync Now", systemImage: "arrow.triangle.2.circlepath") { Task { await sync.refreshNow() } }
-                    .help("Sync with iCloud now (⌘R)")
-                    .accessibilityIdentifier("mac.toolbar.sync")
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            SettingsLink {
+                Label("Settings", systemImage: "gearshape")
             }
-            Button("Import Audio…", systemImage: "square.and.arrow.down") { isImporterPresented = true }
-                .help("Import an audio file")
-                .accessibilityIdentifier(AX.Mac.toolbarImport)
-            if env.macAudioAvailable {
-                // A click records with the current source; the menu picks another (and remembers it).
-                Menu {
-                    Section(RecordingSourceCopy.recordFromTitle) {
-                        ForEach(CaptureSources.allCases, id: \.self) { source in
-                            Toggle(isOn: Binding(get: { env.settings.recordingSource == source },
-                                                 set: { if $0 { pick(source) } })) {
-                                Label(RecordingSourceCopy.title(source), systemImage: RecordingSourceCopy.symbol(source))
-                            }
-                            .accessibilityIdentifier(AX.Mac.toolbarRecordSource(source.rawValue))
-                        }
-                    }
-                    .disabled(env.recorder.isActive)
-                } label: {
-                    Label("New Recording", systemImage: "record.circle")
-                } primaryAction: {
-                    record()
-                }
-                .help("Start a new recording (\(RecordingSourceCopy.title(env.recordingSource)))")
-                .accessibilityIdentifier(AX.Mac.toolbarRecordSourceMenu)
-            } else {
-                Button("New Recording", systemImage: "record.circle") { record() }
-                    .help("Start a new recording")
-                    .accessibilityIdentifier(AX.Mac.toolbarRecord)
-            }
+            .help("Settings (⌘,)")
+            .accessibilityIdentifier(AX.Mac.settingsButton)
         }
     }
 
-    /// Chooses a source from the toolbar menu: remembered as this Mac's setting, then recorded with.
-    private func pick(_ source: CaptureSources) {
-        guard !env.recorder.isActive else { return }
-        env.settings.recordingSource = source
-        startRecording(sources: source)
-    }
+    /// The record control: records with this Mac's current source.
+    private func record() { starter.start(origin: .recordControl) }
 
-    // MARK: Actions
-
-    /// New Recording (toolbar, sidebar, ⌘N, an empty list): records with this Mac's current source.
-    private func record() { startRecording(sources: env.recordingSource) }
-
-    /// Starts a recording of `sources`. The first recording of Mac audio on this Mac shows the explainer first (macOS
-    /// then asks for access itself).
-    private func startRecording(sources: CaptureSources) {
-        if env.recorder.isActive { router.presentRecording(); return }
-        guard !isStarting else { return }
-        if sources.includesSystemAudio && !env.settings.macAudioExplained {
-            explainerSources = sources
-            return
-        }
-        isStarting = true
-        env.player.stop()
-        Task {
-            defer { isStarting = false }
-            do {
-                try await env.recorder.start(sources: sources)
-                router.isRecordingPresented = true
-            } catch EngineError.microphoneDenied {
-                micDeniedDuringBoth = sources == .both
-                isShowingMicDenied = true
-            } catch {
-                alert = MacAlert(title: "Can't record", message: LibraryErrors.message(for: error))
-            }
-        }
-    }
+    /// Chooses a source from the record control's menu: remembered as this Mac's setting, then recorded with.
+    private func pick(_ source: CaptureSources) { starter.record(from: source, origin: .recordControl) }
 
     private func runImport(_ urls: [URL]) async {
         var lastID: UUID?

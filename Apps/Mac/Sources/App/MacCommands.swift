@@ -5,15 +5,33 @@ import TranscribeKit
 
 /// Values the focused main window publishes for the menu commands.
 extension FocusedValues {
-    /// The transcript showing in the main window's detail column.
+    /// The transcript showing in the main window's detail column (while the main window is key).
     @Entry var macTranscriptID: UUID?
+    /// The transcript, only while keyboard focus is inside the detail column: Find then opens the transcript's find
+    /// bar instead of focusing the list's search field.
+    @Entry var macTranscriptFocused: UUID?
 }
 
-/// The Mac menu commands (§5): Check for Updates… or Update Available… (app menu, after About), Shortcuts… (app menu,
-/// after Settings), New Recording ⌘N, Stop Recording ⌘.,
-/// Import Audio… ⌘O, Copy Transcript ⇧⌘C, Copy Last Dictation, Find ⌘F and Play/Pause. Space plays and pauses from the transcript itself
-/// (`onKeyPress` in `MacRootView`), so typing a space in a text field never toggles playback. Delete (⌫) is the
-/// recording list's `onDeleteCommand`; Settings (⌘,) is the system's.
+extension Notification.Name {
+    /// Find (⌘F) with the transcript focused: the transcript with this id (`object`, a UUID) opens its find bar.
+    static let macFindInTranscript = Notification.Name("ai.w2solutions.transcribe.findInTranscript")
+    /// Copy Transcript (⇧⌘C) or Copy Transcript as Text (⌥⇧⌘C) copied this transcript (`object`, a UUID): its Copy
+    /// control may show its checkmark. `userInfo["textOnly"]` is a Bool. The main window shows the toast itself.
+    static let macTranscriptCopied = Notification.Name("ai.w2solutions.transcribe.transcriptCopied")
+}
+
+/// The Mac menu commands (redesign §3.8):
+/// - Transcribe: Check for Updates… or Update Available… (after About), Shortcuts… (after Settings, at the Shortcuts
+///   tab).
+/// - File: New Recording ⌘N, Record From ▸, Stop Recording ⌘., Import Audio… ⌘O, Tags… ⌘T, Export Transcript… ⇧⌘E.
+/// - Edit: Copy Transcript ⇧⌘C (always with speakers and times), Copy Transcript as Text ⌥⇧⌘C, Copy Last Dictation,
+///   Find ⌘F (the transcript's find bar while it has focus, else the list's search field).
+/// - View: Group by Tag ⌃⌘G, Hide Filler Words, Sync Now ⌘R.
+/// - Playback: Play / Pause.
+///
+/// Every start goes through `MacRecordingStarter`. Space plays and pauses from the transcript itself (`onKeyPress` in
+/// `MacRootView`), so typing a space in a text field never toggles playback; the Play / Pause item therefore carries
+/// no key equivalent. Delete (⌫) is the recording list's `onDeleteCommand`; Settings (⌘,) is the system's.
 struct MacCommands: Commands {
     let env: AppEnvironment
     let router: Router
@@ -23,9 +41,12 @@ struct MacCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
     @FocusedValue(\.macTranscriptID) private var focusedTranscript
+    @FocusedValue(\.macTranscriptFocused) private var transcriptHasFocus
 
-    /// The transcript a command acts on.
-    private var transcriptID: UUID? { focusedTranscript }
+    /// The recording a command acts on: the transcript on screen, else the list's selection.
+    private var recordingID: UUID? {
+        focusedTranscript ?? (selection.sidebar == .voices ? nil : selection.recording)
+    }
 
     var body: some Commands {
         // Always present; disabled while updates are off (Debug, test runs) or a check is already running. "Update
@@ -34,28 +55,28 @@ struct MacCommands: Commands {
             Button(UpdateCopy.checkTitle(pendingVersion: updater.pendingVersion)) { updater.checkForUpdates() }
                 .disabled(!updater.controlsEnabled)
         }
-        // Settings at its Shortcuts section: the global shortcuts are otherwise easy to miss.
+        // Settings at its Shortcuts tab: the global shortcuts are otherwise easy to miss.
         CommandGroup(after: .appSettings) {
             Button(ShortcutCopy.menuItem) {
-                shortcuts.revealSettingsSection = true
+                shortcuts.navigator.tab = .shortcuts
                 openSettings()
             }
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Recording") { newRecording() }
+            Button("New Recording") { shortcuts.starter.start(origin: .menuCommand) }
                 .keyboardShortcut("n")
             if env.macAudioAvailable {
                 // File → Record From: picks this Mac's source (the setting) and records with it. ⌘N uses the current one.
                 Menu(RecordingSourceCopy.recordFromTitle) {
-                    ForEach(CaptureSources.allCases, id: \.self) { source in
+                    ForEach(RecordSourceOrder.all, id: \.self) { source in
                         Toggle(RecordingSourceCopy.title(source), isOn: Binding(
                             get: { env.settings.recordingSource == source },
-                            set: { if $0 { recordFrom(source) } }))
+                            set: { if $0 { shortcuts.starter.record(from: source, origin: .menuCommand) } }))
                     }
                 }
                 .disabled(env.recorder.isActive)
             }
-            Button("Stop Recording") { stopRecording() }
+            Button("Stop Recording") { Task { await shortcuts.starter.stop() } }
                 .keyboardShortcut(".")
                 .disabled(!env.recorder.isActive)
             Divider()
@@ -64,19 +85,37 @@ struct MacCommands: Commands {
                 selection.importRequested = true
             }
             .keyboardShortcut("o")
+            Divider()
+            Button("Tags…") { showTags() }
+                .keyboardShortcut("t")
+                .disabled(taggable == nil)
+            Button("Export Transcript…") { export() }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(readyRecording == nil)
         }
         CommandGroup(after: .pasteboard) {
-            Button("Copy Transcript") { copyTranscript() }
+            Button("Copy Transcript") { copy(textOnly: false) }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(transcriptID == nil)
+                .disabled(readyRecording == nil)
+            Button("Copy Transcript as Text") { copy(textOnly: true) }
+                .keyboardShortcut("c", modifiers: [.command, .option, .shift])
+                .disabled(readyRecording == nil)
             // The last dictation's text, kept in memory for 10 minutes: a paste into an app that ignored ⌘V, or a
             // clipboard replaced since, can be recovered.
             Button(ShortcutCopy.copyLastDictation) { shortcuts.copyLastDictation() }
                 .disabled(shortcuts.dictation.lastText == nil)
         }
         CommandGroup(after: .textEditing) {
-            Button("Find") { selection.searchFocusRequest += 1 }
+            Button("Find") { find() }
                 .keyboardShortcut("f")
+        }
+        CommandGroup(before: .toolbar) {
+            Toggle("Group by Tag", isOn: Binding(get: { env.settings.libraryGroupByTag },
+                                                 set: { env.settings.libraryGroupByTag = $0 }))
+                .keyboardShortcut("g", modifiers: [.command, .control])
+            Toggle("Hide Filler Words", isOn: Binding(get: { env.settings.removeFillers },
+                                                      set: { env.settings.removeFillers = $0 }))
+            Divider()
         }
         CommandGroup(after: .toolbar) {
             Button("Sync Now") { Task { await env.sync?.refreshNow() } }
@@ -91,48 +130,53 @@ struct MacCommands: Commands {
         }
     }
 
-    /// Brings the Recording window to the front while recording; otherwise the main window starts one through
-    /// `MacRootView.record()`, which explains a denied microphone or a failure.
-    private func newRecording() {
+    // MARK: Recording commands
+
+    /// A recording that can be tagged now: any stage but capturing.
+    private var taggable: Recording? {
+        guard let id = recordingID, let r = env.libraryRecording(id), r.stage != .capturing else { return nil }
+        return r
+    }
+
+    /// A recording with a transcript to copy or export.
+    private var readyRecording: Recording? {
+        guard let id = recordingID, let r = env.libraryRecording(id), r.stage == .ready, r.transcript != nil else { return nil }
+        return r
+    }
+
+    /// Tags… (⌘T): the tag picker, anchored to the recording's row in the list.
+    private func showTags() {
+        guard let r = taggable else { return }
         openWindow(id: "main")
-        if env.recorder.isActive {
-            router.isRecordingPresented = true
-            openWindow(id: "recording")
-            return
-        }
-        selection.recordRequested = true
+        if selection.sidebar == .voices { selection.sidebar = .all }
+        selection.recording = r.id
+        selection.tagPickerRequest = r.id
     }
 
-    /// File → Record From: remembers the source as this Mac's setting, then the main window records with it.
-    private func recordFrom(_ source: CaptureSources) {
-        guard !env.recorder.isActive else { return }
-        env.settings.recordingSource = source
+    /// Export Transcript… (⇧⌘E): the main window's file exporter with the named `.txt`.
+    private func export() {
+        guard let r = readyRecording else { return }
         openWindow(id: "main")
-        selection.recordSourceRequest = source
+        selection.exportRequest = r.id
     }
 
-    private func stopRecording() {
-        Task {
-            guard let id = try? await env.recorder.stop() else { return }
-            router.isRecordingPresented = false
-            // With the main window closed, nothing else closes the Recording window.
-            shortcuts.opener.dismiss("recording")
-            if selection.sidebar == .voices { selection.sidebar = .all }
-            selection.recording = id
-        }
-    }
-
-    private func copyTranscript() {
-        guard let id = transcriptID else { return }
-        var descriptor = FetchDescriptor<Recording>(predicate: #Predicate { $0.id == id })
-        descriptor.fetchLimit = 1
-        guard let recording = try? env.container.mainContext.fetch(descriptor).first,
-              let document = recording.transcript else { return }
-        let format: CopyFormat = env.settings.autoCopy == .off ? .withSpeakers : env.settings.autoCopy
-        let text = TranscriptFormatter.plainText(document, format: format, removeFillers: env.settings.removeFillers) { key in
-            recording.speaker(key)?.displayName ?? "Speaker"
-        }
+    /// Copy Transcript always copies with speakers and times; as Text, the words only. Hide filler words applies.
+    private func copy(textOnly: Bool) {
+        guard let r = readyRecording, let document = r.transcript else { return }
+        let text = RecordingText.copy(r, document: document, style: textOnly ? .textOnly : .withSpeakersAndTimes,
+                                      hideFillers: env.settings.removeFillers)
         Pasteboard.copy(text)
+        selection.showCommandToast(textOnly ? "Copied as text" : "Copied with speakers and times")
+        NotificationCenter.default.post(name: .macTranscriptCopied, object: r.id, userInfo: ["textOnly": textOnly])
+    }
+
+    /// Find: the transcript's find bar while the transcript has focus, else the list's search field.
+    private func find() {
+        if let id = transcriptHasFocus {
+            NotificationCenter.default.post(name: .macFindInTranscript, object: id)
+        } else {
+            selection.searchFocusRequest += 1
+        }
     }
 }
 

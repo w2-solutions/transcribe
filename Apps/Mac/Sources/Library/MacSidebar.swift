@@ -4,100 +4,83 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac sidebar (§5): Library (All Recordings, Favourites, Unnamed, Folders) and People (Voices, with a dashed
-/// badge counting voices waiting for a name), then the update reminder (only while an update waits), the shortcuts'
-/// permission note (only until Settings → Shortcuts has been opened), the always-on chip (only while the setting is
-/// on), the privacy footer and a glass New Recording pill.
+/// The Mac sidebar (redesign §3.3): Library (All Recordings, Favourites), Tags (one row per tag by name, with "+" in
+/// the header) and People (Voices). No counts anywhere: the list column's header carries the count. The footer stacks,
+/// each line only while its rule says: the update reminder, "Mac audio needs a one-time OK", "Shortcuts need
+/// permission", the always-on chip, and the privacy or iCloud status line (a button that opens Settings at iCloud).
 struct MacSidebar: View {
-    let onRecord: () -> Void
-
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
     @Environment(AppUpdater.self) private var updater
+    @Environment(MacRecordingStarter.self) private var starter
+    @Environment(MacSettingsNavigator.self) private var navigator
+    @Environment(Router.self) private var router
     @Environment(\.openSettings) private var openSettings
-    @Query(sort: \Folder.createdAt) private var folders: [Folder]
-    @Query private var profiles: [VoiceProfile]
-    @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query private var tagModels: [Tag]
+    @Query private var recordings: [Recording]
 
-    @State private var foldersExpanded = true
-    @State private var folderEditor: FolderEditor?
-    @State private var pendingFolderDelete: Folder?
+    @State private var newTag: TagNameEdit?
+    @State private var renaming: TagNameEdit?
+    @State private var merging: TagMergeRequest?
+    @State private var pendingDelete: TagDeleteRequest?
     @State private var errorText: String?
+    @State private var statusHovered = false
+
+    /// Tags in display order (by name), the order of `mac.sidebar.tag.<i>`.
+    private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
 
     var body: some View {
-        @Bindable var selection = selection
-        let waiting = VoicesListModel(profiles: profiles, recordings: recordings, platform: .mac).waiting.count
-        List(selection: Binding(get: { Optional(selection.sidebar) }, set: { if let item = $0 { selection.sidebar = item } })) {
-            Text("Transcribe")
-                .font(.system(size: 17, weight: .bold))
-                .tracking(-0.2)
-                .foregroundStyle(DS.Colour.ink)
-                .selectionDisabled()
-                .accessibilityAddTraits(.isHeader)
-            Section("Library") {
-                Label("All Recordings", systemImage: "waveform")
-                    .tag(SidebarItem.all)
-                    .accessibilityIdentifier(AX.Mac.sidebarAll)
-                Label("Favourites", systemImage: "star")
-                    .tag(SidebarItem.favourites)
-                    .accessibilityIdentifier(AX.Mac.sidebarFavourites)
-                Label("Unnamed", systemImage: "person.crop.circle.dashed")
-                    .tag(SidebarItem.unnamed)
-                    .accessibilityIdentifier(AX.Mac.sidebarUnnamed)
-                DisclosureGroup(isExpanded: $foldersExpanded) {
-                    ForEach(Array(folders.enumerated()), id: \.element.id) { i, folder in
-                        Label(folder.name, systemImage: "folder")
-                            .tag(SidebarItem.folder(folder.id))
-                            .contextMenu {
-                                Button("Rename…") { folderEditor = FolderEditor(folderID: folder.id, name: folder.name) }
-                                    .accessibilityIdentifier(AX.Mac.sidebarFolderRename(i))
-                                Button("Delete", role: .destructive) { pendingFolderDelete = folder }
-                                    .accessibilityIdentifier(AX.Mac.sidebarFolderDelete(i))
-                            }
-                            .accessibilityIdentifier(AX.Mac.sidebarFolder(i))
-                    }
-                } label: {
-                    Label("Folders", systemImage: "folder")
-                        .contextMenu {
-                            Button("New Folder…") { folderEditor = FolderEditor(folderID: nil, name: "") }
-                                .accessibilityIdentifier(AX.Mac.sidebarNewFolder)
-                        }
-                        .accessibilityIdentifier(AX.Mac.sidebarFolders)
-                }
-            }
-            Section("People") {
-                HStack {
-                    Label("Voices", systemImage: "person.2")
-                    Spacer(minLength: 4)
-                    if waiting > 0 { WaitingBadge(count: waiting) }
-                }
-                .tag(SidebarItem.voices)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(AX.Mac.sidebarVoices)
-            }
-        }
+        sidebarList
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-        .folderNameAlert(editor: $folderEditor) { editor in saveFolder(editor) }
-        .confirmationDialog("Delete folder?",
-                            isPresented: Binding(get: { pendingFolderDelete != nil }, set: { if !$0 { pendingFolderDelete = nil } }),
-                            titleVisibility: .visible, presenting: pendingFolderDelete) { folder in
-            Button("Delete", role: .destructive) { deleteFolder(folder) }
-                .accessibilityIdentifier(AX.Mac.folderDeleteConfirm)
-            Button("Cancel", role: .cancel) {}
-                .accessibilityIdentifier(AX.Mac.folderDeleteCancel)
-        } message: { _ in
-            Text("Recordings in the folder are kept.")
+        .alert("New tag", isPresented: present($newTag)) {
+            TextField(TagCopy.nameLabel, text: clampedText($newTag))
+                .accessibilityIdentifier(AX.Tags.renameField)
+            Button("Create") { createTag() }
+                .accessibilityIdentifier(AX.Tags.renameSave)
+            Button(TagCopy.cancel, role: .cancel) {}
         }
-        .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+        .alert(TagCopy.renameTitle, isPresented: present($renaming)) {
+            TextField(TagCopy.nameLabel, text: clampedText($renaming))
+                .accessibilityIdentifier(AX.Tags.renameField)
+            Button(TagCopy.save) { commitRename() }
+                .accessibilityIdentifier(AX.Tags.renameSave)
+            Button(TagCopy.cancel, role: .cancel) {}
+        }
+        .alert(merging.map { TagCopy.mergeTitle($0.intoName) } ?? "", isPresented: present($merging), presenting: merging) { merge in
+            Button(TagCopy.merge) { commitMerge(merge) }
+                .accessibilityIdentifier(AX.Tags.mergeConfirm)
+            Button(TagCopy.cancel, role: .cancel) {}
+        } message: { merge in
+            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName))
+        }
+        .confirmationDialog(pendingDelete.map { TagCopy.deleteTitle($0.name) } ?? "", isPresented: present($pendingDelete),
+                            titleVisibility: .visible, presenting: pendingDelete) { request in
+            Button(TagCopy.deleteButton, role: .destructive) { deleteTag(request) }
+                .accessibilityIdentifier(AX.Mac.tagDeleteConfirm)
+            Button(TagCopy.cancel, role: .cancel) {}
+                .accessibilityIdentifier(AX.Mac.tagDeleteCancel)
+        } message: { request in
+            Text(TagCopy.deleteMessage(count: request.count, syncOn: env.copy.syncOn))
+        }
+        .alert(TagCopy.updateFailed, isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(errorText ?? "")
         }
-        .onChange(of: folders.map(\.id)) { _, ids in
-            if case .folder(let id) = selection.sidebar, !ids.contains(id) { selection.sidebar = .all }
-            // Deleted by sync while its Delete prompt is open: the held folder is gone, close the prompt.
-            if let folder = pendingFolderDelete, GoneModels.isGone(folder) { pendingFolderDelete = nil }
+        .onChange(of: tagModels.map(\.id)) { _, ids in
+            // The selected tag went (deleted here, by a merge or by sync): back to All Recordings.
+            if case .tag(let id) = selection.sidebar, !ids.contains(id) { selection.sidebar = .all }
+            // Deleted by sync while its prompt is open: close the prompt.
+            if let id = pendingDelete?.id, !ids.contains(id) { pendingDelete = nil }
+            if let id = renaming?.id, !ids.contains(id) { renaming = nil }
+            if let merge = merging, !ids.contains(merge.id) || !ids.contains(merge.intoID) { merging = nil }
+        }
+        // A tag chip in a transcript ("Show recordings tagged …") asks for the Library filtered by it.
+        .onChange(of: router.libraryTagRequest, initial: true) { _, request in
+            guard let request else { return }
+            router.libraryTagRequest = nil
+            if tagModels.contains(where: { $0.id == request }) { selection.sidebar = .tag(request) }
         }
         // Turned off (from the chip's own panel, Settings or the menu bar): the chip leaves the footer with its
         // popover, so the panel's flag is cleared here rather than left to SwiftUI writing the binding back.
@@ -108,53 +91,83 @@ struct MacSidebar: View {
         }
     }
 
+    private var sidebarList: some View {
+        List(selection: Binding(get: { Optional(selection.sidebar) }, set: { if let item = $0 { selection.sidebar = item } })) {
+            Section("Library") {
+                Label("All Recordings", systemImage: "waveform")
+                    .tag(SidebarItem.all)
+                    .accessibilityIdentifier(AX.Mac.sidebarAll)
+                Label("Favourites", systemImage: "star")
+                    .tag(SidebarItem.favourites)
+                    .modifier(FavouritesDropTarget())
+                    .accessibilityIdentifier(AX.Mac.sidebarFavourites)
+            }
+            Section {
+                tagRows
+            } header: {
+                tagsHeader
+            }
+            Section("People") {
+                Label("Voices", systemImage: "person.2")
+                    .tag(SidebarItem.voices)
+                    .accessibilityIdentifier(AX.Mac.sidebarVoices)
+            }
+        }
+    }
+
+    private var tagRows: some View {
+        let sorted = tags
+        let counts = LibraryQuery.tagCounts(recordings)
+        return ForEach(Array(sorted.enumerated()), id: \.element.id) { i, tag in
+            tagRow(tag, index: i, count: counts[tag.id] ?? 0)
+        }
+    }
+
+    private func tagRow(_ tag: Tag, index i: Int, count: Int) -> some View {
+        TagSidebarRow(tag: tag)
+            .tag(SidebarItem.tag(tag.id))
+            .contextMenu {
+                Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.name, text: tag.name) }
+                    .accessibilityIdentifier(AX.Mac.sidebarTagRename(i))
+                Button("Delete…", role: .destructive) {
+                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.name, count: count)
+                }
+                .accessibilityIdentifier(AX.Mac.sidebarTagDelete(i))
+            }
+            .accessibilityIdentifier(AX.Mac.sidebarTag(i))
+    }
+
+    // MARK: Tags header
+
+    private var tagsHeader: some View {
+        HStack(spacing: 4) {
+            Text("Tags")
+                .accessibilityIdentifier(AX.Mac.sidebarTags)
+            Spacer(minLength: 4)
+            NewTagButton { newTag = TagNameEdit(id: nil, original: "", text: "") }
+        }
+    }
+
+    // MARK: Footer
+
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let version = updater.pendingVersion { updateReminder(version) }
+        VStack(alignment: .leading, spacing: 6) {
+            if let version = updater.pendingVersion, !env.recorder.isActive { updateReminder(version) }
+            if env.macAudioAvailable, env.settings.macAudioNeedsOK { macAudioNote }
             ShortcutsReminder()
             if env.settings.alwaysOn { AlwaysOnSidebarChip() }
-            syncFooter
-            Button(action: onRecord) {
-                HStack(spacing: 10) {
-                    Circle()
-                        .fill(DS.Colour.record)
-                        .frame(width: 14, height: 14)
-                        .shadow(color: DS.Colour.record.opacity(0.45), radius: 4, y: 2)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(env.recorder.isActive ? "Show Recording" : "New Recording")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DS.Colour.ink)
-                        // Where Mac audio can be recorded, the second line names what New Recording captures (or,
-                        // while recording, what the running recording captures).
-                        if env.macAudioAvailable {
-                            Text(RecordingSourceCopy.title(env.recorder.isActive ? env.recorder.sources : env.recordingSource))
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(DS.Colour.secondary)
-                                .lineLimit(1)
-                                .accessibilityIdentifier(AX.Mac.sidebarNewRecordingSource)
-                        }
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: env.macAudioAvailable ? 50 : 44)
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityValue(env.macAudioAvailable
-                                ? RecordingSourceCopy.title(env.recorder.isActive ? env.recorder.sources : env.recordingSource) : "")
-            .accessibilityIdentifier(AX.Mac.sidebarNewRecording)
+            statusLine
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.bottom, 12)
         .padding(.top, 8)
     }
 
     /// The quiet update reminder (D23): an accent pill on the plain sidebar, shown instead of Sparkle's window opening by
     /// itself. Clicking it brings up Sparkle's window for that update (release notes, Install Update, Skip This
-    /// Version, Remind Me Later). The same metrics as `StatusPill(style: .accent)`, but a long title truncates in the
-    /// middle, so the version stays visible (the tooltip and the label keep the full text). Disabled while Sparkle
-    /// cannot act on it (a later check is fetching the feed); the Debug hook's updater never starts, so it stays enabled.
+    /// Version, Remind Me Later). A long title truncates in the middle, so the version stays visible (the tooltip and
+    /// the label keep the full text). Disabled while Sparkle cannot act on it (a later check is fetching the feed); the
+    /// Debug hook's updater never starts, so it stays enabled. Hidden while recording, as before.
     private func updateReminder(_ version: String) -> some View {
         Button { updater.checkForUpdates() } label: {
             HStack(spacing: 5) {
@@ -180,22 +193,64 @@ struct MacSidebar: View {
         .accessibilityIdentifier(AX.Mac.sidebarUpdate)
     }
 
-    /// The privacy line, or the iCloud status while sync is on (§8.6). Clicking it opens Settings.
-    private var syncFooter: some View {
+    /// "Mac audio needs a one-time OK": a shortcut or the menu bar item recorded the microphone only because Mac audio
+    /// had not been explained yet. A click shows the explainer, which records nothing from here.
+    private var macAudioNote: some View {
+        Button { starter.explainWithoutRecording() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "speaker.wave.2").font(.system(size: 10, weight: .bold))
+                Text(RecordingSourceCopy.needsOKNotice)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .foregroundStyle(DS.Colour.ink)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(Capsule(style: .continuous).fill(DS.Colour.neutralFill))
+            .frame(minHeight: DS.Space.hit)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 6)
+        .help(RecordingSourceCopy.needsOKHelp)
+        .accessibilityLabel(RecordingSourceCopy.needsOKNotice)
+        .accessibilityHint(RecordingSourceCopy.needsOKHelp)
+        .accessibilityIdentifier(AX.Mac.sidebarMacAudioNote)
+    }
+
+    /// The privacy line, or the iCloud status while sync is on (§8.6), visibly a button: a click opens Settings at the
+    /// iCloud tab; a right-click offers Sync Now while sync is on.
+    private var statusLine: some View {
         let status = env.sync.map { env.settings.syncEnabled ? $0.status : .off } ?? .off
         let copy = env.copy
         let text = SyncCopy.footer(status, copy: DeviceCopy(platform: .mac, syncOn: copy.syncOn, cloudCopyKept: copy.cloudCopyKept,
                                                             claudeOn: copy.claudeOn))
         let symbol = status == .off ? "lock" : SyncSettingsSection.symbol(status)
-        return Button { openSettings() } label: {
+        return Button {
+            navigator.tab = .icloud
+            openSettings()
+        } label: {
             Label(text, systemImage: symbol)
                 .font(DS.Typo.caption)
-                .foregroundStyle(status.isPaused ? DS.Colour.unnamedText : DS.Colour.secondary)
+                .foregroundStyle(status.isPaused ? DS.Colour.warningText : DS.Colour.secondary)
+                .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(statusHovered ? DS.Colour.neutralFill : Color.clear)
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 10)
+        .onHover { statusHovered = $0 }
+        .contextMenu {
+            if let sync = env.sync, env.settings.syncEnabled {
+                Button("Sync Now") { Task { await sync.refreshNow() } }
+            }
+        }
         .help("iCloud sync settings")
         .accessibilityLabel(text)
         .accessibilityValue(text)
@@ -203,40 +258,149 @@ struct MacSidebar: View {
         .accessibilityIdentifier(AX.Mac.sidebarFooter)
     }
 
-    private func saveFolder(_ editor: FolderEditor) {
-        let name = editor.trimmedName
+    // MARK: Tag actions
+
+    private func createTag() {
+        guard let edit = newTag else { return }
+        newTag = nil
+        let name = edit.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
         do {
-            if let id = editor.folderID {
-                try env.store.renameFolder(id: id, name: name)
-            } else {
-                let id = try env.store.createFolder(name: name)
-                selection.sidebar = .folder(id)
-            }
+            let id = try env.store.createTag(name: name)
+            selection.sidebar = .tag(id)
         } catch {
             errorText = LibraryErrors.message(for: error)
         }
     }
 
-    private func deleteFolder(_ folder: Folder) {
-        do { try env.store.deleteFolder(id: folder.id) } catch { errorText = LibraryErrors.message(for: error) }
+    private func commitRename() {
+        guard let edit = renaming, let id = edit.id else { return }
+        renaming = nil
+        let options = tags.map { TagOption($0, count: 0, isApplied: false) }
+        switch TagPickerModel.renameOutcome(id: id, to: edit.text, among: options) {
+        case .unchanged, .invalid:
+            return
+        case .rename(let name):
+            do { try env.store.renameTag(id: id, name: name) } catch { errorText = LibraryErrors.message(for: error) }
+        case .merge(let intoID, let intoName):
+            let merge = TagMergeRequest(id: id, fromName: edit.original, intoID: intoID, intoName: intoName,
+                                        typedName: edit.text)
+            // A beat later, so the rename alert has gone before the merge question comes up.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(150))
+                merging = merge
+            }
+        }
+    }
+
+    /// `renameTag` merges into the tag that already has the name; that tag keeps its own name. A selected tag that
+    /// merges away selects the tag it merged into.
+    private func commitMerge(_ merge: TagMergeRequest) {
+        merging = nil
+        do {
+            try env.store.renameTag(id: merge.id, name: merge.typedName)
+            if selection.sidebar == .tag(merge.id) { selection.sidebar = .tag(merge.intoID) }
+        } catch {
+            errorText = LibraryErrors.message(for: error)
+        }
+    }
+
+    /// Deletes the tag; its recordings stay.
+    private func deleteTag(_ request: TagDeleteRequest) {
+        pendingDelete = nil
+        do { try env.store.deleteTag(id: request.id) } catch { errorText = LibraryErrors.message(for: error) }
+    }
+
+    // MARK: Bindings
+
+    private func present<T>(_ value: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue != nil }, set: { if !$0 { value.wrappedValue = nil } })
+    }
+
+    /// The edit's text, cut at 40 characters as it is typed (`TagPickerModel.clamp`), so no error is ever needed.
+    private func clampedText(_ edit: Binding<TagNameEdit?>) -> Binding<String> {
+        Binding(get: { edit.wrappedValue?.text ?? "" },
+                set: { edit.wrappedValue?.text = TagPickerModel.clamp($0) })
     }
 }
 
-/// The dashed amber badge on Voices: how many voices are waiting for a name.
-private struct WaitingBadge: View {
-    let count: Int
+/// One tag row: the tag glyph and its name; while a recording is dragged over it, the selected tag chip's ink fill
+/// (adding the tag on drop).
+private struct TagSidebarRow: View {
+    let tag: Tag
+    @State private var isTargeted = false
 
     var body: some View {
-        Text("\(count)")
-            .font(.system(size: 11, weight: .semibold).monospacedDigit())
-            .foregroundStyle(DS.Colour.unnamedText)
-            .padding(.horizontal, 7)
-            .frame(minWidth: 20, minHeight: 18)
-            .overlay {
-                Capsule().strokeBorder(DS.Colour.unnamed, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+        Label(tag.name, systemImage: "tag")
+            .lineLimit(1)
+            .modifier(OnInkWhileTargeted(isTargeted: isTargeted))
+            .background {
+                if isTargeted {
+                    Capsule(style: .continuous).fill(DS.Colour.ink).padding(.horizontal, -8).padding(.vertical, -3)
+                }
             }
-            .accessibilityLabel("\(count) waiting for a name")
-            .accessibilityIdentifier(AX.Mac.sidebarVoicesBadge)
+            .modifier(TagDropTarget(tagID: tag.id, isTargeted: $isTargeted))
+            .accessibilityLabel(TagCopy.chipLabel(tag.name))
     }
+}
+
+/// Ink text on the drop highlight only; otherwise the sidebar's own colours (including the selected row's).
+private struct OnInkWhileTargeted: ViewModifier {
+    let isTargeted: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if isTargeted { content.foregroundStyle(DS.Colour.onInk) } else { content }
+    }
+}
+
+/// The "+" in the Tags header: tertiary, ink on hover.
+private struct NewTagButton: View {
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "plus")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(hovered ? DS.Colour.ink : DS.Colour.tertiary)
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("New Tag")
+        .accessibilityLabel("New tag")
+        .accessibilityIdentifier(AX.Mac.sidebarNewTag)
+    }
+}
+
+private struct TagNameEdit: Equatable {
+    /// nil while creating a tag.
+    let id: UUID?
+    let original: String
+    var text: String
+}
+
+private struct TagMergeRequest: Equatable {
+    let id: UUID
+    let fromName: String
+    let intoID: UUID
+    let intoName: String
+    let typedName: String
+}
+
+private struct TagDeleteRequest: Equatable {
+    let id: UUID
+    let name: String
+    let count: Int
+}
+
+/// Step 6 of package E (drag and drop) fills these in; until then they change nothing.
+private struct TagDropTarget: ViewModifier {
+    let tagID: UUID
+    @Binding var isTargeted: Bool
+    func body(content: Content) -> some View { content }
+}
+
+private struct FavouritesDropTarget: ViewModifier {
+    func body(content: Content) -> some View { content }
 }

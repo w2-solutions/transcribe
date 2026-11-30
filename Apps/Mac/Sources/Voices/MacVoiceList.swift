@@ -4,12 +4,16 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The middle column for People → Voices (§5): saved voices and the speakers waiting for a name, from the shared
-/// `VoicesListModel`. Selecting a saved voice shows its profile in the detail column; "Name…" opens the name sheet.
+/// The middle column for People → Voices (redesign §3.9, as the iPhone's 2.5): saved voices, then the unnamed voices
+/// in a collapsed "Unnamed voices · N" group (remembered per Mac), from the shared `VoicesListModel`. Nothing is
+/// amber and nothing nags: an unnamed voice is a finished state. Selecting a saved voice shows its profile in the
+/// detail column; "Name" opens the name sheet; "Speaker settings" opens Settings at the Recording tab.
 struct MacVoiceList: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(MacSelection.self) private var selection
+    @Environment(MacSettingsNavigator.self) private var navigator
+    @Environment(\.openSettings) private var openSettings
     @Query private var profiles: [VoiceProfile]
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
 
@@ -24,50 +28,53 @@ struct MacVoiceList: View {
         let term = searchText.trimmingCharacters(in: .whitespaces).lowercased()
         let saved = term.isEmpty ? model.saved : model.saved.filter { $0.name.lowercased().contains(term) }
         ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 0) {
                 header(count: model.saved.count)
-                searchField.padding(.bottom, 6)
+                searchField
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
 
                 // After sync (§8.6): two voices with one name, and another device on a different build.
                 ForEach(DuplicateVoiceBanner.duplicates(profiles), id: \.newer) { d in
                     DuplicateVoiceBanner(name: d.name) { mergeRequest = MergeRequest(id: d.newer) }
-                        .padding(.bottom, 6)
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                 }
                 if env.sync?.otherDeviceNeedsUpdate == true {
-                    UpdateOtherDevicesBanner().padding(.bottom, 6)
+                    UpdateOtherDevicesBanner()
+                        .padding(.horizontal, 12)
+                        .padding(.bottom, 8)
                 }
 
                 if model.saved.isEmpty {
                     Text("No saved voices yet. Name a speaker in any transcript and Transcribe will recognise them next time.")
-                        .font(DS.Typo.subheadline)
+                        .font(DS.Typo.listBody)
                         .foregroundStyle(DS.Colour.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .cardSurface(radius: 20)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 12)
                         .accessibilityIdentifier(AX.Voices.emptyState)
                 } else {
-                    sectionTitle("Saved voices")
-                    ForEach(saved) { row in
-                        savedRow(row, isSelected: selection.voice == row.id)
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(saved) { row in
+                            savedRow(row, isSelected: selection.voice == row.id)
+                        }
                     }
+                    .padding(.horizontal, 8)
                 }
 
                 if !model.waiting.isEmpty {
-                    sectionTitle("Waiting for a name")
-                    ForEach(Array(model.waiting.enumerated()), id: \.element.id) { i, row in
-                        waitingRow(row, index: i)
-                    }
+                    unnamedSection(model.waiting)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 12)
                 }
 
-                Label(macCopy.voicesFooter, systemImage: macCopy.syncOn ? "icloud" : "lock")
-                    .font(DS.Typo.caption)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .padding(.top, 14)
-                    .padding(.horizontal, 6)
-                    .accessibilityIdentifier(AX.Voices.privacyCard)
+                footer
+                    .padding(.horizontal, 20)
+                    .padding(.top, 20)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
             .padding(.bottom, 16)
         }
         .accessibilityElement(children: .contain)
@@ -87,43 +94,73 @@ struct MacVoiceList: View {
     // MARK: Header
 
     private func header(count: Int) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center, spacing: 8) {
             Text("Voices")
-                .font(.system(size: 22, weight: .bold))
-                .tracking(-0.3)
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DS.Colour.ink)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
             Text(count == 1 ? "1 saved" : "\(count) saved")
-                .font(DS.Typo.meta)
+                .font(DS.Typo.listMeta)
                 .foregroundStyle(DS.Colour.secondary)
+            Spacer(minLength: 4)
         }
-        .padding(.horizontal, 6)
-        .padding(.top, 4)
+        .frame(minHeight: 24)
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Mac.listHeader)
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(DS.Colour.secondary)
                 .accessibilityHidden(true)
             TextField("Search voices", text: $searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 14))
+                .font(DS.Typo.listBody)
                 .accessibilityIdentifier(AX.Mac.voiceSearch)
         }
-        .padding(.horizontal, 16)
-        .frame(height: 40)
-        .glassEffect(.regular, in: .capsule)
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill))
     }
 
-    private func sectionTitle(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(DS.Colour.secondary)
-            .padding(.horizontal, 6)
-            .padding(.top, 10)
-            .accessibilityAddTraits(.isHeader)
+    /// "Unnamed voices · 3", collapsed by default and remembered per Mac (`voices.unnamedExpanded`), last in the list.
+    private func unnamedSection(_ waiting: [WaitingVoiceRow]) -> some View {
+        @Bindable var settings = env.settings
+        return DisclosureGroup(isExpanded: $settings.unnamedVoicesExpanded) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(waiting.enumerated()), id: \.element.id) { i, row in
+                    waitingRow(row, index: i)
+                }
+            }
+            .padding(.top, 4)
+        } label: {
+            Text("Unnamed voices · \(waiting.count)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(DS.Colour.secondary)
+                .accessibilityIdentifier(AX.Voices.waitingSection)
+        }
+        .padding(.horizontal, 12)
+    }
+
+    /// The privacy sentence (sync-aware) and "Speaker settings".
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(macCopy.voicesFooter)
+                .font(DS.Typo.caption)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(AX.Voices.privacyCard)
+            LinkButton("Speaker settings", font: DS.Typo.caption.weight(.semibold)) {
+                navigator.tab = .recording
+                openSettings()
+            }
+            .accessibilityHint("Opens Settings at Recording")
+            .accessibilityIdentifier(AX.Voices.speakerSettingsLink)
+        }
     }
 
     // MARK: Rows
@@ -134,29 +171,24 @@ struct MacVoiceList: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(row.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(DS.Typo.listTitle)
                         .foregroundStyle(DS.Colour.ink)
                         .lineLimit(1)
                     if row.isMe { StatusPill("You", compact: true) }
                 }
                 Text(row.subtitle)
-                    .font(DS.Typo.meta)
-                    .foregroundStyle(row.needsResample ? DS.Colour.unnamedText : DS.Colour.secondary)
+                    .font(DS.Typo.listMeta)
+                    .foregroundStyle(row.needsResample ? DS.Colour.warningText : DS.Colour.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
             MiniBars(peaks: row.bars, color: SpeakerPalette.colour(slot: row.slot).dot, barWidth: 3, spacing: 2, maxHeight: 16)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(isSelected ? DS.Colour.cardFill : Color.clear)
-                .overlay {
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(DS.Colour.accent, lineWidth: 2)
-                        .opacity(isSelected ? 1 : 0)
-                }
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelected ? DS.Colour.accentFill : Color.clear)
         }
         .contentShape(Rectangle())
         .onTapGesture { selection.voice = row.id }
@@ -174,6 +206,14 @@ struct MacVoiceList: View {
                                           copy: macCopy)
     }
 
+    /// "Karan?" for a voice that sounds like a saved one, else "Speaker 2".
+    private func displayName(_ row: WaitingVoiceRow) -> String {
+        guard row.isSuggested, let r = recordings.first(where: { $0.id == row.recordingID }),
+              let id = r.speaker(row.key)?.suggestedProfileID,
+              let name = profiles.first(where: { $0.id == id })?.name else { return row.name }
+        return "\(name)?"
+    }
+
     private func waitingRow(_ row: WaitingVoiceRow, index i: Int) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             waitingRowMain(row, index: i)
@@ -183,31 +223,31 @@ struct MacVoiceList: View {
                     .lineSpacing(2)
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 48)
+                    .padding(.leading, 44)
                     .accessibilityIdentifier(AX.Voices.waitingAsk(i))
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
     }
 
     private func waitingRowMain(_ row: WaitingVoiceRow, index i: Int) -> some View {
         HStack(spacing: 12) {
-            VoiceAvatar(initial: "", slot: nil, style: .unnamed, diameter: 36)
+            VoiceAvatar(initial: "", slot: row.slot, style: .unnamed, diameter: 32)
             VStack(alignment: .leading, spacing: 2) {
-                Text(row.name)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DS.Colour.unnamedText)
-                Text("\(row.dateText) · \(Text(row.durationText).font(DS.Typo.mono)) recording")
-                    .font(DS.Typo.meta)
+                Text(displayName(row))
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(1)
+                Text("\(row.dateText) · \(Text(row.durationText).font(DS.Typo.monoSmall)) recording")
+                    .font(DS.Typo.listMeta)
                     .foregroundStyle(DS.Colour.secondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            LinkButton("Name…", font: .system(size: 13, weight: .semibold)) {
+            LinkButton("Name", font: DS.Typo.listMeta.weight(.semibold)) {
                 router.nameSpeaker(NameSpeakerContext(recordingID: row.recordingID, key: row.key))
             }
-            .accessibilityLabel("Name \(row.name)")
+            .accessibilityLabel("Name \(displayName(row))")
             .accessibilityIdentifier(AX.Voices.waitingName(i))
         }
         .accessibilityElement(children: .contain)
