@@ -8,7 +8,17 @@ public enum ClientName {
     public static let fallback = "Claude"
     public static let maxLength = 64
     /// `clientInfo.name` values of Anthropic's own clients, shown by product name.
-    static let known = ["claude-code": "Claude Code", "claude-ai": "Claude Desktop"]
+    static let known = ["claude-code": "Claude Code", "claude-ai": "Claude Desktop", "claude-desktop": "Claude Desktop"]
+    /// What Settings → Claude writes after `--client` in each app's setup (`ClientSetup`).
+    public static let claudeCodeID = "claude-code"
+    public static let claudeDesktopID = "claude-desktop"
+
+    /// The name for a `--client` value from the helper's own command line: a known product name, else the value
+    /// sanitised; nil when nothing usable is left.
+    public static func display(id: String?) -> String? {
+        guard let id else { return nil }
+        return known[id.lowercased()] ?? sanitized(id)
+    }
 
     /// A known product name, else `clientInfo.title`, else `clientInfo.name`, sanitised; "Claude" when none is usable.
     public static func display(clientInfo: JSONValue?) -> String {

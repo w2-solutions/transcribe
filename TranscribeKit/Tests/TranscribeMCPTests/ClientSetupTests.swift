@@ -7,18 +7,37 @@ struct ClientSetupTests {
     static let helper = "/Applications/Liam's Apps/Transcribe.app/Contents/Helpers/transcribe-mcp"
     static let setup = ClientSetup(helperPath: helper, appVersion: "0.1.1")
 
+    static let ticket = PairingCrypto.newTicket()
+    static let ticketed = ClientSetup(helperPath: helper, appVersion: "0.1.1", ticket: ticket)
+
     @Test func claudeCodeCommandExact() {
-        let expected = #"claude mcp remove --scope user transcribe >/dev/null 2>&1; claude mcp add --scope user --transport stdio transcribe -- '/Applications/Liam'\''s Apps/Transcribe.app/Contents/Helpers/transcribe-mcp'"#
-        #expect(Self.setup.claudeCodeCommand == expected)
-        let command = Self.setup.claudeCodeCommand
-        #expect(command.hasPrefix("claude mcp remove --scope user transcribe >/dev/null 2>&1; "))
-        #expect(!command.hasSuffix("\n"))
+        let quoted = #"'/Applications/Liam'\''s Apps/Transcribe.app/Contents/Helpers/transcribe-mcp'"#
+        let add = "claude mcp remove --scope user transcribe >/dev/null 2>&1; claude mcp add --scope user --transport stdio transcribe -- \(quoted) --client claude-code"
+        #expect(Self.setup.claudeCodeCommand == add)
+        // With a ticket, the command first allows Claude Code; what it adds to Claude's config is the same, ticket-free.
+        #expect(Self.ticketed.claudeCodeCommand == "\(quoted) pair --client claude-code --ticket \(Self.ticket); " + add)
+        #expect(Self.ticketed.claudeCodeCommand.components(separatedBy: Self.ticket).count == 2)
+        #expect(!Self.ticketed.claudeCodeCommand.hasSuffix("\n"))
     }
 
-    /// Nothing a client stores holds a secret, a port or any environment.
+    /// Claude Desktop's config names the app and carries the one-time ticket as arguments.
+    @Test func desktopArgumentsNameTheAppAndCarryTheTicket() throws {
+        #expect(Self.setup.mcpbManifest["server"]?["mcp_config"]?["args"] == ["--client", "claude-desktop"])
+        #expect(Self.ticketed.mcpbManifest["server"]?["mcp_config"]?["args"]
+            == ["--client", "claude-desktop", "--ticket", .string(Self.ticket)])
+        let wrapped = try #require(try JSONSerialization.jsonObject(with: Data(("{" + Self.ticketed.desktopConfigEntry + "}").utf8))
+            as? [String: [String: Any]])
+        #expect(wrapped["transcribe"]?["args"] as? [String] == ["--client", "claude-desktop", "--ticket", Self.ticket])
+        // What the helper is given parses back to the same app and ticket.
+        #expect(HelperArguments.parse(Self.ticketed.desktopArguments) == .serve(client: "Claude Desktop", ticket: Self.ticket))
+    }
+
+    /// Nothing a client stores holds a key, a port or any environment (the one-time ticket is the only secret, and it
+    /// is spent on first use).
     @Test func setupHasNoSecretPortOrEnv() {
-        let archive = String(decoding: Self.setup.mcpbArchive(), as: UTF8.self)
-        for text in [Self.setup.claudeCodeCommand, Self.setup.desktopConfigEntry, Self.setup.mcpbManifest.encodedString, archive] {
+        let archive = String(decoding: Self.ticketed.mcpbArchive(), as: UTF8.self)
+        for text in [Self.ticketed.claudeCodeCommand, Self.ticketed.desktopConfigEntry, Self.ticketed.mcpbManifest.encodedString,
+                     archive, Self.setup.claudeCodeCommand, Self.setup.desktopConfigEntry, Self.setup.mcpbManifest.encodedString] {
             for banned in ["--env", "\"env\"", "TRANSCRIBE_MCP", "user_config", "access_key", "sensitive", "41873", "44729", "47461"] {
                 #expect(!text.contains(banned), "\(banned) in \(text.prefix(80))")
             }
@@ -55,7 +74,7 @@ struct ClientSetupTests {
         let wrapped = try #require(try JSONSerialization.jsonObject(with: Data(("{" + entry + "}").utf8)) as? [String: Any])
         let server = try #require(wrapped["transcribe"] as? [String: Any])
         #expect(server["command"] as? String == Self.helper)
-        #expect((server["args"] as? [Any])?.isEmpty == true)
+        #expect(server["args"] as? [String] == ["--client", "claude-desktop"])
         #expect(Set(server.keys) == ["command", "args"])
     }
 
@@ -67,7 +86,7 @@ struct ClientSetupTests {
         #expect(m["version"] == "0.1.1")
         #expect(m["server"]?["type"] == "binary")
         #expect(m["server"]?["entry_point"] == "README.md")
-        #expect(m["server"]?["mcp_config"] == ["command": .string(Self.helper), "args": []])
+        #expect(m["server"]?["mcp_config"] == ["command": .string(Self.helper), "args": ["--client", "claude-desktop"]])
         #expect(m["compatibility"]?["platforms"] == ["darwin"])
         #expect(m["tools"]?[0]?["name"] == "list_recordings")
         #expect(m["tools"]?[1]?["name"] == "get_transcript")

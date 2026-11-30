@@ -41,6 +41,13 @@ actor FakeMac {
     var replyBody: ((Data) -> Data)?
     /// The next this-many calls lose their connection (the app dropped them at its connection cap).
     var dropNext = 0
+    /// The setup ticket the app holds (one, until it is used).
+    var ticket: String?
+    /// Other ports where something speaks the pairing protocol and says "allowed" to any ticket, without holding one.
+    var ticketImpostors: Set<UInt16> = []
+
+    func set(ticket: String?) { self.ticket = ticket }
+    func set(ticketImpostor port: UInt16) { ticketImpostors.insert(port) }
 
     func set(running: Bool = false, sharing: Bool = false) { self.running = running; self.sharing = sharing }
     func set(port: UInt16) { self.port = port }
@@ -61,6 +68,10 @@ actor FakeMac {
     /// The commit step, as the app answers it: a fresh nonce (or the same one for the same commitment).
     func pair(_ request: PairingRequest, port: UInt16) -> PairReply {
         attempts.append("pair \(port)")
+        if ticketImpostors.contains(port) {
+            return .reveal(appPublicKey: PairingCrypto.publicKey(ofPrivate: PairingCrypto.newPrivateKey())!,
+                           appNonce: PairingCrypto.newNonce())
+        }
         // A squatter that never answers times out here too; any other squatter answers something that is not Transcribe.
         if let squatter = squatters[port] { return squatter == .timedOut ? .timedOut : .invalid }
         guard port == self.port, sharing else { return .refused }
@@ -78,14 +89,30 @@ actor FakeMac {
     /// The reveal step: the nonce must match the commitment; then the request is pending (or allowed at once).
     func reveal(_ reveal: PairingReveal, port: UInt16) -> PairReply {
         attempts.append("reveal \(port)")
+        if ticketImpostors.contains(port) {
+            // Shaped like a proof, but made without the ticket.
+            return .allowedByTicket(proof: PairingCrypto.commitment(clientID: reveal.clientID, clientPublicKey: reveal.publicKey,
+                                                                    clientNonce: reveal.clientNonce))
+        }
         guard port == self.port, sharing else { return .refused }
         if let revealOverride { return revealOverride }
         guard let e = exchanges[reveal.clientID],
               PairingCrypto.commitment(clientID: reveal.clientID, clientPublicKey: reveal.publicKey,
                                        clientNonce: reveal.clientNonce) == e.commitment else { return .invalid }
-        pairings[reveal.clientID] = PairingCrypto.transcript(clientID: reveal.clientID, clientPublicKey: reveal.publicKey,
-                                                             appPublicKey: appPublicKey, appNonce: e.appNonce,
-                                                             clientNonce: reveal.clientNonce)
+        let pairing = PairingCrypto.transcript(clientID: reveal.clientID, clientPublicKey: reveal.publicKey,
+                                               appPublicKey: appPublicKey, appNonce: e.appNonce,
+                                               clientNonce: reveal.clientNonce)
+        if let proof = reveal.ticketProof {
+            // With a ticket proof: allowed at once when it is the app's ticket, else the exchange is dropped unseen.
+            exchanges[reveal.clientID] = nil
+            guard let ticket, PairingCrypto.ticketProof(ticket: ticket, pairing: pairing) == proof,
+                  let answer = PairingCrypto.ticketAnswer(ticket: ticket, pairing: pairing) else { return .ticketExpired }
+            self.ticket = nil
+            pairings[reveal.clientID] = pairing
+            clients[reveal.clientID] = .allowed
+            return .allowedByTicket(proof: answer)
+        }
+        pairings[reveal.clientID] = pairing
         if clients[reveal.clientID] == nil { clients[reveal.clientID] = autoAllow ? .allowed : .pending }
         return .status(clients[reveal.clientID]!)
     }
@@ -147,10 +174,11 @@ final class StateFolder: Sendable {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
-func makeBridge(_ mac: FakeMac, state: StateFolder, ports: [UInt16] = [41_000], canLaunch: Bool = true) -> StdioBridge {
+func makeBridge(_ mac: FakeMac, state: StateFolder, ports: [UInt16] = [41_000], canLaunch: Bool = true,
+                clientName: String? = nil, ticket: String? = nil) -> StdioBridge {
     StdioBridge(transport: FakeTransport(mac: mac), launcher: FakeLauncher(mac: mac, canLaunch: canLaunch),
                 identities: state.store, ports: ports, serverVersion: "9.9", launchWait: .milliseconds(400),
-                switchOffGrace: .milliseconds(120), poll: .milliseconds(10))
+                switchOffGrace: .milliseconds(120), poll: .milliseconds(10), clientName: clientName, ticket: ticket)
 }
 
 let listCall = request(7, "tools/call", ["name": "list_recordings", "arguments": [:]])

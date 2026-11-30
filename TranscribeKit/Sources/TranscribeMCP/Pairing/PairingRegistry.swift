@@ -55,11 +55,17 @@ public struct PendingRequest: Sendable, Equatable, Identifiable {
 /// - Don't Allow holds the client as denied for `denialHold`; afterwards it is forgotten, so a later request asks the
 ///   user again.
 /// - With `autoAllow` (DEBUG test hook, session only) every revealed request is allowed at once.
+/// - Setup tickets (`mintTicket`, `redeem`): a client that reveals with proof of a ticket the user's own click made in
+///   the last `ticketLifetime` is allowed at once, with no prompt, and the ticket is spent. A proof that matches no
+///   ticket ends the exchange (`.expired`) and shows nothing: the client then asks the ordinary way.
 public final class PairingRegistry: Sendable {
     public enum CommitAnswer: Sendable, Equatable { case reveal(appNonce: String), denied, busy, conflict }
     public enum RevealAnswer: String, Sendable, Equatable { case pending, allowed, denied, rejected, unknown }
+    /// How a reveal with a ticket proof fared. `.allowed` carries the app's own proof for the helper to check.
+    public enum RedeemAnswer: Sendable, Equatable { case allowed(proof: String), expired, denied, rejected, unknown }
     public enum Access: String, Sendable, Equatable { case allowed, pending, denied, unknown }
-    public enum Change: Sendable, Equatable { case newRequest, updated }
+    /// `.allowedByTicket`: a client was allowed from the endpoint with a setup ticket, so the owner must save.
+    public enum Change: Sendable, Equatable { case newRequest, updated, allowedByTicket }
 
     public struct Limits: Sendable, Equatable {
         public var maxPending = 3
@@ -68,6 +74,9 @@ public final class PairingRegistry: Sendable {
         public var denialHold: TimeInterval = 300
         public var requestWindow: TimeInterval = 600
         public var maxNewRequests = 5
+        /// How long a setup ticket works, and how many may be outstanding (a new one drops the oldest).
+        public var ticketLifetime: TimeInterval = 600
+        public var maxTickets = 3
         public init() {}
     }
 
@@ -75,6 +84,7 @@ public final class PairingRegistry: Sendable {
                                 var appNonce: String; var expiresAt: Date }
     private struct Waiting { var request: PendingRequest; var commitment: String; var appNonce: String }
     private struct Denied { var id: String; var publicKey: String; var until: Date }
+    private struct Ticket { var value: String; var expiresAt: Date }
 
     private struct State {
         var allowed: [AllowedClient]
@@ -82,6 +92,7 @@ public final class PairingRegistry: Sendable {
         var pending: [Waiting] = []
         var denied: [Denied] = []
         var recent: [Date] = []
+        var tickets: [Ticket] = []
         var autoAllow = false
         var onChange: (@Sendable (Change) -> Void)?
 
@@ -90,6 +101,7 @@ public final class PairingRegistry: Sendable {
             pending.removeAll { $0.request.expiresAt <= now }
             denied.removeAll { $0.until <= now }
             recent.removeAll { $0 <= now.addingTimeInterval(-window) }
+            tickets.removeAll { $0.expiresAt <= now }
         }
     }
 
@@ -174,6 +186,44 @@ public final class PairingRegistry: Sendable {
             return (.pending, .newRequest)
         }
         if let change { notify(change) }
+        return answer
+    }
+
+    /// A new setup ticket, made when the user chooses one of the Add to Claude buttons (never from the endpoint). Kept
+    /// in memory only; it works once, for `ticketLifetime`.
+    public func mintTicket(now: Date) -> String {
+        state.withLock { s in
+            s.prune(now, window: limits.requestWindow)
+            let ticket = PairingCrypto.newTicket()
+            s.tickets.append(Ticket(value: ticket, expiresAt: now.addingTimeInterval(limits.ticketLifetime)))
+            if s.tickets.count > limits.maxTickets { s.tickets.removeFirst(s.tickets.count - limits.maxTickets) }
+            return ticket
+        }
+    }
+
+    /// The second half of a pairing request, with proof of a setup ticket instead of the user's Allow. The nonce must
+    /// match the commitment as in `reveal`. A proof that matches an outstanding ticket spends it and allows the client
+    /// at once; one that matches none ends the exchange without showing anything.
+    public func redeem(clientID: String, publicKey: String, clientNonce: String, proof: String, now: Date) -> RedeemAnswer {
+        let answer: RedeemAnswer = state.withLock { s in
+            s.prune(now, window: limits.requestWindow)
+            if s.denied.contains(where: { $0.id == clientID && $0.publicKey == publicKey }) { return .denied }
+            guard let i = s.unrevealed.firstIndex(where: { $0.id == clientID && $0.publicKey == publicKey }) else {
+                return .unknown
+            }
+            let u = s.unrevealed.remove(at: i)
+            guard u.commitment == PairingCrypto.commitment(clientID: clientID, clientPublicKey: publicKey,
+                                                           clientNonce: clientNonce) else { return .rejected }
+            let pairing = PairingCrypto.transcript(clientID: clientID, clientPublicKey: publicKey, appPublicKey: appPublicKey,
+                                                   appNonce: u.appNonce, clientNonce: clientNonce)
+            guard let t = s.tickets.firstIndex(where: { ticket in
+                PairingCrypto.ticketProof(ticket: ticket.value, pairing: pairing).map { PairingCrypto.sameProof($0, proof) } ?? false
+            }), let answer = PairingCrypto.ticketAnswer(ticket: s.tickets[t].value, pairing: pairing) else { return .expired }
+            s.tickets.remove(at: t)
+            s.allowed.append(AllowedClient(id: clientID, name: u.name, publicKey: publicKey, pairing: pairing, allowedAt: now))
+            return .allowed(proof: answer)
+        }
+        if case .allowed = answer { notify(.allowedByTicket) }
         return answer
     }
 
@@ -262,10 +312,10 @@ public final class PairingRegistry: Sendable {
         return done
     }
 
-    /// The switch went off: waiting requests, revealed or not, are dropped (allowed apps are kept).
+    /// The switch went off: waiting requests, revealed or not, and setup tickets are dropped (allowed apps are kept).
     public func dropPending() {
         let done: Bool = state.withLock { s in
-            defer { s.pending = []; s.unrevealed = [] }
+            defer { s.pending = []; s.unrevealed = []; s.tickets = [] }
             return !s.pending.isEmpty
         }
         if done { notify(.updated) }

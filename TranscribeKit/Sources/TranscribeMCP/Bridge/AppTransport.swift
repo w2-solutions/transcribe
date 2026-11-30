@@ -38,6 +38,10 @@ public enum PairReply: Sendable, Equatable {
     case reveal(appPublicKey: String, appNonce: String)
     /// A status: after a reveal (pending, allowed or denied), or for a commitment from a client held as denied.
     case status(PairStatus)
+    /// A reveal with a ticket proof was accepted: the client is allowed, and this is the app's own proof (unchecked).
+    case allowedByTicket(proof: String)
+    /// A reveal with a ticket proof matched no ticket there (expired, used, or another app's): nothing is shown.
+    case ticketExpired
     /// 429: too many requests are waiting, or arrived lately.
     case busy
     /// 409: the client id is tied to another exchange (or, for a reveal, there is no exchange any more).
@@ -72,14 +76,18 @@ public struct PairingReveal: Sendable, Equatable {
     public var clientID: String
     public var publicKey: String
     public var clientNonce: String
+    /// `PairingCrypto.ticketProof` for this exchange, when the helper holds a setup ticket.
+    public var ticketProof: String?
 
-    public init(clientID: String, publicKey: String, clientNonce: String) {
-        self.clientID = clientID; self.publicKey = publicKey; self.clientNonce = clientNonce
+    public init(clientID: String, publicKey: String, clientNonce: String, ticketProof: String? = nil) {
+        self.clientID = clientID; self.publicKey = publicKey; self.clientNonce = clientNonce; self.ticketProof = ticketProof
     }
 
     public var body: Data {
-        JSONValue.object(["v": 2, "client_id": .string(clientID), "client_key": .string(publicKey),
-                          "reveal": .string(clientNonce)]).encoded()
+        var o: [String: JSONValue] = ["v": 2, "client_id": .string(clientID), "client_key": .string(publicKey),
+                                      "reveal": .string(clientNonce)]
+        if let ticketProof { o["ticket"] = .string(ticketProof) }
+        return JSONValue.object(o).encoded()
     }
 }
 
@@ -169,6 +177,15 @@ public struct URLSessionAppTransport: AppTransport {
 
     public func reveal(_ reveal: PairingReveal, port: UInt16) async -> PairReply {
         await pairStep(reveal.body, port: port) { o in
+            if reveal.ticketProof != nil {
+                if Set(o.keys) == ["v", "status", "proof"], o["status"] == "allowed", let proof = o["proof"]?.string,
+                   PairingCrypto.isDigest(proof) {
+                    return .allowedByTicket(proof: proof)
+                }
+                if Set(o.keys) == ["v", "status"], o["status"] == "expired" { return .ticketExpired }
+                if Set(o.keys) == ["v", "status"], o["status"] == "denied" { return .status(.denied) }
+                return .invalid
+            }
             guard Set(o.keys) == ["v", "status"], let status = o["status"]?.string.flatMap(PairStatus.init(rawValue:)) else {
                 return .invalid
             }
