@@ -1,6 +1,6 @@
 import XCTest
 
-/// The Settings window (⌘, and the toolbar gear; redesign §3.7): seven tabs (General, Recording, iCloud, Shortcuts,
+/// The Settings window (⌘, and the sidebar's Settings row; redesign §3.7, round 2): seven tabs (General, Recording, iCloud, Shortcuts,
 /// Claude, Updates, About), each a pane with its own sections, `settings.screen` on each. Links in the app land on the
 /// right tab: "Speaker settings" in Voices opens Recording (replacing the old Settings → Voices round trip), the
 /// sidebar status line opens iCloud (`MacSyncTests`), Shortcuts… opens Shortcuts (`MacShortcutsTests`).
@@ -96,8 +96,8 @@ final class MacSettingsTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at Recording, not General")
     }
 
-    /// The toolbar gear opens the same window as ⌘,.
-    @MainActor func testGearAndCommandCommaOpenTheSameWindow() {
+    /// The sidebar's Settings row (round 2; the toolbar gear before) opens the same window as ⌘,.
+    @MainActor func testSettingsRowAndCommandCommaOpenTheSameWindow() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
         app.waitFor(AX.Mac.settingsButton).click()

@@ -1,8 +1,9 @@
 import XCTest
 
 /// Tags end to end (redesign §2.1.3, §2.1.4, §2.4, §4.4) with the `library` seed: A (card 0) is tagged Work, B
-/// (card 1, the favourite) Work and Ideas, C (card 2) has no tag, and Personal is on no recording. Tags show in
-/// display order: Ideas, Personal, Work.
+/// (card 1) Work and Ideas, C (card 2) has no tag, and Personal is on no recording. Tags show in display order (by
+/// title): Ideas, Personal, Work. Round 2 (D2): Work and Ideas carry their own emoji ("💼 Work", "💡 Ideas"), Personal has
+/// none and draws its default; every label reads the title alone, so the emoji is checked in the emoji picker.
 final class TagsFlowTests: FlowTestCase {
     // MARK: Helpers
 
@@ -128,6 +129,55 @@ final class TagsFlowTests: FlowTestCase {
         alertButton(app, AX.Tags.renameSave, title: "Save", file: file, line: line).press()
     }
 
+    /// Suggested emoji by their `tags.emojiPicker.option.<i>` index (across `TagName.suggestions`, group by group).
+    enum Emoji {
+        static let briefcase = (index: 0, emoji: "💼")
+        static let lightBulb = (index: 14, emoji: "💡")
+        static let rocket = (index: 25, emoji: "🚀")
+        static let smile = (index: 27, emoji: "🙂")
+        static let house = (index: 31, emoji: "🏠")
+    }
+
+    /// Opens a picker row's emoji picker (its swipe action "Emoji…", pushed inside the tag sheet).
+    @MainActor private func openEmojiPicker(_ app: XCUIApplication, for name: String,
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        let row = option(app, name, file: file, line: line)
+        let i = Int(row.identifier.replacingOccurrences(of: "tags.option.", with: "")) ?? 0
+        swipeAction(app, on: row, id: AX.Tags.optionEmoji(i), title: "Emoji…", file: file, line: line)
+        app.waitFor(AX.Tags.emojiPicker, file: file, line: line)
+    }
+
+    /// Back from the emoji picker to the tags (its Done), without choosing.
+    @MainActor private func closeEmojiPicker(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.waitFor(AX.Tags.emojiDone, file: file, line: line).press()
+        app.waitForGone(AX.Tags.emojiPicker, file: file, line: line)
+    }
+
+    /// Chooses a suggested emoji in the open emoji picker; the picker goes back to the tags by itself.
+    @MainActor private func choose(_ app: XCUIApplication, _ emoji: (index: Int, emoji: String),
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        let cell = app.scrollTo(AX.Tags.emojiOption(emoji.index), file: file, line: line)
+        XCTAssertEqual(cell.label, emoji.emoji, "Option \(emoji.index) is \(emoji.emoji)", file: file, line: line)
+        cell.press()
+        app.waitForGone(AX.Tags.emojiPicker, file: file, line: line)
+    }
+
+    /// The open emoji picker marks `selected` as the tag's emoji (nil: "Default"), and nothing else.
+    @MainActor private func assertEmoji(_ app: XCUIApplication, selected: (index: Int, emoji: String)?,
+                                        _ message: String, file: StaticString = #filePath, line: UInt = #line) {
+        let defaultButton = app.waitFor(AX.Tags.emojiDefault, file: file, line: line)
+        Wait.until(defaultButton, "isSelected == %@", NSNumber(value: selected == nil), timeout: 5,
+                   "\(message): Default", file: file, line: line)
+        let chosen = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND isSelected == true", "tags.emojiPicker.option.")).allElementsBoundByIndex
+        XCTAssertEqual(chosen.map(\.identifier), selected.map { [AX.Tags.emojiOption($0.index)] } ?? [],
+                       "\(message): the selected option", file: file, line: line)
+        if let selected {
+            Wait.label(app.element(AX.Tags.emojiOption(selected.index)), equals: "\(selected.emoji), selected",
+                       file: file, line: line)
+        }
+    }
+
     // MARK: Tests
 
     /// "Create “Client X”" in the picker makes the tag and puts it on the recording at once (no Save): the row shows
@@ -230,7 +280,7 @@ final class TagsFlowTests: FlowTestCase {
     }
 
     /// The group toggle shows one section per tag (in display order) and "No tag" last; a recording under two tags
-    /// shows in both sections. A section header selects its tag.
+    /// shows in both sections. A tag's chip shows that tag alone, without sections.
     @MainActor func testGroupToggleShowsSectionsWithARecordingUnderTwoTags() {
         let app = launchLibrary()
         let toggle = app.waitFor(AX.Library.groupToggle)
@@ -250,8 +300,8 @@ final class TagsFlowTests: FlowTestCase {
         XCTAssertNotEqual(app.element(AX.Library.cardStatus(3)).label, b, "C is under No tag")
         XCTAssertEqual(rowTags(app, card: 3), [], "The No tag row has no chips")
 
-        // A section header selects its tag.
-        app.element(AX.Library.section(1)).press()
+        // A tag's chip shows only that tag (the section header collapses instead: see the collapse tests).
+        app.selectTagFilter(named: "Work")
         app.assertCount(2, of: AX.Library.card)
         Wait.until(element(app, prefix: "library.filter.tag.", label: "Work"), "isSelected == true", timeout: 5,
                    "The Work chip is selected")
@@ -293,7 +343,7 @@ final class TagsFlowTests: FlowTestCase {
     }
 
     /// Manage tags (title menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
-    /// merge, and Merge leaves one tag carrying the recordings of both.
+    /// merge, and Merge leaves one tag carrying the recordings of both. Rename… edits the title only: the emoji stays.
     @MainActor func testRenameWithMerge() {
         let app = launchLibrary()
         openManageTags(app)
@@ -306,11 +356,15 @@ final class TagsFlowTests: FlowTestCase {
         Wait.value(option(app, "Clients"), equals: "2 recordings")
         XCTAssertFalse(element(app, prefix: "tags.option.", label: "Work").exists, "Work is now Clients")
         XCTAssertFalse(app.element(AX.Tags.mergeConfirm).exists, "A free name renames without asking")
+        openEmojiPicker(app, for: "Clients")
+        assertEmoji(app, selected: Emoji.briefcase, "Clients keeps Work's 💼")
+        closeEmojiPicker(app)
 
         // Into a taken name, typed in another case: Ideas → "personal" asks first.
         rename(app, "Ideas", to: "personal")
         XCTAssertTrue(app.alerts["Merge with “Personal”?"].waitForExistence(timeout: 5), "Asks to merge into Personal")
-        let message = app.alerts.staticTexts["Recordings tagged Ideas will be tagged Personal instead."]
+        // The alerts name the tags in full, emoji included.
+        let message = app.alerts.staticTexts["Recordings tagged 💡 Ideas will be tagged Personal instead."]
         XCTAssertTrue(message.exists, "The merge question says what happens")
         alertButton(app, AX.Tags.mergeConfirm, title: "Merge").press()
 
@@ -339,7 +393,7 @@ final class TagsFlowTests: FlowTestCase {
         let work = option(app, "Work")
         let i = Int(work.identifier.replacingOccurrences(of: "tags.option.", with: "")) ?? 0
         swipeAction(app, on: work, id: AX.Tags.optionDelete(i), title: "Delete…")
-        XCTAssertTrue(app.alerts["Delete the tag “Work”?"].waitForExistence(timeout: 5), "Asks before deleting")
+        XCTAssertTrue(app.alerts["Delete the tag “💼 Work”?"].waitForExistence(timeout: 5), "Asks before deleting")
         XCTAssertTrue(app.alerts.staticTexts["It comes off 2 recordings. The recordings stay."].exists,
                       "The question says the recordings stay")
         alertButton(app, AX.Tags.deleteConfirm, title: "Delete Tag").press()
@@ -400,5 +454,145 @@ final class TagsFlowTests: FlowTestCase {
         done(app)
         XCTAssertTrue(chipNames(app).contains(cut), "The chip bar lists the 40-character tag: \(chipNames(app))")
         XCTAssertEqual(rowTags(app, card: 2), ["Filter by tag \(cut)"])
+    }
+    // MARK: Round 2: tag emoji (D2) and collapsible sections (D3)
+
+    /// A new tag shows the emoji it will get on the create row (a keyword suggestion for "Garden"); choosing another in
+    /// the emoji picker (pushed inside the sheet) changes it before the tag is made, and the tag keeps it.
+    @MainActor func testCreateATagWithAChosenEmoji() {
+        let app = launchLibrary()
+        app.openTagPicker(fromCard: 2)
+        type("Garden", in: app)
+        Wait.label(app.waitFor(AX.Tags.create), equals: "Create “Garden”")
+        let emoji = app.waitFor(AX.Tags.createEmoji)
+        Wait.label(emoji, equals: "Emoji, 🌱")      // the keyword suggestion
+        emoji.press()
+        app.waitFor(AX.Tags.emojiPicker)
+        XCTAssertTrue(app.navigationBars["Emoji"].waitForExistence(timeout: 5), "The emoji picker is pushed in the sheet")
+        choose(app, Emoji.rocket)
+        Wait.label(app.waitFor(AX.Tags.createEmoji), equals: "Emoji, 🚀")
+        Wait.label(app.element(AX.Tags.create), equals: "Create “Garden”")   // the name is kept
+        app.element(AX.Tags.create).press()
+
+        // Made and applied with that emoji; the labels read the title.
+        let created = option(app, "Garden")
+        Wait.until(created, "isSelected == true", timeout: 5, "Garden is applied")
+        openEmojiPicker(app, for: "Garden")
+        assertEmoji(app, selected: Emoji.rocket, "Garden was made with 🚀")
+        closeEmojiPicker(app)
+        done(app)
+        Wait.check(app.element(AX.Library.cardTag(2, 0)), "C shows Garden") { _ in
+            self.rowTags(app, card: 2) == ["Filter by tag Garden"]
+        }
+        XCTAssertEqual(chipNames(app), ["Garden", "Ideas", "Personal", "Work"], "Sorted by title, not by emoji")
+    }
+
+    /// A tag can be given a new emoji from its row (swipe "Emoji…"), and "Default" takes it back to the default.
+    /// Personal has no emoji of its own, so it starts on Default (it draws its default emoji, 🙂); Work and Ideas start on
+    /// their own.
+    @MainActor func testGiveATagANewEmojiAndBackToDefault() {
+        let app = launchLibrary()
+        openManageTags(app)
+        XCTAssertEqual(optionNames(app), ["Ideas", "Personal", "Work"], "Titles only, sorted by title")
+        openEmojiPicker(app, for: "Work")
+        assertEmoji(app, selected: Emoji.briefcase, "Work's own emoji")
+        closeEmojiPicker(app)
+        openEmojiPicker(app, for: "Ideas")
+        assertEmoji(app, selected: Emoji.lightBulb, "Ideas' own emoji")
+        closeEmojiPicker(app)
+
+        openEmojiPicker(app, for: "Personal")
+        assertEmoji(app, selected: nil, "A plain tag draws its default")
+        // The default (🙂) is drawn, not stored as the tag's own emoji.
+        Wait.label(app.element(AX.Tags.emojiOption(Emoji.smile.index)), equals: Emoji.smile.emoji)
+        choose(app, Emoji.house)
+
+        // The name and the order stay; the emoji is the tag's own now.
+        XCTAssertEqual(optionNames(app), ["Ideas", "Personal", "Work"])
+        Wait.value(option(app, "Personal"), equals: "0 recordings")
+        openEmojiPicker(app, for: "Personal")
+        assertEmoji(app, selected: Emoji.house, "Personal is 🏠 now")
+        app.waitFor(AX.Tags.emojiDefault).press()
+        app.waitForGone(AX.Tags.emojiPicker)
+        openEmojiPicker(app, for: "Personal")
+        assertEmoji(app, selected: nil, "Default again")
+        closeEmojiPicker(app)
+        done(app)
+        XCTAssertEqual(chipNames(app), ["Ideas", "Personal", "Work"])
+    }
+
+    /// Grouped by tag, a section header collapses its section (its rows go; the header stays with its count) and
+    /// expands it again. VoiceOver hears the state as the header's value.
+    @MainActor func testCollapseAndExpandASection() {
+        let app = launchLibrary()
+        app.waitFor(AX.Library.groupToggle).press()
+        let work = app.waitFor(AX.Library.section(1))
+        Wait.label(work, equals: "Work, 2 recordings")
+        Wait.value(work, equals: "Expanded")
+        app.assertCount(4, of: AX.Library.card)
+
+        work.press()
+        Wait.value(work, equals: "Collapsed")
+        Wait.label(work, equals: "Work, 2 recordings")    // a collapsed header keeps its count
+        // Ideas: B (card 0); Work collapsed; No tag: C (card 1). Collapsed rows take no index.
+        app.assertCount(2, of: AX.Library.card)
+        Wait.value(app.element(AX.Library.section(0)), equals: "Expanded")
+        Wait.label(app.element(AX.Library.section(2)), equals: "No tag, 1 recording")
+        XCTAssertEqual(rowTags(app, card: 1), [], "Card 1 is C, under No tag")
+        // Still the full library: no tag is selected.
+        Wait.until(app.element(AX.Library.filter("all")), "isSelected == true", timeout: 5, "All stays selected")
+
+        // Collapsing No tag too leaves only Ideas' row.
+        app.element(AX.Library.section(2)).press()
+        Wait.value(app.element(AX.Library.section(2)), equals: "Collapsed")
+        app.assertCount(1, of: AX.Library.card)
+
+        // Opening a transcript and coming back keeps both collapsed; so does flat and grouped again.
+        app.openCard(0)
+        app.waitFor(AX.Transcript.screen)
+        app.goBack()
+        Wait.value(app.waitFor(AX.Library.section(1)), equals: "Collapsed")
+        app.assertCount(1, of: AX.Library.card)
+        app.element(AX.Library.groupToggle).press()
+        app.waitForGone(AX.Library.section(0))
+        app.assertCount(3, of: AX.Library.card)
+        app.element(AX.Library.groupToggle).press()
+        Wait.value(app.waitFor(AX.Library.section(1)), equals: "Collapsed")
+        Wait.value(app.element(AX.Library.section(2)), equals: "Collapsed")
+        app.assertCount(1, of: AX.Library.card)
+
+        // Expanding brings the rows back.
+        app.element(AX.Library.section(1)).press()
+        app.element(AX.Library.section(2)).press()
+        Wait.value(app.element(AX.Library.section(1)), equals: "Expanded")
+        Wait.value(app.element(AX.Library.section(2)), equals: "Expanded")
+        app.assertCount(4, of: AX.Library.card)
+    }
+
+    /// The collapsed sections are kept in this device's settings (`library.collapsedTagSections`, never synced), and
+    /// a launch reads them back. UI tests run each launch on a fresh settings suite of their own, so the second launch is
+    /// handed what the first one stored (the Work tag's id) in the launch arguments' defaults, which the app reads
+    /// through the same `UserDefaults` call. The write itself is covered by `CollapsedTagSectionsTests` (kit).
+    @MainActor func testACollapsedSectionIsRememberedAcrossALaunch() {
+        let workKey = "F0000000-0000-4000-8000-000000000001"     // Seeds.ID.tagWork
+        let first = launchLibrary()
+        first.waitFor(AX.Library.groupToggle).press()
+        let work = first.waitFor(AX.Library.section(1))
+        work.press()
+        Wait.value(work, equals: "Collapsed")
+        first.terminate()
+
+        let second = UITestApp.launch(seed: "library",
+                                      extraArguments: ["-library.collapsedTagSections", "(\(workKey))"])
+        second.waitFor(AX.Library.card(2), timeout: 20)
+        second.waitFor(AX.Library.groupToggle).press()
+        let again = second.waitFor(AX.Library.section(1))
+        Wait.label(again, equals: "Work, 2 recordings")
+        Wait.value(again, equals: "Collapsed")
+        Wait.value(second.element(AX.Library.section(0)), equals: "Expanded")
+        second.assertCount(2, of: AX.Library.card)
+        again.press()
+        Wait.value(again, equals: "Expanded")
+        second.assertCount(4, of: AX.Library.card)
     }
 }

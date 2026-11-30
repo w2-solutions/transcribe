@@ -428,8 +428,8 @@ class FlowTestCase: XCTestCase {
     }
 }
 
-/// Identifiers the redesign removed from `AX` (2026-11-30): the tests use them only to check that the old nagging and
-/// folder UI never comes back.
+/// Identifiers the redesign removed from `AX` (2026-11-30, and favourites in round 2): the tests use them only to check
+/// that the old nagging, folder and favourites UI never comes back.
 enum RetiredAX {
     static func cardNameLink(_ i: Int) -> String { "library.card.\(i).nameLink" }
     static let recordingTitle = "recording.title"
@@ -441,4 +441,8 @@ enum RetiredAX {
     static let sidebarVoicesBadge = "mac.sidebar.voicesBadge"
     static let sidebarNewRecording = "mac.sidebar.newRecording"
     static let sidebarNewRecordingSource = "mac.sidebar.newRecording.source"
+    // Favourites, removed in round 2 (D7).
+    static let filterFavourites = "library.filter.favourites"
+    static func cardFavourite(_ i: Int) -> String { "library.card.\(i).favourite" }
+    static let menuFavourite = "transcript.menu.favourite"
 }

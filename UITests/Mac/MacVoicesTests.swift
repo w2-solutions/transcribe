@@ -111,4 +111,31 @@ final class MacVoicesTests: FlowTestCase {
         app.waitFor(AX.VoiceDetail.AddSample.cancelButton).click()
         app.waitForGone(AX.VoiceDetail.AddSample.sheet)
     }
+    /// Round 2 (D4): the profile's Colour row offers 12 swatches, the app icon's six first; Karan starts on his default
+    /// (Orange) and a click makes Pink his colour, kept when the profile is shown again.
+    @MainActor func testChooseAPersonsColour() {
+        let app = launchVoices()
+        app.waitFor(AX.Voices.profile("karan")).click()
+        Wait.label(app.waitFor(AX.VoiceDetail.name), equals: "Karan")
+        app.scrollTo(AX.VoiceDetail.colourRow)
+        func selected() -> [String] {
+            app.descendants(matching: .any).matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND isSelected == true", "speakerColour.swatch.")).allElementsBoundByIndex
+                .map(\.identifier)
+        }
+        let names = ["Cyan", "Orange", "Purple", "Green", "Yellow", "Red", "Pink", "Indigo", "Mint", "Lime", "Brown", "Slate"]
+        for (slot, name) in names.enumerated() {
+            Wait.check(app.waitFor(AX.SpeakerColours.swatch(slot)), "swatch \(slot) is \(name)") { $0.label == name }
+        }
+        Wait.check(app.element(AX.SpeakerColours.swatch(1)), "Orange is Karan's") { _ in selected() == [AX.SpeakerColours.swatch(1)] }
+        app.element(AX.SpeakerColours.swatch(6)).click()
+        Wait.check(app.element(AX.SpeakerColours.swatch(6)), "Pink is Karan's") { _ in selected() == [AX.SpeakerColours.swatch(6)] }
+
+        app.element(AX.Voices.profile("liam")).click()
+        Wait.label(app.element(AX.VoiceDetail.name), equals: "Liam")
+        app.element(AX.Voices.profile("karan")).click()
+        Wait.label(app.element(AX.VoiceDetail.name), equals: "Karan")
+        app.scrollTo(AX.VoiceDetail.colourRow)
+        Wait.check(app.waitFor(AX.SpeakerColours.swatch(6)), "still Pink") { _ in selected() == [AX.SpeakerColours.swatch(6)] }
+    }
 }

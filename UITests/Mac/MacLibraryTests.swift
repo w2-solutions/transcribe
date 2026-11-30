@@ -1,10 +1,11 @@
 import XCTest
 
-/// The Mac recordings list with the `library` seed (redesign §3.3, §3.4): recordings A (newest, tagged Work), B
-/// (favourite, tagged Work and Ideas) and C (untagged, with an unnamed Speaker 2; its text holds "Morning"); the tags
-/// Ideas, Personal (on no recording) and Work. The shared row menu, Find and search, ⌫ with its confirmation, the
-/// sidebar's Favourites and tags (filter, new, rename with merge, delete), the row's tag chips, Group by tag, and the
-/// tag picker on ⌘T.
+/// The Mac recordings list with the `library` seed (redesign §3.3, §3.4, round 2): recordings A (newest, tagged Work),
+/// B (tagged Work and Ideas) and C (untagged, with an unnamed Speaker 2; its text holds "Morning"); the tags "💡 Ideas",
+/// "Personal" (no emoji of its own, on no recording) and "💼 Work". The shared row menu, Find and search, ⌫ with its
+/// confirmation, the sidebar's tags (filter, new, rename with merge, change emoji, delete; no Favourites), the row's tag
+/// chips, Group by tag with collapsible sections, and the tag picker on ⌘T. Labels read a tag's title; its emoji is
+/// checked in the emoji picker.
 final class MacLibraryTests: FlowTestCase {
     @MainActor private func launchLibrary() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
@@ -28,22 +29,20 @@ final class MacLibraryTests: FlowTestCase {
         app.waitFor(AX.Library.emptyState)
     }
 
-    @MainActor func testFavouriteFromContextMenu() {
+    /// Favourites are gone (round 2, D7): no sidebar item, no row menu item, even for B, whose seed still has
+    /// `isFavourite` set (the field keeps syncing for older devices).
+    @MainActor func testNoFavourites() {
         let app = launchLibrary()
-        app.element(AX.Mac.sidebarFavourites).click()
-        app.assertCount(1, of: AX.Library.card)
-        XCTAssertTrue(app.text("Favourites", in: app.waitFor(AX.Mac.listHeader)).exists, "The header names Favourites")
-
-        app.element(AX.Mac.sidebarAll).click()
-        app.assertCount(3, of: AX.Library.card)
-        // Card 0 (A) is not a favourite yet; B (card 1) is.
-        app.contextMenu(on: app.element(AX.Library.card(0)), choose: ["Favourite"])
-        app.element(AX.Mac.sidebarFavourites).click()
-        app.assertCount(2, of: AX.Library.card)
-
-        // The same menu now offers to take it out again (Mac title case).
-        app.contextMenu(on: app.element(AX.Library.card(0)), choose: ["Remove from Favourites"])
-        app.assertCount(1, of: AX.Library.card)
+        XCTAssertFalse(app.element(AX.Mac.sidebarFavourites).exists, "No Favourites in the sidebar")
+        XCTAssertFalse(app.outlines.staticTexts["Favourites"].exists, "No Favourites in the sidebar")
+        app.element(AX.Library.card(1)).rightClick()
+        XCTAssertTrue(app.menuItems["Rename…"].firstMatch.waitForExistence(timeout: 5), "The row's menu is open")
+        for title in ["Favourite", "Remove from Favourites"] {
+            XCTAssertFalse(app.menuItems[title].exists, "No “\(title)” in the row's menu")
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertFalse(app.menuBars.menuItems.matching(NSPredicate(format: "title CONTAINS[c] %@", "favourite"))
+            .firstMatch.exists, "No Favourite in the menu bar")
     }
 
     /// Unnamed voices are a finished state (redesign §1.3): no Unnamed filter, no "Name" link on a row, and the row
@@ -171,8 +170,8 @@ final class MacLibraryTests: FlowTestCase {
         XCTAssertEqual(app.sidebarTagNames(), ["Personal"], "Cancel keeps the tag")
     }
 
-    /// Group by tag (the list header's toggle, and ⌃⌘G): sections by name with their counts, B under both Ideas and
-    /// Work, then No tag; off again, the flat list.
+    /// Group by tag (the list header's toggle, and ⌃⌘G): sections by title with their counts, B under both Ideas and
+    /// Work, then No tag; a header's Show Only This Tag; off again, the flat list.
     @MainActor func testGroupByTag() {
         let app = launchLibrary()
         app.waitFor(AX.Library.groupToggle).click()
@@ -183,8 +182,8 @@ final class MacLibraryTests: FlowTestCase {
         // Ideas: B; Work: A, B; No tag: C. B shows twice.
         app.assertCount(4, of: AX.Library.card)
 
-        // A section header selects its tag (which turns grouping off by rule).
-        app.element(AX.Library.section(1)).click()
+        // A section header's right-click offers Show Only This Tag (which turns grouping off by rule).
+        app.contextMenu(on: app.element(AX.Library.section(1)), choose: ["Show Only This Tag"])
         app.assertCount(2, of: AX.Library.card)
         app.waitForGone(AX.Library.section(0))
 
@@ -242,5 +241,145 @@ final class MacLibraryTests: FlowTestCase {
         app.waitFor(AX.Transcript.screen)
         // The row reads processing while the panel is folded away.
         Wait.value(app.waitFor(AX.Library.cardStatus(0)), equals: "processing")
+    }
+    // MARK: Round 2: tag emoji (D2), collapsible sections (D3), the inline title from a row (D1)
+
+    /// The emoji picker's selected option for a tag: Change Emoji… on its sidebar row opens it in a popover.
+    @MainActor private func openEmojiPicker(_ app: XCUIApplication, tag name: String,
+                                            file: StaticString = #filePath, line: UInt = #line) {
+        app.contextMenu(on: app.sidebarTag(named: name, file: file, line: line), choose: ["Change Emoji…"],
+                        file: file, line: line)
+        app.waitFor(AX.Tags.emojiPicker, file: file, line: line)
+    }
+
+    /// The identifiers of the emoji picker's selected options (none: Default).
+    @MainActor private func selectedEmoji(_ app: XCUIApplication) -> [String] {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND isSelected == true", "tags.emojiPicker.option.")).allElementsBoundByIndex
+            .map(\.identifier)
+    }
+
+    /// Sidebar tags read their titles (the emoji is drawn in the icon's place). Work starts on its own 💼, Personal on
+    /// Default (it draws 🙂); Change Emoji… gives Personal 🏠, and Default takes it back.
+    @MainActor func testChangeATagsEmojiFromTheSidebar() {
+        let app = launchLibrary()
+        XCTAssertEqual(app.sidebarTagNames(), ["Ideas", "Personal", "Work"], "Titles, sorted by title")
+        openEmojiPicker(app, tag: "Work")
+        Wait.check(app.element(AX.Tags.emojiOption(0)), "Work's 💼 is selected") { _ in
+            self.selectedEmoji(app) == [AX.Tags.emojiOption(0)]
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        app.waitForGone(AX.Tags.emojiPicker)
+
+        openEmojiPicker(app, tag: "Personal")
+        Wait.check(app.waitFor(AX.Tags.emojiDefault), "Personal is on Default") { $0.isSelected }
+        XCTAssertEqual(selectedEmoji(app), [], "No emoji of its own")
+        app.waitFor(AX.Tags.emojiOption(31)).click()                      // 🏠
+        app.waitForGone(AX.Tags.emojiPicker)
+        XCTAssertEqual(app.sidebarTagNames(), ["Ideas", "Personal", "Work"], "The title and the order stay")
+
+        openEmojiPicker(app, tag: "Personal")
+        Wait.check(app.element(AX.Tags.emojiOption(31)), "Personal is 🏠 now") { _ in
+            self.selectedEmoji(app) == [AX.Tags.emojiOption(31)]
+        }
+        XCTAssertFalse(app.element(AX.Tags.emojiDefault).isSelected)
+        app.element(AX.Tags.emojiDefault).click()
+        app.waitForGone(AX.Tags.emojiPicker)
+        openEmojiPicker(app, tag: "Personal")
+        Wait.check(app.waitFor(AX.Tags.emojiDefault), "Personal is on Default again") { $0.isSelected }
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// "+" makes a tag with its keyword emoji ("Garden" → 🌱, the last suggestion); Rename… edits the title and keeps
+    /// the emoji.
+    @MainActor func testANewTagGetsAnEmojiAndRenameKeepsIt() {
+        let app = launchLibrary()
+        app.waitFor(AX.Mac.sidebarNewTag).click()
+        let name = app.dialogTextField(AX.Tags.renameField)
+        name.click()
+        name.typeText("Garden")
+        app.button(AX.Tags.renameSave, title: "Create").click()
+        XCTAssertEqual(app.sidebarTagNames(), ["Garden", "Ideas", "Personal", "Work"])
+        openEmojiPicker(app, tag: "Garden")
+        Wait.check(app.element(AX.Tags.emojiOption(87)), "Garden got 🌱") { _ in
+            self.selectedEmoji(app) == [AX.Tags.emojiOption(87)]
+        }
+        app.typeKey(.escape, modifierFlags: [])
+        app.waitForGone(AX.Tags.emojiPicker)
+
+        app.contextMenu(on: app.sidebarTag(named: "Work"), choose: ["Rename…"])
+        let field = app.dialogTextField(AX.Tags.renameField)
+        Wait.check(field, "the field holds the title alone") { ($0.value as? String) == "Work" }
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("Clients")
+        app.button(AX.Tags.renameSave, title: "Save").click()
+        XCTAssertEqual(app.sidebarTagNames(), ["Clients", "Garden", "Ideas", "Personal"])
+        openEmojiPicker(app, tag: "Clients")
+        Wait.check(app.element(AX.Tags.emojiOption(0)), "Clients keeps Work's 💼") { _ in
+            self.selectedEmoji(app) == [AX.Tags.emojiOption(0)]
+        }
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
+    /// Grouped by tag, a click on a section header collapses its section and another expands it; the state is the
+    /// header's value, collapsed rows take no index, and the arrow keys skip them.
+    @MainActor func testCollapseAndExpandASection() {
+        let app = launchLibrary()
+        app.waitFor(AX.Library.groupToggle).click()
+        let work = app.waitFor(AX.Library.section(1))
+        Wait.label(work, equals: "Work, 2 recordings")
+        Wait.value(work, equals: "Expanded")
+        app.assertCount(4, of: AX.Library.card)
+
+        work.click()
+        Wait.value(work, equals: "Collapsed")
+        app.assertCount(2, of: AX.Library.card)                           // Ideas: B; No tag: C
+        Wait.label(app.element(AX.Library.section(2)), equals: "No tag, 1 recording")
+        XCTAssertTrue(app.waitFor(AX.Library.groupToggle).exists, "Still grouped, still All Recordings")
+
+        // ↓ from B (Ideas) goes to C (No tag), past the collapsed Work rows.
+        app.openCard(0)
+        app.waitFor(AX.Transcript.screen)
+        app.element(AX.Mac.recordingList).click()
+        app.typeKey(.downArrow, modifierFlags: [])
+        Wait.check(app.element(AX.Library.card(1)), "C is selected") { $0.isSelected }
+
+        work.click()
+        Wait.value(work, equals: "Expanded")
+        app.assertCount(4, of: AX.Library.card)
+    }
+
+    /// The collapsed sections are kept in this Mac's settings (`library.collapsedTagSections`, never synced) and a
+    /// launch reads them back. Each UI-test launch has a fresh settings suite, so the second launch is handed what the
+    /// first stored (the Work tag's id) in the launch arguments' defaults, read through the same `UserDefaults` call.
+    @MainActor func testACollapsedSectionIsRememberedAcrossALaunch() {
+        let first = launchLibrary()
+        first.waitFor(AX.Library.groupToggle).click()
+        let work = first.waitFor(AX.Library.section(1))
+        work.click()
+        Wait.value(work, equals: "Collapsed")
+        first.terminate()
+
+        let app = UITestApp.launch(seed: "library",
+                                   extraArguments: ["-library.collapsedTagSections", "(F0000000-0000-4000-8000-000000000001)"])
+        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.Library.groupToggle).click()
+        Wait.value(app.waitFor(AX.Library.section(1)), equals: "Collapsed")
+        Wait.value(app.element(AX.Library.section(0)), equals: "Expanded")
+        app.assertCount(2, of: AX.Library.card)
+    }
+
+    /// A row's Rename… starts the inline title edit on its transcript (round 2, D1), with no alert.
+    @MainActor func testRowRenameEditsTheTitleInPlace() {
+        let app = launchLibrary()
+        app.contextMenu(on: app.element(AX.Library.card(1)), choose: ["Rename…"])
+        let field = app.waitFor(AX.Transcript.titleField)
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        XCTAssertFalse(app.element(AX.Transcript.Menu.renameField).exists, "No rename alert")
+        app.typeText("Budget review")
+        app.typeKey(.return, modifierFlags: [])
+        Wait.check(field, "the new title") { ($0.value as? String) == "Budget review" }
+        Wait.check(app.element(AX.Library.cardStatus(1)), "the row reads the new title") { $0.label.contains("Budget review") }
     }
 }

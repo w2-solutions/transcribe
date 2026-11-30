@@ -131,12 +131,33 @@ extension XCUIApplication {
         waitFor(AX.Voices.waiting(0), file: file, line: line)
     }
 
-    /// Opens the menu of a `Menu(primaryAction:)` (the toolbar record control, the transcript's Copy): a click runs
-    /// the primary action, so the menu opens on a long press. Then chooses the item by identifier or, as macOS menus
-    /// may not carry identifiers, by title.
+    /// Opens the menu of a `Menu(primaryAction:)` (the transcript's Copy): a click runs the primary action, so the
+    /// menu opens on a long press. Then chooses the item by identifier or, as macOS menus may not carry identifiers, by
+    /// title. The record key's menu is not one of these since round 2: use `openRecordMenu()`.
     @MainActor func chooseFromMenu(_ menuID: String, item title: String, id itemID: String? = nil,
                                    file: StaticString = #filePath, line: UInt = #line) {
         waitFor(menuID, file: file, line: line).press(forDuration: 1.0)
+        chooseMenuItem(title, id: itemID, file: file, line: line)
+    }
+
+    /// Opens the record key's menu (round 2, D6: the key floats at the foot of the list column): its chevron
+    /// (`mac.toolbar.record.menu`) when Mac audio is offered, else a right-click on the key. A click on the key itself
+    /// records; holding it down no longer opens the menu.
+    @MainActor func openRecordMenu(file: StaticString = #filePath, line: UInt = #line) {
+        let chevron = element(AX.Mac.toolbarRecordMenu)
+        if chevron.waitForExistence(timeout: 3) {
+            chevron.click()
+        } else {
+            let key = element(AX.Mac.toolbarRecordSourceMenu).exists ? element(AX.Mac.toolbarRecordSourceMenu)
+                : waitFor(AX.Mac.toolbarRecord, file: file, line: line)
+            key.rightClick()
+        }
+    }
+
+    /// Opens the record key's menu (`openRecordMenu()`) and chooses an item by identifier or title.
+    @MainActor func chooseFromRecordMenu(_ title: String, id itemID: String? = nil,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        openRecordMenu(file: file, line: line)
         chooseMenuItem(title, id: itemID, file: file, line: line)
     }
 

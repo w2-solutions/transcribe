@@ -29,7 +29,7 @@ final class LibraryFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Library.filter("unnamed")).exists, "No Unnamed chip")
     }
 
-    /// The chip bar: All, Favourites (a toggle), then one chip per tag; search narrows the list.
+    /// The chip bar: All, then one chip per tag (no Favourites: removed in round 2); search narrows the list.
     @MainActor func testFiltersAndSearch() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Library.card(2), timeout: 20)
@@ -40,11 +40,7 @@ final class LibraryFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Library.tagFilter(3)).exists, "Three tags")
         XCTAssertFalse(app.element(AX.Library.filter("unnamed")).exists, "No Unnamed chip")
         XCTAssertFalse(app.element(AX.Library.filter("folders")).exists, "No folder chip")
-
-        app.pressFilterChip(AX.Library.filter("favourites"))
-        app.assertCount(1, of: AX.Library.card)
-        app.pressFilterChip(AX.Library.filter("favourites"))            // tapping again clears it
-        app.assertCount(3, of: AX.Library.card)
+        XCTAssertFalse(app.element(RetiredAX.filterFavourites).exists, "No Favourites chip")
 
         app.selectTagFilter(named: "Work")
         app.assertCount(2, of: AX.Library.card)
@@ -79,7 +75,7 @@ final class LibraryFlowTests: FlowTestCase {
     @MainActor func testEmptyLibrary() {
         let app = UITestApp.launch(seed: "empty")
         Wait.label(app.waitFor(AX.Library.emptyState, timeout: 20), contains: "No recordings yet")
-        XCTAssertFalse(app.element(AX.Library.filterBar).exists, "No chip bar without favourites or tags")
+        XCTAssertFalse(app.element(AX.Library.filterBar).exists, "No chip bar without tags")
         XCTAssertFalse(app.element(AX.Library.modelsCard).exists, "No setup card once setup is done")
         XCTAssertFalse(app.element(AX.Library.card(0)).exists)
         app.waitFor(AX.Library.recordButton)
@@ -119,16 +115,25 @@ final class LibraryFlowTests: FlowTestCase {
         app.assertCount(2, of: AX.Library.card)
     }
 
-    @MainActor func testSwipeFavourite() {
+    /// Favourites are gone (round 2, D7): no leading swipe action, no Favourite in the row's menu, even on B, whose
+    /// seed still has `isFavourite` set (the field keeps syncing for older devices).
+    @MainActor func testNoFavourites() {
         let app = UITestApp.launch(seed: "library")
-        let card = app.waitFor(AX.Library.card(0), timeout: 20)
-        card.swipeRight()
-        // A short swipe reveals the leading action; a full swipe runs it straight away.
-        let favourite = app.element(AX.Library.cardFavourite(0))
-        let favouriteButton = favourite.waitForExistence(timeout: 2) ? favourite : app.buttons["Favourite"].firstMatch
-        if favouriteButton.waitForExistence(timeout: 2), favouriteButton.isHittable { favouriteButton.press() }
-        app.pressFilterChip(AX.Library.filter("favourites"))
-        app.assertCount(2, of: AX.Library.card)
+        let b = app.waitFor(AX.Library.card(1), timeout: 20)
+        b.swipeRight()
+        XCTAssertFalse(app.element(RetiredAX.cardFavourite(1)).waitForExistence(timeout: 2), "No Favourite swipe action")
+        XCTAssertFalse(app.buttons["Favourite"].exists, "No Favourite swipe action")
+        XCTAssertFalse(app.buttons["Remove from Favourites"].exists)
+        // Put the row back, then its context menu.
+        app.waitFor(AX.Library.card(0)).swipeLeft()
+        app.waitFor(AX.Library.card(0)).swipeRight()
+        b.press(forDuration: 1.2)
+        let rename = app.buttons["Rename…"].firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 5), "The row's menu opens")
+        for title in ["Favourite", "Unfavourite", "Remove from Favourites"] {
+            XCTAssertFalse(app.buttons[title].exists, "No “\(title)” in the row's menu")
+        }
+        XCTAssertFalse(app.element(RetiredAX.filterFavourites).exists, "No Favourites chip")
     }
 
     /// The trailing swipe offers Delete and Tags; Tags opens the tag picker for that row, with its tags applied.
@@ -136,7 +141,7 @@ final class LibraryFlowTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library")
         app.openTagPicker(fromCard: 0)
         XCTAssertTrue(app.navigationBars["Tags"].waitForExistence(timeout: 5), "The picker for a recording")
-        // A carries Work only: it is applied and listed first.
+        // A carries Work only: it is applied and listed first (the row reads the title; the emoji is drawn).
         let work = app.element(AX.Tags.option(0))
         Wait.label(work, equals: "Work")
         Wait.until(work, "isSelected == true", timeout: 5, "Work is applied to A")

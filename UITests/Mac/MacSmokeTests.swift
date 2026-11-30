@@ -1,30 +1,47 @@
 import XCTest
 
-/// The Mac main window with the `library` seed (redesign §3.1 to §3.4): the sidebar (All Recordings, Favourites, the
-/// tags Ideas, Personal and Work, Voices; no Unnamed item, no New Recording pill, no counts), the toolbar's one record
-/// control and the Settings gear, the list header, and a row opening its transcript. Also the screenshots the spec asks
-/// for (main window light and dark, every Settings tab, the Recording window in Both mode) as kept attachments.
+/// The Mac main window with the `library` seed (redesign §3.1 to §3.4, round 2): the sidebar (All Recordings, the tags
+/// Ideas, Personal and Work, Voices, and the Settings row at its foot; no Favourites, no Unnamed item, no New Recording
+/// pill, no counts), the record key floating at the foot of the list column, the list header, and a row opening its
+/// transcript. Also the screenshots the spec asks for (main window light and dark, every Settings tab, the Recording
+/// window in Both mode) as kept attachments.
 final class MacSmokeTests: FlowTestCase {
     @MainActor func testMainWindowSidebarAndTranscript() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
         app.waitFor(AX.Mac.sidebarAll)
-        app.waitFor(AX.Mac.sidebarFavourites)
         app.waitFor(AX.Mac.sidebarTags)
         app.waitFor(AX.Mac.sidebarNewTag)
         app.waitFor(AX.Mac.sidebarVoices)
         // The tags, by name, under their header.
         XCTAssertEqual(app.sidebarTagNames(), ["Ideas", "Personal", "Work"])
-        // Gone in the redesign: the Unnamed filter, the New Recording pill and its source line, the Voices badge.
+        // Gone in the redesign: Favourites (round 2), the Unnamed filter, the New Recording pill and its source line, the
+        // Voices badge.
+        XCTAssertFalse(app.element(AX.Mac.sidebarFavourites).exists, "No Favourites in the sidebar")
+        XCTAssertFalse(app.outlines.staticTexts["Favourites"].exists, "No Favourites in the sidebar")
         XCTAssertFalse(app.element(RetiredAX.sidebarUnnamed).exists, "No Unnamed item in the sidebar")
         XCTAssertFalse(app.element(RetiredAX.sidebarNewRecording).exists, "No New Recording pill in the sidebar")
         XCTAssertFalse(app.element(RetiredAX.sidebarNewRecordingSource).exists)
         XCTAssertFalse(app.element(RetiredAX.sidebarVoicesBadge).exists, "No badge on Voices")
         Wait.label(app.waitFor(AX.Mac.sidebarFooter), contains: "Nothing is uploaded")
 
-        // The toolbar: one record control (Mac audio is offered by the fake engine) and the gear.
-        app.waitFor(AX.Mac.toolbarRecordSourceMenu)
-        app.waitFor(AX.Mac.settingsButton)
+        // Round 2 (D6): the one record key floats at the foot of the list column, and Settings is a row at the foot of
+        // the sidebar; neither is in the toolbar.
+        let key = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
+        let list = app.waitFor(AX.Mac.recordingList)
+        app.waitFor(AX.Mac.toolbarRecordMenu)
+        XCTAssertEqual(key.frame.midX, list.frame.midX, accuracy: 24, "The key sits on the list column's centre line")
+        XCTAssertGreaterThan(key.frame.midY, list.frame.midY, "The key sits at the foot of the list column")
+        let settings = app.waitFor(AX.Mac.settingsButton)
+        XCTAssertLessThan(settings.frame.maxX, list.frame.minX + 1, "Settings is in the sidebar, left of the list")
+        XCTAssertGreaterThan(settings.frame.minY, app.element(AX.Mac.sidebarVoices).frame.maxY,
+                             "Settings sits below the sidebar's items")
+        XCTAssertLessThan(settings.frame.maxY, app.element(AX.Mac.sidebarFooter).frame.minY + 1,
+                          "Settings sits above the privacy line")
+        for id in [AX.Mac.settingsButton, AX.Mac.toolbarRecordSourceMenu, AX.Mac.toolbarRecordMenu] {
+            XCTAssertFalse(app.toolbars.descendants(matching: .any).matching(identifier: id).firstMatch.exists,
+                           "\(id) is not in the toolbar")
+        }
         XCTAssertFalse(app.element(AX.Mac.toolbarStop).exists, "No stop button while nothing records")
 
         // The list: its header names the selection and counts it; three rows; nothing selected yet.
@@ -45,14 +62,16 @@ final class MacSmokeTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan")
         app.waitFor(AX.Transcript.copyButton)
         app.waitForGone(AX.Mac.detailEmpty)
-        // The transcript's title and date sit over the detail column, not over the list.
-        let title = app.waitFor(AX.Transcript.macTitle)
+        // The transcript's title (an untitled recording: its date) sits over the detail column, not over the list.
+        app.waitFor(AX.Transcript.title)
+        let title = app.waitFor(AX.Transcript.titleField)
         Wait.label(title, contains: "Wed 18 Nov")
         XCTAssertGreaterThanOrEqual(title.frame.minX, app.element(AX.Mac.recordingList).frame.maxX,
                                     "The title is over the transcript, right of the list column")
     }
 
-    /// The record control: the key with "Record", and a chevron that opens the source menu with a click.
+    /// The record key, and the chevron beside it that opens the source menu with a click; while recording the live strip
+    /// and its stop button take the key's place at the foot of the list column.
     @MainActor func testRecordControlChevronOpensItsMenu() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
@@ -61,8 +80,19 @@ final class MacSmokeTests: FlowTestCase {
         app.chooseFromPlainMenu(AX.Mac.toolbarRecordMenu, item: "Microphone",
                                 id: AX.Mac.toolbarRecordSource("microphone"))
         // Choosing a source records with it.
-        app.waitFor(AX.Mac.toolbarStop, timeout: 10).click()
+        let stop = app.waitFor(AX.Mac.toolbarStop, timeout: 10)
+        app.waitFor(AX.Mac.toolbarRecordingPill)
+        let list = app.element(AX.Mac.recordingList).frame
+        XCTAssertTrue(list.minX <= stop.frame.midX && stop.frame.midX <= list.maxX, "Stop is in the list column")
+        XCTAssertFalse(app.element(AX.Mac.toolbarRecordSourceMenu).exists, "The strip takes the key's place")
+        stop.click()
         app.waitFor(AX.Mac.toolbarRecordSourceMenu, timeout: 20)
+
+        // A right-click on the key opens the same menu (Escape closes it without recording).
+        app.element(AX.Mac.toolbarRecordSourceMenu).rightClick()
+        XCTAssertTrue(app.menuItems["Import Audio…"].firstMatch.waitForExistence(timeout: 5), "The key's menu")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertFalse(app.element(AX.Mac.toolbarStop).exists, "Nothing records")
     }
 
     /// An empty library: the list says "No recordings yet" and the detail column says nothing (there is nothing to
@@ -74,20 +104,22 @@ final class MacSmokeTests: FlowTestCase {
         XCTAssertFalse(app.staticTexts["Select a recording"].exists, "Nothing to select, so no instruction")
     }
 
-    /// The gear opens Settings, also with the sidebar collapsed (it sits over the list column).
-    @MainActor func testSettingsGearOpensSettingsWithTheSidebarCollapsed() {
+    /// The Settings row at the foot of the sidebar opens Settings (round 2, D6). With the sidebar collapsed the row
+    /// goes with it, and ⌘, still opens Settings.
+    @MainActor func testSettingsRowOpensSettings() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Mac.settingsButton).click()
+        let row = app.waitFor(AX.Mac.settingsButton)
+        XCTAssertTrue(app.text("Settings", in: row).exists || row.label == "Settings", "The row reads Settings")
+        row.click()
         app.waitFor(AX.Settings.screen)
         app.closeSettingsWindow()
 
-        // View → Hide Sidebar (⌃⌘S): the gear stays and still opens Settings.
+        // View → Hide Sidebar (⌃⌘S): the row hides with the sidebar; ⌘, still opens Settings.
         app.typeKey("s", modifierFlags: [.command, .control])
         app.waitUntilHidden(AX.Mac.sidebarAll)
-        let gear = app.waitFor(AX.Mac.settingsButton)
-        XCTAssertTrue(gear.isHittable, "The gear stays on screen with the sidebar collapsed")
-        gear.click()
+        app.waitUntilHidden(AX.Mac.settingsButton)
+        app.shortcut(",")
         app.waitFor(AX.Settings.screen)
     }
 

@@ -116,4 +116,58 @@ final class MacTranscriptTests: FlowTestCase {
         Wait.check(playing, "the playing turn to be on screen") { $0.isHittable }
         app.element(AX.Player.playButton).click()
     }
+    // MARK: Round 2 (D1): the title, renamed in place
+
+    /// One click on the title (the detail toolbar's leading item) edits it in place with all of it selected, so typing
+    /// replaces it; Return saves; Esc cancels; an empty field clears the title (B shows its date again).
+    @MainActor func testOneClickRenamesTheTitleInPlace() {
+        let app = launchB()
+        app.waitFor(AX.Transcript.title)
+        let field = app.waitFor(AX.Transcript.titleField)
+        let dateTitle = field.value as? String ?? ""
+        XCTAssertTrue(dateTitle.contains("18 Nov"), "B is untitled, so it shows its date: \(dateTitle)")
+        let list = app.element(AX.Mac.recordingList).frame
+        XCTAssertGreaterThanOrEqual(field.frame.minX, list.maxX, "The title is over the transcript, right of the list")
+
+        field.click()
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeText("Supplier call")
+        app.typeKey(.return, modifierFlags: [])
+        Wait.check(field, "Return saves") { ($0.value as? String) == "Supplier call" && !$0.hasKeyboardFocusValue }
+
+        // A second click selects all of it: typing replaces it.
+        field.click()
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeText("Weekly sync")
+        app.typeKey(.return, modifierFlags: [])
+        Wait.check(field, "replaced, not appended") { ($0.value as? String) == "Weekly sync" }
+        Wait.check(app.element(AX.Library.cardStatus(1)), "the row reads the new title") { $0.label.contains("Weekly sync") }
+
+        // Esc cancels what was typed.
+        field.click()
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeText("Not this")
+        app.typeKey(.escape, modifierFlags: [])
+        Wait.check(field, "Esc cancels") { ($0.value as? String) == "Weekly sync" && !$0.hasKeyboardFocusValue }
+
+        // An empty field clears the title: the date again.
+        field.click()
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeKey(.delete, modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        Wait.check(field, "the date again") { ($0.value as? String) == dateTitle }
+        Wait.check(app.element(AX.Library.cardStatus(1)), "the row is untitled again") { !$0.label.contains("Weekly sync") }
+    }
+
+    /// ⋯ Rename… starts the same in-place edit (no alert).
+    @MainActor func testRenameFromTheMoreMenuEditsInPlace() {
+        let app = launchB()
+        app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Rename…", id: AX.Transcript.Menu.rename)
+        let field = app.waitFor(AX.Transcript.titleField)
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        XCTAssertFalse(app.element(AX.Transcript.Menu.renameField).exists, "No rename alert")
+        app.typeText("Roadmap")
+        app.typeKey(.return, modifierFlags: [])
+        Wait.check(field, "Return saves") { ($0.value as? String) == "Roadmap" }
+    }
 }

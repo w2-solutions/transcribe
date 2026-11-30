@@ -200,9 +200,9 @@ final class MacRecordingSourceTests: FlowTestCase {
     /// choosing a source remembers it and records with it.
     @MainActor func testToolbarMenuStartsMacAudioOnly() {
         let app = launch()
-        let menu = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
-        // A click records with the current source; holding opens the menu of sources.
-        menu.press(forDuration: 1.0)
+        app.waitFor(AX.Mac.toolbarRecordSourceMenu)
+        // A click records with the current source; the chevron beside the key opens the menu of sources.
+        app.openRecordMenu()
         for title in [both, microphone, macAudioOnly, "Import Audio…"] {
             XCTAssertTrue(app.menuItems[title].firstMatch.waitForExistence(timeout: 5), "The menu lists “\(title)”")
         }

@@ -4,7 +4,8 @@ import XCTest
                        route: String? = nil, mic: String? = nil, channel: String? = nil, sync: String? = nil,
                        source: String? = nil, macAudio: String? = nil, macAudioExplained: Bool? = nil,
                        outputRoute: String? = nil, appDefaultSource: Bool = false,
-                       now: String? = "2026-11-18T14:31:00+11:00", extraEnvironment: [String: String] = [:]) -> XCUIApplication {
+                       now: String? = "2026-11-18T14:31:00+11:00", extraEnvironment: [String: String] = [:],
+                       extraArguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments += ["-useFakeEngine", "-uiTesting", "-AppleLocale", "en_AU", "-AppleLanguages", "(en)"]
         #if os(macOS)
@@ -38,6 +39,9 @@ import XCTest
         // Anything else a test needs for this launch only (Claude access: TRANSCRIBE_MCP_TEST_PORT).
         env.merge(extraEnvironment) { _, new in new }
         app.launchEnvironment = env
+        // Anything else for this launch only, such as a setting handed in the launch arguments' defaults (a UI-test run
+        // keeps its settings in a fresh suite per launch; that domain is read through every suite).
+        app.launchArguments += extraArguments
         app.launch()
         return app
     }

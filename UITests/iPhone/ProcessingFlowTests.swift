@@ -74,15 +74,15 @@ final class ProcessingFlowTests: FlowTestCase {
         XCTAssertFalse(plain.contains("0:0"), "No times in text only: \(plain)")
     }
 
-    /// The processing layout's ⋯ has Rename…, Tags…, Favourite and Delete, and none of the ready layout's items that
-    /// need speakers or the finished text.
+    /// The processing layout's ⋯ has Rename…, Tags… and Delete (no Favourite: removed in round 2), and none of the
+    /// ready layout's items that need speakers or the finished text.
     @MainActor func testMoreMenuWhileProcessing() {
         let app = launchHeld()
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
         app.waitFor(AX.Transcript.Menu.tags)
-        app.waitFor(AX.Transcript.Menu.favourite)
         app.waitFor(AX.Transcript.Menu.delete)
+        XCTAssertFalse(app.element(RetiredAX.menuFavourite).exists, "No Favourite in ⋯")
         XCTAssertFalse(app.element(AX.Transcript.nameSpeakersButton).exists, "No Name speakers… before separation")
         XCTAssertFalse(app.element(AX.Transcript.searchButton).exists)
 
