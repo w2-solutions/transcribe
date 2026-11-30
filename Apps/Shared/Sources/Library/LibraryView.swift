@@ -438,7 +438,7 @@ struct LibraryView: View {
         return RecordingRow(recording: recording, index: i, tags: rowTags, status: status, metrics: .phone,
                             onTagTap: { query.filter = .tag($0) }, onOpen: { open(recording) })
             .recordingRowActions(recording: recording, tags: rowTags, allTags: tags,
-                                 onRename: { renaming = Renaming(id: recording.id, title: recording.title ?? "") },
+                                 onRename: { rename(recording) },
                                  onTagsPicker: { tagPicker = TagPickerRequest(mode: .apply(recordingID: recording.id)) },
                                  onDelete: { pendingDelete = PendingDelete(id: recording.id, entryID: entry.id) },
                                  onError: show)
@@ -782,6 +782,24 @@ struct LibraryView: View {
             router.showTranscript(id)
         } catch {
             alert = LibraryAlert(title: "Couldn't import", message: LibraryErrors.message(for: error))
+        }
+    }
+
+    /// Rename… (round 2, D1): opens the transcript and turns its title into a field in place, all selected, as a tap
+    /// on the title does. The alert stays only for a recording being captured (it opens the recording screen, which
+    /// has no title) or a transcript that never appears.
+    private func rename(_ recording: Recording) {
+        let id = recording.id
+        let fallback = Renaming(id: id, title: recording.title ?? "")
+        guard recording.stage != .capturing else { renaming = fallback; return }
+        router.showTranscript(id)
+        Task { @MainActor in
+            // After the push has settled, so the navigation bar's field is in the window and can take the focus.
+            for attempt in 0..<40 {
+                try? await Task.sleep(for: .milliseconds(attempt == 0 ? 450 : 50))
+                if TranscriptCommands.requestRename(recordingID: id) { return }
+            }
+            renaming = fallback
         }
     }
 

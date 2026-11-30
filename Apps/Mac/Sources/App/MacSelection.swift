@@ -47,4 +47,9 @@ final class MacSelection {
     /// The sidebar's always-on chip has its panel open (a popover). The main window's toast host stays quiet
     /// meanwhile, since the panel shows its own toast.
     var alwaysOnPanelOpen = false
+    /// The recording whose in-place rename the list's Rename… started: when Return or Esc ends it, the keyboard focus
+    /// goes back to the list (`listFocusRequest`), not to the transcript.
+    var renameFromList: UUID?
+    /// Bumped to give the recording list the keyboard focus (after a rename started from a row).
+    var listFocusRequest = 0
 }

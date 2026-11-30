@@ -15,6 +15,8 @@ struct TitleTextField {
     let placeholder: String
     @Binding var isFocused: Bool
     let onCancel: () -> Void
+    /// Mac: Return or Esc ended the edit (after the field let go of the focus).
+    var onKeyboardEnd: (() -> Void)? = nil
 }
 
 #if os(iOS)
@@ -147,13 +149,23 @@ extension TitleTextField: NSViewRepresentable {
             if parent.isFocused { parent.isFocused = false }
         }
 
+        /// Return or Esc leaves the window with no first responder; the owner puts the keyboard focus back (a click
+        /// elsewhere gives it to what was clicked, so only the keys call this). After the edit has ended.
+        private func giveFocusBack() {
+            guard let onKeyboardEnd = parent.onKeyboardEnd else { return }
+            DispatchQueue.main.async { onKeyboardEnd() }
+        }
+
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
             switch selector {
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.onCancel()
+                control.window?.makeFirstResponder(nil)
+                giveFocusBack()
                 return true
             case #selector(NSResponder.insertNewline(_:)):
                 control.window?.makeFirstResponder(nil)
+                giveFocusBack()
                 return true
             default:
                 return false

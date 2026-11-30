@@ -159,6 +159,29 @@ final class MacTranscriptTests: FlowTestCase {
         Wait.check(app.element(AX.Library.cardStatus(1)), "the row is untitled again") { !$0.label.contains("Weekly sync") }
     }
 
+    /// Return or Esc in the title gives the keyboard focus back to the transcript, so Space plays at once.
+    @MainActor func testSpacePlaysRightAfterRenaming() {
+        let app = launchB()
+        let play = app.waitFor(AX.Player.playButton)
+        let field = app.waitFor(AX.Transcript.titleField)
+        field.click()
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeText("Supplier call")
+        app.typeKey(.return, modifierFlags: [])
+        Wait.check(field, "Return saves") { ($0.value as? String) == "Supplier call" && !$0.hasKeyboardFocusValue }
+        app.typeKey(" ", modifierFlags: [])
+        Wait.label(play, equals: "Pause", timeout: 5)
+        app.typeKey(" ", modifierFlags: [])
+        Wait.label(play, equals: "Play", timeout: 5)
+
+        field.click()
+        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeKey(.escape, modifierFlags: [])
+        Wait.check(field, "Esc ends the edit") { !$0.hasKeyboardFocusValue }
+        app.typeKey(" ", modifierFlags: [])
+        Wait.label(play, equals: "Pause", timeout: 5)
+    }
+
     /// ⋯ Rename… starts the same in-place edit (no alert).
     @MainActor func testRenameFromTheMoreMenuEditsInPlace() {
         let app = launchB()

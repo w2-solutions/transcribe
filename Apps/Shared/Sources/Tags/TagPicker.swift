@@ -200,7 +200,7 @@ struct TagPicker: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 36)
-            TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target)) {
+            TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target), defaultEmoji: defaultEmoji(target)) {
                 emojiTarget = nil
                 fieldFocused = true
             }
@@ -400,7 +400,7 @@ struct TagPicker: View {
 
     /// The emoji picker, pushed inside the tag sheet (its back button returns to the tags; a pick returns too).
     private func emojiPage(_ target: EmojiTarget) -> some View {
-        TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target)) { emojiTarget = nil }
+        TagEmojiPicker(emoji: emojiBinding(target), title: emojiTitle(target), defaultEmoji: defaultEmoji(target)) { emojiTarget = nil }
             .padding(.horizontal, 16)
             .padding(.top, 4)
             .navigationTitle(TagCopy.emojiPickerTitle)
@@ -573,41 +573,25 @@ struct TagPicker: View {
     private func createEmojiButton(_ name: String, size: CGFloat) -> some View {
         let emoji = createRowEmoji(name)
         return Button { emojiTarget = .create } label: {
-            Group {
-                if let emoji {
-                    Text(emoji).font(.system(size: size * 0.82))
-                } else {
-                    Image(systemName: "face.dashed")
-                        .font(.system(size: size * 0.75))
-                        .foregroundStyle(DS.Colour.tertiary)
-                }
-            }
+            Text(emoji).font(.system(size: size * 0.82))
             .frame(width: size + 4, height: size + 4)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
             .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .accessibilityLabel(emoji.map { "Emoji, \($0)" } ?? "Emoji, default")
+        .accessibilityLabel("Emoji, \(emoji)")
         .accessibilityHint("Chooses the new tag's emoji")
         .accessibilityIdentifier(AX.Tags.createEmoji)
     }
 
-    /// The emoji "Create “X”" will give the new tag: one typed before the name, else the one chosen here, else a
-    /// suggestion from the name (its keyword emoji, or a steady pick by the title). Nil: the default (chosen here).
-    private func createRowEmoji(_ name: String) -> String? {
+    /// The emoji "Create “X”" will give the new tag: one typed before the name, else the one chosen here, else (also
+    /// when "Default" was chosen here) the name's own suggestion (`TagName.newTagEmoji`: its keyword emoji, or a steady
+    /// pick by the title). Always the emoji the tag is created with, so what the row shows is what the tag draws.
+    private func createRowEmoji(_ name: String) -> String {
         let typed = TagName.split(name)
         if let emoji = typed.emoji { return emoji }
-        if createEmojiChosen { return createEmoji }
-        return Self.suggestedEmoji(title: typed.title)
-    }
-
-    /// A suggestion for a new tag: its keyword emoji, else a fallback picked by the title (FNV-1a), so the row's emoji
-    /// stays put while the user types the same name.
-    static func suggestedEmoji(title: String) -> String {
-        if let keyword = TagName.keywordEmoji(title) { return keyword }
-        var hash: UInt32 = 2_166_136_261
-        for byte in title.lowercased().utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
-        return TagName.fallbacks[Int(hash % UInt32(TagName.fallbacks.count))]
+        if createEmojiChosen, let createEmoji { return createEmoji }
+        return TagName.newTagEmoji(title: typed.title)
     }
 
     private func emojiBinding(_ target: EmojiTarget) -> Binding<String?> {
@@ -622,6 +606,16 @@ struct TagPicker: View {
                                    errorMessage = LibraryErrors.message(for: error)
                                }
                            })
+        }
+    }
+
+    /// What "Default" draws for the target: the new tag's suggestion, or the tag's own default (its keyword emoji, else
+    /// the pick by its id).
+    private func defaultEmoji(_ target: EmojiTarget) -> String {
+        switch target {
+        case .create: TagName.newTagEmoji(title: TagName.split(model.trimmedQuery).title)
+        case .tag(let id):
+            allTags.first { $0.id == id && !GoneModels.isGone($0) }.map { TagName.defaultEmoji(title: $0.title, id: $0.id) } ?? ""
         }
     }
 

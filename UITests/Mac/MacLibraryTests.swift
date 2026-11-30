@@ -322,6 +322,27 @@ final class MacLibraryTests: FlowTestCase {
         app.typeKey(.escape, modifierFlags: [])
     }
 
+    /// "+" opens a popover with the new tag's emoji beside its name: a click on the emoji chooses another, which the
+    /// tag is created with.
+    @MainActor func testANewTagsEmojiIsChosenInThePopover() {
+        let app = launchLibrary()
+        app.waitFor(AX.Mac.sidebarNewTag).click()
+        let name = app.waitFor(AX.Tags.renameField)
+        Wait.check(name, "the name field takes the focus") { $0.hasKeyboardFocusValue }
+        app.typeText("Zebra")
+        app.waitFor(AX.Tags.createEmoji).click()
+        app.waitFor(AX.Tags.emojiPicker)
+        app.waitFor(AX.Tags.emojiOption(5)).click()
+        app.waitForGone(AX.Tags.emojiPicker)
+        app.button(AX.Tags.renameSave, title: "Create").click()
+        XCTAssertEqual(app.sidebarTagNames(), ["Ideas", "Personal", "Work", "Zebra"])
+        openEmojiPicker(app, tag: "Zebra")
+        Wait.check(app.element(AX.Tags.emojiOption(5)), "Zebra has the chosen emoji") { _ in
+            self.selectedEmoji(app) == [AX.Tags.emojiOption(5)]
+        }
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     /// Grouped by tag, a click on a section header collapses its section and another expands it; the state is the
     /// header's value, collapsed rows take no index, and the arrow keys skip them.
     @MainActor func testCollapseAndExpandASection() {
@@ -381,5 +402,8 @@ final class MacLibraryTests: FlowTestCase {
         app.typeKey(.return, modifierFlags: [])
         Wait.check(field, "the new title") { ($0.value as? String) == "Budget review" }
         Wait.check(app.element(AX.Library.cardStatus(1)), "the row reads the new title") { $0.label.contains("Budget review") }
+        // Return gave the keyboard focus back to the list: ↓ selects the next row (C), whose title the field shows.
+        app.typeKey(.downArrow, modifierFlags: [])
+        Wait.check(field, "↓ moved to C") { ($0.value as? String)?.contains("17 Nov") == true }
     }
 }

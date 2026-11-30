@@ -86,4 +86,17 @@ import Testing
         #expect(TagName.keywords.allSatisfy { all.contains($0.emoji) })
         #expect(TagName.fallbacks.allSatisfy { TagName.normalisedEmoji($0) == $0 })
     }
+
+    /// A new tag's emoji when none was chosen: the keyword emoji, else a steady pick by the title (case-insensitive),
+    /// always one of the fallbacks, so the create row and the emoji picker's "Default" show what the tag is created with.
+    @Test func newTagEmojiIsTheKeywordElseASteadyPickByTitle() {
+        #expect(TagName.newTagEmoji(title: "Work") == "💼")
+        #expect(TagName.newTagEmoji(title: "Client meetings") == "💼")
+        let pick = TagName.newTagEmoji(title: "Zebra crossing")
+        #expect(TagName.keywordEmoji("Zebra crossing") == nil)
+        #expect(TagName.fallbacks.contains(pick))
+        #expect(TagName.newTagEmoji(title: "Zebra crossing") == pick)
+        #expect(TagName.newTagEmoji(title: "zebra CROSSING") == pick)
+        #expect(TagName.fallbacks.contains(TagName.newTagEmoji(title: "")))
+    }
 }

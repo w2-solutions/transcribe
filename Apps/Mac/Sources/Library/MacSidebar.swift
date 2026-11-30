@@ -20,7 +20,8 @@ struct MacSidebar: View {
     @Query private var tagModels: [Tag]
     @Query private var recordings: [Recording]
 
-    @State private var newTag: TagNameEdit?
+    /// The "+" popover (a new tag's emoji and name) is open.
+    @State private var creatingTag = false
     @State private var renaming: TagNameEdit?
     @State private var merging: TagMergeRequest?
     @State private var pendingDelete: TagDeleteRequest?
@@ -36,13 +37,6 @@ struct MacSidebar: View {
         sidebarList
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
-        .alert("New tag", isPresented: present($newTag)) {
-            TextField(TagCopy.nameLabel, text: clampedText($newTag))
-                .accessibilityIdentifier(AX.Tags.renameField)
-            Button("Create") { createTag() }
-                .accessibilityIdentifier(AX.Tags.renameSave)
-            Button(TagCopy.cancel, role: .cancel) {}
-        }
         .alert(TagCopy.renameTitle, isPresented: present($renaming)) {
             TextField(TagCopy.nameLabel, text: clampedText($renaming))
                 .accessibilityIdentifier(AX.Tags.renameField)
@@ -129,20 +123,23 @@ struct MacSidebar: View {
         TagSidebarRow(tag: tag)
             .tag(SidebarItem.tag(tag.id))
             .contextMenu {
-                Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.title, text: tag.title) }
+                Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.name, text: tag.title) }
                     .accessibilityIdentifier(AX.Mac.sidebarTagRename(i))
                 Button("Change Emoji…") { emojiEditing = tag.id }
                     .accessibilityIdentifier(AX.Mac.sidebarTagEmoji(i))
                 Divider()
                 Button("Delete…", role: .destructive) {
-                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.title, count: count)
+                    // The full name, emoji included, as the iPhone's tag picker words it.
+                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.name, count: count)
                 }
                 .accessibilityIdentifier(AX.Mac.sidebarTagDelete(i))
             }
             .popover(isPresented: Binding(get: { emojiEditing == tag.id },
                                           set: { if !$0, emojiEditing == tag.id { emojiEditing = nil } }),
                      arrowEdge: .trailing) {
-                TagEmojiPicker(emoji: emojiBinding(tag), title: tag.title, onPick: { emojiEditing = nil })
+                TagEmojiPicker(emoji: emojiBinding(tag), title: tag.title,
+                               defaultEmoji: TagName.defaultEmoji(title: tag.title, id: tag.id),
+                               onPick: { emojiEditing = nil })
             }
             .accessibilityIdentifier(AX.Mac.sidebarTag(i))
     }
@@ -154,7 +151,12 @@ struct MacSidebar: View {
             Text("Tags")
                 .accessibilityIdentifier(AX.Mac.sidebarTags)
             Spacer(minLength: 4)
-            NewTagButton { newTag = TagNameEdit(id: nil, original: "", text: "") }
+            NewTagButton { creatingTag = true }
+                // The new tag's emoji and name in one place (round 2, D2): the emoji it will get shows beside the
+                // name and a click chooses another, as in the tag picker's create row.
+                .popover(isPresented: $creatingTag, arrowEdge: .trailing) {
+                    NewTagForm(onCreate: createTag, onCancel: { creatingTag = false })
+                }
         }
     }
 
@@ -276,16 +278,11 @@ struct MacSidebar: View {
 
     // MARK: Tag actions
 
-    private func createTag() {
-        guard let edit = newTag else { return }
-        newTag = nil
-        let name = edit.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        // An emoji typed first is the tag's own; else the keyword table's suggestion ("Work" → 💼), when it has one.
-        // With neither the tag draws its stable default (`Folder.displayEmoji`).
-        let parts = TagName.split(name)
+    /// Creates the tag from the "+" popover (its title and the emoji it showed) and selects it.
+    private func createTag(title: String, emoji: String) {
+        creatingTag = false
         do {
-            let id = try env.store.createTag(name: name, emoji: parts.emoji ?? TagName.keywordEmoji(parts.title))
+            let id = try env.store.createTag(name: title, emoji: emoji)
             selection.sidebar = .tag(id)
         } catch {
             errorText = LibraryErrors.message(for: error)
@@ -384,6 +381,105 @@ private struct OnInkWhileTargeted: ViewModifier {
     }
 }
 
+/// The "+" popover: the emoji the new tag will get (one typed before the name, else the one chosen here, else the
+/// name's suggestion, `TagName.newTagEmoji`) as a button that opens `TagEmojiPicker` in the popover, the name field
+/// (focused, cut at 40 characters), Cancel (Esc) and Create (Return; disabled until there is a title).
+private struct NewTagForm: View {
+    let onCreate: (_ title: String, _ emoji: String) -> Void
+    let onCancel: () -> Void
+
+    @State private var name = ""
+    /// Chosen in the emoji picker; nil is "Default" (the name's suggestion).
+    @State private var chosen: String?
+    @State private var choosingEmoji = false
+    @FocusState private var nameFocused: Bool
+
+    private var parts: (emoji: String?, title: String) { TagName.split(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    private var emoji: String { parts.emoji ?? chosen ?? TagName.newTagEmoji(title: parts.title) }
+
+    var body: some View {
+        Group {
+            if choosingEmoji { emojiPage } else { form }
+        }
+        .onExitCommand { if choosingEmoji { choosingEmoji = false } else { onCancel() } }
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("New Tag")
+                .font(DS.Typo.listTitle)
+                .foregroundStyle(DS.Colour.ink)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 8) {
+                Button { choosingEmoji = true } label: {
+                    Text(emoji)
+                        .font(.system(size: 18))
+                        .frame(width: 30, height: 28)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Choose an emoji")
+                .accessibilityLabel("Emoji, \(emoji)")
+                .accessibilityHint("Chooses the new tag's emoji")
+                .accessibilityIdentifier(AX.Tags.createEmoji)
+                TextField(TagCopy.nameLabel, text: Binding(get: { name }, set: { name = TagPickerModel.clamp($0) }))
+                    .textFieldStyle(.roundedBorder)
+                    .focused($nameFocused)
+                    .onSubmit(create)
+                    .accessibilityIdentifier(AX.Tags.renameField)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                Button(TagCopy.cancel, action: onCancel)
+                    .keyboardShortcut(.cancelAction)
+                Button("Create", action: create)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(parts.title.isEmpty)
+                    .accessibilityIdentifier(AX.Tags.renameSave)
+            }
+        }
+        .padding(14)
+        .frame(width: 280)
+        .onAppear { nameFocused = true }
+    }
+
+    private var emojiPage: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Button { choosingEmoji = false } label: {
+                    Label("New Tag", systemImage: "chevron.left")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier(AX.Tags.emojiDone)
+                Spacer(minLength: 8)
+                Text(TagCopy.emojiPickerTitle)
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.ink)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            .padding(.horizontal, 12)
+            .frame(height: 36)
+            TagEmojiPicker(emoji: Binding(get: { parts.emoji ?? chosen }, set: { new in
+                               // A choice here replaces an emoji typed before the name.
+                               if parts.emoji != nil { name = parts.title }
+                               chosen = new
+                           }), title: parts.title,
+                           defaultEmoji: TagName.newTagEmoji(title: parts.title)) {
+                choosingEmoji = false
+                nameFocused = true
+            }
+        }
+        .frame(width: 312)
+    }
+
+    private func create() {
+        let title = parts.title
+        guard !title.isEmpty else { return }
+        onCreate(title, emoji)
+    }
+}
+
 /// The "+" in the Tags header: tertiary, ink on hover.
 private struct NewTagButton: View {
     let action: () -> Void
@@ -406,8 +502,8 @@ private struct NewTagButton: View {
 }
 
 private struct TagNameEdit: Equatable {
-    /// nil while creating a tag.
     let id: UUID?
+    /// The tag's full name (emoji included), for the merge question's wording.
     let original: String
     var text: String
 }

@@ -85,4 +85,33 @@ public enum SpeakerPalette {
 
     /// Avatar disc fill for VoiceRingAvatar: white mixed with the dot at 12% (light), the dark card with the dot at 30%.
     public static func avatarDisc(slot: Int) -> Color { discs[slotIndex(slot)] }
+
+    /// A mark drawn on the dot (the colour picker's checkmark): white while it reads at 3:1 or better on the dot in that
+    /// mode, else near-black (#0E1116), as on dark mode's yellow (#FFC72C, where white is about 1.6:1).
+    static func markHex(_ e: Entry, dark: Bool) -> UInt32 {
+        let dot = dark ? e.dotDark : e.dotLight
+        return contrast(0xFFFFFF, dot) >= 3 ? 0xFFFFFF : markDark
+    }
+
+    static let markDark: UInt32 = 0x0E1116
+
+    private static let marks: [Color] = entries.map { e in
+        Color.adaptive(light: Color(hex: markHex(e, dark: false)), dark: Color(hex: markHex(e, dark: true)))
+    }
+
+    /// The colour of a checkmark on the slot's dot (`markHex`).
+    public static func mark(slot: Int) -> Color { marks[slotIndex(slot)] }
+
+    /// WCAG contrast ratio of two sRGB colours.
+    static func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func luminance(_ hex: UInt32) -> Double {
+            func channel(_ shift: UInt32) -> Double {
+                let v = Double((hex >> shift) & 0xFF) / 255
+                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+        }
+        let la = luminance(a), lb = luminance(b)
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+    }
 }

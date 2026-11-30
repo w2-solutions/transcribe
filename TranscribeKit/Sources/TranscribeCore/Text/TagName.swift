@@ -66,6 +66,17 @@ public enum TagName {
         return nil
     }
 
+    /// The emoji a tag being created gets when the user chose none (a tag has no id until it is created, so this is
+    /// stored as the tag's own emoji, and what the create row and the emoji picker's "Default" show is what it gets):
+    /// the keyword emoji for the title, else a steady pick from `fallbacks` by the title (FNV-1a over its lowercased
+    /// UTF-8), so it stays put while the same name is typed.
+    public static func newTagEmoji(title: String) -> String {
+        if let keyword = keywordEmoji(title) { return keyword }
+        var hash: UInt32 = 2_166_136_261
+        for byte in title.lowercased().utf8 { hash = (hash ^ UInt32(byte)) &* 16_777_619 }
+        return fallbacks[Int(hash % UInt32(fallbacks.count))]
+    }
+
     /// The fallback pick: FNV-1a over the id's 16 bytes, modulo `fallbacks.count`.
     public static func fallbackEmoji(id: UUID) -> String {
         var hash: UInt64 = 0xcbf2_9ce4_8422_2325

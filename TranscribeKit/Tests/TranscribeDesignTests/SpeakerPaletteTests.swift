@@ -77,4 +77,19 @@ import TranscribeCore
         #expect(TagChip.accessibilityLabel(emoji: "💼", title: "Work") == "Tag, Work")
         #expect(TagChip.accessibilityLabel(emoji: "💼", title: "") == "Tag, 💼")
     }
+
+    /// The picker's checkmark on a chosen swatch reads on every dot in both modes (white on most; near-black on a light
+    /// dot, such as dark mode's yellow #FFC72C, where white was about 1.6:1).
+    @Test func theCheckmarkReadsOnEveryDot() {
+        for e in SpeakerPalette.entries {
+            for dark in [false, true] {
+                let dot = dark ? e.dotDark : e.dotLight
+                let mark = SpeakerPalette.markHex(e, dark: dark)
+                #expect(Self.contrast(mark, dot) >= 3, "\(e.name) dark=\(dark): \(Self.contrast(mark, dot))")
+            }
+        }
+        let yellow = SpeakerPalette.entry(slot: 4)
+        #expect(SpeakerPalette.markHex(yellow, dark: true) == SpeakerPalette.markDark)
+        #expect(SpeakerPalette.markHex(SpeakerPalette.entry(slot: 0), dark: false) == 0xFFFFFF)
+    }
 }

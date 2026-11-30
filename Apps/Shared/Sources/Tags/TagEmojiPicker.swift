@@ -7,16 +7,19 @@ import TranscribeKit
 /// then draws its default emoji, `TagName.defaultEmoji`), and the kit's suggested emoji in groups. Content only: the
 /// caller presents it in a popover (Mac) or a sheet (iPhone) and closes it in `onPick`, which runs after every choice.
 ///
-/// `emoji` is the tag's own emoji, nil for the default. `title` is the tag's title, used to show which emoji "Default"
-/// stands for when its keyword table has one.
+/// `emoji` is the tag's own emoji, nil for the default. `defaultEmoji` is what "Default" draws, shown beside it: an
+/// existing tag's `TagName.defaultEmoji(title:id:)`, a new tag's `TagName.newTagEmoji(title:)`. Without it, the
+/// keyword emoji for `title` when there is one.
 struct TagEmojiPicker: View {
     @Binding var emoji: String?
     let title: String
+    let defaultEmoji: String?
     let onPick: (() -> Void)?
 
-    init(emoji: Binding<String?>, title: String = "", onPick: (() -> Void)? = nil) {
+    init(emoji: Binding<String?>, title: String = "", defaultEmoji: String? = nil, onPick: (() -> Void)? = nil) {
         _emoji = emoji
         self.title = title
+        self.defaultEmoji = defaultEmoji
         self.onPick = onPick
     }
 
@@ -41,8 +44,9 @@ struct TagEmojiPicker: View {
         }
     }
 
-    /// What "Default" draws: the keyword emoji for the title when there is one.
+    /// What "Default" draws: the caller's `defaultEmoji`, else the keyword emoji for the title when there is one.
     private var defaultPreview: String? {
+        if let defaultEmoji, !defaultEmoji.isEmpty { return defaultEmoji }
         let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return t.isEmpty ? nil : TagName.keywordEmoji(t)
     }

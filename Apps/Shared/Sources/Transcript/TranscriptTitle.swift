@@ -20,12 +20,18 @@ struct TranscriptTitle: View {
     /// "Wed 18 Nov · 2:29 pm · 12:48", or the length alone for an untitled recording.
     let subtitle: String
     @Binding var isEditing: Bool
-    /// The new title (trimmed; nil to clear it). Called only when it changed.
+    /// The new title (trimmed; nil to clear it). Called only when it differs from the title the edit started from.
     let onCommit: (String?) -> Void
+    /// Return or Esc ended the edit (not a click elsewhere): the Mac gives the keyboard focus back to where the rename
+    /// came from (the transcript, or the list for a row's Rename…), so Space and the arrow keys work again at once.
+    var onKeyboardEnd: (() -> Void)? = nil
 
     @State private var text = ""
     @State private var cancelled = false
     @State private var focused = false
+    /// The title when the edit began. A rename that syncs in while the field has focus is not undone by leaving the
+    /// field untouched: only a change from this is saved.
+    @State private var original: String?
 
     private var shown: String { title ?? dateTitle }
 
@@ -43,7 +49,7 @@ struct TranscriptTitle: View {
         }
         #if os(macOS)
         .padding(.leading, 6)
-        .frame(maxWidth: 360, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
         .help("\(shown)\n\(subtitle)")
         #endif
         .onAppear { text = shown }
@@ -68,9 +74,16 @@ struct TranscriptTitle: View {
     }
 
     private var field: some View {
-        TitleTextField(text: $text, placeholder: dateTitle, isFocused: $focused, onCancel: cancel)
+        TitleTextField(text: $text, placeholder: dateTitle, isFocused: $focused, onCancel: cancel,
+                       onKeyboardEnd: onKeyboardEnd)
             .padding(.horizontal, focused ? Self.fieldInset : 0)
+            #if os(macOS)
+            // An AppKit field has no width of its own in the toolbar (it collapsed to "Wed", or pushed the title over
+            // the list column): the title's measured width, kept between bounds that fit the 960 pt window.
+            .frame(width: macFieldWidth)
+            #else
             .frame(maxWidth: Self.fieldWidth)
+            #endif
             .frame(height: focused ? Self.fieldHeight : Self.textHeight)
             .background {
                 if focused {
@@ -95,6 +108,7 @@ struct TranscriptTitle: View {
     private func begin() {
         cancelled = false
         if !isEditing { isEditing = true }
+        original = title
         // The field selects all of it as it takes the focus.
         text = title ?? ""
     }
@@ -108,9 +122,14 @@ struct TranscriptTitle: View {
         guard !cancelled else { text = shown; return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let new: String? = trimmed.isEmpty ? nil : trimmed
+        guard new != original else {
+            // Nothing typed: show the title as it is now (a rename from another device may have arrived meanwhile).
+            text = shown
+            return
+        }
         // Until the store's change arrives, show what was typed (or the date for an empty field).
         text = new ?? dateTitle
-        if new != title { onCommit(new) }
+        onCommit(new)
     }
 
     private func cancel() {
@@ -122,12 +141,24 @@ struct TranscriptTitle: View {
     // MARK: Metrics
 
     #if os(macOS)
+    /// The field's width: what it shows (the typed text, else the placeholder) measured in the title font, at least
+    /// `minFieldWidth` (`editingMinWidth` while editing, room to type) and at most `fieldWidth`.
+    private var macFieldWidth: CGFloat {
+        let shownText = text.isEmpty ? dateTitle : text
+        let measured = (shownText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
+        let inset = focused ? Self.fieldInset * 2 : 0
+        let floor = focused ? Self.editingMinWidth : Self.minFieldWidth
+        return min(max(ceil(measured) + 6 + inset, floor), Self.fieldWidth)
+    }
+
+    private static let minFieldWidth: CGFloat = 60
+    private static let editingMinWidth: CGFloat = 200
     private static let alignment: HorizontalAlignment = .leading
     private static let textAlignment: TextAlignment = .leading
     private static let lineSpacing: CGFloat = 0
     private static let titleFont = Font.system(size: 13, weight: .semibold)
     private static let subtitleFont = Font.system(size: 11)
-    private static let fieldWidth: CGFloat = 320
+    private static let fieldWidth: CGFloat = 280
     private static let fieldHeight: CGFloat = 20
     private static let textHeight: CGFloat = 17
     private static let fieldInset: CGFloat = 4

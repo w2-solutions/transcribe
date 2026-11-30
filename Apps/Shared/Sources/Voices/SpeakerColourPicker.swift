@@ -52,7 +52,8 @@ struct SpeakerColourPicker: View {
                     if selected {
                         Image(systemName: "checkmark")
                             .font(.system(size: Self.swatch * 0.42, weight: .bold))
-                            .foregroundStyle(.white)
+                            // White, or ink on a light dot (dark mode's yellow, mint, lime).
+                            .foregroundStyle(SpeakerPalette.mark(slot: s))
                             .accessibilityHidden(true)
                     }
                 }

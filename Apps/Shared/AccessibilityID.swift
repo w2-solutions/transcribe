@@ -100,10 +100,9 @@ enum AX {
     }
 
     enum Transcript {
-        /// Mac: the transcript's title and date in the detail column's toolbar.
-        static let macTitle = "transcript.macTitle"
-        /// Round 2 (D1): the title itself, one click or tap to edit (a button; label = the title), and the text field
-        /// that replaces it in place (Return or clicking away saves, Esc cancels).
+        /// Round 2 (D1): the title's container (iPhone navigation bar, Mac detail toolbar; title over "date · length")
+        /// and its text field, always a field drawn as plain text, so one click or tap edits it (label = the title, or
+        /// "Title" while editing; Return or clicking away saves, Esc cancels).
         static let title = "transcript.title"
         static let titleField = "transcript.titleField"
         static let screen = "transcript.screen"

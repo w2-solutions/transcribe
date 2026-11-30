@@ -20,6 +20,7 @@ struct TranscriptView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.transcriptPlaybackStarted) private var playbackStarted
+    @Environment(\.transcriptTitleKeyboardEnd) private var titleKeyboardEnd
     @Query private var matches: [Recording]
     @Query private var profiles: [VoiceProfile]
     @Query private var allTags: [Folder]
@@ -728,9 +729,9 @@ struct TranscriptView: View {
     /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the date shows again.
     private func titleView(_ recording: Recording) -> some View {
         TranscriptTitle(title: recording.title, dateTitle: DisplayFormat.cardDate(recording.createdAt),
-                        subtitle: subtitle(recording), isEditing: $isEditingTitle) { title in
+                        subtitle: subtitle(recording), isEditing: $isEditingTitle, onCommit: { title in
             perform { try env.store.rename(id: recordingID, title: title) }
-        }
+        }, onKeyboardEnd: titleKeyboardEnd)
     }
 
     private func delete(_ recording: Recording) {
@@ -837,6 +838,9 @@ extension EnvironmentValues {
     /// Called after a click or tap on a turn (or a pending paragraph) starts playback. The Mac's main window uses it
     /// to give the detail column keyboard focus, so Space keeps playing and pausing after a click.
     @Entry var transcriptPlaybackStarted: (() -> Void)? = nil
+    /// Called after Return or Esc ends an in-place rename of the title (round 2, D1). The Mac's main window puts the
+    /// keyboard focus back (the transcript, or the list after a row's Rename…), which the field's end left nowhere.
+    @Entry var transcriptTitleKeyboardEnd: (() -> Void)? = nil
 }
 
 /// Per-turn callbacks (by turn index).

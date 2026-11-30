@@ -263,7 +263,20 @@ struct MacRootView: View {
             TranscriptView(recordingID: id).id(id)
                 // Clicking a turn plays it and puts keyboard focus here (a click on plain text takes none), so Space
                 // pauses and plays again without first clicking the empty part of the column.
-                .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
+                .environment(\.transcriptPlaybackStarted, {
+                    selection.renameFromList = nil
+                    transcriptFocused = true
+                })
+                // Return or Esc in the title field leaves no first responder: give the focus back, so Space (or, after
+                // a row's Rename…, the arrow keys) works at once.
+                .environment(\.transcriptTitleKeyboardEnd, {
+                    if selection.renameFromList == id {
+                        selection.renameFromList = nil
+                        selection.listFocusRequest += 1
+                    } else {
+                        transcriptFocused = true
+                    }
+                })
                 .focusedSceneValue(\.macTranscriptID, id)
                 .focusedValue(\.macTranscriptFocused, id)
                 .focusable()

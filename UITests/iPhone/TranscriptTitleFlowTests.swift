@@ -99,4 +99,20 @@ final class TranscriptTitleFlowTests: FlowTestCase {
         waitForEnded(app)
         Wait.value(field, equals: "Roadmap")
     }
+
+    /// The Library row's Rename… opens the transcript with its title already a field, all selected (no alert).
+    @MainActor func testRowRenameOpensTheTranscriptEditingTheTitle() {
+        let app = UITestApp.launch(seed: "library")
+        let card = app.waitFor(AX.Library.card(2), timeout: 20)
+        card.press(forDuration: 1.2)
+        let rename = app.buttons["Rename…"].firstMatch
+        XCTAssertTrue(rename.waitForExistence(timeout: 5), "The row's menu opens")
+        rename.tap()
+        XCTAssertFalse(app.alerts.firstMatch.waitForExistence(timeout: 1), "No rename alert")
+        waitForEditing(app)
+        let field = app.waitFor(AX.Transcript.titleField)
+        field.typeText("Kick-off\n")
+        waitForEnded(app)
+        Wait.value(field, equals: "Kick-off")
+    }
 }

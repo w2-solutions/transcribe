@@ -101,7 +101,11 @@ struct MacRecordingList: View {
             .focusable()
             .focused($listFocused)
             .focusEffectDisabled()
-            .onMoveCommand { direction in move(direction, in: order, proxy: proxy) }
+            .onMoveCommand { direction in move(direction, in: order, all: uniqueOrder(sections, includingCollapsed: true), proxy: proxy) }
+            .onChange(of: selection.listFocusRequest) { listFocused = true }
+            .onChange(of: selection.recording) { _, id in
+                if selection.renameFromList != id { selection.renameFromList = nil }
+            }
             // Tags… (⌘T): the picker hangs off the recording's row, so the row must be on screen. A recording the
             // sidebar item or the search hides brings back All Recordings first.
             .onChange(of: selection.tagPickerRequest) { _, id in
@@ -316,9 +320,10 @@ struct MacRecordingList: View {
 
     /// The recordings in display order, each once (the arrow keys move through these). Rows of collapsed sections are
     /// not on screen, so they are left out; a recording also in an open section stays reachable there.
-    private func uniqueOrder(_ sections: [DisplaySection]) -> [Recording] {
+    private func uniqueOrder(_ sections: [DisplaySection], includingCollapsed: Bool = false) -> [Recording] {
         var seen = Set<UUID>()
-        return sections.filter { !$0.isCollapsed }.flatMap(\.rows).map(\.recording).filter { seen.insert($0.id).inserted }
+        return sections.filter { includingCollapsed || !$0.isCollapsed }.flatMap(\.rows).map(\.recording)
+            .filter { seen.insert($0.id).inserted }
     }
 
     /// The first displayed row of a recording, for scrolling to it (open sections first, then any).
@@ -382,11 +387,18 @@ struct MacRecordingList: View {
                     .foregroundStyle(DS.Colour.tertiary)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                     .frame(width: 10)
-                if let tag = section.tag {
-                    Text(tag.displayEmoji)
-                        .font(.system(size: 13))
-                        .frame(width: 18)
+                // The emoji's slot is kept for "No tag" too (a dashed circle, as on the iPhone), so every title lines up.
+                Group {
+                    if let tag = section.tag {
+                        Text(tag.displayEmoji).font(.system(size: 13))
+                    } else {
+                        Circle()
+                            .strokeBorder(DS.Colour.tertiary, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                            .frame(width: 12, height: 12)
+                    }
                 }
+                .frame(width: 18)
+                .accessibilityHidden(true)
                 Text(title ?? TagCopy.noTag)
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(DS.Colour.secondary)
@@ -452,8 +464,9 @@ struct MacRecordingList: View {
     // MARK: Actions
 
     /// Up and down arrows move the selection through the visible rows. A recording still being captured is skipped,
-    /// as a click never selects it either (it opens the Recording window).
-    private func move(_ direction: MoveCommandDirection, in rows: [Recording], proxy: ScrollViewProxy) {
+    /// as a click never selects it either (it opens the Recording window). A selection whose only row is in a collapsed
+    /// section moves from where that row would be (`all`, every section's rows in display order), not from the top.
+    private func move(_ direction: MoveCommandDirection, in rows: [Recording], all: [Recording], proxy: ScrollViewProxy) {
         let visible = rows.filter { $0.stage != .capturing }
         let step: Int
         switch direction {
@@ -463,7 +476,17 @@ struct MacRecordingList: View {
         }
         guard !visible.isEmpty else { return }
         let current = visible.firstIndex { $0.id == selection.recording }
-        let next = current.map { Swift.min(Swift.max($0 + step, 0), visible.count - 1) } ?? 0
+        let next: Int
+        if let current {
+            next = Swift.min(Swift.max(current + step, 0), visible.count - 1)
+        } else if let selected = selection.recording, let hidden = all.firstIndex(where: { $0.id == selected }) {
+            // Hidden in a collapsed section: the first visible row after it (down) or the last before it (up).
+            let position = Dictionary(all.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
+            let after = visible.firstIndex { (position[$0.id] ?? .max) > hidden }
+            next = step > 0 ? (after ?? visible.count - 1) : Swift.max((after ?? visible.count) - 1, 0)
+        } else {
+            next = 0
+        }
         selection.recording = visible[next].id
         let target = visible[next].id
         let sections = displaySections(query.apply(to: recordings, tags: tagModels))
@@ -483,9 +506,11 @@ struct MacRecordingList: View {
     /// recording with no transcript to show (one being captured) falls back to the Rename alert.
     private func rename(_ recording: Recording) {
         let id = recording.id
+        // Return or Esc in the title gives the keyboard focus back to this list (MacRootView).
+        selection.renameFromList = id
         if TranscriptCommands.requestRename(recordingID: id) { return }
         let fallback = Renaming(id: id, title: recording.title ?? "")
-        guard recording.stage != .capturing else { renaming = fallback; return }
+        guard recording.stage != .capturing else { selection.renameFromList = nil; renaming = fallback; return }
         selection.recording = id
         Task { @MainActor in
             // The transcript appears a frame or two after the selection changes.
@@ -493,6 +518,7 @@ struct MacRecordingList: View {
                 try? await Task.sleep(for: .milliseconds(25))
                 if TranscriptCommands.requestRename(recordingID: id) { return }
             }
+            selection.renameFromList = nil
             renaming = fallback
         }
     }
