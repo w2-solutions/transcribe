@@ -41,6 +41,34 @@ enum AX {
             /// Both mode on the Mac: record Mac audio alone instead.
             static let macAudioOnly = "micDenied.macAudioOnly"
         }
+
+        // Redesign (F0): the title menu, chip bar, grouping, row tags, status slot and the record key's menu.
+        static let titleMenu = "library.titleMenu"
+        enum TitleMenu {
+            static let groupByTag = "library.titleMenu.groupByTag"
+            static let manageTags = "library.titleMenu.manageTags"
+            static let alwaysOn = "library.titleMenu.alwaysOn"
+        }
+        static let filterBar = "library.filterBar"
+        /// One chip per tag, in `Folder.displayOrder`.
+        static func tagFilter(_ i: Int) -> String { "library.filter.tag.\(i)" }
+        /// The Group by tag toggle (iPhone chip bar; Mac list header).
+        static let groupToggle = "library.groupToggle"
+        static func section(_ i: Int) -> String { "library.section.\(i)" }
+        static func cardTag(_ i: Int, _ j: Int) -> String { "library.card.\(i).tag.\(j)" }
+        static func cardUnseen(_ i: Int) -> String { "library.card.\(i).unseen" }
+        /// The row's Tags swipe action.
+        static func cardTags(_ i: Int) -> String { "library.card.\(i).tags" }
+        static let statusSlot = "library.statusSlot"
+        static let importing = "library.importing"
+        static let syncCapsule = "library.syncCapsule"
+        static let setupSheet = "library.setupSheet"
+        /// The idle record key's long-press menu (iPhone).
+        enum KeyMenu {
+            static let importAudio = "library.keyMenu.import"
+            static let language = "library.keyMenu.language"
+            static let alwaysOn = "library.keyMenu.alwaysOn"
+        }
     }
 
     enum Recording {
@@ -64,6 +92,14 @@ enum AX {
         static let stopButton = "recording.stopButton"
         static let markButton = "recording.markButton"
         static let markToast = "recording.markToast"
+        // Redesign (F0): the recording screen's ⋯ menu.
+        static let moreButton = "recording.moreButton"
+        enum Menu {
+            static let language = "recording.menu.language"
+            static let tags = "recording.menu.tags"
+            static let discard = "recording.menu.discard"
+        }
+        static let discardConfirm = "recording.discardConfirm"
     }
 
     enum Processing {
@@ -115,6 +151,27 @@ enum AX {
         static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).changeSpeaker" }
         static let copyButton = "transcript.copyButton"
         static let copiedToast = "transcript.copiedToast"
+        // Redesign (F0): the speakers line, tags in the header, the ask's dismiss, Back to now, the Copy menu and
+        // each turn's context menu.
+        static let speakers = "transcript.speakers"
+        /// One speaker in the header's speakers line; label = chip name ("Speaker 2", "Karan?", "Karan").
+        static func speaker(_ ordinal: Int) -> String { "transcript.speaker.\(ordinal)" }
+        static let tags = "transcript.tags"
+        static func tag(_ j: Int) -> String { "transcript.tag.\(j)" }
+        static let addTag = "transcript.addTag"
+        static let askDismiss = "transcript.askBanner.dismiss"
+        static let backToNow = "transcript.backToNow"
+        enum CopyMenu {
+            static let withSpeakers = "transcript.copy.withSpeakers"
+            static let textOnly = "transcript.copy.textOnly"
+            static let export = "transcript.copy.export"
+        }
+        enum TurnMenu {
+            static func play(_ i: Int) -> String { "transcript.turn.\(i).menu.play" }
+            static func copy(_ i: Int) -> String { "transcript.turn.\(i).menu.copy" }
+            static func copyText(_ i: Int) -> String { "transcript.turn.\(i).menu.copyText" }
+            static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).menu.changeSpeaker" }
+        }
         enum Menu {
             static let rename = "transcript.menu.rename"
             static let favourite = "transcript.menu.favourite"
@@ -125,6 +182,9 @@ enum AX {
             static let renameField = "transcript.renameField"
             static let renameSave = "transcript.renameSave"
             static let deleteConfirm = "transcript.deleteConfirm"
+            // Redesign (F0).
+            static let tags = "transcript.menu.tags"
+            static let hideFillers = "transcript.menu.hideFillers"
         }
     }
 
@@ -172,6 +232,8 @@ enum AX {
         static let updateBanner = "voices.updateBanner"
         /// Voice samples grouped by capture channel ("On this Mac · 2", "On your iPhone · 3").
         static func sampleGroup(_ channel: String) -> String { "voices.sampleGroup.\(channel)" }
+        /// The collapsible "Unnamed voices · N" section (redesign, F0).
+        static let waitingSection = "voices.waitingSection"
     }
 
     enum VoiceDetail {
@@ -225,6 +287,12 @@ enum AX {
         static let copyMatchLogRow = "settings.copyMatchLogRow"
         static let copiedToast = "settings.copiedToast"
         static let privacyDetail = "settings.privacyDetail"
+        // Redesign (F0): the iPhone root's page rows and the Mac Settings tabs.
+        static let syncRow = "settings.syncRow"
+        static let alwaysOnRow = "settings.alwaysOnRow"
+        static let troubleshootingRow = "settings.troubleshootingRow"
+        /// A Mac Settings tab: general | recording | icloud | shortcuts | claude | updates | about.
+        static func tab(_ name: String) -> String { "settings.tab.\(name)" }
     }
 
     /// Settings → Recording (Mac only): what New Recording captures.
@@ -240,6 +308,8 @@ enum AX {
         static let sheet = "macAudioExplainer.sheet"
         static let continueButton = "macAudioExplainer.continue"
         static let cancel = "macAudioExplainer.cancel"
+        /// Records the microphone and makes it the default (redesign, F0).
+        static let microphoneOnly = "macAudioExplainer.microphoneOnly"
     }
 
     /// "Sync with iCloud" (§8.6): the Settings section, the leave dialog, and the account and mass-delete sheets.
@@ -466,6 +536,35 @@ enum AX {
         static let recordingSearch = "mac.list.recordings.search"
         static let recordingSearchClear = "mac.list.recordings.searchClear"
         static let voiceSearch = "mac.list.voices.search"
+        // Redesign (F0): the toolbar gear and stop, the list header, sidebar Tags and the Mac audio notice.
+        static let settingsButton = "mac.settingsButton"
+        static let toolbarStop = "mac.toolbar.stop"
+        static let listHeader = "mac.list.header"
+        static let sidebarTags = "mac.sidebar.tags"
+        static let sidebarNewTag = "mac.sidebar.newTag"
+        static func sidebarTag(_ i: Int) -> String { "mac.sidebar.tag.\(i)" }
+        static func sidebarTagRename(_ i: Int) -> String { "mac.sidebar.tag.\(i).rename" }
+        static func sidebarTagDelete(_ i: Int) -> String { "mac.sidebar.tag.\(i).delete" }
+        static let tagDeleteConfirm = "mac.sidebar.tagDelete.confirm"
+        static let tagDeleteCancel = "mac.sidebar.tagDelete.cancel"
+        /// "Mac audio needs a one-time OK", after a background start fell back to the microphone.
+        static let sidebarMacAudioNote = "mac.sidebar.macAudioNote"
+    }
+
+    /// The tag picker and its rename / merge / delete flows (redesign, F0). `i` is the option's row index.
+    enum Tags {
+        static let sheet = "tags.sheet"
+        static let field = "tags.field"
+        static let create = "tags.create"
+        static func option(_ i: Int) -> String { "tags.option.\(i)" }
+        static func optionRename(_ i: Int) -> String { "tags.option.\(i).rename" }
+        static func optionDelete(_ i: Int) -> String { "tags.option.\(i).delete" }
+        static let done = "tags.done"
+        static let emptyState = "tags.emptyState"
+        static let renameField = "tags.renameField"
+        static let renameSave = "tags.renameSave"
+        static let mergeConfirm = "tags.mergeConfirm"
+        static let deleteConfirm = "tags.deleteConfirm"
     }
 
     enum Attributions {

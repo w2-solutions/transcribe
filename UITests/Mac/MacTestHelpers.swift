@@ -23,6 +23,26 @@ extension XCUIApplication {
         return byTitle
     }
 
+    /// Opens Settings (⌘,) at a tab: `general`, `recording`, `icloud`, `shortcuts`, `claude`, `updates` or `about`.
+    /// Clicks the tab by `settings.tab.<name>`, falling back to its title, because a `TabView` tab item's identifier
+    /// may not reach XCUITest. Waits for that tab's `settings.screen`.
+    @MainActor func openSettings(tab name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let titles = ["general": "General", "recording": "Recording", "icloud": "iCloud", "shortcuts": "Shortcuts",
+                      "claude": "Claude", "updates": "Updates", "about": "About"]
+        typeKey(",", modifierFlags: .command)
+        let byID = element(AX.Settings.tab(name))
+        if byID.waitForExistence(timeout: 3) {
+            byID.click()
+        } else {
+            let title = titles[name] ?? name
+            let byTitle = windows.toolbars.buttons.matching(
+                NSPredicate(format: "label == %@ OR title == %@", title, title)).firstMatch
+            let tab = byTitle.waitForExistence(timeout: 2) ? byTitle : button(nil, title: title, file: file, line: line)
+            tab.click()
+        }
+        waitFor(AX.Settings.screen, file: file, line: line)
+    }
+
     /// The text field of the frontmost alert or sheet (its identifier, or the first field in a dialog or sheet).
     @MainActor func dialogTextField(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let byID = element(id)
