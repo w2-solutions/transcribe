@@ -4,8 +4,8 @@
 #
 #   ./scripts/models-pack.sh id               print the pack's id for the models in scripts/models.lock
 #   ./scripts/models-pack.sh build [OUT_DIR]  package BundledModels/ into OUT_DIR/<id>.aar (default dist/)
-#   ./scripts/models-pack.sh upload AAR       upload a pack to App Store Connect (a person or CI runs this, never an
-#                                             agent: it publishes to every internal tester at once)
+#   ./scripts/models-pack.sh upload AAR       upload a pack to App Store Connect (only when Liam asks for that run:
+#                                             internal testers get it at once)
 #
 # The id is "SpeechModels-" plus the first 8 hex characters of a sha256 over every model file's path and sha256 in
 # the lock, so it changes exactly when a model file changes, and a build can only ever load the files it was built
