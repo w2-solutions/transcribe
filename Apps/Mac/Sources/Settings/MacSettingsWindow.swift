@@ -27,10 +27,15 @@ struct MacSettingsWindow: View {
         TabView(selection: $navigator.tab) {
             pane(.general) { general }
             pane(.recording) { recording }
-            pane(.icloud) { SyncSettingsSection() }
-            pane(.shortcuts) { ShortcutsSettingsSection() }
-            pane(.claude) { ClaudeSettingsSection { showToast($0, systemImage: $1, id: AX.Claude.copiedToast) } }
-            pane(.updates) { UpdatesSettingsSection() }
+            // A tab that is one section, or opens with the section of its own name, does not repeat that name as
+            // a header under the tab.
+            pane(.icloud) { SyncSettingsSection().settingsSectionHeaderHidden() }
+            pane(.shortcuts) { ShortcutsSettingsSection().settingsSectionHeaderHidden() }
+            pane(.claude) {
+                ClaudeSettingsSection { showToast($0, systemImage: $1, id: AX.Claude.copiedToast) }
+                    .settingsSectionHeaderHidden()
+            }
+            pane(.updates) { UpdatesSettingsSection().settingsSectionHeaderHidden() }
             pane(.about) { about }
         }
         .environment(router)
@@ -46,7 +51,7 @@ struct MacSettingsWindow: View {
     /// Appearance, the copy rows and the copy footnote.
     @ViewBuilder private var general: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("General").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("General").settingsSectionHeaderHidden()
             SettingsCard {
                 AppearanceSettingsRow()
                 AutoCopySettingsRow()
@@ -58,7 +63,7 @@ struct MacSettingsWindow: View {
 
     /// Default source and language, speakers, speech models, always-on.
     @ViewBuilder private var recording: some View {
-        RecordingSourceSection()
+        RecordingSourceSection().settingsSectionHeaderHidden()
         SpeakersSettingsSection(includesLanguage: false) { showToast($0, systemImage: $1) }
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader("Speech models").padding(.top, 14).padding(.bottom, 6)
@@ -69,7 +74,7 @@ struct MacSettingsWindow: View {
 
     /// Privacy (expanded), Acknowledgements…, the troubleshooting logs and the closing line.
     @ViewBuilder private var about: some View {
-        AboutSettingsSection(expandsPrivacy: true)
+        AboutSettingsSection(expandsPrivacy: true).settingsSectionHeaderHidden()
         TroubleshootingSettingsSection { showToast($0, systemImage: $1) }
         SettingsFooter()
     }

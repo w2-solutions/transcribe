@@ -12,7 +12,7 @@ struct UpdatesSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("Updates").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("Updates")
             SettingsCard {
                 ToggleRow(systemImage: "arrow.triangle.2.circlepath", tint: .neutral, title: "Check for updates automatically",
                           isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticallyChecks($0) }),

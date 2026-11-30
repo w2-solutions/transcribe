@@ -13,7 +13,7 @@ struct RecordingSourceSection: View {
     var body: some View {
         @Bindable var settings = env.settings
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("Recording").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("Recording")
             SettingsCard {
                 if env.macAudioAvailable {
                     Menu {
@@ -40,7 +40,7 @@ struct RecordingSourceSection: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.RecordingSource.section)
             if env.macAudioAvailable {
-                SettingsFootnote(RecordingSourceCopy.footnote)
+                SettingsFootnote(RecordingSourceCopy.footnote(settings.recordingSource))
                     .accessibilityIdentifier(AX.RecordingSource.footnote)
             }
         }

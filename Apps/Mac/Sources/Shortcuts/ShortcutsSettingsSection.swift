@@ -26,7 +26,7 @@ struct ShortcutsSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader(ShortcutCopy.sectionTitle).padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader(ShortcutCopy.sectionTitle)
             SettingsCard {
                 ForEach(ShortcutAction.allCases, id: \.self) { action in
                     row(action)

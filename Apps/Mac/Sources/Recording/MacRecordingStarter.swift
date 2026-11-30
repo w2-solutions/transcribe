@@ -102,6 +102,8 @@ final class MacRecordingStarter {
 
     /// The sidebar's "Mac audio needs a one-time OK": the explainer, recording nothing.
     func explainWithoutRecording() {
+        // Its Microphone Only would change the source mid-recording.
+        guard !env.recorder.isActive else { return }
         explain(.saveOnly)
     }
 
@@ -122,6 +124,8 @@ final class MacRecordingStarter {
     func explainerMicrophoneOnly() {
         guard let request = explainer else { return }
         explainer = nil
+        // A save-only explainer left open when a recording began (fn Z from another app) changes nothing now.
+        if case .saveOnly = request.mode, env.recorder.isActive { return }
         env.settings.recordingSource = .microphone
         if case .record(_, let origin) = request.mode {
             run(.microphone, origin: origin, fallback: false)

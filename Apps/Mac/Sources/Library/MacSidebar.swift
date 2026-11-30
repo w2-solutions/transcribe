@@ -153,7 +153,9 @@ struct MacSidebar: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let version = updater.pendingVersion, !env.recorder.isActive { updateReminder(version) }
-            if env.macAudioAvailable, env.settings.macAudioNeedsOK { macAudioNote }
+            // Hidden while recording, like the update reminder: its explainer can change the source, and every source
+            // control is disabled during a recording. It shows once the fallback recording stops.
+            if env.macAudioAvailable, env.settings.macAudioNeedsOK, !env.recorder.isActive { macAudioNote }
             ShortcutsReminder()
             if env.settings.alwaysOn { AlwaysOnSidebarChip() }
             statusLine

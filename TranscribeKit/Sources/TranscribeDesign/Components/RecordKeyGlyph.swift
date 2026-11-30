@@ -62,6 +62,22 @@ struct GlyphView: View {
     }
 }
 
+/// The record key at rest as a live (static) SwiftUI view, for the Mac toolbar's record control: the icon's dark core,
+/// its seven prism bars and the record-red ring, at `diameter` (vector shapes scaled from the 20 pt glyph). Drawn by
+/// SwiftUI in a custom toolbar view, never as a toolbar image, so it keeps its colours while the window is inactive.
+public struct RecordKeyMark: View {
+    let diameter: CGFloat
+
+    public init(diameter: CGFloat = 24) { self.diameter = diameter }
+
+    public var body: some View {
+        RecordKeyGlyphKey()
+            .scaleEffect(diameter / RecordKeyGeometry.glyph.hit)
+            .frame(width: diameter, height: diameter)
+            .accessibilityHidden(true)
+    }
+}
+
 /// The 20 pt key: core, ring and resting prism bars.
 struct RecordKeyGlyphKey: View {
     var body: some View {

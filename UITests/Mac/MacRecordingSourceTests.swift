@@ -66,13 +66,19 @@ final class MacRecordingSourceTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Recording.levelMeterMacAudio).exists, file: file, line: line)
     }
 
-    /// Settings → Recording: the Default source reads `source`, and the footnote says to use headphones.
+    /// Settings → Recording: the Default source reads `source`, and the footnote says what new recordings capture
+    /// with it (headphones advice only with both; never Mac audio with the microphone alone).
     @MainActor private func assertSettingsSource(_ app: XCUIApplication, reads source: String,
                                                  file: StaticString = #filePath, line: UInt = #line) {
         app.openSettings(tab: "recording", file: file, line: line)
         let picker = app.scrollTo(AX.RecordingSource.picker, file: file, line: line)
         Wait.check(picker, "Default source “\(source)”", file: file, line: line) { ($0.value as? String) == source }
-        Wait.label(app.scrollTo(AX.RecordingSource.footnote, file: file, line: line), contains: "Use headphones",
+        let expected = [
+            both: "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.",
+            microphone: "New recordings use the microphone only. Let people know you're recording.",
+            macAudioOnly: "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.",
+        ][source] ?? ""
+        Wait.label(app.scrollTo(AX.RecordingSource.footnote, file: file, line: line), equals: expected,
                    file: file, line: line)
     }
 

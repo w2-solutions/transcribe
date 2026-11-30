@@ -58,6 +58,10 @@ struct MacRootView: View {
         .navigationTitle(windowTitle?.title ?? "Transcribe")
         .navigationSubtitle(windowTitle?.subtitle ?? "")
         .onPreferenceChange(MacWindowTitleKey.self) { windowTitle = $0 }
+        // The window keeps that title for the Window menu, Mission Control and VoiceOver, but does not draw it: the
+        // toolbar put it over the list column, squeezed beside the record control. The transcript draws its own title
+        // over the detail column (`MacTranscriptTitle`).
+        .toolbar(removing: .title)
         // `.contain` gives the split view its own element, so the identifier reaches the accessibility tree.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Mac.main)
@@ -255,9 +259,7 @@ struct MacRootView: View {
     }
 
     private var emptyDetail: some View {
-        Text(selection.sidebar == .voices ? "Select a voice" : "Select a recording")
-            .font(DS.Typo.listTitle)
-            .foregroundStyle(DS.Colour.secondary)
+        EmptyDetailText(voices: selection.sidebar == .voices)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .screenBackground()
         // Keeps the list column's record control and gear over the list column, where they sit while a transcript
@@ -332,6 +334,8 @@ struct MacRootView: View {
             ToolbarItem(placement: .primaryAction) {
                 MacRecordControl(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
             }
+            // Its own capsule, as the live strip that takes its place has.
+            .sharedBackgroundVisibility(.hidden)
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
@@ -359,5 +363,35 @@ struct MacRootView: View {
             }
         }
         if let lastID { show(recording: lastID) }
+    }
+}
+
+/// The empty detail column: "Select a recording" (or "Select a voice") only while there is one to select; with an
+/// empty library (or no saved voice) it is plain ground, so the list's own "No recordings yet" is the only message.
+private struct EmptyDetailText: View {
+    let voices: Bool
+    @Query(Self.oneRecording) private var recordings: [Recording]
+    @Query(Self.oneVoice) private var profiles: [VoiceProfile]
+
+    private static var oneRecording: FetchDescriptor<Recording> {
+        var d = FetchDescriptor<Recording>()
+        d.fetchLimit = 1
+        return d
+    }
+
+    private static var oneVoice: FetchDescriptor<VoiceProfile> {
+        var d = FetchDescriptor<VoiceProfile>()
+        d.fetchLimit = 1
+        return d
+    }
+
+    var body: some View {
+        if voices ? !profiles.isEmpty : !recordings.isEmpty {
+            Text(voices ? "Select a voice" : "Select a recording")
+                .font(DS.Typo.listTitle)
+                .foregroundStyle(DS.Colour.secondary)
+        } else {
+            Color.clear
+        }
     }
 }

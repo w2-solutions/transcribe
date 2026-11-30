@@ -59,6 +59,12 @@ struct RecordingSourceCopyTests {
         #expect(RecordingSourceCopy.sourceLine(.both) == "Recording the microphone and Mac audio")
         #expect(RecordingSourceCopy.footnote
                 == "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.")
+        #expect(RecordingSourceCopy.footnote(.both) == RecordingSourceCopy.footnote)
+        #expect(RecordingSourceCopy.footnote(.microphone)
+                == "New recordings use the microphone only. Let people know you're recording.",
+                "never says Mac audio is recorded when the default is the microphone")
+        #expect(RecordingSourceCopy.footnote(.macAudio)
+                == "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.")
         #expect(RecordingSourceCopy.pickerTitle == "Default source")
         #expect(RecordingSourceCopy.recordTitle == "Record")
         #expect(RecordingSourceCopy.recordHelp(.both) == "Record (Microphone and Mac audio) ⌘N")
@@ -74,7 +80,8 @@ struct RecordingSourceCopyTests {
         #expect(RecordingSourceCopy.explainerFootnote == "Let people know you're recording. You can change this any time from the record button's menu.")
         #expect([RecordingSourceCopy.explainerCancel, RecordingSourceCopy.explainerMicrophoneOnly,
                   RecordingSourceCopy.explainerContinue] == ["Cancel", "Microphone Only", "Continue"])
-        for text in [RecordingSourceCopy.explainerBody, RecordingSourceCopy.explainerFootnote, RecordingSourceCopy.footnote] {
+        for text in [RecordingSourceCopy.explainerBody, RecordingSourceCopy.explainerFootnote]
+            + CaptureSources.allCases.map(RecordingSourceCopy.footnote) {
             #expect(!text.contains("—"), "no em dashes")
         }
     }

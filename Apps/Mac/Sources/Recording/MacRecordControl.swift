@@ -3,11 +3,14 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The toolbar's one record control (redesign §3.5.1): a click records with this Mac's source through
-/// `MacRecordingStarter`; its menu picks another source (remembered, then recorded with), imports audio, or turns on
-/// always-on listening. The label is a still image, the record key drawn small plus the source's glyph, rendered once
-/// per source and appearance (`RecordKeyGlyph`): never a live canvas in a menu label. Without Mac audio it is a plain
-/// button with the key alone.
+/// The toolbar's one record control (redesign §3.5.1): the record key itself, prominent, with "Record" beside it, in a
+/// capsule the size of the live strip that replaces it while recording. A click records with this Mac's source
+/// through `MacRecordingStarter`; touch and hold (or the chevron) opens its menu: pick another source (remembered,
+/// then recorded with), import audio, or turn on always-on listening. Without Mac audio it is a plain button with no
+/// menu.
+///
+/// It is a custom toolbar view drawn by SwiftUI (`RecordKeyMark`), never a toolbar image: AppKit greyed the image
+/// label whenever another app was in front, which is exactly when a call is recorded.
 struct MacRecordControl: View {
     let onRecord: () -> Void
     let onPick: (CaptureSources) -> Void
@@ -16,57 +19,97 @@ struct MacRecordControl: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacRecordingStarter.self) private var starter
     @Environment(MacSelection.self) private var selection
-    @Environment(\.displayScale) private var displayScale
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var isHovered = false
 
     var body: some View {
         let source = env.recordingSource
         let blocked = starter.isBlockedByDictation
         let help = blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source)
-        Group {
+        HStack(spacing: 0) {
             if env.macAudioAvailable {
                 Menu {
-                    Section(RecordingSourceCopy.recordFromTitle) {
-                        ForEach(RecordSourceOrder.all, id: \.self) { option in
-                            Toggle(isOn: Binding(get: { env.settings.recordingSource == option },
-                                                 set: { if $0 { onPick(option) } })) {
-                                Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
-                            }
-                            .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))
-                        }
-                    }
-                    .disabled(env.recorder.isActive)
-                    Divider()
-                    Button("Import Audio…", action: onImport)
-                        .keyboardShortcut("o")
-                    if AlwaysOnMenuItem.isOffered(env) {
-                        Button(AlwaysOnMenuItem.title) { AlwaysOnMenuItem.choose(env: env, selection: selection) }
-                    }
+                    menuContent
                 } label: {
-                    label(symbol: RecordingSourceCopy.symbol(source))
+                    face
                 } primaryAction: {
                     onRecord()
                 }
                 .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(help)
+                .accessibilityLabel("Start recording")
+                .accessibilityValue(RecordingSourceCopy.title(source))
                 .accessibilityIdentifier(AX.Mac.toolbarRecordSourceMenu)
+                // The same menu on a click, for people who never touch and hold.
+                Menu {
+                    menuContent
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .frame(width: 22, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help(RecordingSourceCopy.recordFromTitle)
+                .accessibilityLabel(RecordingSourceCopy.recordFromTitle)
+                .accessibilityIdentifier(AX.Mac.toolbarRecordMenu)
             } else {
-                Button(action: onRecord) { label(symbol: nil) }
+                Button(action: onRecord) { face }
+                    .buttonStyle(.plain)
+                    .help(help)
+                    .accessibilityLabel("Start recording")
                     .accessibilityIdentifier(AX.Mac.toolbarRecord)
             }
         }
+        .padding(.trailing, env.macAudioAvailable ? 4 : 10)
+        .frame(height: 30)
+        .background {
+            Capsule(style: .continuous)
+                .fill(DS.Colour.neutralFill.opacity(isHovered ? 1 : 0.6))
+        }
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .onHover { isHovered = $0 }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isHovered)
         .disabled(blocked)
-        .help(help)
-        .accessibilityLabel("Start recording")
-        .accessibilityValue(env.macAudioAvailable ? RecordingSourceCopy.title(source) : "")
     }
 
-    private func label(symbol: String?) -> some View {
-        // `colorScheme` is read so an appearance change draws the image again (it is cached per appearance).
-        let _ = colorScheme
-        return Label {
+    /// The key and "Record": the app's record key at 24 pt, in colour whatever the window's state.
+    private var face: some View {
+        HStack(spacing: 7) {
+            RecordKeyMark(diameter: 24)
             Text(RecordingSourceCopy.recordTitle)
-        } icon: {
-            Image(nsImage: RecordKeyGlyph.image(source: symbol, scale: displayScale))
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.ink)
+        }
+        .padding(.leading, 3)
+        .padding(.trailing, 4)
+        .frame(height: 30)
+        .contentShape(Capsule())
+    }
+
+    @ViewBuilder private var menuContent: some View {
+        let current = env.settings.recordingSource
+        Section(RecordingSourceCopy.recordFromTitle) {
+            ForEach(RecordSourceOrder.all, id: \.self) { option in
+                Toggle(isOn: Binding(get: { current == option }, set: { if $0 { onPick(option) } })) {
+                    Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
+                }
+                .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))
+            }
+        }
+        .disabled(env.recorder.isActive)
+        Divider()
+        Button("Import Audio…", action: onImport)
+            .keyboardShortcut("o")
+        if AlwaysOnMenuItem.isOffered(env) {
+            Button(AlwaysOnMenuItem.title) { AlwaysOnMenuItem.choose(env: env, selection: selection) }
         }
     }
 }

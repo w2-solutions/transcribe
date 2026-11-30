@@ -29,7 +29,16 @@ public enum RecordingSourceCopy {
     /// The submenu in File, and the toolbar menu's header.
     public static let recordFromTitle = "Record From"
 
-    /// Settings → Recording, under the picker.
+    /// Settings → Recording, under the picker: what new recordings will capture with the default source chosen.
+    public static func footnote(_ sources: CaptureSources) -> String {
+        switch sources {
+        case .both: footnote
+        case .microphone: "New recordings use the microphone only. Let people know you're recording."
+        case .macAudio: "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording."
+        }
+    }
+
+    /// The footnote for the default, Microphone and Mac audio.
     public static let footnote = "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording."
 
     // MARK: The toolbar record control
