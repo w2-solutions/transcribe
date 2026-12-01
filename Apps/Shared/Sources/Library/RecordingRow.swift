@@ -33,6 +33,9 @@ struct RecordingRow: View {
     let isSelected: Bool
     let onTagTap: (UUID) -> Void
     let onOpen: (() -> Void)?
+    /// The search's keyword (round 3): marked in the title, and the transcript's matching excerpt in place of the
+    /// preview. Empty when not searching.
+    let keyword: String
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -49,10 +52,13 @@ struct RecordingRow: View {
     ///   - onTagTap: a tag chip was tapped: filter by that tag.
     ///   - onOpen: the row's tap and VoiceOver's default action (open the transcript; the Mac selects). nil when the
     ///     caller handles taps itself.
+    ///   - keyword: the search's keyword, trimmed; empty when not searching.
     init(recording: Recording, index: Int, tags: [Tag], status: LibraryRowStatus, metrics: Metrics,
-         isSelected: Bool = false, onTagTap: @escaping (UUID) -> Void, onOpen: (() -> Void)? = nil) {
+         isSelected: Bool = false, keyword: String = "", onTagTap: @escaping (UUID) -> Void,
+         onOpen: (() -> Void)? = nil) {
         self.recording = recording; self.index = index; self.tags = tags; self.status = status
-        self.metrics = metrics; self.isSelected = isSelected; self.onTagTap = onTagTap; self.onOpen = onOpen
+        self.metrics = metrics; self.isSelected = isSelected; self.keyword = keyword; self.onTagTap = onTagTap
+        self.onOpen = onOpen
     }
 
     /// The most tag chips a row shows; the rest are "+N".
@@ -98,7 +104,8 @@ struct RecordingRow: View {
 
     private var titleLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(recording.displayTitle)
+            let title = recording.displayTitle
+            MarkedText(text: title, range: keyword.isEmpty ? nil : SearchFold.firstRange(of: keyword, in: title))
                 .font(DS.Typo.listTitle)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(isLarge ? 2 : 1)
@@ -131,7 +138,27 @@ struct RecordingRow: View {
 
     // MARK: Line 2
 
-    private var preview: some View {
+    /// The keyword's excerpt from the transcript (two lines, the match marked), or the usual preview when the match is
+    /// only in the title, a name or a tag, or nothing is searched.
+    @ViewBuilder private var preview: some View {
+        if !keyword.isEmpty, recording.stage == .ready,
+           let excerpt = KeywordExcerptCache.shared.excerpt(for: recording, keyword: keyword) {
+            MarkedText(text: excerpt.text, range: excerpt.matchRange)
+                .font(DS.Typo.listBody)
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Match: \(excerpt.text)")
+                .accessibilityIdentifier(AX.Library.cardExcerpt(index))
+                .accessibilitySortPriority(0.5)
+        } else {
+            usualPreview
+        }
+    }
+
+    private var usualPreview: some View {
         let preview = LibraryCardPreview.make(previewText: recording.previewText, stage: recording.stage,
                                               noSpeech: recording.noSpeech,
                                               queueReason: ProcessingViewState.queueReason(

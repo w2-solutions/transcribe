@@ -2,6 +2,38 @@
 enum AX {
     static func slug(_ name: String) -> String { name.lowercased().replacingOccurrences(of: " ", with: "-") }
 
+    /// Library search (redesign round 3), the same on both platforms: the filter row, its three menus and their items,
+    /// the chips, Clear, the suggestions, the custom range sheet and the empty state's Clear filters.
+    enum Search {
+        static let filterRow = "search.filterRow"
+        /// The menu buttons: label "Person" / "Tag" / "When", value what is chosen ("Karan, Liam") or "None".
+        static let personButton = "search.person"
+        static let tagButton = "search.tag"
+        static let whenButton = "search.when"
+        /// Menu items, in menu order (people most recordings first; tags in display order).
+        static func personItem(_ i: Int) -> String { "search.person.\(i)" }
+        static func tagItem(_ i: Int) -> String { "search.tag.\(i)" }
+        /// `today`, `yesterday`, `last7Days`, `last30Days`, `thisMonth`, `lastMonth`, `thisYear`, `month.<y>.<m>`.
+        static func dateItem(_ slug: String) -> String { "search.when.\(slug)" }
+        /// `morning`, `afternoon`, `evening`, `night`.
+        static func timeItem(_ raw: String) -> String { "search.when.time.\(raw)" }
+        static let monthMenu = "search.when.month"
+        static let timeMenu = "search.when.time"
+        static let customRange = "search.when.custom"
+        /// The active filters in chip order (people, tags, date, time); label e.g. "Person, Karan"; a tap removes it.
+        static func chip(_ i: Int) -> String { "search.chip.\(i)" }
+        static let clear = "search.clear"
+        static let suggestions = "search.suggestions"
+        /// Label the suggestion's own ("Person, Karan, 3 recordings").
+        static func suggestion(_ i: Int) -> String { "search.suggestion.\(i)" }
+        static let customSheet = "search.custom"
+        static let customFrom = "search.custom.from"
+        static let customTo = "search.custom.to"
+        static let customApply = "search.custom.apply"
+        static let customCancel = "search.custom.cancel"
+        static let clearFilters = "search.clearFilters"
+    }
+
     enum Library {
         static let screen = "library.screen"
         static let searchButton = "library.searchButton"
@@ -19,6 +51,8 @@ enum AX {
         static let modelsRetryButton = "library.modelsCard.retryButton"
         static let emptyState = "library.emptyState"
         static let noResults = "library.noResults"
+        /// A row's keyword excerpt while searching (round 3; label "Match: …").
+        static func cardExcerpt(_ i: Int) -> String { "library.card.\(i).excerpt" }
         enum MicDenied {
             static let sheet = "micDenied.sheet"
             static let openSettings = "micDenied.openSettings"

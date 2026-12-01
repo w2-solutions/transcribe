@@ -110,6 +110,25 @@ enum TranscriptCommands {
         NotificationCenter.default.post(name: findRequest, object: recordingID)
         return true
     }
+
+    /// Find texts waiting for a transcript that is about to appear (a search result opened with a keyword on).
+    private static var pendingFind: [UUID: String] = [:]
+
+    /// A Library search result opened with a keyword on (round 3): its transcript opens with Find in transcript
+    /// already showing `text` at its first match, the keyboard left down. Posted at once when that transcript is on
+    /// screen; otherwise kept until it appears (`takePendingFind`).
+    static func openWithFind(recordingID: UUID, text: String) {
+        if isShown(recordingID) {
+            NotificationCenter.default.post(name: findRequest, object: recordingID, userInfo: ["text": text])
+        } else {
+            pendingFind[recordingID] = text
+        }
+    }
+
+    /// The find text waiting for this transcript, once.
+    static func takePendingFind(_ recordingID: UUID) -> String? {
+        pendingFind.removeValue(forKey: recordingID)
+    }
 }
 
 extension View {

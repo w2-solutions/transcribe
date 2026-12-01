@@ -20,8 +20,19 @@ struct MacRecordingList: View {
     @Environment(MacSelection.self) private var selection
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query private var tagModels: [Tag]
+    @Query private var profiles: [VoiceProfile]
 
-    @State private var searchText = ""
+    /// The search (round 3): the keyword and the Person, Tag and When filters, per Mac, gone at the next launch. The
+    /// sidebar's item scopes it (`query`).
+    @State private var search = LibraryQuery()
+    /// The keyword the list filters by: the field's text 150 ms after the last keystroke.
+    @State private var appliedKeyword = ""
+    /// The suggestion the arrow keys have reached; nil until ↓ is pressed (Return then keeps the text as a keyword).
+    @State private var highlightedSuggestion: Int?
+    /// Return was pressed on this text: its suggestions stay hidden until the text changes.
+    @State private var suggestionsDismissedFor: String?
+    /// The pointer is over the filter row: it stays while a menu opened from it takes the field's focus.
+    @State private var isHoveringFilterRow = false
     @State private var pendingDelete: UUID?
     @State private var renaming: Renaming?
     @State private var errorText: String?
@@ -52,8 +63,33 @@ struct MacRecordingList: View {
         var isCollapsed = false
     }
 
+    /// The list's query: the sidebar's item, then the search's filters and debounced keyword inside it.
     private var query: LibraryQuery {
-        LibraryQuery(filter: selection.sidebar.libraryFilter ?? .all, searchText: searchText)
+        var q = search
+        q.filter = selection.sidebar.libraryFilter ?? .all
+        q.searchText = appliedKeyword
+        return q
+    }
+
+    /// The keyword the rows mark and excerpt, trimmed.
+    private var rowKeyword: String { appliedKeyword.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// The search narrows the list (a keyword or a filter chip), beyond the sidebar's own item.
+    private var isSearching: Bool { search.hasFilterChips || !rowKeyword.isEmpty }
+
+    /// The filter row shows while the field has focus, a filter or a keyword is on, or the pointer is over it.
+    private var showsFilterRow: Bool {
+        searchFocused || search.hasFilterChips || !search.searchText.isEmpty || isHoveringFilterRow
+    }
+
+    private var searchContext: SearchContext {
+        SearchContext(profiles: profiles, tags: tagModels, recordings: recordings, now: env.clock.now)
+    }
+
+    /// Up to five suggestions for the field's text while it has focus.
+    private func suggestions(_ context: SearchContext) -> [SearchSuggestion] {
+        guard searchFocused || isHoveringFilterRow, suggestionsDismissedFor != search.searchText else { return [] }
+        return context.suggestions(search)
     }
 
     private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
@@ -63,17 +99,23 @@ struct MacRecordingList: View {
 
     var body: some View {
         let tagsByID = Dictionary(tagModels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let visible = query.apply(to: recordings, tags: tagModels)
+        let visible = query.apply(to: recordings, tags: tagModels, profiles: profiles,
+                                  environment: SearchEnvironment(now: env.clock.now))
         let sections = displaySections(visible)
         let order = uniqueOrder(sections)
+        let context = showsFilterRow ? searchContext : nil
+        let suggestions = context.map(suggestions) ?? []
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header(count: visible.count)
-                    searchField
+                    searchField(suggestions)
                         .padding(.horizontal, 16)
                         .padding(.top, 10)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, context == nil ? 8 : 6)
+                    if let context {
+                        searchPanel(context, suggestions: suggestions)
+                    }
                     if let audio = env.sync?.audio, audio.introPending {
                         AudioIntroCard(audio: audio)
                             .padding(.horizontal, 12)
@@ -89,7 +131,15 @@ struct MacRecordingList: View {
                                 .transition(.opacity)
                         }
                         if visible.isEmpty {
-                            noResults
+                            if isSearching {
+                                SearchEmptyState(text: SearchCopy.noResults(keyword: appliedKeyword,
+                                                                            chips: searchContext.chips(search))) {
+                                    withAnimation(reduceMotion ? nil : .snappy) { search.clearAll() }
+                                }
+                                .padding(.top, 40)
+                            } else {
+                                noResults
+                            }
                         } else {
                             rows(sections, tagsByID: tagsByID, firstRows: firstRows(sections))
                         }
@@ -115,7 +165,8 @@ struct MacRecordingList: View {
                         // Only in collapsed sections: open the first, so the row the picker hangs off is on screen.
                         env.collapsedTagSections.setCollapsed(hidden.tag?.id, false)
                     } else {
-                        searchText = ""
+                        search.clearAll()
+                        appliedKeyword = ""
                         selection.sidebar = .all
                     }
                 }
@@ -181,7 +232,17 @@ struct MacRecordingList: View {
             if let id = selection.tagPickerRequest, !ids.contains(id) { selection.tagPickerRequest = nil }
         }
         .onChange(of: selection.searchFocusRequest) { _, _ in searchFocused = true }
-        .onChange(of: selection.sidebar) { _, _ in searchText = "" }
+        #if DEBUG
+        .task {
+            // After the queries have loaded.
+            try? await Task.sleep(for: .milliseconds(600))
+            applySearchHooks()
+        }
+        #endif
+        .modifier(MacSearchUpkeep(search: $search, appliedKeyword: $appliedKeyword,
+                                  highlightedSuggestion: $highlightedSuggestion,
+                                  suggestionsDismissedFor: $suggestionsDismissedFor,
+                                  profileIDs: profiles.map(\.id), tagIDs: tagModels.map(\.id)))
     }
 
     // MARK: Header
@@ -223,20 +284,54 @@ struct MacRecordingList: View {
         .accessibilityIdentifier(AX.Mac.listHeader)
     }
 
-    private var searchField: some View {
+    /// The flat search field (⌘F focuses it). ↓ and ↑ move through the suggestions, Return takes the highlighted one
+    /// (else keeps the words as a keyword), Esc clears the text and then leaves the field, Delete in an empty field
+    /// removes the last chip.
+    private func searchField(_ suggestions: [SearchSuggestion]) -> some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(DS.Colour.secondary)
                 .accessibilityHidden(true)
-            TextField("Search recordings and tags", text: $searchText)
+            TextField(SearchCopy.fieldPrompt, text: $search.searchText)
                 .textFieldStyle(.plain)
                 .font(DS.Typo.listBody)
                 .focused($searchFocused)
+                .onSubmit { suggestionsDismissedFor = search.searchText }
+                .onKeyPress(.downArrow) {
+                    guard !suggestions.isEmpty else { return .ignored }
+                    highlightedSuggestion = Swift.min((highlightedSuggestion ?? -1) + 1, suggestions.count - 1)
+                    return .handled
+                }
+                .onKeyPress(.upArrow) {
+                    guard let current = highlightedSuggestion else { return .ignored }
+                    highlightedSuggestion = current == 0 ? nil : current - 1
+                    return .handled
+                }
+                .onKeyPress(.return) {
+                    guard let i = highlightedSuggestion, suggestions.indices.contains(i) else { return .ignored }
+                    choose(suggestions[i])
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    if !search.searchText.isEmpty {
+                        search.searchText = ""
+                    } else {
+                        searchFocused = false
+                        listFocused = true
+                    }
+                    return .handled
+                }
+                .onKeyPress(.delete) {
+                    guard search.searchText.isEmpty, search.hasFilterChips else { return .ignored }
+                    let context = searchContext
+                    _ = search.removeLastChip(people: context.people, tags: context.tags)
+                    return .handled
+                }
                 .accessibilityLabel("Search recordings")
                 .accessibilityIdentifier(AX.Mac.recordingSearch)
-            if !searchText.isEmpty {
-                Button("Clear search", systemImage: "xmark.circle.fill") { searchText = "" }
+            if !search.searchText.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") { search.searchText = "" }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.plain)
                     .font(.system(size: 12))
@@ -247,6 +342,64 @@ struct MacRecordingList: View {
         .padding(.horizontal, 8)
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill))
+    }
+
+    /// Under the field (round 3): the filter row, then the suggestions while typing.
+    private func searchPanel(_ context: SearchContext, suggestions: [SearchSuggestion]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SearchFilterRow(query: $search, context: context, scopeTagID: selection.sidebar.tagID)
+            if !suggestions.isEmpty {
+                SearchSuggestionList(suggestions: suggestions, highlighted: highlightedSuggestion) { choose($0) }
+                    .padding(.horizontal, 8)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, 8)
+        .onHover { isHoveringFilterRow = $0 }
+        .transition(.opacity)
+    }
+
+    #if DEBUG
+    /// Screenshot hooks (fake engine or UI tests only), for agents whose screen may be locked:
+    /// `TRANSCRIBE_MAC_SEARCH=<text>` types it into the focused search field; `TRANSCRIBE_MAC_SEARCH_FILTERS` is a
+    /// comma list of `person:<name>`, `tag:<title>`, `date:<today|yesterday|last7Days|last30Days|thisMonth|lastMonth|
+    /// thisYear>` and `time:<morning|afternoon|evening|night>`; `TRANSCRIBE_MAC_SEARCH_HIGHLIGHT=<n>` highlights that
+    /// suggestion, as ↓ would.
+    private func applySearchHooks() {
+        guard env.config.useFakeEngine || env.config.uiTesting else { return }
+        let environment = ProcessInfo.processInfo.environment
+        if let list = environment["TRANSCRIBE_MAC_SEARCH_FILTERS"] {
+            let context = searchContext
+            for item in list.split(separator: ",").map(String.init) {
+                let parts = item.split(separator: ":", maxSplits: 1).map(String.init)
+                guard parts.count == 2 else { continue }
+                switch parts[0] {
+                case "person": if let p = context.people.first(where: { $0.name == parts[1] }) { search.add(.person(p.id)) }
+                case "tag": if let t = context.tags.first(where: { $0.title == parts[1] }) { search.add(.tag(t.id)) }
+                case "date":
+                    if let d = (SearchMenus.datePresets).first(where: { SearchCopy.slug($0) == parts[1] }) { search.add(.date(d)) }
+                case "time": if let t = TimeOfDay(rawValue: parts[1]) { search.add(.timeOfDay(t)) }
+                default: break
+                }
+            }
+        }
+        if let text = environment["TRANSCRIBE_MAC_SEARCH"] {
+            search.searchText = text
+            searchFocused = true
+        }
+        if let raw = environment["TRANSCRIBE_MAC_SEARCH_HIGHLIGHT"], let i = Int(raw) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(400))
+                highlightedSuggestion = i
+            }
+        }
+    }
+    #endif
+
+    private func choose(_ suggestion: SearchSuggestion) {
+        withAnimation(reduceMotion ? nil : .snappy) { search.accept(suggestion) }
+        highlightedSuggestion = nil
+        searchFocused = true
     }
 
     // MARK: Empty and no match
@@ -288,7 +441,7 @@ struct MacRecordingList: View {
 
     private var noResultsText: String {
         if !query.normalisedSearch.isEmpty {
-            return "Nothing found for “\(searchText.trimmingCharacters(in: .whitespaces))”."
+            return "Nothing found for “\(appliedKeyword.trimmingCharacters(in: .whitespaces))”."
         }
         switch selection.sidebar {
         case .tag(let id): return DeviceCopy(platform: .mac).emptyTag(tagModels.first { $0.id == id }?.title ?? title)
@@ -445,7 +598,7 @@ struct MacRecordingList: View {
                                            snapshot: env.monitor.snapshot(for: recording.id),
                                            setupFailed: env.models.hasFailed)
         return RecordingRow(recording: recording, index: i, tags: rowTags, status: status, metrics: .mac,
-                            isSelected: selection.recording == recording.id,
+                            isSelected: selection.recording == recording.id, keyword: rowKeyword,
                             onTagTap: { selection.sidebar = .tag($0) },
                             onOpen: { open(recording) })
             .recordingRowActions(recording: recording, tags: rowTags, allTags: tags,
@@ -487,6 +640,7 @@ struct MacRecordingList: View {
         } else {
             next = 0
         }
+        openWithFindIfSearching(visible[next])
         selection.recording = visible[next].id
         let target = visible[next].id
         let sections = displaySections(query.apply(to: recordings, tags: tagModels))
@@ -498,8 +652,17 @@ struct MacRecordingList: View {
             router.presentRecording()
             return
         }
+        openWithFindIfSearching(recording)
         selection.recording = recording.id
         listFocused = true
+    }
+
+    /// With a keyword its transcript contains, the transcript opens with Find showing it at its first match (round 3).
+    private func openWithFindIfSearching(_ recording: Recording) {
+        let keyword = rowKeyword
+        guard !keyword.isEmpty, selection.recording != recording.id,
+              KeywordExcerptCache.shared.excerpt(for: recording, keyword: keyword) != nil else { return }
+        TranscriptCommands.openWithFind(recordingID: recording.id, text: keyword)
     }
 
     /// Rename… (round 2, D1): selects the recording and turns its transcript's title into a field in place. A
@@ -547,6 +710,34 @@ struct MacRecordingList: View {
     private static func isAudio(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .audio) || type.conforms(to: .movie)
+    }
+}
+
+/// The search's upkeep (round 3): the debounced keyword, the suggestion highlight reset as the text changes, and
+/// people or tags deleted here or by sync leaving the search.
+private struct MacSearchUpkeep: ViewModifier {
+    @Binding var search: LibraryQuery
+    @Binding var appliedKeyword: String
+    @Binding var highlightedSuggestion: Int?
+    @Binding var suggestionsDismissedFor: String?
+    let profileIDs: [UUID]
+    let tagIDs: [UUID]
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: search.searchText) {
+                let text = search.searchText
+                highlightedSuggestion = nil
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { appliedKeyword = ""; return }
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled { appliedKeyword = text }
+            }
+            .onChange(of: profileIDs) { _, ids in
+                search = search.pruned(personIDs: Set(ids), tagIDs: Set(tagIDs))
+            }
+            .onChange(of: tagIDs) { _, ids in
+                search = search.pruned(personIDs: Set(profileIDs), tagIDs: Set(ids))
+            }
     }
 }
 

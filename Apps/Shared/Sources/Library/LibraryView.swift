@@ -16,9 +16,18 @@ struct LibraryView: View {
     @Environment(Router.self) private var router
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query(sort: \Folder.createdAt) private var tagModels: [Tag]
+    @Query private var profiles: [VoiceProfile]
 
     @State private var query = LibraryQuery()
     @State private var isSearchPresented = false
+    /// The chip bar's choice before search opened (round 3): its tag became a Tag chip, and it comes back when search
+    /// closes.
+    @State private var filterBeforeSearch: LibraryFilter = .all
+    /// The keyword the list filters by: the field's text 150 ms after the last keystroke, so a large library is not
+    /// filtered on every key.
+    @State private var appliedKeyword = ""
+    /// Return was pressed on this text: its suggestions stay hidden until the text changes.
+    @State private var suggestionsDismissedFor: String?
     @FocusState private var searchFocused: Bool
     @State private var isShowingMicDenied = false
     @State private var importAfterMicSheet = false
@@ -86,17 +95,32 @@ struct LibraryView: View {
 
     /// Group by tag applies under All only; a selected tag chip shows its flat list.
     private var isGrouped: Bool {
-        env.settings.libraryGroupByTag && !tagModels.isEmpty && query.filter == .all
+        env.settings.libraryGroupByTag && !tagModels.isEmpty && query.filter == .all && !isSearchPresented
     }
 
     private var recordingMinimised: Bool { env.recorder.isActive && !router.isRecordingPresented }
 
     var body: some View {
-        presentations(chrome(list))
+        let search = isSearchPresented
+            ? SearchContext(profiles: profiles, tags: tagModels, recordings: recordings, now: env.clock.now) : nil
+        presentations(chrome(list(search), search: search))
     }
 
-    private var list: some View {
-        let visible = query.apply(to: recordings, tags: tagModels)
+    /// The query the list runs: the debounced keyword while searching.
+    private var listQuery: LibraryQuery {
+        var q = query
+        q.searchText = isSearchPresented ? appliedKeyword : ""
+        return q
+    }
+
+    /// The keyword the rows mark and excerpt, trimmed; empty when not searching.
+    private var rowKeyword: String {
+        isSearchPresented ? appliedKeyword.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    }
+
+    private func list(_ search: SearchContext?) -> some View {
+        let visible = listQuery.apply(to: recordings, tags: tagModels, profiles: profiles,
+                                      environment: SearchEnvironment(now: env.clock.now))
         let tags = self.tags
         let byID = tagsByID
         return List {
@@ -104,7 +128,15 @@ struct LibraryView: View {
             if recordings.isEmpty {
                 emptyLibrary
             } else if visible.isEmpty {
-                noResults.plainRow()
+                if let search, listQuery.isNarrowing {
+                    SearchEmptyState(text: SearchCopy.noResults(keyword: appliedKeyword, chips: search.chips(query))) {
+                        withAnimation(reduceMotion ? nil : .snappy) { query.clearAll() }
+                    }
+                    .padding(.top, 48)
+                    .plainRow()
+                } else {
+                    noResults.plainRow()
+                }
             } else if isGrouped {
                 ForEach(Array(sections(visible, tags: tags).enumerated()), id: \.element.id) { s, section in
                     Section {
@@ -135,8 +167,9 @@ struct LibraryView: View {
         .overlay { centredEmptyText }
     }
 
-    /// The navigation bar, search, the chip bar and the bottom bar.
-    private func chrome(_ content: some View) -> some View {
+    /// The navigation bar, search, the chip bar (the search's filter row and suggestions while searching) and the
+    /// bottom bar.
+    private func chrome(_ content: some View, search: SearchContext?) -> some View {
         content
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.Library.screen)
@@ -147,8 +180,15 @@ struct LibraryView: View {
             .toolbarTitleMenu { titleMenu.tint(DS.Colour.ink) }
             .toolbar { toolbar }
             .modifier(LibrarySearch(isActive: isSearchPresented, text: $query.searchText, isPresented: $isSearchPresented,
-                                    focused: $searchFocused))
-            .safeAreaBar(edge: .top) { if showsChipBar { chipBar } }
+                                    focused: $searchFocused,
+                                    onSubmit: { suggestionsDismissedFor = query.searchText }))
+            .safeAreaBar(edge: .top) {
+                if let search {
+                    searchBar(search)
+                } else if showsChipBar {
+                    chipBar
+                }
+            }
             .safeAreaBar(edge: .bottom) { bottomBar }
             .screenBackground()
             // A row's Copy transcript shows the same toast as the transcript's Copy.
@@ -157,7 +197,7 @@ struct LibraryView: View {
 
     /// Sheets, alerts, haptics and the state the Library follows.
     private func presentations(_ content: some View) -> some View {
-        sheets(content)
+        sheets(searchUpkeep(content))
             .alert("Rename recording",
                    isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
@@ -183,12 +223,14 @@ struct LibraryView: View {
             }
             .onChange(of: recordings.map(\.id)) { _, ids in closePrompts(keeping: ids) }
             .onChange(of: isSearchPresented) { _, presented in
-                if !presented { query.searchText = ""; searchFocused = false }
+                if !presented { endSearch() }
             }
             .onChange(of: router.libraryTagRequest, initial: true) { _, id in
                 // "Show recordings tagged Work" or a tag chip in a transcript: the Library selects that tag's chip.
                 guard let id else { return }
-                if tagsByID[id] != nil { query.filter = .tag(id) }
+                if tagsByID[id] != nil {
+                    if isSearchPresented { query.add(.tag(id)) } else { query.filter = .tag(id) }
+                }
                 router.libraryTagRequest = nil
             }
             .onChange(of: env.models.isReady) { _, ready in
@@ -198,6 +240,25 @@ struct LibraryView: View {
                     try? await Task.sleep(for: .seconds(1))
                     isShowingSetup = false
                 }
+            }
+    }
+
+    /// The search's upkeep (round 3): the debounced keyword, and people or tags deleted here or by sync leaving it.
+    private func searchUpkeep(_ content: some View) -> some View {
+        content
+            .onChange(of: tagModels.map(\.id)) { _, ids in
+                if case .tag(let id) = filterBeforeSearch, !ids.contains(id) { filterBeforeSearch = .all }
+                query = query.pruned(personIDs: Set(profiles.map(\.id)), tagIDs: Set(ids))
+            }
+            .onChange(of: profiles.map(\.id)) { _, ids in
+                query = query.pruned(personIDs: Set(ids), tagIDs: Set(tagModels.map(\.id)))
+            }
+            .task(id: query.searchText) {
+                // The list follows the field 150 ms after the last keystroke; an emptied field at once.
+                let text = query.searchText
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { appliedKeyword = ""; return }
+                try? await Task.sleep(for: .milliseconds(150))
+                if !Task.isCancelled { appliedKeyword = text }
             }
     }
 
@@ -435,8 +496,13 @@ struct LibraryView: View {
                                            hasUnseenResult: recording.hasUnseenResult,
                                            snapshot: env.monitor.snapshot(for: recording.id),
                                            setupFailed: env.models.hasFailed)
+        let keyword = rowKeyword
         return RecordingRow(recording: recording, index: i, tags: rowTags, status: status, metrics: .phone,
-                            onTagTap: { query.filter = .tag($0) }, onOpen: { open(recording) })
+                            keyword: keyword,
+                            onTagTap: { id in
+                                if isSearchPresented { query.add(.tag(id)) } else { query.filter = .tag(id) }
+                            },
+                            onOpen: { open(recording, keyword: keyword) })
             .recordingRowActions(recording: recording, tags: rowTags, allTags: tags,
                                  onRename: { rename(recording) },
                                  onTagsPicker: { tagPicker = TagPickerRequest(mode: .apply(recordingID: recording.id)) },
@@ -601,6 +667,7 @@ struct LibraryView: View {
     /// Search opens the search field with the keyboard up; the field's own close button ends the search.
     private var searchButton: some View {
         GlassCircleButton(systemImage: "magnifyingglass", size: .large, accessibilityLabel: "Search") {
+            beginSearch()
             isSearchPresented = true
             Task { @MainActor in
                 await Task.yield()
@@ -745,12 +812,60 @@ struct LibraryView: View {
         }
     }
 
-    private func open(_ recording: Recording) {
+    /// Opens the transcript; with a search keyword that its transcript contains, Find in transcript shows the keyword
+    /// at its first match (round 3).
+    private func open(_ recording: Recording, keyword: String = "") {
         if recording.stage == .capturing {
             if env.recorder.recordingID == recording.id { router.isRecordingPresented = true }
             return
         }
+        if !keyword.isEmpty, KeywordExcerptCache.shared.excerpt(for: recording, keyword: keyword) != nil {
+            TranscriptCommands.openWithFind(recordingID: recording.id, text: keyword)
+        }
         router.showTranscript(recording.id)
+    }
+
+    // MARK: Search (round 3)
+
+    /// The chip bar's tag carries into the search as a Tag chip; the chip bar's own choice comes back afterwards.
+    private func beginSearch() {
+        filterBeforeSearch = query.filter
+        if case .tag(let id) = query.filter {
+            query.filter = .all
+            query.selectedTagIDs = [id]
+        }
+    }
+
+    /// Leaving search puts the Library back as it was: no filters, no keyword, the chip bar's choice.
+    private func endSearch() {
+        searchFocused = false
+        query.clearAll()
+        let before = filterBeforeSearch
+        if case .tag(let id) = before, tagsByID[id] == nil { query.filter = .all } else { query.filter = before }
+        appliedKeyword = ""
+        suggestionsDismissedFor = nil
+    }
+
+    /// While searching, in the chip bar's place: the filter row, then up to five suggestions for the typed words. (On
+    /// iOS 27 the field itself sits at the bottom, over the keyboard.)
+    private func searchBar(_ search: SearchContext) -> some View {
+        let suggestions = suggestionsDismissedFor == query.searchText ? [] : search.suggestions(query)
+        return VStack(spacing: 0) {
+            SearchFilterRow(query: $query, context: search)
+            if !suggestions.isEmpty {
+                SearchSuggestionList(suggestions: suggestions) { suggestion in
+                    withAnimation(reduceMotion ? nil : .snappy) { query.accept(suggestion) }
+                }
+                .padding(.bottom, 4)
+                .background(DS.Colour.ground)
+                .overlay(alignment: .bottom) {
+                    Rectangle().fill(DS.Colour.divider).frame(height: 0.5)
+                }
+                .transition(.opacity)
+            }
+        }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        .animation(reduceMotion ? nil : .snappy, value: suggestions.map(\.id))
     }
 
     private func record() {
@@ -948,12 +1063,15 @@ private struct LibrarySearch: ViewModifier {
     @Binding var text: String
     @Binding var isPresented: Bool
     var focused: FocusState<Bool>.Binding
+    /// Return: the typed words stay a search keyword (the suggestions hide).
+    var onSubmit: () -> Void = {}
 
     func body(content: Content) -> some View {
         if isActive {
             content
-                .searchable(text: $text, isPresented: $isPresented, placement: .librarySearch, prompt: "Search recordings")
+                .searchable(text: $text, isPresented: $isPresented, placement: .librarySearch, prompt: SearchCopy.fieldPrompt)
                 .searchFocused(focused)
+                .onSubmit(of: .search) { onSubmit() }
         } else {
             content
         }

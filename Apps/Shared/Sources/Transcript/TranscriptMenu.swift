@@ -84,6 +84,8 @@ struct TranscriptSearchBar: View {
     let onClose: () -> Void
     /// Bumped by ⌘F or the ⋯ item while the bar is already open: the field takes the focus again.
     var focusRequest: Int = 0
+    /// False when the bar opens already holding a Library search's keyword: the keyboard stays down.
+    var focusOnAppear = true
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -132,7 +134,7 @@ struct TranscriptSearchBar: View {
         }
         .padding(.horizontal, DS.Space.screenInset)
         .padding(.bottom, 6)
-        .onAppear { focused = true }
+        .onAppear { if focusOnAppear { focused = true } }
         .onChange(of: focusRequest) { focused = true }
     }
 

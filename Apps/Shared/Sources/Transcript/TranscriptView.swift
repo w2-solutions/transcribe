@@ -35,6 +35,8 @@ struct TranscriptView: View {
     @State private var query = ""
     @State private var hitIndex = 0
     @State private var searchFocusRequest = 0
+    /// False when Find was opened from a Library search result: the field shows the keyword without the keyboard.
+    @State private var findTakesFocus = true
     // Feedback
     @State private var toast: String?
     @State private var didCopy = false
@@ -74,7 +76,16 @@ struct TranscriptView: View {
         .toast(toast, systemImage: "checkmark", id: AX.Transcript.copiedToast)
         // While on screen this transcript shows the feedback for copies of its recording made anywhere (the Library
         // row, the Mac's menu commands) and takes the Mac's export and find requests.
-        .onAppear { TranscriptCommands.transcriptAppeared(recordingID) }
+        .onAppear {
+            TranscriptCommands.transcriptAppeared(recordingID)
+            // Opened from a Library search with a keyword on: Find shows it at its first match (round 3).
+            if let text = TranscriptCommands.takePendingFind(recordingID) {
+                Task { @MainActor in
+                    await Task.yield()
+                    openFind(text: text)
+                }
+            }
+        }
         .onDisappear { TranscriptCommands.transcriptDisappeared(recordingID) }
         .alert("Something went wrong", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -93,7 +104,7 @@ struct TranscriptView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.findRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
-            openFind()
+            if let text = note.userInfo?["text"] as? String { openFind(text: text) } else { openFind() }
         }
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.renameRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
@@ -358,7 +369,8 @@ struct TranscriptView: View {
                                     onPrevious: { stepHit(-1, total: hits.count) },
                                     onNext: { stepHit(1, total: hits.count) },
                                     onClose: { closeFind() },
-                                    focusRequest: searchFocusRequest)
+                                    focusRequest: searchFocusRequest,
+                                    focusOnAppear: findTakesFocus)
             }
         }
         .safeAreaBar(edge: .bottom) {
@@ -686,8 +698,19 @@ struct TranscriptView: View {
     // MARK: Find
 
     private func openFind() {
+        findTakesFocus = true
         withAnimation(reduceMotion ? nil : .snappy) { isSearching = true }
         searchFocusRequest += 1
+    }
+
+    /// Find already holding `text` (a search result opened with a keyword on): the bar shows the first match and its
+    /// count; the field does not take the focus, so the keyboard stays down and the transcript can be read.
+    private func openFind(text: String) {
+        findTakesFocus = false
+        withAnimation(reduceMotion ? nil : .snappy) {
+            isSearching = true
+            query = text
+        }
     }
 
     private func closeFind() {
