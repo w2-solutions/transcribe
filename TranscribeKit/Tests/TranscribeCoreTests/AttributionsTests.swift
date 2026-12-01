@@ -39,7 +39,6 @@ struct AttributionsTests {
         #expect(sparkle.url == "https://sparkle-project.org")
         #expect(sparkle.notes.contains("version 2.10.1"))
         #expect(Attributions.fullTextLicences.contains("MIT"))
-        #expect(Attributions.licenceURL(for: "MIT") == "https://github.com/sparkle-project/Sparkle/blob/2.10.1/LICENSE")
         let text = try #require(sparkle.licenceText)
         #expect(!text.isEmpty)
         #expect(text.hasPrefix("Copyright (c) 2006-2013 Andy Matuschak."))
@@ -52,6 +51,26 @@ struct AttributionsTests {
         #else
         #expect(!Attributions.all.contains { $0.id == "sparkle" })
         #endif
+    }
+
+    /// Dictation's fix learning (TranscribeKit, linked by both apps) adapts OpenWhispr's correction learner (MIT), whose
+    /// copyright and permission notice must ship with it.
+    @Test func openWhisprIsCreditedWithItsNoticeInBothApps() throws {
+        #expect(Attributions.requiredIDs.contains("openwhispr"))
+        let openWhispr = try #require(Attributions.all.first { $0.id == "openwhispr" })
+        #expect(openWhispr.licence == "MIT")
+        #expect(openWhispr.url == "https://github.com/OpenWhispr/openwhispr")
+        #expect(openWhispr.notes.contains("OpenWhispr Team"))
+        #expect(openWhispr.notes.contains("adapted, with changes"))
+        let text = try #require(openWhispr.licenceText)
+        #expect(text.hasPrefix("MIT License\n\nCopyright (c) 2024 OpenWhispr Team\n"))
+        #expect(text.contains("The above copyright notice and this permission notice shall be included in all"))
+        #expect(text.hasSuffix("OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."))
+    }
+
+    /// More than one entry is MIT, so the licence link is the MIT licence itself, not one project's file.
+    @Test func theMITLinkIsTheLicenceItself() {
+        #expect(Attributions.licenceURL(for: "MIT") == "https://opensource.org/license/mit")
     }
 
     @Test func modelSourcesMatchTheBrief() throws {
