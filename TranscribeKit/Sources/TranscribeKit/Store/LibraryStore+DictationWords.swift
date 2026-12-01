@@ -26,12 +26,12 @@ extension LibraryStore {
     }
 
     @discardableResult
-    public func learnDictationFix(heard: String, meant: String) throws -> DictationFix {
+    public func learnDictationFix(heard: String, meant: String) throws -> LearnedFix {
         let meantText = try DictationWordRules.validatedText(meant)
         let meantKey = DictationWordRules.key(meantText)
         let listed = try listedWord(key: meantKey)
         let word = try listed ?? insertDictationWord(meantText)
-        var fix = DictationFix(wordID: word.id, addedWord: listed == nil, learnedAlias: nil, droppedAliases: [])
+        var fix = LearnedFix(wordID: word.id, addedWord: listed == nil, learnedAlias: nil, droppedAliases: [])
         if let heardText = DictationWordRules.validatedAlias(heard) {
             let heardKey = DictationWordRules.key(heardText)
             let known = word.aliases.contains { DictationWordRules.key($0) == heardKey }

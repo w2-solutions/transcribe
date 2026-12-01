@@ -31,8 +31,8 @@ public struct DictationWordItem: Sendable, Equatable, Identifiable {
     public init(id: UUID, text: String, aliases: [String]) { self.id = id; self.text = text; self.aliases = aliases }
 }
 
-/// What `learnDictationFix` changed.
-public struct DictationFix: Sendable, Equatable {
+/// What `learnDictationFix` changed in the word list.
+public struct LearnedFix: Sendable, Equatable {
     /// The word the fix was for (listed before or added now).
     public var wordID: UUID
     /// Whether the word was added to the list by this fix.

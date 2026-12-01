@@ -107,7 +107,7 @@ struct DictationWordStoreTests {
 
     @Test func learningAFixAddsTheWordThenTheHeardFormAsAnAlias() throws {
         let fix = try store.learnDictationFix(heard: " Neve ", meant: "Niamh")
-        #expect(fix == DictationFix(wordID: DictationWordRules.id(forKey: "niamh"), addedWord: true, learnedAlias: "Neve",
+        #expect(fix == LearnedFix(wordID: DictationWordRules.id(forKey: "niamh"), addedWord: true, learnedAlias: "Neve",
                                     droppedAliases: []))
         clock.advance(60)
         let second = try store.learnDictationFix(heard: "Neeve", meant: "niamh")
@@ -142,7 +142,7 @@ struct DictationWordStoreTests {
 
     @Test func learningANinthAliasDropsTheOldest() throws {
         let heard = (1...DictationWordRules.maxAliasesPerWord + 1).map { "Heard\($0)" }
-        var last: DictationFix?
+        var last: LearnedFix?
         for h in heard {
             last = try store.learnDictationFix(heard: h, meant: "Niamh")
             clock.advance(1)

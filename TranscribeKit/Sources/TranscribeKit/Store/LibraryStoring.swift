@@ -109,7 +109,7 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// as its newest alias, unless `heard` has `meant`'s key, is already one of its aliases, or is not one word of at
     /// most `DictationWordRules.maxLength` characters. A ninth alias drops the oldest. Throws `DictationWordError` for
     /// an invalid `meant`, or `.listFull` when `meant` is new and the list is full; nothing changes then.
-    @discardableResult func learnDictationFix(heard: String, meant: String) throws -> DictationFix
+    @discardableResult func learnDictationFix(heard: String, meant: String) throws -> LearnedFix
     /// Removes one alias (matched by key) from the word: the Undo of a learned fix. Returns whether one was removed;
     /// false when the word or the alias is gone.
     @discardableResult func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool
@@ -150,7 +150,7 @@ public extension LibraryStoring {
         throw StoreError.notImplemented("addDictationWord")
     }
     func deleteDictationWord(id: UUID) throws { throw StoreError.notImplemented("deleteDictationWord") }
-    @discardableResult func learnDictationFix(heard: String, meant: String) throws -> DictationFix {
+    @discardableResult func learnDictationFix(heard: String, meant: String) throws -> LearnedFix {
         throw StoreError.notImplemented("learnDictationFix")
     }
     @discardableResult func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool {
