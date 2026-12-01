@@ -13,13 +13,14 @@ struct DictationWordListTests {
     let container: ModelContainer
     let store: LibraryStore
     let list: DictationWordList
+    let clock = TestClock()
 
     init() throws {
         container = try ModelContainerFactory.make(inMemory: true, url: nil)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wordlist-\(UUID().uuidString)",
                                                                                   isDirectory: true)
         store = LibraryStore(context: container.mainContext, paths: AppPaths(root: root),
-                             deviceIdentity: FixedDeviceIdentity("mac"), clock: TestClock().appClock,
+                             deviceIdentity: FixedDeviceIdentity("mac"), clock: clock.appClock,
                              localChannel: CaptureChannel.mac)
         list = DictationWordList(store: store)
     }
@@ -110,10 +111,12 @@ struct DictationWordListTests {
         #expect(list.words.map(\.aliases) == [[]])
     }
 
-    /// A ninth heard form pushes out the oldest; Undo removes the new one and learns the pushed-out one again, so the
-    /// word keeps the same eight (the restored one now counts as the newest).
+    static let eightForms = ["Neev", "Neeve", "Nieve", "Neave", "Neiv", "Neve", "Nive", "Neef"]
+
+    /// A ninth heard form pushes out the oldest; Undo removes the new one and puts the pushed-out one back in its old
+    /// place, so the word is as it was.
     @Test func undoBringsBackAHeardFormTheFixPushedOut() throws {
-        let old = ["Neev", "Neeve", "Nieve", "Neave", "Neiv", "Neve", "Nive", "Neef"]
+        let old = Self.eightForms
         for heard in old { try store.learnDictationFix(heard: heard, meant: "Niamh") }
         #expect(try store.dictationWords().first?.aliases == old)
 
@@ -121,9 +124,39 @@ struct DictationWordListTests {
         #expect(list.words.first?.aliases == Array(old.dropFirst()) + ["Nayve"])
 
         #expect(list.undoLastLearning() == nil)
-        let aliases = try #require(list.words.first?.aliases)
-        #expect(Set(aliases) == Set(old))
-        #expect(aliases.count == DictationWordRules.maxAliasesPerWord)
+        #expect(list.words.first?.aliases == old)
+    }
+
+    /// Delete wins over a fix, and a deleted word stays deleted everywhere: a fix pushes out the oldest of eight forms,
+    /// the word is deleted before Undo (in Settings, or by a delete from another Mac), and Undo does not add it back.
+    @Test func undoNeverBringsBackAWordDeletedSinceTheFix() throws {
+        for heard in Self.eightForms { try store.learnDictationFix(heard: heard, meant: "Niamh") }
+        #expect(list.learn([DictationFix(heard: "Nayve", meant: "Niamh", isExistingWord: true)])?.action == .undoLearnedWords)
+        let id = try #require(try store.dictationWords().first?.id)
+        try store.deleteDictationWord(id: id)
+
+        #expect(list.undoLastLearning() == nil)
+        let words = try store.dictationVocabulary()
+        #expect(words.isEmpty, "Undo re-created the deleted word: \(words)")
+    }
+
+    /// Undo never removes a form the word had before the fix. Sync keeps a record with more forms than this build's
+    /// cap as it came (`remoteApply`, "a build with a higher cap"); here a word with nine. One fix drops the two oldest
+    /// to get back to eight, and Undo puts both back, past the cap.
+    @Test func undoKeepsEveryFormOfAWordThatCameOverTheCap() throws {
+        try store.addDictationWord("Niamh")
+        let nine = Self.eightForms + ["Nayv"]
+        let word = try #require(try container.mainContext.fetch(FetchDescriptor<DictationWord>()).first)
+        word.learnedAliases = nine.enumerated().map { i, text in
+            LearnedAlias(text: text, learnedAt: clock.date.addingTimeInterval(Double(i)))
+        }
+        try container.mainContext.save()
+        clock.advance(60)
+
+        #expect(list.learn([DictationFix(heard: "Nayve", meant: "Niamh", isExistingWord: true)])?.action == .undoLearnedWords)
+        #expect(list.words.first?.aliases == Array(nine.dropFirst(2)) + ["Nayve"])
+        #expect(list.undoLastLearning() == nil)
+        #expect(list.words.first?.aliases == nine)
     }
 
     @Test func undoIsUsedOnce() throws {

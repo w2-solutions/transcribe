@@ -36,28 +36,13 @@ public struct LearnedDictationFix: Equatable, Sendable {
     public var changedSomething: Bool { result.addedWord || result.learnedAlias != nil }
 }
 
-/// How the notice's Undo reverses one learning (`DictationWordList.learn`).
+/// How the notice's Undo reverses one learning (`DictationWordList.learn`): each fix through the store's
+/// `undoLearnedFix`, which takes back only what that fix wrote, and only while it is unchanged.
 public enum LearnedFixUndo {
-    public enum Step: Equatable, Sendable {
-        /// The fix added the word: delete it, with every misheard form learned since.
-        case deleteWord(UUID)
-        /// The fix taught a listed word a misheard form: remove it.
-        case removeAlias(String, wordID: UUID)
-        /// A misheard form the fix pushed out to keep `DictationWordRules.maxAliasesPerWord`: learn it again. It comes
-        /// back as the word's newest form (the store keeps no way to put it back in its old place).
-        case restoreAlias(heard: String, meant: String)
-    }
-
-    /// The steps that reverse `learned`, newest fix first, so a word the same Copy added is deleted after the forms
-    /// learned on it since. A fix that changed nothing has no step.
-    public static func plan(_ learned: [LearnedDictationFix]) -> [Step] {
-        learned.reversed().flatMap { item -> [Step] in
-            let result = item.result
-            if result.addedWord { return [.deleteWord(result.wordID)] }
-            guard let alias = result.learnedAlias else { return [] }
-            return [.removeAlias(alias, wordID: result.wordID)]
-                + result.droppedAliases.map { .restoreAlias(heard: $0, meant: item.fix.meant) }
-        }
+    /// The fixes to undo, newest first, so a word the same Copy added is looked at after the forms learned on it
+    /// since. A fix that changed nothing is left out.
+    public static func plan(_ learned: [LearnedDictationFix]) -> [LearnedFix] {
+        learned.reversed().filter(\.changedSomething).map(\.result)
     }
 }
 

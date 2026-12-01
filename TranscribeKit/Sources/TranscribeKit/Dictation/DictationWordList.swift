@@ -14,8 +14,9 @@ public final class DictationWordList {
     public private(set) var words: [DictationWordItem] = []
 
     @ObservationIgnored private let store: any LibraryStoring
-    /// How to undo the last learning that changed something, until Undo uses it or another one replaces it.
-    @ObservationIgnored private var pendingUndo: [LearnedFixUndo.Step] = []
+    /// The fixes of the last learning that changed something (`LearnedFixUndo.plan`), until Undo uses them or another
+    /// learning replaces them.
+    @ObservationIgnored private var pendingUndo: [LearnedFix] = []
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "dictation")
 
     public init(store: any LibraryStoring) { self.store = store }
@@ -89,19 +90,15 @@ public final class DictationWordList {
         return DictationWordsCopy.learnFailedNotice(word: first.fix.meant, count: refused.count, error: first.error)
     }
 
-    /// The notice's Undo: reverses the last learning, once. Returns a problem notice when a step failed (the others
-    /// still run), else nil.
+    /// The notice's Undo: reverses the last learning, once, each fix through `undoLearnedFix`, newest first. Returns a
+    /// problem notice when undoing a fix failed (the others still run), else nil.
     public func undoLastLearning() -> HUDMessage? {
-        let steps = pendingUndo
+        let fixes = pendingUndo
         pendingUndo = []
         var failure: (any Error)?
-        for step in steps {
+        for fix in fixes {
             do {
-                switch step {
-                case .deleteWord(let id): try store.deleteDictationWord(id: id)
-                case .removeAlias(let alias, let id): try store.removeDictationAlias(alias, fromWord: id)
-                case .restoreAlias(let heard, let meant): try store.learnDictationFix(heard: heard, meant: meant)
-                }
+                try store.undoLearnedFix(fix)
             } catch {
                 Self.log.error("Couldn't undo a learned fix: \(String(describing: error), privacy: .public)")
                 if failure == nil { failure = error }

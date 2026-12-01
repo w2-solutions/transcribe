@@ -107,12 +107,18 @@ public protocol LibraryStoring: AnyObject, Sendable {
     func deleteDictationWord(id: UUID) throws
     /// Learns from the user fixing a dictated `heard` to `meant`: adds `meant` when its key is not listed, then `heard`
     /// as its newest alias, unless `heard` has `meant`'s key, is already one of its aliases, or is not one word of at
-    /// most `DictationWordRules.maxLength` characters. A ninth alias drops the oldest. Throws `DictationWordError` for
-    /// an invalid `meant`, or `.listFull` when `meant` is new and the list is full; nothing changes then.
+    /// most `DictationWordRules.maxLength` characters. A ninth alias drops the oldest. The clock is read once, for the
+    /// new word's dates and the alias's time (`LearnedFix.learnedAt`). Throws `DictationWordError` for an invalid
+    /// `meant`, or `.listFull` when `meant` is new and the list is full; nothing changes then.
     @discardableResult func learnDictationFix(heard: String, meant: String) throws -> LearnedFix
-    /// Removes one alias (matched by key) from the word: the Undo of a learned fix. Returns whether one was removed;
-    /// false when the word or the alias is gone.
-    @discardableResult func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool
+    /// The Undo of one learned fix: takes back only what the fix wrote, and only while it is unchanged, so a word or a
+    /// form another device had (merged in by sync since) stays. In order: nothing when the word is gone (Undo never
+    /// adds a word back); the learned alias is removed only while the word has it (by key) with the fix's time, to the
+    /// millisecond as sync stores it; each alias the fix pushed out goes back with its own time, in its place among
+    /// the others (oldest first), unless the word has it again, with no trimming, so a word that had more than
+    /// `DictationWordRules.maxAliasesPerWord` gets them all back; and a word the fix added is deleted only while its
+    /// `createdAt` is still the fix's time (to the millisecond) and it has no alias left. Ends in at most one save.
+    func undoLearnedFix(_ fix: LearnedFix) throws
     /// The word list as the speech engine takes it, in display order, each word's aliases oldest first.
     func dictationVocabulary() throws -> [VocabularyTerm]
 
@@ -153,8 +159,6 @@ public extension LibraryStoring {
     @discardableResult func learnDictationFix(heard: String, meant: String) throws -> LearnedFix {
         throw StoreError.notImplemented("learnDictationFix")
     }
-    @discardableResult func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool {
-        throw StoreError.notImplemented("removeDictationAlias")
-    }
+    func undoLearnedFix(_ fix: LearnedFix) throws { throw StoreError.notImplemented("undoLearnedFix") }
     func dictationVocabulary() throws -> [VocabularyTerm] { throw StoreError.notImplemented("dictationVocabulary") }
 }

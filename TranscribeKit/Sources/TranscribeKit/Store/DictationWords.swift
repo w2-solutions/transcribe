@@ -31,7 +31,7 @@ public struct DictationWordItem: Sendable, Equatable, Identifiable {
     public init(id: UUID, text: String, aliases: [String]) { self.id = id; self.text = text; self.aliases = aliases }
 }
 
-/// What `learnDictationFix` changed in the word list.
+/// What `learnDictationFix` changed in the word list: what its Undo (`undoLearnedFix`) may take back or put back.
 public struct LearnedFix: Sendable, Equatable {
     /// The word the fix was for (listed before or added now).
     public var wordID: UUID
@@ -39,10 +39,15 @@ public struct LearnedFix: Sendable, Equatable {
     public var addedWord: Bool
     /// The heard form learned as a new alias; nil when none was (see `learnDictationFix`).
     public var learnedAlias: String?
-    /// The oldest aliases dropped to keep `DictationWordRules.maxAliasesPerWord`, oldest first; empty when none was.
-    public var droppedAliases: [String]
-    public init(wordID: UUID, addedWord: Bool, learnedAlias: String?, droppedAliases: [String]) {
-        self.wordID = wordID; self.addedWord = addedWord; self.learnedAlias = learnedAlias; self.droppedAliases = droppedAliases
+    /// The oldest aliases dropped to keep `DictationWordRules.maxAliasesPerWord`, oldest first, each with when it was
+    /// learned; empty when none was.
+    public var droppedAliases: [LearnedAlias]
+    /// The store's clock at the fix, read once: the added word's `createdAt` and `editedAt`, and the learned alias's
+    /// time.
+    public var learnedAt: Date
+    public init(wordID: UUID, addedWord: Bool, learnedAlias: String?, droppedAliases: [LearnedAlias], learnedAt: Date) {
+        self.wordID = wordID; self.addedWord = addedWord; self.learnedAlias = learnedAlias
+        self.droppedAliases = droppedAliases; self.learnedAt = learnedAt
     }
 }
 
