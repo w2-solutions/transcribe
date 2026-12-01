@@ -96,6 +96,26 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// Deletes the label the group shows, and only that one. Same `StoreError.groupChanged` check.
     func removeGroupLabel(_ ref: SampleGroupRef) throws
 
+    // MARK: Dictation words
+    /// The word list for display: by text, case-insensitively, then by key.
+    func dictationWords() throws -> [DictationWordItem]
+    /// Adds `text`, trimmed, as a word. Returns the word as stored: the one already listed when its key
+    /// (`DictationWordRules.key`) is, which nothing changes. Throws `DictationWordError` (`.empty`, `.multipleLines`,
+    /// `.tooLong`, or `.listFull` for a new word when the list holds `DictationWordRules.maxWords`).
+    @discardableResult func addDictationWord(_ text: String) throws -> DictationWordItem
+    /// Deletes the word; nothing when it is gone.
+    func deleteDictationWord(id: UUID) throws
+    /// Learns from the user fixing a dictated `heard` to `meant`: adds `meant` when its key is not listed, then `heard`
+    /// as its newest alias, unless `heard` has `meant`'s key, is already one of its aliases, or is not one word of at
+    /// most `DictationWordRules.maxLength` characters. A ninth alias drops the oldest. Throws `DictationWordError` for
+    /// an invalid `meant`, or `.listFull` when `meant` is new and the list is full; nothing changes then.
+    @discardableResult func learnDictationFix(heard: String, meant: String) throws -> DictationFix
+    /// Removes one alias (matched by key) from the word: the Undo of a learned fix. Returns whether one was removed;
+    /// false when the word or the alias is gone.
+    @discardableResult func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool
+    /// The word list as the speech engine takes it, in display order, each word's aliases oldest first.
+    func dictationVocabulary() throws -> [VocabularyTerm]
+
     // MARK: Diagnostics
     /// JSON of match scores and decisions for tuning: no names, titles, text or vectors.
     func matchingLog() throws -> String
@@ -123,4 +143,18 @@ public extension LibraryStoring {
     func removeGroupLabel(_ ref: SampleGroupRef) throws {
         throw StoreError.notImplemented("removeGroupLabel")
     }
+
+    /// Stores that do not keep a word list (test doubles) throw.
+    func dictationWords() throws -> [DictationWordItem] { throw StoreError.notImplemented("dictationWords") }
+    @discardableResult func addDictationWord(_ text: String) throws -> DictationWordItem {
+        throw StoreError.notImplemented("addDictationWord")
+    }
+    func deleteDictationWord(id: UUID) throws { throw StoreError.notImplemented("deleteDictationWord") }
+    @discardableResult func learnDictationFix(heard: String, meant: String) throws -> DictationFix {
+        throw StoreError.notImplemented("learnDictationFix")
+    }
+    @discardableResult func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool {
+        throw StoreError.notImplemented("removeDictationAlias")
+    }
+    func dictationVocabulary() throws -> [VocabularyTerm] { throw StoreError.notImplemented("dictationVocabulary") }
 }

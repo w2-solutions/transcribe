@@ -1175,3 +1175,18 @@ public extension TranscribeSchemaV6.VoiceGroupLabel {
     /// unreadable or do not divide into whole vectors.
     var anchors: [VoiceVector] { VoiceVector.unpacked(anchorVectorData, dimension: anchorDimension) }
 }
+public extension TranscribeSchemaV6.DictationWord {
+    /// The aliases with when each was learned, oldest first. A missing time (arrays of unequal length) reads as the
+    /// word's creation; setting writes both arrays, index for index.
+    var learnedAliases: [LearnedAlias] {
+        get {
+            aliases.enumerated().map { i, text in
+                LearnedAlias(text: text, learnedAt: i < aliasLearnedAt.count ? aliasLearnedAt[i] : createdAt)
+            }
+        }
+        set {
+            aliases = newValue.map(\.text)
+            aliasLearnedAt = newValue.map(\.learnedAt)
+        }
+    }
+}
