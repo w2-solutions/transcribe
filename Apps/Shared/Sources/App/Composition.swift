@@ -17,7 +17,8 @@ import TranscribeFakes
         let prepareLog = config.uiTesting || config.useFakeEngine ? nil : paths.prepareLogURL
         var engine: any SpeechEngine = FluidSpeechEngine(modelsRoot: Self.modelsRoot(),
                                                          fetcher: Self.modelsFetcher(config: config),
-                                                         prepareLog: prepareLog, activity: activity)
+                                                         prepareLog: prepareLog, activity: activity,
+                                                         keywordModelsDirectory: Self.keywordModelsDirectory())
         var seeder: AppEnvironment.Seeder? = nil
         var alwaysOnSeeder: AppEnvironment.AlwaysOnSeeder? = nil
         #if DEBUG
@@ -163,6 +164,16 @@ import TranscribeFakes
         }
         #endif
         return FluidModelPaths.bundledRoot()
+    }
+
+    /// The keyword model for dictation word boosting: the Mac app's bundled parakeet-ctc-110m when the build has it.
+    /// Nil on the iPhone (no dictation) and in a Mac build without the folder, whose dictation is then unboosted.
+    static func keywordModelsDirectory() -> URL? {
+        #if os(macOS)
+        DictationBoosting.bundledModelsDirectory()
+        #else
+        nil
+        #endif
     }
 
     /// Prototype: an iPhone build whose models are an asset pack, not files in the app, gets them through this

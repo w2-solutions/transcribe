@@ -16,8 +16,8 @@ public protocol DictationOutput: AnyObject {
     func copy(_ text: String, reason: CopyReason) -> DeliveryOutcome
 }
 
-/// Runs one dictation at a time (Mac): the capture gate, the microphone, the exclusive engine hold, Parakeet, and the
-/// hand-off to `DictationOutput`. `DictationMachine.reduce` decides every step; this class runs the effects and feeds
+/// Runs one dictation at a time (Mac): the capture gate, the microphone, the exclusive engine hold, Parakeet (rescored
+/// towards the user's word list when the engine can), and the hand-off to `DictationOutput`. `DictationMachine.reduce` decides every step; this class runs the effects and feeds
 /// their results back.
 ///
 /// Rules it keeps:
@@ -73,6 +73,7 @@ public final class DictationController {
     @ObservationIgnored private let gate: CaptureGate
     @ObservationIgnored private let output: any DictationOutput
     @ObservationIgnored private let isMeetingActive: @MainActor () -> Bool
+    @ObservationIgnored private let vocabulary: @MainActor () -> [VocabularyTerm]
     @ObservationIgnored private let now: @MainActor () -> ContinuousClock.Instant
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
 
@@ -105,14 +106,17 @@ public final class DictationController {
     @ObservationIgnored private var queued: [(DictationMachine.Event, UUID?)] = []
     @ObservationIgnored private var draining = false
 
+    /// `vocabulary` is the user's word list, read once per dictation when its transcription starts; the engine rescores
+    /// the dictation towards it when it can. The default is no word list.
     public init(engine: any SpeechEngine, coordinator: ProcessingCoordinator, models: ModelManager, settings: AppSettings,
                 paths: AppPaths, gate: CaptureGate, output: any DictationOutput,
                 isMeetingActive: @escaping @MainActor () -> Bool,
+                vocabulary: @escaping @MainActor () -> [VocabularyTerm] = { [] },
                 now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
                 sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.engine = engine; self.coordinator = coordinator; self.models = models; self.settings = settings
         self.paths = paths; self.gate = gate; self.output = output; self.isMeetingActive = isMeetingActive
-        self.now = now; self.sleep = sleep
+        self.vocabulary = vocabulary; self.now = now; self.sleep = sleep
     }
 
     /// A shortcut, Esc, or the Mac going to sleep or locking (`systemSleep`: the text is then only copied).
@@ -419,11 +423,13 @@ public final class DictationController {
         let engine = self.engine
         let language = settings.language
         let removeFillers = settings.removeFillers
+        let vocabulary = self.vocabulary()
         transcribeTask = track {
             // Never call the model without the hold.
             guard await holding?.value != nil, current == self.attempt else { return }
             do {
-                let words = try await engine.transcribe(url, language: language, progress: { _ in })
+                let words = try await engine.transcribe(url, language: language, vocabulary: vocabulary,
+                                                        progress: { _ in })
                 guard current == self.attempt else { return }
                 self.send(.transcribed(DictationText.format(words, removeFillers: removeFillers)), for: current)
             } catch {
