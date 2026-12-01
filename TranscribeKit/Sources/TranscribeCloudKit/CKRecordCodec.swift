@@ -77,6 +77,9 @@ public struct CKRecordCodec: Sendable {
         case .groupLabel:
             k = ["profileID": .string, "text": .string, "createdAt": .dateMillis, "editedAt": .dateMillis,
                  "embeddingModelKey": .string, "captureChannel": .string, "anchor": .bytes, "anchorDimension": .int]
+        case .dictationWord:
+            k = ["key": .string, "text": .string, "createdAt": .dateMillis, "editedAt": .dateMillis, "aliases": .strings,
+                 "aliasLearnedAt": .doubles]
         case .audio:
             k = ["bytes": .int, "sha256": .string, "format": .string, "duration": .double]
         }

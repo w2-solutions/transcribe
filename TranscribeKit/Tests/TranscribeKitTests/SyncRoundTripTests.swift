@@ -50,6 +50,14 @@ extension SyncSuites {
             d.context.insert(label)
             label.editedAt = Date(timeIntervalSince1970: 1_763_500_062.999_6)
             label.profile = sample.profile
+            // A dictation word with two aliases, and one without, with sub-millisecond dates.
+            let word = try d.store.addDictationWord("Niamh")
+            _ = try d.store.learnDictationFix(heard: "Neve", meant: "Niamh")
+            _ = try d.store.learnDictationFix(heard: "Nieve", meant: "Niamh")
+            _ = try d.store.addDictationWord("Sinéad")
+            let niamh = try #require(try d.context.fetch(FetchDescriptor<DictationWord>()).first { $0.id == word.id })
+            niamh.createdAt = Date(timeIntervalSince1970: 1_763_500_003.000_7)
+            niamh.learnedAliases = niamh.learnedAliases.map { LearnedAlias(text: $0.text, learnedAt: $0.learnedAt.addingTimeInterval(0.000_3)) }
             // A recording with no transcript, title or folder.
             let r3 = try d.record([])
             _ = try d.store.finishWithoutMatching(id: r3, document: nil, noSpeech: true)

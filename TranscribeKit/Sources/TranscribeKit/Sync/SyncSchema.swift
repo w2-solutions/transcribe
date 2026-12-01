@@ -24,7 +24,7 @@ public enum SyncSchema {
         public static let ident = "ident", stats = "stats", label = "label", rejected = "rejected"
         // VoiceProfile (meta is shared)
         public static let name = "name", me = "me", auto = "auto", colour = "colour", model = "model"
-        // VoiceSample, VoiceNegative, VoiceGroupLabel
+        // VoiceSample, VoiceNegative, VoiceGroupLabel, DictationWord
         public static let body = "body"
     }
 
@@ -64,6 +64,10 @@ public enum SyncSchema {
             // One group: a Save writes the text, the date and the anchor together, so they never merge apart.
             [Group.body: ["profileID", "text", "createdAt", "editedAt", "embeddingModelKey", "captureChannel", "anchor",
                           "anchorDimension"]]
+        case .dictationWord:
+            // One group: when both devices changed a word, `MergePolicy` merges it whole (aliases united, the newer
+            // spelling kept). `aliasLearnedAt` holds each alias's learned time in milliseconds, index for index.
+            [Group.body: ["key", "text", "createdAt", "editedAt", "aliases", "aliasLearnedAt"]]
         case .audio:
             // Write-once: the marker never changes after its create.
             AudioMarker.groups
@@ -88,7 +92,7 @@ public enum SyncSchema {
         case .recording: ["folderID": .folder]
         case .speaker: ["recordingID": .recording, "profileID": .profile]
         case .sample, .negative, .groupLabel: ["profileID": .profile]
-        case .profile, .folder: [:]
+        case .profile, .folder, .dictationWord: [:]
         case .audio: [:]   // the record name carries the recording id
         }
     }

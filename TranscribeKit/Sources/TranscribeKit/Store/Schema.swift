@@ -863,8 +863,9 @@ public enum TranscribeSchemaV5: VersionedSchema {
 }
 
 /// V5 plus the dictation word list (`DictationWord`): the words Mac dictation is steered toward, each with the
-/// misheard forms learned from the user's fixes. Nothing else changes, so the V5 → V6 upgrade is lightweight and
-/// changes no other model's sync hashes.
+/// misheard forms learned from the user's fixes, and one optional field on the account row,
+/// `SyncAccountState.dictationWordsReplayed` (nil after the upgrade). Nothing else changes, so the V5 → V6 upgrade is
+/// lightweight and changes no synced model's hashes.
 public enum TranscribeSchemaV6: VersionedSchema {
     public static var versionIdentifier: Schema.Version { Schema.Version(6, 0, 0) }
     public static var models: [any PersistentModel.Type] {
@@ -1042,6 +1043,11 @@ public enum TranscribeSchemaV6: VersionedSchema {
         public var pausedReasonRaw: String?                 // SyncPauseReason
         public var lastFetchAt: Date?
         public var lastSendAt: Date?
+        /// True once the change tokens are known to include `DictationWord` records: set when sync starts with no
+        /// engine state (it fetches every record type) or after the one-off fetch of word records
+        /// (`SyncCoordinator.replayDictationWordsIfNeeded`). nil in a row upgraded from V5, whose tokens an older
+        /// build may have moved past word records it could not read.
+        public var dictationWordsReplayed: Bool?
 
         public init() { self.key = "default"; self.zoneReady = false }
     }

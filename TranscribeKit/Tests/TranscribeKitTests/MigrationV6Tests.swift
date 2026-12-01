@@ -65,6 +65,8 @@ struct MigrationV6Tests {
             #expect(rows.first { $0.entityID == V5FixtureWriter.ID.deletedSample }?.pending == .delete)
             let account = try #require(try context.fetch(FetchDescriptor<SyncAccountState>()).first)
             #expect(account.engineState == V5FixtureWriter.engineState && account.pausedReason == nil)
+            // Its tokens came from a build without dictation words, so the one-off word fetch is still to run.
+            #expect(account.dictationWordsReplayed == nil)
             let speakers = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<RecordingSpeaker>()).map { ($0.id, $0) })
             #expect(speakers[V5FixtureWriter.ID.speakerB1]?.source == .mic && speakers[V5FixtureWriter.ID.speakerB2]?.source == .system)
             #expect(speakers[V5FixtureWriter.ID.speakerA1]?.captureSource == nil)
@@ -80,7 +82,8 @@ struct MigrationV6Tests {
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
 
-    /// V6 adds only a new model, so every record's projected hashes still equal the base hashes the V5 build agreed
+    /// V6 adds a new model and one field on the account row (which never syncs), so every record's projected hashes
+    /// still equal the base hashes the V5 build agreed
     /// with the server, speakers with a capture source and labels included. A full scan right after the upgrade
     /// queues only what was already pending.
     @Test func upgradeQueuesNothingToSync() async throws {
@@ -108,7 +111,7 @@ struct MigrationV6Tests {
         #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 16)
     }
 
-    @Test func v6AddsOnlyTheWordEntity() throws {
+    @Test func v6AddsTheWordEntityAndTheReplayMarker() throws {
         let (root, storeURL, _) = try copyV5Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
@@ -116,8 +119,16 @@ struct MigrationV6Tests {
         let v5 = try V5FixtureWriter.v5VersionHashes()
         #expect(hashes == (try Self.v6VersionHashes()))
         #expect(Set(hashes.keys) == Set(v5.keys).union(["DictationWord"]))
-        // Every V5 entity is exactly as it was.
-        for (entity, hash) in v5 { #expect(hashes[entity] == hash, "\(entity)") }
+        // Every V5 entity is exactly as it was, except the account row, which gains one optional field.
+        for (entity, hash) in v5 where entity != "SyncAccountState" { #expect(hashes[entity] == hash, "\(entity)") }
+        #expect(hashes["SyncAccountState"] != v5["SyncAccountState"])
+        let fields = { (schema: Schema) in
+            Dictionary(uniqueKeysWithValues: (schema.entitiesByName["SyncAccountState"]?.attributes ?? []).map { ($0.name, $0.isOptional) })
+        }
+        let before = fields(Schema(versionedSchema: TranscribeSchemaV5.self))
+        let after = fields(Schema(versionedSchema: TranscribeSchemaV6.self))
+        #expect(after.filter { before[$0.key] == nil } == ["dictationWordsReplayed": true])
+        #expect(after.filter { before[$0.key] != nil } == before)
     }
 
     // MARK: Backup and marker

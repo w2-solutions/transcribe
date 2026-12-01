@@ -102,4 +102,30 @@ public enum DictationWordRules {
         out.removeFirst(overflow)
         return (out, dropped)
     }
+
+    /// One word's synced values, as a merge sees them.
+    struct WordValue: Equatable {
+        var text: String
+        var createdAt: Date
+        var editedAt: Date
+        var aliases: [LearnedAlias]
+    }
+
+    /// A word both devices changed since they last agreed (sync's `MergePolicy.Action.mergeWord`). Aliases are the
+    /// union of both sides: one per key (the earlier learned is kept; learned at the same moment, the text that sorts
+    /// first), oldest first by learned time then key, and only the newest `maxAliasesPerWord`. The spelling is the
+    /// newer edit's (`editedAt`; on a tie the text that sorts first), and the creation is the earlier. The result does
+    /// not depend on which side is local, so two devices merging at once write the same word.
+    static func merged(_ a: WordValue, _ b: WordValue) -> WordValue {
+        var byKey: [String: LearnedAlias] = [:]
+        for alias in a.aliases + b.aliases {
+            let k = key(alias.text)
+            if let kept = byKey[k], (kept.learnedAt, kept.text) <= (alias.learnedAt, alias.text) { continue }
+            byKey[k] = alias
+        }
+        let union = byKey.sorted { ($0.value.learnedAt, $0.key) < ($1.value.learnedAt, $1.key) }.map(\.value)
+        let spelling = (a.editedAt, b.text) > (b.editedAt, a.text) ? a : b
+        return WordValue(text: spelling.text, createdAt: min(a.createdAt, b.createdAt), editedAt: spelling.editedAt,
+                         aliases: Array(union.suffix(maxAliasesPerWord)))
+    }
 }
