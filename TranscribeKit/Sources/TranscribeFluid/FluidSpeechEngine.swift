@@ -739,7 +739,7 @@ public actor FluidSpeechEngine: SpeechEngine {
     // MARK: Dictation boosting
 
     /// Starts the keyword model's load once in the process, in the background: its first Neural Engine compile takes
-    /// about 15 s (M5 Pro, 2026-12-01) and did not slow a transcription running beside it, so nothing waits for it.
+    /// 11 to 17 s (M5 Pro, 2026-12-01) and did not slow a transcription running beside it, so nothing waits for it.
     private func startKeywordLoad() {
         guard let directory = keywordModelsDirectory, keywordLoad == nil else { return }
         keywordLoad = Task { await self.loadKeywordModels(from: directory) }

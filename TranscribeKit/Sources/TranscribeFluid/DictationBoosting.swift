@@ -25,7 +25,8 @@ public enum DictationBoosting {
 
     /// Cautious thresholds, because a wrong replacement costs more than a miss in dictation: the term gets no head
     /// start over the heard words (cbw 0) and a span must be at least 0.7 similar to it. On 295 synthetic clips
-    /// FluidAudio's defaults fixed more terms but replaced correct words; these replaced none.
+    /// (2026-12-01) FluidAudio's defaults fixed 90 of 163 misheard terms but changed 24 of 125 control clips; these
+    /// fixed 36 and changed 2.
     static let thresholds = VocabularyBoostingSession.Thresholds(cbw: 0, minSimilarity: 0.7)
 
     /// FluidAudio's vocabulary for the user's terms: each term with its misheard forms as aliases.
