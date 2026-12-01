@@ -204,9 +204,13 @@ final class SpyOutput: DictationOutput {
 @MainActor
 final class MeetingFlag { var active = false }
 
-/// The word list a test hands the controller; it can change it mid-dictation.
+/// The word list a test hands the controller; it can change it mid-dictation. `provider`, when set, answers instead
+/// of `terms` (a `DictationWordList`'s `vocabulary`, as the Mac app wires it).
 @MainActor
-final class WordList { var terms: [VocabularyTerm] = [] }
+final class WordList {
+    var terms: [VocabularyTerm] = []
+    var provider: (@MainActor () -> [VocabularyTerm])?
+}
 
 /// A dictation controller over a real coordinator and in-memory store, the spy engine (instant fake speed), a spy
 /// output and a manual clock.
@@ -245,7 +249,8 @@ final class DictationRig {
         if wordList {
             controller = DictationController(engine: engine, coordinator: coordinator, models: models, settings: settings,
                                              paths: h.paths, gate: gate, output: output,
-                                             isMeetingActive: { meeting.active }, vocabulary: { words.terms },
+                                             isMeetingActive: { meeting.active },
+                                             vocabulary: { words.provider?() ?? words.terms },
                                              now: { clock.now }, sleep: { try await clock.sleep($0) })
         } else {
             controller = DictationController(engine: engine, coordinator: coordinator, models: models, settings: settings,

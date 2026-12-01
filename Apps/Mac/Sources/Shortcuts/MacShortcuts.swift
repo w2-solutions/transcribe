@@ -14,6 +14,8 @@ final class MacShortcuts {
     let settings: ShortcutSettings
     let permissions: ShortcutPermissions
     let dictation: DictationController
+    /// The dictation word list: dictation reads it as its vocabulary; Settings and the correction panel change it.
+    let wordList: DictationWordList
     let hud: HUDPresenter
     let opener: MacWindowOpener
     let center: ShortcutCenter
@@ -60,9 +62,14 @@ final class MacShortcuts {
         simulatedOutput = simulated
         let output: any DictationOutput = simulated ?? PasteService(permissions: permissions)
         self.output = output
+        // Dictation reads the list from the library when each transcription starts; a list that cannot be read gives
+        // no terms, so dictation never fails because of it.
+        let wordList = DictationWordList(store: env.store)
+        self.wordList = wordList
         let dictation = DictationController(engine: env.engine, coordinator: env.coordinator, models: env.models,
                                             settings: env.settings, paths: env.paths, gate: env.captureGate,
-                                            output: output, isMeetingActive: { [env] in env.recorder.isActive })
+                                            output: output, isMeetingActive: { [env] in env.recorder.isActive },
+                                            vocabulary: { wordList.vocabulary() })
         self.dictation = dictation
         let hud = HUDPresenter()
         self.hud = hud
@@ -101,6 +108,7 @@ final class MacShortcuts {
             case .openMicSettings: permissions.openPane(.microphone)
             case .openApp: opener.showApp()
             case .openShortcutSettings: self?.showShortcutSettings()
+            case .undoLearnedWords: if let problem = wordList.undoLastLearning() { hud.show(problem) }
             }
         }
     }
