@@ -7,10 +7,11 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// Opens the committed V4 library (`Fixtures/V4Library`, written by `V4FixtureWriter`; 0.3.3 runs V4 on the iPhone and
-/// the Mac) under schema V5. Nothing may be lost, group labels included, the sync state must come through byte for
-/// byte so the upgrade sends nothing, every speaker reads as heard on the microphone, and the one-time pre-V5 backup
-/// is taken exactly once. Older libraries reach V5 through `MigrationTests`, `MigrationV3Tests` and `MigrationV4Tests`.
-@Suite("Store migration to V5")
+/// the Mac) under the current schema, through V5. Nothing may be lost, group labels included, the sync state must come
+/// through byte for byte so the upgrade sends nothing, every speaker reads as heard on the microphone, and the one-time
+/// backup is taken exactly once. Older libraries come through `MigrationTests`, `MigrationV3Tests` and
+/// `MigrationV4Tests`; the current version's own checks (the marker, a fresh install) are in `MigrationV6Tests`.
+@Suite("Store migration through V5")
 @MainActor
 struct MigrationV5Tests {
     typealias Manifest = V4FixtureWriter.Manifest
@@ -28,7 +29,7 @@ struct MigrationV5Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The current schema's entity hashes.
+    /// The frozen V5 schema's entity hashes.
     static func v5VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV5.self))
     }
@@ -50,7 +51,7 @@ struct MigrationV5Tests {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             let context = container.mainContext
 
-            // Every manifest row round-trips through the current (V5) types, labels and sync rows included.
+            // Every manifest row round-trips through the current types, labels and sync rows included.
             let readBack = try Self.manifest(context)
             #expect(readBack == expected)
             #expect(expected.counts.syncRecords == 16 && expected.counts.groupLabels == 1)
@@ -77,15 +78,16 @@ struct MigrationV5Tests {
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a V5 store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v5VersionHashes()))
+        // The store on disk is now a store of the current schema, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV6Tests.v6VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
 
-    /// V5 adds a speaker field that is nil for every V4 speaker, so every record's projected hashes still equal the
-    /// base hashes the V4 build agreed with the server, labels included. A full scan right after the upgrade queues
-    /// only what was already pending. (When the speaker's sync fields gain `captureSource`, nil must not change them.)
+    /// V5 adds a speaker field that is nil for every V4 speaker, and V6 adds only a new model, so every record's
+    /// projected hashes still equal the base hashes the V4 build agreed with the server, labels included. A full scan
+    /// right after the upgrade queues only what was already pending. (`captureSource` is in the speaker's sync fields:
+    /// nil must not change them.)
     @Test func upgradeQueuesNothingToSync() async throws {
         let (root, storeURL, _) = try copyV4Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -111,13 +113,14 @@ struct MigrationV5Tests {
         #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 16)
     }
 
-    @Test func onDiskHashesAreV5() throws {
+    @Test func v5AddsOnlyTheSpeakerField() throws {
         let (root, storeURL, _) = try copyV4Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        let hashes = try MigrationTests.versionHashes(at: storeURL)
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV6Tests.v6VersionHashes()))
+        // The frozen V5 schema against the frozen V4 schema.
+        let hashes = try Self.v5VersionHashes()
         let v4 = try V4FixtureWriter.v4VersionHashes()
-        #expect(hashes == (try Self.v5VersionHashes()))
         #expect(Set(hashes.keys) == Set(v4.keys))
         // Only the speaker (a new attribute) changed shape; every other V4 entity is exactly as it was.
         for (entity, hash) in v4 where entity != "RecordingSpeaker" { #expect(hashes[entity] == hash, "\(entity)") }
@@ -135,12 +138,13 @@ struct MigrationV5Tests {
             #expect(speakers.count == expected.counts.speakers)
             #expect(speakers.allSatisfy { $0.captureSource == nil && $0.source == .mic })
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v5VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV6Tests.v6VersionHashes()))
     }
 
     // MARK: Backup and marker
 
-    @Test func backupOnceAndMarkerV5() throws {
+    /// A V4 store (a device that never ran a V5 build) is backed up once, as the current version's backup.
+    @Test func v4BackupIsTakenOnceBeforeTheFirstOpen() throws {
         let (root, storeURL, _) = try copyV4Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
@@ -156,8 +160,9 @@ struct MigrationV5Tests {
 
         let backup = ModelContainerFactory.backupURL(storeURL: storeURL)
         let marker = ModelContainerFactory.markerURL(storeURL: storeURL)
-        #expect(backup.lastPathComponent == "Library.pre-v5-backup.store" && marker.lastPathComponent == "Library.schema-v5")
-        #expect(ModelContainerFactory.currentVersion == 5)
+        let current = ModelContainerFactory.currentVersion
+        #expect(backup.lastPathComponent == "Library.pre-v\(current)-backup.store" && marker.lastPathComponent == "Library.schema-v\(current)")
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("Library.schema-v5").path))
         #expect(!fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: marker.path))
 
         do {
@@ -169,10 +174,10 @@ struct MigrationV5Tests {
         #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
         // The backup is the V4 store as it was, still openable by a V4 build.
         #expect(try MigrationTests.versionHashes(at: backup) == (try V4FixtureWriter.v4VersionHashes()))
-        #expect(try String(contentsOf: marker, encoding: .utf8) == "5.0.0\n")
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "\(current).0.0\n")
         let backupAfterFirst = try Data(contentsOf: backup)
 
-        // Opening again (now a V5 store) takes no new backup.
+        // Opening again (now a store of the current schema) takes no new backup.
         do {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
@@ -180,19 +185,6 @@ struct MigrationV5Tests {
         #expect(try Data(contentsOf: backup) == backupAfterFirst)
         #expect(fm.fileExists(atPath: marker.path))
         for (name, bytes) in leftAlone { #expect(try Data(contentsOf: root.appendingPathComponent(name)) == bytes, "\(name)") }
-    }
-
-    @Test func freshInstallTakesNoBackup() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("v5-fresh-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        let paths = AppPaths(root: root)
-        try paths.prepare()
-        do { _ = try ModelContainerFactory.make(inMemory: false, url: paths.storeURL) }
-        #expect(try String(contentsOf: ModelContainerFactory.markerURL(storeURL: paths.storeURL), encoding: .utf8) == "5.0.0\n")
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL).path))
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL, suffix: "-wal").path))
-        #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v5VersionHashes()))
     }
 
     // MARK: The new field
@@ -225,7 +217,7 @@ struct MigrationV5Tests {
 
     // MARK: Manifest read with the current types
 
-    /// The same rows `V4FixtureWriter.readManifest` reads with the V4 types, read through the current (V5) aliases.
+    /// The same rows `V4FixtureWriter.readManifest` reads with the V4 types, read through the current aliases.
     static func manifest(_ context: ModelContext) throws -> Manifest {
         let base = try MigrationV4Tests.manifest(context)
         let labels = try context.fetch(FetchDescriptor<VoiceGroupLabel>()).sorted { $0.id.uuidString < $1.id.uuidString }

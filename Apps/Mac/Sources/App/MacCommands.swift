@@ -11,7 +11,7 @@ extension FocusedValues {
 
 /// The Mac menu commands (§5): Check for Updates… or Update Available… (app menu, after About), Shortcuts… (app menu,
 /// after Settings), New Recording ⌘N, Stop Recording ⌘.,
-/// Import Audio… ⌘O, Copy Transcript ⇧⌘C, Copy Last Dictation, Find ⌘F and Play/Pause. Space plays and pauses from the transcript itself
+/// Import Audio… ⌘O, Copy Transcript ⇧⌘C, Copy Last Dictation…, Find ⌘F and Play/Pause. Space plays and pauses from the transcript itself
 /// (`onKeyPress` in `MacRootView`), so typing a space in a text field never toggles playback. Delete (⌫) is the
 /// recording list's `onDeleteCommand`; Settings (⌘,) is the system's.
 struct MacCommands: Commands {
@@ -70,8 +70,8 @@ struct MacCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(transcriptID == nil)
             // The last dictation's text, kept in memory for 10 minutes: a paste into an app that ignored ⌘V, or a
-            // clipboard replaced since, can be recovered.
-            Button(ShortcutCopy.copyLastDictation) { shortcuts.copyLastDictation() }
+            // clipboard replaced since, can be recovered, and a misheard word fixed first (LastDictationPanel).
+            Button(ShortcutCopy.copyLastDictation) { openWindow(id: LastDictationPanel.windowID) }
                 .disabled(shortcuts.dictation.lastText == nil)
         }
         CommandGroup(after: .textEditing) {

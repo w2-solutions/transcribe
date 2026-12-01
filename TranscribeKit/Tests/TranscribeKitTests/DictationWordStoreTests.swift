@@ -1,0 +1,197 @@
+import Foundation
+import SwiftData
+import Testing
+import TranscribeCore
+@testable import TranscribeFakes
+@testable import TranscribeKit
+
+/// The dictation word list in the library (schema V6): identity, limits, adding, deleting, learning a fix, undoing it
+/// and the engine's projection.
+@Suite("Dictation words: store")
+@MainActor
+struct DictationWordStoreTests {
+    let container: ModelContainer
+    let clock = TestClock()
+    let store: LibraryStore
+    let root: URL
+
+    init() throws {
+        container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("words-\(UUID().uuidString)", isDirectory: true)
+        store = LibraryStore(context: container.mainContext, paths: AppPaths(root: root), deviceIdentity: FixedDeviceIdentity("mac"),
+                             clock: clock.appClock, localChannel: CaptureChannel.mac)
+    }
+
+    func word(_ text: String) throws -> DictationWord? {
+        let id = DictationWordRules.id(forKey: DictationWordRules.key(text))
+        return try container.mainContext.fetch(FetchDescriptor<DictationWord>()).first { $0.id == id }
+    }
+
+    // MARK: Identity
+
+    @Test func keyTrimsCollapsesSpacesAndFoldsCaseButKeepsDiacritics() {
+        #expect(DictationWordRules.key("  Test \t  Flight ") == "test flight")
+        #expect(DictationWordRules.key("SINÉAD") == DictationWordRules.key("sinéad"))
+        #expect(DictationWordRules.key("Sinéad") != DictationWordRules.key("Sinead"))
+        // A decomposed accent (e + U+0301) is the same word as the precomposed one, byte for byte (Swift's `==`
+        // already treats them as equal, but the record id hashes the bytes).
+        let decomposed = DictationWordRules.key("Sine\u{301}ad"), precomposed = DictationWordRules.key("Sin\u{E9}ad")
+        #expect(Array(decomposed.utf8) == Array(precomposed.utf8))
+        #expect(DictationWordRules.id(forKey: decomposed) == DictationWordRules.id(forKey: precomposed))
+        // Full folding, the same in every locale.
+        #expect(DictationWordRules.key("STRASSE") == DictationWordRules.key("Straße"))
+        #expect(DictationWordRules.key("ISTANBUL") == "istanbul")
+    }
+
+    @Test func idIsDerivedFromTheKeySoEveryDeviceGetsTheSameRecord() {
+        let id = DictationWordRules.id(forKey: DictationWordRules.key("Niamh"))
+        #expect(id == DictationWordRules.id(forKey: DictationWordRules.key("  NIAMH ")))
+        #expect(id != DictationWordRules.id(forKey: DictationWordRules.key("Neve")))
+        // Pinned: a change here would split every synced word into two records.
+        #expect(id.uuidString == Self.niamhID)
+        let bytes = withUnsafeBytes(of: id.uuid) { Array($0) }
+        #expect(bytes[6] >> 4 == 8 && bytes[8] >> 6 == 0b10)
+    }
+
+    /// The id of "Niamh" (key "niamh"), worked out outside the code: SHA-256 of
+    /// "ai.w2solutions.transcribe.dictation-word:niamh" is fbf060a800a327114af3827dccff8640…; its first 16 bytes with
+    /// byte 6 set to version 8 (0x27 → 0x87) and byte 8 to the RFC 9562 variant (0x4a → 0x8a).
+    static let niamhID = "FBF060A8-00A3-8711-8AF3-827DCCFF8640"
+
+    // MARK: Adding and deleting
+
+    @Test func addTrimsAndRefusesEmptyMultiLineAndOverLongWords() throws {
+        let added = try store.addDictationWord("  Niamh \n")
+        #expect(added.text == "Niamh" && added.aliases.isEmpty)
+        #expect(added.id == DictationWordRules.id(forKey: "niamh"))
+        #expect(throws: DictationWordError.empty) { try store.addDictationWord("  \n ") }
+        #expect(throws: DictationWordError.multipleLines) { try store.addDictationWord("Niamh\nSinéad") }
+        #expect(throws: DictationWordError.tooLong) { try store.addDictationWord(String(repeating: "a", count: DictationWordRules.maxLength + 1)) }
+        // Exactly the limit is allowed, counted in characters (an accented letter is one).
+        let longest = String(repeating: "é", count: DictationWordRules.maxLength)
+        #expect(try store.addDictationWord(longest).text == longest)
+        #expect(try store.dictationWords().count == 2)
+    }
+
+    @Test func addingAWordAlreadyListedChangesNothing() throws {
+        let first = try store.addDictationWord("TestFlight")
+        clock.advance(60)
+        let again = try store.addDictationWord("testflight")
+        #expect(again == first && again.text == "TestFlight")
+        let stored = try #require(try word("TestFlight"))
+        #expect(stored.createdAt == Seeds.Dates.d && stored.editedAt == Seeds.Dates.d)
+        #expect(try store.dictationWords().count == 1)
+    }
+
+    @Test func listIsSortedForDisplayCaseInsensitively() throws {
+        for text in ["zoë", "Niamh", "TestFlight", "aoife", "Claude Code"] { try store.addDictationWord(text) }
+        #expect(try store.dictationWords().map(\.text) == ["aoife", "Claude Code", "Niamh", "TestFlight", "zoë"])
+    }
+
+    @Test func aFullListRefusesANewWordButStillFindsAListedOne() throws {
+        for i in 0..<DictationWordRules.maxWords { try store.addDictationWord("word\(i)") }
+        #expect(throws: DictationWordError.listFull) { try store.addDictationWord("Niamh") }
+        #expect(try store.addDictationWord("WORD7").text == "word7")
+        #expect(try store.dictationWords().count == DictationWordRules.maxWords)
+    }
+
+    @Test func deleteRemovesTheWordAndIgnoresOneAlreadyGone() throws {
+        let niamh = try store.addDictationWord("Niamh")
+        try store.addDictationWord("Sinéad")
+        try store.deleteDictationWord(id: niamh.id)
+        try store.deleteDictationWord(id: niamh.id)
+        #expect(try store.dictationWords().map(\.text) == ["Sinéad"])
+    }
+
+    // MARK: Learning a fix
+
+    @Test func learningAFixAddsTheWordThenTheHeardFormAsAnAlias() throws {
+        let fix = try store.learnDictationFix(heard: " Neve ", meant: "Niamh")
+        #expect(fix == LearnedFix(wordID: DictationWordRules.id(forKey: "niamh"), addedWord: true, learnedAlias: "Neve",
+                                    droppedAliases: []))
+        clock.advance(60)
+        let second = try store.learnDictationFix(heard: "Neeve", meant: "niamh")
+        #expect(second.addedWord == false && second.learnedAlias == "Neeve")
+        #expect(try store.dictationWords() == [DictationWordItem(id: fix.wordID, text: "Niamh", aliases: ["Neve", "Neeve"])])
+        let stored = try #require(try word("Niamh"))
+        #expect(stored.learnedAliases == [LearnedAlias(text: "Neve", learnedAt: Seeds.Dates.d),
+                                          LearnedAlias(text: "Neeve", learnedAt: Seeds.Dates.d.addingTimeInterval(60))])
+    }
+
+    @Test func learningSkipsTheWordsOwnSpellingAndAFormAlreadyKnown() throws {
+        try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        let sameWord = try store.learnDictationFix(heard: "NIAMH", meant: "Niamh")
+        let known = try store.learnDictationFix(heard: "neve", meant: "Niamh")
+        #expect(sameWord.learnedAlias == nil && !sameWord.addedWord)
+        #expect(known.learnedAlias == nil && known.droppedAliases.isEmpty)
+        #expect(try store.dictationWords().first?.aliases == ["Neve"])
+    }
+
+    /// Aliases are single heard words: a fix from two heard words still lists the word but learns no alias.
+    @Test func aHeardFormThatIsNotOneWordAddsTheWordWithoutAnAlias() throws {
+        let fix = try store.learnDictationFix(heard: "Nee of", meant: "Niamh")
+        #expect(fix.addedWord && fix.learnedAlias == nil)
+        let tooLong = try store.learnDictationFix(heard: String(repeating: "x", count: DictationWordRules.maxLength + 1), meant: "Niamh")
+        #expect(tooLong.learnedAlias == nil)
+        #expect(try store.dictationWords() == [DictationWordItem(id: fix.wordID, text: "Niamh", aliases: [])])
+        #expect(throws: DictationWordError.empty) { try store.learnDictationFix(heard: "Neve", meant: " ") }
+        #expect(throws: DictationWordError.tooLong) {
+            try store.learnDictationFix(heard: "Neve", meant: String(repeating: "y", count: DictationWordRules.maxLength + 1))
+        }
+    }
+
+    @Test func learningANinthAliasDropsTheOldest() throws {
+        let heard = (1...DictationWordRules.maxAliasesPerWord + 1).map { "Heard\($0)" }
+        var last: LearnedFix?
+        for h in heard {
+            last = try store.learnDictationFix(heard: h, meant: "Niamh")
+            clock.advance(1)
+        }
+        #expect(last?.learnedAlias == "Heard9" && last?.droppedAliases == ["Heard1"])
+        #expect(try store.dictationWords().first?.aliases == Array(heard.dropFirst()))
+    }
+
+    @Test func aFullListRefusesAFixForANewWordButStillLearnsForAListedOne() throws {
+        for i in 0..<DictationWordRules.maxWords { try store.addDictationWord("word\(i)") }
+        #expect(throws: DictationWordError.listFull) { try store.learnDictationFix(heard: "Neve", meant: "Niamh") }
+        #expect(try word("Niamh") == nil)
+        let listed = try store.learnDictationFix(heard: "wurd", meant: "word3")
+        #expect(listed.learnedAlias == "wurd" && !listed.addedWord)
+        #expect(try store.dictationWords().count == DictationWordRules.maxWords)
+    }
+
+    // MARK: Undo
+
+    @Test func removingAnAliasUndoesALearnedFix() throws {
+        let fix = try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        try store.learnDictationFix(heard: "Neeve", meant: "Niamh")
+        #expect(try store.removeDictationAlias("NEVE", fromWord: fix.wordID))
+        #expect(try store.dictationWords().first?.aliases == ["Neeve"])
+        #expect(try word("Niamh")?.aliasLearnedAt.count == 1)
+        // Already gone, or the word itself gone: nothing to do.
+        #expect(try store.removeDictationAlias("Neve", fromWord: fix.wordID) == false)
+        try store.deleteDictationWord(id: fix.wordID)
+        #expect(try store.removeDictationAlias("Neeve", fromWord: fix.wordID) == false)
+    }
+
+    // MARK: The engine's projection
+
+    @Test func vocabularyProjectsEveryWordWithItsAliasesOldestFirst() throws {
+        try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        clock.advance(1)
+        try store.learnDictationFix(heard: "Neeve", meant: "Niamh")
+        try store.addDictationWord("TestFlight")
+        #expect(try store.dictationVocabulary() == [VocabularyTerm(text: "Niamh", aliases: ["Neve", "Neeve"]),
+                                                    VocabularyTerm(text: "TestFlight")])
+    }
+
+    /// The parallel arrays are read through `learnedAliases`: a missing time reads as the word's creation.
+    @Test func learnedAliasesToleratesAMissingTime() throws {
+        try store.addDictationWord("Niamh")
+        let stored = try #require(try word("Niamh"))
+        stored.aliases = ["Neve", "Neeve"]
+        stored.aliasLearnedAt = [Seeds.Dates.c]
+        #expect(stored.learnedAliases == [LearnedAlias(text: "Neve", learnedAt: Seeds.Dates.c),
+                                          LearnedAlias(text: "Neeve", learnedAt: stored.createdAt)])
+    }
+}

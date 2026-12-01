@@ -4,9 +4,10 @@ import TranscribeDesign
 import TranscribeKit
 
 /// Settings → Shortcuts (Mac only): the three global shortcuts, each with its recorder field and, when it cannot work,
-/// why (in red); Reset to Defaults; the permissions dictation and the event tap need (Accessibility, Input Monitoring
-/// only when macOS asks for it, and the clipboard), each with its button; a note for keyboards without a usable fn
-/// key; and what the shortcuts and dictation do with what you type and say.
+/// why (in red); Reset to Defaults; the dictation word list (`DictationWordsSettings`); the permissions dictation and
+/// the event tap need (Accessibility, Input Monitoring only when macOS asks for it, and the clipboard), each with its
+/// button; a note for keyboards without a usable fn key; and what the shortcuts and dictation do with what you type and
+/// say.
 ///
 /// Seeing it hides the sidebar's permission note for good (`introSeen`). While it is on screen, permissions are read
 /// again every 2 s, so a grant made in System Settings shows here without a relaunch where macOS allows it. "On screen"
@@ -47,6 +48,7 @@ struct ShortcutsSettingsSection: View {
                 if let problem {
                     note(problem, id: AX.Shortcuts.problem, colour: DS.Colour.destructive)
                 }
+                DictationWordsSettings()
                 if showsPermissions {
                     permissionsCard
                 }
