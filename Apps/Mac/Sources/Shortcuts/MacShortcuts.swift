@@ -14,13 +14,15 @@ final class MacShortcuts {
     let settings: ShortcutSettings
     let permissions: ShortcutPermissions
     let dictation: DictationController
+    /// The dictation word list: dictation reads it as its vocabulary; Settings and the correction panel change it.
+    let wordList: DictationWordList
     let hud: HUDPresenter
     let opener: MacWindowOpener
     let center: ShortcutCenter
     /// Only in a simulated run: what the last dictation delivered (DEBUG's hidden accessibility element).
     let simulatedOutput: SimulatedOutput?
-    /// Where dictation text goes: `PasteService`, or `SimulatedOutput` in a simulated run. Copy Last Dictation uses it
-    /// too.
+    /// Where dictation text goes: `PasteService`, or `SimulatedOutput` in a simulated run. The correction panel's Copy
+    /// uses it too.
     @ObservationIgnored let output: any DictationOutput
     @ObservationIgnored private let meeting: MeetingShortcut
     @ObservationIgnored private let env: AppEnvironment
@@ -60,9 +62,14 @@ final class MacShortcuts {
         simulatedOutput = simulated
         let output: any DictationOutput = simulated ?? PasteService(permissions: permissions)
         self.output = output
+        // Dictation reads the list from the library when each transcription starts; a list that cannot be read gives
+        // no terms, so dictation never fails because of it.
+        let wordList = DictationWordList(store: env.store)
+        self.wordList = wordList
         let dictation = DictationController(engine: env.engine, coordinator: env.coordinator, models: env.models,
                                             settings: env.settings, paths: env.paths, gate: env.captureGate,
-                                            output: output, isMeetingActive: { [env] in env.recorder.isActive })
+                                            output: output, isMeetingActive: { [env] in env.recorder.isActive },
+                                            vocabulary: { wordList.vocabulary() })
         self.dictation = dictation
         let hud = HUDPresenter()
         self.hud = hud
@@ -101,6 +108,7 @@ final class MacShortcuts {
             case .openMicSettings: permissions.openPane(.microphone)
             case .openApp: opener.showApp()
             case .openShortcutSettings: self?.showShortcutSettings()
+            case .undoLearnedWords: if let problem = wordList.undoLastLearning() { hud.show(problem) }
             }
         }
     }
@@ -170,9 +178,14 @@ final class MacShortcuts {
         center.systemWillSleep()
     }
 
-    /// Edit → Copy Last Dictation: the same markers as a dictation's own copy (this Mac only, transient).
-    func copyLastDictation() {
-        guard let text = dictation.lastText else { return }
+    /// The correction panel's Copy (Edit → Copy Last Dictation…): the text goes on the clipboard with the same markers
+    /// as a dictation's own copy (this Mac only, transient); then `fixes` are learned, and the HUD names what was
+    /// learned, with Undo while it shows (or why nothing could be). The HUD rather than the main window's toast: the
+    /// panel may be the only window, and the HUD shows over whichever app the user goes back to, without activating
+    /// Transcribe.
+    func copyCorrectedDictation(_ text: String, learning fixes: [DictationFix]) {
         _ = output.copy(text, reason: .notPasting)
+        guard !fixes.isEmpty, let notice = wordList.learn(fixes) else { return }
+        hud.show(notice)
     }
 }
