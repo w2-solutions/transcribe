@@ -243,6 +243,25 @@ struct NameSpeakerModelTests {
         #expect(m.action == .name(.existing(profileID: Seeds.ID.liam), remember: true))
     }
 
+    /// The sheet builds its model once, so after a Save that confirmed the suggestion it still shows it. Pressing
+    /// Save again used to ask the store to confirm a suggestion it had already cleared, which threw "Couldn't save".
+    @Test func savingAConfirmedSuggestionAgainSucceedsAndLearnsNothingMore() throws {
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        try h.seed(.askKaran)
+        let karan = try #require(try h.profile(named: "Karan"))
+        let d = Seeds.ID.recordingD
+        let m = NameSpeakerModel(recording: try h.recording(d), key: "S2", mode: .name,
+                                 profiles: try h.context.fetch(FetchDescriptor<VoiceProfile>()), platform: .mac)
+        try m.save(using: h.store)
+        let samples = karan.samples.count
+        #expect(m.action == .confirmSuggestion, "the model still holds the suggestion")
+        try m.save(using: h.store)
+        let s2 = try #require(try h.recording(d).speaker("S2"))
+        #expect(s2.label == .named && s2.profile?.id == karan.id && s2.suggestedProfileID == nil)
+        #expect(karan.samples.count == samples)
+    }
+
     @Test func rememberOffOnTheSuggestedVoiceDoesNotConfirm() throws {
         let f = try Fixture(.askKaran)
         let spy = NamingSpyStore(context: f.context)
@@ -361,11 +380,14 @@ struct NameSpeakerModelTests {
         #expect(spy.calls == [.name(Seeds.ID.recordingB, "S2", .newPerson(name: "Karan"), true)])
     }
 
+    /// Confirming names the voice the sheet shows, by its id, rather than whatever the store suggests by then.
     @Test func saveConfirmsASuggestion() throws {
         let f = try Fixture(.askKaran)
         let spy = NamingSpyStore(context: f.context)
-        try f.model(Seeds.ID.recordingD, "S2").save(using: spy)
-        #expect(spy.calls == [.confirm(Seeds.ID.recordingD, "S2")])
+        let m = try f.model(Seeds.ID.recordingD, "S2")
+        #expect(m.action == .confirmSuggestion)
+        try m.save(using: spy)
+        #expect(spy.calls == [.name(Seeds.ID.recordingD, "S2", .existing(profileID: Seeds.ID.karan), true)])
     }
 
     @Test func saveReassignsEveryTurnOfTheSpeaker() throws {

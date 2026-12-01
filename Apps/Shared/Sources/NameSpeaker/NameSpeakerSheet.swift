@@ -1,11 +1,16 @@
+import OSLog
 import SwiftData
 import SwiftUI
 import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
+private let namingLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "naming")
+
 /// Screen 5 (§6.5): "Who is this?" (name a whole speaker) and "Who said this?" (correct a turn or speaker).
 /// Presented by RootView as a sheet with the default glass background. Logic lives in `NameSpeakerModel`.
+/// Presenters key it by its context (`.id(ctx.id)`): the model is built once, so when a follow-up replaces the
+/// context in place (the Mac keeps the sheet and its state) it must start again for the next speaker.
 struct NameSpeakerSheet: View {
     let context: NameSpeakerContext
     @Environment(AppEnvironment.self) private var env
@@ -464,6 +469,7 @@ private struct NameSpeakerForm: View {
             if env.player.playingClipID != nil { env.player.pause() }
             onSaved()
         } catch {
+            namingLog.error("Save failed: \(String(describing: error), privacy: .public)")
             self.error = NameSpeakerModel.message(for: error)
         }
     }

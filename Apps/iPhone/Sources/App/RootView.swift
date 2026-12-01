@@ -23,7 +23,7 @@ struct RootView: View {
         }
         .presentRecording(isPresented: $router.isRecordingPresented) { RecordingView() }
         .sheet(item: $router.sheet) { sheet in
-            switch sheet { case .nameSpeaker(let ctx): NameSpeakerSheet(context: ctx) }
+            switch sheet { case .nameSpeaker(let ctx): NameSpeakerSheet(context: ctx).id(ctx.id) }
         }
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())

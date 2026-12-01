@@ -255,7 +255,7 @@ private struct MacSettingsRoot: View {
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
             case .nameSpeaker(let ctx):
-                NameSpeakerSheet(context: ctx).sheetSizing(minWidth: 480, minHeight: 560)
+                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 480, minHeight: 560)
             }
         }
         // The root is Settings: "Speaker settings" in Voices goes back to it instead of stacking a second one.

@@ -51,6 +51,28 @@ final class MacNameSpeakerTests: FlowTestCase {
         app.waitFor(AX.Voices.profile("liam"))
     }
 
+    /// "Name speakers" walks the unnamed speakers. After a Save the Mac swaps the sheet's content in place, and the
+    /// sheet used to keep the first speaker's state: it still showed Speaker 1, and Save failed with "Couldn't save".
+    @MainActor func testNameSpeakersMovesOnToTheNextSpeakerAfterASave() {
+        let app = launchUnnamed()
+        app.waitFor(AX.Transcript.nameSpeakersButton).click()
+        app.waitFor(AX.NameSpeaker.sheet)
+        Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 1")
+        app.waitFor(AX.NameSpeaker.savedVoice("liam")).click()
+        app.element(AX.NameSpeaker.saveButton).click()
+
+        Wait.label(app.element(AX.NameSpeaker.subtitle), contains: "Speaker 2")
+        let field = app.waitFor(AX.NameSpeaker.nameField)
+        field.click()
+        field.typeText("Karan")
+        Wait.label(app.element(AX.NameSpeaker.saveButton), equals: "Save and label 2 turns")
+        app.element(AX.NameSpeaker.saveButton).click()
+
+        app.waitForGone(AX.NameSpeaker.sheet)
+        Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
+        Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
+    }
+
     /// "Not now" used to sit 14 pt past the sheet's bottom edge on the Mac, cut off: a padding meant for the iPhone's
     /// home-indicator inset.
     @MainActor func testNotNowSitsInsideTheSheet() {
