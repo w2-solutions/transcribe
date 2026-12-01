@@ -155,8 +155,9 @@ struct SearchFilterRow: View {
             default: false
             }
         }()
+        // No `Section` here: on iOS 27 the identifiers of items inside a menu's section do not reach XCUITest.
         return Menu {
-            Section {
+            Group {
                 ForEach(SearchFilterRow.mainPresets, id: \.self) { range in
                     Toggle(range.title(in: environment), isOn: binding(.date(range)))
                         .accessibilityIdentifier(AX.Search.dateItem(SearchCopy.slug(range)))
@@ -191,6 +192,7 @@ struct SearchFilterRow: View {
                 }
                 .accessibilityIdentifier(AX.Search.timeMenu)
             }
+            Divider()
             Toggle(isOn: Binding(get: { customOn }, set: { _ in isShowingCustomRange = true })) {
                 Text(customOn ? "\(SearchCopy.customRange.dropLast()) · \(query.dateRange?.label(in: environment) ?? "")"
                               : SearchCopy.customRange)

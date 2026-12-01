@@ -16,7 +16,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Mac audio (calls and other apps) | `mac-audio.md` | "Mac system audio": the tap, Both mode, source attribution |
 | Schema V5 | `schema-v5.md` | "Schema V5", how `captureSource` syncs |
 | Schema V6 and tags | `schema-v6.md` | "Schema V6", the tags data and how tags sync |
-| UI redesign | `ui-redesign.md` | The 2026-11-30 redesign: Library, tags UI, record key, transcript, Copy, Settings, Mac record control, test hooks |
+| UI redesign | `ui-redesign.md`, `ui-redesign-rounds.md` | The 2026-11-30 redesign: Library, tags UI, record key, transcript, Copy, Settings, Mac record control, test hooks; later rounds |
 | Voice sample groups and matching | `voice-matching.md` | "Voice sample groups", "Matching and curation by sound group" |
 | Claude access | `claude-access.md` | "Claude access (MCP)": server, pairing, helper |
 | Shortcuts, dictation, menu bar | `shortcuts-dictation.md` | "Global shortcuts and dictation", "Menu bar item" |
@@ -106,7 +106,7 @@ Decisions about a single feature are in its rule file (see "Where the rest lives
 - **Schema V4** (2026-11-26) adds `VoiceGroupLabel` and `VoiceProfile.groupLabels` (a lightweight V3 → V4 stage; no synced field changes, so the upgrade queues nothing to sync). `TranscribeSchemaV3` is frozen too. Builds from before V4 (0.3.2 and earlier) cannot open a V4 store. A Debug Mac build shares its container with `/Applications/Transcribe.app`, so a plain launch of a V4 Debug build upgrades the real Mac library: launch it only with `-useFakeEngine` until a V4 release is out.
 - **Schema V5** (2026-11-26, Mac audio) adds `RecordingSpeaker.captureSource`. `TranscribeSchemaV4` is frozen too, and builds from before V5 (0.3.3 and earlier) cannot open a V5 store. The details, and how the field syncs, are in `.claude/rules/schema-v5.md`.
 - **Schema V6** (2026-11-30, tags) adds `Recording.tagIDs`; folders are tags (the synced `Folder` record is the tag). `TranscribeSchemaV5` is frozen too, and builds from before V6 (0.3.8 and earlier) cannot open a V6 store: launch a V6 Debug Mac build only with `-useFakeEngine` or under another bundle id (`TRANSCRIBE_MAC_BUNDLE_ID=ai.w2solutions.transcribe.mac.preview`) until a V6 release is out. Before a V6 release Liam seeds Development and deploys `Recording.tagIDs` to Production; no agent does. Details in `.claude/rules/schema-v6.md`.
-- **UI redesign** (decided 2026-11-30 at Liam's request): tags replace folders (many per recording, filter and group by tag), the record key, no badges or nagging for unnamed voices, Copy at the top right with speakers and times by default, tap a turn to play and follow playback, options moved from Settings to where they are used, tabbed Mac Settings with a toolbar gear, and Microphone and Mac audio as the Mac's default source. Details in `.claude/rules/ui-redesign.md`.
+- **UI redesign** (decided 2026-11-30 at Liam's request): tags replace folders (many per recording, filter and group by tag), the record key, no badges or nagging for unnamed voices, Copy at the top right with speakers and times by default, tap a turn to play and follow playback, options moved from Settings to where they are used, tabbed Mac Settings, and Microphone and Mac audio as the Mac's default source. Details in `.claude/rules/ui-redesign.md`.
 
 ## Speech stack (decided 2026-11-23)
 
