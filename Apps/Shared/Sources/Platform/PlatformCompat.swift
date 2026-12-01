@@ -72,6 +72,16 @@ extension View {
         frame(minWidth: minWidth, minHeight: minHeight)
         #endif
     }
+
+    /// iOS: `.padding(.bottom, -length)`, so the bottom of a sheet's button bar sits over the home-indicator inset.
+    /// Unchanged on the Mac, whose sheets have no such inset: there it would push the bar past the sheet's edge.
+    func overlapHomeIndicator(by length: CGFloat) -> some View {
+        #if os(iOS)
+        padding(.bottom, -length)
+        #else
+        self
+        #endif
+    }
 }
 
 enum CompatCapitalization {

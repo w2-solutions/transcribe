@@ -50,4 +50,17 @@ final class MacNameSpeakerTests: FlowTestCase {
         app.waitFor(AX.Voices.profile("karan"))
         app.waitFor(AX.Voices.profile("liam"))
     }
+
+    /// "Not now" used to sit 14 pt past the sheet's bottom edge on the Mac, cut off: a padding meant for the iPhone's
+    /// home-indicator inset.
+    @MainActor func testNotNowSitsInsideTheSheet() {
+        let app = launchUnnamed()
+        app.element(AX.Transcript.turnChip(1)).click()
+        app.waitFor(AX.NameSpeaker.sheet)
+        let notNow = app.waitFor(AX.NameSpeaker.notNowButton)
+        let sheet = app.sheets.firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "the name sheet should be a sheet window")
+        XCTAssertLessThanOrEqual(notNow.frame.maxY, sheet.frame.maxY,
+                                 "Not now ends at \(notNow.frame.maxY), past the sheet's bottom edge at \(sheet.frame.maxY)")
+    }
 }

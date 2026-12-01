@@ -452,9 +452,9 @@ private struct NameSpeakerForm: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)
-        // "Not now" is a 44 pt target with centred text; let its lower half sit over the home-indicator inset
-        // so the 0.76 detent shows the whole form, as in the mockup.
-        .padding(.bottom, -14)
+        // "Not now" is a 44 pt target with centred text; on the iPhone let its lower half sit over the home-indicator
+        // inset so the 0.76 detent shows the whole form, as in the mockup.
+        .overlapHomeIndicator(by: 14)
     }
 
     private func save() {
