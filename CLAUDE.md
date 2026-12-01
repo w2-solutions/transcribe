@@ -12,7 +12,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 |---|---|---|
 | Always-on listening | `always-on.md`, `always-on-status.md` | "Always-on listening" decisions; its tests, by-hand checks and open constants |
 | Audio sync | `audio-sync.md`, `audio-sync-status.md` | "Audio sync" decisions; its tests, "Releasing audio sync (0.3.4)", unverified points and open defaults |
-| Record sync and CloudKit | `sync.md` | "Sync design", CloudKit environments, Production schema deploys |
+| Record sync and CloudKit | `sync.md` | "Sync design", "Dictation words", CloudKit environments, Production schema deploys |
 | Mac audio (calls and other apps) | `mac-audio.md` | "Mac system audio": the tap, Both mode, source attribution |
 | Schema V5 | `schema-v5.md` | "Schema V5", how `captureSource` syncs |
 | Voice sample groups and matching | `voice-matching.md` | "Voice sample groups", "Matching and curation by sound group" |
