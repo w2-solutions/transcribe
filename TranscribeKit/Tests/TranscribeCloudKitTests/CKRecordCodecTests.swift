@@ -15,8 +15,8 @@ struct CKRecordCodecTests {
     let outgoing = FileManager.default.temporaryDirectory.appendingPathComponent("ckcodec-\(UUID().uuidString)", isDirectory: true)
     var codec: CKRecordCodec { CKRecordCodec(outgoingDirectory: outgoing) }
 
-    /// The seeded library plus a folder, a negative, a group label, an audio marker, odd floats and empty lists: every
-    /// record type and field kind.
+    /// The seeded library plus a folder, a negative, a group label, two dictation words (one with aliases, one
+    /// without), an audio marker, odd floats and empty lists: every record type and field kind.
     func library() throws -> (ModelContainer, [SyncRecord]) {
         let container = try ModelContainerFactory.make(inMemory: true, url: nil)
         let context = container.mainContext
@@ -41,6 +41,13 @@ struct CKRecordCodecTests {
         context.insert(label)
         label.editedAt = Date(timeIntervalSince1970: 1_763_500_062.999_6)
         label.profile = profile
+        let niamh = DictationWord(id: DictationWordRules.id(forKey: "niamh"), key: "niamh", text: "Niamh",
+                                  now: Date(timeIntervalSince1970: 1_763_500_003.000_7))
+        niamh.learnedAliases = [LearnedAlias(text: "Neve", learnedAt: Date(timeIntervalSince1970: 1_763_500_004.000_2)),
+                                LearnedAlias(text: "Nieve", learnedAt: Date(timeIntervalSince1970: 1_763_500_005.999_9))]
+        context.insert(niamh)
+        context.insert(DictationWord(id: DictationWordRules.id(forKey: "sinéad"), key: "sinéad", text: "Sinéad",
+                                     now: Date(timeIntervalSince1970: 1_763_500_006.5)))   // empty alias lists
         let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>())
         speakers.first?.rejectedProfileIDs = [UUID(), UUID()]
         speakers.last?.rejectedProfileIDs = []                 // an empty list of strings
@@ -100,6 +107,12 @@ struct CKRecordCodecTests {
                 #expect(Set(ck.allKeys()).subtracting(encrypted) == [SyncSchema.versionField])
                 #expect(ck.recordType == "RecordingAudio")
                 #expect(ck.recordID.recordName.hasPrefix("au."))
+            }
+            if record.id.type == .dictationWord, record.fields["aliases"] != .strings([]) {
+                // A word with aliases: every field encrypted, sv plain; the name is derived from the key.
+                #expect(encrypted == ["key", "text", "createdAt", "editedAt", "aliases", "aliasLearnedAt"])
+                #expect(ck.recordType == "DictationWord")
+                #expect(ck.recordID.recordName == "dw.\(DictationWordRules.id(forKey: "niamh").uuidString)")
             }
             if case .asset? = record.fields["transcript"] {
                 sawAsset = true
@@ -231,6 +244,13 @@ struct CKRecordCodecTests {
     @Test func theSchemaSeedFillsCaptureSource() {
         let speaker = CloudSchemaSeeder.records().first { $0.id.type == .speaker }
         #expect(speaker?.fields["captureSource"] == .string("seed"))
+    }
+
+    /// Seeding Development defines the `DictationWord` type with every field (an empty list would leave its field out).
+    @Test func theSchemaSeedFillsEveryDictationWordField() throws {
+        let word = try #require(CloudSchemaSeeder.records().first { $0.id.type == .dictationWord })
+        let ck = try codec.encode(word)
+        #expect(Set(ck.encryptedValues.allKeys()) == Set(CKRecordCodec.kinds(.dictationWord).keys).subtracting([SyncSchema.versionField]))
     }
 
     @Test func recordsOutsideTheZoneOrWithForeignNamesAreIgnored() throws {

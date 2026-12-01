@@ -16,7 +16,7 @@ struct SyncCrash: Error {}
 ///
 /// A fetched modification and a `serverRecordChanged` copy go through the same three-way merge. A fetch is applied
 /// in chunks of 100 records, modifications first (folders, profiles, recordings, speakers, samples, negatives, group
-/// labels) and
+/// labels, dictation words) and
 /// deletions last, each chunk committing the entity writes and their state rows in one save.
 @MainActor
 final class RemoteApplier {
@@ -133,6 +133,8 @@ final class RemoteApplier {
                         s.captureSource = MergePolicy.joinedSource(local: s.captureSource,
                                                                    server: server.fields["captureSource"]?.stringValue)
                     }
+                case .mergeWord:
+                    if case .dictationWord(let w) = e { store.remoteMerge(w, with: server) }
                 case .same, .keepLocal:
                     break
                 }
@@ -197,6 +199,7 @@ final class RemoteApplier {
         case .sample(let s): if let p = s.profile { effects.touchedProfiles.insert(p.id) }
         case .negative(let n): if let p = n.profile { effects.touchedProfiles.insert(p.id) }
         case .folder, .groupLabel: break   // a label changes no profile state: its group is worked out when drawn
+        case .dictationWord: break         // the engine reads the list when a dictation starts
         }
     }
 

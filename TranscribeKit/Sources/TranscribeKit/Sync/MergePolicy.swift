@@ -9,8 +9,11 @@ import TranscribeCore
 /// - The speaker's `stats` group, changed on both sides, keeps the local counts, and its `captureSource` becomes the
 ///   join of both sides (`SpeakerSource.joined`): a "Same as" on another device that made the speaker mixed is never
 ///   lost to a local recount.
+/// - A dictation word, changed on both sides, is merged whole (`DictationWordRules.merged`): the aliases of both
+///   sides, and the spelling of the newer edit. A word both devices added independently counts as changed on both.
 ///
-/// No clocks are involved, so the result never depends on clock skew.
+/// No clocks decide which side wins a group, so the result never depends on clock skew; only a dictation word's
+/// spelling compares its two edit times, and its aliases keep the oldest learned first.
 enum MergePolicy {
     enum Action: Equatable {
         /// Local and server already agree.
@@ -23,6 +26,8 @@ enum MergePolicy {
         case union
         /// Both sides changed a speaker's `stats` group: keep the local counts and join the two sources.
         case keepLocalJoinSource
+        /// Both sides changed a dictation word: write `DictationWordRules.merged` of the two.
+        case mergeWord
     }
 
     /// The stored `captureSource` after joining two sides. A missing value (nil) is unknown, not the microphone: a
@@ -53,6 +58,8 @@ enum MergePolicy {
                 out[g] = .union
             } else if g == SyncSchema.Group.stats, type == .speaker, s != b {
                 out[g] = .keepLocalJoinSource
+            } else if type == .dictationWord, s != b {
+                out[g] = .mergeWord
             } else {
                 out[g] = .keepLocal
             }

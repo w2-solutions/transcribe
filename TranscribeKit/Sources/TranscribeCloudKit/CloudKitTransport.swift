@@ -232,14 +232,14 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
                 // Like the engine path: an asset's file may be unreadable here, so fetch the record again by id.
                 switch await refetch(recordID) {
                 case .record(let record):
-                    log.notice("Catch-up refetched \(recordID.recordName, privacy: .public) (\(why, privacy: .public))")
+                    log.notice("Catch-up refetched \(SyncRecordID.logName(recordID.recordName), privacy: .public) (\(why, privacy: .public))")
                     modifications.append(record)
                 case .gone:
                     if let id = codec.syncID(recordID) { deletedByRefetch.append(id) }
                 case .unreadable(let again):
-                    log.error("Catch-up skipped \(recordID.recordName, privacy: .public): \(why, privacy: .public); refetch: \(again, privacy: .public)")
+                    log.error("Catch-up skipped \(SyncRecordID.logName(recordID.recordName), privacy: .public): \(why, privacy: .public); refetch: \(again, privacy: .public)")
                 case .failed(let again):
-                    log.error("Catch-up could not read \(recordID.recordName, privacy: .public): \(why, privacy: .public); refetch: \(again, privacy: .public). Will retry")
+                    log.error("Catch-up could not read \(SyncRecordID.logName(recordID.recordName), privacy: .public): \(why, privacy: .public); refetch: \(again, privacy: .public). Will retry")
                     incomplete = true
                 }
             }
@@ -280,7 +280,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         guard let date = record.modificationDate else { return true }
         let name = record.recordID.recordName
         if let seen = newestSeen[name], date < seen {
-            log.notice("Dropped an older copy of \(name, privacy: .public)")
+            log.notice("Dropped an older copy of \(SyncRecordID.logName(name), privacy: .public)")
             return false
         }
         newestSeen[name] = date
@@ -427,7 +427,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
                     case .record(let record): modifications.append(record)
                     case .gone: break
                     case .unreadable(let why), .failed(let why):
-                        log.error("Skipped fetched record \(name, privacy: .public): \(String(describing: error), privacy: .public); refetch: \(why, privacy: .public)")
+                        log.error("Skipped fetched record \(SyncRecordID.logName(name), privacy: .public): \(String(describing: error), privacy: .public); refetch: \(why, privacy: .public)")
                     }
                 }
             }
@@ -494,10 +494,10 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
             do {
                 return try codec.encode(record)
             } catch {
-                log.error("Could not encode \(id.recordName, privacy: .public): \(String(describing: error), privacy: .public)")
+                log.error("Could not encode \(id.logName, privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
-        log.notice("Skipped \(recordID.recordName, privacy: .public): nothing to send")
+        log.notice("Skipped \(SyncRecordID.logName(recordID.recordName), privacy: .public): nothing to send")
         engine.state.remove(pendingRecordZoneChanges: [.saveRecord(recordID)])
         return nil
     }
@@ -526,7 +526,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         var failures: [SendFailure] = []
         for failure in sent.failedRecordSaves {
             guard let id = codec.syncID(failure.record.recordID) else { continue }
-            log.error("Save of \(failure.record.recordType, privacy: .public) \(id.recordName, privacy: .public) failed: \(Self.describe(failure.error), privacy: .public)")
+            log.error("Save of \(failure.record.recordType, privacy: .public) \(id.logName, privacy: .public) failed: \(Self.describe(failure.error), privacy: .public)")
             switch failure.error.code {
             case .serverRecordChanged:
                 if let date = failure.error.serverRecord?.modificationDate { newestSeen[id.recordName] = date }
@@ -541,7 +541,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
                     failures.append(.unknownItem(id))   // deleted meanwhile: delete wins
                 case .failed(let why):
                     // Offline or busy: keep the save pending in the engine, which retries it (and this refetch) later.
-                    log.error("Refetching \(id.recordName, privacy: .public) after a conflict failed: \(why, privacy: .public)")
+                    log.error("Refetching \(id.logName, privacy: .public) after a conflict failed: \(why, privacy: .public)")
                     engine.state.add(pendingRecordZoneChanges: [.saveRecord(failure.record.recordID)])
                     failures.append(.retryable(id))
                 case .unreadable(let why):
@@ -556,7 +556,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         }
         for (recordID, error) in sent.failedRecordDeletes {
             guard let id = codec.syncID(recordID) else { continue }
-            log.error("Delete of \(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+            log.error("Delete of \(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
             if error.code == .unknownItem {
                 deleted.append(id)   // already gone: the delete is done
             } else {
@@ -607,7 +607,8 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         if let after = ck.retryAfterSeconds { text += " retryAfter=\(after)s" }
         if let partial = ck.partialErrorsByItemID, !partial.isEmpty {
             let items = partial.prefix(20).map { key, value -> String in
-                let name = (key as? CKRecord.ID)?.recordName ?? (key as? CKRecordZone.ID)?.zoneName ?? "\(key)"
+                let name = (key as? CKRecord.ID).map { SyncRecordID.logName($0.recordName) }
+                    ?? (key as? CKRecordZone.ID)?.zoneName ?? "\(key)"
                 let code = (value as? CKError).map { "\($0.code.rawValue) \(codeName($0.code))" } ?? "?"
                 return "\(name)=\(code)"
             }

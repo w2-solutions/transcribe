@@ -811,17 +811,17 @@ public final class SyncCoordinator {
                 applier.merge(server: server, state: rows[id.recordName], effects: &effects)
                 let again = rows[id.recordName]?.pending == .save
                 if again { merged += 1 }
-                log.notice("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) changed on the server: merged\(again ? ", sending again" : "", privacy: .public)")
+                log.notice("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) changed on the server: merged\(again ? ", sending again" : "", privacy: .public)")
             case .unknownItem:
                 // The server no longer has it: delete wins.
                 inFlight.removeValue(forKey: id.recordName)
                 applier.applyDeletion(id, state: rows[id.recordName], effects: &effects)
-                log.notice("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) is gone from the server: deleted here")
+                log.notice("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) is gone from the server: deleted here")
             case .zoneNotFound:
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public): zone not found\(self.deletedZoneItself ? " (deleted here)" : "", privacy: .public)")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public): zone not found\(self.deletedZoneItself ? " (deleted here)" : "", privacy: .public)")
                 if !deletedZoneItself { zoneGone = true }
             case .quotaExceeded:
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public): iCloud quota exceeded")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public): iCloud quota exceeded")
                 quotaFull = true
             case .retryable:
                 // Queued again here: the engine is not relied on to keep it, and the follow-up sends it.
@@ -834,11 +834,11 @@ public final class SyncCoordinator {
                     case .none, .parkedDelete: break
                     }
                 }
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public): not saved, will retry")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public): not saved, will retry")
             case .permanent(_, let message):
                 inFlight.removeValue(forKey: id.recordName)
                 refused.append(message)
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) was refused: \(message, privacy: .public)")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) was refused: \(message, privacy: .public)")
                 if let row = rows[id.recordName], row.pending == .save { row.pending = .none }
             }
         }
@@ -887,9 +887,10 @@ public final class SyncCoordinator {
     }
 
     /// Record names for the log, capped so a large batch stays one readable line. Record names hold only a type and
-    /// a UUID, never a name or text.
+    /// a UUID, never a name or text; a dictation word's UUID is derived from the word, so it is redacted
+    /// (`SyncRecordID.logName`).
     static func names(_ ids: [SyncRecordID], limit: Int = 40) -> String {
-        let shown = ids.prefix(limit).map(\.recordName).joined(separator: " ")
+        let shown = ids.prefix(limit).map(\.logName).joined(separator: " ")
         return ids.count > limit ? shown + " … (+\(ids.count - limit))" : shown
     }
 
