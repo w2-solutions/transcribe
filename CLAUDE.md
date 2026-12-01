@@ -20,7 +20,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Shortcuts, dictation, menu bar | `shortcuts-dictation.md` | "Global shortcuts and dictation", "Menu bar item" |
 | Mac updates | `mac-updates.md` | "Mac updates (Sparkle)", the update key, delta updates, the update end-to-end test |
 | Mac release | `mac-release.md` | "Building and releasing the Mac app" (Release, DMG, signing), "Publishing the Mac app", "Team access: Tom shipping like Liam" |
-| Model setup | `model-setup.md` | "Setup after install or update" |
+| Model setup | `model-setup.md` | "Setup after install or update", "Keyword model, Mac only" |
 | iPhone build and TestFlight | `iphone-build-testflight.md` | "Building and installing on the iPhone", "Releasing the iPhone app to TestFlight" |
 | iPhone models as an asset pack (prototype) | `iphone-models-pack.md` | The `TRANSCRIBE_MODELS=pack` build (off by default), the pack id, the fetcher, the stable folder, what was measured through TestFlight |
 
@@ -114,6 +114,7 @@ Decisions about a single feature are in its rule file (see "Where the rest lives
   - Loaders: `AsrModels.load`, `OfflineDiarizerModels.load`, and `Nemotron3Models.load(directory:)` with a flat layout. Never `loadFromHuggingFace` or any download API in app code.
   - Release and archive builds fail without verified models (`scripts/check-models.sh`, a pre-build phase of both app targets); Debug device and Mac builds warn; iPhone simulator builds leave the models out.
   - The old downloaded `Models/` folder in Application Support is deleted at launch.
+  - The Mac app alone also ships FluidAudio's CTC keyword model for dictation's word list (parakeet-ctc-110m, 103 MB, CC-BY-4.0), pinned by `scripts/keyword-models.lock` into `BundledKeywordModels/` and checked the same way (decided 2026-12-01; details in `.claude/rules/model-setup.md`).
   - A FluidAudio bump means `./scripts/fetch-models.sh --update-lock` and a green `swift test`.
 - **Voice learning** (decided 2026-11-23): learn from every naming, confirmation, correction and rejection, as above. Store schema V2 adds negatives and per-speaker match traces. Any schema change adds a new version, a migration stage and a fixture test.
 - **Schema V3** (2026-11-24) adds capture channels and the sync models. `TranscribeSchemaV1` and `TranscribeSchemaV2` are frozen: never edit them. Builds from before V3 cannot open a V3 store.
