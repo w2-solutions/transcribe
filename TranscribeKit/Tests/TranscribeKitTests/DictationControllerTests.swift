@@ -300,6 +300,33 @@ struct DictationControllerTests {
         #expect(r.controller.lastOutcome == .failed(DictationMachine.modelsUnavailableMessage))
     }
 
+    // MARK: Word list
+
+    /// The provider is read when transcription starts, so a word added while the user is still speaking counts; the
+    /// engine gets exactly its terms, and the fake engine's boosting shows in the pasted text.
+    @Test func theWordListIsReadWhenTranscriptionStartsAndReachesTheEngine() async throws {
+        let r = try await DictationRig(wordList: true)
+        defer { r.cleanup() }
+        #expect(await r.pressAndListen())
+        let terms = [VocabularyTerm(text: "10", aliases: ["ten"]), VocabularyTerm(text: "Stand-up")]
+        r.words.terms = terms
+        r.controller.handle(.holdReleased)
+        #expect(await r.settled())
+        #expect(r.engine.vocabularies == [terms])
+        #expect(r.output.delivered.map(\.text) == ["Let's move the stand-up to 10 tomorrow."])
+        #expect(await r.base.callCount("transcribe") == 1)
+    }
+
+    @Test func withoutAWordListTheEngineGetsNoTerms() async throws {
+        let r = try await DictationRig()
+        defer { r.cleanup() }
+        #expect(await r.pressAndListen())
+        r.controller.handle(.holdReleased)
+        #expect(await r.settled())
+        #expect(r.engine.vocabularies == [[]])
+        #expect(r.output.delivered.map(\.text) == [sentence])
+    }
+
     // MARK: Engine sharing
 
     /// A job in the middle of separating is pre-empted when the hold is taken, waits for its turn (never "Paused for
@@ -444,5 +471,53 @@ struct FakeDictationTranscriptionTests {
         try await silent.prepareModels()
         #expect(try await silent.transcribe(dir.appendingPathComponent("\(DictationFiles.prefix)y.wav"),
                                             language: .automatic, progress: { _ in }).isEmpty)
+    }
+
+    // MARK: Word boosting
+
+    private func readyEngine() async throws -> FakeSpeechEngine {
+        let config = LaunchConfig(arguments: ["-useFakeEngine", "-uiTesting"], environment: [:])
+        let engine = FakeSpeechEngine(config: config, script: .named(.newVoices))
+        try await engine.prepareModels()
+        return engine
+    }
+
+    private var dictationURL: URL {
+        URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("\(DictationFiles.prefix)boost.wav")
+    }
+
+    /// "Let's move the stand-up to ten tomorrow.": "ten" and "tomorrow" are aliases, matched whatever their case and
+    /// with the full stop kept.
+    @Test func anAliasBecomesItsTermWithTheWordsTimingAndPunctuation() async throws {
+        let engine = try await readyEngine()
+        let vocabulary = [VocabularyTerm(text: "10", aliases: ["TEN"]), VocabularyTerm(text: "Tmrw", aliases: ["tomorrow"])]
+        let words = try await engine.transcribe(dictationURL, language: .automatic, vocabulary: vocabulary,
+                                                progress: { _ in })
+        #expect(words.map(\.text) == ["Let's", "move", "the", "stand-up", "to", "10", "Tmrw."])
+        #expect(words.map(\.range) == FakeScript.dictationWords.map(\.range))
+        #expect(await engine.callCount("transcribe") == 1)
+    }
+
+    /// Only a whole alias counts: never part of one, a term's own text or an alias inside a longer word.
+    @Test func wordsThatAreNotAWholeAliasAreLeftAlone() async throws {
+        let engine = try await readyEngine()
+        let vocabulary = [VocabularyTerm(text: "Moove", aliases: ["mo"]), VocabularyTerm(text: "THE"),
+                          VocabularyTerm(text: "Standup", aliases: ["stand"])]
+        let words = try await engine.transcribe(dictationURL, language: .automatic, vocabulary: vocabulary,
+                                                progress: { _ in })
+        #expect(words == FakeScript.dictationWords)
+    }
+
+    @Test func noVocabularyOrARecordingFileIsThePlainTranscription() async throws {
+        let engine = try await readyEngine()
+        #expect(try await engine.transcribe(dictationURL, language: .automatic, vocabulary: [],
+                                            progress: { _ in }) == FakeScript.dictationWords)
+        let recording = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("abc.wav")
+        let script = FakeScript.named(.newVoices).words
+        let alias = try #require(script.first).text
+        let words = try await engine.transcribe(recording, language: .automatic,
+                                                vocabulary: [VocabularyTerm(text: "Boosted", aliases: [alias])],
+                                                progress: { _ in })
+        #expect(words == script)
     }
 }

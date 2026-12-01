@@ -12,7 +12,11 @@ struct AttributionsTests {
 
     @Test func everyCCBYEntryHasAURLNotesAndALicenceLink() {
         let ccBy = Attributions.all.filter { $0.licence == "CC-BY-4.0" }
+        #if os(macOS)
+        #expect(ccBy.map(\.id).sorted() == ["community-1", "parakeet", "parakeet-ctc-110m"])
+        #else
         #expect(ccBy.map(\.id).sorted() == ["community-1", "parakeet"])
+        #endif
         for entry in ccBy {
             #expect(URL(string: entry.url)?.scheme == "https", "\(entry.id) url")
             #expect(!entry.notes.isEmpty)
@@ -39,7 +43,6 @@ struct AttributionsTests {
         #expect(sparkle.url == "https://sparkle-project.org")
         #expect(sparkle.notes.contains("version 2.10.1"))
         #expect(Attributions.fullTextLicences.contains("MIT"))
-        #expect(Attributions.licenceURL(for: "MIT") == "https://github.com/sparkle-project/Sparkle/blob/2.10.1/LICENSE")
         let text = try #require(sparkle.licenceText)
         #expect(!text.isEmpty)
         #expect(text.hasPrefix("Copyright (c) 2006-2013 Andy Matuschak."))
@@ -51,6 +54,41 @@ struct AttributionsTests {
         #expect(Attributions.all.last?.id == "sparkle")
         #else
         #expect(!Attributions.all.contains { $0.id == "sparkle" })
+        #endif
+    }
+
+    /// Dictation's fix learning (TranscribeKit, linked by both apps) adapts OpenWhispr's correction learner (MIT), whose
+    /// copyright and permission notice must ship with it.
+    @Test func openWhisprIsCreditedWithItsNoticeInBothApps() throws {
+        #expect(Attributions.requiredIDs.contains("openwhispr"))
+        let openWhispr = try #require(Attributions.all.first { $0.id == "openwhispr" })
+        #expect(openWhispr.licence == "MIT")
+        #expect(openWhispr.url == "https://github.com/OpenWhispr/openwhispr")
+        #expect(openWhispr.notes.contains("OpenWhispr Team"))
+        #expect(openWhispr.notes.contains("adapted, with changes"))
+        let text = try #require(openWhispr.licenceText)
+        #expect(text.hasPrefix("MIT License\n\nCopyright (c) 2024 OpenWhispr Team\n"))
+        #expect(text.contains("The above copyright notice and this permission notice shall be included in all"))
+        #expect(text.hasSuffix("OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."))
+    }
+
+    /// More than one entry is MIT, so the licence link is the MIT licence itself, not one project's file.
+    @Test func theMITLinkIsTheLicenceItself() {
+        #expect(Attributions.licenceURL(for: "MIT") == "https://opensource.org/license/mit")
+    }
+
+    /// The Mac app alone ships the CTC keyword model (BundledKeywordModels) for dictation's word list; CC-BY-4.0 asks
+    /// for credit to NVIDIA's original and a note of the Core ML conversion it ships.
+    @Test func keywordModelIsCreditedOnTheMacOnly() throws {
+        #if os(macOS)
+        #expect(Attributions.requiredIDs.contains("parakeet-ctc-110m"))
+        let ctc = try #require(Attributions.all.first { $0.id == "parakeet-ctc-110m" })
+        #expect(ctc.licence == "CC-BY-4.0")
+        #expect(ctc.url == "https://huggingface.co/nvidia/parakeet-tdt_ctc-110m")
+        #expect(ctc.notes.contains("NVIDIA"))
+        #expect(ctc.notes.contains("https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml"))
+        #else
+        #expect(!Attributions.all.contains { $0.id == "parakeet-ctc-110m" })
         #endif
     }
 

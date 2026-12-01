@@ -6,7 +6,7 @@ import Foundation
 public struct VocabularyTerm: Sendable, Hashable, Codable {
     /// The word as the user writes it ("Niamh", "TestFlight").
     public var text: String
-    /// Single heard words this word was fixed from ("Neve"). Never the word itself.
+    /// Single heard words this word was fixed from ("Neave"). Never the word itself.
     public var aliases: [String]
 
     public init(text: String, aliases: [String] = []) {
