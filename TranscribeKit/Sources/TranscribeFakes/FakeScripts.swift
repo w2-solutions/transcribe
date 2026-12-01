@@ -105,6 +105,40 @@ public struct FakeScript: Sendable {
         return TimedWord(text: String(word), range: TimeRange(start: start, end: start + 0.28))
     }
 
+    /// The fake engine's word boosting, a deterministic stand-in for the real rescoring: a word that is, ignoring case
+    /// and its edge punctuation, one of a term's aliases becomes the term's text, keeping the word's timing and edge
+    /// punctuation ("ten." with the term "10" (alias "ten") → "10."). The first term with that alias wins; every
+    /// other word stays as it is.
+    public static func boosted(_ words: [TimedWord], towards vocabulary: [VocabularyTerm]) -> [TimedWord] {
+        var termByAlias: [String: String] = [:]
+        for term in vocabulary {
+            for alias in term.aliases {
+                let key = boostKey(alias)
+                if !key.isEmpty, termByAlias[key] == nil { termByAlias[key] = term.text }
+            }
+        }
+        guard !termByAlias.isEmpty else { return words }
+        return words.map { word in
+            let text = word.text
+            guard let first = text.firstIndex(where: { !isBoostEdge($0) }),
+                  let last = text.lastIndex(where: { !isBoostEdge($0) }),
+                  let term = termByAlias[text[first...last].lowercased()] else { return word }
+            var boosted = word
+            boosted.text.replaceSubrange(first...last, with: term)
+            return boosted
+        }
+    }
+
+    private static let boostEdge = CharacterSet.punctuationCharacters.union(.symbols).union(.whitespacesAndNewlines)
+
+    private static func isBoostEdge(_ character: Character) -> Bool {
+        character.unicodeScalars.allSatisfy(boostEdge.contains)
+    }
+
+    private static func boostKey(_ word: String) -> String {
+        word.trimmingCharacters(in: boostEdge).lowercased()
+    }
+
     /// Seconds between live text updates, as with the real engine's live windows.
     public static let liveStep: TimeInterval = 2.0
 
