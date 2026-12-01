@@ -14,7 +14,7 @@ extension LibraryStore {
     public func addDictationWord(_ text: String) throws -> DictationWordItem {
         let text = try DictationWordRules.validatedText(text)
         if let listed = try listedWord(key: DictationWordRules.key(text)) { return Self.item(listed) }
-        let word = try insertDictationWord(text)
+        let word = try insertDictationWord(text, now: clock.now)
         try context.save()
         return Self.item(word)
     }
@@ -29,33 +29,48 @@ extension LibraryStore {
     public func learnDictationFix(heard: String, meant: String) throws -> LearnedFix {
         let meantText = try DictationWordRules.validatedText(meant)
         let meantKey = DictationWordRules.key(meantText)
+        let now = clock.now
         let listed = try listedWord(key: meantKey)
-        let word = try listed ?? insertDictationWord(meantText)
-        var fix = LearnedFix(wordID: word.id, addedWord: listed == nil, learnedAlias: nil, droppedAliases: [])
+        let word = try listed ?? insertDictationWord(meantText, now: now)
+        var fix = LearnedFix(wordID: word.id, addedWord: listed == nil, learnedAlias: nil, droppedAliases: [], learnedAt: now)
         if let heardText = DictationWordRules.validatedAlias(heard) {
             let heardKey = DictationWordRules.key(heardText)
             let known = word.aliases.contains { DictationWordRules.key($0) == heardKey }
             if heardKey != meantKey && !known {
-                let (aliases, dropped) = DictationWordRules.appending(LearnedAlias(text: heardText, learnedAt: clock.now),
+                let (aliases, dropped) = DictationWordRules.appending(LearnedAlias(text: heardText, learnedAt: now),
                                                                       to: word.learnedAliases)
                 word.learnedAliases = aliases
                 fix.learnedAlias = heardText
-                fix.droppedAliases = dropped.map(\.text)
+                fix.droppedAliases = dropped
             }
         }
         if fix.addedWord || fix.learnedAlias != nil { try context.save() }
         return fix
     }
 
-    @discardableResult
-    public func removeDictationAlias(_ alias: String, fromWord id: UUID) throws -> Bool {
-        guard let word = try dictationWord(id: id) else { return false }
-        let key = DictationWordRules.key(alias)
-        let kept = word.learnedAliases.filter { DictationWordRules.key($0.text) != key }
-        guard kept.count != word.aliases.count else { return false }
-        word.learnedAliases = kept
+    public func undoLearnedFix(_ fix: LearnedFix) throws {
+        guard let word = try dictationWord(id: fix.wordID) else { return }
+        let learnedAt = SyncValue.millis(fix.learnedAt)
+        var aliases = word.learnedAliases
+        if let learned = fix.learnedAlias {
+            let key = DictationWordRules.key(learned)
+            aliases.removeAll { DictationWordRules.key($0.text) == key && SyncValue.millis($0.learnedAt) == learnedAt }
+        }
+        // Newest first, each before the first form learned at the same time or later: the pushed-out forms were the
+        // oldest, so ties go back in front, in their old order.
+        for dropped in fix.droppedAliases.reversed() {
+            let key = DictationWordRules.key(dropped.text)
+            guard !aliases.contains(where: { DictationWordRules.key($0.text) == key }) else { continue }
+            aliases.insert(dropped, at: aliases.firstIndex { $0.learnedAt >= dropped.learnedAt } ?? aliases.endIndex)
+        }
+        if fix.addedWord, aliases.isEmpty, SyncValue.millis(word.createdAt) == learnedAt {
+            context.delete(word)
+        } else if aliases != word.learnedAliases {
+            word.learnedAliases = aliases
+        } else {
+            return
+        }
         try context.save()
-        return true
     }
 
     public func dictationVocabulary() throws -> [VocabularyTerm] {
@@ -87,14 +102,14 @@ extension LibraryStore {
         try dictationWord(id: DictationWordRules.id(forKey: key))
     }
 
-    /// Inserts `text` (already validated, its key not listed) as a new word; throws `.listFull` when the list holds
-    /// `DictationWordRules.maxWords` words. Not saved.
-    private func insertDictationWord(_ text: String) throws -> DictationWord {
+    /// Inserts `text` (already validated, its key not listed) as a new word created at `now`; throws `.listFull` when
+    /// the list holds `DictationWordRules.maxWords` words. Not saved.
+    private func insertDictationWord(_ text: String, now: Date) throws -> DictationWord {
         guard try context.fetchCount(FetchDescriptor<DictationWord>()) < DictationWordRules.maxWords else {
             throw DictationWordError.listFull
         }
         let key = DictationWordRules.key(text)
-        let word = DictationWord(id: DictationWordRules.id(forKey: key), key: key, text: text, now: clock.now)
+        let word = DictationWord(id: DictationWordRules.id(forKey: key), key: key, text: text, now: now)
         context.insert(word)
         return word
     }

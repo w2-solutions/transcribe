@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import Synchronization
 import Testing
 import TranscribeCore
 @testable import TranscribeFakes
@@ -108,7 +109,7 @@ struct DictationWordStoreTests {
     @Test func learningAFixAddsTheWordThenTheHeardFormAsAnAlias() throws {
         let fix = try store.learnDictationFix(heard: " Neve ", meant: "Niamh")
         #expect(fix == LearnedFix(wordID: DictationWordRules.id(forKey: "niamh"), addedWord: true, learnedAlias: "Neve",
-                                    droppedAliases: []))
+                                  droppedAliases: [], learnedAt: Seeds.Dates.d))
         clock.advance(60)
         let second = try store.learnDictationFix(heard: "Neeve", meant: "niamh")
         #expect(second.addedWord == false && second.learnedAlias == "Neeve")
@@ -147,8 +148,21 @@ struct DictationWordStoreTests {
             last = try store.learnDictationFix(heard: h, meant: "Niamh")
             clock.advance(1)
         }
-        #expect(last?.learnedAlias == "Heard9" && last?.droppedAliases == ["Heard1"])
+        #expect(last?.learnedAlias == "Heard9" && last?.droppedAliases == [LearnedAlias(text: "Heard1", learnedAt: Seeds.Dates.d)])
         #expect(try store.dictationWords().first?.aliases == Array(heard.dropFirst()))
+    }
+
+    /// The clock is read once per fix: the word it adds and the form it learns carry the same time, which is the fix's
+    /// (`learnedAt`), so Undo can tell the word is unchanged. A clock that moves on every read shows it.
+    @Test func aFixThatAddsAWordAndLearnsItsFormUsesOneTime() throws {
+        let ticks = Mutex(Seeds.Dates.d)
+        let ticking = LibraryStore(context: container.mainContext, paths: AppPaths(root: root), deviceIdentity: FixedDeviceIdentity("mac"),
+                                   clock: AppClock { ticks.withLock { $0 = $0.addingTimeInterval(0.25); return $0 } },
+                                   localChannel: CaptureChannel.mac)
+        let fix = try ticking.learnDictationFix(heard: "Neve", meant: "Niamh")
+        let stored = try #require(try word("Niamh"))
+        #expect(stored.createdAt == fix.learnedAt && stored.editedAt == fix.learnedAt)
+        #expect(stored.learnedAliases == [LearnedAlias(text: "Neve", learnedAt: fix.learnedAt)])
     }
 
     @Test func aFullListRefusesAFixForANewWordButStillLearnsForAListedOne() throws {
@@ -160,18 +174,115 @@ struct DictationWordStoreTests {
         #expect(try store.dictationWords().count == DictationWordRules.maxWords)
     }
 
-    // MARK: Undo
+    // MARK: Undo (`undoLearnedFix`)
 
-    @Test func removingAnAliasUndoesALearnedFix() throws {
+    /// Eight forms learned a second apart, then a ninth that pushes out the first.
+    func niamhWithAPushedOutForm() throws -> (fix: LearnedFix, before: [LearnedAlias]) {
+        for i in 1...DictationWordRules.maxAliasesPerWord {
+            try store.learnDictationFix(heard: "Heard\(i)", meant: "Niamh")
+            clock.advance(1)
+        }
+        let before = try #require(try word("Niamh")).learnedAliases
+        let fix = try store.learnDictationFix(heard: "Heard9", meant: "Niamh")
+        #expect(fix.droppedAliases == [before[0]])
+        clock.advance(1)
+        return (fix, before)
+    }
+
+    /// Step 4: a word the fix added, unchanged since, is deleted, with or without a learned form.
+    @Test func undoDeletesAWordTheFixAddedWhenNothingChangedSince() throws {
         let fix = try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        clock.advance(1)
+        try store.undoLearnedFix(fix)
+        #expect(try store.dictationWords().isEmpty)
+
+        let noForm = try store.learnDictationFix(heard: "Nee of", meant: "Caoimhe")
+        #expect(noForm.addedWord && noForm.learnedAlias == nil)
+        try store.undoLearnedFix(noForm)
+        #expect(try store.dictationWords().isEmpty)
+    }
+
+    /// Step 1: Undo never adds a word back, whether the fix added the word or pushed out one of its forms.
+    @Test func undoNeverAddsBackAWordDeletedSinceTheFix() throws {
+        let added = try store.learnDictationFix(heard: "Keeva", meant: "Caoimhe")
+        let (pushedOut, _) = try niamhWithAPushedOutForm()
+        try store.deleteDictationWord(id: added.wordID)
+        try store.deleteDictationWord(id: pushedOut.wordID)
+        try store.undoLearnedFix(added)
+        try store.undoLearnedFix(pushedOut)
+        #expect(try store.dictationWords().isEmpty)
+    }
+
+    /// Step 2: the learned form goes only while the word still has it with the fix's time. A merge keeps the earliest
+    /// copy of each form, so one another Mac learned earlier carries that Mac's time and stays.
+    @Test func undoRemovesTheLearnedFormOnlyWhileItKeepsTheFixsTime() throws {
+        try store.addDictationWord("Niamh")
+        clock.advance(60)
+        let fix = try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        clock.advance(1)
         try store.learnDictationFix(heard: "Neeve", meant: "Niamh")
-        #expect(try store.removeDictationAlias("NEVE", fromWord: fix.wordID))
+        try store.undoLearnedFix(fix)
         #expect(try store.dictationWords().first?.aliases == ["Neeve"])
-        #expect(try word("Niamh")?.aliasLearnedAt.count == 1)
-        // Already gone, or the word itself gone: nothing to do.
-        #expect(try store.removeDictationAlias("Neve", fromWord: fix.wordID) == false)
-        try store.deleteDictationWord(id: fix.wordID)
-        #expect(try store.removeDictationAlias("Neeve", fromWord: fix.wordID) == false)
+
+        let again = try store.learnDictationFix(heard: "neve", meant: "Niamh")
+        let stored = try #require(try word("Niamh"))
+        let earlier = LearnedAlias(text: "Neve", learnedAt: again.learnedAt.addingTimeInterval(-3600))
+        stored.learnedAliases = [earlier] + stored.learnedAliases.filter { $0.text == "Neeve" }
+        try container.mainContext.save()
+        try store.undoLearnedFix(again)
+        #expect(try #require(try word("Niamh")).learnedAliases.contains(earlier))
+    }
+
+    /// Step 3: a pushed-out form comes back in its old place with its own time, so the word is exactly as it was.
+    @Test func undoPutsBackAPushedOutFormInItsPlace() throws {
+        let (fix, before) = try niamhWithAPushedOutForm()
+        try store.undoLearnedFix(fix)
+        #expect(try #require(try word("Niamh")).learnedAliases == before)
+    }
+
+    /// Step 3: a pushed-out form the word has again (learned anew since) is not put back a second time.
+    @Test func undoNeverDuplicatesAPushedOutFormLearnedAgain() throws {
+        let (fix, before) = try niamhWithAPushedOutForm()
+        let relearned = try store.learnDictationFix(heard: "heard1", meant: "Niamh")
+        #expect(relearned.learnedAlias == "heard1")
+        try store.undoLearnedFix(fix)
+        let aliases = try #require(try word("Niamh")).learnedAliases
+        #expect(aliases.map { DictationWordRules.key($0.text) }.filter { $0 == "heard1" }.count == 1)
+        #expect(aliases.last == LearnedAlias(text: "heard1", learnedAt: relearned.learnedAt))
+        #expect(!aliases.contains(before[0]))
+    }
+
+    /// Step 4: a word the fix added stays once a merge gave it an older `createdAt` (another Mac's earlier copy), or
+    /// left it a form the fix did not learn.
+    @Test func undoKeepsAWordTheFixAddedOnceItChanged() throws {
+        let fix = try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        let stored = try #require(try word("Niamh"))
+        stored.createdAt = fix.learnedAt.addingTimeInterval(-3600)
+        try container.mainContext.save()
+        try store.undoLearnedFix(fix)
+        #expect(try store.dictationWords() == [DictationWordItem(id: fix.wordID, text: "Niamh", aliases: [])])
+
+        let other = try store.learnDictationFix(heard: "Keeva", meant: "Caoimhe")
+        let caoimhe = try #require(try word("Caoimhe"))
+        caoimhe.learnedAliases += [LearnedAlias(text: "Kiva", learnedAt: other.learnedAt.addingTimeInterval(-60))]
+        try container.mainContext.save()
+        try store.undoLearnedFix(other)
+        #expect(try word("Caoimhe")?.aliases == ["Kiva"])
+    }
+
+    /// The times are compared to the millisecond, the precision sync stores: a word and a form read back from a record
+    /// (rounded) still count as unchanged.
+    @Test func undoComparesTimesToTheMillisecond() throws {
+        clock.set(Seeds.Dates.d.addingTimeInterval(0.000_4))
+        let fix = try store.learnDictationFix(heard: "Neve", meant: "Niamh")
+        let stored = try #require(try word("Niamh"))
+        let rounded = SyncValue.dateFrom(millis: SyncValue.millis(fix.learnedAt))
+        #expect(rounded != fix.learnedAt)
+        stored.createdAt = rounded
+        stored.learnedAliases = [LearnedAlias(text: "Neve", learnedAt: rounded)]
+        try container.mainContext.save()
+        try store.undoLearnedFix(fix)
+        #expect(try store.dictationWords().isEmpty)
     }
 
     // MARK: The engine's projection

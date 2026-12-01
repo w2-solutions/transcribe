@@ -256,8 +256,17 @@ final class ChangeDetector {
 
     /// A row whose entity is gone: the delete is sent (a parked remote delete just ends). Speaker deletes wait while a
     /// synced recording is being processed again here, since re-separation replaces every speaker of it.
+    ///
+    /// A dictation word the server never acknowledged from this device (no system fields) only loses its row: the
+    /// server never had this device's copy, and its record name, derived from the word, may be another device's
+    /// record, which a delete would remove. A save the transport still lists then sends nothing (`provide` finds no
+    /// row). A save already in flight lands, so the word can stay in iCloud.
     private func markMissing(_ row: SyncRecordState, into outcome: inout Outcome) -> Bool {
         guard let id = row.recordID else { return false }
+        if id.type == .dictationWord, row.systemFields == nil {   // a parked delete would end the same way
+            context.delete(row)
+            return true
+        }
         switch row.pending {
         case .delete:
             outcome.deletes.append(id)

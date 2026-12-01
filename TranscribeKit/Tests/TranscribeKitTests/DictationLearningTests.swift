@@ -8,11 +8,13 @@ import TranscribeCore
 @Suite("Dictation words: learning rules and wording")
 struct DictationLearningTests {
     static let niamh = UUID(), caoimhe = UUID()
+    static let fixedAt = Date(timeIntervalSince1970: 1_764_600_000)
 
     static func learned(_ heard: String, _ meant: String, word: UUID = niamh, added: Bool = false,
-                        alias: String? = nil, dropped: [String] = []) -> LearnedDictationFix {
+                        alias: String? = nil, dropped: [LearnedAlias] = [], at learnedAt: Date = fixedAt) -> LearnedDictationFix {
         LearnedDictationFix(fix: DictationFix(heard: heard, meant: meant, isExistingWord: !added),
-                            result: LearnedFix(wordID: word, addedWord: added, learnedAlias: alias, droppedAliases: dropped))
+                            result: LearnedFix(wordID: word, addedWord: added, learnedAlias: alias, droppedAliases: dropped,
+                                               learnedAt: learnedAt))
     }
 
     // MARK: Consent
@@ -99,33 +101,20 @@ struct DictationLearningTests {
 
     // MARK: Undo plan
 
-    @Test func undoDeletesAWordTheFixAdded() {
-        #expect(LearnedFixUndo.plan([Self.learned("Neave", "Niamh", added: true, alias: "Neave")]) == [.deleteWord(Self.niamh)])
-    }
-
-    @Test func undoRemovesOnlyTheHeardFormFromAListedWord() {
-        #expect(LearnedFixUndo.plan([Self.learned("Neave", "Niamh", alias: "Neave")])
-                == [.removeAlias("Neave", wordID: Self.niamh)])
-    }
-
-    @Test func undoLearnsAgainTheHeardFormsTheFixPushedOut() {
-        #expect(LearnedFixUndo.plan([Self.learned("Neve", "Niamh", alias: "Neve", dropped: ["Nieve"])])
-                == [.removeAlias("Neve", wordID: Self.niamh), .restoreAlias(heard: "Nieve", meant: "Niamh")])
-    }
-
-    /// Steps run newest first, so a word the batch added is deleted after the forms learned on it since.
+    /// Fixes are undone newest first, so a word the batch added is looked at after the forms learned on it since; each
+    /// keeps what the store wrote for it (the pushed-out forms with their times, and the fix's time).
     @Test func undoReversesSeveralFixesNewestFirst() {
-        let plan = LearnedFixUndo.plan([
-            Self.learned("Neave", "Niamh", added: true, alias: "Neave"),
-            Self.learned("Keeva", "Caoimhe", word: Self.caoimhe, alias: "Keeva"),
-            Self.learned("Neve", "Niamh", alias: "Neve"),
-        ])
-        #expect(plan == [.removeAlias("Neve", wordID: Self.niamh), .removeAlias("Keeva", wordID: Self.caoimhe),
-                         .deleteWord(Self.niamh)])
+        let pushedOut = [LearnedAlias(text: "Nieve", learnedAt: Self.fixedAt.addingTimeInterval(-3600))]
+        let added = Self.learned("Neave", "Niamh", added: true, alias: "Neave")
+        let listed = Self.learned("Keeva", "Caoimhe", word: Self.caoimhe, alias: "Keeva", at: Self.fixedAt.addingTimeInterval(1))
+        let full = Self.learned("Neve", "Niamh", alias: "Neve", dropped: pushedOut, at: Self.fixedAt.addingTimeInterval(2))
+        #expect(LearnedFixUndo.plan([added, listed, full]) == [full.result, listed.result, added.result])
     }
 
     @Test func aFixThatChangedNothingHasNothingToUndo() {
         #expect(LearnedFixUndo.plan([Self.learned("Neave", "Niamh")]).isEmpty)
+        let added = Self.learned("x", "Niamh", added: true)
+        #expect(LearnedFixUndo.plan([Self.learned("Neave", "Niamh"), added]) == [added.result])
     }
 
     // MARK: Settings rows and refusals
