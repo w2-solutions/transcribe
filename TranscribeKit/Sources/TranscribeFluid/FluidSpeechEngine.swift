@@ -48,6 +48,11 @@ import TranscribeCore
 /// iOS drops the compiled Neural Engine models on every install or update, wherever the model files live (measured
 /// on an iPhone 15, 2026-11-25), so the first prepare after each install compiles Parakeet and community-1 again.
 ///
+/// Dictation word boosting (Mac; `DictationBoosting`): given `keywordModelsDirectory`, the first prepare that
+/// succeeds starts loading parakeet-ctc-110m in the background, once per process. It is not a prepare stage and
+/// nothing waits for it: dictation transcribes unboosted until it has loaded, and for the rest of the process if it
+/// fails to load.
+///
 /// Holds `AsrManager`, `AsrModels`, `OfflineDiarizerModels` and the diarizer config. It never stores an
 /// `OfflineDiarizerManager` (not Sendable, its async methods are `@concurrent`); `makeDiarizer()` builds one
 /// per job and returns it as `sending`. Nemotron 3's models and diarizer are not Sendable either: they live only
@@ -106,6 +111,14 @@ public actor FluidSpeechEngine: SpeechEngine {
     private var nemotronUnavailable: String?
     /// Nemotron 3 loaded once in this process (the prepare's nemotron stage), so it is known to load here.
     private var nemotronLoaded = false
+    /// The keyword model's folder for dictation word boosting, or nil: no boosting.
+    private let keywordModelsDirectory: URL?
+    /// The keyword model's load, started by the first prepare that succeeds; never started again.
+    private var keywordLoad: Task<Void, Never>?
+    /// The loaded keyword model: nil until its load has finished, and for the process once loading or using it failed.
+    private var keywordModels: CtcModels?
+    /// The boosting session for the last word list (building one tokenizes every term), rebuilt when the list changes.
+    private var boosting: (vocabulary: [VocabularyTerm], session: VocabularyBoostingSession)?
 
     /// The embedding dimension of WeSpeaker ResNet34 (community-1).
     static let embeddingDimension = EmbeddingModelID.communityOneResNet34.dimension
@@ -114,9 +127,12 @@ public actor FluidSpeechEngine: SpeechEngine {
     static let minimumASRSeconds = ASRConstants.minimumAudioDurationSeconds
 
     /// No I/O: the app builds this engine even for fake-engine runs. `prepareLog` is only written by a prepare.
+    /// `keywordModelsDirectory` is parakeet-ctc-110m's folder for dictation word boosting
+    /// (`DictationBoosting.bundledModelsDirectory()` on the Mac), or nil for none.
     public init(modelsRoot: URL, fetcher: (any SpeechModelsFetcher)? = nil, prepareLog: URL? = nil,
-                activity: AppActivity = AppActivity()) {
+                activity: AppActivity = AppActivity(), keywordModelsDirectory: URL? = nil) {
         self.init(modelsRoot: modelsRoot, fetcher: fetcher, prepareLog: prepareLog, activity: activity,
+                  keywordModelsDirectory: keywordModelsDirectory,
                   captureFactory: { MicrophoneCapture() }, sourceFactory: Self.makeCaptureSource)
     }
 
@@ -124,7 +140,7 @@ public actor FluidSpeechEngine: SpeechEngine {
     /// verdict. `captureFactory` makes microphone sources; `sourceFactory`, when given, makes every source instead
     /// (Mac audio tests). Without it, Mac audio uses the real sources.
     init(modelsRoot: URL, fetcher: (any SpeechModelsFetcher)? = nil, prepareLog: URL? = nil,
-         activity: AppActivity = AppActivity(),
+         activity: AppActivity = AppActivity(), keywordModelsDirectory: URL? = nil,
          afterStageWork: (@Sendable (String) async -> Void)? = nil,
          neuralEngineProbe: @escaping @Sendable () -> Bool = { PrepareLog.neuralEngineAvailable() },
          captureFactory: @escaping @Sendable () -> any CaptureSource,
@@ -137,6 +153,7 @@ public actor FluidSpeechEngine: SpeechEngine {
         self.fetcher = fetcher
         self.modelsResolved = fetcher == nil
         self.prepareLog = prepareLog
+        self.keywordModelsDirectory = keywordModelsDirectory
         self.captureFactory = sourceFactory ?? { sources, stems in
             sources == .microphone ? captureFactory() : Self.makeCaptureSource(sources, stems)
         }
@@ -207,6 +224,7 @@ public actor FluidSpeechEngine: SpeechEngine {
         do {
             try await task.value
             loadFailure = nil
+            startKeywordLoad()
         } catch {
             let mapped = Self.isCancellation(error) ? EngineError.cancelled : FluidErrorMapping.engineError(error)
             if mapped == .cancelled {
@@ -556,6 +574,22 @@ public actor FluidSpeechEngine: SpeechEngine {
 
     public func transcribe(_ audio: URL, language: LanguageHint,
                            progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
+        try await recognize(audio, language: language, progress: progress).words
+    }
+
+    /// Dictation: the plain transcription, rescored towards `vocabulary` once the keyword model has loaded
+    /// (`DictationBoosting`). With no terms or no keyword model, and whenever boosting cannot run, the plain words.
+    public func transcribe(_ audio: URL, language: LanguageHint, vocabulary: [VocabularyTerm],
+                           progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
+        let plain = try await recognize(audio, language: language, progress: progress)
+        guard !vocabulary.isEmpty, let keywordModels else { return plain.words }
+        return await boosted(plain.words, of: plain.result, audio: audio, vocabulary: vocabulary, models: keywordModels)
+    }
+
+    /// Parakeet's transcription: the words, and the result they came from (dictation boosting rescores its text and
+    /// token timings).
+    private func recognize(_ audio: URL, language: LanguageHint, progress: @escaping @Sendable (Double) -> Void)
+        async throws -> (words: [TimedWord], result: ASRResult) {
         guard isReady, let asr else { throw EngineError.modelsMissing }
         let duration = try Self.audioDuration(audio)
         guard duration >= Self.minimumASRSeconds else { throw EngineError.tooShort }
@@ -568,7 +602,7 @@ public actor FluidSpeechEngine: SpeechEngine {
             progress(1)
             let words = Self.words(from: result.tokenTimings ?? [], text: result.text, duration: result.duration)
             log.info("Transcribed \(duration, format: .fixed(precision: 1)) s → \(words.count) words, RTFx \(result.rtfx, format: .fixed(precision: 1))")
-            return words
+            return (words, result)
         } catch {
             await asr.setWindowHandler(nil)
             throw FluidErrorMapping.engineError(error)
@@ -700,6 +734,91 @@ public actor FluidSpeechEngine: SpeechEngine {
         let manager = OfflineDiarizerManager(config: diarizerConfig)
         manager.initialize(models: diarizerModels)
         return manager
+    }
+
+    // MARK: Dictation boosting
+
+    /// Starts the keyword model's load once in the process, in the background: its first Neural Engine compile takes
+    /// about 15 s (M5 Pro, 2026-12-01) and did not slow a transcription running beside it, so nothing waits for it.
+    private func startKeywordLoad() {
+        guard let directory = keywordModelsDirectory, keywordLoad == nil else { return }
+        keywordLoad = Task { await self.loadKeywordModels(from: directory) }
+    }
+
+    /// Loads parakeet-ctc-110m straight from its folder (`CtcModels.loadDirect`: no ModelHub, nothing downloaded)
+    /// with FluidAudio's units, the encoder on the Neural Engine and the mel spectrogram on the CPU: the thresholds
+    /// were measured that way, and on the CPU alone it rescored 2.5 to 3 times slower and missed a fix. A failure is
+    /// logged once and leaves boosting off for the process.
+    private func loadKeywordModels(from directory: URL) async {
+        let clock = ContinuousClock()
+        let start = clock.now
+        do {
+            keywordModels = try await CtcModels.loadDirect(from: directory)
+            log.info("Keyword model loaded in \(PrepareLog.seconds(clock.now - start), format: .fixed(precision: 2)) s")
+        } catch {
+            log.error("Keyword model failed to load; dictation runs without word boosting: \(FluidErrorMapping.describe(error), privacy: .public)")
+        }
+    }
+
+    /// Tests: whether the keyword model's load has started.
+    var keywordLoadStarted: Bool { keywordLoad != nil }
+
+    /// Tests: waits for the keyword model's load, when one has started, and says whether the model is loaded.
+    func awaitKeywordModels() async -> Bool {
+        await keywordLoad?.value
+        return keywordModels != nil
+    }
+
+    /// How many boosting sessions were built in this process (tests).
+    private(set) var boostingSessionBuilds = 0
+
+    /// `plain` rescored towards `vocabulary`: first the cheap check of the text alone, then the keyword model over
+    /// the audio only when some span of the text could be a term. Every step that cannot run leaves the plain words.
+    /// Logs counts and milliseconds only, never words.
+    private func boosted(_ plain: [TimedWord], of result: ASRResult, audio: URL, vocabulary: [VocabularyTerm],
+                         models: CtcModels) async -> [TimedWord] {
+        let clock = ContinuousClock()
+        let start = clock.now
+        func milliseconds() -> Double { PrepareLog.seconds(clock.now - start) * 1_000 }
+        let timings = result.tokenTimings ?? []
+        guard let session = await boostingSession(for: vocabulary, models: models),
+              session.hasCTCRescoringCandidates(text: result.text, tokenTimings: timings) else { return plain }
+        let samples: [Float]
+        do {
+            samples = try AudioConverter().resampleAudioFile(audio)
+        } catch {
+            log.error("Word boosting skipped: the dictation's audio could not be read: \(FluidErrorMapping.describe(error), privacy: .public)")
+            return plain
+        }
+        // Nil when the keyword model found nothing, and when it failed (FluidAudio logs that and carries on).
+        guard let output = await session.rescore(text: result.text, tokenTimings: timings, audioSamples: samples),
+              output.wasModified else {
+            log.info("Word boosting changed nothing (\(milliseconds(), format: .fixed(precision: 0)) ms)")
+            return plain
+        }
+        let words = DictationBoosting.words(output.text, aligningTo: plain)
+        log.info("Word boosting made \(output.replacements.filter(\.shouldReplace).count) replacements (\(milliseconds(), format: .fixed(precision: 0)) ms)")
+        return words
+    }
+
+    /// The session for `vocabulary`: the last one while the word list is the same, else a new one. A session that
+    /// cannot be built (the keyword model's tokenizer is missing or broken) turns boosting off for the process.
+    private func boostingSession(for vocabulary: [VocabularyTerm],
+                                 models: CtcModels) async -> VocabularyBoostingSession? {
+        if let boosting, boosting.vocabulary == vocabulary { return boosting.session }
+        do {
+            let session = try await VocabularyBoostingSession(
+                vocabulary: DictationBoosting.context(vocabulary), ctcModels: models,
+                thresholds: DictationBoosting.thresholds)
+            boostingSessionBuilds += 1
+            boosting = (vocabulary, session)
+            return session
+        } catch {
+            keywordModels = nil
+            boosting = nil
+            log.error("Word boosting is off: its session could not be built: \(FluidErrorMapping.describe(error), privacy: .public)")
+            return nil
+        }
     }
 
     // MARK: Mapping (internal for tests)
