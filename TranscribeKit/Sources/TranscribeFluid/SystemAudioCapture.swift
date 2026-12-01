@@ -1009,12 +1009,18 @@ actor SystemAudioCapture: StampedCaptureSource {
     static func otherPlayingProcesses() -> [AudioObjectID] {
         let own = getpid()
         return objectList(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter { object in
-            var pidAddr = address(kAudioProcessPropertyPID)
-            var pid: pid_t = 0
-            var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            guard AudioObjectGetPropertyData(object, &pidAddr, 0, nil, &pidSize, &pid) == noErr, pid != own else { return false }
+            guard let pid = processPID(object), pid != own else { return false }
             return uint32(object, kAudioProcessPropertyIsRunningOutput) == 1
         }
+    }
+
+    /// A process object's pid (`kAudioProcessPropertyPID`), or nil when it cannot be read (the process just went).
+    static func processPID(_ object: AudioObjectID) -> pid_t? {
+        var addr = address(kAudioProcessPropertyPID)
+        var pid: pid_t = 0
+        var size = UInt32(MemoryLayout<pid_t>.size)
+        guard AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &pid) == noErr else { return nil }
+        return pid
     }
 
     /// An object's list of object ids under `selector` (empty when it cannot be read).
