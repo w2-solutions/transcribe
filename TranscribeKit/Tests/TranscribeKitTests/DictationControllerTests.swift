@@ -300,6 +300,33 @@ struct DictationControllerTests {
         #expect(r.controller.lastOutcome == .failed(DictationMachine.modelsUnavailableMessage))
     }
 
+    // MARK: Word list
+
+    /// The provider is read when transcription starts, so a word added while the user is still speaking counts; the
+    /// engine gets exactly its terms, and the fake engine's boosting shows in the pasted text.
+    @Test func theWordListIsReadWhenTranscriptionStartsAndReachesTheEngine() async throws {
+        let r = try await DictationRig(wordList: true)
+        defer { r.cleanup() }
+        #expect(await r.pressAndListen())
+        let terms = [VocabularyTerm(text: "10", aliases: ["ten"]), VocabularyTerm(text: "Stand-up")]
+        r.words.terms = terms
+        r.controller.handle(.holdReleased)
+        #expect(await r.settled())
+        #expect(r.engine.vocabularies == [terms])
+        #expect(r.output.delivered.map(\.text) == ["Let's move the stand-up to 10 tomorrow."])
+        #expect(await r.base.callCount("transcribe") == 1)
+    }
+
+    @Test func withoutAWordListTheEngineGetsNoTerms() async throws {
+        let r = try await DictationRig()
+        defer { r.cleanup() }
+        #expect(await r.pressAndListen())
+        r.controller.handle(.holdReleased)
+        #expect(await r.settled())
+        #expect(r.engine.vocabularies == [[]])
+        #expect(r.output.delivered.map(\.text) == [sentence])
+    }
+
     // MARK: Engine sharing
 
     /// A job in the middle of separating is pre-empted when the hold is taken, waits for its turn (never "Paused for
