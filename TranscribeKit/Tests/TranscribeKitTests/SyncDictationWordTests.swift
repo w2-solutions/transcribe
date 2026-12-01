@@ -125,6 +125,83 @@ extension SyncSuites {
             #expect(try t.b.store.dictationVocabulary() == [VocabularyTerm(text: "NIAMH", aliases: [])])
         }
 
+        // MARK: Words this Mac never had acknowledged
+
+        /// Deleting a word deletes it everywhere, which is the delete's reach, not a ban on adding the word later. B
+        /// adds "Niamh" and deletes it again (a fix and its Undo do exactly this) while C is asleep. An hour later C,
+        /// which never saw that record, adds "Niamh" itself: the record name is derived from the word, so C's next
+        /// fetch brings B's older delete under the same name, but C's word was never acknowledged by the server, so it
+        /// is C's own: it stays and goes out as new. Control `cFetchedFirst`: C fetched the delete before adding.
+        @Test(arguments: [false, true])
+        func aWordAddedLaterSurvivesAnOlderDeleteFromAnotherMac(cFetchedFirst: Bool) async throws {
+            let (t, c) = try await TwoDevices.makeWithSecondMac()
+            defer { t.cleanup(); c.cleanup() }
+            try t.b.store.addDictationWord("Niamh")
+            await t.b.sync.syncNow()
+            try t.b.store.deleteDictationWord(id: Self.niamh)
+            await t.b.sync.syncNow()
+            #expect(await cloudWords(t.cloud).isEmpty)
+            if cFetchedFirst { await c.sync.syncNow() }
+            t.a.clock.advance(3600)
+
+            try c.store.addDictationWord("Niamh")
+            await settle([t.a, t.b, c])
+
+            #expect(word(c, Self.niamh) != nil, "the word C added after B's delete was deleted")
+            #expect(word(t.b, Self.niamh) != nil)
+            expectConverged([t.a, t.b, c])
+        }
+
+        /// The same with no state row yet: C added the word while its sync was off, so the first fetch after turning it
+        /// on meets B's older delete before any scan has made a row for the word.
+        @Test func aWordAddedWhileSyncWasOffSurvivesAnOlderDeleteFromAnotherMac() async throws {
+            let (t, c) = try await TwoDevices.makeWithSecondMac(syncC: false)
+            defer { t.cleanup(); c.cleanup() }
+            try t.b.store.addDictationWord("Niamh")
+            await t.b.sync.syncNow()
+            try t.b.store.deleteDictationWord(id: Self.niamh)
+            await t.b.sync.syncNow()
+            t.a.clock.advance(3600)
+            try c.store.addDictationWord("Niamh")
+            #expect(c.stateRow(SyncRecordID(type: .dictationWord, entityID: Self.niamh)) == nil)
+
+            await c.sync.enable()
+            await settle([t.a, t.b, c])
+            #expect(word(c, Self.niamh) != nil)
+            #expect(word(t.b, Self.niamh) != nil)
+            expectConverged([t.a, t.b, c])
+        }
+
+        /// A word this Mac never had acknowledged is deleted here without a delete going out: the server never had this
+        /// Mac's copy, and the record under its name is B's word. The save the transport still lists sends nothing,
+        /// because `provide` finds no row for it.
+        @Test func deletingAWordTheServerNeverAcknowledgedSendsNothing() async throws {
+            let (t, c) = try await TwoDevices.makeWithSecondMac()
+            defer { t.cleanup(); c.cleanup() }
+            try t.b.store.learnDictationFix(heard: "Neve", meant: "Niamh")
+            await t.b.sync.syncNow()   // B's word is in iCloud; C has not fetched it
+            let id = SyncRecordID(type: .dictationWord, entityID: Self.niamh)
+
+            try c.store.addDictationWord("Niamh")
+            await c.sync.flushAndEnqueue()
+            #expect(await c.transport.pendingCount == 1)
+            try c.store.deleteDictationWord(id: Self.niamh)
+            await c.sync.flushAndEnqueue()
+            #expect(c.stateRow(id) == nil)
+            #expect(await c.transport.pendingCount == 1, "the save queued before the delete is still listed")
+            #expect(c.sync.provide(id) == nil)
+
+            let sequence = await t.cloud.sequence(account: Self.account)
+            try await c.transport.sendChanges()
+            #expect(await c.transport.pendingCount == 0)
+            #expect(await t.cloud.sequence(account: Self.account) == sequence, "nothing was sent")
+            await settle([t.a, t.b, c])
+            for d in [t.a, t.b, c] {
+                #expect(try d.store.dictationVocabulary() == [VocabularyTerm(text: "Niamh", aliases: ["Neve"])], "\(d.name)")
+            }
+            expectConverged([t.a, t.b, c])
+        }
+
         @Test func undoingAFixReachesTheOtherDevice() async throws {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }

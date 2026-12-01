@@ -98,31 +98,6 @@ extension SyncSuites {
             let onB = try t.b.store.dictationVocabulary()
             #expect(onB == [VocabularyTerm(text: "Niamh", aliases: ["Neve"])], "B's word after C's Undo: \(onB)")
         }
-
-        /// Rule: deleting a word deletes it everywhere, which is the delete's reach, not a ban on adding the word later.
-        /// B adds "Niamh" and deletes it again (a fix and its Undo do exactly this) while C is asleep. An hour later C,
-        /// which never saw that record, adds "Niamh" itself. Because the record name is derived from the word, C's
-        /// next fetch reads B's older tombstone as a delete of C's new word, and the word C's user just added is gone
-        /// from every device. (A random-id entity added on C would not be touched.) Control `cFetchedFirst`: C fetched
-        /// the delete before adding, and its word stays.
-        @Test(arguments: [false, true])
-        func aWordAddedLaterSurvivesAnOlderDeleteFromAnotherMac(cFetchedFirst: Bool) async throws {
-            let (t, c) = try await threeDevices()
-            defer { t.cleanup(); c.cleanup() }
-            try t.b.store.addDictationWord("Niamh")
-            await t.b.sync.syncNow()
-            try t.b.store.deleteDictationWord(id: Self.niamh)
-            await t.b.sync.syncNow()
-            #expect(await t.cloud.records(account: SyncDictationWordTests.account).keys.contains { $0.hasPrefix("dw.") } == false)
-            if cFetchedFirst { await c.sync.syncNow() }
-            t.a.clock.advance(3600)
-
-            try c.store.addDictationWord("Niamh")
-            await settle([t.a, t.b, c])
-
-            #expect(word(c, Self.niamh) != nil, "the word C added after B's delete was deleted")
-            #expect(word(t.b, Self.niamh) != nil)
-        }
     }
 }
 

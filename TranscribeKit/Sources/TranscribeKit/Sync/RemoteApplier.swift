@@ -217,8 +217,24 @@ final class RemoteApplier {
 
     /// A delete from the server: delete wins over any local edit. An entity whose recording is being processed here
     /// waits as a parked delete, applied once the recording is ready.
+    ///
+    /// One exception, for dictation words only: a word this device has never had acknowledged by the server (its row
+    /// has no system fields, or there is no row yet) is this device's own. Its record name is derived from the word,
+    /// so an older delete of another device's copy names it too, but that delete was never about this copy. The word
+    /// stays and goes out as new (its row, when there is one, is pending a save), so the record comes back. Other
+    /// types keep delete wins: their ids are random, so the delete is always of this entity.
     func applyDeletion(_ id: SyncRecordID, state: SyncRecordState?, effects: inout Effects) {
         if let e = projector.entity(id) {
+            if id.type == .dictationWord, state?.systemFields == nil {
+                if let state {
+                    if state.pending != .save {
+                        state.pending = .save
+                        state.updatedAt = clock.now
+                    }
+                    effects.saves.append(id)
+                }
+                return
+            }
             if e.isProcessingLocally {
                 let row = state ?? newRow(id)
                 row.pending = .parkedDelete
