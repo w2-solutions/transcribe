@@ -20,8 +20,9 @@ final class SimulatedOutput: DictationOutput {
 
     func noteTarget() -> Int32? { nil }
 
-    func deliver(_ text: String, target: Int32?) async -> DeliveryOutcome {
-        write(text)
+    /// Never pastes, so it keeps the copy's text (no paste space).
+    func deliver(paste pasteText: String, orCopy copyText: String, target: Int32?) async -> DeliveryOutcome {
+        write(copyText)
         return .copied(.notPasting)
     }
 

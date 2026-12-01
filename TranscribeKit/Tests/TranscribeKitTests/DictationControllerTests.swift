@@ -35,6 +35,20 @@ struct DictationControllerTests {
         #expect(await r.coordinator.exclusiveAcquisitions == 1)
     }
 
+    /// Two dictations in a row must not run together, but only the paste carries the space: a copy, and Copy Last
+    /// Dictation, keep the text as it was transcribed.
+    @Test func aPasteEndsWithOneSpaceAndTheRememberedTextHasNone() async throws {
+        let r = try await DictationRig()
+        defer { r.cleanup() }
+        #expect(await r.pressAndListen())
+        r.controller.handle(.holdReleased)
+        #expect(await r.settled())
+        #expect(r.controller.lastOutcome == .pasted)
+        #expect(r.output.delivered.map(\.pasted) == [sentence + " "])
+        #expect(r.output.delivered.map(\.text) == [sentence])
+        #expect(r.controller.lastText == sentence)
+    }
+
     @Test func handsFreeFlowStoppedAtOnceStillTakesTheHoldAndPastes() async throws {
         let r = try await DictationRig()
         defer { r.cleanup() }

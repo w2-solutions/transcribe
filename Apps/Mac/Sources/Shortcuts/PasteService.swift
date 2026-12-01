@@ -6,12 +6,13 @@ import TranscribeKit
 /// Puts a dictation's text where the user is typing (the only file that posts events, snapshots and restores the
 /// general pasteboard, reads Secure Event Input and the frontmost app).
 ///
-/// A paste: write the text to the clipboard (this Mac only, marked transient and auto-generated so clipboard managers
-/// skip it; never "concealed", which means a password), press ⌘V for the user, then put their clipboard back. No
-/// AppleScript, System Events or Accessibility text insertion: those need entitlements the release forbids.
+/// A paste: write the text, with the space a paste ends with (`DictationText.forPasting`), to the clipboard (this Mac
+/// only, marked transient and auto-generated so clipboard managers skip it; never "concealed", which means a password),
+/// press ⌘V for the user, then put their clipboard back. No AppleScript, System Events or Accessibility text insertion:
+/// those need entitlements the release forbids.
 ///
-/// The text is only copied ("Copied — press ⌘V") when Accessibility is not allowed, a password field has Secure Event
-/// Input on, or the app in front is no longer the one the dictation ended in (`PasteDecision`).
+/// The text is only copied ("Copied — press ⌘V"), without that space, when Accessibility is not allowed, a password
+/// field has Secure Event Input on, or the app in front is no longer the one the dictation ended in (`PasteDecision`).
 ///
 /// The clipboard comes back only when macOS lets Transcribe read it without asking (`accessBehavior == .alwaysAllow`),
 /// and only if nothing else wrote it in the meantime. A paste while the previous paste's restore is still waiting, and
@@ -42,7 +43,7 @@ import TranscribeKit
         NSWorkspace.shared.frontmostApplication?.processIdentifier
     }
 
-    func deliver(_ text: String, target: Int32?) async -> DeliveryOutcome {
+    func deliver(paste pasteText: String, orCopy copyText: String, target: Int32?) async -> DeliveryOutcome {
         permissions.refresh()
         let board = NSPasteboard.general
         let plan = PasteDecision.plan(postEventAllowed: ShortcutPermissions.postEventGranted(),
@@ -51,13 +52,13 @@ import TranscribeKit
                                       clipboardReadable: board.accessBehavior == .alwaysAllow)
         let restoreClipboard: Bool
         switch plan {
-        case .copyOnly(let reason): return copy(text, reason: reason)
+        case .copyOnly(let reason): return copy(copyText, reason: reason)
         case .paste(let restore): restoreClipboard = restore
         }
 
         // ⌘V with the shortcut's fn, ⌥ or ⇧ still held would be another key: wait for the user to let go.
         await waitForModifiersUp()
-        if let target, target != noteTarget() { return copy(text, reason: .appChanged) }
+        if let target, target != noteTarget() { return copy(copyText, reason: .appChanged) }
 
         let source = RestorePlan.snapshotSource(pendingChangeCount: pending?.changeCountAfterWrite,
                                                 changeCountNow: board.changeCount, clipboardReadable: restoreClipboard)
@@ -71,7 +72,7 @@ import TranscribeKit
         case .none: snapshot = nil
         }
 
-        let written = write(text)
+        let written = write(pasteText)
         try? await Task.sleep(for: PasteDecision.prePasteDelay)
         postCommandV()
         scheduleRestore(snapshot, changeCountAfterWrite: written)
