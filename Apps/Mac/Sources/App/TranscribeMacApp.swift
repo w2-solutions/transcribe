@@ -175,6 +175,8 @@ import TranscribeMCPHost
         .windowResizability(.contentSize)
         // Never reopened at launch: the last dictation is kept in memory only.
         .restorationBehavior(.disabled)
+        // Opened only from the Edit menu (which is disabled without a last dictation), never from the Window menu.
+        .commandsRemoved()
 
         Settings {
             MacSettingsRoot()
