@@ -197,7 +197,7 @@ struct RecordingView: View {
     /// which records the microphone only, never shows it.
     private var showsSource: Bool { env.macAudioAvailable || recorder.sources != .microphone }
 
-    /// "No sound from Mac audio…" (with Open Privacy Settings) or "Mac audio stopped…".
+    /// "No sound from Mac audio…" (with Open Privacy Settings), "Your Mac's sound is muted…" or "Mac audio stopped…".
     private func macAudioNote(_ text: String, offersSettings: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Label {

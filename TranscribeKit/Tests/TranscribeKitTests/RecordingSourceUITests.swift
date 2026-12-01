@@ -62,6 +62,13 @@ struct RecordingSourceCopyTests {
         #expect(RecordingSourceCopy.note(nil, sources: .both) == nil)
         #expect(RecordingSourceCopy.note(.systemAudioSilent, sources: .both) == RecordingSourceCopy.silentNote)
         #expect(RecordingSourceCopy.note(.systemAudioSilent, sources: .macAudio) == RecordingSourceCopy.silentNote)
+        // 2026-12-01: a muted output says so in either mode, and never sends the user to Privacy & Security.
+        for sources in [CaptureSources.both, .macAudio] {
+            #expect(RecordingSourceCopy.note(.systemAudioMuted, sources: sources)
+                    == "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it.")
+            #expect(RecordingSourceCopy.note(.systemAudioUnmuted, sources: sources) == nil)   // unmuted: the note goes
+        }
+        #expect(!RecordingSourceCopy.mutedNote.contains("Privacy"))
         #expect(RecordingSourceCopy.note(.systemAudioLost, sources: .both) == "Mac audio stopped. Recording the microphone only.")
         // Review 2026-11-26: a Mac-audio-only recording paused for a lost route never blames the microphone.
         #expect(RecordingSourceCopy.note(.systemAudioRestored, sources: .both) == nil)   // Mac audio back: the note goes

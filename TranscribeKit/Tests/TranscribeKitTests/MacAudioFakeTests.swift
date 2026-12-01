@@ -96,6 +96,24 @@ struct MacAudioFakeTests {
         await rig.recorder.discard()
     }
 
+    /// `TRANSCRIBE_MAC_AUDIO=muted` (2026-12-01): the muted notice in place of the silent one, in either mode, with no
+    /// level and no pause; its note offers no Privacy Settings (`RecordingView` offers them for the silent one only).
+    @Test func mutedMacAudioGivesTheMutedNoticeAndNoLevel() async throws {
+        let parsed = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine], environment: [LaunchConfig.envMacAudio: "muted"])
+        #expect(parsed.macAudio == .muted)
+        for sources in [CaptureSources.both, .macAudio] {
+            let rig = try rigs.makeRig(speed: .frozen, macAudio: .muted)
+            defer { rig.cleanUp() }
+            _ = try await rig.recorder.start(sources: sources)
+            #expect(await rigs.wait(timeout: 10) { rig.recorder.notice == .systemAudioMuted }, "\(sources)")
+            let level = sources == .both ? rig.recorder.systemLevels : rig.recorder.levels
+            #expect(!level.isEmpty && level.allSatisfy { $0 == 0 }, "\(sources)")
+            #expect(rig.recorder.state == .recording)
+            #expect(RecordingSourceCopy.note(rig.recorder.notice, sources: sources) == RecordingSourceCopy.mutedNote)
+            await rig.recorder.discard()
+        }
+    }
+
     /// Frozen speed sends the notice on the first tick; the waits allow 10 s because a full parallel `swift test`
     /// can hold the main actor for seconds (a 3 s wait failed there once).
     @Test func lostMacAudioIsANoticeInBothAndAPauseAlone() async throws {
@@ -222,12 +240,14 @@ struct MacAudioFakeTests {
         #expect(ungated?.source == .mixed && (ungated?.share ?? 1) < 0.80 && (ungated?.share ?? 0) > 0.70)
     }
 
-    @Test func silentMacAudioLeavesTheSystemStemEmpty() async throws {
+    /// A muted output silences the tap as access being off does (measured 2026-12-01), so both leave the system stem empty.
+    @Test(arguments: [FakeMacAudio.silent, .muted])
+    func silentMacAudioLeavesTheSystemStemEmpty(_ macAudio: FakeMacAudio) async throws {
         var script = FakeScript.named(.newVoices)
         script.speakerSources = ["S2": .system]
         let (request, dir) = try request(sources: .both)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let audio = try await FakeLiveRecording(script: script, speed: .instant, request: request, macAudio: .silent).stop()
+        let audio = try await FakeLiveRecording(script: script, speed: .instant, request: request, macAudio: macAudio).stop()
         let stems = try #require(audio.stems)
         #expect(try readWAV(stems.system).allSatisfy { $0 == 0 })
         let mic = try readWAV(stems.mic)

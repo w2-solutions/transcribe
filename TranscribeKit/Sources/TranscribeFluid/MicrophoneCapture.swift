@@ -23,6 +23,12 @@ enum CaptureSourceEvent: Sendable, Equatable {
     /// Mac audio delivered only exact silence for a while although another app is playing sound (access is likely
     /// off). Capture carries on.
     case systemAudioSilent
+    /// As `systemAudioSilent`, but the default output is muted, which silences the tap (measured 2026-12-01). Capture
+    /// carries on.
+    case systemAudioMuted
+    /// Mac audio has sound again after `systemAudioMuted` (the output was unmuted). Never `systemAudioRestored`, which
+    /// is for a lost tap only.
+    case systemAudioUnmuted
     /// Mac audio stopped and could not be restarted. A Both source carries on with the microphone.
     case systemAudioLost
     /// Mac audio came back after `systemAudioLost` (rebuilt after a later device change, a retry, or a resume).

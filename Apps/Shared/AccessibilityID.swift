@@ -57,7 +57,7 @@ enum AX {
         static let source = "recording.source"                    // "Recording the microphone and Mac audio"
         static let levelMeterMic = "recording.levelMeter.mic"
         static let levelMeterMacAudio = "recording.levelMeter.macAudio"
-        static let macAudioNote = "recording.macAudioNote"        // silent / lost
+        static let macAudioNote = "recording.macAudioNote"        // silent / muted / lost
         static let macAudioNoteOpenSettings = "recording.macAudioNote.openSettings"
         static let headphonesHint = "recording.headphonesHint"
         static let pauseButton = "recording.pauseButton"     // label "Pause recording" / "Resume recording"

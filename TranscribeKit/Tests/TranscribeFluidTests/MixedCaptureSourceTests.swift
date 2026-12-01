@@ -192,9 +192,23 @@ struct MixedCaptureSourceTests {
         await rig.mic.send(event: .routeLost)
         await rig.system.send(event: .interrupted)              // only the microphone's session is interrupted
         await rig.system.send(event: .systemAudioSilent)
+        await rig.system.send(event: .systemAudioMuted)
+        await rig.system.send(event: .systemAudioUnmuted)
         await rig.mic.send(event: .interrupted)
         await rig.mixed.stop()
-        #expect(rig.log.events == [.routeLost, .systemAudioSilent, .interrupted])
+        #expect(rig.log.events == [.routeLost, .systemAudioSilent, .systemAudioMuted, .systemAudioUnmuted, .interrupted])
+    }
+
+    /// 2026-12-01: unmuted is a note only, never `systemAudioRestored`: a lost Mac audio stays lost (filled with zeros,
+    /// not mixed in again).
+    @Test func unmutedNeverRestoresALostMacAudio() async throws {
+        let rig = try makeRig()
+        try await rig.mixed.start(rig.log.sink())
+        await rig.system.send(event: .systemAudioLost)
+        await rig.system.send(event: .systemAudioUnmuted)
+        await rig.mixed.stop()
+        #expect(await rig.mixed.isSystemLost)
+        #expect(rig.log.events == [.systemAudioLost, .systemAudioUnmuted])
     }
 }
 
@@ -275,6 +289,27 @@ struct FluidLiveRecordingMacAudioTests {
             let notices = await events.value.filter { if case .notice = $0 { true } else { false } }
             let expected: [RecordingEvent] = sources == .both ? [.notice(.systemAudioLost), .notice(.systemAudioRestored)] : []
             #expect(notices == expected, "\(sources)")
+        }
+    }
+
+    /// 2026-12-01: a muted output is a note in either mode, never a pause, and unmuted takes it away.
+    @Test func mutedAndUnmutedAreNotesInEitherMode() async throws {
+        for sources in [CaptureSources.both, .macAudio] {
+            let url = try TestAudio.temporaryDirectory().appendingPathComponent("rec.wav")
+            let source = ScriptedCaptureSource()
+            let request = RecordingRequest(audioURL: url, liveText: false, language: .automatic, sources: sources)
+            let recording = FluidLiveRecording(request: request, source: source, liveModels: { nil })
+            let events = collectEvents(recording.events)
+            try await recording.start()
+            await source.send(event: .systemAudioMuted)
+            await source.send(event: .systemAudioUnmuted)
+            await source.send([Float](repeating: 0.1, count: 1_600))
+            #expect(await eventually { await recording.capturedDuration >= 0.1 })
+            _ = try await recording.stop()
+            let states = await events.value.filter { if case .tick = $0 { false } else { true } }
+            #expect(states == [.liveTextUnavailable(.modelsNotReady), .notice(.systemAudioMuted), .notice(.systemAudioUnmuted)],
+                    "\(sources)")
+            #expect(await !source.calls.contains("pause"))
         }
     }
 

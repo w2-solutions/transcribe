@@ -25,10 +25,11 @@ public enum FakeNetwork: String, Sendable {
 }
 public enum FakeSpeed: String, Sendable, CaseIterable { case instant, demo, frozen }
 /// How Mac audio behaves in a fake-engine recording (`TRANSCRIBE_MAC_AUDIO`): it records (`granted`), delivers only
-/// silence so the "No sound from Mac audio" notice comes after 5 s (`silent`, as when access is off), stops after 3 s
-/// (`lost`: a notice in a Both recording, a pause when Mac audio is all there is), or does not exist (`unavailable`,
-/// as on an iPhone).
-public enum FakeMacAudio: String, Sendable, CaseIterable { case granted, silent, lost, unavailable }
+/// silence so the "No sound from Mac audio" notice comes after 5 s (`silent`, as when access is off), delivers only
+/// silence with the Mac's output muted so the "Your Mac's sound is muted" notice comes after 5 s (`muted`), stops after
+/// 3 s (`lost`: a notice in a Both recording, a pause when Mac audio is all there is), or does not exist
+/// (`unavailable`, as on an iPhone).
+public enum FakeMacAudio: String, Sendable, CaseIterable { case granted, silent, muted, lost, unavailable }
 public enum FakeModelState: String, Sendable, CaseIterable { case installed, missing }
 
 public enum LaunchRoute: Sendable, Equatable {
@@ -72,7 +73,7 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envMCPTestPort = "TRANSCRIBE_MCP_TEST_PORT"  // 1–65535
     public static let envUpdateAvailable = "TRANSCRIBE_UPDATE_AVAILABLE" // a version, e.g. 9.9.9 (fake engine and UI tests only)
     public static let envSource = "TRANSCRIBE_SOURCE"              // microphone | both | macAudio (fake engine and UI tests only)
-    public static let envMacAudio = "TRANSCRIBE_MAC_AUDIO"         // granted | silent | lost | unavailable (fake engine only)
+    public static let envMacAudio = "TRANSCRIBE_MAC_AUDIO"         // granted | silent | muted | lost | unavailable (fake engine only)
     public static let envNetwork = "TRANSCRIBE_NETWORK"    // wifi | cellular | lowData | offline (fake engine and UI tests only)
     public static let envSyncAudio = "TRANSCRIBE_SYNC_AUDIO"  // "off": the switch starts off; "intro": the one-time
                                                               // notice may show (fake engine and UI tests only)
