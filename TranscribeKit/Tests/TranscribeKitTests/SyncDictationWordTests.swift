@@ -172,6 +172,152 @@ extension SyncSuites {
             #expect(try t.a.store.learnDictationFix(heard: "Neve", meant: "Niamh").learnedAlias == "Neve")
         }
 
+        // MARK: Words a build without them skipped
+
+        /// B runs a build without dictation words while A adds one: B's fetch moves its token past the word.
+        func aWordAddedWhileBRunsAnOlderBuild(_ t: TwoDevices) async throws {
+            await t.b.transport.dropRecordTypes([.dictationWord])
+            try t.a.store.learnDictationFix(heard: "Neve", meant: "Niamh")
+            await t.settleBoth()
+            #expect(word(t.b, Self.niamh) == nil)
+        }
+
+        /// B updates: its account row comes through the V5 → V6 upgrade with the marker unset (`MigrationV6Tests`).
+        func updateB(_ t: TwoDevices) async throws {
+            t.b.sync.account.dictationWordsReplayed = nil
+            try t.b.context.save()
+            await t.b.relaunch()
+        }
+
+        /// Every state row but the words' own, as name → pending, base hashes, system fields and unresolved links.
+        func otherStateRows(_ d: FakeDevice) -> [String: String] {
+            Dictionary(uniqueKeysWithValues: d.stateRows().filter { !$0.recordName.hasPrefix("dw.") }.map {
+                ($0.recordName, "\($0.pendingRaw) \($0.baseHashesJSON.base64EncodedString()) "
+                    + "\($0.systemFields?.base64EncodedString() ?? "-") \($0.unresolvedLinksJSON?.base64EncodedString() ?? "-")")
+            })
+        }
+
+        /// Both arms on one device with the same tokens: with the marker set (no replay) the skipped word never comes;
+        /// with it unset, as the upgrade leaves it, the word arrives once, nothing is sent, and it never runs again.
+        @Test func aWordAnOlderBuildSkippedArrivesOnceAfterTheUpdate() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try await aWordAddedWhileBRunsAnOlderBuild(t)
+
+            // Without the replay: a newer build's fetches start from the token that moved past the word.
+            await t.b.relaunch()
+            await t.b.sync.syncNow()
+            #expect(word(t.b, Self.niamh) == nil && t.b.sync.account.dictationWordsReplayed == true)
+            #expect(await t.b.transport.refetchCount == 0)
+
+            // With it.
+            try await updateB(t)
+            let sequence = await t.cloud.sequence(account: Self.account)
+            await t.b.sync.start()
+            #expect(await t.b.transport.refetchCount == 1)
+            #expect(try t.b.store.dictationVocabulary() == [VocabularyTerm(text: "Niamh", aliases: ["Neve"])])
+            #expect(t.b.sync.account.dictationWordsReplayed == true)
+            #expect(t.b.pending == 0)
+            #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
+            expectConverged(t.devices)
+
+            // Never again: not in a later round of this launch, nor after a relaunch.
+            await t.b.sync.syncNow()
+            #expect(await t.b.transport.refetchCount == 1)
+            await t.b.relaunch()
+            await t.b.sync.syncNow()
+            #expect(await t.b.transport.refetchCount == 0)
+        }
+
+        /// The replay leaves the engine state (its token and pending changes) and every other state row as they were,
+        /// and a change queued before it still goes.
+        @Test func theReplayLeavesTheEngineStateAndPendingWorkAlone() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try await aWordAddedWhileBRunsAnOlderBuild(t)
+            try t.b.store.rename(id: t.r1, title: "Queued on B")
+            await t.b.sync.flushAndEnqueue()
+            #expect(await t.b.transport.pendingCount == 1)
+            let engineState = try #require(t.b.sync.account.engineState)
+            let rows = otherStateRows(t.b)
+
+            t.b.sync.account.dictationWordsReplayed = nil
+            await t.b.sync.replayDictationWordsIfNeeded()
+            #expect(word(t.b, Self.niamh) != nil && t.b.sync.account.dictationWordsReplayed == true)
+            #expect(t.b.sync.account.engineState == engineState)
+            #expect(await t.b.transport.pendingCount == 1)
+            #expect(otherStateRows(t.b) == rows)
+            #expect(t.b.stateRow(SyncRecordID(type: .dictationWord, entityID: Self.niamh))?.pending == SyncPending.none)
+
+            await t.settleBoth()
+            #expect(t.a.recording(t.r1)?.title == "Queued on B")
+            expectConverged(t.devices)
+        }
+
+        /// A failed replay sets nothing and is not tried again in the same run; the next start tries again.
+        @Test func aFailedReplayIsTriedAgainAtTheNextStart() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try await aWordAddedWhileBRunsAnOlderBuild(t)
+            try await updateB(t)
+            await t.b.transport.failNextRefetch()
+            await t.b.sync.start()
+            #expect(await t.b.transport.refetchCount == 1)
+            #expect(word(t.b, Self.niamh) == nil && t.b.sync.account.dictationWordsReplayed == nil)
+            await t.b.sync.syncNow()
+            #expect(await t.b.transport.refetchCount == 1)
+            #expect(word(t.b, Self.niamh) == nil)
+
+            await t.b.relaunch()
+            await t.b.sync.start()
+            #expect(word(t.b, Self.niamh) != nil && t.b.sync.account.dictationWordsReplayed == true)
+            expectConverged(t.devices)
+        }
+
+        /// Sync off (the iCloud copy kept): nothing is fetched at launch. Turning sync on again resumes from the kept
+        /// engine state, so the replay runs then.
+        @Test func theReplayWaitsWhileSyncIsOff() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try await aWordAddedWhileBRunsAnOlderBuild(t)
+            try await t.b.sync.disable(removeCloudCopy: false)
+            try await updateB(t)
+            await t.b.sync.start()
+            #expect(t.b.sync.status == .off)
+            #expect(await t.b.transport.refetchCount == 0)
+            #expect(word(t.b, Self.niamh) == nil && t.b.sync.account.dictationWordsReplayed == nil)
+
+            await t.b.sync.enable()
+            #expect(await t.b.transport.refetchCount == 1)
+            #expect(word(t.b, Self.niamh) != nil && t.b.sync.account.dictationWordsReplayed == true)
+            await t.settleBoth()
+            expectConverged(t.devices)
+        }
+
+        /// No replay when nothing was skipped: a device joining with no engine state fetches every type itself, and a
+        /// build for the other iCloud environment forgets its sync state (the environment check) and joins again.
+        @Test func aFreshStartOrAnEnvironmentChangeNeedsNoReplay() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try await aWordAddedWhileBRunsAnOlderBuild(t)
+
+            let c = try FakeDevice("C", cloud: t.cloud, channel: CaptureChannel.mac, clock: t.a.clock)
+            defer { c.cleanup() }
+            #expect(c.sync.account.dictationWordsReplayed == nil)
+            await c.sync.enable()
+            #expect(await c.transport.refetchCount == 0)
+            #expect(word(c, Self.niamh) != nil && c.sync.account.dictationWordsReplayed == true)
+
+            t.b.settings.syncCloudEnvironment = "Development"
+            try await updateB(t)
+            t.b.sync.cloudEnvironment = "Production"
+            await t.b.sync.start()
+            #expect(await t.b.transport.refetchCount == 0)
+            #expect(word(t.b, Self.niamh) != nil && t.b.sync.account.dictationWordsReplayed == true)
+            await settle([t.a, t.b, c])
+            expectConverged([t.a, t.b, c])
+        }
+
         /// A word's record name is a hash of the word, so logs never print it.
         @Test func logsNameAWordRecordWithoutItsHash() {
             let id = SyncRecordID(type: .dictationWord, entityID: Self.niamh)

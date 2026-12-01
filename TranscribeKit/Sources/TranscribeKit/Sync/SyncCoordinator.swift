@@ -64,6 +64,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var starting = false
     /// A fetch succeeded since the last `clearSyncState()` (or launch): the server-truth orphan sweep needs one.
     @ObservationIgnored private(set) var fetchSucceededSinceReset = false
+    /// This run has tried `replayDictationWordsIfNeeded` (successful or not); `run` clears it.
+    @ObservationIgnored private var replayAttempted = false
     /// Counts `noteProblem` calls, so a round can tell whether it went through.
     @ObservationIgnored private var problemCount = 0
     /// Hashes of the projection handed to the transport, by record name, until its send result arrives.
@@ -398,6 +400,9 @@ public final class SyncCoordinator {
     private func run(hash: String, joining: Bool) async {
         defer { audio?.pump() }
         account.pausedReason = nil
+        // With no engine state the transport fetches every record type from the start, dictation words included.
+        if account.engineState == nil { account.dictationWordsReplayed = true }
+        replayAttempted = false
         try? context.save()
         ignoreStateUpdates = false
         deletedZoneItself = false
@@ -426,7 +431,35 @@ public final class SyncCoordinator {
         } catch {
             log.error("Fetch failed: \(String(describing: error), privacy: .public)")
             noteProblem("Couldn't check iCloud for changes: \(error.localizedDescription)")
+            return
         }
+        await replayDictationWordsIfNeeded()
+    }
+
+    /// Dictation word records an older build skipped. A build without them (0.3.8 and earlier) moved both change
+    /// tokens past the records it could not read, so after the update they would never arrive. So once per run, after
+    /// a fetch that went through, while `dictationWordsReplayed` is not set (a row upgraded from V5 whose engine state
+    /// came with it), every word record is fetched from the start of the zone (`SyncTransport.refetchAll`) and goes
+    /// through `handleFetched` and `RemoteApplier` like any fetch.
+    ///
+    /// It reads the account row's marker and the zone's word records. It writes only what applying them writes (the
+    /// words, their own `dw.` state rows, and a merged word queued to go back) and then, after every page was
+    /// applied, the marker. It never touches the engine state, the engine's pending changes, either change token or
+    /// any other state row. A failure leaves the marker unset, so the next run (a relaunch, or sync starting again)
+    /// tries again. It runs only while sync runs: on, past the environment check and the account check, not paused.
+    func replayDictationWordsIfNeeded() async {
+        guard account.dictationWordsReplayed != true, !replayAttempted, running, !crashed, !status.isPaused else { return }
+        replayAttempted = true
+        do {
+            try await transport.refetchAll(.dictationWord)
+        } catch {
+            log.error("Fetching the dictation words an older build skipped failed: \(String(describing: error), privacy: .public). Trying again at the next start")
+            return
+        }
+        guard running, !crashed, !status.isPaused else { return }
+        account.dictationWordsReplayed = true
+        try? context.save()
+        log.notice("Fetched the dictation words an older build skipped")
     }
 
     /// A full scan; queues its result. False when the breaker tripped (sync is then paused).

@@ -129,6 +129,48 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         if let engineError { throw engineError }
     }
 
+    /// `SyncTransport.refetchAll`: the zone's changes from no token, straight from the database (never through the
+    /// engine), asking only for `type`'s fields so no other record's assets download. Page tokens live in this call
+    /// only: the engine, its state and the catch-up token are never touched. Records of other types are skipped, and a
+    /// copy older than one seen this session is dropped, as in the catch-up. Errors are logged here and thrown as
+    /// `SyncTransportError`, so no record name reaches the caller's log.
+    public func refetchAll(_ type: SyncRecordType) async throws {
+        guard started else { throw SyncTransportError.notStarted }
+        guard let container = openContainer(), await currentAccount(container) != nil else { throw SyncTransportError.noAccount }
+        let database = container.privateCloudDatabase
+        let keys = Array(CKRecordCodec.kinds(type).keys)
+        var token: CKServerChangeToken?
+        var pages = 0, total = 0
+        while true {
+            let page: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>],
+                       deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
+            do {
+                page = try await database.recordZoneChanges(inZoneWith: codec.zoneID, since: token, desiredKeys: keys)
+            } catch {
+                log.error("Refetch of \(type.rawValue, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+                throw SyncTransportError.incomplete
+            }
+            var modifications: [SyncRecord] = []
+            for (recordID, result) in page.modificationResultsByID where codec.syncID(recordID)?.type == type {
+                do {
+                    let record = try result.get().record
+                    guard isNewest(record) else { continue }
+                    if let decoded = try codec.decode(record) { modifications.append(decoded) }
+                } catch {
+                    log.error("Refetch could not read \(SyncRecordID.logName(recordID.recordName), privacy: .public): \(Self.describe(error), privacy: .public)")
+                    throw SyncTransportError.incomplete
+                }
+            }
+            if !modifications.isEmpty { await deliver(.fetched(modifications: modifications, deletions: [])) }
+            guard started else { throw SyncTransportError.notStarted }
+            pages += 1
+            total += modifications.count
+            if !page.moreComing { break }
+            token = page.changeToken
+        }
+        log.notice("Refetched \(total, privacy: .public) \(type.rawValue, privacy: .public) records from the start of the zone (\(pages, privacy: .public) pages)")
+    }
+
     public func sendChanges() async throws {
         guard started else { throw SyncTransportError.notStarted }
         guard let engine = makeEngine() else { throw SyncTransportError.noAccount }

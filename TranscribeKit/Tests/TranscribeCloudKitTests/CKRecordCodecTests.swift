@@ -309,8 +309,10 @@ struct CloudKitTransportNoAccountTests {
         await #expect(throws: SyncTransportError.noAccount) { try await transport.fetchChanges() }
         await #expect(throws: SyncTransportError.noAccount) { try await transport.sendChanges() }
         await #expect(throws: SyncTransportError.noAccount) { try await transport.deleteZone() }
+        await #expect(throws: SyncTransportError.noAccount) { try await transport.refetchAll(.dictationWord) }
         await transport.stop()
         await #expect(throws: SyncTransportError.notStarted) { try await transport.fetchChanges() }
+        await #expect(throws: SyncTransportError.notStarted) { try await transport.refetchAll(.dictationWord) }
     }
 
     @Test func turningSyncOnWithoutAnAccountPausesAndKeepsTheLibrary() async throws {
