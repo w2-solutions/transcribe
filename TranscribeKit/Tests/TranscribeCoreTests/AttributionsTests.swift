@@ -12,7 +12,11 @@ struct AttributionsTests {
 
     @Test func everyCCBYEntryHasAURLNotesAndALicenceLink() {
         let ccBy = Attributions.all.filter { $0.licence == "CC-BY-4.0" }
+        #if os(macOS)
+        #expect(ccBy.map(\.id).sorted() == ["community-1", "parakeet", "parakeet-ctc-110m"])
+        #else
         #expect(ccBy.map(\.id).sorted() == ["community-1", "parakeet"])
+        #endif
         for entry in ccBy {
             #expect(URL(string: entry.url)?.scheme == "https", "\(entry.id) url")
             #expect(!entry.notes.isEmpty)
@@ -51,6 +55,21 @@ struct AttributionsTests {
         #expect(Attributions.all.last?.id == "sparkle")
         #else
         #expect(!Attributions.all.contains { $0.id == "sparkle" })
+        #endif
+    }
+
+    /// The Mac app alone ships the CTC keyword model (BundledKeywordModels) for dictation's word list; CC-BY-4.0 asks
+    /// for credit to NVIDIA's original and a note of the Core ML conversion it ships.
+    @Test func keywordModelIsCreditedOnTheMacOnly() throws {
+        #if os(macOS)
+        #expect(Attributions.requiredIDs.contains("parakeet-ctc-110m"))
+        let ctc = try #require(Attributions.all.first { $0.id == "parakeet-ctc-110m" })
+        #expect(ctc.licence == "CC-BY-4.0")
+        #expect(ctc.url == "https://huggingface.co/nvidia/parakeet-tdt_ctc-110m")
+        #expect(ctc.notes.contains("NVIDIA"))
+        #expect(ctc.notes.contains("https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml"))
+        #else
+        #expect(!Attributions.all.contains { $0.id == "parakeet-ctc-110m" })
         #endif
     }
 

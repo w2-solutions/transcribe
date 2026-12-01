@@ -8,13 +8,15 @@ DERIVED     ?= $(or $(TMPDIR),/tmp)/transcribe-dd
 project:
 	./scripts/bootstrap.sh
 
-# The speech models shipped in the app, pinned by scripts/models.lock (about 700 MB; idempotent).
+# The models shipped in the apps: the speech models pinned by scripts/models.lock (about 704 MB) and the Mac app's
+# keyword model pinned by scripts/keyword-models.lock (about 103 MB); idempotent.
 # make models FROM=~/Library/Caches/transcribe-test-models copies files you already have instead of downloading.
 models:
 	./scripts/fetch-models.sh $(if $(FROM),--from '$(patsubst ~/%,$(HOME)/%,$(FROM))')
 
+# Both model folders by size and sha256 (--mac adds the keyword model, which only the Mac app ships).
 check-models:
-	./scripts/check-models.sh --hash
+	./scripts/check-models.sh --hash --mac
 
 # Release archive for a real iPhone (needs a signing team), then a strict check of the models inside it.
 archive: models

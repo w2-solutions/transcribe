@@ -64,9 +64,22 @@ public enum Attributions {
     ]
 
     #if os(macOS)
-    /// The Mac app's updater (Sparkle.framework, embedded in Transcribe.app). The version matches the revision pinned
-    /// in project.yml.
+    /// The keyword model for dictation's word list (BundledKeywordModels/parakeet-ctc-110m-coreml, from the commit in
+    /// scripts/keyword-models.lock), then the updater (Sparkle.framework, embedded in Transcribe.app; the version
+    /// matches the revision pinned in project.yml). The model's card on Hugging Face gives cc-by-4.0, as NVIDIA's
+    /// original does; its README's "Apache 2.0, same as the original NVIDIA model" contradicts both, so it is
+    /// credited under CC-BY-4.0.
     private static let macOnly: [Attribution] = [
+        Attribution(
+            id: "parakeet-ctc-110m",
+            name: "NVIDIA Parakeet TDT-CTC 110M",
+            licence: "CC-BY-4.0",
+            url: "https://huggingface.co/nvidia/parakeet-tdt_ctc-110m",
+            notes: "Speech recognition model by NVIDIA; dictation uses its CTC output to recognise the words in your word "
+                + "list. Converted to Core ML by FluidInference, from "
+                + "https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml; used unmodified otherwise. "
+                + "Licensed under Creative Commons Attribution 4.0 International.",
+            licenceText: nil),
         Attribution(
             id: "sparkle",
             name: "Sparkle",
@@ -84,7 +97,7 @@ public enum Attributions {
     public static let requiredIDs: Set<String> = {
         var ids: Set<String> = ["parakeet", "community-1", "nemotron-3-diarization", "fluidaudio"]
         #if os(macOS)
-        ids.insert("sparkle")
+        ids.formUnion(["parakeet-ctc-110m", "sparkle"])
         #endif
         return ids
     }()
