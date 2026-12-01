@@ -166,6 +166,16 @@ import TranscribeMCPHost
         // Never reopened at launch: the window only makes sense while a recording runs.
         .restorationBehavior(.disabled)
 
+        // Edit → Copy Last Dictation…: fix a misheard word in the last dictation, then copy it (LastDictationPanel).
+        Window(DictationWordsCopy.panelTitle, id: LastDictationPanel.windowID) {
+            LastDictationPanel()
+                .modifier(SceneEnvironment(env: env, claude: claude, updater: updater, router: router, selection: selection,
+                                           shortcuts: shortcuts))
+        }
+        .windowResizability(.contentSize)
+        // Never reopened at launch: the last dictation is kept in memory only.
+        .restorationBehavior(.disabled)
+
         Settings {
             MacSettingsRoot()
                 .frame(width: 520, height: 640)

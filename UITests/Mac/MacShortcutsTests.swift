@@ -8,7 +8,7 @@ import XCTest
 final class MacShortcutsTests: FlowTestCase {
     /// What the fake engine transcribes for any dictation (`FakeScript.dictationSentence`).
     private static let dictationSentence = "Let's move the stand-up to ten tomorrow."
-    private static let privacy = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type. Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced. The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
+    private static let privacy = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type. Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the word list above syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
     private static let offInTestRuns = "Shortcuts are off in test runs."
 
     // MARK: Settings
