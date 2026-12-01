@@ -31,6 +31,8 @@ import TranscribeMCPHost
     /// Sleep and wake, fast user switching, the other copy quitting and display changes, for always-on. Always-on
     /// itself arms at the end of `env.onLaunch()` below; another copy's check is `env.otherCopyRunning` (MacShortcuts).
     @State private var alwaysOnWatcher: MacAlwaysOnWatcher
+    /// Logs when another app starts or ends a call (detection only). Started from this init's task with the shortcuts.
+    @State private var callDetection: MacCallDetection
     @Environment(\.scenePhase) private var scenePhase
     @NSApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
 
@@ -97,11 +99,14 @@ import TranscribeMCPHost
         let alwaysOnWatcher = MacAlwaysOnWatcher(alwaysOn: env.alwaysOn, settings: env.settings)
         alwaysOnWatcher.start()
         _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
+        let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() })
+        _callDetection = State(initialValue: callDetection)
         Task { @MainActor in
             // After Relaunch Transcribe (the Accessibility setup): wait for the old copy to quit first, so this one
             // registers shortcuts and binds Claude's ports without meeting it.
             await AppRelauncher.waitForPreviousCopy()
             shortcuts.start()
+            callDetection.start()
             await claude.start()
             // Launch does not wait for a window: a shortcut works with every window closed, and the seed of the smoke
             // script and the helper's fake launch must not depend on one appearing (a background launch opens the main
