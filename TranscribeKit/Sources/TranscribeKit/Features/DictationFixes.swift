@@ -50,6 +50,8 @@ public struct DictationFix: Sendable, Hashable {
 /// - only its case or punctuation changed ("its" → "it's");
 /// - `meant` is shorter than 3 characters, or has a digit in it ("2pm" → "3pm");
 /// - `meant` is an everyday, weekday, month or number word ("why" → "what", "Tuesday" → "Wednesday"): a content edit;
+/// - `heard` is such a word ("Monday" → "Mundy"): as a misheard form it would be checked at every hearing, and the
+///   audio cannot tell two words that sound the same apart;
 /// - `heard` is itself a word in the list, or already a misheard form of `meant`;
 /// - the two words are too far apart to be a mishearing ("cat" → "elephant").
 ///
@@ -87,7 +89,7 @@ public enum DictationFixes {
         hundred thousand million billion trillion
         first second third fourth fifth sixth seventh eighth ninth tenth
         """
-    /// Corrected words that are never learned, lower-cased.
+    /// Words never learned, as the fixed word or as its misheard form, lower-cased.
     static let commonWords = Set([everydayWords, dateAndNumberWords].joined(separator: "\n")
         .split(whereSeparator: \.isWhitespace).map(String.init))
 
@@ -109,6 +111,7 @@ public enum DictationFixes {
                   meant.count >= minimumLength,
                   !meant.contains(where: \.isNumber),
                   !commonWords.contains(meantKey),
+                  !commonWords.contains(heardKey),
                   !listed.contains(heardKey),
                   !wordList.contains(where: { $0.text.lowercased() == meantKey
                                               && $0.aliases.contains { $0.lowercased() == heardKey } }),

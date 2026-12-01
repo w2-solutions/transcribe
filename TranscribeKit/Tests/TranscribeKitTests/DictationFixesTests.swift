@@ -118,6 +118,14 @@ import TranscribeCore
         #expect(Self.fixes("It was the \(heard) one", "It was the \(meant) one").isEmpty)
     }
 
+    /// A common word as a misheard form would be checked against the word at every hearing, and a word that sounds the
+    /// same ("Monday", "Mundy") can win that check: the audio cannot tell them apart.
+    @Test(arguments: [("Monday", "Mundy"), ("where", "Ware"), ("seven", "Sevan")])
+    func aCommonWordIsNeverLearnedAsAMisheardForm(heard: String, meant: String) {
+        #expect(Self.closeEnough(heard, meant))
+        #expect(Self.fixes("I spoke to her \(heard) about it", "I spoke to her \(meant) about it").isEmpty)
+    }
+
     @Test func caseAndPunctuationChangesAreNotLearned() {
         #expect(Self.fixes("send it to karan", "send it to Karan").isEmpty)
         #expect(Self.fixes("Karan, send it.", "Karan send it!").isEmpty)
