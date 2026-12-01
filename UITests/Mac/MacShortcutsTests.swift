@@ -10,6 +10,9 @@ final class MacShortcutsTests: FlowTestCase {
     private static let dictationSentence = "Let's move the stand-up to ten tomorrow."
     private static let privacy = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type. Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the word list above syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
     private static let offInTestRuns = "Shortcuts are off in test runs."
+    /// The fake dictation with one word fixed: "move" misheard for the name "Maeve".
+    private static let fixedSentence = "Let's Maeve the stand-up to ten tomorrow."
+    private static let wordListFooter = "Transcribe uses this list to recognise these words when you dictate on this Mac. The list syncs with iCloud when Sync with iCloud is on. Dictated text itself is never saved."
 
     // MARK: Settings
 
@@ -205,6 +208,79 @@ final class MacShortcutsTests: FlowTestCase {
         Wait.check(app.element(AX.Dictation.lastDelivered), "nothing delivered") { ($0.value as? String ?? "").isEmpty }
     }
 
+    // MARK: Fixing a dictation and the word list
+
+    /// Edit → Copy Last Dictation… opens the last dictation for fixing. The first fix asks before learning (Return
+    /// never chooses Learn from Fixes); after Learn from Fixes the fixed text is copied, the HUD names what was learned,
+    /// and the next dictation comes out with the fixed word (the fake engine applies the heard form).
+    @MainActor func testFixingAWordInTheLastDictationTeachesTheNextOne() {
+        let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
+        app.waitFor(AX.Mac.main, timeout: 20)
+        dictate(app)
+        Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
+
+        fixLastDictation(app)
+        app.waitFor(AX.DictationWords.consent)
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.element(AX.DictationWords.consent).exists, "Return answered the consent")
+        Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
+        app.element(AX.DictationWords.consentLearn).click()
+
+        app.waitForGone(AX.DictationWords.panel)
+        Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.fixedSentence)
+        Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Learned Maeve (heard as move)")
+
+        // The panel's copy already delivered the fixed text, so wait for the new dictation's own HUD before reading.
+        dictate(app)
+        Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.fixedSentence)
+
+        app.shortcut(",")
+        app.waitFor(AX.Shortcuts.section)
+        Wait.label(app.scrollTo(AX.DictationWords.word(0)), equals: "Maeve, heard as move")
+        Wait.switchState(app.scrollTo(AX.DictationWords.learnToggle), on: true)
+    }
+
+    /// Clicking the notice undoes the learning: the word leaves the list and the next dictation is as heard.
+    @MainActor func testTheNoticesUndoForgetsTheLearnedWord() {
+        let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
+        app.waitFor(AX.Mac.main, timeout: 20)
+        dictate(app)
+        fixLastDictation(app)
+        app.waitFor(AX.DictationWords.consentLearn).click()
+        Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Learned Maeve (heard as move)")
+        app.element(AX.Dictation.hud).click()
+
+        dictate(app)
+        Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
+
+        app.shortcut(",")
+        app.waitFor(AX.Shortcuts.section)
+        app.scrollTo(AX.DictationWords.footer)
+        XCTAssertFalse(app.element(AX.DictationWords.word(0)).exists, "Undo left the word in the list")
+    }
+
+    @MainActor func testAddAndDeleteAWordInSettings() {
+        let app = openShortcutsSettings()
+        Wait.label(app.scrollTo(AX.DictationWords.footer), equals: Self.wordListFooter)
+        Wait.switchState(app.scrollTo(AX.DictationWords.learnToggle), on: false)
+
+        let field = app.scrollTo(AX.DictationWords.addField)
+        field.click()
+        field.typeText("Niamh")
+        app.element(AX.DictationWords.addButton).click()
+        Wait.label(app.scrollTo(AX.DictationWords.word(0)), equals: "Niamh")
+
+        // A refusal is said in plain words and adds nothing.
+        field.click()
+        field.typeText("   \r")
+        Wait.label(app.scrollTo(AX.DictationWords.problem), equals: "Type a word first.")
+        app.assertCount(1, of: AX.DictationWords.word)
+
+        app.scrollTo(AX.DictationWords.delete(0)).click()
+        app.waitForGone(AX.DictationWords.word(0))
+        app.waitForGone(AX.DictationWords.problem)
+    }
+
     /// A test run never needs a permission (nothing is registered), so the sidebar's note never shows.
     @MainActor func testSidebarShortcutsNoteHiddenInTestRuns() {
         let app = UITestApp.launch(seed: "library")
@@ -233,6 +309,28 @@ final class MacShortcutsTests: FlowTestCase {
         app.waitFor(AX.Settings.screen)
         app.waitFor(AX.Shortcuts.section)
         return app
+    }
+
+    /// A simulated hold-to-talk dictation, waited for until its outcome shows (it has delivered by then).
+    @MainActor private func dictate(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        simulate(app, "Dictate: Press", file: file, line: line)
+        Wait.label(app.waitFor(AX.Dictation.hudTitle, file: file, line: line), equals: "Listening…")
+        simulate(app, "Dictate: Release", file: file, line: line)
+        Wait.label(app.element(AX.Dictation.hudTitle), equals: "Copied — press ⌘V", timeout: 15)
+    }
+
+    /// Edit → Copy Last Dictation…, "move" fixed to "Maeve", then Copy.
+    @MainActor private func fixLastDictation(_ app: XCUIApplication) {
+        app.menuBars.menuBarItems["Edit"].click()
+        let item = app.menuBars.menuItems["Copy Last Dictation…"]
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "No Copy Last Dictation… in the Edit menu")
+        item.click()
+        let field = app.waitFor(AX.DictationWords.panelText)
+        Wait.value(field, equals: Self.dictationSentence)
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText(Self.fixedSentence)
+        app.element(AX.DictationWords.panelCopy).click()
     }
 
     /// Chooses an item of the DEBUG Shortcut Simulation menu.
