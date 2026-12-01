@@ -11,6 +11,12 @@
 #   voice-b.wav     Karen only, two sentences with a pause between them
 #   silence.wav     5 s of digital silence (separation must report no speech)
 #   short.wav       0.2 s of silence (below Parakeet's 0.3 s minimum)
+#   boost-term.wav    Samantha, "Karan has pushed the fix to the main branch."; Parakeet writes "Karen", and word
+#                     boosting towards "Karan" puts it right
+#   boost-control.wav Samantha, "Karen sent the invoice yesterday."; boosting towards "Karan" must leave "Karen"
+# The two boost clips are for DictationBoostingEngineTests, which also needs the keyword model:
+#   TRANSCRIBE_MODELS_DIR=$PWD/../BundledModels TRANSCRIBE_KEYWORD_MODELS_DIR=<folder of parakeet-ctc-110m-coreml> \
+#     swift test --filter DictationBoostingEngineTests   (from TranscribeKit/)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -18,13 +24,14 @@ OUT="$ROOT/TranscribeKit/Tests/TranscribeFluidTests/Fixtures"
 VOICE_A="${VOICE_A:-Daniel}"
 VOICE_B="${VOICE_B:-Karen}"
 VOICE_C="${VOICE_C:-Moira}"
+VOICE_BOOST="${VOICE_BOOST:-Samantha}"
 GAP_SECONDS="${GAP_SECONDS:-0.4}"
 QUICK_GAP_SECONDS="${QUICK_GAP_SECONDS:-0.15}"
 
 for tool in say afconvert python3; do
   command -v "$tool" >/dev/null || { echo "make-fixtures: '$tool' is required" >&2; exit 1; }
 done
-for voice in "$VOICE_A" "$VOICE_B" "$VOICE_C"; do
+for voice in "$VOICE_A" "$VOICE_B" "$VOICE_C" "$VOICE_BOOST"; do
   say -v '?' | awk '{print $1}' | grep -qx "$voice" || {
     echo "make-fixtures: voice '$voice' is not installed (System Settings > Accessibility > Spoken Content)" >&2
     exit 1
@@ -66,6 +73,10 @@ render "$VOICE_B" b3 "$B3"
 render "$VOICE_A" a4 "$A4"
 render "$VOICE_C" c3 "$C3"
 render "$VOICE_B" b4 "$B4"
+
+# Dictation word boosting: a name Parakeet mishears, and the sound-alike that must stay.
+render "$VOICE_BOOST" boost1 "Karan has pushed the fix to the main branch."
+render "$VOICE_BOOST" boost2 "Karen sent the invoice yesterday."
 
 # Joins WAVs (inserting silence between them) and writes canonical 44-byte-header WAVs.
 # afconvert output can carry extra chunks (e.g. FLLR), so the frames are read with the wave module.
@@ -111,7 +122,9 @@ join 1.0 "$OUT/voice-a.wav" "$WORK/a1.wav" "$WORK/a2.wav"
 join 1.0 "$OUT/voice-b.wav" "$WORK/b1.wav" "$WORK/b2.wav"
 join 0 "$OUT/silence.wav" "silence:5"
 join 0 "$OUT/short.wav" "silence:0.2"
+join 0 "$OUT/boost-term.wav" "$WORK/boost1.wav"
+join 0 "$OUT/boost-control.wav" "$WORK/boost2.wav"
 
-for f in two-voices three-voices voice-a voice-b silence short; do
+for f in two-voices three-voices voice-a voice-b silence short boost-term boost-control; do
   afinfo "$OUT/$f.wav" | grep -E "Data format|estimated duration" | sed "s|^|  $f: |"
 done
