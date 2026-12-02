@@ -4,7 +4,7 @@ import XCTest
 /// neither press fn nor grant Accessibility), so the recorder field and validation are tested here, and the shortcuts
 /// themselves through the DEBUG Shortcut Simulation menu (`TRANSCRIBE_SHORTCUTS=sim`), which feeds the same events a
 /// key press would. A simulated dictation delivers to a named test pasteboard and the hidden `AX.Dictation.lastDelivered`
-/// element: no test here reads or writes the general pasteboard.
+/// element (`AX.Dictation.lastOutcome` holds its outcome): no test here reads or writes the general pasteboard.
 final class MacShortcutsTests: FlowTestCase {
     /// What the fake engine transcribes for any dictation (`FakeScript.dictationSentence`).
     private static let dictationSentence = "Let's move the stand-up to ten tomorrow."
@@ -242,8 +242,11 @@ final class MacShortcutsTests: FlowTestCase {
 
         simulate(app, "Dictate Hands-free")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
-        simulate(app, "Cancel Dictation (Esc)")
-        Wait.label(app.element(AX.Dictation.hudTitle), equals: "Cancelled")
+        // Twice: the menu clicks can take past 10 s, after which one Esc only asks for another (DictationMachineTests
+        // cover one Esc either side of that).
+        simulate(app, "Cancel Dictation (Esc Twice)")
+        // The outcome, not the HUD: "Cancelled" shows for 1 s, which the menu click above has used up.
+        Wait.value(app.element(AX.Dictation.lastOutcome), equals: "Cancelled")
         Wait.check(app.element(AX.Dictation.lastDelivered), "nothing delivered") { ($0.value as? String ?? "").isEmpty }
     }
 
