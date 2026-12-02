@@ -1,4 +1,7 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 public enum DS {
     public enum Colour {
@@ -9,11 +12,29 @@ public enum DS {
         public static let chevron      = Color.adaptive(light: Color(hex: 0x5E6875), dark: Color(hex: 0x8C95A3))  // row chevrons (settings, voice profile)
         public static let accent       = Color.adaptive(light: Color(hex: 0x2457F5), dark: Color(hex: 0x5B82FF))
         public static let accentText   = Color.adaptive(light: Color(hex: 0x1B45C9), dark: Color(hex: 0x8EA8FF))
-        public static let accentFill   = Color.adaptive(light: Color(hex: 0x2457F5, opacity: 0.10), dark: Color(hex: 0x5B82FF, opacity: 0.18))
+        public static let accentFill   = Color.adaptive(light: Color(hex: 0x2457F5, opacity: Opacity.accentFillLight),
+                                                        dark: Color(hex: 0x5B82FF, opacity: Opacity.accentFillDark))
+        /// The search keyword's mark on a selected Mac row, whose own fill is `accentFill` (where the usual `accentFill`
+        /// mark all but disappears): accent at 22% light, 34% dark. Ink on it is over 10:1 light and 8:1 dark.
+        public static let accentMarkSelected = Color.adaptive(light: Color(hex: 0x2457F5, opacity: Opacity.markSelectedLight),
+                                                               dark: Color(hex: 0x5B82FF, opacity: Opacity.markSelectedDark))
+        /// Opacities of the tints above, for their contrast tests.
+        public enum Opacity {
+            public static let accentFillLight = 0.10, accentFillDark = 0.18
+            public static let markSelectedLight = 0.22, markSelectedDark = 0.34
+        }
         public static let record       = Color(hex: 0xE5484D)
+        /// Record red for fills that carry white text (the live strip): white on it is about 5.5:1, where `record` is 3.9:1.
+        public static let recordStrong = Color(hex: 0xC8363C)
         public static let destructive  = Color.adaptive(light: Color(hex: 0xC62828), dark: Color(hex: 0xFF6B6B))
-        public static let unnamed      = Color.adaptive(light: Color(hex: 0xB4530A), dark: Color(hex: 0xF0A060))  // dashed outline, waiting dot
-        public static let unnamedText  = Color.adaptive(light: Color(hex: 0x8A3F06), dark: Color(hex: 0xF0A060))
+        /// Amber, for warnings only (a paused sync, a silent Mac audio source, a voice that needs a new sample). Never a
+        /// person: an unnamed voice is a finished state and is drawn in its slot colour.
+        public static let warning      = Color.adaptive(light: Color(hex: 0xB4530A), dark: Color(hex: 0xF0A060))
+        /// Warning text on the ground (4.5:1 or better in both modes).
+        public static let warningText  = Color.adaptive(light: Color(hex: 0x8A3F06), dark: Color(hex: 0xF0A060))
+        /// Text and glyphs drawn on an `ink` fill (white in light mode, near-black in dark mode): selected chips, the
+        /// group toggle when on, a paused record key's bars.
+        public static let onInk        = Color.adaptive(light: Color.white, dark: Color(hex: 0x0E1116))
         public static let cardFill     = Color.adaptive(light: Color.white.opacity(0.74), dark: Color(hex: 0x1A1E25, opacity: 0.80))
         public static let cardStroke   = Color.adaptive(light: Color.white.opacity(0.85), dark: Color.white.opacity(0.08))
         public static let chipFill     = Color.adaptive(light: Color.white.opacity(0.55), dark: Color.white.opacity(0.08))   // plain chip / clip row
@@ -72,5 +93,55 @@ public enum DS {
         public static let mono = Font.system(.footnote, design: .monospaced).monospacedDigit()   // 13 times/durations
         public static let monoSmall = Font.system(.caption, design: .monospaced).monospacedDigit()
         public static let monoStatus = Font.system(.subheadline, design: .monospaced).weight(.medium).monospacedDigit() // recording capsule 14–15
+
+        // List text (the Library rows, the Mac list column). iPhone sizes follow Dynamic Type through their text
+        // styles; the Mac has no Dynamic Type, so its sizes are fixed.
+        #if os(macOS)
+        public static let listTitle = Font.system(size: 14, weight: .semibold)       // row title
+        public static let listBody = Font.system(size: 13)                            // two-line preview
+        public static let listMeta = Font.system(size: 12)                            // speakers, status, section headers
+        public static let callout14 = Font.system(size: 14)                           // capsules, chips, "Back to now"
+        #else
+        public static let listTitle = Font.headline                                   // 17 semibold
+        public static let listBody = Font.subheadline                                 // 15
+        public static let listMeta = Font.footnote                                    // 13
+        /// 14 pt that scales like `.subheadline` (no text style is 14 on iOS). Computed on each read, so a view picks up
+        /// a Dynamic Type change the next time its body runs; `scaledFont(size: 14, relativeTo: .subheadline)` tracks
+        /// it live and is what the design system's own capsules use.
+        public static var callout14: Font {
+            Font(UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: UIFont.systemFont(ofSize: 14)))
+        }
+        #endif
     }
+}
+
+// MARK: - Accessibility overrides (previews and render checks only)
+
+/// Forces Increase Contrast or Reduce Motion in previews and image renders, where the system settings cannot be set
+/// (`colorSchemeContrast` and `accessibilityReduceMotion` are read-only in the environment). nil follows the system.
+struct DesignAccessibilityOverride: Sendable, Equatable {
+    var increaseContrast: Bool?
+    var reduceMotion: Bool?
+}
+
+extension EnvironmentValues {
+    @Entry var designAccessibilityOverride = DesignAccessibilityOverride()
+}
+
+extension View {
+    /// Previews: draw as if Increase Contrast and/or Reduce Motion were on.
+    func designAccessibility(increaseContrast: Bool? = nil, reduceMotion: Bool? = nil) -> some View {
+        environment(\.designAccessibilityOverride, DesignAccessibilityOverride(increaseContrast: increaseContrast,
+                                                                               reduceMotion: reduceMotion))
+    }
+}
+
+/// The two accessibility settings the components draw differently for, with the preview override applied.
+struct DesignAccessibility: DynamicProperty {
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+    @Environment(\.designAccessibilityOverride) private var override
+
+    var increaseContrast: Bool { override.increaseContrast ?? (contrast == .increased) }
+    var reduceMotion: Bool { override.reduceMotion ?? systemReduceMotion }
 }

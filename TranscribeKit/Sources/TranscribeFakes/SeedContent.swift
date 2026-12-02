@@ -84,6 +84,24 @@ public enum SeedContent {
         return turns
     }()
 
+    /// Long talk repeated back to back (`TRANSCRIBE_STRETCH=<minutes>`): whole 90 s blocks, each shifted by 90 s,
+    /// up to `minutes` long, so a transcript of an hour or more has hundreds of turns for measuring how the transcript
+    /// follows playback. At least one block.
+    public static func stretchedLongTalk(minutes: Int) -> (turns: [ScriptTurn], duration: TimeInterval) {
+        let blocks = Swift.max(1, Int((Double(minutes) * 60 / longTalkDuration).rounded(.down)))
+        var turns: [ScriptTurn] = []
+        turns.reserveCapacity(blocks * longTalk.count)
+        for block in 0..<blocks {
+            let offset = Double(block) * longTalkDuration
+            for turn in longTalk {
+                turns.append(ScriptTurn(key: turn.key,
+                                        segment: TimeRange(start: turn.segment.start + offset, end: turn.segment.end + offset),
+                                        text: turn.text))
+            }
+        }
+        return (turns, Double(blocks) * longTalkDuration)
+    }
+
     /// A call recorded with the microphone and Mac audio (`callVoices`): S1 in the room, S2 the far side of the call
     /// (heard through Mac audio), S3 heard on both (a voice the room speaker played into the microphone).
     public static let callConversation: [ScriptTurn] = [

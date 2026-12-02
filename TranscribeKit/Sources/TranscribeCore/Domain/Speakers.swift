@@ -34,7 +34,22 @@ public enum SpeakerLabelState: String, Sendable, Codable, CaseIterable {
     case named          // named/confirmed/corrected by the user
 }
 
+/// Speaker colour slots (redesign round 2, decision D4). The palette has 12 slots (`SpeakerPalette` in
+/// TranscribeDesign): 0 to 5 are the app icon's six prism colours, the only ones ever assigned by default; 6 to 11 are
+/// six more a person's colour can be set to on the Voice profile screen. A stored slot is an Int that syncs
+/// (`VoiceProfile.colourSlot`, `RecordingSpeaker.colourSlot`); builds from before this round draw any slot modulo 6.
 public enum SpeakerSlots {
-    /// teal, rose, violet, green, slate-blue, brown. Amber is NEVER a slot.
-    public static let count = 6
+    /// How many slots default assignment uses (0 to 5, the icon's colours).
+    public static let defaultCount = 6
+    /// How many slots the palette has (0 to 11).
+    public static let paletteCount = 12
+
+    /// Whether a person's colour can be set to `slot` (0 to 11).
+    public static func isValid(_ slot: Int) -> Bool { (0..<paletteCount).contains(slot) }
+
+    /// `slot` brought into the palette: 0 to 11 as is; anything else wraps (a negative wraps from the end).
+    public static func wrapped(_ slot: Int) -> Int { ((slot % paletteCount) + paletteCount) % paletteCount }
+
+    /// Whether `slot` is one default assignment may give (0 to 5).
+    public static func isDefault(_ slot: Int) -> Bool { (0..<defaultCount).contains(slot) }
 }

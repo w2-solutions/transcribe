@@ -35,13 +35,91 @@ final class SettingsFlowTests: FlowTestCase {
         XCTAssertTrue(recognise.isOn, "The saved Recognise setting comes back")
     }
 
-    /// Only the toast is checked: reading the pasteboard would show the paste prompt. A failure shows
-    /// "Couldn't copy the log" on the same toast, so its text is checked too.
+    /// The root (redesign §2.6): Always-on as a page row, then Recording, Transcripts, General and About. Voices and
+    /// "Run" are gone from Settings (Voices is in the Library's dock).
+    @MainActor func testRootRows() {
+        let app = launchSettings()
+        // iCloud, then Always-on listening, each a page row with its state.
+        let icloud = app.waitFor(AX.Settings.syncRow)
+        Wait.label(icloud, contains: "iCloud")
+        Wait.label(icloud, contains: "Off")
+        let alwaysOn = app.waitFor(AX.Settings.alwaysOnRow)
+        Wait.label(alwaysOn, contains: "Always-on listening")
+        Wait.label(alwaysOn, contains: "Off")
+        XCTAssertLessThan(icloud.frame.midY, alwaysOn.frame.midY, "iCloud comes first")
+        XCTAssertLessThan(alwaysOn.frame.midY, app.element(AX.Settings.languageRow).frame.midY, "Above Recording")
+        XCTAssertFalse(app.element(AX.Sync.master).exists, "The iCloud switch is on its page, not the root")
+        XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "The Always-on switch is on its page")
+        Wait.label(app.waitFor(AX.Settings.languageRow), contains: "Automatic")
+        app.waitFor(AX.Settings.identifySpeakers)
+        app.waitFor(AX.Settings.recogniseVoices)
+        let autoCopy = app.scrollTo(AX.Settings.autoCopyRow)
+        Wait.label(autoCopy, contains: "Copy when a recording finishes")
+        Wait.label(autoCopy, contains: "With speakers and times")
+        Wait.label(app.scrollTo(AX.Settings.removeFillers), contains: "Hide filler words")
+        app.scrollTo(AX.Settings.appearanceRow)
+        Wait.label(app.scrollTo(AX.Settings.modelRow), contains: "Ready")
+        app.scrollTo(AX.Settings.privacyRow)
+        app.scrollTo(AX.Settings.acknowledgementsRow)
+        app.scrollTo(AX.Settings.troubleshootingRow)
+        app.scrollTo(AX.Settings.versionRow)
+        app.scrollTo(AX.Settings.footer)
+        let screen = app.element(AX.Settings.screen)
+        for gone in ["Voices", "Run", "Remove filler words"] {
+            XCTAssertFalse(screen.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", gone)).firstMatch.exists,
+                           "No “\(gone)” row on the Settings root")
+        }
+        XCTAssertFalse(app.element(AX.Settings.copyMatchLogRow).exists, "The match log is under Troubleshooting")
+    }
+
+    /// The Always-on row opens its page, which has the switch.
+    @MainActor func testAlwaysOnRowOpensItsPage() {
+        let app = launchSettings()
+        app.openSettingsPage("alwaysOn")
+        XCTAssertTrue(app.navigationBars["Always-on"].waitForExistence(timeout: 5), "The Always-on page")
+        app.waitFor(AX.AlwaysOn.settingsToggle)
+        app.goBack()
+        app.waitFor(AX.Settings.alwaysOnRow)
+    }
+
+    /// Copy voice matching log is on the Troubleshooting page. Only the toast is checked: reading the pasteboard
+    /// would show the paste prompt. A failure shows "Couldn't copy the log" on the same toast, so its text is checked.
     @MainActor func testCopyMatchLog() {
         let app = launchSettings()
-        app.scrollTo(AX.Settings.copyMatchLogRow).press()
+        app.openSettingsPage("troubleshooting")
+        XCTAssertTrue(app.navigationBars["Troubleshooting"].waitForExistence(timeout: 5), "The Troubleshooting page")
+        app.waitFor("sync.copyLog")
+        app.waitFor(AX.Settings.copyMatchLogRow).press()
         let toast = app.waitFor(AX.Settings.copiedToast)
         XCTAssertTrue(toast.label.contains("Log copied"), "Expected the success toast, got \"\(toast.label)\"")
+    }
+
+    /// The route `settings:troubleshooting` opens the page directly, over the root.
+    @MainActor func testTroubleshootingRoute() {
+        let app = UITestApp.launch(seed: "library", route: "settings:troubleshooting")
+        app.waitFor(AX.Settings.copyMatchLogRow, timeout: 20)
+        app.goBack()
+        app.waitFor(AX.Settings.troubleshootingRow)
+    }
+
+    /// "Hide filler words" (the old "Remove filler words", same setting) is off by default and switches.
+    @MainActor func testHideFillerWords() {
+        let app = launchSettings()
+        let fillers = app.scrollTo(AX.Settings.removeFillers)
+        Wait.switchState(fillers, on: false)
+        fillers.flipSwitch()
+        Wait.switchState(fillers, on: true)
+    }
+
+    /// "Copy when a recording finishes" defaults to speakers and times and offers Off and Text only.
+    @MainActor func testAutoCopyChoices() {
+        let app = launchSettings()
+        app.scrollTo(AX.Settings.autoCopyRow).press()
+        let textOnly = app.buttons["Text only"].firstMatch
+        XCTAssertTrue(textOnly.waitForExistence(timeout: 5), "The menu lists Text only")
+        XCTAssertTrue(app.buttons["Off"].firstMatch.exists, "The menu lists Off")
+        textOnly.press()
+        Wait.label(app.element(AX.Settings.autoCopyRow), contains: "Text only")
     }
 
     @MainActor func testAppearanceDark() {
@@ -104,5 +182,6 @@ final class SettingsFlowTests: FlowTestCase {
         if app.element(AX.Language.screen).exists { app.goBack() }
         app.waitFor(AX.Settings.screen)
         Wait.label(app.waitFor(AX.Settings.languageRow), contains: "English")
+        XCTAssertFalse(app.element(AX.Settings.languageRow).label.contains("Automatic"))
     }
 }

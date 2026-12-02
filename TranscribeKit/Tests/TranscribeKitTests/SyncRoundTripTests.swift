@@ -15,7 +15,7 @@ extension SyncSuites {
             let r1 = try d.record([SyncVoices.karan(47), SyncVoices.liam(48)])
             let p = try #require(try d.store.nameSpeaker(recordingID: r1, key: "S1", as: .newPerson(name: "Karan"), remember: true).profileID)
             _ = try d.store.nameSpeaker(recordingID: r1, key: "S2", as: .newPerson(name: "Liam"), remember: true)
-            let folder = try d.store.createFolder(name: "Work")
+            let folder = try d.store.createTag(name: "Work")
             try d.store.move(recordingID: r1, toFolder: folder)
             try d.store.rename(id: r1, title: "Standup ✓")
             try d.store.setFavourite(id: r1, true)

@@ -2,9 +2,12 @@
 # Ad-hoc screenshot loop on the simulator with the fake engine (§8.2).
 #
 #   ./scripts/sim.sh <seed> [route] [script] [speed]      one screenshot
-#   ./scripts/sim.sh --mockups                            the nine mockup screens
+#   ./scripts/sim.sh --mockups                            the nine mockup screens, then the redesign shots
+#   ./scripts/sim.sh --redesign                           the redesign shots only (10 to 13)
 #
 # Mockup 5 types "Karan" into the focused name field and presses Return (needs axe), as in the mockup.
+# The redesign shots (chip bar, group by tag, tag picker, live strip) tap controls by accessibility identifier
+# after the screen appears (needs axe; without it they show the screen before the taps).
 #
 # Builds once (skipped when the app is newer than every source file), installs, launches with
 # SIMCTL_CHILD_* variables and -useFakeEngine -uiTesting, waits for the screen, then saves a PNG to
@@ -57,15 +60,17 @@ screen_for_route() {
     name:*) echo nameSpeaker.sheet ;;
     voices) echo voices.screen ;;
     voice:*) echo voiceDetail.screen ;;
-    settings) echo settings.screen ;;
+    settings|settings:*) echo settings.screen ;;
     models) echo modelSettings.screen ;;
     attributions) echo attributions.screen ;;
     *) echo library.screen ;;
   esac
 }
 
+# shoot <seed> [route] [script] [speed] [out] [typed] [taps]: `taps` is a comma-separated list of accessibility
+# identifiers tapped in order once the screen is up.
 shoot() {
-  local seed="$1" route="${2:--}" script="${3:--}" speed="${4:-instant}" out="${5:-}" typed="${6:-}"
+  local seed="$1" route="${2:--}" script="${3:--}" speed="${4:-instant}" out="${5:-}" typed="${6:-}" taps="${7:-}"
   local env=(SIMCTL_CHILD_TRANSCRIBE_SEED="$seed" SIMCTL_CHILD_TRANSCRIBE_SPEED="$speed"
              SIMCTL_CHILD_TRANSCRIBE_NOW="2026-11-18T14:31:00+11:00")
   [ "$route" != - ] && env+=(SIMCTL_CHILD_TRANSCRIBE_ROUTE="$route")
@@ -78,6 +83,18 @@ shoot() {
     printf '%s' "$typed" | axe type --stdin --udid "$UDID" >/dev/null
     axe key 40 --udid "$UDID" >/dev/null                 # Return: dismisses the keyboard
   fi
+  if [ -n "$taps" ]; then
+    if command -v axe >/dev/null; then
+      local id
+      IFS=',' read -ra ids <<< "$taps"
+      for id in "${ids[@]}"; do
+        sleep 1
+        axe tap --id "$id" --wait-timeout 10 --udid "$UDID" >/dev/null || echo "warning: could not tap $id" >&2
+      done
+    else
+      echo "warning: axe not installed; $out shows the screen before tapping $taps" >&2
+    fi
+  fi
   sleep "${WAIT:-3}"
   local name="$seed-${route//[:\/]/_}"
   [ "$route" = - ] && name="$seed"
@@ -86,7 +103,16 @@ shoot() {
   echo "$SHOTS/$name.png"
 }
 
-[ $# -ge 1 ] || { echo "usage: $0 <seed> [route] [script] [speed] | --mockups" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 <seed> [route] [script] [speed] | --mockups | --redesign" >&2; exit 2; }
+
+# The redesign's own shots (spec section 9, F0), numbered after the nine mockups.
+redesign_shots() {
+  local P="${PREFIX:-}"
+  shoot library -            - instant "${P}10-chip-bar"
+  shoot library -            - instant "${P}11-grouped"    "" library.groupToggle
+  shoot library transcript:0 - instant "${P}12-tag-picker" "" transcript.addTag
+  shoot library recording    - frozen  "${P}13-live-strip" "" recording.minimiseButton
+}
 
 xcrun simctl boot "$UDID" 2>/dev/null || true
 xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1 || true
@@ -105,6 +131,9 @@ if [ "$1" = "--mockups" ]; then
   shoot library                voices            -                instant "${P}7-voices"
   shoot library                voice:Karan       -                instant "${P}8-voice-detail"
   shoot library                settings          -                instant "${P}9-settings"
+  redesign_shots
+elif [ "$1" = "--redesign" ]; then
+  redesign_shots
 else
   shoot "$@"
 fi

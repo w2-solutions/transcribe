@@ -35,29 +35,33 @@ public struct MCPRecordingSummary: Sendable, Equatable {
     public var title: String
     public var createdAt: Date
     public var duration: Double
-    public var folder: String?
+    /// The recording's tag names in display order (by name, case ignored), one per name; empty when it has none.
+    public var tags: [String]
     public var language: String?
     public var device: String?          // "iPhone"/"iPad"/"Mac"
     public var speakers: [MCPSpeaker]   // ordinal order
     public var snippet: MCPSnippet?
-    public init(id: UUID, title: String, createdAt: Date, duration: Double, folder: String? = nil, language: String? = nil,
+    public init(id: UUID, title: String, createdAt: Date, duration: Double, tags: [String] = [], language: String? = nil,
                 device: String? = nil, speakers: [MCPSpeaker] = [], snippet: MCPSnippet? = nil) {
-        self.id = id; self.title = title; self.createdAt = createdAt; self.duration = duration; self.folder = folder
+        self.id = id; self.title = title; self.createdAt = createdAt; self.duration = duration; self.tags = tags
         self.language = language; self.device = device; self.speakers = speakers; self.snippet = snippet
     }
 }
 
-/// `terms` are lowercased; `from` is inclusive and `to` exclusive.
+/// `terms` are lowercased; `from` is inclusive and `to` exclusive. `tag` is a whole tag name as Claude gave it,
+/// trimmed: the library matches it ignoring case, by the same key that merges same-name tags.
 public struct MCPRecordingQuery: Sendable, Equatable {
     public var terms: [String]
     public var speaker: String?
     public var from: Date?
     public var to: Date?
+    public var tag: String?
     public var offset: Int
     public var limit: Int
-    public init(terms: [String] = [], speaker: String? = nil, from: Date? = nil, to: Date? = nil, offset: Int = 0,
-                limit: Int = 20) {
-        self.terms = terms; self.speaker = speaker; self.from = from; self.to = to; self.offset = offset; self.limit = limit
+    public init(terms: [String] = [], speaker: String? = nil, from: Date? = nil, to: Date? = nil, tag: String? = nil,
+                offset: Int = 0, limit: Int = 20) {
+        self.terms = terms; self.speaker = speaker; self.from = from; self.to = to; self.tag = tag
+        self.offset = offset; self.limit = limit
     }
 }
 
@@ -65,7 +69,13 @@ public struct MCPRecordingQuery: Sendable, Equatable {
 public struct MCPRecordingPage: Sendable {
     public var items: [MCPRecordingSummary]
     public var total: Int
-    public init(items: [MCPRecordingSummary], total: Int) { self.items = items; self.total = total }
+    /// Set only when the query's `tag` names no tag at all: every tag's name in display order (empty when the library
+    /// has none), so the reply can show Claude the names it could have meant. nil when the tag exists, even if no
+    /// finished recording carries it, and when the query had no tag.
+    public var knownTags: [String]?
+    public init(items: [MCPRecordingSummary], total: Int, knownTags: [String]? = nil) {
+        self.items = items; self.total = total; self.knownTags = knownTags
+    }
 }
 
 public struct MCPTranscript: Sendable {
