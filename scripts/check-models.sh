@@ -5,6 +5,14 @@
 #   ./scripts/check-models.sh --hash       also compare sha256 (= make check-models)
 #   ./scripts/check-models.sh --app PATH   BundledModels inside a built Transcribe.app (iPhone: PATH/BundledModels,
 #                                          Mac: PATH/Contents/Resources/BundledModels); always strict
+#   ./scripts/check-models.sh --app PATH --pack
+#                                          a built iPhone app whose models are an asset pack (prototype): no
+#                                          BundledModels inside, Info.plist names the pack of scripts/models.lock,
+#                                          and the downloader extension is embedded
+#
+# Prototype (TRANSCRIBE_MODELS, an iPhone build setting; .claude/rules/iphone-models-pack.md): with "pack" the app
+# carries no models and names its asset pack in TRANSCRIBE_MODELS_PACK, which must be the id scripts/models-pack.sh
+# derives from the lock; with "bundle" (the default) that setting must be empty. Either mismatch fails the build.
 #
 # Modes (without --app):
 #   PLATFORM_NAME=iphonesimulator                 skip silently (simulator builds leave the models out)
@@ -21,12 +29,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOCK="$ROOT/scripts/models.lock"
 
 usage() {
-  echo "usage: $0 [--app PATH] [--hash]" >&2
+  echo "usage: $0 [--app PATH [--pack]] [--hash]" >&2
   exit 2
 }
 
 APP=""
 HASH=0
+PACK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --app)
@@ -38,9 +47,54 @@ while [ $# -gt 0 ]; do
       HASH=1
       shift
       ;;
+    --pack)
+      PACK=1
+      shift
+      ;;
     *) usage ;;
   esac
 done
+
+[ "$PACK" = 0 ] || [ -n "$APP" ] || usage
+
+# A built iPhone app whose models are an asset pack.
+if [ "$PACK" = 1 ]; then
+  want="$("$ROOT/scripts/models-pack.sh" id)"
+  have="$(/usr/libexec/PlistBuddy -c 'Print :TranscribeModelsPack' "$APP/Info.plist" 2>/dev/null || true)"
+  fail=0
+  [ "$have" = "$want" ] || { echo "error: $APP names the models pack '$have'; scripts/models.lock gives '$want'" >&2; fail=1; }
+  [ ! -e "$APP/BundledModels" ] || { echo "error: $APP has a BundledModels folder; a pack build ships none" >&2; fail=1; }
+  [ -d "$APP/Extensions/TranscribeAssetDownloader.appex" ] \
+    || { echo "error: $APP has no Extensions/TranscribeAssetDownloader.appex (the Background Assets downloader)" >&2; fail=1; }
+  [ "$fail" = 0 ] || exit 1
+  echo "Models pack OK: $APP loads $want and bundles no models"
+  exit 0
+fi
+
+# Run by Xcode for an iPhone device build: where do this build's models come from?
+if [ -z "$APP" ] && [ "${PLATFORM_NAME:-}" = iphoneos ]; then
+  case "${TRANSCRIBE_MODELS:-bundle}" in
+    pack)
+      want="$("$ROOT/scripts/models-pack.sh" id)"
+      if [ "${TRANSCRIBE_MODELS_PACK:-}" != "$want" ]; then
+        echo "error: TRANSCRIBE_MODELS=pack needs TRANSCRIBE_MODELS_PACK=$want (from scripts/models.lock), not '${TRANSCRIBE_MODELS_PACK:-}'" >&2
+        exit 1
+      fi
+      echo "Speech models come from the asset pack $want; none are bundled"
+      exit 0
+      ;;
+    bundle)
+      if [ -n "${TRANSCRIBE_MODELS_PACK:-}" ]; then
+        echo "error: TRANSCRIBE_MODELS_PACK is set but TRANSCRIBE_MODELS is not 'pack': the app would bundle its models and also name a pack" >&2
+        exit 1
+      fi
+      ;;
+    *)
+      echo "error: TRANSCRIBE_MODELS must be 'bundle' or 'pack', not '${TRANSCRIBE_MODELS:-}'" >&2
+      exit 1
+      ;;
+  esac
+fi
 
 STRICT=0
 if [ -n "$APP" ]; then

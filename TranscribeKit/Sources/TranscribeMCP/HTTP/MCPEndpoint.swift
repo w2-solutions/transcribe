@@ -46,7 +46,9 @@ public struct MCPEndpoint: Sendable {
     /// - `{"v":2,"client_id":…,"client_name":…,"client_key":…,"commit":…}` gets
     ///   `{"v":2,"status":"reveal","app_key":…,"app_nonce":…}` (or `"status":"denied"` with the key), 429 or 409;
     /// - `{"v":2,"client_id":…,"client_key":…,"reveal":…}` gets `{"v":2,"status":"pending"|"allowed"|"denied"}`,
-    ///   400 for a nonce that does not match the commitment, or 409 when there is no such exchange.
+    ///   400 for a nonce that does not match the commitment, or 409 when there is no such exchange;
+    /// - the same reveal with `"ticket":<proof>` (a setup ticket, `PairingRegistry.redeem`) gets
+    ///   `{"v":2,"status":"allowed","proof":…}`, or `{"v":2,"status":"expired"}` (nothing is shown) or `"denied"`.
     /// Replies never hold anything about the library.
     private func pair(_ r: HTTPRequest) -> HTTPResponse {
         guard Self.isJSON(r) else { return HTTPResponse(status: 415) }
@@ -72,6 +74,27 @@ public struct MCPEndpoint: Sendable {
                 return HTTPResponse(status: 429)
             case .conflict:
                 Self.log.info("pair answer=conflict")
+                return HTTPResponse(status: 409)
+            }
+        }
+        if keys == ["v", "client_id", "client_key", "reveal", "ticket"] {
+            guard let nonce = o["reveal"]?.string, PairingCrypto.isNonce(nonce),
+                  let proof = o["ticket"]?.string, PairingCrypto.isDigest(proof) else { return Self.badPair() }
+            switch pairing.redeem(clientID: id, publicKey: key, clientNonce: nonce, proof: proof, now: now()) {
+            case .allowed(let answer):
+                Self.log.info("ticket answer=allowed")
+                return Self.json(["v": 2, "status": "allowed", "proof": .string(answer)])
+            case .expired:
+                Self.log.info("ticket answer=expired")
+                return Self.json(["v": 2, "status": "expired"])
+            case .denied:
+                Self.log.info("ticket answer=denied")
+                return Self.json(["v": 2, "status": "denied"])
+            case .rejected:
+                Self.log.info("ticket answer=rejected")
+                return HTTPResponse(status: 400)
+            case .unknown:
+                Self.log.info("ticket answer=unknown")
                 return HTTPResponse(status: 409)
             }
         }

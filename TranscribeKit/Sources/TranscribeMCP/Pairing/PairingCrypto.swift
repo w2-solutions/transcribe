@@ -89,6 +89,43 @@ public enum PairingCrypto {
         return "\(padded.prefix(3)) \(padded.suffix(3))"
     }
 
+    // MARK: - Setup tickets
+
+    /// A one-time setup ticket (32 random bytes): Transcribe makes one when the user chooses Add to Claude Code or Add
+    /// to Claude Desktop, and puts it in what that button hands over. A helper that holds it pairs without the Allow
+    /// prompt: the user's click was the permission. The ticket itself is never sent, only the two proofs below.
+    public static func newTicket() -> String { Base64URL.random(bytes: 32) }
+
+    public static func isTicket(_ s: String) -> Bool {
+        guard Base64URL.isToken(s, count: 43), let raw = Base64URL.decode(s), raw.count == 32 else { return false }
+        return Base64URL.encode(raw) == s
+    }
+
+    /// What the helper sends with its reveal: an HMAC of the pairing transcript under the ticket. It is good for this
+    /// exchange only (the transcript holds both keys and both nonces), so whatever receives it cannot use it elsewhere.
+    public static func ticketProof(ticket: String, pairing: String) -> String? {
+        ticketMAC("ticket", ticket: ticket, pairing: pairing)
+    }
+
+    /// What the app answers: proof that it holds the ticket too, so the helper knows it paired with the Transcribe the
+    /// user clicked in, not with something else on the port.
+    public static func ticketAnswer(ticket: String, pairing: String) -> String? {
+        ticketMAC("ticket-app", ticket: ticket, pairing: pairing)
+    }
+
+    /// Compares two proofs without leaking where they differ.
+    public static func sameProof(_ a: String, _ b: String) -> Bool {
+        let x = Array(a.utf8), y = Array(b.utf8)
+        guard x.count == y.count else { return false }
+        return zip(x, y).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
+    }
+
+    private static func ticketMAC(_ purpose: String, ticket: String, pairing: String) -> String? {
+        guard isTicket(ticket), isDigest(pairing), let raw = Base64URL.decode(ticket) else { return nil }
+        let mac = HMAC<SHA256>.authenticationCode(for: Data("\(label) \(purpose)\n\(pairing)".utf8), using: SymmetricKey(data: raw))
+        return Base64URL.encode(Data(mac))
+    }
+
     private static func digest(_ text: String) -> String { Base64URL.encode(Data(SHA256.hash(data: Data(text.utf8)))) }
 }
 

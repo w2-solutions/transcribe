@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// The helper's identity for one Claude app: a random client id, its own key pair, and, once the app answered its
@@ -161,6 +162,36 @@ public struct HelperIdentityStore: Sendable {
     public func forget(_ identity: HelperIdentity) {
         guard load(name: identity.name)?.clientID == identity.clientID else { return }
         unlink(url(forName: identity.name).path)
+    }
+
+    // MARK: - Setup tickets
+
+    /// Whether a helper already took this setup ticket to an answer (allowed, or no longer good). Claude Desktop's
+    /// config keeps the ticket for good, so without this every start of an unpaired helper would try it again.
+    public func isTicketUsed(_ ticket: String) -> Bool {
+        FileManager.default.fileExists(atPath: ticketMarker(ticket).path)
+    }
+
+    /// Leaves an empty marker named from a hash of the ticket (never the ticket), and drops markers over a day old.
+    public func markTicketUsed(_ ticket: String) {
+        guard (try? prepareDirectory()) != nil else { return }
+        let fd = open(ticketMarker(ticket).path, O_WRONLY | O_CREAT, 0o600)
+        if fd >= 0 { close(fd) }
+        let old = Date().addingTimeInterval(-86_400)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        where name.hasPrefix(Self.ticketMarkerPrefix) {
+            let url = directory.appending(path: name, directoryHint: .notDirectory)
+            if let made = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, made < old {
+                unlink(url.path)
+            }
+        }
+    }
+
+    static let ticketMarkerPrefix = ".ticket-"
+
+    private func ticketMarker(_ ticket: String) -> URL {
+        let hash = SHA256.hash(data: Data(ticket.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return directory.appending(path: Self.ticketMarkerPrefix + hash, directoryHint: .notDirectory)
     }
 
     // MARK: - Files

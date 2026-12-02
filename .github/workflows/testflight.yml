@@ -26,6 +26,12 @@ on:
     paths:
       - project.yml
   workflow_dispatch:
+    inputs:
+      models:
+        description: "Where the app's speech models come from. pack is the prototype (.claude/rules/iphone-models-pack.md): upload the asset pack first."
+        type: choice
+        options: [bundle, pack]
+        default: bundle
 
 concurrency:
   group: testflight
@@ -102,6 +108,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          TRANSCRIBE_MODELS: ${{ inputs.models || 'bundle' }}
         run: |
           export ASC_KEY_PATH="$RUNNER_TEMP/asc/AuthKey.p8"
           export BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))

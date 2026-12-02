@@ -426,6 +426,27 @@ final class ClaudeAccessTests {
         #expect(a.setup(helperPath: Self.helper) == nil)
     }
 
+    /// Add to Claude: each setup carries a new one-time ticket, and the Claude app that uses it is allowed and saved
+    /// without ever being shown as a request.
+    @Test func setupTicketAllowsAndSavesWithoutARequest() async throws {
+        let a = make()
+        await a.setEnabled(true)
+        let port = try #require(Self.port(a))
+        let ticket = try #require(a.setup(helperPath: Self.helper)?.ticket)
+        #expect(a.setup(helperPath: Self.helper)?.ticket != ticket)
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mcp-ticket-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let helper = StdioBridge(transport: URLSessionAppTransport(timeout: 5), launcher: NoLauncher(),
+                                 identities: HelperIdentityStore(directory: folder), ports: [port], serverVersion: "9.9",
+                                 clientName: "Claude Code", ticket: ticket)
+        #expect(await helper.setUp().0 == .allowed)
+        let saved = try await waitFor { ClaudeAccessFile.load(root: root)?.allowed.first }
+        #expect(saved.name == "Claude Code")
+        #expect(a.allowedApps.map(\.id) == [saved.id] && a.pendingRequests.isEmpty)
+        await cleanUp()
+    }
+
     @Test func onEnabledChangeFires() async {
         let a = make()
         var seen: [Bool] = []
@@ -500,4 +521,11 @@ struct TestClient {
     func credentials(appPublicKey: String, pairing: String) -> ClientCredentials {
         ClientCredentials(clientID: id, publicKey: publicKey, pairing: pairing, key: key(appPublicKey: appPublicKey, pairing: pairing)!)
     }
+}
+
+/// A helper that may not start the app.
+struct NoLauncher: AppLaunching {
+    var canLaunch: Bool { false }
+    func anyCopyRunning() async -> Bool { true }
+    func launch() async -> Bool { false }
 }

@@ -59,20 +59,29 @@ public struct SetupSnapshot: Equatable, Sendable {
     /// "Carrying on where it left off." shows: the phase is `.resumed` (it stays set once the snapshot turns to
     /// `.finishing`, whose views show no working lines anyway).
     public var showsResumed: Bool
+    /// The speech models are being downloaded, before any step is set up (a build whose models are not in the app).
+    public var isDownloading: Bool
 
     public init(fraction: Double, phase: Phase, step: SetupStep, timeLeftText: String?, isColdSetup: Bool = true,
-                showsTypicalTime: Bool = false, showsResumed: Bool? = nil) {
+                showsTypicalTime: Bool = false, showsResumed: Bool? = nil, isDownloading: Bool = false) {
         self.fraction = fraction; self.phase = phase; self.step = step
         self.timeLeftText = timeLeftText; self.isColdSetup = isColdSetup
         self.showsTypicalTime = showsTypicalTime; self.showsResumed = showsResumed ?? (phase == .resumed)
+        self.isDownloading = isDownloading
     }
 
     public var percent: Int { Int((fraction * 100).rounded(.down)) }
     /// The progress bar's accessibility value, "34%".
     public var percentText: String { "\(percent)%" }
 
-    /// "Setting up transcription", or "Paused".
-    public var stepLine: String { phase == .paused ? "Paused" : step.title }
+    /// The line while the models download.
+    public static let downloadingLine = "Downloading speech models"
+
+    /// "Setting up transcription", "Downloading speech models", or "Paused".
+    public var stepLine: String {
+        if phase == .paused { return "Paused" }
+        return isDownloading ? Self.downloadingLine : step.title
+    }
 
     /// Inside a recording's processing panel, labelled as setup so it is never read as the recording's own steps
     /// (its rows Transcribing, Separating speakers…): "Setup in progress", or "Setup paused".
@@ -93,6 +102,9 @@ public struct SetupSnapshot: Equatable, Sendable {
 ///   return to the front) does not count.
 /// - The time left is shown only from estimates measured on this device, never while paused, and never once the
 ///   running stage has taken more than 1.25 times its estimate.
+/// - A download first (`PrepareEvent.downloading`, a build whose models are not in the app): the download takes the
+///   first `downloadShare` of the bar and the stages share the rest, so the bar still never goes backwards. A
+///   process that downloads nothing keeps the whole bar for the stages, as before.
 public struct SetupProgress: Equatable, Sendable {
     struct Running: Equatable, Sendable {
         var stage: PrepareStage
@@ -115,6 +127,15 @@ public struct SetupProgress: Equatable, Sendable {
     private(set) var suspendedSince: TimeInterval?
     /// Some plan of this process had a step that was neither done nor warm.
     private(set) var sawColdStep = false
+    /// The models are downloading now (no plan has arrived since the last `downloading` event).
+    private(set) var downloading = false
+    /// Some prepare of this process downloaded the models.
+    private(set) var sawDownload = false
+    /// The furthest the download has reported, 0...1 (1 once a plan follows it).
+    private(set) var downloadFraction: Double = 0
+
+    /// The share of the bar a download takes: about 670 MB against some 20 s of setup.
+    public static let downloadShare = 0.8
 
     public init() {}
 
@@ -128,7 +149,18 @@ public struct SetupProgress: Equatable, Sendable {
 
     public mutating func apply(_ event: PrepareEvent, at now: TimeInterval) {
         switch event {
+        case .downloading(let fraction):
+            downloading = true
+            sawDownload = true
+            if let fraction { downloadFraction = Swift.max(downloadFraction, Swift.min(1, Swift.max(0, fraction))) }
+            if pausedAt != nil { resumed = true }
+            pausedAt = nil
+            suspendedSince = nil
+            current = nil
         case .planned(let plan):
+            // The plan follows a finished download.
+            downloading = false
+            if sawDownload { downloadFraction = 1 }
             for step in plan.steps where weights[step.stage] == nil {
                 order.append(step.stage)
                 weights[step.stage] = Swift.max(0.05, step.expectedSeconds)
@@ -182,7 +214,9 @@ public struct SetupProgress: Equatable, Sendable {
 
     /// The fraction while working (≤ 0.99), never below the floor.
     public func shownFraction(at now: TimeInterval) -> Double {
-        Swift.min(0.99, Swift.max(floor, overall(at: now)))
+        let share = sawDownload ? Self.downloadShare : 0
+        let value = share * downloadFraction + (1 - share) * (downloading ? 0 : overall(at: now))
+        return Swift.min(0.99, Swift.max(floor, value))
     }
 
     /// The snapshot while setup runs (the caller shows `finishing` itself once ready).
@@ -192,8 +226,9 @@ public struct SetupProgress: Equatable, Sendable {
         return SetupSnapshot(fraction: shownFraction(at: now), phase: phase, step: displayedStep,
                              timeLeftText: isPaused ? nil : timeLeft(at: now).map(Self.timeLeftText),
                              isColdSetup: sawColdStep || !hasPlan,
-                             showsTypicalTime: hasPlan && !measured && !isPaused
-                                && plannedSecondsLeft >= Self.typicalTimeMinimumShare * totalWeight)
+                             showsTypicalTime: hasPlan && !measured && !isPaused && !downloading
+                                && plannedSecondsLeft >= Self.typicalTimeMinimumShare * totalWeight,
+                             isDownloading: downloading)
     }
 
     /// The hedged typical-time line needs at least this share of the setup's expected seconds still to come: after

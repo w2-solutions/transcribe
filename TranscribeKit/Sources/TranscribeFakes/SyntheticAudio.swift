@@ -6,7 +6,7 @@ public enum SyntheticAudio {
     public static let peakBins = 200
 
     /// 16 kHz mono Int16 WAV via WAVFileWriter. Inside each segment: sine at the person's pitch (liam 180 Hz,
-    /// karan 240 Hz, stranger 300 Hz) amplitude 0.25 with a 4 Hz syllable envelope; silence elsewhere.
+    /// karan 240 Hz, stranger 300 Hz) amplitude 0.25 in 4 Hz syllables with pauses (`table(for:)`); silence elsewhere.
     /// Returns 200 peak bins. Writes in 1 s chunks (a 12:48 file is ~24 MB and takes < 0.3 s).
     public static func write(to url: URL, duration: TimeInterval, segments: [(TimeRange, SyntheticPerson)]) throws -> [Float] {
         let total = Swift.max(0, Int((duration * Double(sampleRate)).rounded()))
@@ -83,11 +83,20 @@ public enum SyntheticAudio {
         switch p { case .liam: 180; case .karan: 240; case .stranger: 300 }
     }
 
+    /// Share of each 250 ms syllable that sounds; the rest is a pause of digital silence (speech-like, issue #33).
+    static let voicedFraction = 0.70
+
+    /// One second of a person's voice: a sine at their pitch, amplitude 0.25, shaped into 4 Hz syllables like speech.
+    /// Each syllable rises and falls (√sin) over its first 70% and is silent for the last 30% (75 ms), so about a
+    /// quarter of the 20 ms frames inside a turn are pauses far more than 20 dB down, as between real words. Before
+    /// 2026-11-30 the envelope never fell below 0.1 of its peak (about 19 dB), which hid issue #33: with these pauses a
+    /// far side heard only on Mac audio scores about 0.76 under the ungated share, as on real calls (0.75 and 0.80).
     static func table(for p: SyntheticPerson) -> [Float] {
         let f = pitch(p)
         return (0..<sampleRate).map { i in
             let t = Double(i) / Double(sampleRate)
-            let envelope = 0.55 + 0.45 * sin(2 * .pi * 4 * t)          // 4 Hz syllables, 0.1...1
+            let phase = (t * 4).truncatingRemainder(dividingBy: 1)   // position in the 250 ms syllable, 0..<1
+            let envelope = phase < voicedFraction ? sin(.pi * phase / voicedFraction).squareRoot() : 0
             return Float(0.25 * envelope * sin(2 * .pi * f * t))
         }
     }

@@ -2,8 +2,9 @@ import AppKit
 import CryptoKit
 import XCTest
 
-/// Settings → Claude (Mac only): the switch, the status, the Claude Code command on the clipboard (no key, no port),
-/// a pairing request shown in Settings and as an alert on the main window, Allow, Remove and Don't Allow, and the
+/// Settings → Claude (Mac only): the switch, the status, the Claude Code command on the clipboard (no key, no port; a
+/// one-time setup ticket that allows a Claude app without a request, once), a pairing request shown in Settings and
+/// as an alert on the main window, Allow, Remove and Don't Allow, and the
 /// privacy footer following the switch. The app runs in a temporary root on a throwaway port
 /// (`TRANSCRIBE_MCP_TEST_PORT`), so nothing touches the real ports or `ClaudeAccess.json`; the test itself sends the
 /// pairing requests a Claude app's helper would. Never clicks Add to Claude Desktop… (it opens a save panel and the
@@ -24,21 +25,38 @@ final class MacClaudeTests: FlowTestCase {
         app.scrollTo(AX.Claude.master).flipSwitch()
         Wait.switchState(master, on: true)
         Wait.label(app.waitFor(AX.Claude.status), contains: "On", timeout: 15)
-        Wait.label(app.waitFor(AX.Claude.allowNote), contains: "allowed once")
+        Wait.label(app.waitFor(AX.Claude.allowNote), contains: "one-time code")
         app.waitFor(AX.Claude.noAllowedApps)
 
-        // Add to Claude Code: one line, no key, no port, no environment. (The command is the same every time, so a
-        // marker goes on the clipboard first.)
+        // Add to Claude Code: one line, no key, no port, no environment: first the helper's `pair` with a one-time
+        // ticket, then Claude's own remove and add, which store no ticket. (A marker goes on the clipboard first.)
         let before = "MacClaudeTests \(UUID().uuidString)"
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(before, forType: .string)
         app.scrollTo(AX.Claude.addCode).click()
         let command = clipboard(after: before)
-        XCTAssertTrue(command.hasPrefix("claude mcp remove --scope user transcribe >/dev/null 2>&1; "), command)
+        XCTAssertTrue(command.contains("Contents/Helpers/transcribe-mcp' pair --client claude-code --ticket "), command)
+        XCTAssertTrue(command.contains("; claude mcp remove --scope user transcribe >/dev/null 2>&1; "), command)
         XCTAssertTrue(command.contains("claude mcp add --scope user --transport stdio transcribe -- '"), command)
-        XCTAssertTrue(command.hasSuffix("Contents/Helpers/transcribe-mcp'"), command)
+        XCTAssertTrue(command.hasSuffix("Contents/Helpers/transcribe-mcp' --client claude-code"), command)
         XCTAssertFalse(command.contains("--env") || command.contains("TRANSCRIBE_MCP"), command)
+        let ticket = try XCTUnwrap(Self.ticket(in: command), command)
+        XCTAssertEqual(command.components(separatedBy: ticket).count, 2, "The ticket is in the pair step only")
         Wait.label(app.element(AX.Mac.sidebarFooter), contains: "Claude can read")
+
+        // The ticket allows the Claude app that holds it at once: listed under Allowed apps, with no request and no
+        // alert. It works once. Then that app is removed again.
+        let quick = PairingClient(name: "Ticket Claude")
+        let set = try await quick.pair(port: port, ticket: ticket)
+        XCTAssertEqual(set.status, "allowed")
+        Wait.label(app.waitFor(AX.Claude.allowedApp(quick.id)), contains: "Ticket Claude")
+        XCTAssertFalse(app.element(AX.Claude.request(quick.id)).exists, "A ticket setup must not show a request")
+        let reused = try await PairingClient(name: "Second Claude").pair(port: port, ticket: ticket)
+        XCTAssertEqual(reused.status, "expired")
+        app.scrollTo(AX.Claude.removeApp(quick.id)).click()
+        app.button(AX.Claude.removeConfirm, title: "Remove").click()
+        app.waitForGone(AX.Claude.allowedApp(quick.id))
+        app.waitFor(AX.Claude.noAllowedApps)
 
         // A Claude app asks: Settings shows the request with its code, and the main window shows the alert.
         let client = PairingClient(name: "UI Test Claude")
@@ -93,6 +111,12 @@ final class MacClaudeTests: FlowTestCase {
 
     static func title(_ name: String) -> String { "Allow “\(name)” to read your transcripts?" }
 
+    /// The setup ticket after `--ticket` in the copied command (43 base64url characters).
+    static func ticket(in command: String) -> String? {
+        guard let range = command.range(of: #"(?<=--ticket )[A-Za-z0-9_-]{43}(?=; )"#, options: .regularExpression) else { return nil }
+        return String(command[range])
+    }
+
     /// The alert's button with this title: by the alert's identifier if macOS carries it, else the button with this
     /// title that is not the Settings row's (which has the same title).
     @MainActor private func alertButton(_ app: XCUIApplication, _ title: String, notID settingsID: String,
@@ -132,7 +156,9 @@ struct PairingClient {
     /// One pairing request with a fresh nonce: "pending", "allowed" or "denied" after the reveal, "denied" for a commit
     /// from a client held as denied, or "conflict" (409) for an id Transcribe already holds; with the code Transcribe
     /// shows ("482 913") when the reveal went through.
-    func pair(port: UInt16) async throws -> (status: String, code: String?) {
+    /// With `ticket`, the reveal carries proof of it (an HMAC of the transcript under the ticket): "allowed" at once,
+    /// or "expired" when Transcribe does not hold that ticket (any more).
+    func pair(port: UInt16, ticket: String? = nil) async throws -> (status: String, code: String?) {
         let nonce = Self.base64URL(Data((0..<16).map { _ in UInt8.random(in: 0...255) }))
         let commitment = Self.digest("TRANSCRIBE-MCP-PAIR-2 commit\n\(id)\n\(publicKey)\n\(nonce)")
         let (commitStatus, commit) = try await post(port: port, [
@@ -142,9 +168,15 @@ struct PairingClient {
         XCTAssertEqual(commitStatus, 200)
         guard commit["status"] as? String == "reveal", let appKey = commit["app_key"] as? String,
               let appNonce = commit["app_nonce"] as? String else { return (commit["status"] as? String ?? "", nil) }
-        let (revealStatus, reveal) = try await post(port: port, ["v": 2, "client_id": id, "client_key": publicKey, "reveal": nonce])
-        XCTAssertEqual(revealStatus, 200)
         let transcript = Self.digest("TRANSCRIBE-MCP-PAIR-2 transcript\n\(id)\n\(publicKey)\n\(appKey)\n\(appNonce)\n\(nonce)")
+        var body: [String: Any] = ["v": 2, "client_id": id, "client_key": publicKey, "reveal": nonce]
+        if let ticket, let raw = Self.data(base64URL: ticket) {
+            let mac = HMAC<SHA256>.authenticationCode(for: Data("TRANSCRIBE-MCP-PAIR-2 ticket\n\(transcript)".utf8),
+                                                      using: SymmetricKey(data: raw))
+            body["ticket"] = Self.base64URL(Data(mac))
+        }
+        let (revealStatus, reveal) = try await post(port: port, body)
+        XCTAssertEqual(revealStatus, 200)
         return (reveal["status"] as? String ?? "", Self.code(transcript))
     }
 
@@ -167,6 +199,12 @@ struct PairingClient {
     }
 
     static func digest(_ text: String) -> String { base64URL(Data(SHA256.hash(data: Data(text.utf8)))) }
+
+    static func data(base64URL s: String) -> Data? {
+        var b64 = s.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        b64 += String(repeating: "=", count: (4 - b64.utf8.count % 4) % 4)
+        return Data(base64Encoded: b64)
+    }
 
     static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")

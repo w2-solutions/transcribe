@@ -76,6 +76,21 @@ public struct CaptureStems: Sendable, Equatable, Hashable {
 
     public func url(_ stream: CaptureStream) -> URL { stream == .mic ? mic : system }
 
+    /// The microphone stem with the Mac's own sound subtracted (`EchoCanceller`), `<base>.mic.clean.wav`. It exists
+    /// only once the recording's audio has been rebuilt from it, and goes with the other stems.
+    public var cleanedMic: URL { mic.deletingPathExtension().appendingPathExtension("clean.wav") }
+
+    /// Files written while the microphone is cleaned and the audio rebuilt, moved into place when each is whole.
+    public var scratch: [URL] {
+        ["clean.part.wav", "mix.part.wav"].map { mic.deletingPathExtension().appendingPathExtension($0) }
+    }
+
+    /// Every file a recording may have in the stems folder.
+    public var all: [URL] { [mic, system, cleanedMic] + scratch }
+
+    /// What follows the base in those files' names, longest first, so a name is matched to the right one.
+    public static let suffixes = [".mic.clean.part.wav", ".mic.mix.part.wav", ".mic.clean.wav", ".mic.wav", ".system.wav"]
+
     /// The subfolder of the audio folder that holds stems.
     public static let directoryName = "Stems"
 

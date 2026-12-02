@@ -16,5 +16,9 @@
 	<string>$(TRANSCRIBE_APS_ENV)</string>
 	<key>com.apple.developer.background-tasks.continued-processing.inference</key>
 	<true/>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.ai.w2solutions.transcribe</string>
+	</array>
 </dict>
 </plist>

@@ -1,9 +1,11 @@
 import Foundation
 
-/// What Settings → Claude hands to Claude Code and Claude Desktop (§2.3): the one-line `claude mcp add` command, the
+/// What Settings → Claude hands to Claude Code and Claude Desktop (§2.3): the one-line command for Terminal, the
 /// inner `"transcribe"` entry for `claude_desktop_config.json`, and the `.mcpb` bundle. None of them holds a key, a
-/// port or any environment: the helper finds the app on its well-known ports, and each Claude app is allowed once in
-/// Transcribe.
+/// port or any environment: the helper finds the app on its well-known ports. Each names its Claude app (`--client`)
+/// and carries a one-time setup ticket, good for 10 minutes, with which the helper pairs without the Allow prompt
+/// (choosing the button was the permission). For Claude Code the ticket is used by the pasted command itself and is
+/// not stored in Claude's config; for Claude Desktop it stays in the extension's arguments, spent.
 public struct ClientSetup: Sendable, Equatable {
     public static let serverName = "transcribe"
     public static let readme = "Connects Claude to the Transcribe app. The server is the transcribe-mcp helper inside Transcribe.app; this bundle contains no code or keys."
@@ -11,16 +13,27 @@ public struct ClientSetup: Sendable, Equatable {
     public let helperPath: String
     /// The `.mcpb` version: the app's version when it reads as x.y.z, else 1.0.0.
     public let version: String
+    /// The setup ticket (`PairingCrypto.newTicket`), or nil for a setup that asks the user on first use.
+    public let ticket: String?
 
-    public init(helperPath: String, appVersion: String) {
+    public init(helperPath: String, appVersion: String, ticket: String? = nil) {
         self.helperPath = helperPath
         version = Self.semver(appVersion) ?? "1.0.0"
+        self.ticket = ticket
     }
 
-    /// One line, no trailing newline. It removes any earlier user-scope entry first, so pasting it again (after the
-    /// app moved, say) replaces the old setup.
+    /// One line, no trailing newline. With a ticket it first allows Claude Code (`transcribe-mcp pair`, which prints
+    /// one line and always succeeds). Then it removes any earlier user-scope entry, so pasting it again (after the app
+    /// moved, say) replaces the old setup, and adds the helper, which holds no ticket.
     public var claudeCodeCommand: String {
-        "claude mcp remove --scope user \(Self.serverName) >/dev/null 2>&1; claude mcp add --scope user --transport stdio \(Self.serverName) -- \(Self.shellQuoted(helperPath))"
+        let helper = Self.shellQuoted(helperPath), client = ClientName.claudeCodeID
+        let pair = ticket.map { "\(helper) pair --client \(client) --ticket \($0); " } ?? ""
+        return pair + "claude mcp remove --scope user \(Self.serverName) >/dev/null 2>&1; claude mcp add --scope user --transport stdio \(Self.serverName) -- \(helper) --client \(client)"
+    }
+
+    /// The helper's arguments in Claude Desktop's config.
+    var desktopArguments: [String] {
+        ["--client", ClientName.claudeDesktopID] + (ticket.map { ["--ticket", $0] } ?? [])
     }
 
     /// The inner entry only, to paste inside `"mcpServers": { … }`.
@@ -28,7 +41,7 @@ public struct ClientSetup: Sendable, Equatable {
         """
         "\(Self.serverName)": {
           "command": \(Self.json(helperPath)),
-          "args": []
+          "args": [\(desktopArguments.map(Self.json).joined(separator: ", "))]
         }
         """
     }
@@ -47,7 +60,7 @@ public struct ClientSetup: Sendable, Equatable {
                 "entry_point": "README.md",
                 "mcp_config": [
                     "command": .string(helperPath),
-                    "args": [],
+                    "args": .array(desktopArguments.map(JSONValue.string)),
                 ],
             ],
             "tools": .array(ToolCatalog.manifestEntries.map { ["name": .string($0.name), "description": .string($0.description)] }),
