@@ -149,7 +149,7 @@ All in `Apps/Shared/AccessibilityID.swift`. New with the redesign: `AX.Library` 
 
 ## Open
 
-- The version: the specification proposes 0.4.0 for both apps (they must ship together, with equal versions, for schema V6). Not confirmed with Liam; no version was bumped and no release notes were written (`release-notes/mac/<version>.txt` needs the Both-default note for existing Mac users).
+- The version is 0.4.0 for both apps (Liam, 2026-12-02; `release-notes/mac/0.4.0.txt`).
 - The design reference artifacts in `CLAUDE.md` were not updated for the redesign.
 - Keeping the Recording window on top (deferred).
 - Left alone on purpose (outside the redesign's scope): the Voice profile screen still shows "Recognised automatically" in accent blue with a badge, against principle 5; the Name Speaker sheet, sample groups and the processing panel are unchanged apart from colour.

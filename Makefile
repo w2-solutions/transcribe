@@ -2,7 +2,7 @@ DESTINATION := platform=iOS Simulator,name=iPhone 15,OS=27.0
 MAC_DESTINATION := platform=macOS
 DERIVED     ?= $(or $(TMPDIR),/tmp)/transcribe-dd
 
-.PHONY: project build build-mac test-kit test-ui test-ui-mac sim shots models check-models archive archive-mac release-mac testflight \
+.PHONY: project build build-mac test-kit test-ui test-ui-mac sim shots models models-pack check-models archive archive-mac release-mac testflight \
         sign-mac publish-mac test-release-scripts
 
 project:
@@ -49,6 +49,11 @@ publish-mac:
 # Tests of the release scripts and workflows (lint, version rule, Ed25519, signing, publishing to a folder, gate).
 test-release-scripts:
 	./scripts/tests/release-scripts-test.sh
+
+# Prototype: the iPhone's speech models as an Apple-hosted asset pack (dist/SpeechModels-<hash>.aar), built from
+# BundledModels. Uploading it (scripts/models-pack.sh upload) is a person's step: .claude/rules/iphone-models-pack.md.
+models-pack: models
+	./scripts/models-pack.sh build
 
 # iPhone: archive (Release) and upload to App Store Connect for TestFlight, signed in with an API key.
 testflight: models

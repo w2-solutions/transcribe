@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import TranscribeCore
 import TranscribeKit
 import UIKit
 
@@ -15,6 +16,17 @@ import UIKit
     }
 
     static let platform: DevicePlatform = .iPhone
+
+    /// Where the speech models come from when they are not in the app: the asset pack a `TRANSCRIBE_MODELS=pack`
+    /// build names in Info.plist (prototype; `AssetPackModelsFetcher`). Nil when they ship in the bundle, and in the
+    /// simulator, which has no store to download from.
+    static func modelsFetcher() -> (any SpeechModelsFetcher)? {
+        #if targetEnvironment(simulator)
+        return nil
+        #else
+        return AssetPackModelsFetcher.forThisBuild()
+        #endif
+    }
 
     /// Always-on's notices (design §8): local notifications, none in UI tests (they would ask for permission and
     /// post on the simulator).

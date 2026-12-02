@@ -431,6 +431,56 @@ struct FluidEngineNoModelsTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     }
 
+    // MARK: Fetched models (a build whose models are not in the app)
+
+    /// A fetcher scripted with what to report and what to return or throw.
+    private final class ScriptedFetcher: SpeechModelsFetcher {
+        let reports: [Double?]
+        let result: Result<URL, SpeechModelsFetchError>
+        let calls = Mutex(0)
+        init(reports: [Double?] = [], result: Result<URL, SpeechModelsFetchError>) {
+            self.reports = reports; self.result = result
+        }
+        func fetch(onProgress: @escaping @Sendable (Double?) -> Void) async throws -> URL {
+            calls.withLock { $0 += 1 }
+            for report in reports { onProgress(report) }
+            return try result.get()
+        }
+    }
+
+    /// Before the first fetch the engine reads as installed (a prepare may run), whatever is in its own root.
+    @Test func aFetcherThatFailsLeavesItsMessageUntilTheNextPrepare() async throws {
+        let root = try TestAudio.temporaryDirectory()
+        let fetcher = ScriptedFetcher(reports: [nil, 0.25], result: .failure(.downloadFailed))
+        let engine = FluidSpeechEngine(modelsRoot: root, fetcher: fetcher, captureFactory: { ScriptedCaptureSource() })
+        #expect(await engine.modelStatus() == .installed)
+        let events = Mutex<[PrepareEvent]>([])
+        await #expect(throws: EngineError.failed(SpeechModelsFetchError.downloadFailed.message)) {
+            try await engine.prepareModels(onEvent: { event in events.withLock { $0.append(event) } })
+        }
+        #expect(events.withLock { $0 } == [.downloading(fraction: nil), .downloading(fraction: 0.25)])
+        #expect(await engine.modelStatus() == .failed(SpeechModelsFetchError.downloadFailed.message))
+        #expect(await engine.lastPrepareRecord == nil)
+        // "Try again" fetches again.
+        await #expect(throws: EngineError.self) { try await engine.prepareModels() }
+        #expect(fetcher.calls.withLock { $0 } == 2)
+        #expect(engine.paths.root == root)
+    }
+
+    /// A fetch that returns a folder without the models fails as incomplete, and the engine keeps its own root.
+    @Test func aFetchedFolderWithoutTheModelsIsIncomplete() async throws {
+        let root = try TestAudio.temporaryDirectory()
+        let fetched = try TestAudio.temporaryDirectory()
+        let engine = FluidSpeechEngine(modelsRoot: root, fetcher: ScriptedFetcher(result: .success(fetched)),
+                                       captureFactory: { ScriptedCaptureSource() })
+        await #expect(throws: EngineError.failed(SpeechModelsFetchError.incomplete.message)) {
+            try await engine.prepareModels()
+        }
+        #expect(await engine.modelStatus() == .failed(SpeechModelsFetchError.incomplete.message))
+        #expect(engine.paths.root == root)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fetched.path).isEmpty)
+    }
+
     @Test func noModelsWritesNoPrepareRecord() async throws {
         let base = try TestAudio.temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: base) }

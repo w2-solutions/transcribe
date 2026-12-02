@@ -396,6 +396,38 @@ struct FluidEngineTests {
         #expect(separation.separator == .nemotron3)
     }
 
+    /// Returns a root after reporting a download, as an asset pack would.
+    private struct FolderFetcher: SpeechModelsFetcher {
+        let root: URL
+        func fetch(onProgress: @escaping @Sendable (Double?) -> Void) async throws -> URL {
+            onProgress(nil); onProgress(1)
+            return root
+        }
+    }
+
+    @Test("11b. Prepares from a fetched root (a build whose models are not in the app)")
+    func preparesFromAFetchedRoot() async throws {
+        let shared = try await Self.shared.value
+        let base = try TestAudio.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let log = base.appendingPathComponent("prepare-log.jsonl")
+        let empty = base.appendingPathComponent("BundledModels", isDirectory: true)   // what the app bundle would hold
+        let engine = FluidSpeechEngine(modelsRoot: empty, fetcher: FolderFetcher(root: shared.paths.root), prepareLog: log)
+        #expect(await engine.modelStatus() == .installed)
+        let events = Mutex<[PrepareEvent]>([])
+        try await engine.prepareModels(onEvent: { event in events.withLock { $0.append(event) } })
+        #expect(await engine.modelStatus() == .ready)
+        #expect(engine.paths.root == shared.paths.root)
+        let seen = events.withLock { $0 }
+        #expect(Array(seen.prefix(2)) == [.downloading(fraction: nil), .downloading(fraction: 1)])
+        if case .planned = seen.dropFirst(2).first {} else { Issue.record("the plan follows the download: \(seen)") }
+        let record = try #require(await engine.lastPrepareRecord)
+        #expect(record.outcome == "ready" && record.modelsSource == "fetched" && record.fetchDownloaded == true)
+        #expect(record.fetchSeconds != nil)
+        let words = try await engine.transcribe(Self.fixture("two-voices.wav"), language: .language("en")) { _ in }
+        #expect(!words.isEmpty)
+    }
+
     @Test("12. Without Background Inference, nothing starts in the background; a pause is not a failure")
     func withoutEntitlementPausesBeforeStart() async throws {
         let shared = try await Self.shared.value

@@ -360,4 +360,62 @@ struct SetupProgressTests {
         p.paused(at: 10)
         #expect(p.snapshot(at: 11).compactLine == "Setup paused")
     }
+
+    // MARK: A download first (a build whose models are not in the app)
+
+    /// The download takes the first `downloadShare` of the bar and shows its own line; no time is promised.
+    @Test func aDownloadShowsItsOwnLineAndFillsItsShareOfTheBar() {
+        var p = SetupProgress()
+        p.apply(.downloading(fraction: nil), at: 0)
+        var s = p.snapshot(at: 1)
+        #expect(s.isDownloading && s.stepLine == SetupSnapshot.downloadingLine && s.fraction == 0)
+        #expect(s.timeLeftText == nil && !s.showsTypicalTime && s.isColdSetup)
+        p.apply(.downloading(fraction: 0.5), at: 10)
+        #expect(abs(p.snapshot(at: 10).fraction - 0.5 * SetupProgress.downloadShare) < 1e-9)
+        // A late lower report never moves the bar back.
+        p.apply(.downloading(fraction: 0.25), at: 11)
+        #expect(abs(p.snapshot(at: 11).fraction - 0.5 * SetupProgress.downloadShare) < 1e-9)
+        p.apply(.downloading(fraction: 1), at: 20)
+        s = p.snapshot(at: 20)
+        #expect(abs(s.fraction - SetupProgress.downloadShare) < 1e-9 && s.isDownloading)
+    }
+
+    /// The stages share what the download left, so the bar never goes backwards when the plan arrives.
+    @Test func theStagesFollowTheDownloadWithoutGoingBackwards() {
+        var p = SetupProgress()
+        p.apply(.downloading(fraction: 0.9), at: 0)
+        let whileDownloading = p.snapshot(at: 1).fraction
+        p.apply(.planned(Self.coldPlan()), at: 2)
+        var s = p.snapshot(at: 2)
+        #expect(!s.isDownloading && s.stepLine == SetupStep.voiceRecognition.title)
+        #expect(s.fraction >= whileDownloading)
+        #expect(abs(s.fraction - SetupProgress.downloadShare) < 1e-9)
+        var last = s.fraction
+        p.apply(.stageStarted(.diarizer), at: 2)
+        for t in stride(from: 2.0, through: 3.5, by: 0.25) {
+            s = p.snapshot(at: t)
+            #expect(s.fraction >= last)
+            last = s.fraction
+        }
+        #expect(last > SetupProgress.downloadShare && last <= 0.99)
+    }
+
+    /// A pause mid-download holds the bar; the download carrying on reads as resumed.
+    @Test func aPauseDuringTheDownloadHoldsTheBar() {
+        var p = SetupProgress()
+        p.apply(.downloading(fraction: 0.4), at: 0)
+        let shown = p.snapshot(at: 1).fraction
+        p.paused(at: 2)
+        #expect(p.snapshot(at: 3).stepLine == "Paused" && p.snapshot(at: 3).fraction == shown)
+        p.apply(.downloading(fraction: 0.45), at: 10)
+        let s = p.snapshot(at: 10)
+        #expect(s.phase == .resumed && s.isDownloading && s.fraction >= shown)
+    }
+
+    /// Without a download the whole bar is the stages', as before.
+    @Test func noDownloadLeavesTheBarToTheStages() {
+        var p = SetupProgress()
+        p.apply(.planned(Self.coldPlan()), at: 0)
+        #expect(p.snapshot(at: 0).fraction == 0 && !p.snapshot(at: 0).isDownloading)
+    }
 }

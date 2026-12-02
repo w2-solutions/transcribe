@@ -56,9 +56,13 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Always-on listening is on on this device (`settings.alwaysOn`): the built-in microphone stays on and the last hour
     /// of sound is kept, so no privacy line may say the app listens only while recording.
     public var alwaysOn: Bool
+    /// iPhone only: this build's speech models are not files in the app but a download from Apple (the asset pack,
+    /// `.claude/rules/iphone-models-pack.md`), so no line may say that nothing is downloaded. Ignored on the Mac.
+    public var modelsDownloaded: Bool
 
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
-                updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false) {
+                updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false,
+                modelsDownloaded: Bool = false) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -67,6 +71,7 @@ public struct DeviceCopy: Sendable, Equatable {
         self.macAudio = macAudio
         self.audioSyncOn = audioSyncOn && syncOn
         self.alwaysOn = alwaysOn
+        self.modelsDownloaded = modelsDownloaded
     }
 
     private var noun: String { platform.noun }
@@ -324,9 +329,13 @@ public struct DeviceCopy: Sendable, Equatable {
     }
 
     /// Speech models screen, intro. On a Mac that updates itself the models do arrive over the network, inside an app
-    /// update, so it says that instead of "Nothing is downloaded".
+    /// update, so it says that instead of "Nothing is downloaded". An iPhone build whose models are an asset pack
+    /// downloads them from Apple, once, and says so.
     public var modelsIntro: String {
-        updatesAvailable && isMac
+        if modelsDownloaded && !isMac {
+            return "These download once from Apple, with Transcribe or the first time it opens. After that, speech and speakers are processed on this \(noun), even offline. They download again only when the models change."
+        }
+        return updatesAvailable && isMac
             ? "These come with Transcribe. Speech and speakers are processed on this Mac, even offline. They are never downloaded on their own; they change only with an app update."
             : "These come with Transcribe. Speech and speakers are processed on this \(noun), even offline. Nothing is downloaded."
     }

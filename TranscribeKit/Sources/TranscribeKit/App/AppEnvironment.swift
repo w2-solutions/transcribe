@@ -45,6 +45,9 @@ public final class AppEnvironment {
     /// Mac only: the Sparkle updater runs in this build (set by the Mac app from `UpdateAvailability`). Always false on
     /// iPhone.
     public var updatesAvailable = false
+    /// This build's speech models are downloaded from Apple, not shipped in the app (an iPhone asset-pack build). Set once
+    /// when the environment is made; the Speech models screen's wording follows it.
+    public var modelsDownloaded = false
     /// Mac only: another copy of Transcribe is running (set by the Mac app before launch). It shares this container's
     /// `Dictation/` folder and may be dictating into it, so launch then keeps recent dictation files. Always false on
     /// iPhone.
@@ -108,9 +111,14 @@ public final class AppEnvironment {
         self.monitor = monitor
         let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,
                                  localChannel: config.channel ?? CaptureChannel.current)
+        store.keepsStems = UserDefaults.standard.bool(forKey: LibraryStore.keepStemsKey)
         self.store = store
+        // Real engine only: the fake engine's scripted stems put one voice on both streams on purpose.
+        let cancelsEcho = !config.useFakeEngine && !config.uiTesting
+            && (UserDefaults.standard.object(forKey: ProcessingCoordinator.echoCancelKey) == nil
+                || UserDefaults.standard.bool(forKey: ProcessingCoordinator.echoCancelKey))
         let coordinator = ProcessingCoordinator(engine: engine, store: store, monitor: monitor, settings: settings,
-                                                paths: paths, background: background)
+                                                paths: paths, background: background, cancelsEcho: cancelsEcho)
         self.coordinator = coordinator
         // The recorder is made after the models (it reads them), so onReady reaches it through this box.
         let readyRecorder = RecorderBox()

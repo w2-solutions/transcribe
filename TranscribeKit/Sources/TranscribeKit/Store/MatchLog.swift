@@ -18,7 +18,9 @@ struct MatchLog: Codable, Equatable {
         var groupScoring: Bool?
         var groupJoinCosine: Float?
         var sampleCeilingPerChannel: Int?
-        /// v3: the Mac audio stream attribution constants (untested starting values).
+        /// v3: the Mac audio stream attribution constants (untested starting values). The voiced gate's two constants
+        /// (`voicedRelativeFloorDB`, `minVoicedFrames`, 2026-11-30) were added to this block without a version bump:
+        /// additive keys, as with `sessionMode`.
         var attribution: SourceAttributionPolicy?
     }
     struct SampleCounts: Codable, Equatable {
