@@ -459,4 +459,38 @@ struct TapLifecycle: Equatable {
         running = false
     }
 }
+
+/// Which note Mac audio's silence gives (2026-12-01), kept apart from the Core Audio reads in `SystemAudioCapture` so
+/// it can be tested. The receiver reports every `SystemAudioCapture.silentNoticeSeconds` of exact zeros (`longSilence`,
+/// with whether another process is playing and whether the default output is muted) and the first sound of each
+/// receiver and after each such report (`sound`).
+///
+/// Muting the output makes the global tap deliver exact zeros while apps keep playing (measured 2026-12-01: built-in
+/// speakers, macOS 27.0.1, 0.3.8), and the access note would send the user to the wrong fix. So:
+/// - a long silence while another process plays gives `.systemAudioMuted` when the output is muted, else
+///   `.systemAudioSilent`; each only when that note is not already the one shown, so without a mute the access note
+///   comes once, as before;
+/// - the first sound after `.systemAudioMuted` gives `.systemAudioUnmuted`, which takes the note away. Sound never takes
+///   the access note away (as before).
+struct TapSilenceNotice: Equatable {
+    enum Shown: Equatable { case none, silent, muted }
+    /// The note the capture sent last.
+    private(set) var shown = Shown.none
+
+    /// A long silence: the event to send, if any.
+    mutating func longSilence(anotherProcessIsPlaying: Bool, outputMuted: Bool) -> CaptureSourceEvent? {
+        guard anotherProcessIsPlaying else { return nil }
+        let next: Shown = outputMuted ? .muted : .silent
+        guard next != shown else { return nil }
+        shown = next
+        return outputMuted ? .systemAudioMuted : .systemAudioSilent
+    }
+
+    /// Mac audio had sound: the event to send, if any.
+    mutating func sound() -> CaptureSourceEvent? {
+        guard shown == .muted else { return nil }
+        shown = .none
+        return .systemAudioUnmuted
+    }
+}
 #endif

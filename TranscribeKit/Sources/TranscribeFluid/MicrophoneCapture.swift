@@ -23,6 +23,12 @@ enum CaptureSourceEvent: Sendable, Equatable {
     /// Mac audio delivered only exact silence for a while although another app is playing sound (access is likely
     /// off). Capture carries on.
     case systemAudioSilent
+    /// As `systemAudioSilent`, but the default output is muted, which silences the tap (measured 2026-12-01). Capture
+    /// carries on.
+    case systemAudioMuted
+    /// Mac audio has sound again after `systemAudioMuted` (the output was unmuted). Never `systemAudioRestored`, which
+    /// is for a lost tap only.
+    case systemAudioUnmuted
     /// Mac audio stopped and could not be restarted. A Both source carries on with the microphone.
     case systemAudioLost
     /// Mac audio came back after `systemAudioLost` (rebuilt after a later device change, a retry, or a resume).
@@ -143,11 +149,13 @@ enum CaptureRouteDetection {
         guard deviceID != AudioObjectID(kAudioObjectUnknown) else {
             return CaptureDetail(hardwareModel: CaptureChannel.hardwareModel, input: CaptureDetail.Input.unknown)
         }
-        let transport = uint32(deviceID, kAudioDevicePropertyTransportType)
+        // The engine's device is usually a private aggregate of the input and the output: name the microphone in it.
+        let device = SystemAudioCapture.physicalDevices(deviceID, scope: kAudioObjectPropertyScopeInput).first ?? deviceID
+        let transport = uint32(device, kAudioDevicePropertyTransportType)
         return CaptureDetail(hardwareModel: CaptureChannel.hardwareModel,
                              input: transport.map(input(transportType:)) ?? CaptureDetail.Input.unknown,
-                             inputName: string(deviceID, kAudioObjectPropertyName),
-                             inputModelUID: string(deviceID, kAudioDevicePropertyModelUID))
+                             inputName: string(device, kAudioObjectPropertyName),
+                             inputModelUID: string(device, kAudioDevicePropertyModelUID))
     }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {

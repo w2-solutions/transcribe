@@ -7,7 +7,7 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// Writes `Fixtures/V6Library`: a store made by the V6 schema, committed so that later schema versions can prove they
-/// open a V6 library (0.4.0 on the owner's iPhone and Mac) without losing anything, sync state, group labels,
+/// open a V6 library (0.4.0 and 0.4.1 on the iPhone and Mac) without losing anything, sync state, group labels,
 /// speakers' capture sources and recordings' tags included. The content is `V4FixtureWriter`'s (with ids of its own),
 /// with the Mac recording made from the microphone and Mac audio (one speaker heard on each, version 3 traces) and the
 /// queued recording saved from always-on listening, plus what V6 adds: two tags, the iPhone recording tagged with both

@@ -401,7 +401,12 @@ public final class NameSpeakerModel {
         case .none:
             return nil
         case .confirmSuggestion:
-            return try store.confirmSuggestion(recordingID: recordingID, key: subject.key)
+            // Names the voice this sheet suggested, as `confirmSuggestion` would, but by the id the user saw: the
+            // store's suggestion is gone after the first Save (a second press would throw) and may have changed since
+            // the sheet opened.
+            guard case .profile(let id) = selection else { return nil }
+            return try store.nameSpeaker(recordingID: recordingID, key: subject.key, as: .existing(profileID: id),
+                                         remember: true)
         case .name(let target, let remember):
             return try store.nameSpeaker(recordingID: recordingID, key: subject.key, as: target, remember: remember)
         case .reassignTurn(let turnID, let target):

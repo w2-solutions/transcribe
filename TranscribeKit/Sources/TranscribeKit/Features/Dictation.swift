@@ -233,7 +233,7 @@ public enum DictationMachine {
     }
 }
 
-/// The text a dictation pastes: one line, single spaces, no trailing space.
+/// The text a dictation delivers: one line, single spaces, no trailing space; `forPasting` adds the paste's space.
 public enum DictationText {
     public static func format(_ words: [TimedWord], removeFillers: Bool) -> String? {
         let ordered = words.enumerated()
@@ -244,6 +244,32 @@ public enum DictationText {
         let collapsed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return collapsed.isEmpty ? nil : collapsed
     }
+
+    /// What a paste types: `text` and one space, so the next dictation does not run into it. None after whitespace or a
+    /// line break, after nothing, or after Chinese or Japanese (`spacelessScripts`), which put no spaces between words;
+    /// Korean does, so Hangul gets one. A copy and Copy Last Dictation keep the text without it.
+    public static func forPasting(_ text: String) -> String {
+        guard let last = text.last, !last.isWhitespace, let base = last.unicodeScalars.first,
+              !spacelessScripts.contains(where: { $0.contains(base.value) }) else { return text }
+        return text + pasteSeparator
+    }
+
+    private static let pasteSeparator = " "
+
+    /// Han, hiragana, katakana, and the CJK and full-width punctuation that Chinese and Japanese text ends with, matched
+    /// on the last character's first scalar (a voiced kana may be written as two). Halfwidth Hangul (U+FFA0 on) and the
+    /// other Hangul blocks are left out.
+    private static let spacelessScripts: [ClosedRange<UInt32>] = [
+        0x3000...0x303F,    // CJK Symbols and Punctuation: 。、「」『』〜々
+        0x3040...0x309F,    // Hiragana
+        0x30A0...0x30FF,    // Katakana, ー and ・ included
+        0x31F0...0x31FF,    // Katakana Phonetic Extensions
+        0x3400...0x4DBF,    // CJK Unified Ideographs Extension A
+        0x4E00...0x9FFF,    // CJK Unified Ideographs
+        0xF900...0xFAFF,    // CJK Compatibility Ideographs
+        0xFF01...0xFF9F,    // Full-width forms (！？，：) and halfwidth CJK punctuation and katakana
+        0x20000...0x3FFFF,  // CJK Unified Ideographs Extension B and later, Compatibility Ideographs Supplement
+    ]
 }
 
 /// One notice in the HUD.

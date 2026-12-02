@@ -181,13 +181,14 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
 @MainActor
 final class SpyOutput: DictationOutput {
     var pid: Int32? = 100
-    private(set) var delivered: [(text: String, target: Int32?)] = []
+    /// `text` is what a copy would leave, `pasted` what a paste would type.
+    private(set) var delivered: [(text: String, pasted: String, target: Int32?)] = []
     private(set) var copied: [(text: String, reason: CopyReason)] = []
 
     func noteTarget() -> Int32? { pid }
 
-    func deliver(_ text: String, target: Int32?) async -> DeliveryOutcome {
-        delivered.append((text, target))
+    func deliver(paste pasteText: String, orCopy copyText: String, target: Int32?) async -> DeliveryOutcome {
+        delivered.append((copyText, pasteText, target))
         let unchanged = target == nil || target == pid
         switch PasteDecision.plan(postEventAllowed: true, secureInput: false, targetUnchanged: unchanged, clipboardReadable: true) {
         case .paste: return .pasted

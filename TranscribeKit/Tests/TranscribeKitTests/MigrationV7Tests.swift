@@ -6,10 +6,10 @@ import TranscribeCore
 @testable import TranscribeFakes
 @testable import TranscribeKit
 
-/// Opens the committed V6 library (`Fixtures/V6Library`, written by `V6FixtureWriter`; 0.4.0 runs V6 on the iPhone and
-/// the Mac) under schema V7. Nothing may be lost, tags, capture sources and group labels included, the sync state must
-/// come through byte for byte so the upgrade sends nothing, the word list starts empty with the one-off fetch of word
-/// records still to run, and the one-time pre-V7 backup is taken exactly once. Older libraries reach V7 through
+/// Opens the committed V6 library (`Fixtures/V6Library`, written by `V6FixtureWriter`; 0.4.0 and 0.4.1 run V6 on the
+/// iPhone and the Mac) under schema V7. Nothing may be lost, tags, capture sources and group labels included, the sync
+/// state must come through byte for byte so the upgrade sends nothing, the word list starts empty with the one-off fetch
+/// of word records still to run, and the one-time pre-V7 backup is taken exactly once. Older libraries reach V7 through
 /// `MigrationTests` and `MigrationV3Tests` to `MigrationV6Tests`.
 @Suite("Store migration to V7")
 @MainActor
@@ -174,7 +174,7 @@ struct MigrationV7Tests {
         #expect(try Data(contentsOf: backup) == fixtureBytes)
         #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-wal").path))
         #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
-        // The backup is the V6 store as it was, still openable by a V6 build (0.4.0).
+        // The backup is the V6 store as it was, still openable by a V6 build (0.4.0 or 0.4.1).
         #expect(try MigrationTests.versionHashes(at: backup) == (try V6FixtureWriter.v6VersionHashes()))
         #expect(try String(contentsOf: marker, encoding: .utf8) == "7.0.0\n")
         let backupAfterFirst = try Data(contentsOf: backup)

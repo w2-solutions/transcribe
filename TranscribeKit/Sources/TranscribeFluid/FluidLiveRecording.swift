@@ -321,6 +321,10 @@ public actor FluidLiveRecording: LiveRecording {
             await end(.failed(message))
         case .systemAudioSilent:
             eventContinuation.yield(.notice(.systemAudioSilent))
+        case .systemAudioMuted:
+            eventContinuation.yield(.notice(.systemAudioMuted))
+        case .systemAudioUnmuted:
+            eventContinuation.yield(.notice(.systemAudioUnmuted))
         case .systemAudioLost:
             if sources == .macAudio {
                 // Mac audio is all this recording has: pause, as for a lost microphone. Resume rebuilds the tap.

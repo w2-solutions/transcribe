@@ -55,10 +55,12 @@ import TranscribeCore
 ///   recording when the output comes back. Without it (Mac audio only) a failed start tears everything down.
 /// - **No permission API:** when access is off the tap delivers exact zeros. After `silentNoticeSeconds` of nothing
 ///   but exact zeros while another process is playing sound (`kAudioProcessPropertyIsRunningOutput`), it delivers
-///   `.systemAudioSilent` once. No private TCC calls.
+///   `.systemAudioSilent` once. No private TCC calls. A muted default output (`kAudioDevicePropertyMute`, output scope,
+///   main element) gives exact zeros too (measured 2026-12-01), so then it delivers `.systemAudioMuted` instead, and
+///   `.systemAudioUnmuted` at the first sound after it (`TapSilenceNotice`).
 /// - **`stop()`:** stops and destroys the IOProc, then the aggregate, then the tap.
 actor SystemAudioCapture: StampedCaptureSource {
-    /// Exact silence this long, with another app playing, gives `.systemAudioSilent`.
+    /// Exact silence this long, with another app playing, gives `.systemAudioSilent` (`.systemAudioMuted` when muted).
     static let silentNoticeSeconds: Double = 5
     /// Rebuilds asked for by the IO block seeing an input list of another length, per recording.
     static let maxLayoutRebuilds = 3
@@ -113,7 +115,7 @@ actor SystemAudioCapture: StampedCaptureSource {
     private var tapDescription: CATapDescription?
     private var excludesOwnProcess = false
     private var watchingOwnProcess = false
-    private var silentNoticeSent = false
+    private var silence = TapSilenceNotice()
     private var detail: CaptureDetail?
     /// The default output the route detail was last noted for.
     private var routeOutputUID: String?
@@ -430,6 +432,7 @@ actor SystemAudioCapture: StampedCaptureSource {
                                    bytesPerFrame: bytesPerFrame, queue: processQueue, deliver: deliver,
                                    silentFrames: Int(Self.silentNoticeSeconds * TapConverter.outputSampleRate),
                                    onLongSilence: { [weak self] in Task { await self?.longSilence() } },
+                                   onSound: { [weak self] in Task { await self?.soundArrived() } },
                                    onLayoutMismatch: { [weak self] in Task { await self?.layoutMismatch(generation: gen) } },
                                    onFirstIO: { [weak self] in Task { await self?.firstIOArrived(generation: gen) } },
                                    onRateVerdict: { [weak self] inUse, measured in
@@ -829,13 +832,26 @@ actor SystemAudioCapture: StampedCaptureSource {
         await rebuild(reason: "retrying after a failed build")
     }
 
-    /// The IO block saw `silentNoticeSeconds` of exact zeros. Access is probably off if another app is playing.
+    /// The IO block saw `silentNoticeSeconds` of exact zeros. If another app is playing, the output is muted or access
+    /// is probably off. A report handled after sound came back (the two hop here separately) is dropped.
     private func longSilence() async {
-        guard !silentNoticeSent, state.running else { return }
-        guard Self.anotherProcessIsPlaying() else { return }
-        silentNoticeSent = true
-        log.notice("Mac audio is silent while another app plays sound; access may be off")
-        deliver?(.event(.systemAudioSilent))
+        guard state.running, receiver?.inLongSilence == true else { return }
+        guard let event = silence.longSilence(anotherProcessIsPlaying: Self.anotherProcessIsPlaying(),
+                                              outputMuted: Self.defaultOutputIsMuted()) else { return }
+        if event == .systemAudioMuted {
+            log.notice("Mac audio is silent while another app plays sound; the output is muted")
+        } else {
+            log.notice("Mac audio is silent while another app plays sound; access may be off")
+        }
+        deliver?(.event(event))
+    }
+
+    /// The receiver heard sound (its first, or the first after a long silence): a muted note goes. Also while paused:
+    /// the sound may be in the buffers `pause()` flushes, and the receiver reports it only once.
+    private func soundArrived() async {
+        guard !state.stopped, let event = silence.sound() else { return }
+        log.notice("Mac audio has sound again after the muted note")
+        deliver?(.event(event))
     }
 
     // MARK: HAL helpers
@@ -918,6 +934,12 @@ actor SystemAudioCapture: StampedCaptureSource {
     }
 
     static func isAlive(_ id: AudioObjectID) -> Bool { uint32(id, kAudioDevicePropertyDeviceIsAlive) == 1 }
+
+    /// Whether the default output device is muted (`kAudioDevicePropertyMute`, output scope, main element); false when
+    /// there is none or it has no such control.
+    static func defaultOutputIsMuted() -> Bool {
+        defaultOutputDevice().flatMap { uint32($0, kAudioDevicePropertyMute, scope: kAudioObjectPropertyScopeOutput) } == 1
+    }
 
     static func outputUID(_ id: AudioObjectID) -> String? { string(id, kAudioDevicePropertyDeviceUID) }
 
@@ -1003,21 +1025,49 @@ actor SystemAudioCapture: StampedCaptureSource {
     }
 
     /// Whether any process other than this one is playing sound now.
-    static func anotherProcessIsPlaying() -> Bool {
-        var addr = address(kAudioHardwarePropertyProcessObjectList)
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr, size > 0 else { return false }
-        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &objects) == noErr else { return false }
+    static func anotherProcessIsPlaying() -> Bool { !otherPlayingProcesses().isEmpty }
+
+    /// The Core Audio process objects of the other processes playing sound now.
+    static func otherPlayingProcesses() -> [AudioObjectID] {
         let own = getpid()
-        return objects.contains { object in
-            var pidAddr = address(kAudioProcessPropertyPID)
-            var pid: pid_t = 0
-            var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            guard AudioObjectGetPropertyData(object, &pidAddr, 0, nil, &pidSize, &pid) == noErr, pid != own else { return false }
+        return objectList(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter { object in
+            guard let pid = processPID(object), pid != own else { return false }
             return uint32(object, kAudioProcessPropertyIsRunningOutput) == 1
         }
+    }
+
+    /// A process object's pid (`kAudioProcessPropertyPID`), or nil when it cannot be read (the process just went).
+    static func processPID(_ object: AudioObjectID) -> pid_t? {
+        var addr = address(kAudioProcessPropertyPID)
+        var pid: pid_t = 0
+        var size = UInt32(MemoryLayout<pid_t>.size)
+        guard AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &pid) == noErr else { return nil }
+        return pid
+    }
+
+    /// An object's list of object ids under `selector` (empty when it cannot be read).
+    static func objectList(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                           scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+        var addr = address(selector, scope: scope)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &objects) == noErr else { return [] }
+        return objects
+    }
+
+    /// The devices behind `id` in `scope`: an aggregate's active sub-devices with streams there, else `id` itself.
+    /// AVAudioEngine builds a private aggregate of the default input and output when they are different devices, and
+    /// apps can play through aggregates of their own, so an aggregate's own name and transport say nothing about the
+    /// route (seen 2026-12-01: every Mac recording logged `CADefaultDeviceAggregate-<pid>-0` as its microphone).
+    static func physicalDevices(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> [AudioObjectID] {
+        let transport = uint32(id, kAudioDevicePropertyTransportType)
+        guard transport == kAudioDeviceTransportTypeAggregate || transport == kAudioDeviceTransportTypeAutoAggregate else {
+            return [id]
+        }
+        let subDevices = objectList(id, kAudioAggregateDevicePropertyActiveSubDeviceList)
+            .filter { !streams($0, scope: scope).isEmpty }
+        return subDevices.isEmpty ? [id] : subDevices
     }
 
     /// The default output device as a capture detail (log-only): its name and model, and where the sound plays.
@@ -1031,18 +1081,61 @@ actor SystemAudioCapture: StampedCaptureSource {
     }
 }
 
-/// Where the Mac's sound is playing now, as a `CaptureDetail.OutputRoute` value (log-only; the recording window can
-/// also use it for its headphones hint). Built-in outputs are told apart by their data source ('ispk' speakers,
-/// 'hdpn' headphones).
+/// Where the Mac's sound is playing now, as a `CaptureDetail.OutputRoute` value (log-only; the recording window also
+/// uses it for its headphones hint). It reads the devices the other apps playing sound use (Core Audio's per-process
+/// device list), since a call app can send its sound to a headset while macOS's default output stays on the speakers
+/// (seen 2026-12-01). While a call runs (an app that plays and records at once) only the call's devices count, so a
+/// browser tab holding the speakers open in silence does not decide it; with no other app playing, the default output
+/// decides. Built-in outputs are told apart by their data source ('ispk' speakers, 'hdpn' headphones).
 public enum SystemOutputRoute {
-    public static func current() -> String {
-        guard let device = SystemAudioCapture.defaultOutputDevice() else { return CaptureDetail.OutputRoute.other }
-        let transport = SystemAudioCapture.uint32(device, kAudioDevicePropertyTransportType)
-        let dataSource = SystemAudioCapture.uint32(device, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput)
-        return route(transportType: transport, dataSource: dataSource)
+    /// An output device as the check sees it; nil fields when it cannot be read (another app's private device).
+    struct Device: Equatable {
+        var transportType: UInt32?
+        var dataSource: UInt32?
+        static let unreadable = Device(transportType: nil, dataSource: nil)
     }
 
-    /// The pure mapping (tests).
+    /// Another app playing sound: whether it also records (a call), and the output devices it plays to.
+    struct Player: Equatable {
+        var records: Bool
+        var devices: [Device]
+    }
+
+    /// The route reported when the sound goes to several: the built-in speakers first, since the microphone then hears
+    /// it too.
+    static let precedence = [CaptureDetail.OutputRoute.builtInSpeaker, CaptureDetail.OutputRoute.headphones,
+                             CaptureDetail.OutputRoute.bluetooth, CaptureDetail.OutputRoute.other]
+
+    public static func current() -> String {
+        let players = SystemAudioCapture.otherPlayingProcesses().map { process in
+            let ids = SystemAudioCapture.objectList(process, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
+                .flatMap { SystemAudioCapture.physicalDevices($0, scope: kAudioObjectPropertyScopeOutput) }
+            return Player(records: SystemAudioCapture.uint32(process, kAudioProcessPropertyIsRunningInput) == 1,
+                          devices: ids.isEmpty ? [.unreadable] : ids.map(device))
+        }
+        return route(players: players, defaultOutput: SystemAudioCapture.defaultOutputDevice().map(device))
+    }
+
+    static func device(_ id: AudioObjectID) -> Device {
+        Device(transportType: SystemAudioCapture.uint32(id, kAudioDevicePropertyTransportType),
+               dataSource: SystemAudioCapture.uint32(id, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput))
+    }
+
+    /// The pure choice (tests). A device that cannot be read counts as the default output, so an app playing through a
+    /// device of its own never hides the speakers the default output would have reported.
+    static func route(players: [Player], defaultOutput: Device?) -> String {
+        let calls = players.filter(\.records)
+        let devices = (calls.isEmpty ? players : calls).flatMap(\.devices)
+        var routes = devices.filter { $0.transportType != nil }.map(route(of:))
+        if devices.isEmpty || routes.count < devices.count {
+            routes.append(defaultOutput.map(route(of:)) ?? CaptureDetail.OutputRoute.other)
+        }
+        return precedence.first(where: routes.contains) ?? CaptureDetail.OutputRoute.other
+    }
+
+    static func route(of device: Device) -> String { route(transportType: device.transportType, dataSource: device.dataSource) }
+
+    /// The pure mapping of one device (tests).
     static func route(transportType: UInt32?, dataSource: UInt32?) -> String {
         switch transportType {
         case kAudioDeviceTransportTypeBuiltIn:
@@ -1061,7 +1154,8 @@ public enum SystemOutputRoute {
 /// waits) only copies the tap's buffers and host time into the `TapRing` and signals; the consumer, on the capture's
 /// process queue, converts each slot to 16 kHz mono, fills IO cycles the HAL skipped with zeros (`TapGapFill`, converted
 /// at the input rate like the audio, so a resampler's held tail of the buffer before comes out before them), tracks
-/// the run of exact zeros for the silence notice, and delivers it. An IO cycle whose input list has another length
+/// the run of exact zeros for the silence notes (`onLongSilence`; `onSound` for its first sound and the first after
+/// each long silence), and delivers it. An IO cycle whose input list has another length
 /// than the aggregate was built with is dropped by the ring and reported once (`onLayoutMismatch`), so the capture can
 /// rebuild. When `TapRateCheck` finds the IO running at another rate it reports it (`onRateVerdict`) and changes
 /// nothing; only the capture can switch the converter (`convert(fromRate:)`, its last resort after rebuilds). Every
@@ -1084,6 +1178,7 @@ final class TapReceiver: @unchecked Sendable {
     private let deliver: @Sendable (StampedInput) -> Void
     private let silentFrames: Int
     private let onLongSilence: @Sendable () -> Void
+    private let onSound: @Sendable () -> Void
     private let onLayoutMismatch: @Sendable () -> Void
     private let onFirstIO: @Sendable () -> Void
     // Consumer state, used only on `queue`.
@@ -1091,20 +1186,24 @@ final class TapReceiver: @unchecked Sendable {
     private var firstIOReported = false
     private var zeroRun = 0
     private var nextSilenceReport: Int
+    /// No sound yet, or none since the last long-silence report: the next sound is reported (`onSound`).
+    private var awaitingSound = true
     private var finished = false
     private var statsCycles = 0
     private var statsDrops = 0
 
     init(format: AVAudioFormat, converter: TapConverter, ring: TapRing, firstIndex: Int, bytesPerFrame: Int,
          queue: DispatchQueue, deliver: @escaping @Sendable (StampedInput) -> Void, silentFrames: Int,
-         onLongSilence: @escaping @Sendable () -> Void, onLayoutMismatch: @escaping @Sendable () -> Void = {},
+         onLongSilence: @escaping @Sendable () -> Void, onSound: @escaping @Sendable () -> Void = {},
+         onLayoutMismatch: @escaping @Sendable () -> Void = {},
          onFirstIO: @escaping @Sendable () -> Void = {},
          onRateVerdict: @escaping @Sendable (_ inUse: Double, _ measured: Double) -> Void = { _, _ in },
          onStats: @escaping @Sendable (TapIOStats.Report) -> Void = { _ in }) {
         self.onRateVerdict = onRateVerdict; self.onStats = onStats
         self.format = format; self.converter = converter; self.ring = ring; self.firstIndex = firstIndex
         self.bytesPerFrame = Swift.max(1, bytesPerFrame); self.queue = queue; self.deliver = deliver
-        self.silentFrames = silentFrames; self.onLongSilence = onLongSilence; self.onLayoutMismatch = onLayoutMismatch
+        self.silentFrames = silentFrames; self.onLongSilence = onLongSilence; self.onSound = onSound
+        self.onLayoutMismatch = onLayoutMismatch
         self.onFirstIO = onFirstIO
         self.nextSilenceReport = silentFrames
         signal = DispatchSource.makeUserDataAddSource(queue: queue)
@@ -1122,6 +1221,9 @@ final class TapReceiver: @unchecked Sendable {
     /// Of those, the frames filled with zeros in place (log-only).
     var filledFrames: Int { queue.sync { gapFill.filledFrames } }
     var layoutMismatches: Int { ring.layoutMismatches }
+    /// Whether the audio delivered last ends a run of exact zeros of at least `silentFrames`: a long-silence report
+    /// still stands (one handled after sound came back is stale).
+    var inLongSilence: Bool { queue.sync { zeroRun >= silentFrames } }
 
     /// Real-time safe: copies and signals, nothing else. A cycle with another input layout signals too, so the
     /// consumer reports it.
@@ -1224,11 +1326,16 @@ final class TapReceiver: @unchecked Sendable {
                 zeroRun += samples.count
                 if zeroRun >= nextSilenceReport {
                     nextSilenceReport += silentFrames   // check again every `silentFrames` while it stays silent
+                    awaitingSound = true
                     onLongSilence()
                 }
             } else {
                 zeroRun = 0
                 nextSilenceReport = silentFrames
+                if awaitingSound {
+                    awaitingSound = false
+                    onSound()
+                }
             }
             deliver(.audio(samples, hostSeconds: host))
         }

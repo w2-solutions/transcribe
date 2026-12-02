@@ -443,7 +443,7 @@ public final class SyncCoordinator {
         await replayDictationWordsIfNeeded()
     }
 
-    /// Dictation word records an older build skipped. A build without them (0.4.0 and earlier) moved both change
+    /// Dictation word records an older build skipped. A build without them (0.4.1 and earlier) moved both change
     /// tokens past the records it could not read, so after the update they would never arrive. So once per run, after
     /// a fetch that went through, while `dictationWordsReplayed` is not set (a row upgraded from V6 whose engine state
     /// came with it), every word record is fetched from the start of the zone (`SyncTransport.refetchAll`) and goes
