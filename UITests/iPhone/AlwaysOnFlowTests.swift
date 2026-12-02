@@ -12,13 +12,14 @@ final class AlwaysOnFlowTests: FlowTestCase {
     // MARK: Consent
 
     /// The first switch-on opens the consent sheet. Not Now leaves the switch off; Turn On turns it on, and the
-    /// Library then shows the pill.
+    /// Library then shows the pill. The switch is on Settings → Always-on, whose row on the root reads its state.
     @MainActor func testConsentFromSettings() {
         let app = launch(alwaysOn: "consent")
         app.waitFor(AX.Library.emptyState, timeout: 20)
         XCTAssertFalse(app.element(AX.AlwaysOn.pill).exists, "No pill while always-on is off")
-        app.waitFor(AX.Library.settingsButton).press()
-        app.waitFor(AX.Settings.screen)
+        app.openSettings()
+        Wait.check(app.scrollTo(AX.Settings.alwaysOnRow), "the Always-on row reading Off") { $0.label.contains("Off") }
+        app.openSettingsPage("alwaysOn")
 
         let toggle = app.scrollTo(AX.AlwaysOn.settingsToggle)
         XCTAssertFalse(toggle.isOn, "Always-on is off by default")
@@ -41,6 +42,11 @@ final class AlwaysOnFlowTests: FlowTestCase {
         app.waitFor(AX.AlwaysOn.settingsStatus)
         Wait.label(app.element(AX.AlwaysOn.settingsFootnote), contains: "Listening with the built-in microphone")
 
+        // Back on the root, the row reads listening; back in the Library, the pill does.
+        app.goBack()
+        Wait.check(app.scrollTo(AX.Settings.alwaysOnRow), "the Always-on row reading Listening", timeout: 15) {
+            $0.label.contains("Listening")
+        }
         app.goBack()
         app.waitFor(AX.Library.screen)
         Wait.label(app.waitFor(AX.AlwaysOn.pill), contains: "Listening", timeout: 15)
@@ -76,10 +82,14 @@ final class AlwaysOnFlowTests: FlowTestCase {
         // The saved span is a normal recording: it processes to a transcript with the script's two new voices.
         app.waitFor(AX.Library.card(0), timeout: 15)
         app.assertCount(1, of: AX.Library.card)
-        app.waitFor(AX.Library.cardNameLink(0), timeout: 45)
+        app.waitForFinished(card: 0)
+        // The Library's copy of the toast sits over the top of the first row for its 8 s; open the row once it went.
+        app.waitForGone(AX.AlwaysOn.toast, timeout: 15)
         app.openCard(0)
         app.waitFor(AX.Transcript.screen)
-        Wait.label(app.waitFor(AX.Transcript.newVoicesBanner), contains: "2 new voices", timeout: 15)
+        app.waitFor(AX.Transcript.speakers, timeout: 15)
+        Wait.label(app.waitFor(AX.Transcript.speaker(1)), equals: "Speaker 1")
+        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
     }
 
     /// The panel's field saves a typed number of minutes, and refuses more than the buffer holds.
@@ -167,8 +177,8 @@ final class AlwaysOnFlowTests: FlowTestCase {
 
     // MARK: Hand-off to a recording
 
-    /// A recording pauses always-on: its pill gives way to the recording pill, Settings reads it as paused while
-    /// recording, and it listens again once the recording stops.
+    /// A recording pauses always-on: its pill gives way to the live strip (the record key while a recording is
+    /// minimised), Settings reads it as paused while recording, and it listens again once the recording stops.
     @MainActor func testARecordingTakesThePillsPlace() {
         let app = launch(alwaysOn: "on", script: "newVoices")
         Wait.label(app.waitFor(AX.AlwaysOn.pill, timeout: 20), contains: "Listening", timeout: 15)
@@ -179,12 +189,13 @@ final class AlwaysOnFlowTests: FlowTestCase {
         Wait.label(elapsed, changesFrom: elapsed.label, timeout: 5)
         app.element(AX.Recording.minimiseButton).press()
 
-        app.waitFor(AX.Library.recordingPill)
+        Wait.label(app.waitFor(AX.Library.recordingPill), contains: "Show recording")
+        XCTAssertFalse(app.element(AX.Library.recordButton).exists, "The record key is the live strip now")
         XCTAssertFalse(app.element(AX.AlwaysOn.pill).exists, "The always-on pill hides while recording")
         // Always-on yielded the microphone to the recording.
-        app.waitFor(AX.Library.settingsButton).press()
-        app.waitFor(AX.Settings.screen)
+        app.openSettingsPage("alwaysOn")
         Wait.label(app.scrollTo(AX.AlwaysOn.settingsStatus), equals: "Paused while recording", timeout: 15)
+        app.goBack()
         app.goBack()
         app.waitFor(AX.Library.screen)
 
@@ -195,9 +206,11 @@ final class AlwaysOnFlowTests: FlowTestCase {
         app.goBack()
         app.waitFor(AX.Library.screen)
         app.waitForGone(AX.Library.recordingPill)
+        app.waitFor(AX.Library.recordButton)
         Wait.label(app.waitFor(AX.AlwaysOn.pill), contains: "Listening", timeout: 15)
-        // The meeting is the only recording: always-on saved nothing of its own.
+        // The meeting is the only recording: always-on saved nothing of its own, and it processes as usual.
         app.assertCount(1, of: AX.Library.card)
+        app.waitForFinished(card: 0)
     }
 
     // MARK: Paused and unavailable
@@ -231,8 +244,11 @@ final class AlwaysOnFlowTests: FlowTestCase {
         app.waitFor(AX.AlwaysOn.saveAll)
         closePanel(app)
 
-        app.waitFor(AX.Library.settingsButton).press()
-        app.waitFor(AX.Settings.screen)
+        app.openSettings()
+        Wait.check(app.scrollTo(AX.Settings.alwaysOnRow), "the Always-on row reading Not available") {
+            $0.label.contains("Not available")
+        }
+        app.openSettingsPage("alwaysOn")
         Wait.label(app.scrollTo(AX.AlwaysOn.settingsUnavailable),
                    equals: "Always-on can't run beside other audio on this iPhone, so it's off.")
     }
@@ -248,8 +264,7 @@ final class AlwaysOnFlowTests: FlowTestCase {
         // Nothing was saved: turning it off deletes what wasn't saved.
         app.waitFor(AX.Library.emptyState)
 
-        app.waitFor(AX.Library.settingsButton).press()
-        app.waitFor(AX.Settings.screen)
+        app.openSettingsPage("alwaysOn")
         Wait.switchState(app.scrollTo(AX.AlwaysOn.settingsToggle), on: false)
     }
 

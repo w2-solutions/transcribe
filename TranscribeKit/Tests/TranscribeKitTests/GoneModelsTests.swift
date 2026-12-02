@@ -28,7 +28,7 @@ extension SyncSuites {
             #expect(GoneModels.isGone(held) && GoneModels.isGone(heldSpeaker))
             #expect(!GoneModels.isGone(other))
             #expect(held.modelContext == nil)
-            // What RecordingCard and TranscriptView read: no trap, but stale attributes and emptied relationships.
+            // What RecordingRow and TranscriptView read: no trap, but stale attributes and emptied relationships.
             #expect(held.id == t.r1 && held.displayTitle == title && held.stage == .ready)
             #expect(held.transcriptData != nil)
             #expect(held.speakers.isEmpty && held.speakersNeedingName.isEmpty)

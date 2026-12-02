@@ -147,8 +147,9 @@ public final class NameSpeakerModel {
     public convenience init(recording: Recording, key: SpeakerKey, mode: Mode, profiles: [VoiceProfile],
                             config: AlignmentConfig = .default, platform: DevicePlatform = .current, syncOn: Bool = false) {
         let speaker = recording.speaker(key)
+        let slots = recording.displaySlots
         let subject = Subject(
-            key: key, ordinal: speaker?.ordinal ?? 0, slot: speaker?.colourSlot ?? 0, label: speaker?.label ?? .unnamed,
+            key: key, ordinal: speaker?.ordinal ?? 0, slot: slots[key] ?? speaker?.displaySlot ?? 0, label: speaker?.label ?? .unnamed,
             displayName: speaker?.displayName ?? "Speaker", profileID: speaker?.profile?.id,
             suggestedProfileID: speaker?.label == .suggested ? speaker?.suggestedProfileID : nil,
             cleanSeconds: speaker?.cleanSeconds ?? 0, totalSeconds: speaker?.totalSeconds ?? 0,
@@ -162,13 +163,14 @@ public final class NameSpeakerModel {
                  peaks: Self.peaks(peaks, duration: duration, range: clip.range))
         }
         let speakerOptions = recording.sortedSpeakers.map {
-            SpeakerOption(key: $0.key, ordinal: $0.ordinal, slot: $0.colourSlot, name: $0.displayName, hasName: $0.hasName)
+            SpeakerOption(key: $0.key, ordinal: $0.ordinal, slot: slots[$0.key] ?? $0.displaySlot, name: $0.displayName,
+                          hasName: $0.hasName)
         }
         var links: [SpeakerKey: UUID] = [:]
         for s in recording.speakers { if let p = s.profile { links[s.key] = p.id } }
         let suggested = subject.suggestedProfileID.flatMap { id in profiles.first { $0.id == id } }
         self.init(recordingID: recording.id, mode: mode, subject: subject,
-                  profiles: profiles.map { ProfileOption(id: $0.id, name: $0.name, slot: $0.colourSlot, isMe: $0.isMe) },
+                  profiles: profiles.map { ProfileOption(id: $0.id, name: $0.name, slot: SpeakerSlots.wrapped($0.colourSlot), isMe: $0.isMe) },
                   speakers: speakerOptions, speakerProfiles: links, turns: turns, clips: clips,
                   askContext: suggested.flatMap { Self.askContext(for: $0, recordingChannel: recording.captureChannel) },
                   platform: platform, syncOn: syncOn)

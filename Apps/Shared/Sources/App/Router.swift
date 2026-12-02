@@ -8,6 +8,9 @@ enum Route: Hashable {
     case voices
     case voice(UUID)
     case settings
+    /// A page pushed from the iPhone's Settings root (iCloud, Always-on, Troubleshooting). The Mac shows Settings in
+    /// its own window, so there it means Settings, at the matching tab.
+    case settingsPage(SettingsPage)
     case modelSettings
     case language
     case attributions
@@ -42,6 +45,19 @@ final class Router {
     func presentRecording() { isRecordingPresented = true; recordingFocusRequest += 1 }
     func showTranscript(_ id: UUID, replacingPath: Bool = false) { if replacingPath { path = [.transcript(id)] } else { path.append(.transcript(id)) } }
     func popToLibrary() { path.removeAll() }
+
+    /// A tag the Library should filter by, asked for from somewhere else (a tag chip in a transcript's header or its
+    /// "Show recordings tagged …"). The Library selects that tag's chip (the Mac its sidebar tag) and clears this.
+    var libraryTagRequest: UUID?
+
+    /// Shows the Library filtered by a tag. The iPhone pops to the Library first; on the Mac the Library is always on
+    /// screen beside the transcript, so only the request is set.
+    func showLibrary(tag: UUID) {
+        #if os(iOS)
+        path.removeAll()
+        #endif
+        libraryTagRequest = tag
+    }
     func nameSpeaker(_ ctx: NameSpeakerContext) { sheet = .nameSpeaker(ctx) }
 
     /// Recordings or voices deleted while on screen (by sync from another device, or elsewhere on this one): their

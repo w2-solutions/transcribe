@@ -34,14 +34,16 @@ struct MacMenuBarLabel: View {
 /// in front the main window's toast shows it. Keep Going and Turn Off are off where this copy may not change the
 /// setting (another copy owns the buffer, or a build without always-on).
 ///
-/// New Recording and Stop Recording do what the "Start or stop a recording" shortcut does (`MeetingShortcut`): with
-/// another app in front no window opens and the HUD says what happened; with Transcribe in front the Recording window
-/// shows. Its items carry no accessibility identifiers: SwiftUI gives every item of this menu the identifier
+/// New Recording and Stop Recording do what the "Start or stop a recording" shortcut does (`MeetingShortcut`, through
+/// `MacRecordingStarter` with this Mac's source): with another app in front no window opens and the HUD says what
+/// happened (before the Mac audio explainer has been answered, the microphone only, and the HUD says so); with
+/// Transcribe in front the Recording window shows, or the explainer first. Its items carry no accessibility identifiers: SwiftUI gives every item of this menu the identifier
 /// `menuAction:` whatever the view sets (read through Accessibility on macOS 27), so a UI test finds them by title, as
 /// for the app's other menus. The buffer is read again whenever the menu opens (`MacAlwaysOnWatcher`).
 struct MacMenuBarMenu: View {
     let env: AppEnvironment
     let shortcuts: MacShortcuts
+    let selection: MacSelection
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
 
@@ -73,6 +75,17 @@ struct MacMenuBarMenu: View {
         Button(MenuBarCopy.openApp) {
             NSApplication.shared.activate()
             openWindow(id: "main")
+        }
+        // While always-on is off and can be turned on here: the consent sheet in the main window the first time,
+        // otherwise straight on (redesign §3.8).
+        if AlwaysOnMenuItem.isOffered(env) {
+            Button(AlwaysOnMenuItem.title) {
+                if !env.settings.alwaysOnConsentShown {
+                    NSApplication.shared.activate()
+                    openWindow(id: "main")
+                }
+                AlwaysOnMenuItem.choose(env: env, selection: selection)
+            }
         }
         Divider()
         // A menu bar item's menu never activates the app, so Settings would open behind the app in front.

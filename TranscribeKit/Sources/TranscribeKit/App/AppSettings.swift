@@ -29,6 +29,9 @@ public final class AppSettings {
         static let syncEnabled = "settings.syncEnabled"
         static let recordingSource = "settings.recordingSource"   // CaptureSources raw value (Mac only)
         static let macAudioExplained = "settings.macAudioExplained"
+        static let macAudioFallbackSeen = "settings.macAudioFallbackSeen"
+        static let libraryGroupByTag = "settings.libraryGroupByTag"
+        static let unnamedVoicesExpanded = "voices.unnamedExpanded"
         static let syncCloudEnvironment = "sync.cloudEnvironment"
         static let syncAudio = "settings.syncAudio"
         static let syncAudioLastSweep = "sync.audio.lastSweep"
@@ -60,16 +63,38 @@ public final class AppSettings {
     public var language: LanguageHint { didSet { defaults.set(Self.encode(language), forKey: Key.language) } }           // default .automatic
     public var removeFillers: Bool { didSet { defaults.set(removeFillers, forKey: Key.removeFillers) } }               // default false
     public var appearance: AppearanceSetting { didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) } }  // default .system
-    public var autoCopy: CopyFormat { didSet { defaults.set(autoCopy.rawValue, forKey: Key.autoCopy) } }              // default .textOnly
+    /// "Copy when a recording finishes". Only auto copy reads it: the Copy button, ⇧⌘C, the row menu, Share and Export
+    /// always include speakers and times. The key is written only when the user picks, so a device that never chose
+    /// reads the default (`defaultAutoCopy`, with speakers and times since the redesign; it was text only before).
+    public var autoCopy: CopyFormat { didSet { defaults.set(autoCopy.rawValue, forKey: Key.autoCopy) } }
+    public static let defaultAutoCopy: CopyFormat = .withSpeakers
     /// "Sync with iCloud" on this device (§8.4, D3). Off by default.
     public var syncEnabled: Bool { didSet { defaults.set(syncEnabled, forKey: Key.syncEnabled) } }                  // default false
     /// What New Recording captures on this Mac (Settings → Recording, the toolbar menu, File → Record From). Per
-    /// device, never synced; the iPhone records the microphone only and never reads it. Default `.microphone`.
+    /// device, never synced; the iPhone records the microphone only and never reads it. Default
+    /// `defaultRecordingSource` (Both since the redesign): the key is written only when the user picks, so a Mac that
+    /// never chose moves to Both, and the explainer shows at its next in-app start; a stored choice is kept.
     public var recordingSource: CaptureSources {
         didSet { defaults.set(recordingSource.rawValue, forKey: Key.recordingSource) }
     }
+    public static let defaultRecordingSource: CaptureSources = .both
     /// The Mac audio explainer sheet has been shown (and Continue chosen) once on this device.
     public var macAudioExplained: Bool { didSet { defaults.set(macAudioExplained, forKey: Key.macAudioExplained) } }   // default false
+    /// A shortcut or the menu bar item started a recording with another app in front before the explainer was
+    /// answered, so it recorded the microphone only (`RecordStartPlan.startMicrophoneFallback`). Per device.
+    public var macAudioFallbackSeen: Bool {
+        didSet { defaults.set(macAudioFallbackSeen, forKey: Key.macAudioFallbackSeen) }
+    }   // default false
+    /// The sidebar notice "Mac audio needs a one-time OK": a background start fell back to the microphone, the
+    /// explainer is still unanswered, and the chosen source still includes Mac audio.
+    public var macAudioNeedsOK: Bool { macAudioFallbackSeen && !macAudioExplained && recordingSource.includesSystemAudio }
+    /// The Library lists recordings in sections by tag (under All only). Per device, never synced. Which sections are
+    /// collapsed is `CollapsedTagSections`.
+    public var libraryGroupByTag: Bool { didSet { defaults.set(libraryGroupByTag, forKey: Key.libraryGroupByTag) } }  // default false
+    /// Voices: the "Unnamed voices" group is expanded. Per device, never synced.
+    public var unnamedVoicesExpanded: Bool {
+        didSet { defaults.set(unnamedVoicesExpanded, forKey: Key.unnamedVoicesExpanded) }
+    }   // default false
     /// "Sync audio" on this device: acts only while `syncEnabled` is on. Its default (`syncAudioDefault`) is on,
     /// except in Debug builds with the real engine (decision 25); the key is written only when the switch flips, so
     /// an absent key keeps reading the default.
@@ -137,10 +162,14 @@ public final class AppSettings {
         language = Self.decode(defaults.string(forKey: Key.language))
         removeFillers = defaults.object(forKey: Key.removeFillers) as? Bool ?? false
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceSetting.init(rawValue:)) ?? .system
-        autoCopy = defaults.string(forKey: Key.autoCopy).flatMap(CopyFormat.init(rawValue:)) ?? .textOnly
+        autoCopy = defaults.string(forKey: Key.autoCopy).flatMap(CopyFormat.init(rawValue:)) ?? Self.defaultAutoCopy
         syncEnabled = defaults.object(forKey: Key.syncEnabled) as? Bool ?? false
-        recordingSource = defaults.string(forKey: Key.recordingSource).flatMap(CaptureSources.init(rawValue:)) ?? .microphone
+        recordingSource = defaults.string(forKey: Key.recordingSource).flatMap(CaptureSources.init(rawValue:))
+            ?? Self.defaultRecordingSource
         macAudioExplained = defaults.object(forKey: Key.macAudioExplained) as? Bool ?? false
+        macAudioFallbackSeen = defaults.object(forKey: Key.macAudioFallbackSeen) as? Bool ?? false
+        libraryGroupByTag = defaults.object(forKey: Key.libraryGroupByTag) as? Bool ?? false
+        unnamedVoicesExpanded = defaults.object(forKey: Key.unnamedVoicesExpanded) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: alwaysOnKeyPrefix + Key.alwaysOn) as? Bool ?? false
     }

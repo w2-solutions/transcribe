@@ -79,4 +79,75 @@ final class VoiceDetailFlowTests: FlowTestCase {
         app.goBack()
         app.waitFor(AX.Voices.profile("karan-s"))
     }
+    // MARK: Round 2 (D4): a person's colour
+
+    /// The swatches of the Colour row that read as selected.
+    @MainActor private func selectedSwatches(_ app: XCUIApplication) -> [String] {
+        app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND isSelected == true", "speakerColour.swatch.")).allElementsBoundByIndex
+            .map(\.identifier)
+    }
+
+    /// The Colour row's line "Colour, Orange" (the row itself is a container).
+    @MainActor private func colourLine(_ app: XCUIApplication, reads name: String) -> XCUIElement {
+        app.element(AX.VoiceDetail.colourRow).descendants(matching: .any).matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@", "Colour", name)).firstMatch
+    }
+
+    /// The Colour row offers 12 swatches, the app icon's six first; Karan starts on his default (Orange, slot 1) and a
+    /// tap on another makes it his colour at once.
+    @MainActor func testChooseAPersonsColour() {
+        let app = launchKaran()
+        app.scrollTo(AX.VoiceDetail.colourRow)
+        let names = ["Cyan", "Orange", "Purple", "Green", "Yellow", "Red", "Pink", "Indigo", "Mint", "Lime", "Brown", "Slate"]
+        for (slot, name) in names.enumerated() {
+            Wait.label(app.waitFor(AX.SpeakerColours.swatch(slot)), equals: name)
+        }
+        XCTAssertFalse(app.element(AX.SpeakerColours.swatch(12)).exists, "Twelve colours")
+        Wait.check(app.element(AX.SpeakerColours.swatch(1)), "Orange is Karan's colour") { _ in
+            self.selectedSwatches(app) == [AX.SpeakerColours.swatch(1)]
+        }
+        XCTAssertTrue(colourLine(app, reads: "Orange").waitForExistence(timeout: 5), "The row names the colour")
+
+        app.element(AX.SpeakerColours.swatch(6)).press()
+        Wait.check(app.element(AX.SpeakerColours.swatch(6)), "Pink is Karan's colour now") { _ in
+            self.selectedSwatches(app) == [AX.SpeakerColours.swatch(6)]
+        }
+        XCTAssertTrue(colourLine(app, reads: "Pink").waitForExistence(timeout: 5), "The row names the new colour")
+
+        // Kept: back to Voices and into Karan's profile again.
+        app.goBack()
+        app.waitFor(AX.Voices.profile("karan")).press()
+        app.waitFor(AX.VoiceDetail.screen)
+        app.scrollTo(AX.VoiceDetail.colourRow)
+        Wait.check(app.waitFor(AX.SpeakerColours.swatch(6)), "Still Pink") { _ in
+            self.selectedSwatches(app) == [AX.SpeakerColours.swatch(6)]
+        }
+    }
+
+    /// A named speaker's chip in the transcript has the same choice (touch and hold → Colour), and it is the person's
+    /// colour: Karan's profile shows it.
+    @MainActor func testColourFromTheTranscriptChipIsThePersonsColour() {
+        let app = UITestApp.launch(seed: "library")
+        app.openCard(1)                                  // B: Liam and Karan, both named
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        let karan = app.waitFor(AX.Transcript.speaker(2))
+        Wait.label(karan, equals: "Karan")
+        karan.press(forDuration: 1.2)
+        let colour = app.buttons["Colour"].firstMatch
+        XCTAssertTrue(colour.waitForExistence(timeout: 5), "The chip's menu offers Colour")
+        colour.press()
+        let pink = app.buttons["Pink"].firstMatch
+        XCTAssertTrue(pink.waitForExistence(timeout: 5), "The Colour menu lists the palette")
+        pink.press()
+        XCTAssertTrue(pink.waitForNonExistence(timeout: 5), "The menu closes")
+
+        karan.press()                                    // a named chip opens the profile
+        app.waitFor(AX.VoiceDetail.screen)
+        Wait.label(app.waitFor(AX.VoiceDetail.name), equals: "Karan")
+        app.scrollTo(AX.VoiceDetail.colourRow)
+        Wait.check(app.waitFor(AX.SpeakerColours.swatch(6)), "Karan is Pink") { _ in
+            self.selectedSwatches(app) == [AX.SpeakerColours.swatch(6)]
+        }
+    }
 }

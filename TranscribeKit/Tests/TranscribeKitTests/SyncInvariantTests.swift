@@ -46,10 +46,10 @@ extension SyncSuites {
         @Test func foldersWithTheSameNameMerge() async throws {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }
-            let older = try t.a.store.createFolder(name: "Work")
+            let older = try t.a.store.createTag(name: "Work")
             try t.a.store.move(recordingID: t.r1, toFolder: older)
             t.b.clock.advance(5)
-            let newer = try t.b.store.createFolder(name: "work ")
+            let newer = try t.b.store.createTag(name: "work ")
             try t.b.store.move(recordingID: t.r2, toFolder: newer)
             await t.settleBoth()
             for d in t.devices {
