@@ -21,7 +21,7 @@ final class MacShortcutsTests: FlowTestCase {
         // Shortcuts tab.
         app.openSettings(tab: "general")
         app.closeSettingsWindow()
-        app.menuBars.menuBarItems["Transcribe"].click()
+        app.appMenu.click()
         let item = app.menuBars.menuItems["Shortcuts…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "No Shortcuts… in the app menu")
         item.click()
