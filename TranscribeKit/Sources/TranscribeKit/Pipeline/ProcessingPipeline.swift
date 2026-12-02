@@ -117,7 +117,7 @@ public enum ProcessingPipeline {
             guard sources == .both, let stems else { return audio }
             switch source {
             case .system?: return stems.system
-            case .mic?: return stems.mic
+            case .mic?: return FileManager.default.fileExists(atPath: stems.cleanedMic.path) ? stems.cleanedMic : stems.mic
             case .mixed?, nil: return audio
             }
         }
@@ -171,6 +171,27 @@ public enum ProcessingPipeline {
 // MARK: - Steps
 
 extension ProcessingCoordinator {
+    /// Cleans the microphone of a recording of the microphone and Mac audio and rebuilds its audio, off the actor.
+    /// A failure is logged and the recording is processed as it was captured.
+    func cleanEcho(_ id: UUID, audio: URL) async {
+        let started = ContinuousClock.now
+        let result = await Task.detached(priority: .userInitiated) { Result { try EchoCleaning.run(audio: audio) } }.value
+        let seconds = Double((ContinuousClock.now - started).components.seconds)
+        func line(_ what: String, _ r: EchoCancellerReport) -> String {
+            func f(_ v: Double?, _ scale: Double = 1) -> String { v.map { String(format: "%.1f", $0 * scale) } ?? "-" }
+            return "\(what): blocks=\(r.blocks) active=\(r.activeBlocks) own=\(r.ownBlocks) borrowed=\(r.borrowedBlocks) delayMs=\(f(r.delaySeconds, 1000)) echoDB=\(f(r.echoDB)) removedDB=\(f(r.removedDB)) seconds=\(Int(seconds))"
+        }
+        let text: String
+        switch result {
+        case .success(.noStems): text = "no stems"
+        case .success(.alreadyDone): text = "already cleaned"
+        case .success(.nothingToRemove(let report)): text = line("nothing to remove", report)
+        case .success(.cleaned(let report)): text = line("cleaned", report)
+        case .failure(let error): text = "failed (\(String(describing: type(of: error))))"
+        }
+        Self.log.notice("job \(id, privacy: .public): echo \(text, privacy: .public)")
+    }
+
     /// Runs the remaining steps of one recording from its checkpoint. Returns nil when there is nothing
     /// to do (already ready, failed or still capturing). Throws on cancellation or failure.
     func runPipeline(_ id: UUID) async throws -> ProcessingOutcome? {
@@ -183,6 +204,12 @@ extension ProcessingCoordinator {
         let options = await settings.pipeline
         let audio = paths.audioURL(fileName: snap.audioFileName)
         updateJob(id) { $0.states = ProcessingPipeline.baseStates(snap); $0.phase = .running }
+
+        // Before anything reads the audio: take the Mac's own sound out of the microphone (`EchoCleaning`).
+        if cancelsEcho, snap.captureSources == .both, snap.transcript == nil {
+            await cleanEcho(id, audio: audio)
+            try Task.checkCancellation()
+        }
 
         // Step 1: transcribe (skipped when the transcript checkpoint exists).
         var document: TranscriptDocument

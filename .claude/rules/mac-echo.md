@@ -1,0 +1,90 @@
+---
+paths:
+  - "**/EchoCanceller*"
+  - "**/EchoCleaning*"
+---
+
+# Mac audio echo
+
+Removing the Mac's own sound from the microphone of a recording that captured the microphone and Mac audio (issues #33, #35, #36). Started 2026-12-02. The capture itself, the stems and source attribution are in `.claude/rules/mac-audio.md`; the always-loaded rules, and the index of the other rule files, are in `CLAUDE.md`.
+
+## Status
+
+- Built (2026-12-02, at Liam's request "put the fix in the app"): `EchoCanceller` (pure, `TranscribeCore/Capture/EchoCanceller.swift`), `EchoCleaning` (the recording's files, `TranscribeCore/Capture/EchoCleaning.swift`), the pipeline step that calls it, and the `keepStems` setting (see `mac-audio.md`, the stems bullet).
+- In the app, with the real engine only: before a recording of the microphone and Mac audio is transcribed, its microphone stem is cleaned and its audio rebuilt (steps 1 and 3 below). Steps 2 and 4 are not built: speakers are still separated on the one audio file and attributed by `SourceAttribution`, and the Record setting is unchanged.
+- Never run on a real call or on stems the app wrote. It is in 0.3.9 all the same: on 2026-12-02 Liam asked to ship it ("ship this") after being told that. The first real call on speakers is still the open check (issue #46); with `keepStems` on, that recording's original streams are kept.
+
+## Why
+
+- Both mode adds the two streams (`clamp(mic + system)`) and runs everything on the sum. Mac audio is a clean digital copy of the far side; the microphone holds the near side plus what the speakers leak into it. So the sum holds the far side twice (the echo of #35), and the app then guesses per speaker which stream a voice came from (`SourceAttribution`; #33 and #36 are that guess failing).
+- The leak is a signal the app already holds exactly, so it can be subtracted instead of guessed at.
+
+## Direction (proposed 2026-12-02; Liam heard the result and asked for it to be built; the product rule below is not decided)
+
+1. Subtract the echo from the microphone stem after the recording stops, with Mac audio as the reference (`EchoCanceller`).
+2. Analyse each stream on its own: speakers found in Mac audio are far side, speakers in the cleaned microphone are near side, with no share or threshold. A check per speaker turn drops microphone speech that lines up with Mac audio (what the canceller left behind).
+3. Build the listening file from Mac audio plus the cleaned microphone.
+4. Always capture both streams and store a recording whose Mac audio stayed silent as a plain microphone recording, so there is no source to choose. This changes the product rule that Mac audio is recorded only when chosen: Liam has not decided it.
+
+Steps 2 and 4 are not built.
+
+## In the pipeline
+
+- `ProcessingCoordinator.runPipeline` calls `cleanEcho` before step 1 when `cancelsEcho` is on, the recording's sources are both, and it has no transcript checkpoint yet. `EchoCleaning.run(audio:)`, off the actor: with both stems beside a `.wav` and no cleaned stem yet, it cleans the microphone stem against the Mac audio stem into `Stems/<id>.mic.clean.part.wav`; when nothing was subtracted (headphones, a silent Mac) it deletes that and changes nothing; otherwise it writes clamp(Mac audio + cleaned microphone) at the audio's own length to `Stems/<id>.mic.mix.part.wav`, replaces `<id>.wav` with it, then moves the cleaned stem to `Stems/<id>.mic.clean.wav`. The audio is replaced first and the cleaned stem is the done marker, so an interrupted run is repeated from the stems (which are never changed) to the same audio.
+- So transcription, speaker separation, playback, clips, the synced copy and the voiced gate of `SourceAttribution` all read audio that holds the far side once. A speaker attributed `mic` is embedded from the cleaned stem when it exists (`SourcePlan.embeddingURL`); `system` and `mixed` as before.
+- A failure is logged and the recording is processed as captured. One notice line per recording: "job <id>: echo cleaned|nothing to remove: blocks= active= own= borrowed= delayMs= echoDB= removedDB= seconds=" (numbers only), or "no stems", "already cleaned", "failed (<error type>)":
+  `log show --last 1h --predicate 'subsystem == "ai.w2solutions.transcribe" AND category == "pipeline" AND eventMessage CONTAINS "echo"'`
+- `cancelsEcho` is an init argument of `ProcessingCoordinator`, off by default. `AppEnvironment` turns it on for the real engine only (not `-useFakeEngine`, not `-uiTesting`), unless the user default `echoCancel` is off (`--args -echoCancel NO`, to compare on a real call). Why off for the fake engine: its scripted stems put the `mixed` voice on both streams at the same instant, which is exactly an echo, so the canceller would remove it from the microphone and the fake flows' "heard on both" speaker would become `system`.
+- The waveform peaks are the capture's (made from the sum with the echo); they are not made again.
+- The cleaned stem and the two scratch files are stems like the others (`CaptureStems.all`, `suffixes`): deleted when the recording is ready (kept with `keepStems`), with the recording, and by the sweep.
+- A file is cleaned in stretches of 5 minutes with 20 s either side (the reach of a block's neighbours plus one block, in whole hops), so memory stays bounded (about 110 MB) and the result is the one a single pass gives.
+
+## The canceller
+
+- Offline, in blocks of 4 s every 2 s, at the stems' 16 kHz. Per block: the delay is the median of nearby blocks' correlation peaks (searched up to 0.75 s, so a late wireless speaker is found); a least squares filter of 128 ms (2,048 taps, starting 20 ms before the delay) is solved from the block's own correlations (Levinson recursion, through the frequency domain); overlapping blocks are cross-faded.
+- A block's own filter is used only when the echo it predicts is at least 0.10 of the microphone's energy there (`minEchoShare`). Otherwise it borrows the nearest trusted block's filter within 15 s, if that lowers the block's energy. Otherwise nothing is subtracted.
+- A block says where the echo is only when the microphone follows Mac audio with a correlation of 0.10 or more (`minPeakCorrelation`). With no such block within 15 s nothing is subtracted, so on headphones, and where Mac audio is silent, the microphone comes back bit for bit.
+- It is plain subtraction, not Apple's voice processing: the near side's sound is not changed, which is why the "no voice processing" decision in `mac-audio.md` still holds.
+- Every constant is in `EchoCancellerPolicy`: starting values from the one test below.
+- The array form holds everything in memory; `clean(microphoneWAV:referenceWAV:to:)` works through two stem files in stretches, and `mix` writes the listening file.
+
+## Measured (2026-12-02, one test)
+
+A MacBook (Mac17,8), built-in speakers at volume 69 and built-in microphone, no call app. A synthetic far side (two `say` voices) played with `afplay`; the microphone recorded with AVAudioEngine; the played file was the reference, not the tap. Liam stayed quiet, then talked over it, then talked alone.
+
+- The echo reached the microphone at −28.8 dBFS: 10 dB below the Mac's own copy, and about 8 dB louder than Liam's voice at the microphone.
+- Subtraction removed 21.0 dB where the Mac was speaking (the Swift canceller; 20.8 dB in the Python prototype), leaving the echo 31 dB below the Mac's copy and 5.5 dB above the room's noise (−55.1 dBFS). Liam listened to the before and after mixes and heard no echo in the after.
+- Filter length: 64 ms removed 14 dB, 128 ms 21 dB, 256 ms no more.
+- The path: delay constant to 0.001 ms over 30 s (one clock for speakers and microphone in this test), gain moving about ±0.4 dB.
+- Talk-over with the answer known (his voice from the solo part added onto the echo-only part): the error his voice caused in the estimate was 16 dB below his voice.
+- Trust signals per block: with echo, correlation 0.16 or more and echo share 0.16 or more (the echo 15 dB quieter under his voice); with no echo, 0.05 and 0.04 or less.
+- What is left is faint, intelligible speech. In 100 ms frames it cannot be told from his talk-over speech (a line at −15 dB keeps 11% of echo frames and drops 2% of his speech; at −12 dB, 5% and 14%); averaged over a turn the two are 13 dB apart. So the check in step 2 must work per turn, not per frame.
+- `ffmpeg`'s avfoundation input dropped about 11% of the microphone's audio on this Mac (3.55 s captured of 4 s): never use it to record a test.
+
+## Testing
+
+- `EchoCancellerTests` (Core, synthetic signals only): the solver; an echo alone, a late one (0.3 s), one past the search (left alone), a 6 dB step in microphone gain; the near side alone bit for bit, a silent Mac, headphones (nothing subtracted), talk-over with the answer known, a block that borrows; short recordings, the tail, a microphone longer than the reference; file to file.
+- `EchoCleaningTests` (Core, synthetic signals): a file cleaned in stretches against one pass (the same samples and counts), a reference shorter than the microphone, the mix; a recording on speakers (the echo down, the length kept, the stems unchanged, a second run doing nothing), on headphones and without both stems (bytes unchanged), an interrupted run repeated to the same audio, the stem folder's names.
+- `MixedRecordingStoreTests` (through the coordinator with the fake engine and the canceller turned on by hand): `aCallOnSpeakersHasItsEchoTakenOutBeforeItIsProcessed`, `withTheCancellerOffTheAudioIsLeftAsCaptured`, `aCallOnHeadphonesIsProcessedAsCaptured`, `theCleanedStemAndScratchFilesGoLikeTheOthers`. The echo there is two delayed copies of the fake voices, which are periodic tones.
+- By a person, on real stems: `TRANSCRIBE_ECHO_MIC=<mic.wav> TRANSCRIBE_ECHO_REFERENCE=<system.wav> swift test --filter realStems` writes `<mic>.cleaned.wav` beside the microphone file and prints the report.
+- `MixedRecordingStoreTests.keptStemsOutliveProcessingButNotTheirRecording` (the `keepStems` setting).
+
+## Not yet verified
+
+- A real call: every number is from a synthetic far side with no call app. Not Teams moving the microphone's gain (#35), not a real far side through the tap, not the tap as the reference.
+- Stems from the app: the two streams run on two clocks and `StreamAligner` moves them in steps of up to 20 ms, so the delay moves within a recording. The canceller measures the delay again every block, but this has only run on a recording with one clock.
+- Any other Mac, room, volume, external or wireless speakers. Liam's and Tom's Macs are the same model.
+- Whether the tap's level follows the output volume (then the reference shrinks with the echo, which is fine, but untested), and a muted output (the tap is silent, so the far side is lost whatever the canceller does; `mac-audio.md`).
+- Apple's voice processing was not compared.
+- Speed and memory on an hour-long recording (97 s took 1.6 s in a Debug build). The step has no progress of its own: the job shows no movement until transcription starts.
+- The pipeline step with the real engine: no real-engine recording has gone through it, in any build.
+- Whether separation and attribution do better or worse on the cleaned audio. What the canceller leaves is faint speech 20 dB down; the separator may still hear it as a quiet extra voice.
+- The `keepStems` setting in the running app, and whether `defaults write` reaches the sandboxed app's defaults (`--args -keepStems YES` is the fallback).
+
+## Open decisions
+
+- The product rule: recording Mac audio whenever a recording runs, with one "Microphone only" opt-out, in place of the three-way Record setting (Liam's call; then the explainer and privacy text change).
+- Whether `keepStems` should be honoured in Release builds as it is now (it is how a real call on the released app can be studied), or in DEBUG only.
+- What to do with what the canceller leaves on the listening file, if a real call shows it is audible: a light suppressor on that file only.
+- One aggregate device for the microphone and the tap, so the canceller sees one clock.
+- Which microphone to record when a call app uses another one (#36).

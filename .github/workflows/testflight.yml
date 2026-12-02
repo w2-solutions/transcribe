@@ -28,10 +28,10 @@ on:
   workflow_dispatch:
     inputs:
       models:
-        description: "Where the app's speech models come from. pack is the prototype (.claude/rules/iphone-models-pack.md): upload the asset pack first."
+        description: "Where the app's speech models come from. pack (the default): Apple's asset pack, so an update is a few MB. bundle: inside the app (the fallback, about 700 MB)."
         type: choice
-        options: [bundle, pack]
-        default: bundle
+        options: [pack, bundle]
+        default: pack
 
 concurrency:
   group: testflight
@@ -109,7 +109,7 @@ jobs:
         env:
           ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
-          TRANSCRIBE_MODELS: ${{ inputs.models || 'bundle' }}
+          TRANSCRIBE_MODELS: ${{ inputs.models || 'pack' }}
         run: |
           export ASC_KEY_PATH="$RUNNER_TEMP/asc/AuthKey.p8"
           export BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 100))
