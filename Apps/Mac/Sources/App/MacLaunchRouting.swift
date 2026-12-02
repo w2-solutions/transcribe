@@ -3,10 +3,18 @@ import TranscribeCore
 import TranscribeKit
 
 /// Applies a resolved `TRANSCRIBE_ROUTE` to the Mac window: a selection in the sidebar and list, the recording
-/// window, or the Settings window. The lookups are shared with the iPhone (`LaunchRouting.resolve`).
+/// window (through `MacRecordingStarter`, so the Mac audio explainer shows first when it should), or the Settings
+/// window at a tab ("settings:<page>"). The lookups are shared with the iPhone (`LaunchRouting.resolve`).
 @MainActor enum MacLaunchRouting {
-    static func apply(_ route: ResolvedRoute, selection: MacSelection, router: Router, env: AppEnvironment,
+    static func apply(_ route: ResolvedRoute, raw: LaunchRoute, selection: MacSelection, starter: MacRecordingStarter,
+                      navigator: MacSettingsNavigator, router: Router, env: AppEnvironment,
                       openSettings: @escaping () -> Void) {
+        // "settings:<page>" picks the tab before the window opens.
+        if case .settingsPage(let page) = raw {
+            navigator.tab = MacSettingsTab(page)
+            openSettings()
+            return
+        }
         switch route {
         case .library:
             selection.sidebar = .all
@@ -14,16 +22,14 @@ import TranscribeKit
             Task {
                 // Live text needs ready models; give the detached prepare a moment (fake engine: well under 1 s).
                 for _ in 0..<40 where !env.models.isReady { try? await Task.sleep(for: .milliseconds(50)) }
-                do {
-                    try await env.recorder.start()
-                    router.isRecordingPresented = true
-                } catch {
-                    // Mic denied or engine failure: stay on the Library.
-                }
+                starter.start(origin: .launchRoute)
             }
         case .voices:
             selection.sidebar = .voices
-        case .settings, .models, .attributions:
+        case .settings:
+            openSettings()
+        case .models, .attributions:
+            navigator.tab = route == .models ? .recording : .about
             openSettings()
         case .transcript(let id):
             selection.sidebar = .all

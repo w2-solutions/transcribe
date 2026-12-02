@@ -22,6 +22,10 @@ public final class AppEnvironment {
     public let container: ModelContainer
     public let store: any LibraryStoring
     public let settings: AppSettings
+    /// The transcript's dismissed "Is this Karan?" questions, per device, in the same defaults suite as `settings`.
+    public let askDismissals: AskDismissals
+    /// The "Group by tag" sections collapsed on this device (redesign round 2, D3).
+    public let collapsedTagSections: CollapsedTagSections
     public let monitor: ProcessingMonitor
     public let coordinator: ProcessingCoordinator
     public let models: ModelManager
@@ -41,6 +45,9 @@ public final class AppEnvironment {
     /// Mac only: the Sparkle updater runs in this build (set by the Mac app from `UpdateAvailability`). Always false on
     /// iPhone.
     public var updatesAvailable = false
+    /// This build's speech models are downloaded from Apple, not shipped in the app (an iPhone asset-pack build). Set once
+    /// when the environment is made; the Speech models screen's wording follows it.
+    public var modelsDownloaded = false
     /// Mac only: another copy of Transcribe is running (set by the Mac app before launch). It shares this container's
     /// `Dictation/` folder and may be dictating into it, so launch then keeps recent dictation files. Always false on
     /// iPhone.
@@ -98,13 +105,20 @@ public final class AppEnvironment {
             settings.alwaysOnConsentShown = config.alwaysOnOn
         }
         self.settings = settings
+        self.askDismissals = AskDismissals(defaults: defaults)
+        self.collapsedTagSections = CollapsedTagSections(defaults: defaults)
         let monitor = ProcessingMonitor()
         self.monitor = monitor
         let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,
                                  localChannel: config.channel ?? CaptureChannel.current)
+        store.keepsStems = UserDefaults.standard.bool(forKey: LibraryStore.keepStemsKey)
         self.store = store
+        // Real engine only: the fake engine's scripted stems put one voice on both streams on purpose.
+        let cancelsEcho = !config.useFakeEngine && !config.uiTesting
+            && (UserDefaults.standard.object(forKey: ProcessingCoordinator.echoCancelKey) == nil
+                || UserDefaults.standard.bool(forKey: ProcessingCoordinator.echoCancelKey))
         let coordinator = ProcessingCoordinator(engine: engine, store: store, monitor: monitor, settings: settings,
-                                                paths: paths, background: background)
+                                                paths: paths, background: background, cancelsEcho: cancelsEcho)
         self.coordinator = coordinator
         // The recorder is made after the models (it reads them), so onReady reaches it through this box.
         let readyRecorder = RecorderBox()
@@ -181,10 +195,11 @@ public final class AppEnvironment {
         config.alwaysOnFact == "otherCopy" || otherCopyRunning
     }
 
-    /// Order: activity seeded (iPhone) → paths.prepare → clearDictationFiles (+ detached removal of the old downloaded
-    /// models) → the always-on buffer seed (if config.alwaysOnBuffer) → alwaysOn.prepareOnLaunch (repair and prune the
-    /// buffer, or delete it when the setting is off) → seed (if
-    /// config.seed) → store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
+    /// Order: activity seeded (iPhone) → paths.prepare → clearDictationFiles → TranscriptExport.removeAllTemporaryFiles
+    /// (+ detached removal of the old downloaded
+    /// models) → seed (if config.seed) → the always-on buffer seed (if config.alwaysOnBuffer) →
+    /// alwaysOn.prepareOnLaunch (repair and prune the buffer, or delete it when the setting is off) →
+    /// store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
     /// sync.audio.prepareOnLaunch (audio sync's scratch folders, the first sweep date) → models.refresh →
     /// coordinator.recoverOnLaunch → alwaysOn.launched (arms: the Mac at every launch, the iPhone in front only) →
     /// sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
@@ -207,10 +222,21 @@ public final class AppEnvironment {
         // Asked once: the answer serves the dictation files and always-on's buffer alike.
         let otherCopy = otherCopyRunning()
         paths.clearDictationFiles(otherCopyRunning: otherCopy, now: Date())
+        // Transcript files a Share or Export wrote last time (copies of text the user may since have deleted). Another
+        // running copy shares the temporary folder and may be sharing right now, so then they wait for a later launch
+        // (a deleted recording's files went with it anyway).
+        if !otherCopy { TranscriptExport.removeAllTemporaryFiles() }
         // Always-on's rolling buffer survives a relaunch: repaired and pruned here, before anything can capture. A
         // seeded buffer (fake engine or UI tests) goes through the same repair and pruning as one left by a last run;
         // another copy's buffer is never touched.
         let alwaysOnOtherCopy = alwaysOnOtherCopy(otherCopyRunning: otherCopy)
+        // The library seed (fake engine) first: it touches nothing always-on reads, and a long seeded buffer takes a
+        // few seconds to write and prune, which otherwise showed an empty library meanwhile.
+        if let seed = config.seed, let seeder {
+            do { try seeder(seed, container.mainContext, self.paths, clock) } catch {
+                launchError = "Seed \(seed.rawValue) failed: \(error)"
+            }
+        }
         if let minutes = config.alwaysOnBuffer, let alwaysOnSeeder, !alwaysOnOtherCopy {
             do { try alwaysOnSeeder(minutes, clock.now, paths.alwaysOnDirectory) } catch {
                 launchError = "Always-on buffer seed failed: \(error)"
@@ -220,9 +246,6 @@ public final class AppEnvironment {
         // Builds before bundling downloaded ~704 MB of models into Models/; they now ship in the app.
         let paths = self.paths
         Task.detached(priority: .utility) { paths.removeLegacyModels() }
-        if let seed = config.seed, let seeder {
-            do { try seeder(seed, container.mainContext, paths, clock) } catch { launchError = "Seed \(seed.rawValue) failed: \(error)" }
-        }
         do { _ = try store.stampCaptureChannels() } catch { launchError = "Capture channel stamping failed: \(error)" }
         // A download moved into Audio/ just before a crash: point its row at it before the sweep sees the file.
         do { try store.adoptStrayDownloads() } catch { launchError = "Adopting downloaded audio failed: \(error)" }

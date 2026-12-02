@@ -1,7 +1,7 @@
 import XCTest
 
 /// In-app updates (Sparkle) are off in UI-test runs, which are Debug builds: the app menu still holds Check for
-/// Updates…, disabled, and Settings → Updates shows the switch off and disabled, why, and the version. Never starts an
+/// Updates…, disabled, and the Settings window's Updates tab shows the switch off and disabled, why, and the version. Never starts an
 /// update check. The "Update available" reminder (D23) is put up by the launch hook TRANSCRIBE_UPDATE_AVAILABLE, as if
 /// a scheduled check had found that version; it starts nothing either.
 final class MacUpdatesTests: FlowTestCase {
@@ -20,8 +20,7 @@ final class MacUpdatesTests: FlowTestCase {
         XCTAssertFalse(app.menuBars.menuItems["Update Available…"].exists)
         app.typeKey(.escape, modifierFlags: [])
 
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "updates")
         let automatic = app.scrollTo(AX.Updates.automatic)
         Wait.switchState(automatic, on: false)
         XCTAssertFalse(automatic.toggleControl.isEnabled, "The switch is disabled while updates are off")
@@ -29,6 +28,7 @@ final class MacUpdatesTests: FlowTestCase {
         Wait.enabled(checkNow, false)
         Wait.check(checkNow, "label “Check for Updates…”") { $0.label == "Check for Updates…" }
         Wait.label(app.scrollTo(AX.Updates.note), equals: "Updates are off in Debug builds.")
+        // On the Mac the version sits on the Updates tab.
         app.scrollTo(AX.Settings.versionRow)
     }
 
@@ -57,8 +57,7 @@ final class MacUpdatesTests: FlowTestCase {
         XCTAssertFalse(app.menuBars.menuItems["Check for Updates…"].exists)
         app.typeKey(.escape, modifierFlags: [])
 
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "updates")
         let checkNow = app.scrollTo(AX.Updates.checkNow)
         Wait.check(checkNow, "label “Update Available…”") { $0.label == "Update Available…" }
         Wait.value(checkNow, equals: "9.9.9")

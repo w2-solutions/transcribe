@@ -68,6 +68,13 @@ public final class SyncCoordinator {
     @ObservationIgnored private var problemCount = 0
     /// Hashes of the projection handed to the transport, by record name, until its send result arrives.
     @ObservationIgnored private var inFlight: [String: [String: String]] = [:]
+    /// Recording records handed to the transport as a create although the server has them (`forcesCreate`), by record
+    /// name, until their send result arrives.
+    @ObservationIgnored private var forcedCreates: Set<String> = []
+    /// Records whose forced create met the server's copy and merged: the base now says what the server holds (a record
+    /// without a list, when it still has no `tags` group), so the next send is a plain save. Kept until a save of the
+    /// record goes through; after a relaunch a record may be forced once more, which only costs a round trip.
+    @ObservationIgnored private var metServer: Set<String> = []
     @ObservationIgnored private var heldDeletes: [SyncRecordID] = []
     @ObservationIgnored private var fetchTouchedProfiles: Set<UUID> = []
     @ObservationIgnored private var deletedZoneItself = false
@@ -524,6 +531,8 @@ public final class SyncCoordinator {
         followUpAttempt = 0
         detector.stopObserving()
         inFlight = [:]
+        forcedCreates = []
+        metServer = []
         audio?.stop()
     }
 
@@ -543,6 +552,8 @@ public final class SyncCoordinator {
         a.lastFetchAt = nil
         a.lastSendAt = nil
         inFlight = [:]
+        forcedCreates = []
+        metServer = []
         fetchSucceededSinceReset = false
         try? context.save()
         audio?.reset()   // its rows went with the rest
@@ -631,9 +642,31 @@ public final class SyncCoordinator {
         }
         guard running, !crashed, let row = try? detector.stateRow(named: id.recordName), row.pending == .save,
               let e = RecordProjector(context: context).entity(id), e.isSyncable else { return nil }
-        let record = RecordProjector.record(e, unresolved: row.unresolvedLinks, systemFields: row.systemFields)
-        inFlight[id.recordName] = SyncSchema.hashes(record)
+        var record = RecordProjector.record(e, unresolved: row.unresolvedLinks, systemFields: row.systemFields)
+        let hashes = SyncSchema.hashes(record)
+        if !metServer.contains(id.recordName), Self.forcesCreate(type: id.type, row: row, sending: hashes) {
+            record.systemFields = nil
+            forcedCreates.insert(id.recordName)
+        } else {
+            forcedCreates.remove(id.recordName)
+        }
+        inFlight[id.recordName] = hashes
         return record
+    }
+
+    /// A recording's first written tag list on a record whose agreed base has no `tags` group goes out as a create
+    /// (no system fields), so it always meets the server's copy (`serverRecordChanged`) and merges, instead of
+    /// replacing the server's list (review 2026-11-30). The device may have fetched the record while it ran a build
+    /// before tags (0.3.8): it then holds no list, and its first edit is built from the primary tag alone, while other
+    /// devices may have tagged the recording since. If the record has not changed on the server since then, a plain
+    /// save would go through and drop their tags everywhere. The merge unites the lists instead (the base has no
+    /// `tags` group, so both sides count as changed). It costs one round trip on each recording's first tag edit.
+    ///
+    /// A create that goes through means the server had no such record: it was deleted elsewhere, and `handleSent`
+    /// lets the delete win, as for `unknownItem`.
+    static func forcesCreate(type: SyncRecordType, row: SyncRecordState, sending hashes: [String: String]) -> Bool {
+        type == .recording && row.systemFields != nil && row.baseHashes[SyncSchema.Group.tags] == nil
+            && hashes[SyncSchema.Group.tags] != nil
     }
 
     // MARK: Events
@@ -770,10 +803,21 @@ public final class SyncCoordinator {
         for record in saved {
             let name = record.id.recordName
             let sent = inFlight.removeValue(forKey: name) ?? SyncSchema.hashes(record)
+            let forced = forcedCreates.remove(name) != nil
+            metServer.remove(name)
             guard let row = rows[name] else { continue }
             row.systemFields = record.systemFields
             row.baseHashes = sent
             row.updatedAt = clock.now
+            if forced, row.pending == .save, let e = projector.entity(record.id) {
+                // A create (`forcesCreate`) went through: the server no longer had the record, so it was deleted on
+                // another device. Delete wins, as for `unknownItem`; the record this save created is deleted again.
+                store.remoteDelete(e)
+                row.pending = .delete
+                effects.deletes.append(record.id)
+                log.notice("\(record.id.type.rawValue, privacy: .public) \(name, privacy: .public) is gone from the server: deleted here")
+                continue
+            }
             switch row.pending {
             case .delete:
                 effects.deletes.append(record.id)
@@ -805,6 +849,7 @@ public final class SyncCoordinator {
         }
         for failure in failures {
             let id = failure.recordID
+            if forcedCreates.remove(id.recordName) != nil, case .serverRecordChanged = failure { metServer.insert(id.recordName) }
             switch failure {
             case .serverRecordChanged(let server):
                 inFlight.removeValue(forKey: id.recordName)

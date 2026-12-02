@@ -17,6 +17,13 @@ public final class LibraryStore: LibraryStoring {
     /// tests). New recordings get it, and `stampCaptureChannels()` gives it to rows that have none.
     public let localChannel: String
 
+    /// User default that keeps the per-stream files of a recording of the microphone and Mac audio after it is ready
+    /// (`defaults write ai.w2solutions.transcribe.mac keepStems -bool YES`, or `--args -keepStems YES`), so a real
+    /// call's stems can be studied afterwards (issue #35). No UI. Off, they are deleted as before.
+    public static let keepStemsKey = "keepStems"
+    /// Set from `keepStemsKey` at launch. Kept stems never sync and still go when their recording is deleted.
+    public var keepsStems = false
+
     /// Key of the install id first recorded with this store. It lives in a small plist next to the store file, so it
     /// travels with the store (backup/restore) but never with the Keychain item. Informational only: nothing is
     /// ever deleted because it differs from the current install id.
@@ -101,10 +108,11 @@ public final class LibraryStore: LibraryStoring {
     }
 
     /// Deletes the temporary per-stream files of a recording that captured the microphone and Mac audio
-    /// (`Audio/Stems/<base>.mic.wav` and `.system.wav`). Nothing happens when there are none.
+    /// (`Audio/Stems/<base>.mic.wav` and `.system.wav`, and the cleaned microphone and scratch files of
+    /// `EchoCleaning`). Nothing happens when there are none.
     func removeStems(of recording: Recording) {
         let stems = CaptureStems.beside(audioURL: paths.audioURL(fileName: recording.audioFileName))
-        for stream in CaptureStream.allCases { try? FileManager.default.removeItem(at: stems.url(stream)) }
+        for url in stems.all { try? FileManager.default.removeItem(at: url) }
     }
 
     static func trimmed(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -377,8 +385,9 @@ public final class LibraryStore: LibraryStoring {
 
     /// Deletes stems (`Audio/Stems/*.wav`) older than `minimumAge` whose recording is gone or already ready: stems are
     /// deleted when a recording becomes ready, so these are left over from a crash or a failed delete. Stems of a
-    /// recording still processing (or failed, which can be retried) are kept. `sweepOrphanAudio` calls this too (the
-    /// stems live in a subfolder it does not list). Returns the number of files deleted.
+    /// recording still processing (or failed, which can be retried) are kept, and with `keepsStems` those of a ready
+    /// recording too. `sweepOrphanAudio` calls this too (the stems live in a subfolder it does not list). Returns the
+    /// number of files deleted.
     @discardableResult
     public func sweepOrphanStems(minimumAge: TimeInterval = 3_600, now: Date = Date()) throws -> Int {
         let fm = FileManager.default
@@ -389,9 +398,9 @@ public final class LibraryStore: LibraryStoring {
         var removed = 0
         for url in files where url.pathExtension.lowercased() == "wav" {
             let name = url.lastPathComponent
-            guard let stream = CaptureStream.allCases.first(where: { name.hasSuffix(".\($0.rawValue).wav") }) else { continue }
-            let base = String(name.dropLast(".\(stream.rawValue).wav".count))
-            if let stage = stageByFile[base + ".wav"], stage != .ready { continue }
+            guard let suffix = CaptureStems.suffixes.first(where: { name.hasSuffix($0) }) else { continue }
+            let base = String(name.dropLast(suffix.count))
+            if let stage = stageByFile[base + ".wav"], stage != .ready || keepsStems { continue }
             let values = try? url.resourceValues(forKeys: Set(keys))
             guard values?.isRegularFile == true, let modified = values?.contentModificationDate,
                   now.timeIntervalSince(modified) >= minimumAge else { continue }
@@ -493,7 +502,7 @@ public final class LibraryStore: LibraryStoring {
         deleteSpeakers(of: r)
         let slots = ColourAssigner.assign(drafts.map { ColourRequest(key: $0.key, ordinal: $0.ordinal, profileSlot: nil) })
         for d in drafts.sorted(by: { $0.ordinal < $1.ordinal }) {
-            let s = RecordingSpeaker(key: d.key, ordinal: d.ordinal, colourSlot: slots[d.key] ?? (d.ordinal - 1) % SpeakerSlots.count)
+            let s = RecordingSpeaker(key: d.key, ordinal: d.ordinal, colourSlot: slots[d.key] ?? (d.ordinal - 1) % SpeakerSlots.defaultCount)
             context.insert(s)
             s.cleanSeconds = d.cleanSeconds
             s.totalSeconds = d.totalSeconds
@@ -597,7 +606,7 @@ public final class LibraryStore: LibraryStoring {
         r.noSpeech = false
         rebuildSearchText(r)
         try context.save()
-        removeStems(of: r)   // temporary: every speaker has been embedded from them
+        if !keepsStems { removeStems(of: r) }   // temporary: every speaker has been embedded from them
         return Self.outcome(of: r)
     }
 
@@ -628,7 +637,7 @@ public final class LibraryStore: LibraryStoring {
         r.attemptCount = 0
         rebuildSearchText(r)
         try context.save()
-        removeStems(of: r)
+        if !keepsStems { removeStems(of: r) }
         return ProcessingOutcome(noSpeech: noSpeech)
     }
 
@@ -693,7 +702,9 @@ public final class LibraryStore: LibraryStoring {
         try context.save()
     }
 
-    public func setFavourite(id: UUID, _ isFavourite: Bool) throws {
+    /// The favourite flag (redesign round 2, D7: the app no longer shows or sets favourites). The field stays in the
+    /// schema and syncs as before, so older builds keep theirs; the sync tests use this to change it. Internal.
+    func setFavourite(id: UUID, _ isFavourite: Bool) throws {
         try recording(id).isFavourite = isFavourite
         try context.save()
     }
@@ -716,39 +727,13 @@ public final class LibraryStore: LibraryStoring {
     /// Shared by `delete(id:)` and a remote delete (§8.4), so both have the same side effects. Does not save.
     func removeRecordingRow(_ r: Recording) {
         removeAudio(of: r)
+        // Copies of the transcript that Share or Export wrote go with it.
+        TranscriptExport.removeTemporaryFiles(recordingID: r.id)
         deleteSpeakers(of: r)
         context.delete(r)
     }
 
-    public func createFolder(name: String) throws -> UUID {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
-        let folder = Folder(name: trimmed, createdAt: clock.now)
-        context.insert(folder)
-        try context.save()
-        return folder.id
-    }
-
-    public func renameFolder(id: UUID, name: String) throws {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
-        try folder(id).name = trimmed
-        try context.save()
-    }
-
-    /// Recordings in the folder stay in the library (nullify).
-    public func deleteFolder(id: UUID) throws {
-        let f = try folder(id)
-        for r in f.recordings { r.folder = nil }
-        context.delete(f)
-        try context.save()
-    }
-
-    public func move(recordingID: UUID, toFolder folderID: UUID?) throws {
-        let r = try recording(recordingID)
-        r.folder = try folderID.map { try folder($0) }
-        try context.save()
-    }
+    // Tags (and the folder entry points that wrap them) are in `LibraryStore+Tags.swift`.
 
     // MARK: Speakers and voices
 
@@ -771,6 +756,9 @@ public final class LibraryStore: LibraryStoring {
         // Captured before any change: the person this voice was labelled as, and the person it was suggested as.
         let previous = (s.label == .autoLabelled || s.label == .named) ? s.profile : nil
         let priorSuggestion = s.label == .suggested ? s.suggestedProfileID : nil
+        // The slot the user saw the speaker in (an unnamed speaker moves off a named person's colour at display time),
+        // so a new person keeps that colour when it is free.
+        let drawnSlot = r.displaySlots[s.key] ?? s.colourSlot
         let result: NameResult
         var changedProfile: VoiceProfile?
 
@@ -780,7 +768,7 @@ public final class LibraryStore: LibraryStoring {
             if remember, let q = priorSuggestion, let suggested = try? profile(q) { addNegative(to: suggested, from: s) }
             if remember && s.canBeRemembered && s.source != .mixed, let vector = s.vector, let modelKey = s.embeddingModelKey {
                 let owned = Set(try allProfiles().map(\.colourSlot))
-                let slot = ColourAssigner.slotForNewProfile(speakerSlot: s.colourSlot, profileSlots: owned)
+                let slot = ColourAssigner.slotForNewProfile(speakerSlot: drawnSlot, profileSlots: owned)
                 let p = VoiceProfile(name: name, colourSlot: slot, embeddingModelKey: modelKey, now: clock.now)
                 context.insert(p)
                 let clip = firstClip(for: s.key, in: r)
@@ -976,7 +964,7 @@ public final class LibraryStore: LibraryStoring {
         let ordinal = (r.speakers.map(\.ordinal).max() ?? 0) + 1
         let slot: Int
         if let preferredSlot, !used.contains(preferredSlot) { slot = preferredSlot }
-        else { slot = (0..<SpeakerSlots.count).first { !used.contains($0) } ?? (ordinal - 1) % SpeakerSlots.count }
+        else { slot = (0..<SpeakerSlots.defaultCount).first { !used.contains($0) } ?? (ordinal - 1) % SpeakerSlots.defaultCount }
         let s = RecordingSpeaker(key: "U\(n)", ordinal: ordinal, colourSlot: slot)
         context.insert(s)
         // A speaker the user made has no attribution: in a recording of both streams it is mixed (it learns nothing
@@ -1008,6 +996,14 @@ public final class LibraryStore: LibraryStoring {
         let p = try profile(profileID)
         p.name = trimmed
         for speaker in p.speakers { if let r = speaker.recording { rebuildSearchText(r) } }
+        try context.save()
+    }
+
+    public func setProfileColour(profileID: UUID, slot: Int) throws {
+        guard SpeakerSlots.isValid(slot) else { throw StoreError.invalidSlot(slot) }
+        let p = try profile(profileID)
+        guard p.colourSlot != slot else { return }
+        p.colourSlot = slot
         try context.save()
     }
 

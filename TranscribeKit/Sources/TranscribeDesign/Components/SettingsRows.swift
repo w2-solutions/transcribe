@@ -23,8 +23,27 @@ public struct IconTile: View {
     }
 }
 
+/// Row metrics. The iPhone keeps its touch-sized rows; the Mac uses a desktop density (a Settings tab hosts these
+/// cards in a 600 pt pane): rows 36 pt, no icon tiles, 12 pt insets, a radius-12 card without a shadow.
+enum SettingsDensity {
+    #if os(macOS)
+    static let rowHeight: CGFloat = 36
+    static let leading: CGFloat = 12, trailing: CGFloat = 12
+    static let dividerLeading: CGFloat = 12, dividerTrailing: CGFloat = 12
+    static let cardRadius: CGFloat = 12
+    static let showsIconTiles = false
+    #else
+    static let rowHeight: CGFloat = DS.Size.settingsRow
+    static let leading: CGFloat = 16, trailing: CGFloat = 14
+    static let dividerLeading: CGFloat = 58, dividerTrailing: CGFloat = 0
+    static let cardRadius: CGFloat = DS.Radius.card
+    static let showsIconTiles = true
+    #endif
+}
+
 public struct SettingsCard<Content: View>: View {
-    /// Plain card radius 28, rows separated by dividers inset to the text column (58 pt).
+    /// iPhone: plain card radius 28, rows separated by dividers inset to the text column (58 pt).
+    /// Mac: radius 12, no shadow, dividers inset 12 on both sides.
     let content: Content
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
 
@@ -33,13 +52,23 @@ public struct SettingsCard<Content: View>: View {
             Group(subviews: content) { subviews in
                 ForEach(subviews) { subview in
                     if subview.id != subviews.first?.id {
-                        Rectangle().fill(DS.Colour.divider).frame(height: 1).padding(.leading, 58)
+                        Rectangle().fill(DS.Colour.divider).frame(height: 1)
+                            .padding(.leading, SettingsDensity.dividerLeading)
+                            .padding(.trailing, SettingsDensity.dividerTrailing)
                     }
                     subview
                 }
             }
         }
+        #if os(macOS)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: SettingsDensity.cardRadius, style: .continuous)
+            shape.fill(DS.Colour.cardFill)
+                .overlay { shape.strokeBorder(DS.Colour.divider, lineWidth: 1) }
+        }
+        #else
         .cardSurface(padding: EdgeInsets())
+        #endif
     }
 }
 
@@ -57,7 +86,7 @@ public struct ToggleRow: View {
     public var body: some View {
         Toggle(isOn: $isOn) {
             HStack(spacing: 12) {
-                IconTile(systemImage: systemImage, tint: tint)
+                if SettingsDensity.showsIconTiles { IconTile(systemImage: systemImage, tint: tint) }
                 Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
             }
             #if os(macOS)
@@ -67,9 +96,9 @@ public struct ToggleRow: View {
         }
         .toggleStyle(.switch)
         .tint(DS.Colour.accent)
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.leading, SettingsDensity.leading)
+        .padding(.trailing, SettingsDensity.trailing)
+        .frame(minHeight: SettingsDensity.rowHeight)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
     }
@@ -90,39 +119,81 @@ public struct ValueRow: View {
         self.accessory = accessory; self.titleColor = titleColor
     }
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     public var body: some View {
         HStack(spacing: 12) {
-            IconTile(systemImage: systemImage, tint: tint)
-            Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(titleColor).lineLimit(1)
+            if SettingsDensity.showsIconTiles { IconTile(systemImage: systemImage, tint: tint) }
+            // Title and value side by side while both fit on one line; otherwise (a long title, a long value, or any
+            // accessibility text size) the value goes under the title and both wrap instead of truncating.
+            if dynamicTypeSize.isAccessibilitySize {
+                stacked
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    sideBySide
+                    stacked
+                }
+            }
+            accessoryView
+        }
+        .padding(.leading, SettingsDensity.leading)
+        .padding(.trailing, SettingsDensity.trailing)
+        .frame(minHeight: SettingsDensity.rowHeight)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var titleText: some View {
+        Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(titleColor)
+    }
+
+    private var sideBySide: some View {
+        HStack(spacing: 8) {
+            titleText.lineLimit(1).fixedSize()
             Spacer(minLength: 8)
-            HStack(spacing: 8) {
-                if case .dots(let slots) = accessory, !slots.isEmpty {
-                    HStack(spacing: -2) {
-                        ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
-                            Circle().fill(SpeakerPalette.colour(slot: slot).dot)
-                                .frame(width: 10, height: 10)
-                                .overlay { Circle().stroke(Color.white, lineWidth: 2) }
-                        }
-                    }
-                }
+            dots
+            if let value {
+                Text(value).font(.callout).foregroundStyle(DS.Colour.secondary).lineLimit(1).fixedSize()
+            }
+        }
+    }
+
+    private var stacked: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                titleText.fixedSize(horizontal: false, vertical: true)
                 if let value {
-                    Text(value).font(.callout).foregroundStyle(DS.Colour.secondary).lineLimit(1)
+                    Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                switch accessory {
-                case .chevron, .dots:
-                    Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(DS.Colour.chevron)
-                case .menu:
-                    Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.Colour.secondary)
-                case .none:
-                    EmptyView()
+            }
+            .padding(.vertical, 8)
+            Spacer(minLength: 8)
+            dots
+        }
+    }
+
+    @ViewBuilder private var dots: some View {
+        if case .dots(let slots) = accessory, !slots.isEmpty {
+            HStack(spacing: -2) {
+                ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in
+                    Circle().fill(SpeakerPalette.colour(slot: slot).dot)
+                        .frame(width: 10, height: 10)
+                        .overlay { Circle().stroke(Color.white, lineWidth: 2) }
                 }
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var accessoryView: some View {
+        switch accessory {
+        case .chevron, .dots:
+            Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(DS.Colour.chevron)
+        case .menu:
+            Image(systemName: "chevron.up.chevron.down").font(.system(size: 13, weight: .semibold)).foregroundStyle(DS.Colour.secondary)
+        case .none:
+            EmptyView()
+        }
     }
 }
 
