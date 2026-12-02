@@ -66,7 +66,7 @@ struct MixedRecordingStoreTests {
         let coordinator: ProcessingCoordinator
         let script = FakeScript.named(.callVoices)
 
-        init(seed: SeedName = .library) async throws {
+        init(seed: SeedName = .library, cancelsEcho: Bool = false) async throws {
             h = try WP3Harness(channel: MixedRecordingStoreTests.mac)
             try h.seed(seed)
             let engine = FakeSpeechEngine(config: LaunchConfig(arguments: ["-useFakeEngine", "-uiTesting"], environment: [:]),
@@ -75,7 +75,7 @@ struct MixedRecordingStoreTests {
             spy = StreamSpyEngine(engine)
             let settings = AppSettings(defaults: UserDefaults(suiteName: "mixed-\(UUID().uuidString)")!)
             coordinator = ProcessingCoordinator(engine: spy, store: h.store, monitor: ProcessingMonitor(), settings: settings,
-                                                paths: h.paths, background: SpyBackgroundBridge())
+                                                paths: h.paths, background: SpyBackgroundBridge(), cancelsEcho: cancelsEcho)
         }
 
         func capture(_ sources: CaptureSources, stems: Bool = true) throws -> UUID {
@@ -371,6 +371,112 @@ struct MixedRecordingStoreTests {
         #expect(try h.recording(macOnly).speaker("U1")?.source == .system)
     }
 
+    // MARK: Echo
+
+    static func samples(_ url: URL) throws -> [Float] {
+        let data = try Data(contentsOf: url).dropFirst(44)
+        return data.withUnsafeBytes { raw in
+            (0..<(raw.count / 2)).map { Float(Int16(bitPattern: UInt16(raw[2 * $0]) | UInt16(raw[2 * $0 + 1]) << 8)) / 32768 }
+        }
+    }
+
+    static func write(_ samples: [Float], to url: URL) throws {
+        let writer = try WAVFileWriter(url: url, sampleRate: 16_000)
+        try writer.append(samples)
+        try writer.finish()
+    }
+
+    /// Level in dB of `samples` over `ranges` (seconds).
+    static func level(_ samples: [Float], in ranges: [TimeRange]) -> Double {
+        var sum = 0.0, n = 0
+        for range in ranges {
+            for i in Int(range.start * 16_000)..<Swift.min(samples.count, Int(range.end * 16_000)) { sum += Double(samples[i] * samples[i]); n += 1 }
+        }
+        return 10 * log10(sum / Double(Swift.max(1, n)) + 1e-20)
+    }
+
+    /// Puts the call on loudspeakers: the microphone stem also hears the Mac audio stem 55 ms late, and the audio is
+    /// their sum, as the capture would have written it. Returns the stretches where only the far side speaks.
+    static func playThroughSpeakers(_ rig: Rig, _ id: UUID) throws -> [TimeRange] {
+        let stems = rig.h.paths.stems(recordingID: id)
+        let audio = rig.h.paths.audioURL(fileName: try rig.h.recording(id).audioFileName)
+        let system = try samples(stems.system)
+        var mic = try samples(stems.mic)
+        let delay = 880
+        for i in delay..<Swift.min(mic.count, system.count) { mic[i] += 0.6 * system[i - delay] + 0.2 * system[i - delay + 31] }
+        try write(mic, to: stems.mic)
+        try write(zip(mic, system).map { Swift.max(-1, Swift.min(1, $0 + $1)) }, to: audio)
+        let onMic = rig.script.stemSegments(.mic).map(\.0)
+        return rig.script.stemSegments(.system).map(\.0).filter { far in !onMic.contains { $0.start < far.end && far.start < $0.end } }
+            .map { TimeRange(start: $0.start + 0.3, end: $0.end - 0.3) }.filter { $0.duration > 0.5 }
+    }
+
+    /// Issue #35 end to end: on loudspeakers the far side used to be in the recording twice. With the canceller on,
+    /// processing takes the Mac's sound out of the microphone first, rebuilds the audio, and embeds the microphone's
+    /// speakers from the cleaned stem.
+    @Test func aCallOnSpeakersHasItsEchoTakenOutBeforeItIsProcessed() async throws {
+        let rig = try await Rig(cancelsEcho: true)
+        defer { rig.h.cleanup() }
+        let id = try rig.capture(.both)
+        let stems = rig.h.paths.stems(recordingID: id)
+        let farOnly = try Self.playThroughSpeakers(rig, id)
+        #expect(!farOnly.isEmpty)
+        let audio = rig.h.paths.audioURL(fileName: try rig.h.recording(id).audioFileName)
+        let system = try Self.samples(stems.system)
+        let before = try Self.samples(audio)
+
+        let r = try await rig.run(id)
+        #expect(r.stage == .ready)
+        let after = try Self.samples(audio)
+        #expect(after.count == before.count)
+        // Where only the far side speaks, what the audio holds besides Mac audio is the echo: it has gone down.
+        func extra(_ mix: [Float]) -> Double { Self.level(zip(mix, system).map { $0 - $1 }, in: farOnly) }
+        #expect(extra(before) - extra(after) > 10)
+        // The far side is still Mac audio's, the room is still the microphone's, now read from the cleaned stem.
+        #expect(r.speaker("S2")?.source == .system && r.speaker("S1")?.source == .mic)
+        let files = await rig.spy.files(script: rig.script)
+        #expect(files["S1"] == stems.cleanedMic.lastPathComponent)
+        #expect(files["S2"] == stems.system.lastPathComponent)
+        // Every stem file, the cleaned one too, goes when the recording is ready.
+        #expect(stems.all.allSatisfy { !FileManager.default.fileExists(atPath: $0.path) })
+    }
+
+    /// The same call with the canceller off (as in every fake-engine run): the audio is the one the capture wrote.
+    @Test func withTheCancellerOffTheAudioIsLeftAsCaptured() async throws {
+        let rig = try await Rig()
+        defer { rig.h.cleanup() }
+        let id = try rig.capture(.both)
+        _ = try Self.playThroughSpeakers(rig, id)
+        let audio = rig.h.paths.audioURL(fileName: try rig.h.recording(id).audioFileName)
+        let before = try Data(contentsOf: audio)
+        let r = try await rig.run(id)
+        #expect(r.stage == .ready)
+        #expect(try Data(contentsOf: audio) == before)
+        let files = await rig.spy.files(script: rig.script)
+        #expect(files["S1"] == rig.h.paths.stems(recordingID: id).mic.lastPathComponent)
+    }
+
+    /// On headphones the canceller finds nothing, so the audio is byte for byte the capture's.
+    @Test func aCallOnHeadphonesIsProcessedAsCaptured() async throws {
+        let rig = try await Rig(cancelsEcho: true)
+        defer { rig.h.cleanup() }
+        var script = rig.script
+        script.speakerSources = script.speakerSources.mapValues { $0 == .mixed ? .mic : $0 }   // nobody on both streams
+        let id = UUID()
+        let file = rig.h.paths.newAudioFileName(for: id)
+        try rig.h.store.createRecording(id: id, createdAt: Seeds.Dates.d, audioFileName: file, source: .microphone)
+        let audio = rig.h.paths.audioURL(fileName: file)
+        let peaks = try SyntheticAudio.write(to: audio, duration: script.duration, segments: script.audioSegments)
+        let stems = rig.h.paths.stems(recordingID: id)
+        try SyntheticAudio.writeStems(for: script, to: stems)
+        try rig.h.store.finishCapture(id: id, audio: CapturedAudio(url: audio, duration: script.duration, marks: [], peaks: peaks,
+                                                                  detail: Self.detail(.both), stems: stems), language: .automatic)
+        let before = try Data(contentsOf: audio)
+        let r = try await rig.run(id)
+        #expect(r.stage == .ready)
+        #expect(try Data(contentsOf: audio) == before)
+    }
+
     // MARK: Stems
 
     @Test func stemsGoWithTheAudioAndOrphansAreSwept() throws {
@@ -405,6 +511,61 @@ struct MixedRecordingStoreTests {
         #expect(removed == 4)
         #expect(exists(processingStems) == [true, true])
         #expect(exists(readyStems) == [false, false] && exists(orphanStems) == [false, false])
+    }
+
+    /// `keepStems` (issue #35): the ready save and the sweep leave a ready recording's stems, so a real call can be
+    /// studied afterwards. Stems with no recording are still swept, and deleting the recording still deletes them.
+    @Test func keptStemsOutliveProcessingButNotTheirRecording() throws {
+        let h = try WP3Harness(channel: Self.mac)
+        defer { h.cleanup() }
+        try h.seed(.empty)
+        h.store.keepsStems = true
+        let fm = FileManager.default
+        func writeStems(_ id: UUID) throws -> CaptureStems {
+            let stems = h.paths.stems(recordingID: id)
+            try fm.createDirectory(at: h.paths.stemsDirectory, withIntermediateDirectories: true)
+            for stream in CaptureStream.allCases { try Data("RIFF".utf8).write(to: stems.url(stream)) }
+            return stems
+        }
+        func exists(_ stems: CaptureStems) -> [Bool] { CaptureStream.allCases.map { fm.fileExists(atPath: stems.url($0).path) } }
+
+        let ready = try bothRecording(h, ["S1": Self.liamVoice, "S2": Self.karanVoice, "S3": Self.blend])
+        let readyStems = try writeStems(ready)
+        _ = try h.store.applyMatches(id: ready, decisions: [:], policy: .default)
+        #expect(exists(readyStems) == [true, true])   // the ready save kept them
+        let orphanStems = try writeStems(UUID())
+        #expect(try h.store.sweepOrphanAudio(minimumAge: 3_600, now: Date().addingTimeInterval(7_200)) == 2)
+        #expect(exists(readyStems) == [true, true] && exists(orphanStems) == [false, false])
+
+        try h.store.delete(id: ready)
+        #expect(exists(readyStems) == [false, false])
+    }
+
+    /// The cleaned microphone and the scratch files of `EchoCleaning` are stems like the others: they go with the
+    /// recording, and the sweep takes the ones left by a crash.
+    @Test func theCleanedStemAndScratchFilesGoLikeTheOthers() throws {
+        let h = try WP3Harness(channel: Self.mac)
+        defer { h.cleanup() }
+        try h.seed(.empty)
+        let fm = FileManager.default
+        func writeAll(_ id: UUID) throws -> CaptureStems {
+            let stems = h.paths.stems(recordingID: id)
+            try fm.createDirectory(at: h.paths.stemsDirectory, withIntermediateDirectories: true)
+            for url in stems.all { try Data("RIFF".utf8).write(to: url) }
+            return stems
+        }
+        func left(_ stems: CaptureStems) -> Int { stems.all.filter { fm.fileExists(atPath: $0.path) }.count }
+
+        let deleted = try bothRecording(h, ["S1": Self.liamVoice, "S2": Self.karanVoice, "S3": Self.blend])
+        let deletedStems = try writeAll(deleted)
+        try h.store.delete(id: deleted)
+        #expect(left(deletedStems) == 0)
+
+        let processing = try bothRecording(h, ["S1": Self.liamVoice, "S2": Self.karanVoice, "S3": Self.blend])
+        let processingStems = try writeAll(processing)
+        let orphanStems = try writeAll(UUID())
+        #expect(try h.store.sweepOrphanAudio(minimumAge: 3_600, now: Date().addingTimeInterval(7_200)) == 5)
+        #expect(left(processingStems) == 5 && left(orphanStems) == 0)
     }
 
     // MARK: Matching log

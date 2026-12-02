@@ -1,11 +1,14 @@
 #!/bin/bash
-# Prototype (2026-11-30): the iPhone's speech models as an Apple-hosted Background Assets pack, so an app update
+# The iPhone's speech models as an Apple-hosted Background Assets pack (a prototype on 2026-11-30, adopted for every
+# shipped iPhone build on 2026-12-02), so an app update
 # through TestFlight or the App Store does not download their 671 MB again. See .claude/rules/iphone-models-pack.md.
 #
 #   ./scripts/models-pack.sh id               print the pack's id for the models in scripts/models.lock
 #   ./scripts/models-pack.sh build [OUT_DIR]  package BundledModels/ into OUT_DIR/<id>.aar (default dist/)
 #   ./scripts/models-pack.sh upload AAR       upload a pack to App Store Connect (only when Liam asks for that run:
 #                                             internal testers get it at once)
+#   ./scripts/models-pack.sh check-live       fail unless the id of scripts/models.lock is the one recorded as live
+#                                             in scripts/models-pack.live (scripts/testflight.sh runs it)
 #
 # The id is "SpeechModels-" plus the first 8 hex characters of a sha256 over every model file's path and sha256 in
 # the lock, so it changes exactly when a model file changes, and a build can only ever load the files it was built
@@ -85,9 +88,27 @@ upload() {
     --api-key "$key_id" --api-issuer "$issuer" --p8-file-path "$key_path" --wait
 }
 
+# A build that names a pack Apple does not serve cannot transcribe. Nothing here can ask Apple, so the id of the pack
+# that a person uploaded and saw ready is recorded in scripts/models-pack.live, and a pack build is refused while the
+# lock's id is another one (a model file changed and its pack is not up yet).
+check_live() {
+  local live_file="${MODELS_PACK_LIVE:-$ROOT/scripts/models-pack.live}" id live
+  id="$(pack_id)"
+  [ -f "$live_file" ] || { echo "error: no $live_file" >&2; exit 2; }
+  live="$(awk '!/^#/ && NF { print $1; exit }' "$live_file")"
+  if [ "$id" != "$live" ]; then
+    echo "error: the models in scripts/models.lock make pack $id, but the pack recorded as live is ${live:-none}." >&2
+    echo "       Build and upload the new pack (models-pack.sh build, then upload, when Liam asks for that run), wait" >&2
+    echo "       until App Store Connect shows it ready, then put its id in scripts/models-pack.live." >&2
+    exit 1
+  fi
+  echo "pack $id is the one recorded as live"
+}
+
 case "${1:-}" in
   id) pack_id ;;
+  check-live) check_live ;;
   build) shift; build "$@" ;;
   upload) shift; upload "$@" ;;
-  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
+  *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac

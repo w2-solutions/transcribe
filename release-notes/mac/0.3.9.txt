@@ -1,0 +1,5 @@
+A call recorded through the Mac's speakers no longer echoes. With Record set to Microphone and Mac audio, the microphone also picked up the call from the speakers, so the other side was in the recording twice. Transcribe now takes the Mac's own sound out of the microphone before it turns the recording into text. On headphones nothing changes.
+
+People on the other side of a call are less often marked as heard on both the microphone and Mac audio, so Transcribe can learn their voices.
+
+Adding Claude Code or Claude Desktop from Settings → Claude now allows it in that one step, with no second Allow prompt in Transcribe.
