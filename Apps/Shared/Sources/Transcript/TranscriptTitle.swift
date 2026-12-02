@@ -1,0 +1,178 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// The transcript's title, renamed in place (redesign round 2, D1). One click or tap on the title turns it into a text
+/// field in the same place, focused, with all its text selected, so typing replaces it. Return or clicking away saves;
+/// Esc cancels; an empty field clears the title, so the recording shows its date again. An untitled recording starts
+/// with an empty field whose placeholder is the date title. ⋯ Rename… sets `isEditing` to start the same edit.
+///
+/// The title is always a text field drawn as plain text (`TitleTextField`, a UIKit / AppKit field: in the toolbar a
+/// SwiftUI field's focus state does not work), so the system's own tap or click focuses it. iPhone: the navigation bar's
+/// principal item, the title over "date · length" (the date line hides while editing). Mac: the leading item of the
+/// detail column's toolbar, the title over its date line.
+struct TranscriptTitle: View {
+    /// The recording's own title (nil when untitled).
+    let title: String?
+    /// What an untitled recording shows (`DisplayFormat.cardDate`), also the field's placeholder.
+    let dateTitle: String
+    /// "Wed 18 Nov · 2:29 pm · 12:48", or the length alone for an untitled recording.
+    let subtitle: String
+    @Binding var isEditing: Bool
+    /// The new title (trimmed; nil to clear it). Called only when it differs from the title the edit started from.
+    let onCommit: (String?) -> Void
+    /// Return or Esc ended the edit (not a click elsewhere): the Mac gives the keyboard focus back to where the rename
+    /// came from (the transcript, or the list for a row's Rename…), so Space and the arrow keys work again at once.
+    var onKeyboardEnd: (() -> Void)? = nil
+
+    @State private var text = ""
+    @State private var cancelled = false
+    @State private var focused = false
+    /// The title when the edit began. A rename that syncs in while the field has focus is not undone by leaving the
+    /// field untouched: only a change from this is saved.
+    @State private var original: String?
+
+    private var shown: String { title ?? dateTitle }
+
+    var body: some View {
+        VStack(alignment: Self.alignment, spacing: Self.lineSpacing) {
+            field
+            if showsSubtitle {
+                Text(subtitle)
+                    .font(Self.subtitleFont)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .accessibilityLabel(subtitle)
+            }
+        }
+        #if os(macOS)
+        .padding(.leading, 6)
+        .fixedSize(horizontal: true, vertical: false)
+        .help("\(shown)\n\(subtitle)")
+        #endif
+        .onAppear { text = shown }
+        .onChange(of: shown) { _, new in if !focused { text = new } }
+        .onChange(of: isEditing) { _, editing in
+            // ⋯ Rename… (or the Mac's rename request) asks for the edit; ending it elsewhere puts the focus down.
+            if editing, !focused { focused = true } else if !editing, focused { focused = false }
+        }
+        .onChange(of: focused) { _, isFocused in
+            if isFocused { begin() } else { end() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Transcript.title)
+    }
+
+    private var showsSubtitle: Bool {
+        #if os(macOS)
+        true
+        #else
+        !focused
+        #endif
+    }
+
+    private var field: some View {
+        TitleTextField(text: $text, placeholder: dateTitle, isFocused: $focused, onCancel: cancel,
+                       onKeyboardEnd: onKeyboardEnd)
+            .padding(.horizontal, focused ? Self.fieldInset : 0)
+            #if os(macOS)
+            // An AppKit field has no width of its own in the toolbar (it collapsed to "Wed", or pushed the title over
+            // the list column): the title's measured width, kept between bounds that fit the 960 pt window.
+            .frame(width: macFieldWidth)
+            #else
+            .frame(maxWidth: Self.fieldWidth)
+            #endif
+            .frame(height: focused ? Self.fieldHeight : Self.textHeight)
+            .background {
+                if focused {
+                    RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous).fill(DS.Colour.neutralFill)
+                }
+            }
+            .overlay {
+                if focused {
+                    RoundedRectangle(cornerRadius: Self.fieldRadius, style: .continuous)
+                        .strokeBorder(DS.Colour.accent.opacity(0.6), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityLabel(focused ? "Title" : shown)
+            .accessibilityHint(focused ? "Leave it empty to show the date" : "Renames the recording")
+    }
+
+    // MARK: Editing
+
+    /// The field took the focus (a tap, a click or Rename…): it holds the title alone (empty when untitled, so the
+    /// date shows as the placeholder), all selected.
+    private func begin() {
+        cancelled = false
+        if !isEditing { isEditing = true }
+        original = title
+        // The field selects all of it as it takes the focus.
+        text = title ?? ""
+    }
+
+    /// The focus went (Return, a tap or click elsewhere, Esc): save unless Esc cancelled, then show the title again.
+    private func end() {
+        defer {
+            if isEditing { isEditing = false }
+            cancelled = false
+        }
+        guard !cancelled else { text = shown; return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new: String? = trimmed.isEmpty ? nil : trimmed
+        guard new != original else {
+            // Nothing typed: show the title as it is now (a rename from another device may have arrived meanwhile).
+            text = shown
+            return
+        }
+        // Until the store's change arrives, show what was typed (or the date for an empty field).
+        text = new ?? dateTitle
+        onCommit(new)
+    }
+
+    private func cancel() {
+        guard focused else { return }
+        cancelled = true
+        focused = false
+    }
+
+    // MARK: Metrics
+
+    #if os(macOS)
+    /// The field's width: what it shows (the typed text, else the placeholder) measured in the title font, at least
+    /// `minFieldWidth` (`editingMinWidth` while editing, room to type) and at most `fieldWidth`.
+    private var macFieldWidth: CGFloat {
+        let shownText = text.isEmpty ? dateTitle : text
+        let measured = (shownText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
+        let inset = focused ? Self.fieldInset * 2 : 0
+        let floor = focused ? Self.editingMinWidth : Self.minFieldWidth
+        return min(max(ceil(measured) + 6 + inset, floor), Self.fieldWidth)
+    }
+
+    private static let minFieldWidth: CGFloat = 60
+    private static let editingMinWidth: CGFloat = 200
+    private static let alignment: HorizontalAlignment = .leading
+    private static let textAlignment: TextAlignment = .leading
+    private static let lineSpacing: CGFloat = 0
+    private static let titleFont = Font.system(size: 13, weight: .semibold)
+    private static let subtitleFont = Font.system(size: 11)
+    private static let fieldWidth: CGFloat = 280
+    private static let fieldHeight: CGFloat = 20
+    private static let textHeight: CGFloat = 17
+    private static let fieldInset: CGFloat = 4
+    private static let fieldRadius: CGFloat = 5
+    #else
+    private static let alignment: HorizontalAlignment = .center
+    private static let textAlignment: TextAlignment = .center
+    private static let lineSpacing: CGFloat = 0
+    private static let titleFont = Font.headline
+    private static let subtitleFont = Font.caption
+    private static let fieldWidth: CGFloat = 200
+    private static let fieldHeight: CGFloat = 34
+    private static let textHeight: CGFloat = 24
+    private static let fieldInset: CGFloat = 8
+    private static let fieldRadius: CGFloat = 10
+    #endif
+}

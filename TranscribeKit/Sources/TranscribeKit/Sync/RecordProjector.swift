@@ -176,6 +176,13 @@ struct RecordProjector {
                  "title": .string(r.title),
                  "isFavourite": .bool(r.isFavourite),
                  "folderID": link("folderID", r.folder?.id),
+                 // V6. nil (never written here: the tags derive from the folder) is unknown: it hashes as missing and
+                 // is never sent. An empty list is a real "no tags", sent as `SyncSchema.noTagsMarker`.
+                 // The primary tag (the folder, or the id of one that has not arrived) goes first, so a change of the
+                 // primary alone changes the group too (`SyncValue.tagList`).
+                 "tagIDs": r.tagIDs.map {
+                     SyncValue.tagList($0, primary: r.folder?.id ?? unresolved["folderID"].flatMap(UUID.init(uuidString:)))
+                 } ?? .null,
                  "duration": .double(r.duration), "noSpeech": .bool(r.noSpeech), "marks": .doubles(r.marks),
                  "peaks": .floats(r.peaks), "asrModelID": .string(r.asrModelID),
                  "embeddingModelKey": .string(r.embeddingModelKey),

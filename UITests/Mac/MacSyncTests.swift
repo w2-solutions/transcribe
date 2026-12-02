@@ -12,9 +12,10 @@ final class MacSyncTests: FlowTestCase {
         return app
     }
 
+    /// Settings at its iCloud tab (redesign §3.7), where every sync control lives.
     @MainActor private func openSettings(_ app: XCUIApplication) {
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "icloud")
+        app.waitFor(AX.Sync.master)
     }
 
     @MainActor func testSwitchOnAndOffInSettings() {
@@ -24,7 +25,9 @@ final class MacSyncTests: FlowTestCase {
         let master = app.scrollTo(AX.Sync.master)
         XCTAssertFalse(master.isOn, "Sync with iCloud is off until the user turns it on")
         let explanation = app.scrollTo(AX.Sync.explanation)
-        Wait.label(explanation, contains: "Transcripts, audio, speaker labels, folders and voice profiles sync")
+        // Folders became tags (redesign): the explanation names what syncs now.
+        Wait.label(explanation, contains: "Transcripts, audio, speaker labels, tags and voice profiles sync")
+        XCTAssertFalse(explanation.textValue.contains("folders"), "No folders any more: \(explanation.textValue)")
         Wait.label(explanation, contains: "Audio moves on Wi-Fi or Ethernet")
         Wait.label(explanation, contains: "asked about first")
         // Sync audio shows its stored value (on) and waits for sync.
@@ -66,9 +69,13 @@ final class MacSyncTests: FlowTestCase {
     @MainActor func testSignedOut() {
         let app = launch(sync: "signedOut")
         Wait.label(app.waitFor(AX.Mac.sidebarFooter), contains: "Not signed in to iCloud", timeout: 15)
-        // The footer opens Settings, which says the same.
+        // Settings was last on another tab (General): the footer still opens it at iCloud, which says the same.
+        app.openSettings(tab: "general")
+        app.closeSettingsWindow()
         app.element(AX.Mac.sidebarFooter).click()
         app.waitFor(AX.Settings.screen)
+        app.waitFor(AX.Sync.master)
+        XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at iCloud, not General")
         Wait.switchState(app.scrollTo(AX.Sync.master), on: true)
         Wait.label(app.waitFor(AX.Sync.status), contains: "Not signed in to iCloud")
     }
@@ -94,6 +101,7 @@ final class MacSyncTests: FlowTestCase {
         app.waitFor(AX.Transcript.screen)
         Wait.label(app.waitFor(AX.Transcript.audioElsewhere), contains: "Audio is on your iPhone")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
+        // Copy works without the audio: it sits at the top right whatever the bottom slot shows.
         app.waitFor(AX.Transcript.copyButton)
         XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
         XCTAssertFalse(app.element(AX.Player.playButton).exists)
@@ -125,6 +133,11 @@ final class MacSyncTests: FlowTestCase {
         playButton.click()
         Wait.label(playButton, equals: "Pause", timeout: 3)
         playButton.click()
+        Wait.label(playButton, equals: "Play", timeout: 3)
+        // A click on a turn plays the downloaded audio from there, and again pauses.
+        app.element(AX.Transcript.turnText(1)).click()
+        Wait.label(playButton, equals: "Pause", timeout: 3)
+        app.element(AX.Transcript.turnText(1)).click()
         Wait.label(playButton, equals: "Play", timeout: 3)
 
         // Karan's samples come from the iPhone's recordings, whose audio is here now.

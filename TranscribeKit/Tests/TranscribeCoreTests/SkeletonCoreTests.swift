@@ -68,7 +68,21 @@ struct DisplayFormatTests {
     }
 
     @Test func spokenAndRate() {
-        #expect(DisplayFormat.spokenDuration(14) == "0 minutes 14 seconds")
+        #expect(DisplayFormat.spokenDuration(14) == "14 seconds")
+        #expect(DisplayFormat.rate(1) == "1×")
+    }
+
+    /// Singular units and no zero parts: "1 minute 35 seconds", never "1 minutes 35 seconds" or "0 minutes 7 seconds".
+    @Test(arguments: [(0.0, "0 seconds"), (0.9, "0 seconds"), (1, "1 second"), (7, "7 seconds"), (7.99, "7 seconds"),
+                      (60, "1 minute"), (61, "1 minute 1 second"), (95, "1 minute 35 seconds"),
+                      (768, "12 minutes 48 seconds"), (3600, "1 hour"), (3605, "1 hour 5 seconds"),
+                      (3725, "1 hour 2 minutes 5 seconds"), (7322, "2 hours 2 minutes 2 seconds"), (-3, "0 seconds"),
+                      (.infinity, "0 seconds"), (.nan, "0 seconds")])
+    func spokenDurations(_ t: TimeInterval, _ expected: String) {
+        #expect(DisplayFormat.spokenDuration(t) == expected)
+    }
+
+    @Test func rates() {
         #expect(DisplayFormat.rate(1) == "1×")
         #expect(DisplayFormat.rate(1.5) == "1.5×")
         #expect(DisplayFormat.rate(2) == "2×")

@@ -26,9 +26,9 @@ enum Fixture {
     }
 
     static func transcript(_ turns: [Turn], duration: Double? = nil, speakers: [MCPSpeaker] = [liam, karan],
-                           title: String = "Team sync") -> MCPTranscript {
+                           title: String = "Team sync", tags: [String] = ["Work"]) -> MCPTranscript {
         let summary = MCPRecordingSummary(id: id, title: title, createdAt: created,
-                                          duration: duration ?? (turns.last?.range.end ?? 0), folder: "Work",
+                                          duration: duration ?? (turns.last?.range.end ?? 0), tags: tags,
                                           language: "en", device: "Mac", speakers: speakers)
         return MCPTranscript(summary: summary, document: TranscriptDocument(words: turns.flatMap(\.words), turns: turns,
                                                                             asrModelID: "test"))
@@ -65,12 +65,18 @@ enum Fixture {
     }
 }
 
-/// A library with fixed contents.
+/// A library with fixed contents. `queries`, when given, records every list query it was asked.
 struct FakeLibrary: MCPLibrary {
     var page = MCPRecordingPage(items: [], total: 0)
     var transcripts: [UUID: MCPTranscript] = [:]
-    func recordings(_ q: MCPRecordingQuery) async throws -> MCPRecordingPage { page }
+    var queries: QueryLog?
+    func recordings(_ q: MCPRecordingQuery) async throws -> MCPRecordingPage { await queries?.add(q); return page }
     func transcript(id: UUID) async throws -> MCPTranscript? { transcripts[id] }
+}
+
+actor QueryLog {
+    private(set) var all: [MCPRecordingQuery] = []
+    func add(_ q: MCPRecordingQuery) { all.append(q) }
 }
 
 extension Data {

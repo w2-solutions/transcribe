@@ -5,7 +5,7 @@ import OSLog
 /// log. These lines carry record types, record ids, counts, rounded sizes, times and error codes only (never names,
 /// text, voice data, a recording's duration or an audio hash), so the text may go through the normal clipboard,
 /// including to another of the user's devices.
-enum SyncLogExport {
+nonisolated enum SyncLogExport {
     static let categories: Set<String> = ["sync", "cloudkit", "push", "audio"]
 
     static func text(now: Date = .now) -> String {

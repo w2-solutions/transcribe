@@ -28,11 +28,11 @@ Removing the Mac's own sound from the microphone of a recording that captured th
 
 Step 2 is not built; step 4 is half built.
 
-## Recording everything by default (2026-12-02, on `develop`, not released)
+## Recording everything by default (2026-12-02, first in 0.4.0)
 
 - `AppSettings.defaultRecordingSource` is `.both`. The key is written only when the user chooses, so every Mac whose user never chose changes with the update, and a stored choice of Microphone is kept. Where Mac audio cannot be recorded (the iPhone, a Mac without it) the effective source is still the microphone.
 - So a Mac that never recorded Mac audio meets the explainer at its next recording, then macOS's own prompt. The explainer has a third button, Microphone Only: it records the microphone and makes Microphone that Mac's setting (the explainer stays unseen). Its text now starts by saying that both are recorded.
-- The shortcut and the menu bar's New Recording record the setting (`RecordingStartPlan.withoutWindow`; they recorded the microphone only before, whatever the setting). The explainer needs a window: with Transcribe in front they hand over to the main window, which shows it; from another app, where they never open a window, the recording is the microphone alone and the notice says "Microphone only. Record once in Transcribe to add Mac audio." until the explainer has been accepted once.
+- The shortcut and the menu bar's New Recording record the setting (they recorded the microphone only before, whatever the setting). From the merge with the redesign (2026-12-02) every start goes through `MacRecordingStarter` over `RecordStartPlan`, which replaced `RecordingStartPlan`: with Transcribe in front the explainer shows first; from another app, where they never open a window, the recording is the microphone alone until the explainer has been answered, the HUD says "Recording the microphone" / "Open Transcribe once to add Mac audio.", and the sidebar then shows "Mac audio needs a one-time OK".
 - A recording of both with a silent Mac goes through the same pipeline: attribution finds the stream silent and makes everyone `mic`, and the echo step finds nothing to remove.
 - UI tests that name no source still record the microphone (`Composition`: `TRANSCRIBE_SOURCE` or, without it, the microphone), so the flows that are not about Mac audio are unchanged.
 - The Settings footnote no longer tells people to use headphones ("Mac audio is the sound of calls and other apps on this Mac. Choose Microphone to leave it out. Let people know you're recording."); the recording window's headphones hint is unchanged. macOS's permission text (`NSAudioCaptureUsageDescription`) no longer says "when you choose Mac audio".
@@ -94,7 +94,6 @@ A MacBook (Mac17,8), built-in speakers at volume 69 and built-in microphone, no 
 ## Open decisions
 
 - Decided 2026-12-02: Mac audio is recorded by default (see "Recording everything by default"). Still open: replacing the three-way Record setting with one "Microphone only" opt-out, and storing a recording whose Mac audio stayed silent as a plain microphone recording.
-- A shortcut-only user never sees the explainer, so never gets Mac audio until one recording is started in the window. Whether the notice is enough, or the sidebar should say so too.
 - Whether `keepStems` should be honoured in Release builds as it is now (it is how a real call on the released app can be studied), or in DEBUG only.
 - What to do with what the canceller leaves on the listening file, if a real call shows it is audible: a light suppressor on that file only.
 - One aggregate device for the microphone and the tap, so the canceller sees one clock.

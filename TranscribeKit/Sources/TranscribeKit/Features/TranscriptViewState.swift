@@ -29,8 +29,10 @@ public struct TranscriptSpeaker: Sendable, Equatable, Identifiable {
         self.cleanSeconds = cleanSeconds; self.totalSeconds = totalSeconds; self.source = source
     }
 
-    @MainActor public init(_ speaker: RecordingSpeaker, suggestedName: String?) {
-        self.init(key: speaker.key, ordinal: speaker.ordinal, slot: speaker.colourSlot, label: speaker.label,
+    /// - Parameter slot: the slot to draw in, from `Recording.displaySlots`; nil uses `speaker.displaySlot` (the
+    ///   person's colour when named or auto-labelled, else the speaker's own).
+    @MainActor public init(_ speaker: RecordingSpeaker, suggestedName: String?, slot: Int? = nil) {
+        self.init(key: speaker.key, ordinal: speaker.ordinal, slot: slot ?? speaker.displaySlot, label: speaker.label,
                   name: speaker.displayName, profileID: speaker.profile?.id,
                   suggestedProfileID: speaker.suggestedProfileID, suggestedName: suggestedName,
                   cleanSeconds: speaker.cleanSeconds, totalSeconds: speaker.totalSeconds, source: speaker.source)
@@ -111,8 +113,9 @@ public struct TranscriptViewState: Sendable, Equatable {
 
     /// `profileNames` resolves `suggestedProfileID` → name for the ask banner and suggested chips.
     @MainActor public init(recording: Recording, document: TranscriptDocument?, profileNames: [UUID: String]) {
+        let slots = recording.displaySlots
         let speakers = recording.speakers.map { s in
-            TranscriptSpeaker(s, suggestedName: s.suggestedProfileID.flatMap { profileNames[$0] })
+            TranscriptSpeaker(s, suggestedName: s.suggestedProfileID.flatMap { profileNames[$0] }, slot: slots[s.key])
         }
         self.init(stage: recording.stage, document: document, speakers: speakers, marks: recording.marks,
                   duration: recording.duration, noSpeech: recording.noSpeech, failureMessage: recording.failureMessage)
@@ -163,6 +166,14 @@ public struct TranscriptViewState: Sendable, Equatable {
         return .none
     }
 
+    /// The speaker the header's ask row asks about ("Is this Karan?"): the first suggestion the user has not
+    /// dismissed with × or Not now (dismissals are per speaker, so one put aside never hides another's question).
+    /// Nil whenever the banner is not an ask (failed, no speech, still processing).
+    public func askingSpeaker(isDismissed: (SpeakerKey) -> Bool) -> TranscriptSpeaker? {
+        guard case .ask = banner else { return nil }
+        return speakers.first { $0.isAskable && !isDismissed($0.key) }
+    }
+
     public static let failedTitle = "Couldn't finish processing"
 
     /// "1 new voice" / "2 new voices"
@@ -170,10 +181,11 @@ public struct TranscriptViewState: Sendable, Equatable {
 
     // MARK: Turn text
 
-    /// Turn timestamp, rounded to the nearest second (words start 0.1 s into a segment; mockups show 0:01, 0:07, 0:15, 0:20).
+    /// Turn timestamp, rounded to the nearest second (words start 0.1 s into a segment; mockups show 0:01, 0:07, 0:15,
+    /// 0:20), in the long form ("0:00:07") on every turn of a recording of an hour or more, as every copy writes it.
     public func timestamp(_ i: Int) -> String {
         guard turns.indices.contains(i) else { return "" }
-        return DisplayFormat.duration(turns[i].range.start.rounded())
+        return DisplayFormat.turnTime(turns[i].range.start, longForm: DisplayFormat.usesLongTimes(duration: duration))
     }
 
     /// The text shown for turn `i` (filler words removed when the setting is on; the stored transcript is untouched).

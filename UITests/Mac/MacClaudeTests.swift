@@ -15,8 +15,7 @@ final class MacClaudeTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library", extraEnvironment: ["TRANSCRIBE_MCP_TEST_PORT": String(port)])
         app.waitFor(AX.Mac.main, timeout: 20)
         Wait.label(app.waitFor(AX.Mac.sidebarFooter), contains: "Nothing is uploaded")
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "claude")
 
         let master = app.scrollTo(AX.Claude.master)
         XCTAssertFalse(master.isOn, "Claude access is off until the user turns it on")
@@ -75,6 +74,7 @@ final class MacClaudeTests: FlowTestCase {
         alertButton(app, "Allow", notID: AX.Claude.requestAllow(client.id)).click()
         XCTAssertTrue(alertTitle.waitForNonExistence(timeout: 5), "The alert stayed after Allow")
         app.waitForGone(AX.Claude.request(client.id))
+        // ⌘, brings Settings back at the tab it was on (Claude).
         app.shortcut(",")
         Wait.label(app.waitFor(AX.Claude.allowedApp(client.id)), contains: "UI Test Claude")
         // Transcribe holds that client id now: it cannot start another pairing under it.
@@ -101,7 +101,7 @@ final class MacClaudeTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Claude.request(client.id)).exists)
 
         // Off: no status, the removal help, and the footer is back.
-        app.shortcut(",")
+        app.openSettings(tab: "claude")
         app.scrollTo(AX.Claude.master).flipSwitch()
         Wait.switchState(master, on: false)
         app.waitForGone(AX.Claude.status)
