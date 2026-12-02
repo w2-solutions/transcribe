@@ -11,143 +11,244 @@ struct TurnHighlights: Equatable {
     static let none = TurnHighlights()
 }
 
-/// One speaker turn of the ready transcript (§6.4): chip row, text with now-playing/search marks, and the
-/// "Wrong speaker? Change" link. Speaker-less turns (identify off, no speech, failed) show only the timestamp.
+/// One speaker turn of the ready transcript (redesign §2.3.3, §4.9; round 3): a 3 pt bar in the speaker's colour down
+/// the whole turn's leading edge (every turn, also where the name is not repeated), a header line (the speaker's name
+/// in their colour when the speaker changes, the Mac audio and bookmark glyphs, the time at the trailing edge), then
+/// the text in ink. Tapping anywhere on the turn plays from its start (and pauses when it is already playing); the
+/// name and the time are their own buttons and win over that tap. The playing turn sits on a soft accent wash.
 ///
-/// Equatable on its values only: the list applies `.equatable()`, so a playback tick that moves the
-/// highlight re-renders just the rows whose highlight changed. Taps go through the shared `actions` box,
-/// which always holds the latest callbacks.
+/// Equatable on its values only: the list applies `.equatable()`, so a playback tick that moves the highlight
+/// re-renders just the rows whose highlight changed. Taps go through the shared `actions` box, which always holds
+/// the latest callbacks.
 struct TurnRow: View, Equatable {
     let index: Int
     let speaker: TranscriptSpeaker?
     let timestamp: String
+    /// The turn's start for VoiceOver ("7 seconds").
+    let spokenTime: String
     let text: String
     let hasMark: Bool
     let highlights: TurnHighlights
-    let showsChangeLink: Bool
-    /// False when the audio is not on this device (not in iCloud, not downloaded yet, or not syncing here): the
-    /// timestamp is plain text.
+    /// Whether the header names the speaker: only when the speaker differs from the previous turn's.
+    let showsSpeaker: Bool
+    /// The turn that holds the playback position: the accent bar in the margin.
+    let isPlayingTurn: Bool
+    /// The 0.25 s pressed flash after a tap.
+    let flash: Bool
+    /// False when the audio is not on this device (not in iCloud, not downloaded yet, or not syncing here) or a
+    /// recording is running: the time is plain text, and a tap does not play.
     var canPlay: Bool = true
     let actions: TurnActionsBox
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isHovered = false
+
     static func == (a: TurnRow, b: TurnRow) -> Bool {
-        a.index == b.index && a.speaker == b.speaker && a.timestamp == b.timestamp && a.text == b.text
-            && a.hasMark == b.hasMark && a.highlights == b.highlights && a.showsChangeLink == b.showsChangeLink
+        a.index == b.index && a.speaker == b.speaker && a.timestamp == b.timestamp && a.spokenTime == b.spokenTime
+            && a.text == b.text && a.hasMark == b.hasMark && a.highlights == b.highlights
+            && a.showsSpeaker == b.showsSpeaker && a.isPlayingTurn == b.isPlayingTurn && a.flash == b.flash
             && a.canPlay == b.canPlay && a.actions === b.actions
     }
 
     private func onChip() { actions.current?.chip(index) }
-    private func onTimestamp() { actions.current?.timestamp(index) }
+    private func onPlay() { actions.current?.play(index) }
     private func onChangeSpeaker() { actions.current?.changeSpeaker(index) }
-    private func onCopy() { actions.current?.copy(index) }
-    private func onTap() { actions.current?.tap(index) }
+    private func onCopyTurn() { actions.current?.copyTurn(index) }
+    private func onCopyText() { actions.current?.copyText(index) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            chipRow
+        VStack(alignment: .leading, spacing: 6) {
+            header
             HighlightedText(text: text, highlights: highlights)
                 .font(DS.Typo.transcript)
                 .lineSpacing(DS.Typo.transcriptLineSpacing)   // iPhone 17 pt on a 26 pt line; Mac 15 on 24
                 .foregroundStyle(DS.Colour.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenLabel)
                 .accessibilityValue(highlights.nowPlaying == nil ? "" : "Now playing")
+                .accessibilityHint(canPlay ? "Plays from here" : "")
+                .accessibilityAddTraits(canPlay ? .isButton : [])
+                .accessibilityAction { onPlay() }
+                .accessibilityAction(named: CopyControl.title("Copy turn", mac: "Copy Turn")) { onCopyTurn() }
+                .modifier(ChangeSpeakerAction(enabled: speaker != nil, perform: onChangeSpeaker))
                 .accessibilityIdentifier(AX.Transcript.turnText(index))
-            if showsChangeLink, speaker?.isLabelled == true {
-                LinkButton("Wrong speaker? Change", systemImage: "arrow.left.arrow.right", font: DS.Typo.chip,
-                           action: { onChangeSpeaker() })
-                    .padding(.top, -4)
-                    .padding(.bottom, -12)
-                    .accessibilityLabel("Wrong speaker? Change the speaker for this turn")
-                    .accessibilityIdentifier(AX.Transcript.changeSpeaker(index))
-                    .transition(.opacity)
-            }
+                .accessibilitySortPriority(2)
         }
+        .background {
+            // The playing turn's wash (accent, soft enough that the now-playing phrase's own mark still reads on it),
+            // the pressed flash after a tap, and the Mac's hover: one rounded fill that reaches from just outside the
+            // speaker bar to 8 pt past the text, so the bar always sits inside it.
+            RoundedRectangle(cornerRadius: flash ? 12 : 10, style: .continuous)
+                .fill(flash || (isHovered && canPlay && !isPlayingTurn) ? DS.Colour.neutralFill : Self.playingWash)
+                .padding(.leading, -Self.washLeading)
+                .padding(.trailing, -8)
+                .padding(.vertical, -6)
+                .opacity(flash || isPlayingTurn || (isHovered && canPlay) ? 1 : 0)
+                .animation(.easeOut(duration: 0.2), value: isPlayingTurn)
+                .accessibilityHidden(true)
+        }
+        .overlay(alignment: .leading) { speakerBar }
         .contentShape(Rectangle())
-        .onTapGesture { onTap() }
+        // Always reported: without the audio here the screen pulses the bottom slot; while recording it does nothing.
+        .onTapGesture { onPlay() }
+        #if os(macOS)
+        .onHover { isHovered = $0 }
+        .pointerStyle(canPlay ? .link : nil)
+        #endif
         .contextMenu {
-            if speaker != nil {
-                Button("Change speaker…", systemImage: "arrow.left.arrow.right") { onChangeSpeaker() }
+            if canPlay {
+                Button(CopyControl.title("Play from here", mac: "Play from Here"), systemImage: "play.fill") { onPlay() }
+                    .accessibilityIdentifier(AX.Transcript.TurnMenu.play(index))
             }
-            Button("Copy turn", systemImage: "doc.on.doc") { onCopy() }
+            Button(CopyControl.title("Copy turn", mac: "Copy Turn"), systemImage: "doc.on.doc") { onCopyTurn() }
+                .accessibilityIdentifier(AX.Transcript.TurnMenu.copy(index))
+            Button(CopyControl.title("Copy text", mac: "Copy Text"), systemImage: "text.alignleft") { onCopyText() }
+                .accessibilityIdentifier(AX.Transcript.TurnMenu.copyText(index))
+            if speaker != nil {
+                Divider()
+                Button(CopyControl.title("Change speaker…", mac: "Change Speaker…"), systemImage: "arrow.left.arrow.right") {
+                    onChangeSpeaker()
+                }
+                .accessibilityIdentifier(AX.Transcript.TurnMenu.changeSpeaker(index))
+            }
         }
+        .tint(DS.Colour.ink)   // menu glyphs in ink: accent means only "playing now"
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Transcript.turn(index))
     }
 
-    private var timestampText: some View {
-        Text(timestamp)
-            .font(DS.Typo.mono)
-            .foregroundStyle(DS.Colour.secondary)
-            .lineLimit(1)
-            .fixedSize()
-            .frame(minWidth: 32, minHeight: DS.Space.hit, alignment: .leading)
-            .contentShape(Rectangle())
+    /// "Karan, 7 seconds. Uh yes, testing…": always names the speaker, even when the header does not.
+    private var spokenLabel: String {
+        guard let speaker else { return "\(spokenTime). \(text)" }
+        return "\(speaker.name), \(spokenTime). \(text)"
     }
 
-    private var chipRow: some View {
-        HStack(spacing: 10) {
-            if let speaker {
+    // MARK: Header
+
+    @ViewBuilder private var header: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                leading
+                timestampView
+            }
+        } else {
+            HStack(spacing: 8) {
+                leading
+                Spacer(minLength: 8)
+                timestampView
+            }
+            .frame(minHeight: 20)
+        }
+    }
+
+    @ViewBuilder private var leading: some View {
+        HStack(spacing: 8) {
+            if showsSpeaker, let speaker {
                 Button { onChip() } label: {
-                    SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: chipStyle(speaker),
-                                recognisedBadge: speaker.chipStyle == .filled(recognised: true),
-                                showsPencil: speaker.chipStyle == .unnamed)
-                        .frame(minHeight: DS.Space.hit)
-                        .contentShape(Rectangle())
+                    Text(speaker.chipStyle == .suggested ? "\(speaker.chipName)?" : speaker.chipName)
+                        .font(DS.Typo.subheadline.weight(Self.nameWeight(speaker)))
+                        .foregroundStyle(Self.nameColour(speaker))
+                        .lineLimit(1)
+                    .frame(minHeight: DS.Space.hit)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.vertical, -8)
-                .accessibilityLabel(chipLabel(speaker))
+                .padding(.vertical, hitBleed)   // a 44 pt hit area on a 20 pt line
+                .accessibilityLabel(TranscriptSpeakersLine.chipLabel(speaker))
                 .accessibilityHint(chipHint(speaker))
                 .accessibilityIdentifier(AX.Transcript.turnChip(index))
-                if speaker.heardThroughMacAudio {
-                    // Heard through Mac audio (the far side of a call): a quiet glyph beside the chip.
-                    Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(DS.Colour.secondary)
-                        .help(RecordingSourceCopy.heardThroughMacAudio)
-                        .accessibilityLabel(RecordingSourceCopy.heardThroughMacAudio)
-                        .accessibilityIdentifier(AX.Transcript.turnSource(index))
-                }
+                .accessibilitySortPriority(3)
             }
-            if canPlay {
-                Button { onTimestamp() } label: { timestampText }
-                    .buttonStyle(.plain)
-                    .layoutPriority(1)   // a long name truncates in the chip before the time wraps
-                    .padding(.vertical, -8)
-                    .accessibilityLabel(timestamp)
-                    .accessibilityHint("Plays from here")
-                    .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
-            } else {
-                timestampText
-                    .layoutPriority(1)
-                    .padding(.vertical, -8)
-                    .accessibilityLabel(timestamp)
-                    .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
+            if let speaker, speaker.heardThroughMacAudio, showsSpeaker {
+                // Heard through Mac audio (the far side of a call): a quiet glyph beside the name.
+                Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .help(RecordingSourceCopy.heardThroughMacAudio)
+                    .accessibilityLabel(RecordingSourceCopy.heardThroughMacAudio)
+                    .accessibilityIdentifier(AX.Transcript.turnSource(index))
+                    .accessibilitySortPriority(3)
             }
             if hasMark {
                 Image(systemName: "bookmark.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(DS.Colour.accent)
                     .accessibilityLabel("Marked moment")
                     .accessibilityIdentifier(AX.Transcript.turnMark(index))
+                    .accessibilitySortPriority(3)
             }
-            Spacer(minLength: 0)
-        }
-        .frame(minHeight: DS.Size.chipRegular)   // grows with Dynamic Type
-    }
-
-    private func chipStyle(_ s: TranscriptSpeaker) -> SpeakerChip.Style {
-        switch s.chipStyle {
-        case .unnamed: .unnamed
-        case .suggested: .suggested
-        case .filled: .filled
         }
     }
 
-    /// The display name (UI tests read it); suggested chips read as shown ("Karan?").
-    private func chipLabel(_ s: TranscriptSpeaker) -> String {
-        s.chipStyle == .suggested ? "\(s.chipName)?" : s.name
+    /// The name and time buttons keep a 44 pt hit area that bleeds over the 20 pt header line; at accessibility sizes
+    /// the header stacks and the text is taller than 44 pt anyway, so nothing bleeds.
+    private var hitBleed: CGFloat { dynamicTypeSize.isAccessibilitySize ? 0 : -12 }
+
+    /// Read last (spec 4.9: name, text, timestamp), and spoken as "7 seconds", not "0:07".
+    @ViewBuilder private var timestampView: some View {
+        let label = Text(timestamp)
+            .font(DS.Typo.monoSmall)
+            .foregroundStyle(DS.Colour.tertiary)
+            .lineLimit(1)
+            .fixedSize()
+        if canPlay {
+            Button { onPlay() } label: {
+                label
+                    .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit, alignment: .trailing)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.vertical, hitBleed)
+            .accessibilityLabel(spokenTime)
+            .accessibilityHint("Plays from here")
+            .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
+            .accessibilitySortPriority(1)
+        } else {
+            label
+                .accessibilityLabel(spokenTime)
+                .accessibilityIdentifier(AX.Transcript.turnTimestamp(index))
+                .accessibilitySortPriority(1)
+        }
+    }
+
+    // MARK: Speaker colour
+
+    /// The speaker's bar down the turn's leading edge (round 3): 3 pt, in the speaker's dot colour, on every turn
+    /// that has a speaker (also where the name is not repeated), hanging in the reading column's margin so the text
+    /// keeps its measure. A suggested speaker ("Karan?") draws in its own slot, like its dashed chip, never in the
+    /// suggested person's colour. While VoiceOver or Switch Control runs it is hidden; otherwise it is an element
+    /// (`transcript.turn.<i>.bar`, value the colour's name) so UI tests can check it.
+    @ViewBuilder private var speakerBar: some View {
+        if let speaker {
+            Capsule(style: .continuous)
+                .fill(SpeakerPalette.colour(slot: speaker.slot).dot)
+                .frame(width: Self.barWidth)
+                .padding(.vertical, 1)
+                .offset(x: -Self.barInset)
+                .modifier(BarAccessibility(index: index, colourName: SpeakerPalette.name(slot: speaker.slot)))
+        }
+    }
+
+    static let barWidth: CGFloat = 3
+    /// From the text's leading edge to the bar's leading edge (the bar sits in the 20 pt margin).
+    static let barInset: CGFloat = 12
+    /// The playing wash and the flash reach this far left of the text: 4 pt past the bar.
+    static let washLeading: CGFloat = 16
+
+    /// The playing turn's wash: accent at 6% (light) / 11% (dark), under the phrase mark's 10%.
+    static let playingWash = Color.adaptive(light: Color(hex: 0x2457F5, opacity: 0.06),
+                                            dark: Color(hex: 0x5B82FF, opacity: 0.11))
+
+    /// Every speaker's name is drawn in its colour's text shade; a suggestion ("Karan?") stays secondary, as before.
+    static func nameColour(_ s: TranscriptSpeaker) -> Color {
+        s.chipStyle == .suggested ? DS.Colour.secondary : SpeakerPalette.colour(slot: s.slot).text
+    }
+
+    /// A person (named or recognised) is semibold; an unnamed voice ("Speaker 2") regular, lighter.
+    static func nameWeight(_ s: TranscriptSpeaker) -> Font.Weight {
+        s.chipStyle == .unnamed ? .regular : .semibold
     }
 
     private func chipHint(_ s: TranscriptSpeaker) -> String {
@@ -156,29 +257,71 @@ struct TurnRow: View, Equatable {
         case .suggested: "Confirm or change who this is"
         case .filled(let recognised):
             s.profileID == nil ? "Change who this is"
-                : (recognised ? "Recognised from saved voice. Opens voice profile" : "Opens voice profile")
+                : (recognised ? "Recognised automatically. Opens voice profile" : "Opens voice profile")
         }
     }
 }
 
-/// A speaker-less paragraph while speakers are pending (§6.3): timestamp, then secondary text.
+/// VoiceOver's "Change speaker…" action, only on a turn that has a speaker.
+private struct ChangeSpeakerAction: ViewModifier {
+    let enabled: Bool
+    let perform: () -> Void
+    func body(content: Content) -> some View {
+        if enabled {
+            content.accessibilityAction(named: CopyControl.title("Change speaker…", mac: "Change Speaker…"), perform)
+        } else {
+            content
+        }
+    }
+}
+
+/// The speaker bar is decoration for VoiceOver and Switch Control (the turn already names its speaker); without them
+/// it is an element with an identifier and the colour's name, which UI tests read.
+private struct BarAccessibility: ViewModifier {
+    let index: Int
+    let colourName: String
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
+
+    func body(content: Content) -> some View {
+        if voiceOver || switchControl {
+            content.accessibilityHidden(true)
+        } else {
+            content
+                .accessibilityElement()
+                .accessibilityLabel("Speaker colour")
+                .accessibilityValue(colourName)
+                .accessibilityIdentifier(AX.Transcript.turnBar(index))
+        }
+    }
+}
+
+/// A speaker-less paragraph while speakers are pending (redesign §2.3.4): the time, then the text, on the ground like
+/// a ready turn. It plays from its start when tapped, while the audio is here and nothing is recording.
 struct PendingParagraph: View {
     let timestamp: String
     let text: String
+    var canPlay: Bool = false
+    var onPlay: () -> Void = {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 6) {
             Text(timestamp)
                 .font(DS.Typo.monoSmall)
-                .foregroundStyle(DS.Colour.secondary)
+                .foregroundStyle(DS.Colour.tertiary)
             Text(text)
-                .font(DS.Typo.cardBody)
-                .lineSpacing(3.3)   // 16 pt text on a 23 pt line
-                .foregroundStyle(DS.Colour.secondary)
+                .font(DS.Typo.transcript)
+                .lineSpacing(DS.Typo.transcriptLineSpacing)
+                .foregroundStyle(DS.Colour.ink)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        .contentShape(Rectangle())
+        .onTapGesture { if canPlay { onPlay() } }
         .accessibilityElement(children: .combine)
+        .accessibilityHint(canPlay ? "Plays from here" : "")
+        .accessibilityAddTraits(canPlay ? .isButton : [])
+        .accessibilityAction { if canPlay { onPlay() } }
     }
 }
 

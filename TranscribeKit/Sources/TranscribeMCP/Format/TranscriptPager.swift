@@ -93,12 +93,14 @@ public enum TranscriptPager {
 
     // MARK: Header
 
-    /// Title, id, recorded line and the speakers, cut so the whole page outside the lines fits `headerBudget`.
+    /// Title, id, recorded line (with at most `RecordingListFormatter.headerTagLimit` tags, each cut short) and the
+    /// speakers, cut so the whole page outside the lines fits `headerBudget`.
     static func header(_ t: MCPTranscript, speakers: [MCPSpeaker], timeZone: TimeZone) -> [String] {
         var title = TranscriptText.oneLine(t.summary.title)
         if title.count > titleLimit { title = String(title.prefix(titleLimit)) + "…" }
         var head = [title, "id: \(t.summary.id.uuidString)",
-                    "recorded: " + RecordingListFormatter.recordedFields(t.summary, timeZone: timeZone, folder: false)
+                    "recorded: " + RecordingListFormatter.recordedFields(t.summary, timeZone: timeZone,
+                                                                     tagLimit: RecordingListFormatter.headerTagLimit)
                         .joined(separator: " · ")]
         let autoNote = speakers.contains { $0.status == .autoLabelled }
             ? "Names marked (auto) were recognised automatically and can be wrong." : nil

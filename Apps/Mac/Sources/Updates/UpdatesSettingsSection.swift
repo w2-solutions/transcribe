@@ -12,7 +12,7 @@ struct UpdatesSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("Updates").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("Updates")
             SettingsCard {
                 ToggleRow(systemImage: "arrow.triangle.2.circlepath", tint: .neutral, title: "Check for updates automatically",
                           isOn: Binding(get: { updater.automaticallyChecks }, set: { updater.setAutomaticallyChecks($0) }),
@@ -30,7 +30,7 @@ struct UpdatesSettingsSection: View {
                 .accessibilityLabel(title)
                 .accessibilityValue(pending ?? "")
                 .accessibilityIdentifier(AX.Updates.checkNow)
-                ValueRow(systemImage: "info.circle", tint: .neutral, title: "Version", value: SettingsView.versionText, accessory: .none)
+                ValueRow(systemImage: "info.circle", tint: .neutral, title: "Version", value: AboutSettingsSection.versionText, accessory: .none)
                     .accessibilityIdentifier(AX.Settings.versionRow)
             }
             Text(UpdateCopy.note(for: updater.availability))

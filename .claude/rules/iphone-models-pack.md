@@ -6,9 +6,9 @@ paths:
   - "scripts/models-pack.sh"
 ---
 
-# iPhone speech models as an asset pack (prototype)
+# iPhone speech models as an asset pack
 
-A prototype (2026-11-30, at Liam's request; built on the branch `iphone-models-asset-pack` and merged to `develop` the same day, also at his request): the iPhone's speech models as an Apple-hosted Background Assets pack instead of files in the app, so an app update does not download them again. Not adopted and not decided: by default every build still ships its models in the app, as `CLAUDE.md` says ("Models ship in the app"), and a pack build is only made when someone asks for one. Run against TestFlight on 2026-11-30 (see "Measured"): an update no longer downloads the models (5.9 MB instead of 697.7 MB), and with the models loaded from a stable folder (build 122) a relaunch is warm again (0.3 s). The setup after an update is as long as ever (about 27 s). Whether to adopt it is still Liam's decision (see "Open decisions"). Read this before building, uploading or testing a pack build. The always-loaded rules, and the index of the other rule files, are in `CLAUDE.md`.
+The iPhone's speech models as an Apple-hosted Background Assets pack instead of files in the app, so an app update does not download them again. Built as a prototype on 2026-11-30 at Liam's request. **Adopted on 2026-12-02** (Liam: "i want to adopt the efficient build", "for every user always"): every shipped iPhone build is a pack build. `scripts/testflight.sh` and the TestFlight workflow default to `pack`, for a merge to `main` and for a run by hand; `bundle` (the models in the app) stays as the fallback and for Debug device builds. Run against TestFlight on 2026-11-30 (see "Measured"): an update no longer downloads the models (5.9 MB instead of 697.7 MB), and with the models loaded from a stable folder (build 122) a relaunch is warm again (0.3 s). The setup after an update is as long as ever (about 27 s). It was adopted with the points under "Not yet verified" still open, the first install above all. Read this before building, uploading or testing an iPhone build. The always-loaded rules, and the index of the other rule files, are in `CLAUDE.md`.
 
 ## Why
 
@@ -17,8 +17,9 @@ A TestFlight update downloads the whole app again, models included: 697.7 MB for
 ## How it works
 
 - **Two kinds of iPhone device build**, chosen by the build setting `TRANSCRIBE_MODELS` (`project.yml`):
-  - `bundle` (the default, every build until someone asks otherwise): `BundledModels/` is copied into the app.
-  - `pack`: `BundledModels` is left out (the app is about 27 MB) and Info.plist names the pack in `TranscribeModelsPack` (from `TRANSCRIBE_MODELS_PACK`). `scripts/testflight.sh` sets both when run with `TRANSCRIBE_MODELS=pack`; the TestFlight workflow has a `models` input for a run by hand (`-f models=pack`). A merge to `main` always builds `bundle`.
+  - `bundle` (the build setting's default in `project.yml`, so every Debug device build; for TestFlight only when asked for, `-f models=bundle` or `TRANSCRIBE_MODELS=bundle make testflight`): `BundledModels/` is copied into the app.
+  - `pack`: `BundledModels` is left out (the app is about 27 MB) and Info.plist names the pack in `TranscribeModelsPack` (from `TRANSCRIBE_MODELS_PACK`). `scripts/testflight.sh` sets both, and `pack` is its default (2026-12-02); the TestFlight workflow's `models` input defaults to `pack` too, and a merge to `main` builds `pack`.
+  - **The live-pack guard** (2026-12-02): `scripts/models-pack.live` holds the id of the pack that was uploaded and seen ready in App Store Connect. `models-pack.sh check-live` fails while the id of `scripts/models.lock` is another one, and `testflight.sh` runs it before archiving a pack build. So after a model change no build can name a pack that is not there yet. Nothing asks Apple: a person changes the file after the new pack shows as ready. It records internal TestFlight only; the pack is not uploaded for external testers or the App Store.
   - `scripts/check-models.sh` (the pre-build phase) fails a device build where the two settings disagree or the pack id is not the lock's; `check-models.sh --app PATH --pack` checks a built app (no models inside, the right id, the extension embedded), and `testflight.sh` runs it before uploading.
 - **The pack id** is `SpeechModels-` plus the first 8 hex characters of a sha256 over every model file's path and sha256 in `scripts/models.lock` (`scripts/models-pack.sh id`; `SpeechModels-c523cdb2` for the lock of 2026-11-24). It changes exactly when a model file changes. A pack's versions are not tied to app builds (one version is live per context: internal TestFlight, external TestFlight, App Store), so the id, not the version, ties a build to its files: a build can only load the files it was built against. Never upload different model files under an existing id.
 - **The pack** (`scripts/models-pack.sh build`, with Xcode's `ba-package`): one folder named like the id with the three model folders inside, as in `BundledModels/`; iOS only; download policy `essential` for `firstInstallation` only. So the system downloads it as part of installing the app and not for an update. 648 MB as an archive.
@@ -32,7 +33,8 @@ A TestFlight update downloads the whole app again, models included: 697.7 MB for
 
 ## Rules
 
-- No agent uploads a pack (`models-pack.sh upload`) or a pack build to TestFlight without Liam asking for that run: internal testers get both at once, and a pack build without its processed pack cannot transcribe.
+- No agent uploads a pack (`models-pack.sh upload`) without Liam asking for that run: internal testers get it at once. Pack builds of the app are the normal TestFlight upload since 2026-12-02 and need no separate ask.
+- After a model change (`scripts/models.lock`): build and upload the new pack, wait until App Store Connect shows it ready, then put its id in `scripts/models-pack.live`. Only then can a build be uploaded. Never edit that file to get past the guard.
 - Upload the pack and wait until App Store Connect shows it ready for internal testing before uploading a build that names it.
 - `models-pack.sh upload` signs in with the App Store Connect API key through Apple's `altool` only; no agent reads the key file.
 
@@ -53,7 +55,7 @@ Bytes counted per process from the phone's packet headers over USB (pymobiledevi
 - **Loaded from the stable folder, a relaunch is warm** (build 122, `StableModelsFolder`). 0.3.7 (121) to (122): the first launch found the pack, cloned it in 0.18 s and set up in 27.1 s (Parakeet 22.6 s), the usual cold setup after an update. The second launch set up in 0.34 s (Parakeet 0.16 s, fetch 0.02 s) and the third in 0.29 s, both from `…/Library/Caches/SpeechModels/SpeechModels-c523cdb2`. So the compiled model is kept between launches when the files stay at one path in the app's own container, and a pack build then behaves like a bundle build: cold once per install or update, warm in between. After a restart of the phone the first launch set up in 1.06 s (Parakeet 0.72 s), still warm: the compiled model survives a restart. A launch 20 minutes later took 0.93 s. Not tried: a relaunch days later.
 - Signing: automatic signing with the API key registered the extension's App ID and turned App Groups on for it, but assigned no group, and the archive failed ("doesn't match the entitlements file's value for the com.apple.security.application-groups entitlement"). The group was ticked by hand in the developer portal (Identifiers, `ai.w2solutions.transcribe.AssetDownloader`, App Groups, Edit); the next run signed and uploaded. Build 119 was used by the failed run.
 
-After this test the phone, and every W2 Team tester who updated, is on pack build 122. To go back: upload a normal build (`models=bundle`) with a higher build number. The pack then stays on the phone (see "Open decisions").
+After this test the phone, and every W2 Team tester who updated, was on pack build 122. 0.3.9 followed as a pack build (124, run by hand on 2026-12-02 after the merge's own `bundle` upload, build 123, was cancelled during its upload step). Build 124 was built before the wording change below, so its Speech models screen still says "Nothing is downloaded".
 
 ## Next
 
@@ -73,8 +75,9 @@ Done on 2026-11-30: the cold relaunch (item 1 of the earlier list) is fixed by t
 
 ## Open decisions
 
-- Whether to adopt it at all: it replaces "nothing is downloaded after install" for the iPhone, and a first launch without a network could no longer transcribe if the install-time download failed.
+- Decided 2026-12-02: adopted for every shipped iPhone build (see the top). It replaces "nothing is downloaded after install" for the iPhone. Still true and accepted with it: a first launch without a network cannot transcribe if the install-time download failed.
 - `firstInstallation` only, or also `subsequentUpdate`: with both, the pack would come with the update that first needs it (no download inside the app), but only a measurement can say whether the system then downloads an unchanged pack again.
 - Removing packs nobody needs: a pack with old models after a model change, and the pack left behind when a `bundle` build follows a pack build (the system never removes a pack while the app is installed). Nothing removes them yet.
-- CI: building and uploading the pack in a workflow when `scripts/models.lock` changes, and refusing a pack build whose pack is not live.
-- The wording of the download card and of the privacy lines, which say the models ship in the app.
+- CI: building and uploading the pack in a workflow when `scripts/models.lock` changes. Refusing a pack build whose pack is not live is done by hand-kept record (`scripts/models-pack.live`); asking App Store Connect instead is open.
+- Uploading the pack for external TestFlight testers and for the App Store before the app goes to either (the first App Store submission must include it).
+- Done 2026-12-02: the Speech models screen of a pack build says the models download once from Apple (`DeviceCopy.modelsIntro` with `modelsDownloaded`, set from the build's fetcher; `DeviceCopyTests`). No other line in the app said the models ship in it. The download card's wording is still unchecked.

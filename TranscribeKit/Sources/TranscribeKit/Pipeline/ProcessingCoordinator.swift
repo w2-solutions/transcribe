@@ -30,6 +30,12 @@ public actor ProcessingCoordinator {
     let background: any BackgroundTaskBridge
     let policy: MatchPolicy
     let alignment: AlignmentConfig
+    /// Whether a recording of the microphone and Mac audio has the Mac's own sound taken out of its microphone before
+    /// it is processed (`EchoCleaning`). The app turns it on for the real engine; off here, so fake-engine runs and
+    /// tests keep the audio they wrote.
+    let cancelsEcho: Bool
+    /// User default that turns it off in the app, for comparing on a real call: `--args -echoCancel NO`.
+    public static let echoCancelKey = "echoCancel"
 
     public static let maxAttempts = RecoveryPlanner.maxAttempts
     public static let failureMessage = RecoveryPlanner.gaveUpMessage
@@ -76,9 +82,10 @@ public actor ProcessingCoordinator {
 
     public init(engine: any SpeechEngine, store: any LibraryStoring, monitor: ProcessingMonitor,
                 settings: AppSettings, paths: AppPaths, background: any BackgroundTaskBridge,
-                policy: MatchPolicy = .default, alignment: AlignmentConfig = .default) {
+                policy: MatchPolicy = .default, alignment: AlignmentConfig = .default, cancelsEcho: Bool = false) {
         self.engine = engine; self.store = store; self.monitor = monitor; self.settings = settings
         self.paths = paths; self.background = background; self.policy = policy; self.alignment = alignment
+        self.cancelsEcho = cancelsEcho
         let (stream, continuation) = AsyncStream.makeStream(of: MonitorEvent.self)
         self.events = continuation
         Task { @MainActor in

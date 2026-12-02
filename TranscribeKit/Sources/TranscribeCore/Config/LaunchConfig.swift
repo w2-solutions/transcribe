@@ -31,20 +31,31 @@ public enum FakeSpeed: String, Sendable, CaseIterable { case instant, demo, froz
 public enum FakeMacAudio: String, Sendable, CaseIterable { case granted, silent, lost, unavailable }
 public enum FakeModelState: String, Sendable, CaseIterable { case installed, missing }
 
+/// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn` and
+/// `troubleshooting` and opens the Settings root for the Mac-only names; the Mac selects the matching tab
+/// (`icloud` → iCloud, `alwaysOn` → Recording, `troubleshooting` → About).
+public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
+    case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about
+}
+
 public enum LaunchRoute: Sendable, Equatable {
     case library, recording, voices, settings, modelSettings, attributions
+    case settingsPage(SettingsPage)        // "settings:icloud"
     case transcript(String)                 // "latest" or library index "0", "1", …
     case nameSpeaker(String, SpeakerKey)    // "latest:S2"
     case voice(String)                      // profile name, case-insensitive
-    /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | models | attributions |
-    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name>
+    /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | settings:<page> | models | attributions |
+    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name>. An unknown settings page is no route.
     public init?(_ raw: String) {
         let p = raw.split(separator: ":", maxSplits: 2).map(String.init)
         switch p.first {
         case "library": self = .library
         case "recording": self = .recording
         case "voices": self = .voices
-        case "settings": self = .settings
+        case "settings" where p.count == 1: self = .settings
+        case "settings" where p.count == 2:
+            guard let page = SettingsPage(rawValue: p[1]) else { return nil }
+            self = .settingsPage(page)
         case "models": self = .modelSettings
         case "attributions": self = .attributions
         case "transcript" where p.count == 2: self = .transcript(p[1])

@@ -84,6 +84,18 @@ struct ToolArgumentsTests {
         #expect(t.id == Fixture.id && t.start == nil && t.end == nil && t.cursor == nil)
     }
 
+    /// `tag` is optional: trimmed, and absent when blank or not a string (never an error, so a call from a Claude
+    /// that never saw the parameter, or sends it oddly, is served as before). It reaches the library's query.
+    @Test func tagIsOptionalAndTrimmed() throws {
+        let tagged = try ListArguments(["tag": "  Client X  ", "query": "budget"], timeZone: tz)
+        #expect(tagged.tag == "Client X" && tagged.query.tag == "Client X" && tagged.terms == ["budget"])
+        for odd: JSONValue in ["", "   ", 5, true, ["Work"], .null] {
+            #expect(try ListArguments(["tag": odd], timeZone: tz).tag == nil, "\(odd)")
+        }
+        let old = try ListArguments(["query": "budget", "limit": 5], timeZone: tz)
+        #expect(old.tag == nil && old.query == MCPRecordingQuery(terms: ["budget"], limit: 5))
+    }
+
     @Test func listCursorRoundTripAndRejectsGarbage() throws {
         let token = ListArguments.cursor(offset: 40)
         #expect(token == "o40")
