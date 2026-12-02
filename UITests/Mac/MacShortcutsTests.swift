@@ -225,10 +225,11 @@ final class MacShortcutsTests: FlowTestCase {
         XCTAssertTrue(app.element(AX.DictationWords.consent).exists, "Return answered the consent")
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
         app.element(AX.DictationWords.consentLearn).click()
+        // First: the notice shows for 4 s from the click, which the two waits below can use up between them.
+        Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Learned Maeve (heard as move)")
 
         app.waitForGone(AX.DictationWords.panel)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.fixedSentence)
-        Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Learned Maeve (heard as move)")
 
         // The panel's copy already delivered the fixed text, so wait for the new dictation's own HUD before reading.
         dictate(app)
