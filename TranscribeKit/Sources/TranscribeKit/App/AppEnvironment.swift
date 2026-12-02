@@ -41,6 +41,9 @@ public final class AppEnvironment {
     /// Mac only: the Sparkle updater runs in this build (set by the Mac app from `UpdateAvailability`). Always false on
     /// iPhone.
     public var updatesAvailable = false
+    /// This build's speech models are downloaded from Apple, not shipped in the app (an iPhone asset-pack build). Set once
+    /// when the environment is made; the Speech models screen's wording follows it.
+    public var modelsDownloaded = false
     /// Mac only: another copy of Transcribe is running (set by the Mac app before launch). It shares this container's
     /// `Dictation/` folder and may be dictating into it, so launch then keeps recent dictation files. Always false on
     /// iPhone.

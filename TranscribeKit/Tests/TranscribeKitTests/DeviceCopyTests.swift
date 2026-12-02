@@ -372,6 +372,16 @@ extension DeviceCopyTests {
         #expect(!mac.contains("Nothing is downloaded"))
     }
 
+    /// An iPhone build whose models are an asset pack downloads them from Apple, so it must not say otherwise.
+    @Test func modelsIntroSaysTheModelsDownloadWhenTheyComeAsAPack() {
+        let pack = DeviceCopy(platform: .iPhone, modelsDownloaded: true).modelsIntro
+        #expect(pack == "These download once from Apple, with Transcribe or the first time it opens. After that, speech and speakers are processed on this iPhone, even offline. They download again only when the models change.")
+        #expect(!pack.contains("Nothing is downloaded") && !pack.contains("come with Transcribe"))
+        // The Mac's models are always in the app: the flag changes nothing there.
+        #expect(DeviceCopy(platform: .mac, modelsDownloaded: true).modelsIntro == DeviceCopy(platform: .mac).modelsIntro)
+        #expect(DeviceCopy(platform: .mac, updatesAvailable: true, modelsDownloaded: true).modelsIntro.contains("never downloaded on their own"))
+    }
+
     /// An update check uploads no user data, so the short absolutes stay; every other string is the same with the
     /// updater on.
     @Test func otherStringsAreUnchanged() {
