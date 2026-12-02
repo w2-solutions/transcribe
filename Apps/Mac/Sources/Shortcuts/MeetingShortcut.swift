@@ -5,6 +5,8 @@ import TranscribeKit
 /// "Start or stop a recording" from any app: what the record button does, without a view. It never brings
 /// Transcribe forward or opens a window while another app is in front; a short notice (the HUD) and the Dock badge
 /// show instead. With Transcribe in front it presents the Recording window as the toolbar button does.
+/// It records this Mac's Record setting, as the button does (`RecordingStartPlan`): until the Mac audio explainer
+/// has been seen, a start from another app records the microphone alone and says so.
 @MainActor final class MeetingShortcut {
     private let env: AppEnvironment
     private let router: Router
@@ -41,16 +43,27 @@ import TranscribeKit
     }
 
     private func start(fromMenuBar: Bool) {
+        let plan = RecordingStartPlan.withoutWindow(setting: env.recordingSource, explained: env.settings.macAudioExplained,
+                                                    appActive: NSApplication.shared.isActive)
+        guard case .record(let sources, let microphoneOnly) = plan else {
+            // Transcribe is in front and Mac audio has not been explained: the main window's record path shows the
+            // explainer, then records (as ⌘N does).
+            opener.open("main")
+            selection.recordRequested = true
+            return
+        }
         isStarting = true
         env.player.stop()
         Task {
             defer { isStarting = false }
             do {
-                try await env.recorder.start()
+                try await env.recorder.start(sources: sources)
                 if NSApplication.shared.isActive {
                     router.presentRecording()
                     // The main window may be closed, and it is what turns `isRecordingPresented` into a window.
                     opener.open("recording")
+                } else if microphoneOnly {
+                    hud.show(DictationHUD.meetingStartedMicrophoneOnly)
                 } else {
                     hud.show(fromMenuBar ? MenuBarCopy.recordingStarted
                                          : DictationHUD.meetingStarted(bindings: settings.bindings))

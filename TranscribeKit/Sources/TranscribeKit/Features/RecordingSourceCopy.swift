@@ -30,14 +30,22 @@ public enum RecordingSourceCopy {
     public static let recordFromTitle = "Record From"
 
     /// Settings → Recording, under the picker.
-    public static let footnote = "Mac audio records calls and other apps' sound. Use headphones with both, so the other side isn't recorded twice. Let people know you're recording."
+    public static let footnote = "Mac audio is the sound of calls and other apps on this Mac. Choose Microphone to leave it out. Let people know you're recording."
 
     // MARK: First use of Mac audio
 
     public static let explainerTitle = "Record your Mac's audio"
-    public static let explainerBody = "macOS will ask to let Transcribe record your Mac's audio. It's listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone's audio."
+    public static let explainerBody = "Transcribe records your microphone and your Mac's audio, so both sides of a call are in the recording. macOS will ask to let Transcribe record your Mac's audio. It's listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone's audio."
     public static let explainerContinue = "Continue"
     public static let explainerCancel = "Cancel"
+    /// The explainer's way out of Mac audio: records the microphone now and makes Microphone this Mac's setting.
+    public static let explainerMicrophoneOnly = "Microphone Only"
+
+    // MARK: A recording started without a window
+
+    /// The second line of the notice when a shortcut or the menu bar started a recording of the microphone alone
+    /// because the explainer has not been seen yet (it needs a window, which they never open from another app).
+    public static let microphoneOnlyUntilExplained = "Microphone only. Record once in Transcribe to add Mac audio."
 
     // MARK: The recording window
 
@@ -93,4 +101,24 @@ public enum RecordingSourceCopy {
 
     /// The naming sheet of a speaker heard on both streams.
     public static let mixedNotLearned = "This voice was heard on both your microphone and Mac audio, so Transcribe won't learn it from this recording."
+}
+
+/// How "Start or stop a recording" (the global shortcut) and the menu bar's New Recording start one. They follow this
+/// Mac's Record setting like the record button, with one difference: the first recording of Mac audio must show the
+/// explainer, which needs a window, and they never open one while another app is in front.
+public enum RecordingStartPlan: Equatable, Sendable {
+    /// Record these sources now. `microphoneOnlyUntilExplained`: the setting includes Mac audio, but this recording
+    /// captures the microphone alone because the explainer has not been seen; the notice says so.
+    case record(CaptureSources, microphoneOnlyUntilExplained: Bool)
+    /// Transcribe is in front: hand over to the main window, which shows the explainer and then records.
+    case explainInWindow
+
+    /// - Parameters:
+    ///   - setting: this Mac's effective source (`AppSettings.effectiveRecordingSource`).
+    ///   - explained: the Mac audio explainer has been accepted once (`AppSettings.macAudioExplained`).
+    ///   - appActive: Transcribe is the app in front.
+    public static func withoutWindow(setting: CaptureSources, explained: Bool, appActive: Bool) -> RecordingStartPlan {
+        guard setting.includesSystemAudio, !explained else { return .record(setting, microphoneOnlyUntilExplained: false) }
+        return appActive ? .explainInWindow : .record(.microphone, microphoneOnlyUntilExplained: true)
+    }
 }

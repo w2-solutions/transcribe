@@ -364,6 +364,12 @@ public enum DictationHUD {
                    detail: bindings.toggleRecording.map { "Press \($0.display) again to stop" }, tone: .record, seconds: 2.5)
     }
 
+    /// A recording started from another app that captures the microphone alone, because the Mac audio explainer has
+    /// not been seen yet (`RecordingStartPlan`). The shortcut's and the menu bar's.
+    public static let meetingStartedMicrophoneOnly = HUDMessage(
+        symbol: "record.circle.fill", title: "Recording started",
+        detail: RecordingSourceCopy.microphoneOnlyUntilExplained, tone: .record, seconds: 4)
+
     public static let meetingSaved = HUDMessage(symbol: "checkmark.circle", title: "Recording saved",
                                                 detail: "Transcribing on this Mac", seconds: 2.5)
 

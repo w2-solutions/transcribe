@@ -81,6 +81,13 @@ struct MacRootView: View {
                     explainerSources = nil
                     startRecording(sources: request.sources)
                 },
+                onMicrophoneOnly: {
+                    // The opt-out: Microphone becomes this Mac's setting, and the explainer stays unseen for the day
+                    // Mac audio is chosen again.
+                    env.settings.recordingSource = .microphone
+                    explainerSources = nil
+                    startRecording(sources: .microphone)
+                },
                 onCancel: { explainerSources = nil })
         }
         .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: [.audio, .movie],
