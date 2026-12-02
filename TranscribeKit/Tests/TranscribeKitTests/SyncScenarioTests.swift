@@ -85,7 +85,7 @@ extension SyncSuites {
         @Test func moveToAFolder() async throws {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }
-            let folder = try t.b.store.createFolder(name: "Work")
+            let folder = try t.b.store.createTag(name: "Work")
             try t.b.store.move(recordingID: t.r1, toFolder: folder)
             await t.settleBoth()
             #expect(t.a.recording(t.r1)?.folder?.id == folder && t.a.recording(t.r1)?.folder?.name == "Work")

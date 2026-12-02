@@ -56,9 +56,13 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Always-on listening is on on this device (`settings.alwaysOn`): the built-in microphone stays on and the last hour
     /// of sound is kept, so no privacy line may say the app listens only while recording.
     public var alwaysOn: Bool
+    /// iPhone only: this build's speech models are not files in the app but a download from Apple (the asset pack,
+    /// `.claude/rules/iphone-models-pack.md`), so no line may say that nothing is downloaded. Ignored on the Mac.
+    public var modelsDownloaded: Bool
 
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
-                updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false) {
+                updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false,
+                modelsDownloaded: Bool = false) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -67,6 +71,7 @@ public struct DeviceCopy: Sendable, Equatable {
         self.macAudio = macAudio
         self.audioSyncOn = audioSyncOn && syncOn
         self.alwaysOn = alwaysOn
+        self.modelsDownloaded = modelsDownloaded
     }
 
     private var noun: String { platform.noun }
@@ -292,11 +297,11 @@ public struct DeviceCopy: Sendable, Equatable {
 
     /// Settings → Privacy explanation.
     public var privacyDetail: String {
-        let claudeLine = " Claude on this Mac can read your transcripts and speaker names, and what it reads is sent to Anthropic."
+        let claudeLine = " Claude on this Mac can read your transcripts, tags and speaker names, and what it reads is sent to Anthropic."
         if syncOn {
             let base = (audioSyncOn
-                ? "Audio, transcripts, speaker labels, folders and voice profiles sync through your private iCloud. Speech is processed on each device."
-                : "Transcripts, speaker labels, folders and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
+                ? "Audio, transcripts, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
+                : "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
                 + macAudioLine + alwaysOnLine
             if claudeOn { return base + claudeLine + updateLine + " Transcribe shares nothing else." }
             if isMac { return base + updateLine + " Nothing is shared with anyone else." }
@@ -304,7 +309,7 @@ public struct DeviceCopy: Sendable, Equatable {
             return base + " If you let Claude read transcripts on your Mac, synced transcripts can be read there too."
         }
         if cloudCopyKept {
-            return "Sync is off. Transcripts, speaker labels, folders, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
+            return "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
                 + macAudioLine + alwaysOnLine + (claudeOn ? claudeLine : "") + updateLine
         }
         if claudeOn {
@@ -324,9 +329,13 @@ public struct DeviceCopy: Sendable, Equatable {
     }
 
     /// Speech models screen, intro. On a Mac that updates itself the models do arrive over the network, inside an app
-    /// update, so it says that instead of "Nothing is downloaded".
+    /// update, so it says that instead of "Nothing is downloaded". An iPhone build whose models are an asset pack
+    /// downloads them from Apple, once, and says so.
     public var modelsIntro: String {
-        updatesAvailable && isMac
+        if modelsDownloaded && !isMac {
+            return "These download once from Apple, with Transcribe or the first time it opens. After that, speech and speakers are processed on this \(noun), even offline. They download again only when the models change."
+        }
+        return updatesAvailable && isMac
             ? "These come with Transcribe. Speech and speakers are processed on this Mac, even offline. They are never downloaded on their own; they change only with an app update."
             : "These come with Transcribe. Speech and speakers are processed on this \(noun), even offline. Nothing is downloaded."
     }
@@ -376,13 +385,14 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Library empty state.
     public var libraryEmptyHint: String {
         isMac
-            ? "Click New Recording to record a conversation. Speakers are separated when you stop."
-            : "Tap the red button to record a conversation. Speakers are separated when you stop."
+            ? "Click the record button or press ⌘N to record a conversation. Speakers are separated when you stop."
+            : "Tap the record button to record a conversation. Speakers are separated when you stop."
     }
 
-    /// A folder with nothing in it yet.
-    public func emptyFolder(_ name: String) -> String {
-        "Nothing in \(name) yet. \(isMac ? "Control-click" : "Touch and hold") a recording to move it here."
+    /// A tag filter that matches no recording. A recording can have many tags, so this says how to add one, not move
+    /// anything; it names no gesture, since the tag picker opens from several places on both platforms.
+    public func emptyTag(_ name: String) -> String {
+        "Nothing tagged \(name) yet. Add tags from a recording's menu or its transcript."
     }
 
     /// Voice profile with no recordings.

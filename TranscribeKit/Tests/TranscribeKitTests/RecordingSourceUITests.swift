@@ -17,11 +17,14 @@ struct RecordingSourceSettingsTests {
         return defaults
     }
 
-    @Test func microphoneByDefaultAndRemembered() {
+    /// Redesign §5.10: a Mac that never chose records Both; a choice is remembered.
+    @Test func bothByDefaultAndRemembered() {
         let defaults = freshDefaults()
         let settings = AppSettings(defaults: defaults)
-        #expect(settings.recordingSource == .microphone)
+        #expect(settings.recordingSource == .both)
         #expect(!settings.macAudioExplained)
+        settings.recordingSource = .microphone
+        #expect(AppSettings(defaults: defaults).recordingSource == .microphone)
         settings.recordingSource = .both
         settings.macAudioExplained = true
         #expect(defaults.string(forKey: "settings.recordingSource") == "both")
@@ -35,7 +38,9 @@ struct RecordingSourceSettingsTests {
         #expect(CaptureSources.allCases.map(\.rawValue) == ["microphone", "both", "macAudio"])
         let defaults = freshDefaults()
         defaults.set("somethingElse", forKey: "settings.recordingSource")
-        #expect(AppSettings(defaults: defaults).recordingSource == .microphone, "an unknown value reads as the microphone")
+        #expect(AppSettings(defaults: defaults).recordingSource == AppSettings.defaultRecordingSource,
+                "an unknown value reads as the default")
+        #expect(AppSettings.defaultRecordingSource == .both)
     }
 
     @Test func effectiveSourceIsTheMicrophoneWithoutMacAudio() {
@@ -53,9 +58,32 @@ struct RecordingSourceCopyTests {
         #expect(CaptureSources.allCases.map(RecordingSourceCopy.title) == ["Microphone", "Microphone and Mac audio", "Mac audio only"])
         #expect(RecordingSourceCopy.sourceLine(.both) == "Recording the microphone and Mac audio")
         #expect(RecordingSourceCopy.footnote
-                == "Mac audio records calls and other apps' sound. Use headphones with both, so the other side isn't recorded twice. Let people know you're recording.")
-        #expect(RecordingSourceCopy.explainerBody.contains("Screen & System Audio Recording"))
-        #expect(RecordingSourceCopy.explainerBody.contains("never your screen"))
+                == "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.")
+        #expect(RecordingSourceCopy.footnote(.both) == RecordingSourceCopy.footnote)
+        #expect(RecordingSourceCopy.footnote(.microphone)
+                == "New recordings use the microphone only. Let people know you're recording.",
+                "never says Mac audio is recorded when the default is the microphone")
+        #expect(RecordingSourceCopy.footnote(.macAudio)
+                == "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.")
+        #expect(RecordingSourceCopy.pickerTitle == "Default source")
+        #expect(RecordingSourceCopy.recordTitle == "Record")
+        #expect(RecordingSourceCopy.recordHelp(.both) == "Record (Microphone and Mac audio) ⌘N")
+        #expect(RecordingSourceCopy.recordDisabledWhileDictating == "Finish dictating first.")
+        #expect(RecordingSourceCopy.needsOKNotice == "Mac audio needs a one-time OK")
+        #expect(RecordingSourceCopy.needsOKHelp == "Click to allow Mac audio in new recordings.")
+    }
+
+    /// Redesign §3.5.4: the explainer's wording and its three buttons.
+    @Test func explainer() {
+        #expect(RecordingSourceCopy.explainerTitle == "Record your Mac's audio too")
+        #expect(RecordingSourceCopy.explainerBody == "New recordings include the sound of calls and other apps as well as your microphone. macOS will ask to let Transcribe record your Mac's audio. It's listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone's audio.")
+        #expect(RecordingSourceCopy.explainerFootnote == "Let people know you're recording. You can change this any time from the record button's menu.")
+        #expect([RecordingSourceCopy.explainerCancel, RecordingSourceCopy.explainerMicrophoneOnly,
+                  RecordingSourceCopy.explainerContinue] == ["Cancel", "Microphone Only", "Continue"])
+        for text in [RecordingSourceCopy.explainerBody, RecordingSourceCopy.explainerFootnote]
+            + CaptureSources.allCases.map(RecordingSourceCopy.footnote) {
+            #expect(!text.contains("—"), "no em dashes")
+        }
     }
 
     @Test func notices() {

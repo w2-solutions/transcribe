@@ -9,10 +9,11 @@
 #   BUILD_NUMBER    CFBundleVersion; must be higher than the last upload of this version
 #                   (default: UTC date and time, e.g. 202611240412)
 #   ARCHIVE         an existing .xcarchive to upload instead of building one
-#   TRANSCRIBE_MODELS  "bundle" (default): the speech models ship in the app. "pack" (prototype,
-#                   .claude/rules/iphone-models-pack.md): the app ships without them and loads them from the
-#                   Apple-hosted asset pack of scripts/models.lock, which must already be uploaded and processed
-#                   (scripts/models-pack.sh), or the build cannot transcribe.
+#   TRANSCRIBE_MODELS  "pack" (default, adopted 2026-12-02; .claude/rules/iphone-models-pack.md): the app ships
+#                   without the speech models and loads them from the Apple-hosted asset pack of
+#                   scripts/models.lock, so an update does not download them again. The pack must already be
+#                   uploaded and ready, or the build cannot transcribe: the build is refused unless its id is the
+#                   one in scripts/models-pack.live. "bundle": the models ship in the app (the fallback).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,11 +22,12 @@ ASC_KEY_ID=${ASC_KEY_ID:-93Y2L9PKNY}
 ASC_ISSUER_ID=${ASC_ISSUER_ID:-b275da4d-ed99-4de7-a5ae-8a8d8254e803}
 ASC_KEY_PATH=${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}
 BUILD_NUMBER=${BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}
-MODELS=${TRANSCRIBE_MODELS:-bundle}
+MODELS=${TRANSCRIBE_MODELS:-pack}
 MODEL_SETTINGS=()
 case "$MODELS" in
   bundle) ;;
-  pack) MODEL_SETTINGS=(TRANSCRIBE_MODELS=pack TRANSCRIBE_MODELS_PACK="$(./scripts/models-pack.sh id)") ;;
+  pack) ./scripts/models-pack.sh check-live
+        MODEL_SETTINGS=(TRANSCRIBE_MODELS=pack TRANSCRIBE_MODELS_PACK="$(./scripts/models-pack.sh id)") ;;
   *) echo "error: TRANSCRIBE_MODELS must be bundle or pack, not $MODELS" >&2; exit 2 ;;
 esac
 WORK=${WORK:-${TMPDIR:-/tmp}/transcribe-testflight}

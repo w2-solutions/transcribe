@@ -41,7 +41,7 @@ struct TranscriptPagerTests {
         let header = """
         Team sync
         id: 7D1C0A2E-6F7B-4C55-9B1A-2E0F1D3C4B5A
-        recorded: 2026-11-18T14:31:00+11:00 · length 3:00:00 · on Mac · language: en
+        recorded: 2026-11-18T14:31:00+11:00 · length 3:00:00 · on Mac · tags: Work · language: en
         speakers:
         - Liam: the user; named by the user
         - Karan (auto): recognised automatically by voice; not confirmed by the user
@@ -65,6 +65,28 @@ struct TranscriptPagerTests {
         #expect(page.contains("\n- …and ") && page.contains(" more\n"))
         #expect(page.contains("\n- Person number 1 with a long name: named by the user\n"))
         #expect(page.split(separator: "\n").first!.count <= TranscriptPager.titleLimit + 1)
+    }
+
+    /// The header names the recording's tags, kept short so many or long tag names never crowd out the speakers: at
+    /// most `headerTagLimit` names, each cut to `tagNameLimit` characters, then how many more there are.
+    @Test func headerTagsAreKeptShort() throws {
+        let tags = (1...30).map { "Tag \($0) " + String(repeating: "x", count: 80) }
+        let many = (1...200).map { MCPSpeaker(key: "S\($0)", ordinal: $0, name: "Person number \($0) with a long name",
+                                              status: .named) }
+        let t = F.transcript([F.turn(0, "S1", 0, 3, "Hello")], speakers: many, title: String(repeating: "Long title ", count: 100),
+                             tags: tags)
+        let page = try F.page(t, [:])
+        let header = page.components(separatedBy: "\n\n[")[0]
+        #expect(header.count <= TranscriptPager.headerBudget)
+        let recorded = try #require(page.split(separator: "\n").first { $0.hasPrefix("recorded: ") })
+        let cut = String(tags[0].prefix(RecordingListFormatter.tagNameLimit)) + "…"
+        #expect(recorded.contains(" · tags: \(cut), "))
+        #expect(recorded.contains(" (+20 more) · language: en"))
+        #expect(recorded.components(separatedBy: "…").count - 1 == RecordingListFormatter.headerTagLimit)
+        #expect(page.contains("\n- Person number 1 with a long name: named by the user\n"))
+        // No tags, no field.
+        let bare = try F.page(F.transcript([F.turn(0, "S1", 0, 3, "Hello")], tags: []), [:])
+        #expect(!bare.contains("tags:") && bare.contains("· on Mac · language: en\n"))
     }
 
     @Test func singleHugeTurnIsSplitByWords() throws {

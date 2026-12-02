@@ -1,4 +1,5 @@
 import Foundation
+import TranscribeCore
 
 /// The Mac's menu bar item (Mac only): the logo's bars, with a record dot beside them while a meeting records, or a
 /// hollow ring while always-on listens, and a short menu. Pure, so its rules are tested here; `MacMenuBar` in the Mac
@@ -89,10 +90,13 @@ public enum MenuBarCopy {
     public static let settings = "Settings…"
     public static let quit = "Quit Transcribe"
 
-    /// The HUD after New Recording in the menu with another app in front. Unlike the shortcut's
-    /// (`DictationHUD.meetingStarted`) it names no key, since none was pressed.
-    public static let recordingStarted = HUDMessage(symbol: "record.circle.fill", title: "Recording started",
-                                                    tone: .record, seconds: 2.5)
+    /// The HUD after New Recording in the menu with another app in front: "Recording started" and the source
+    /// ("Microphone and Mac audio."). Unlike the shortcut's (`DictationHUD.meetingStarted`) it names no key, since none
+    /// was pressed.
+    public static func recordingStarted(source: CaptureSources) -> HUDMessage {
+        HUDMessage(symbol: "record.circle.fill", title: "Recording started",
+                   detail: RecordingSourceCopy.title(source) + ".", tone: .record, seconds: 2.5)
+    }
 
     // MARK: Always-on
 

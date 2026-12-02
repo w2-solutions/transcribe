@@ -3,9 +3,9 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Recording window (§5): the shared `RecordingView` in its own single window, so the library stays usable while
-/// recording. Closing the window (or the view's Minimise button) only hides it; the recording keeps running and the
-/// main window's toolbar shows the recording pill to bring it back.
+/// The Recording window (redesign §3.6): the shared `RecordingView` in its own single window (420 × 540 by default,
+/// at least 380 × 440, no title bar), so the library stays usable while recording. Closing the window (or the view's
+/// Hide button) only hides it; the recording keeps running and the main window's toolbar live strip brings it back.
 struct MacRecordingWindow: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -16,7 +16,7 @@ struct MacRecordingWindow: View {
 
     var body: some View {
         RecordingView()
-            .frame(minWidth: 480, minHeight: 620)
+            .frame(minWidth: 380, minHeight: 440)
             .accessibilityIdentifier(AX.Mac.recordingWindow)
             // The shared view finishes with `showTranscript`; on the Mac that selects the recording in the list.
             .onChange(of: router.path) { _, path in

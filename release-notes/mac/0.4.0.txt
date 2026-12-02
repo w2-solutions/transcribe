@@ -1,0 +1,11 @@
+Transcribe has a new look on the Mac and the iPhone, with a new app icon that has light and dark versions.
+
+Tags replace folders, and your folders become tags. A recording can have several tags, each tag has an emoji, and the list can be grouped by tag with sections you can collapse. Favourites are gone; use a tag instead.
+
+Search by person, tag, date, time of day and keyword. Type, or pick from Person, Tag and When under the search field. A keyword shows where it was said.
+
+Each speaker has a colour in the transcript, and you can change a person's colour in Voices. Click a title to rename a recording, click a line to play from there, and copy a transcript with speakers and times.
+
+On the Mac, the record button is at the bottom of the list and Settings is at the bottom of the sidebar. New recordings include your Mac's audio as well as the microphone, unless you have already chosen otherwise. Transcribe explains this before the first one, and Microphone Only leaves Mac audio out.
+
+Update Transcribe on every device that syncs with iCloud. Until you do, an older version shows only one tag for each recording, as a folder. Once a device has 0.4.0, its library can't be opened by an older version.

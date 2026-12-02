@@ -3,8 +3,10 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The floating bottom layer of a ready transcript (§6.4 "Player", "Copy"): the Copy glass capsule above the
-/// glass `PlayerBar`, 12 pt from the screen edges.
+/// The transcript's one floating bottom slot (redesign §2.3.5), never two things at once: the player bar while the
+/// audio is here and nothing records, "Playback is off while recording" while a recording runs, or the audio banner
+/// (where the audio is, with Download Now or Try Again) while the audio is not on this device. When the file lands the
+/// slot crossfades to the player. A tap on a turn that cannot play pulses the slot once (`pulse`).
 struct TranscriptPlayer: View {
     let audioURL: URL
     let peaks: [Float]
@@ -12,47 +14,57 @@ struct TranscriptPlayer: View {
     let turns: [Turn]
     let marks: [TimeInterval]
     let slotForKey: (SpeakerKey) -> Int?
-    let showsCopy: Bool
-    /// False while a recording runs (§6.4: playback would fight capture for the audio session).
+    /// False while a recording runs (playback would fight capture for the audio session).
     var showsPlayer: Bool = true
-    /// False when the audio is not on this device (not in iCloud, not downloaded yet, or not syncing here): no player at
-    /// all; the transcript shows `AudioBanner`.
-    var hasAudio: Bool = true
-    let onCopy: () -> Void
+    /// The audio's state: anything but `canPlay` shows the audio banner in the slot.
+    let audio: RecordingAudioState
+    let recordingID: UUID
+    /// Bumped when a tapped turn could not play: the slot pulses once (scale 1.03 over 0.2 s; none under Reduce Motion).
+    var pulse: Int = 0
+    /// The user moved the playhead (drag, tap, skip or VoiceOver adjust) to this time; follow playback scrolls there.
+    var onScrub: (TimeInterval) -> Void = { _ in }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 12) {
-            if showsCopy {
-                GlassCapsuleButton("Copy", systemImage: "doc.on.doc", height: 44, action: onCopy)
-                    .glassCapsuleCompact()
-                    .accessibilityLabel("Copy transcript")
-                    .accessibilityIdentifier(AX.Transcript.copyButton)
-                    .padding(.trailing, 4)
-            }
-            if !hasAudio {
-                EmptyView()
+        Group {
+            if !audio.canPlay {
+                AudioBanner(state: audio, recordingID: recordingID)
+                    .transition(.opacity)
             } else if showsPlayer {
                 // The bar count follows the scrubber's measured width (PlayerBar), so Dynamic Type never
                 // pushes the waveform under the buttons.
                 let covering = Self.coveringTurns(turns, duration: duration)
-                LivePlayerBar(audioURL: audioURL, fallbackDuration: duration, marks: marks,
+                LivePlayerBar(audioURL: audioURL, fallbackDuration: duration, marks: marks, onScrub: onScrub,
                               bars: { [peaks, duration, slotForKey] count in
                                   WaveformBars.bars(peaks: peaks, count: count, duration: duration, turns: covering,
                                                     slotForKey: slotForKey, fallback: DS.Colour.ink)
                               })
                     .frame(height: DS.Size.playerHeight)
+                    .transition(.opacity)
             } else {
-                // Copy stays available while a recording runs; only playback is off.
                 Text("Playback is off while recording")
                     .font(DS.Typo.meta)
                     .foregroundStyle(DS.Colour.secondary)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.trailing, 8)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 36)
+                    .glassEffect(.regular, in: .capsule)
+                    .frame(maxWidth: .infinity)
                     .accessibilityIdentifier("player.offWhileRecording")
             }
         }
-        // Full width, so Copy keeps to the trailing edge even with no player under it (audio not on this device).
-        .frame(maxWidth: .infinity, alignment: .trailing)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: audio.canPlay)
+        .keyframeAnimator(initialValue: 1.0, trigger: pulse) { content, scale in
+            content.scaleEffect(scale)
+        } keyframes: { _ in
+            if reduceMotion || pulse == 0 {
+                LinearKeyframe(1.0, duration: 0.01)
+            } else {
+                CubicKeyframe(1.03, duration: 0.1)
+                CubicKeyframe(1.0, duration: 0.1)
+            }
+        }
+        .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.bottom, 2)
     }
@@ -76,6 +88,7 @@ private struct LivePlayerBar: View {
     let audioURL: URL
     let fallbackDuration: TimeInterval
     let marks: [TimeInterval]
+    let onScrub: (TimeInterval) -> Void
     let bars: (Int) -> [WaveformBars.Bar]
     @Environment(AppEnvironment.self) private var env
 
@@ -92,7 +105,7 @@ private struct LivePlayerBar: View {
                       ensureLoaded()
                       if player.playingClipID != nil { player.play() } else { player.toggle() }
                   },
-                  onSeek: { t in ensureLoaded(); player.seek(to: t) },
+                  onSeek: { t in ensureLoaded(); player.seek(to: t); onScrub(t) },
                   onCycleRate: { player.cycleRate() })
     }
 

@@ -15,6 +15,7 @@ struct RootView: View {
                     case .voices: VoicesView()
                     case .voice(let id): VoiceDetailView(profileID: id)
                     case .settings: SettingsView()
+                    case .settingsPage(let page): SettingsPageView(page: page)
                     case .modelSettings: ModelSettingsView()
                     case .language: LanguagePickerView()
                     case .attributions: AttributionsView()
@@ -48,7 +49,11 @@ struct RootView: View {
         .task {
             await env.onLaunch()
             if let route = env.config.route {
-                LaunchRouting.apply(await LaunchRouting.resolve(route, env: env), router: router, env: env)
+                if let page = LaunchRouting.settingsPage(route) {
+                    LaunchRouting.apply(page: page, router: router)
+                } else {
+                    LaunchRouting.apply(await LaunchRouting.resolve(route, env: env), router: router, env: env)
+                }
             }
         }
     }
