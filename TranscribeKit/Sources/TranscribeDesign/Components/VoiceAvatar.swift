@@ -1,7 +1,9 @@
 import SwiftUI
 
 public struct VoiceAvatar: View {
-    public enum Style: Sendable { case filled, unnamed }  // unnamed: 1.5 pt dashed amber ring + person glyph (amber text)
+    /// unnamed: a 1.5 pt dashed ring in the voice's slot colour (`tertiary` with no slot) around a `secondary` person
+    /// glyph, no fill: an unnamed voice reads as not saved yet, never as a warning.
+    public enum Style: Sendable { case filled, unnamed }
     let initial: String
     let slot: Int?
     let style: Style
@@ -10,6 +12,13 @@ public struct VoiceAvatar: View {
     public init(initial: String, slot: Int?, style: Style = .filled, diameter: CGFloat = 44) {
         self.initial = initial; self.slot = slot; self.style = style; self.diameter = diameter
     }
+
+    private var unnamedRing: Color {
+        guard let slot else { return DS.Colour.tertiary }
+        return SpeakerPalette.colour(slot: slot).dot.opacity(a11y.increaseContrast ? 1 : 0.7)
+    }
+
+    private let a11y = DesignAccessibility()
 
     public var body: some View {
         Group {
@@ -26,11 +35,11 @@ public struct VoiceAvatar: View {
             case .unnamed:
                 // Outline only (no fill), like the dashed "Speaker N" chip: unnamed voices read as not yet saved.
                 Circle().fill(Color.clear)
-                    .overlay { Circle().strokeBorder(DS.Colour.unnamed, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) }
+                    .overlay { Circle().strokeBorder(unnamedRing, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])) }
                     .overlay {
                         Image(systemName: "person")
                             .font(.system(size: diameter * 0.45, weight: .medium))
-                            .foregroundStyle(SpeakerPalette.unnamed.text)
+                            .foregroundStyle(DS.Colour.secondary)
                     }
             }
         }
@@ -101,6 +110,7 @@ public struct VoiceRingAvatar: View {
             VoiceAvatar(initial: "L", slot: 0)
             VoiceAvatar(initial: "K", slot: 1)
             VoiceAvatar(initial: "", slot: nil, style: .unnamed)
+            VoiceAvatar(initial: "", slot: 2, style: .unnamed)
         }
         VoiceRingAvatar(initial: "K", slot: 1, sampleCount: 2)
         VoiceRingAvatar(initial: "L", slot: 0, sampleCount: 3)

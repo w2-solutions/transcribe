@@ -121,7 +121,11 @@ struct CKRecordCodecTests {
             }
             let back = try #require(try codec.decode(try overTheWire(ck)))
             #expect(back.id == record.id)
-            #expect(back.fields == record.fields, "\(record.id.recordName)")
+            // A recording whose tags were never written here (V6 `tagIDs` nil) sends nothing for them, and an absent
+            // list reads back empty; both hash the same, as missing (`SyncSchema.values`).
+            var expected = record.fields
+            if record.id.type == .recording, expected["tagIDs"] == .null { expected["tagIDs"] = .strings([]) }
+            #expect(back.fields == expected, "\(record.id.recordName)")
             #expect(SyncSchema.hashes(back) == SyncSchema.hashes(record))
             #expect(back.systemFields != nil)
         }
@@ -244,6 +248,80 @@ struct CKRecordCodecTests {
     @Test func theSchemaSeedFillsCaptureSource() {
         let speaker = CloudSchemaSeeder.records().first { $0.id.type == .speaker }
         #expect(speaker?.fields["captureSource"] == .string("seed"))
+    }
+
+    // MARK: V6 tags
+
+    /// `tagIDs` (V6) is an encrypted string list in the recording record and round-trips as sent.
+    @Test func tagIDsRoundTrip() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        #expect(CKRecordCodec.kinds(.recording)["tagIDs"] == .strings)
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs"])
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let tags = [UUID(), UUID()].map(\.uuidString).sorted()
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("Standup"), "tagIDs": .strings(tags),
+                                                                 "sv": .int(1)]))
+        #expect(saved.encryptedValues.object(forKey: "tagIDs") as? [String] == tags)
+        #expect(saved["tagIDs"] == nil)   // never a plain value
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields["tagIDs"] == .strings(tags))
+        #expect(SyncSchema.hashes(back)[SyncSchema.Group.tags] != nil)
+    }
+
+    /// A V6 device that never wrote a recording's tags (it fetched the recording before it upgraded) projects
+    /// `tagIDs: .null`. Its edits must never clear the list another device set, so the null is not sent at all.
+    @Test func aNullTagIDsIsNeverSentAsAClear() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("A"), "tagIDs": .strings([UUID().uuidString]),
+                                                                 "sv": .int(1)]))
+        let update = try codec.encode(SyncRecord(id: id, fields: ["title": .string("B"), "tagIDs": .null, "folderID": .null,
+                                                                  "sv": .int(1)],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("tagIDs"))
+        #expect(update.changedKeys().contains("title"))
+        #expect(update.changedKeys().contains("folderID"))   // other nulls still clear
+    }
+
+    /// Removing the last tag is a value of its own (`SyncSchema.noTagsMarker`), sent and kept like any list, so it
+    /// reaches every device; an absent field (an older build's record) reads back as an empty list, which hashes as
+    /// missing, so it is never mistaken for the clear.
+    @Test func removingTheLastTagSendsTheMarkerAndAnAbsentListIsMissing() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["tagIDs": .strings([UUID().uuidString]), "sv": .int(1)]))
+        let cleared = try codec.encode(SyncRecord(id: id, fields: ["tagIDs": .strings([SyncSchema.noTagsMarker]), "sv": .int(1)],
+                                                  systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(cleared.changedKeys().contains("tagIDs"))
+        #expect(cleared.encryptedValues.object(forKey: "tagIDs") as? [String] == [SyncSchema.noTagsMarker])
+        let back = try #require(try codec.decode(try overTheWire(cleared)))
+        #expect(back.fields["tagIDs"] == .strings([SyncSchema.noTagsMarker]))
+        #expect(SyncSchema.hashes(back)[SyncSchema.Group.tags] != nil)
+        let absent = try #require(try codec.decode(try overTheWire(try codec.encode(SyncRecord(id: id, fields: ["sv": .int(1)])))))
+        #expect(absent.fields["tagIDs"] == .strings([]))
+        #expect(SyncSchema.hashes(absent)[SyncSchema.Group.tags] == nil)
+    }
+
+    /// An update from 0.3.8 (before tags) rebuilds the record from its system fields and sets only the fields it knows,
+    /// its folder move included: `tagIDs` is neither sent nor cleared, so CloudKit keeps the server's list.
+    @Test func anOlderBuildsUpdateNeverTouchesTagIDs() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let tags = [UUID().uuidString]
+        let fields: [String: SyncValue] = ["title": .string("A"), "folderID": .string(tags[0]), "tagIDs": .strings(tags),
+                                           "sv": .int(1)]
+        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
+        var older = fields
+        older.removeValue(forKey: "tagIDs")
+        older["folderID"] = .string(UUID().uuidString)
+        let update = try codec.encode(SyncRecord(id: id, fields: older, systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("tagIDs"))
+        #expect(update.changedKeys().contains("folderID"))
+    }
+
+    @Test func theSchemaSeedFillsTagIDs() {
+        let recording = CloudSchemaSeeder.records().first { $0.id.type == .recording }
+        #expect(recording?.fields["tagIDs"] == .strings(["seed"]))
     }
 
     /// Seeding Development defines the `DictationWord` type with every field (an empty list would leave its field out).

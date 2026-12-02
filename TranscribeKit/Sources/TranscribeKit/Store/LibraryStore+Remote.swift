@@ -97,6 +97,16 @@ extension LibraryStore {
             r.isFavourite = v["isFavourite"]?.boolValue ?? false
         case (.recording(let r), G.folder):
             r.folder = resolve("folderID", v, &unresolved) { id in try? self.folder(id) }
+        case (.recording(let r), G.tags):
+            // V6. A missing list is unknown, never a clear: a record an older build (0.3.8) created has no such
+            // field, and a device that never wrote the recording's tags never sends one. So nil stays nil (the tags
+            // follow the folder) and a list this device holds is kept (`RemoteApplier.merge` sends it back). A clear
+            // arrives as `SyncSchema.noTagsMarker`, which is not an id, so it reads as an empty list. Ids of tags
+            // that have not arrived are kept, and noted so they can expire (`noteMissingTags`).
+            guard let list = v["tagIDs"]?.stringsValue else { break }
+            let ids = Self.sortedIDs(list.compactMap(UUID.init(uuidString:)))
+            if r.tagIDs != ids { r.tagIDs = ids }
+            noteMissingTags(of: r, unresolved: &unresolved)
         case (.recording(let r), G.result):
             r.duration = v["duration"]?.doubleValue ?? 0
             r.noSpeech = v["noSpeech"]?.boolValue ?? false
@@ -259,6 +269,31 @@ extension LibraryStore {
         return String(flat.prefix(200))
     }
 
+    // MARK: Tags not arrived
+
+    /// The `unresolved` key under which a recording's tag ids with no tag here are kept (comma-separated, sorted). Not
+    /// a link field: the ids stay in `tagIDs` and are projected from there. `RemoteApplier.finishFetch` forgets the
+    /// ids whose tag arrived and drops from the list the ones still missing after `unresolvedLinkLifetime`, as it
+    /// drops a link (a tag deleted while another device was adding it there, by a device that never syncs again).
+    static let missingTagsKey = "tagIDs"
+
+    /// Notes which of the recording's tag ids have no tag on this device (or forgets the note when none are missing).
+    func noteMissingTags(of r: Recording, unresolved: inout [String: String]) {
+        let missing = missingTagIDs(of: r)
+        if missing.isEmpty {
+            unresolved.removeValue(forKey: Self.missingTagsKey)
+        } else {
+            unresolved[Self.missingTagsKey] = missing.map(\.uuidString).joined(separator: ",")
+        }
+    }
+
+    /// The recording's explicit tag ids that have no tag on this device, sorted.
+    func missingTagIDs(of r: Recording) -> [UUID] {
+        guard let ids = r.tagIDs, !ids.isEmpty else { return [] }
+        let index = (try? tagIndex()) ?? [:]
+        return Self.sortedIDs(ids.filter { index[$0] == nil })
+    }
+
     // MARK: Link resolution
 
     /// Sets a link whose target has now arrived. Returns false when the target is still missing.
@@ -327,7 +362,11 @@ extension LibraryStore {
             n.profile?.negatives.removeAll { $0.id == n.id }
             context.delete(n)
         case .folder(let f):
-            for r in f.recordings { r.folder = nil }
+            // A tag deleted elsewhere leaves every list here too (`removeTagEverywhere`), with a new primary inside
+            // what is left; recordings are kept.
+            if (try? removeTagEverywhere(f.id)) == nil {
+                for r in f.recordings { r.folder = nil }
+            }
             context.delete(f)
         case .groupLabel(let l):
             l.profile?.groupLabels.removeAll { $0.id == l.id }

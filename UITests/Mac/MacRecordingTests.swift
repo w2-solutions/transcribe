@@ -1,7 +1,10 @@
 import XCTest
 
-/// The Mac Recording window: `empty` seed with the `newVoices` script (conversation B, two new voices).
-/// Closing or minimising the window keeps the recording running; the main window's toolbar pill brings it back.
+/// The Mac Recording window (redesign §3.5.2, §3.6): `empty` seed with the `newVoices` script (conversation B, two
+/// new voices), recording the microphone (`UITestApp` keeps old flows on it). Closing or hiding the window keeps the
+/// recording running; the toolbar's live strip (`mac.toolbar.recordingPill`) takes the record control's place, brings
+/// the window back and has its own stop button. After processing, the two new voices show as Speaker 1 and Speaker 2
+/// in the speakers line and on the turns, with nothing asking to name them.
 /// On the Mac the recording screen carries `AX.Mac.recordingWindow` (it replaces the shared `AX.Recording.screen`).
 final class MacRecordingTests: FlowTestCase {
     @MainActor private func startRecording() -> XCUIApplication {
@@ -16,17 +19,39 @@ final class MacRecordingTests: FlowTestCase {
     }
 
     @MainActor private func recordingWindow(_ app: XCUIApplication) -> XCUIElement {
-        app.windows["recording"]
+        app.windows.containing(.any, identifier: AX.Mac.recordingWindow).firstMatch
     }
 
-    @MainActor func testCloseWindowThenPillReopensThenStop() {
+    /// The finished recording: selected, finished in the list, two unnamed voices in the speakers line and on the
+    /// turns (the "2 new voices" banner is gone by design), and no question or banner about naming them.
+    @MainActor private func assertTwoQuietNewVoices(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.waitFor(AX.Transcript.screen, timeout: 15, file: file, line: line)
+        app.waitForFinished(card: 0, timeout: 15, file: file, line: line)
+        Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 15, file: file, line: line), equals: "Speaker 1",
+                   file: file, line: line)
+        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2", file: file, line: line)
+        XCTAssertFalse(app.element(AX.Transcript.speaker(3)).exists, "Two voices", file: file, line: line)
+        Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Speaker 1", file: file, line: line)
+        Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2", file: file, line: line)
+        XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No banner nags to name the voices",
+                       file: file, line: line)
+        XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "Nothing to ask", file: file, line: line)
+        app.assertCount(1, of: AX.Library.card, file: file, line: line)
+    }
+
+    @MainActor func testCloseWindowThenStripReopensThenStop() {
         let app = startRecording()
         let window = recordingWindow(app)
         XCTAssertTrue(window.exists, "The recording opens in its own window")
+        // While recording, the toolbar shows the live strip instead of the record control.
+        app.waitFor(AX.Mac.toolbarRecordingPill)
+        app.waitFor(AX.Mac.toolbarStop)
+        XCTAssertFalse(app.element(AX.Mac.toolbarRecordSourceMenu).exists, "The strip takes the record control's place")
         window.buttons[XCUIIdentifierCloseWindow].click()
         app.waitForGone(AX.Mac.recordingWindow)
 
-        // The recording keeps running: the main window shows the pill and the list shows it as recording.
+        // The recording keeps running: the strip brings the window back, and the list shows it recording.
+        Wait.value(app.waitFor(AX.Library.cardStatus(0)), equals: "recording")
         app.waitFor(AX.Mac.toolbarRecordingPill).click()
         app.waitFor(AX.Mac.recordingWindow)
         let elapsed = app.waitFor(AX.Recording.elapsed)
@@ -35,13 +60,10 @@ final class MacRecordingTests: FlowTestCase {
         app.element(AX.Recording.stopButton).click()
         app.waitForGone(AX.Mac.recordingWindow)
         app.waitForGone(AX.Mac.toolbarRecordingPill)
+        app.waitFor(AX.Mac.toolbarRecordSourceMenu)
 
         // Processing runs, then the new recording's transcript is selected in the main window.
-        app.waitFor(AX.Transcript.screen, timeout: 15)
-        Wait.label(app.element(AX.Transcript.newVoicesBanner), contains: "2 new voices", timeout: 15)
-        Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Speaker 1")
-        Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2")
-        app.assertCount(1, of: AX.Library.card)
+        assertTwoQuietNewVoices(app)
     }
 
     @MainActor func testMinimiseThenStopFromTheMenu() {
@@ -53,7 +75,59 @@ final class MacRecordingTests: FlowTestCase {
         // Stop Recording (⌘.) works with the window closed.
         app.shortcut(".")
         app.waitForGone(AX.Mac.toolbarRecordingPill, timeout: 15)
+        assertTwoQuietNewVoices(app)
+    }
+
+    /// The live strip's own stop button stops without the Recording window.
+    @MainActor func testToolbarStripStopButtonStops() {
+        let app = startRecording()
+        app.element(AX.Recording.minimiseButton).click()
+        app.waitForGone(AX.Mac.recordingWindow)
+        app.waitFor(AX.Mac.toolbarStop).click()
+        app.waitForGone(AX.Mac.toolbarRecordingPill, timeout: 15)
+        XCTAssertFalse(app.element(AX.Mac.recordingWindow).exists, "Stopping from the strip opens no window")
+        assertTwoQuietNewVoices(app)
+    }
+
+    /// The Recording window's ⋯ offers Language, Tags… and Discard Recording…; Discard asks, then keeps nothing.
+    @MainActor func testDiscardFromTheMoreMenu() {
+        let app = startRecording()
+        app.chooseFromPlainMenu(AX.Recording.moreButton, item: "Discard Recording…", id: AX.Recording.Menu.discard)
+        // Keep Recording first: nothing changes.
+        app.button(nil, title: "Keep Recording").click()
+        app.waitFor(AX.Mac.recordingWindow)
+        let elapsed = app.waitFor(AX.Recording.elapsed)
+        Wait.label(elapsed, changesFrom: elapsed.textValue, timeout: 5)
+
+        app.chooseFromPlainMenu(AX.Recording.moreButton, item: "Discard Recording…", id: AX.Recording.Menu.discard)
+        app.button(AX.Recording.discardConfirm, title: "Discard").click()
+        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
+        app.waitForGone(AX.Mac.toolbarRecordingPill, timeout: 15)
+        app.waitFor(AX.Library.emptyState)
+        app.assertCount(0, of: AX.Library.card)
+    }
+
+    /// Tags… while recording: the picker tags the recording that is still capturing.
+    @MainActor func testTagWhileRecording() {
+        let app = UITestApp.launch(seed: "library", script: "newVoices")
+        app.waitFor(AX.Mac.main, timeout: 20)
+        app.shortcut("n")
+        app.waitFor(AX.Mac.recordingWindow)
+        app.chooseFromPlainMenu(AX.Recording.moreButton, item: "Tags…", id: AX.Recording.Menu.tags)
+        app.waitFor(AX.Tags.sheet)
+        let personal = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'tags.option.' AND label == 'Personal'")).firstMatch
+        XCTAssertTrue(personal.waitForExistence(timeout: 5), "The picker lists the library's tags")
+        personal.click()
+        Wait.check(personal, "Personal applied") { $0.isSelected }
+        app.button(AX.Tags.done, title: "Done").click()
+        app.waitForGone(AX.Tags.sheet)
+
+        app.shortcut(".")
+        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
         app.waitFor(AX.Transcript.screen, timeout: 15)
-        Wait.label(app.element(AX.Transcript.newVoicesBanner), contains: "2 new voices", timeout: 15)
+        Wait.label(app.waitFor(AX.Transcript.tag(0), timeout: 15), equals: "Tag, Personal")
+        app.selectSidebarTag(named: "Personal")
+        app.assertCount(1, of: AX.Library.card)
     }
 }

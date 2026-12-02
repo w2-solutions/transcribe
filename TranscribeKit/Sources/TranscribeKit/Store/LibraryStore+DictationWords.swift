@@ -2,7 +2,7 @@ import Foundation
 import SwiftData
 import TranscribeCore
 
-/// The dictation word list (schema V6). Only these user actions write a word; dictation itself never reaches the
+/// The dictation word list (schema V7). Only these user actions write a word; dictation itself never reaches the
 /// store, and the app hands `DictationController` the list through `dictationVocabulary()`. Each method that changes
 /// something ends in one save, so sync's change detector sees it.
 extension LibraryStore {

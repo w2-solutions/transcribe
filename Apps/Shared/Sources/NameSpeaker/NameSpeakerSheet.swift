@@ -173,9 +173,11 @@ private struct NameSpeakerForm: View {
 
     @ViewBuilder private var subjectDot: some View {
         if model.subject.label == .unnamed || model.subject.label == .suggested {
+            // A voice not named yet keeps its slot colour (never amber): the dashed ring says "no name yet".
+            let palette = SpeakerPalette.colour(slot: model.subject.slot)
             Circle()
-                .fill(SpeakerPalette.unnamed.fill)
-                .overlay { Circle().strokeBorder(DS.Colour.unnamed, style: StrokeStyle(lineWidth: 1, dash: [2, 1.5])) }
+                .fill(palette.fill)
+                .overlay { Circle().strokeBorder(palette.dot, style: StrokeStyle(lineWidth: 1, dash: [2, 1.5])) }
                 .frame(width: 8, height: 8)
                 .accessibilityHidden(true)
         } else {
@@ -329,7 +331,7 @@ private struct NameSpeakerForm: View {
                 Text(speaker.name).lineLimit(1)
             }
             .scaledFont(size: 14, weight: .semibold, relativeTo: .subheadline)
-            .foregroundStyle(selected ? DS.Colour.ink : (speaker.hasName ? palette.text : DS.Colour.unnamedText))
+            .foregroundStyle(selected ? DS.Colour.ink : (speaker.hasName ? palette.text : DS.Colour.secondary))
             .padding(.leading, 14)
             .padding(.trailing, 16)
             .frame(minHeight: DS.Space.hit)
@@ -340,7 +342,7 @@ private struct NameSpeakerForm: View {
                     chipBackground(selected: false, fill: palette.fill)
                 } else {
                     Capsule(style: .continuous)
-                        .strokeBorder(DS.Colour.unnamed, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        .strokeBorder(palette.dot.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
                 }
             }
             .contentShape(Capsule())

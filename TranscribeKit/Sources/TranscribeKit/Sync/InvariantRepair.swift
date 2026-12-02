@@ -25,15 +25,17 @@ enum InvariantRepair {
             result.changed = true
         }
 
-        // 2. Folders whose names match case-insensitively merge into the oldest.
+        // 2. Folders (tags) whose names match case-insensitively merge into the oldest. Every recording's tag list
+        //    swaps the loser for the survivor, and its primary tag follows (`LibraryStore.retag`, which a rename onto a
+        //    taken name uses too), so lists written on any device reach the same result.
         let folders = try context.fetch(FetchDescriptor<Folder>())
         let byName = Dictionary(grouping: folders) { folderKey($0.name) }
         for (_, group) in byName where group.count > 1 {
             let sorted = group.sorted(by: older)
             let survivor = sorted[0]
             for loser in sorted.dropFirst() {
+                try store.retag(from: loser.id, to: survivor)
                 for r in Array(loser.recordings) { r.folder = survivor }
-                for r in try context.fetch(FetchDescriptor<Recording>()) where r.folder?.id == loser.id { r.folder = survivor }
                 context.delete(loser)
                 result.changed = true
             }

@@ -6,7 +6,7 @@ import TranscribeCore
 @testable import TranscribeFakes
 @testable import TranscribeKit
 
-/// The dictation word list in the library (schema V6): identity, limits, adding, deleting, learning a fix, undoing it
+/// The dictation word list in the library (schema V7): identity, limits, adding, deleting, learning a fix, undoing it
 /// and the engine's projection.
 @Suite("Dictation words: store")
 @MainActor

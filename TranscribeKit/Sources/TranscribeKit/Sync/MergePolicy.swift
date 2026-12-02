@@ -6,6 +6,11 @@ import TranscribeCore
 /// - A group this device has not changed since the base takes the server's value.
 /// - A group this device has changed keeps the local value (the device saving now wins), and is sent again.
 /// - The speaker's `rejected` group, changed on both sides, becomes the union of both sides.
+/// - The recording's `tags` group (V6), changed on both sides, becomes the union of both tag sets, so two devices
+///   tagging one recording never lose a tag. Only base hashes are kept, not base values, so a union cannot tell "removed
+///   here" from "never had": a tag removed on one device while another device changed the same recording's tags in the
+///   same sync window comes back (a resurrection, never a loss). A removal with no concurrent tag change on the other
+///   side takes the normal path and reaches every device.
 /// - The speaker's `stats` group, changed on both sides, keeps the local counts, and its `captureSource` becomes the
 ///   join of both sides (`SpeakerSource.joined`): a "Same as" on another device that made the speaker mixed is never
 ///   lost to a local recount.
@@ -22,7 +27,7 @@ enum MergePolicy {
         case takeServer
         /// Keep the local value; it is re-sent.
         case keepLocal
-        /// Both sides changed the `rejected` group: write the union.
+        /// Both sides changed a speaker's `rejected` group or a recording's `tags` group: write the union.
         case union
         /// Both sides changed a speaker's `stats` group: keep the local counts and join the two sources.
         case keepLocalJoinSource
@@ -55,6 +60,8 @@ enum MergePolicy {
             } else if l == b {
                 out[g] = .takeServer
             } else if g == SyncSchema.Group.rejected, type == .speaker, s != b {
+                out[g] = .union
+            } else if g == SyncSchema.Group.tags, type == .recording, s != b {
                 out[g] = .union
             } else if g == SyncSchema.Group.stats, type == .speaker, s != b {
                 out[g] = .keepLocalJoinSource

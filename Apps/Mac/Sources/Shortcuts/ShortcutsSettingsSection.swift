@@ -11,10 +11,9 @@ import TranscribeKit
 ///
 /// Seeing it hides the sidebar's permission note for good (`introSeen`). While it is on screen, permissions are read
 /// again every 2 s, so a grant made in System Settings shows here without a relaunch where macOS allows it. "On screen"
-/// is scroll visibility, not `onAppear`: Settings is a plain (not lazy) stack in a scroll view, so every section
-/// appears when the window opens, and this one sits below the fold.
+/// is scroll visibility inside the Shortcuts tab's scroll pane (`MacSettingsWindow`), which is on screen only while its
+/// tab is selected. Whatever asks for Shortcuts selects the tab (`MacSettingsNavigator`).
 struct ShortcutsSettingsSection: View {
-    @Environment(MacShortcuts.self) private var shortcuts
     @Environment(ShortcutSettings.self) private var settings
     @Environment(ShortcutCenter.self) private var center
     @Environment(ShortcutPermissions.self) private var permissions
@@ -22,51 +21,44 @@ struct ShortcutsSettingsSection: View {
     @State private var problemExpiry: Task<Void, Never>?
     @State private var isOnScreen = false
 
-    /// The `ScrollViewReader` id the section scrolls to when something asks for it (`revealSettingsSection`).
-    private static let anchor = "settings.shortcuts.anchor"
     static let problemLifetime: Duration = .seconds(6)
     /// How much of the section must be in the window to count as seen (it can be taller than the window).
     static let visibleThreshold = 0.25
 
     var body: some View {
-        ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: 0) {
-                SectionHeader(ShortcutCopy.sectionTitle).padding(.top, 14).padding(.bottom, 6)
-                    .id(Self.anchor)
-                SettingsCard {
-                    ForEach(ShortcutAction.allCases, id: \.self) { action in
-                        row(action)
-                    }
-                    Button { resetToDefaults() } label: {
-                        ValueRow(systemImage: "arrow.counterclockwise", tint: .neutral, title: ShortcutCopy.resetToDefaults,
-                                 value: nil, accessory: .none)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(settings.bindings == .defaults)
-                    .accessibilityIdentifier(AX.Shortcuts.reset)
+        VStack(alignment: .leading, spacing: 0) {
+            SettingsSectionHeader(ShortcutCopy.sectionTitle)
+            SettingsCard {
+                ForEach(ShortcutAction.allCases, id: \.self) { action in
+                    row(action)
                 }
-                if let problem {
-                    note(problem, id: AX.Shortcuts.problem, colour: DS.Colour.destructive)
+                Button { resetToDefaults() } label: {
+                    ValueRow(systemImage: "arrow.counterclockwise", tint: .neutral, title: ShortcutCopy.resetToDefaults,
+                             value: nil, accessory: .none)
                 }
-                DictationWordsSettings()
-                if showsPermissions {
-                    permissionsCard
-                }
-                note(ShortcutCopy.keyboardNote, id: AX.Shortcuts.keyboardNote)
-                note(ShortcutCopy.privacy, id: AX.Shortcuts.privacy)
+                .buttonStyle(.plain)
+                .disabled(settings.bindings == .defaults)
+                .accessibilityIdentifier(AX.Shortcuts.reset)
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(AX.Shortcuts.section)
-            .onAppear { reveal(proxy) }
-            .onChange(of: shortcuts.revealSettingsSection) { _, _ in reveal(proxy) }
-            .onScrollVisibilityChange(threshold: Self.visibleThreshold) { visible in
-                isOnScreen = visible
-                if visible, !settings.introSeen { settings.introSeen = true }
+            if let problem {
+                note(problem, id: AX.Shortcuts.problem, colour: DS.Colour.destructive)
             }
-            .task(id: isOnScreen) {
-                guard isOnScreen else { return }
-                await center.refreshWhileVisible()
+            DictationWordsSettings()
+            if showsPermissions {
+                permissionsCard
             }
+            note(ShortcutCopy.keyboardNote, id: AX.Shortcuts.keyboardNote)
+            note(ShortcutCopy.privacy, id: AX.Shortcuts.privacy)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Shortcuts.section)
+        .onScrollVisibilityChange(threshold: Self.visibleThreshold) { visible in
+            isOnScreen = visible
+            if visible, !settings.introSeen { settings.introSeen = true }
+        }
+        .task(id: isOnScreen) {
+            guard isOnScreen else { return }
+            await center.refreshWhileVisible()
         }
     }
 
@@ -211,16 +203,6 @@ struct ShortcutsSettingsSection: View {
             try? await Task.sleep(for: Self.problemLifetime)
             guard !Task.isCancelled else { return }
             problem = nil
-        }
-    }
-
-    private func reveal(_ proxy: ScrollViewProxy) {
-        guard shortcuts.revealSettingsSection else { return }
-        shortcuts.revealSettingsSection = false
-        Task {
-            // After the window has laid out the screen it just opened.
-            await Task.yield()
-            withAnimation(.snappy) { proxy.scrollTo(Self.anchor, anchor: .top) }
         }
     }
 

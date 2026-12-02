@@ -51,7 +51,7 @@ public struct LearnedFix: Sendable, Equatable {
     }
 }
 
-/// The dictation word list's rules (schema V6 `DictationWord`): identity, limits and how aliases are kept.
+/// The dictation word list's rules (schema V7 `DictationWord`): identity, limits and how aliases are kept.
 public enum DictationWordRules {
     /// The most words the list holds. Adding a new word to a full list is refused; learning an alias never is.
     public static let maxWords = 300

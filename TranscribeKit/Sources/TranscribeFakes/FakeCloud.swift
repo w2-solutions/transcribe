@@ -152,6 +152,21 @@ public actor FakeCloud {
         databases[account] = db
     }
 
+    /// Updates a record as another device's save would (`modify`'s field rules, no change-tag check): a field added
+    /// after its group was agreed (`SyncSchema.addedFields`) that the save leaves out or sends null keeps the server's
+    /// value. So a record without `tagIDs` here is an older build (0.3.8, before tags) re-saving the record, which
+    /// never touches the field on CloudKit either; `inject` is a create from scratch, which has no such field.
+    public func injectUpdate(account: String, _ record: SyncRecord) {
+        var db = databases[account] ?? Database()
+        db.zoneExists = true
+        let fields = Self.saving(record, over: db.records[record.id.recordName]?.fields)
+        db.nextTag += 1
+        db.records[record.id.recordName] = Stored(fields: fields, tag: db.nextTag)
+        db.seq += 1
+        db.changed[record.id.recordName] = db.seq
+        databases[account] = db
+    }
+
     /// Deletes a record as another device would.
     public func injectDelete(account: String, _ id: SyncRecordID) {
         guard var db = databases[account] else { return }
@@ -247,7 +262,9 @@ public actor FakeCloud {
 
     /// The fields a save leaves on the server, as CloudKit and `CKRecordCodec.encode` do: a field added after its
     /// group was agreed (`SyncSchema.addedFields`) is never sent while null, so the server keeps the value it had
-    /// (review 2026-11-26). Every other field is sent with each save and replaces the server's.
+    /// (review 2026-11-26), and a save by an older build, which lacks the field, keeps it the same way. Every other
+    /// field is sent with each save and replaces the server's (V6 `tagIDs` after the last tag was removed is a value,
+    /// `SyncSchema.noTagsMarker`, so it replaces too).
     static func saving(_ record: SyncRecord, over existing: [String: SyncValue]?) -> [String: SyncValue] {
         var fields = record.fields
         for name in SyncSchema.addedFields(record.id.type) where (fields[name] ?? .null) == .null {

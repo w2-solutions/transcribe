@@ -358,11 +358,20 @@ public enum DictationHUD {
     /// A shortcut pressed before the app has finished launching.
     public static let notReady = HUDMessage(symbol: "hourglass", title: "Transcribe is starting…", seconds: 1.5)
 
-    /// The meeting shortcut started a recording while another app was in front.
-    public static func meetingStarted(bindings: ShortcutBindings) -> HUDMessage {
-        HUDMessage(symbol: "record.circle.fill", title: "Recording started",
-                   detail: bindings.toggleRecording.map { "Press \($0.display) again to stop" }, tone: .record, seconds: 2.5)
+    /// The meeting shortcut started a recording while another app was in front: "Recording started" and "Microphone
+    /// and Mac audio. Press fn Z again to stop." (no key bound: "Microphone and Mac audio.").
+    public static func meetingStarted(bindings: ShortcutBindings, source: CaptureSources) -> HUDMessage {
+        let sourceTitle = RecordingSourceCopy.title(source) + "."
+        return HUDMessage(symbol: "record.circle.fill", title: "Recording started",
+                          detail: bindings.toggleRecording.map { "\(sourceTitle) Press \($0.display) again to stop." } ?? sourceTitle,
+                          tone: .record, seconds: 2.5)
     }
+
+    /// A shortcut or the menu bar item started a recording with another app in front before Mac audio was explained,
+    /// so it records the microphone only; a click opens Transcribe, where the explainer can be answered.
+    public static let recordingMicrophoneFallback = HUDMessage(symbol: "mic.fill", title: "Recording the microphone",
+                                                               detail: "Open Transcribe once to add Mac audio.",
+                                                               tone: .record, seconds: 4, action: .openApp)
 
     public static let meetingSaved = HUDMessage(symbol: "checkmark.circle", title: "Recording saved",
                                                 detail: "Transcribing on this Mac", seconds: 2.5)

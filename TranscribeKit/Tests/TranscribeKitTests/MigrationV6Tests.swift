@@ -7,14 +7,16 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// Opens the committed V5 library (`Fixtures/V5Library`, written by `V5FixtureWriter`; 0.3.4 to 0.3.8 run V5 on the
-/// iPhone and the Mac) under schema V6. Nothing may be lost, capture sources and group labels included, the sync state
-/// must come through byte for byte so the upgrade sends nothing, the word list starts empty, and the one-time pre-V6
-/// backup is taken exactly once. Older libraries reach V6 through `MigrationTests` and `MigrationV3Tests` to
-/// `MigrationV5Tests`.
-@Suite("Store migration to V6")
+/// iPhone and the Mac) under the current schema, through V6, where folders become tags. Nothing may be lost, the sync
+/// state must come through byte for byte so the upgrade sends nothing, every folder reads as a tag and every recording
+/// in a folder as tagged with it, and the upgrade writes no `tagIDs`. The one-time backup is taken exactly once. Older
+/// libraries reach it through `MigrationTests`, `MigrationV3Tests`, `MigrationV4Tests` and `MigrationV5Tests`; the
+/// current version's own checks (the marker, a fresh install) are in `MigrationV7Tests`.
+@Suite("Store migration through V6")
 @MainActor
 struct MigrationV6Tests {
     typealias Manifest = V5FixtureWriter.Manifest
+    typealias ID = V5FixtureWriter.ID
 
     /// A temp folder holding a copy of the V5 fixture's store files, and its manifest.
     func copyV5Fixture() throws -> (root: URL, storeURL: URL, manifest: Manifest) {
@@ -25,18 +27,22 @@ struct MigrationV6Tests {
         for name in try fm.contentsOfDirectory(atPath: source.path) where name.hasPrefix("Library.store") {
             try fm.copyItem(at: source.appendingPathComponent(name), to: root.appendingPathComponent(name))
         }
-        let manifest = try V4FixtureWriter.decoder.decode(Manifest.self, from: Data(contentsOf: source.appendingPathComponent("manifest.json")))
+        let manifest = try V5FixtureWriter.decoder.decode(Manifest.self, from: Data(contentsOf: source.appendingPathComponent("manifest.json")))
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The current schema's entity hashes.
+    /// The frozen V6 schema's entity hashes (the current schema's are `MigrationV7Tests.v7VersionHashes()`).
     static func v6VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV6.self))
     }
 
-    func store(_ context: ModelContext, root: URL, channel: String = CaptureChannel.mac) -> LibraryStore {
-        LibraryStore(context: context, paths: AppPaths(root: root), deviceIdentity: FixedDeviceIdentity("mac"),
+    func store(_ context: ModelContext, root: URL, channel: String = CaptureChannel.iphone) -> LibraryStore {
+        LibraryStore(context: context, paths: AppPaths(root: root), deviceIdentity: FixedDeviceIdentity("phone"),
                      clock: .frozen(Seeds.Dates.d), localChannel: channel)
+    }
+
+    func recordings(_ context: ModelContext) throws -> [UUID: Recording] {
+        Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<Recording>()).map { ($0.id, $0) })
     }
 
     // MARK: V5 → V6
@@ -51,41 +57,38 @@ struct MigrationV6Tests {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             let context = container.mainContext
 
-            // Every manifest row round-trips through the current (V6) types, sources, labels and sync rows included.
+            // Every manifest row round-trips through the current types, labels and sync rows included.
             let readBack = try Self.manifest(context)
             #expect(readBack == expected)
-            #expect(expected.base.counts.syncRecords == 16 && expected.captureSources.count == 2)
+            #expect(expected.counts.syncRecords == 22 && expected.counts.folders == 3)
 
-            // The typed accessors read the kept bookkeeping and sources as before.
+            // The typed accessors read the kept bookkeeping as before.
             let rows = try context.fetch(FetchDescriptor<SyncRecordState>())
-            let mustMerge = try #require(rows.first { $0.entityID == V5FixtureWriter.ID.liamMac })
+            let mustMerge = try #require(rows.first { $0.entityID == ID.liamMac })
             #expect(mustMerge.mustMergeWithServer && mustMerge.pending == .save && !mustMerge.baseHashes.isEmpty)
-            let unresolved = try #require(rows.first { $0.entityID == V5FixtureWriter.ID.speakerB2 })
-            #expect(unresolved.unresolvedLinks == ["profileID": V5FixtureWriter.ID.unresolvedProfile.uuidString])
-            #expect(rows.first { $0.entityID == V5FixtureWriter.ID.deletedSample }?.pending == .delete)
+            let d = try #require(rows.first { $0.entityID == ID.recordingD })
+            #expect(d.unresolvedLinks == ["folderID": ID.unresolvedFolder.uuidString])
+            #expect(rows.first { $0.entityID == ID.deletedSample }?.pending == .delete)
             let account = try #require(try context.fetch(FetchDescriptor<SyncAccountState>()).first)
             #expect(account.engineState == V5FixtureWriter.engineState && account.pausedReason == nil)
-            // Its tokens came from a build without dictation words, so the one-off word fetch is still to run.
-            #expect(account.dictationWordsReplayed == nil)
-            let speakers = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<RecordingSpeaker>()).map { ($0.id, $0) })
-            #expect(speakers[V5FixtureWriter.ID.speakerB1]?.source == .mic && speakers[V5FixtureWriter.ID.speakerB2]?.source == .system)
-            #expect(speakers[V5FixtureWriter.ID.speakerA1]?.captureSource == nil)
 
-            // The word list starts empty.
-            #expect(try context.fetchCount(FetchDescriptor<DictationWord>()) == 0)
+            // The V5 field survives; the V6 field starts unwritten everywhere.
+            let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>())
+            #expect(speakers.first { $0.id == ID.speakerC1 }?.source == .system)
+            #expect(try context.fetch(FetchDescriptor<Recording>()).allSatisfy { $0.tagIDs == nil })
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a V6 store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v6VersionHashes()))
+        // The store on disk is now a store of the current schema, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
 
-    /// V6 adds a new model and one field on the account row (which never syncs), so every record's projected hashes
-    /// still equal the base hashes the V5 build agreed
-    /// with the server, speakers with a capture source and labels included. A full scan right after the upgrade
-    /// queues only what was already pending.
+    /// V6 adds a recording field that is nil for every V5 recording, and V7 only a new model, so every record's projected
+    /// hashes still equal the base hashes the V5 build agreed with the server (folders, the unresolved folder link and the system speaker
+    /// included). A full scan right after the upgrade queues only what was already pending. When the recording's sync
+    /// fields gain `tagIDs`, nil must not change them.
     @Test func upgradeQueuesNothingToSync() async throws {
         let (root, storeURL, _) = try copyV5Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -100,40 +103,187 @@ struct MigrationV6Tests {
             #expect(RecordProjector.hashes(e, unresolved: row.unresolvedLinks) == row.baseHashes, "\(row.recordName)")
             compared[id.type, default: 0] += 1
         }
-        #expect(compared.values.reduce(0, +) == 15)
-        #expect(compared[.speaker] == 4 && compared[.groupLabel] == 1)
+        #expect(compared.values.reduce(0, +) == 21)
+        #expect(compared[.recording] == 4 && compared[.folder] == 3 && compared[.speaker] == 6 && compared[.groupLabel] == 1)
 
         let detector = ChangeDetector(store: store(context, root: root), clock: .frozen(Seeds.Dates.d))
         let outcome = try await detector.fullScan()
         #expect(outcome.massDelete == nil)
-        #expect(outcome.saves == [SyncRecordID(type: .sample, entityID: V5FixtureWriter.ID.liamMac)])
-        #expect(outcome.deletes == [SyncRecordID(type: .sample, entityID: V5FixtureWriter.ID.deletedSample)])
-        #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 16)
+        #expect(outcome.saves == [SyncRecordID(type: .sample, entityID: ID.liamMac)])
+        #expect(outcome.deletes == [SyncRecordID(type: .sample, entityID: ID.deletedSample)])
+        #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 22)
     }
 
-    @Test func v6AddsTheWordEntityAndTheReplayMarker() throws {
+    @Test func v6AddsOnlyTheRecordingField() throws {
         let (root, storeURL, _) = try copyV5Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        let hashes = try MigrationTests.versionHashes(at: storeURL)
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
+        // The frozen V6 schema against the frozen V5 schema.
+        let hashes = try Self.v6VersionHashes()
         let v5 = try V5FixtureWriter.v5VersionHashes()
-        #expect(hashes == (try Self.v6VersionHashes()))
-        #expect(Set(hashes.keys) == Set(v5.keys).union(["DictationWord"]))
-        // Every V5 entity is exactly as it was, except the account row, which gains one optional field.
-        for (entity, hash) in v5 where entity != "SyncAccountState" { #expect(hashes[entity] == hash, "\(entity)") }
-        #expect(hashes["SyncAccountState"] != v5["SyncAccountState"])
-        let fields = { (schema: Schema) in
-            Dictionary(uniqueKeysWithValues: (schema.entitiesByName["SyncAccountState"]?.attributes ?? []).map { ($0.name, $0.isOptional) })
+        #expect(Set(hashes.keys) == Set(v5.keys))
+        // Only the recording (a new attribute) changed shape; the tag is the V5 folder entity exactly as it was.
+        for (entity, hash) in v5 where entity != "Recording" { #expect(hashes[entity] == hash, "\(entity)") }
+        #expect(hashes["Recording"] != v5["Recording"])
+        #expect(hashes["Folder"] == v5["Folder"])
+    }
+
+    // MARK: Folders become tags
+
+    @Test func foldersReadAsTagsAndTheUpgradeWritesNoTags() throws {
+        let (root, storeURL, expected) = try copyV5Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let context = container.mainContext
+
+        // Every folder is a tag, empty ones included.
+        let tags = try context.fetch(FetchDescriptor<TranscribeKit.Tag>())
+        #expect(Set(tags.map(\.id)) == Set(expected.folders.map(\.id)))
+        #expect(Set(tags.map(\.name)) == ["Work", "Clients", "Empty"])
+
+        let r = try recordings(context)
+        let a = try #require(r[ID.recordingA]), b = try #require(r[ID.recordingB]), c = try #require(r[ID.recordingC])
+        let d = try #require(r[ID.recordingD]), queued = try #require(r[ID.queued])
+        // A recording that was in folder F reports tags [F], with F as its primary tag.
+        #expect(a.tags.map(\.id) == [ID.work] && a.effectiveTagIDs == [ID.work] && a.primaryTag?.id == ID.work)
+        #expect(c.tags.map(\.name) == ["Clients"] && c.tagIDSet == [ID.clients] && c.hasTag(ID.clients))
+        // No folder, no tags; a folder that has not arrived shows no tag yet.
+        #expect(b.tags.isEmpty && b.effectiveTagIDs.isEmpty)
+        #expect(d.tags.isEmpty && d.tagIDSet.isEmpty)
+        #expect(queued.tags.isEmpty)
+        // Nothing was written: every recording's tags are derived from its folder.
+        #expect(r.values.allSatisfy { $0.tagIDs == nil })
+        #expect(!context.hasChanges)
+
+        // Counts and grouping read the derived tags; the empty tag has no recordings and no section.
+        let all = Array(r.values)
+        #expect(LibraryQuery.tagCounts(all) == [ID.work: 1, ID.clients: 1])
+        let sections = LibraryQuery.groupedByTag(LibraryQuery().apply(to: all), tags: tags)
+        #expect(sections.map { $0.tag?.name } == ["Clients", "Work", nil])
+        #expect(sections.last?.recordings.map(\.id) == [ID.queued, ID.recordingD, ID.recordingB])
+        #expect(LibraryQuery(filter: .tag(ID.clients)).apply(to: all).map(\.id) == [ID.recordingC])
+
+        // When D's folder arrives and its link resolves (sync sets the folder), D reads as tagged with it.
+        let late = TranscribeKit.Tag(id: ID.unresolvedFolder, name: "Late", createdAt: V5FixtureWriter.date(day: 20, hour: 7, minute: 0))
+        context.insert(late)
+        d.folder = late
+        #expect(d.tags.map(\.id) == [ID.unresolvedFolder] && d.tagIDs == nil)
+    }
+
+    @Test func tagIDsRoundTripAndAnEmptyListIsNotNil() throws {
+        let (root, storeURL, _) = try copyV5Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let arriving = UUID(uuidString: "F6000000-0000-4000-8000-0000000000AA")!
+        do {
+            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+            let r = try recordings(container.mainContext)
+            r[ID.recordingA]?.tagIDs = [ID.clients, ID.work, arriving]
+            r[ID.recordingC]?.tagIDs = []
+            try container.mainContext.save()
         }
-        let before = fields(Schema(versionedSchema: TranscribeSchemaV5.self))
-        let after = fields(Schema(versionedSchema: TranscribeSchemaV6.self))
-        #expect(after.filter { before[$0.key] == nil } == ["dictationWordsReplayed": true])
-        #expect(after.filter { before[$0.key] != nil } == before)
+        let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let r = try recordings(container.mainContext)
+        let a = try #require(r[ID.recordingA]), c = try #require(r[ID.recordingC])
+        #expect(a.tagIDs == [ID.clients, ID.work, arriving])
+        // A tag that has not arrived is kept and skipped when shown; tags show by name.
+        #expect(a.tags.map(\.name) == ["Clients", "Work"])
+        // [] is a real "no tags", even while the legacy folder still says Clients.
+        #expect(c.tagIDs == [] && c.tags.isEmpty && c.folder?.id == ID.clients)
+        #expect(r[ID.recordingB]?.tagIDs == nil)
+    }
+
+    @Test func theStoreTagsAnUpgradedLibrary() throws {
+        let (root, storeURL, _) = try copyV5Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let context = container.mainContext
+        let s = store(context, root: root, channel: CaptureChannel.mac)
+
+        // Adding a tag to a derived recording writes the full set and keeps its folder as the primary tag.
+        try s.addTag(ID.work, toRecording: ID.recordingC)
+        var r = try recordings(context)
+        #expect(r[ID.recordingC]?.tagIDs == [ID.work, ID.clients].sorted { $0.uuidString < $1.uuidString })
+        #expect(r[ID.recordingC]?.folder?.id == ID.clients)
+        // The folder that already exists is the tag: no duplicate is made.
+        #expect(try s.createTag(name: " work ") == ID.work)
+        #expect(try context.fetchCount(FetchDescriptor<TranscribeKit.Tag>()) == 3)
+        // Deleting a tag that a derived recording is in clears its folder and leaves it unwritten.
+        try s.deleteTag(id: ID.empty)
+        try s.deleteTag(id: ID.work)
+        r = try recordings(context)
+        #expect(r[ID.recordingA]?.folder == nil && r[ID.recordingA]?.tagIDs == nil && r.count == 5)
+        #expect(r[ID.recordingC]?.tagIDs == [ID.clients] && r[ID.recordingC]?.folder?.id == ID.clients)
+    }
+
+    /// D was put in a folder whose record has not arrived (its link waits in the sync row). A tag edit there keeps that
+    /// folder as a tag and as the pending primary, so it is still sent as D's folder, and D carries both tags once the
+    /// folder arrives and the fetch resolves the link (review 2026-11-30: the edit used to replace the folder).
+    @Test func aTagEditKeepsAFolderThatHasNotArrived() async throws {
+        let (root, storeURL, _) = try copyV5Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let context = container.mainContext
+        let s = store(context, root: root)
+        let g = try s.createTag(name: "G")
+        try s.addTag(g, toRecording: ID.recordingD)
+        let d = try #require(try recordings(context)[ID.recordingD])
+        #expect(d.tagIDSet == [ID.unresolvedFolder, g])
+        #expect(d.folder == nil)
+        let detector = ChangeDetector(store: s, clock: .frozen(Seeds.Dates.d))
+        let row = try #require(try detector.stateRow(named: SyncRecordID(type: .recording, entityID: ID.recordingD).recordName))
+        #expect(row.unresolvedLinks["folderID"] == ID.unresolvedFolder.uuidString)
+        let fields = RecordProjector.fields(.recording(d), unresolved: row.unresolvedLinks)
+        #expect(fields["folderID"] == .string(ID.unresolvedFolder.uuidString))
+        #expect(fields["tagIDs"] == .strings([ID.unresolvedFolder.uuidString, g.uuidString]))   // the primary first
+        // Removing G again leaves the folder's tag, never nothing.
+        try s.removeTag(g, fromRecording: ID.recordingD)
+        #expect(d.tagIDSet == [ID.unresolvedFolder] && d.folder == nil)
+        try s.addTag(g, toRecording: ID.recordingD)
+
+        context.insert(TranscribeKit.Tag(id: ID.unresolvedFolder, name: "Late", createdAt: V5FixtureWriter.date(day: 20, hour: 7, minute: 0)))
+        let applier = RemoteApplier(store: s, detector: detector, clock: .frozen(Seeds.Dates.d), modelKey: nil)
+        try applier.finishFetch(touchedProfiles: [])
+        #expect(d.folder?.id == ID.unresolvedFolder)
+        #expect(Set(d.tags.map(\.name)) == ["Late", "G"])
+        #expect(row.unresolvedLinks.isEmpty)
+    }
+
+    // MARK: Older libraries
+
+    @Test func v4ToV6ReadsFoldersAsTags() throws {
+        let (root, storeURL, expected) = try MigrationV5Tests().copyV4Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        do {
+            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+            let all = try container.mainContext.fetch(FetchDescriptor<Recording>())
+            #expect(all.count == expected.counts.recordings && all.allSatisfy { $0.tagIDs == nil })
+            let a = try #require(all.first { $0.id == V4FixtureWriter.ID.recordingA })
+            #expect(a.tags.map(\.name) == ["Work"])
+        }
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
+    }
+
+    @Test func v3ToV6ReadsFoldersAsTags() throws {
+        let (root, storeURL, expected) = try MigrationV4Tests().copyV3Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        do {
+            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+            let all = try container.mainContext.fetch(FetchDescriptor<Recording>())
+            #expect(all.count == expected.counts.recordings && all.allSatisfy { $0.tagIDs == nil })
+            let foldered = expected.recordings.filter { $0.folderID != nil }
+            #expect(!foldered.isEmpty)
+            for row in foldered {
+                #expect(all.first { $0.id == row.id }?.tags.map(\.id) == [row.folderID!])
+            }
+        }
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
     }
 
     // MARK: Backup and marker
 
-    @Test func backupOnceAndMarkerV6() throws {
+    /// A V5 store (a device that never ran a V6 build) is backed up once, as the current version's backup.
+    @Test func v5BackupIsTakenOnceBeforeTheFirstOpen() throws {
         let (root, storeURL, _) = try copyV5Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
@@ -150,83 +300,53 @@ struct MigrationV6Tests {
 
         let backup = ModelContainerFactory.backupURL(storeURL: storeURL)
         let marker = ModelContainerFactory.markerURL(storeURL: storeURL)
-        #expect(backup.lastPathComponent == "Library.pre-v6-backup.store" && marker.lastPathComponent == "Library.schema-v6")
-        #expect(ModelContainerFactory.currentVersion == 6)
+        let current = ModelContainerFactory.currentVersion
+        #expect(backup.lastPathComponent == "Library.pre-v\(current)-backup.store" && marker.lastPathComponent == "Library.schema-v\(current)")
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("Library.schema-v6").path))
         #expect(!fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: marker.path))
 
         do {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
+            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 5)
         }
         #expect(try Data(contentsOf: backup) == fixtureBytes)
         #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-wal").path))
         #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
-        // The backup is the V5 store as it was, still openable by a V5 build.
+        // The backup is the V5 store as it was, still openable by a V5 build (0.3.8).
         #expect(try MigrationTests.versionHashes(at: backup) == (try V5FixtureWriter.v5VersionHashes()))
-        #expect(try String(contentsOf: marker, encoding: .utf8) == "6.0.0\n")
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "\(current).0.0\n")
         let backupAfterFirst = try Data(contentsOf: backup)
 
-        // Opening again (now a V6 store) takes no new backup.
+        // Opening again (now a store of the current schema) takes no new backup.
         do {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
+            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 5)
         }
         #expect(try Data(contentsOf: backup) == backupAfterFirst)
         #expect(fm.fileExists(atPath: marker.path))
         for (name, bytes) in leftAlone { #expect(try Data(contentsOf: root.appendingPathComponent(name)) == bytes, "\(name)") }
     }
 
-    @Test func freshInstallTakesNoBackup() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("v6-fresh-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        let paths = AppPaths(root: root)
-        try paths.prepare()
-        do { _ = try ModelContainerFactory.make(inMemory: false, url: paths.storeURL) }
-        #expect(try String(contentsOf: ModelContainerFactory.markerURL(storeURL: paths.storeURL), encoding: .utf8) == "6.0.0\n")
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL).path))
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL, suffix: "-wal").path))
-        #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v6VersionHashes()))
-    }
-
-    // MARK: The new model
-
-    /// A word saved into an upgraded store reads back field for field, its aliases in learned order.
-    @Test func dictationWordRoundTripsInAnUpgradedStore() throws {
-        let (root, storeURL, _) = try copyV5Fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let id = UUID(uuidString: "D6000000-0000-4000-8000-000000000001")!
-        let learned = [V4FixtureWriter.date(day: 29, hour: 10, minute: 0), V4FixtureWriter.date(day: 29, hour: 10, minute: 5)]
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            let context = container.mainContext
-            let word = DictationWord(id: id, key: "niamh", text: "Niamh", now: V4FixtureWriter.date(day: 29, hour: 9, minute: 0))
-            context.insert(word)
-            word.aliases = ["Neve", "Neeve"]
-            word.aliasLearnedAt = learned
-            word.editedAt = V4FixtureWriter.date(day: 29, hour: 9, minute: 30)
-            try context.save()
-        }
-        let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-        let words = try reopened.mainContext.fetch(FetchDescriptor<DictationWord>())
-        #expect(words.count == 1)
-        let word = try #require(words.first)
-        #expect(word.id == id && word.key == "niamh" && word.text == "Niamh")
-        #expect(word.aliases == ["Neve", "Neeve"] && word.aliasLearnedAt == learned)
-        #expect(word.createdAt == V4FixtureWriter.date(day: 29, hour: 9, minute: 0))
-        #expect(word.editedAt == V4FixtureWriter.date(day: 29, hour: 9, minute: 30))
-    }
-
     // MARK: Manifest read with the current types
 
     /// The same rows `V5FixtureWriter.readManifest` reads with the V5 types, read through the current aliases.
     static func manifest(_ context: ModelContext) throws -> Manifest {
-        var base = try MigrationV5Tests.manifest(context)
-        base.schemaVersion = "\(TranscribeSchemaV5.versionIdentifier)"
-        var sources: [String: String] = [:]
-        for s in try context.fetch(FetchDescriptor<RecordingSpeaker>()) {
-            if let source = s.captureSource { sources[s.id.uuidString] = source }
-        }
-        return Manifest(base: base, captureSources: sources)
+        let base = try MigrationV5Tests.manifest(context)
+        let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>()).sorted { $0.id.uuidString < $1.id.uuidString }
+        return Manifest(
+            schemaVersion: "\(TranscribeSchemaV5.versionIdentifier)",
+            modelKey: base.modelKey, counts: base.counts, stages: base.stages, profiles: base.profiles,
+            samples: base.samples, negatives: base.negatives,
+            speakers: speakers.map {
+                .init(id: $0.id, recordingID: $0.recording?.id, key: $0.key, ordinal: $0.ordinal, colourSlot: $0.colourSlot,
+                      label: $0.labelRaw, profileID: $0.profile?.id, suggestedProfileID: $0.suggestedProfileID,
+                      rejectedProfileIDs: $0.rejectedProfileIDs, nameSnapshot: $0.nameSnapshot, cleanSeconds: $0.cleanSeconds,
+                      totalSeconds: $0.totalSeconds, turnCount: $0.turnCount, matchScore: $0.matchScore, matchMargin: $0.matchMargin,
+                      vector: $0.vectorData?.base64EncodedString(), embeddingModelKey: $0.embeddingModelKey,
+                      vectorCoherence: $0.vectorCoherence, matchTrace: $0.matchTraceData?.base64EncodedString(),
+                      captureSource: $0.captureSource)
+            },
+            recordings: base.recordings, folders: base.folders, syncRecords: base.syncRecords,
+            syncAccounts: base.syncAccounts, groupLabels: base.groupLabels)
     }
 }

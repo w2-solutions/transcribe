@@ -20,13 +20,17 @@ final class MacShortcutsTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
 
-        // The app menu's Shortcuts…, after Settings, opens Settings at the section.
+        // Settings was last on another tab (General): the app menu's Shortcuts…, after Settings, still opens it at the
+        // Shortcuts tab.
+        app.openSettings(tab: "general")
+        app.closeSettingsWindow()
         app.menuBars.menuBarItems["Transcribe"].click()
         let item = app.menuBars.menuItems["Shortcuts…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "No Shortcuts… in the app menu")
         item.click()
         app.waitFor(AX.Settings.screen)
         app.waitFor(AX.Shortcuts.section)
+        XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at Shortcuts, not General")
 
         Wait.value(app.scrollTo(recorder(.toggleRecording)), equals: "Function Z")
         Wait.value(app.scrollTo(recorder(.dictateHold)), equals: "Function X")
@@ -135,6 +139,44 @@ final class MacShortcutsTests: FlowTestCase {
         app.assertCount(1, of: AX.Library.card)
     }
 
+    /// With Transcribe in front, the meeting shortcut is like ⌘N (redesign §0): on a Mac set to the default,
+    /// microphone and Mac audio, it explains Mac audio first, then records both.
+    @MainActor func testSimulatedMeetingShortcutInFrontExplainsMacAudioFirst() {
+        let app = UITestApp.launch(seed: "empty", script: "newVoices", macAudio: "granted", appDefaultSource: true,
+                                   extraEnvironment: Self.simulated)
+        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.Library.emptyState)
+
+        simulate(app, "Start or Stop Recording")
+        app.waitFor(AX.MacAudioExplainer.sheet)
+        XCTAssertFalse(app.element(AX.Mac.recordingWindow).exists, "Nothing records before the answer")
+        app.button(AX.MacAudioExplainer.continueButton, title: "Continue").click()
+        app.waitForGone(AX.MacAudioExplainer.sheet)
+        app.waitFor(AX.Mac.recordingWindow)
+        Wait.label(app.waitFor(AX.Recording.source), equals: "Recording the microphone and Mac audio")
+        XCTAssertFalse(app.element(AX.Mac.sidebarMacAudioNote).exists, "Explained in front: no one-time OK notice")
+
+        simulate(app, "Start or Stop Recording")
+        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
+        app.waitFor(AX.Transcript.screen, timeout: 15)
+        app.assertCount(1, of: AX.Library.card)
+    }
+
+    /// While a dictation runs the record control is disabled; it comes back once the dictation ends.
+    @MainActor func testRecordControlIsDisabledWhileDictating() {
+        let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
+        app.waitFor(AX.Mac.main, timeout: 20)
+        let control = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
+        Wait.enabled(control, true)
+
+        simulate(app, "Dictate Hands-free")
+        Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
+        Wait.enabled(control, false)
+        simulate(app, "Cancel Dictation (Esc)")
+        Wait.label(app.element(AX.Dictation.hudTitle), equals: "Cancelled")
+        Wait.enabled(control, true)
+    }
+
     /// Always-on is the microphone's standby, never its owner: the meeting shortcut still starts a recording while it
     /// listens, always-on pauses for it, and listens again once it stops.
     @MainActor func testSimulatedMeetingShortcutStartsWhileAlwaysOnListens() {
@@ -235,7 +277,7 @@ final class MacShortcutsTests: FlowTestCase {
         dictate(app)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.fixedSentence)
 
-        app.shortcut(",")
+        app.openSettings(tab: "shortcuts")
         app.waitFor(AX.Shortcuts.section)
         Wait.label(app.scrollTo(AX.DictationWords.word(0)), equals: "Maeve, heard as move")
         Wait.switchState(app.scrollTo(AX.DictationWords.learnToggle), on: true)
@@ -254,7 +296,7 @@ final class MacShortcutsTests: FlowTestCase {
         dictate(app)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
 
-        app.shortcut(",")
+        app.openSettings(tab: "shortcuts")
         app.waitFor(AX.Shortcuts.section)
         app.scrollTo(AX.DictationWords.footer)
         XCTAssertFalse(app.element(AX.DictationWords.word(0)).exists, "Undo left the word in the list")
@@ -306,8 +348,7 @@ final class MacShortcutsTests: FlowTestCase {
     @MainActor private func openShortcutsSettings() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
-        app.shortcut(",")
-        app.waitFor(AX.Settings.screen)
+        app.openSettings(tab: "shortcuts")
         app.waitFor(AX.Shortcuts.section)
         return app
     }

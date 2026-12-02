@@ -502,7 +502,7 @@ public final class LibraryStore: LibraryStoring {
         deleteSpeakers(of: r)
         let slots = ColourAssigner.assign(drafts.map { ColourRequest(key: $0.key, ordinal: $0.ordinal, profileSlot: nil) })
         for d in drafts.sorted(by: { $0.ordinal < $1.ordinal }) {
-            let s = RecordingSpeaker(key: d.key, ordinal: d.ordinal, colourSlot: slots[d.key] ?? (d.ordinal - 1) % SpeakerSlots.count)
+            let s = RecordingSpeaker(key: d.key, ordinal: d.ordinal, colourSlot: slots[d.key] ?? (d.ordinal - 1) % SpeakerSlots.defaultCount)
             context.insert(s)
             s.cleanSeconds = d.cleanSeconds
             s.totalSeconds = d.totalSeconds
@@ -702,7 +702,9 @@ public final class LibraryStore: LibraryStoring {
         try context.save()
     }
 
-    public func setFavourite(id: UUID, _ isFavourite: Bool) throws {
+    /// The favourite flag (redesign round 2, D7: the app no longer shows or sets favourites). The field stays in the
+    /// schema and syncs as before, so older builds keep theirs; the sync tests use this to change it. Internal.
+    func setFavourite(id: UUID, _ isFavourite: Bool) throws {
         try recording(id).isFavourite = isFavourite
         try context.save()
     }
@@ -725,39 +727,13 @@ public final class LibraryStore: LibraryStoring {
     /// Shared by `delete(id:)` and a remote delete (§8.4), so both have the same side effects. Does not save.
     func removeRecordingRow(_ r: Recording) {
         removeAudio(of: r)
+        // Copies of the transcript that Share or Export wrote go with it.
+        TranscriptExport.removeTemporaryFiles(recordingID: r.id)
         deleteSpeakers(of: r)
         context.delete(r)
     }
 
-    public func createFolder(name: String) throws -> UUID {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
-        let folder = Folder(name: trimmed, createdAt: clock.now)
-        context.insert(folder)
-        try context.save()
-        return folder.id
-    }
-
-    public func renameFolder(id: UUID, name: String) throws {
-        let trimmed = Self.trimmed(name)
-        guard !trimmed.isEmpty else { throw StoreError.invalidName }
-        try folder(id).name = trimmed
-        try context.save()
-    }
-
-    /// Recordings in the folder stay in the library (nullify).
-    public func deleteFolder(id: UUID) throws {
-        let f = try folder(id)
-        for r in f.recordings { r.folder = nil }
-        context.delete(f)
-        try context.save()
-    }
-
-    public func move(recordingID: UUID, toFolder folderID: UUID?) throws {
-        let r = try recording(recordingID)
-        r.folder = try folderID.map { try folder($0) }
-        try context.save()
-    }
+    // Tags (and the folder entry points that wrap them) are in `LibraryStore+Tags.swift`.
 
     // MARK: Speakers and voices
 
@@ -780,6 +756,9 @@ public final class LibraryStore: LibraryStoring {
         // Captured before any change: the person this voice was labelled as, and the person it was suggested as.
         let previous = (s.label == .autoLabelled || s.label == .named) ? s.profile : nil
         let priorSuggestion = s.label == .suggested ? s.suggestedProfileID : nil
+        // The slot the user saw the speaker in (an unnamed speaker moves off a named person's colour at display time),
+        // so a new person keeps that colour when it is free.
+        let drawnSlot = r.displaySlots[s.key] ?? s.colourSlot
         let result: NameResult
         var changedProfile: VoiceProfile?
 
@@ -789,7 +768,7 @@ public final class LibraryStore: LibraryStoring {
             if remember, let q = priorSuggestion, let suggested = try? profile(q) { addNegative(to: suggested, from: s) }
             if remember && s.canBeRemembered && s.source != .mixed, let vector = s.vector, let modelKey = s.embeddingModelKey {
                 let owned = Set(try allProfiles().map(\.colourSlot))
-                let slot = ColourAssigner.slotForNewProfile(speakerSlot: s.colourSlot, profileSlots: owned)
+                let slot = ColourAssigner.slotForNewProfile(speakerSlot: drawnSlot, profileSlots: owned)
                 let p = VoiceProfile(name: name, colourSlot: slot, embeddingModelKey: modelKey, now: clock.now)
                 context.insert(p)
                 let clip = firstClip(for: s.key, in: r)
@@ -985,7 +964,7 @@ public final class LibraryStore: LibraryStoring {
         let ordinal = (r.speakers.map(\.ordinal).max() ?? 0) + 1
         let slot: Int
         if let preferredSlot, !used.contains(preferredSlot) { slot = preferredSlot }
-        else { slot = (0..<SpeakerSlots.count).first { !used.contains($0) } ?? (ordinal - 1) % SpeakerSlots.count }
+        else { slot = (0..<SpeakerSlots.defaultCount).first { !used.contains($0) } ?? (ordinal - 1) % SpeakerSlots.defaultCount }
         let s = RecordingSpeaker(key: "U\(n)", ordinal: ordinal, colourSlot: slot)
         context.insert(s)
         // A speaker the user made has no attribution: in a recording of both streams it is mixed (it learns nothing
@@ -1017,6 +996,14 @@ public final class LibraryStore: LibraryStoring {
         let p = try profile(profileID)
         p.name = trimmed
         for speaker in p.speakers { if let r = speaker.recording { rebuildSearchText(r) } }
+        try context.save()
+    }
+
+    public func setProfileColour(profileID: UUID, slot: Int) throws {
+        guard SpeakerSlots.isValid(slot) else { throw StoreError.invalidSlot(slot) }
+        let p = try profile(profileID)
+        guard p.colourSlot != slot else { return }
+        p.colourSlot = slot
         try context.save()
     }
 

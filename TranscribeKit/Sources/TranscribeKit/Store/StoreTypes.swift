@@ -123,4 +123,6 @@ public enum StoreError: Error, Sendable, Equatable {
     case notImplemented(String)
     /// The samples or labels of a voice changed since the screen was drawn: the group is not the one the user saw.
     case groupChanged
+    /// A colour slot outside the palette (0 to 11; `SpeakerSlots.isValid`).
+    case invalidSlot(Int)
 }

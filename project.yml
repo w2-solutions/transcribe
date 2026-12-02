@@ -32,6 +32,10 @@ targets:
     sources:
       - Apps/iPhone/Sources
       - Apps/iPhone/Resources
+      # The app icon: one Icon Composer document (Liquid Glass, light, dark, tinted and clear) for both apps, which
+      # actool compiles into Assets.car (and AppIcon.icns on the Mac) as AppIcon. See design/render-icon.sh.
+      - path: design/AppIcon.icon
+        buildPhase: resources
       - Apps/Shared
       # The speech models (filled by scripts/fetch-models.sh, gitignored apart from its README). A folder
       # reference, so it is copied verbatim as Transcribe.app/BundledModels: never flattened or compiled.
@@ -91,7 +95,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe
         # TestFlight needs a build number higher than the last upload for this version.
-        MARKETING_VERSION: "0.3.9"
+        MARKETING_VERSION: "0.4.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         TARGETED_DEVICE_FAMILY: "1"
@@ -152,7 +156,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe.AssetDownloader
-        MARKETING_VERSION: "0.3.9"
+        MARKETING_VERSION: "0.4.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
@@ -168,6 +172,10 @@ targets:
     sources:
       - Apps/Mac/Sources
       - Apps/Mac/Resources
+      # The app icon: one Icon Composer document (Liquid Glass, light, dark, tinted and clear) for both apps, which
+      # actool compiles into Assets.car (and AppIcon.icns on the Mac) as AppIcon. See design/render-icon.sh.
+      - path: design/AppIcon.icon
+        buildPhase: resources
       - Apps/Shared
       # The same speech models as the iPhone, copied verbatim into Transcribe.app/Contents/Resources/BundledModels
       # in every configuration (the sandboxed app cannot read TRANSCRIBE_MODELS_DIR).
@@ -236,8 +244,15 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         NSMicrophoneUsageDescription: "Transcribe records conversations and dictation on this Mac to turn them into text. If you turn on always-on, it keeps listening and holds the last hour of sound from the built-in microphone. Speech is processed on this Mac."
         # Mac audio (a Core Audio process tap, no entitlement): macOS shows this when Transcribe first records the
-        # sound of calls and other apps. The Mac only; release-mac.sh checks it is there.
-        NSAudioCaptureUsageDescription: "Transcribe records the sound of calls and other apps on this Mac when you choose Mac audio, to turn it into text. Speech is processed on this Mac."
+        # sound of calls and other apps (new recordings include it by default, redesign §3.5.4). The Mac only;
+        # release-mac.sh checks it is there.
+        NSAudioCaptureUsageDescription: "Transcribe records your Mac's audio, such as calls, with your recordings. It records sound only, never your screen."
+        # A recording row dragged inside the app (onto a sidebar tag or Favourites; RecordingDragItem, redesign §3.10).
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: ai.w2solutions.transcribe.recording
+            UTTypeDescription: Transcribe recording
+            UTTypeConformsTo:
+              - public.data
         NSHumanReadableCopyright: "© 2026 W2 Solutions"
         ITSAppUsesNonExemptEncryption: false
         # Sparkle (in-app updates). The app turns the updater on only when it is not a Debug, fake-engine or UI-test
@@ -261,7 +276,7 @@ targets:
         # target alone (overriding PRODUCT_BUNDLE_IDENTIFIER there would rename the helper too).
         PRODUCT_BUNDLE_IDENTIFIER: $(TRANSCRIBE_MAC_BUNDLE_ID)
         TRANSCRIBE_MAC_BUNDLE_ID: ai.w2solutions.transcribe.mac
-        MARKETING_VERSION: "0.3.9"
+        MARKETING_VERSION: "0.4.0"
         # Debug builds stay "1"; release-mac.sh sets the real build number (major*10000 + minor*100 + patch).
         CURRENT_PROJECT_VERSION: "1"
         TRANSCRIBE_FEED_URL: https://w2solutions.ai/transcribe/appcast.xml

@@ -11,7 +11,7 @@ import Foundation
 public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
     case recording = "Recording", speaker = "Speaker", profile = "VoiceProfile", sample = "VoiceSample",
          negative = "VoiceNegative", folder = "Folder", groupLabel = "VoiceGroupLabel",
-         /// A word of the dictation word list (schema V6). Its record name is derived from the word's key
+         /// A word of the dictation word list (schema V7). Its record name is derived from the word's key
          /// (`DictationWordRules.id(forKey:)`), so it names the word: logs redact it (`SyncRecordID.logName`).
          dictationWord = "DictationWord",
          /// An audio marker: this recording's audio is in iCloud (`AudioFile` in the default zone). Never a SwiftData
@@ -181,7 +181,7 @@ public enum ZoneDeletionReason: String, Sendable, Codable {
 
 // MARK: - Typed accessors on the sync models (current schema)
 
-public extension TranscribeSchemaV6.SyncRecordState {
+public extension TranscribeSchemaV7.SyncRecordState {
     var pending: SyncPending {
         get { SyncPending(rawValue: pendingRaw) ?? .none }
         set { pendingRaw = newValue.rawValue }
@@ -232,7 +232,7 @@ public extension TranscribeSchemaV6.SyncRecordState {
     }
 }
 
-public extension TranscribeSchemaV6.SyncAccountState {
+public extension TranscribeSchemaV7.SyncAccountState {
     var pausedReason: SyncPauseReason? {
         get { pausedReasonRaw.flatMap(SyncPauseReason.init(rawValue:)) }
         set { pausedReasonRaw = newValue?.rawValue }

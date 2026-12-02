@@ -376,7 +376,7 @@ extension SyncSuites {
             #expect(word(t.b, Self.niamh) == nil)
         }
 
-        /// B updates: its account row comes through the V5 → V6 upgrade with the marker unset (`MigrationV6Tests`).
+        /// B updates: its account row comes through the V6 → V7 upgrade with the marker unset (`MigrationV7Tests`).
         func updateB(_ t: TwoDevices) async throws {
             t.b.sync.account.dictationWordsReplayed = nil
             try t.b.context.save()
