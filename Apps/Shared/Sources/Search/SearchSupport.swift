@@ -12,8 +12,13 @@ import AppKit
 // the menus' lists and the keyword excerpt come from TranscribeKit (`LibraryQuery`, `SearchSuggestions`,
 // `SearchMenus`, `KeywordExcerptCache`); these views only draw them. Nothing here is stored: the search lives in
 // the screen's `@State`, per device, and is gone at the next launch.
+//
+// The field's live text is a `@State` of its own that the screen's body never reads: only the field, the
+// suggestions, Clear and the 150 ms debounce (`SearchKeywordDebounce`) read it, so a keystroke redraws those and
+// never re-runs the list's filter or rebuilds the `SearchContext`. The list follows the applied keyword.
 
-/// The menus' and suggestions' lists for one render, built from the screen's own `@Query` arrays.
+/// The menus' and suggestions' lists, built from the screen's own `@Query` arrays when they or the filters change
+/// (never per keystroke).
 @MainActor
 struct SearchContext {
     let people: [SearchPerson]
@@ -34,11 +39,40 @@ struct SearchContext {
         query.chips(people: people, tags: tags, environment: environment)
     }
 
-    /// At most five suggestions for the field's text (none for an empty field).
-    func suggestions(_ query: LibraryQuery) -> [SearchSuggestion] {
-        guard !query.searchText.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
-        return SearchSuggestions.make(for: query.searchText, query: query, people: people, tags: tags,
+    /// At most five suggestions for the field's `text` (none for an empty field). `query` carries the filters
+    /// already on, the Library's own tag filter included (the Mac sidebar's tag, the iPhone chip bar's), so none of
+    /// them is suggested again.
+    func suggestions(for text: String, in query: LibraryQuery) -> [SearchSuggestion] {
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
+        return SearchSuggestions.make(for: text, query: query, people: people, tags: tags,
                                       environment: environment, limit: SearchCopy.suggestionLimit)
+    }
+}
+
+/// The field's text becomes the applied keyword 150 ms after the last keystroke (an emptied field at once). A
+/// modifier of its own, so reading the live text here never re-runs the screen's body.
+struct SearchKeywordDebounce: ViewModifier {
+    @Binding var text: String
+    @Binding var applied: String
+    /// Called on every change of the text, before the wait (the Mac resets its suggestion highlight).
+    var onTextChange: () -> Void = {}
+
+    func body(content: Content) -> some View {
+        content.task(id: text) {
+            let text = self.text
+            onTextChange()
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { applied = ""; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            if !Task.isCancelled { applied = text }
+        }
+    }
+}
+
+extension LibraryQuery {
+    /// Takes a suggestion: adds its filters; the field's text becomes what is left of it.
+    mutating func accept(_ suggestion: SearchSuggestion, text: inout String) {
+        for f in suggestion.filters { add(f) }
+        text = suggestion.remainingText
     }
 }
 
@@ -161,12 +195,18 @@ private struct SearchMarkRenderer: TextRenderer {
     }
 }
 
-/// Text with one range marked: semibold, in `matchColour`, on a soft accent tint (`DS.Colour.accentFill`). Without a
-/// range it is the plain text.
+/// Text with one range marked: semibold, in `matchColour`, on a soft accent tint. Without a range it is the plain text.
 struct MarkedText: View {
     let text: String
     let range: Range<String.Index>?
     var matchColour: Color = DS.Colour.ink
+    /// On the Mac's selected row, whose own fill is already `accentFill`: the mark is drawn about twice as strong so it
+    /// still stands out.
+    var onSelectedRow = false
+
+    /// The mark: `accentFill`; on a selected row `accentMarkSelected` (`SearchMarkContrastTests`).
+    static let fill = DS.Colour.accentFill
+    static let selectedFill = DS.Colour.accentMarkSelected
 
     var body: some View {
         if let range, range.lowerBound >= text.startIndex, range.upperBound <= text.endIndex, !range.isEmpty {
@@ -177,7 +217,7 @@ struct MarkedText: View {
                 .customAttribute(SearchMarkAttribute())
             let after = Text(verbatim: String(text[range.upperBound...]))
             Text("\(before)\(match)\(after)")
-                .textRenderer(SearchMarkRenderer(fill: DS.Colour.accentFill))
+                .textRenderer(SearchMarkRenderer(fill: onSelectedRow ? Self.selectedFill : Self.fill))
         } else {
             Text(verbatim: text)
         }

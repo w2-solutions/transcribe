@@ -61,6 +61,48 @@ struct SearchWhenTests {
         #expect(parse(text) == nil)
     }
 
+    @Test func tonightBeforeFiveIsTheNightGoingOn() {
+        let early = SearchEnvironment(now: Self.date(2026, 12, 1, 1, 30), timeZone: Self.sydney, locale: Locale(identifier: "en_AU"))
+        #expect(WhenPhrase.parse("tonight", in: early) == WhenPhrase(dateRange: .yesterday, timeOfDay: .night))
+        #expect(WhenPhrase.parse("last night", in: early) == WhenPhrase(dateRange: .yesterday, timeOfDay: .night))
+        let late = SearchEnvironment(now: Self.date(2026, 12, 1, 5, 0), timeZone: Self.sydney, locale: Locale(identifier: "en_AU"))
+        #expect(WhenPhrase.parse("tonight", in: late) == WhenPhrase(dateRange: .today, timeOfDay: .night))
+    }
+
+    /// Numeric dates follow the locale's order (the other order only when the locale's cannot be a date); ISO dates
+    /// read the same everywhere.
+    @Test func numericDatesFollowTheLocale() {
+        func parse(_ text: String, _ locale: String) -> DateRangeFilter? {
+            WhenPhrase.parse(text, in: SearchEnvironment(now: Self.env.now, timeZone: Self.sydney,
+                                                         locale: Locale(identifier: locale)))?.dateRange
+        }
+        // en_AU: day first.
+        #expect(parse("18/11", "en_AU") == Self.day(2026, 11, 18))
+        #expect(parse("1/2", "en_AU") == Self.day(2026, 2, 1))
+        #expect(parse("11/18", "en_AU") == Self.day(2026, 11, 18))   // 18 cannot be a month
+        #expect(parse("1/2/2025", "en_AU") == Self.day(2025, 2, 1))
+        // en_US: month first.
+        #expect(parse("11/18", "en_US") == Self.day(2026, 11, 18))
+        #expect(parse("1/2", "en_US") == Self.day(2026, 1, 2))
+        #expect(parse("18/11", "en_US") == Self.day(2026, 11, 18))   // 18 cannot be a month
+        #expect(parse("11/18/2025", "en_US") == Self.day(2025, 11, 18))
+        #expect(parse("12.25.25", "en_US") == Self.day(2025, 12, 25))
+        // Neither order makes a date.
+        #expect(parse("13/13", "en_US") == nil)
+        #expect(parse("31/11", "en_AU") == nil)
+        #expect(parse("11/31", "en_US") == nil)
+        // ISO, year first, in any locale.
+        for locale in ["en_AU", "en_US", "de_DE"] {
+            #expect(parse("2026-11-18", locale) == Self.day(2026, 11, 18))
+            #expect(parse("2025/12/25", locale) == Self.day(2025, 12, 25))
+            #expect(parse("2026-11-31", locale) == nil)
+            #expect(parse("2026-13-01", locale) == nil)
+            #expect(parse("2026-11", locale) == nil)
+        }
+        #expect(WhenPhrase.monthFirst(SearchEnvironment(locale: Locale(identifier: "en_US"))))
+        #expect(!WhenPhrase.monthFirst(SearchEnvironment(locale: Locale(identifier: "en_AU"))))
+    }
+
     @Test func twentyNinthFebruaryIsTheLastLeapYears() {
         #expect(parse("29 feb") == WhenPhrase(dateRange: Self.day(2024, 2, 29)))
         #expect(parse("29/2/2025") == nil)

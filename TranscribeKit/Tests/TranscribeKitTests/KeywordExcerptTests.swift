@@ -145,4 +145,81 @@ struct KeywordExcerptTests {
         _ = cache.transcriptText(of: all[2])
         #expect(cache.decodeCount == 5)
     }
+    // MARK: Agreeing with Find in transcript
+
+    /// A recording whose turns are `turns`, stored as the store writes it (preview and search text from the turns).
+    func recording(_ turns: [String], in container: ModelContainer) throws -> Recording {
+        var t = 0.0
+        let docTurns = turns.enumerated().map { i, text -> Turn in
+            let words = text.split(separator: " ").map { w -> TimedWord in
+                defer { t += 0.5 }
+                return TimedWord(text: String(w), range: TimeRange(start: t, end: t + 0.4))
+            }
+            return Turn(id: Turn.stableID(index: i), speakerKey: "S\(i % 2 + 1)",
+                        range: TimeRange(start: words.first?.range.start ?? 0, end: words.last?.range.end ?? 0), words: words)
+        }
+        let doc = TranscriptDocument(words: docTurns.flatMap(\.words), turns: docTurns, asrModelID: "test")
+        let r = Recording(id: UUID(), createdAt: Date(), audioFileName: "a.wav", source: .microphone)
+        container.mainContext.insert(r)
+        r.stage = .ready
+        r.transcriptData = try doc.encoded()
+        r.previewText = String(doc.turns.map(\.text).joined(separator: " ").prefix(200))
+        r.searchText = doc.plainText.lowercased()
+        return r
+    }
+
+    /// An excerpt shows exactly when Find in transcript has a match: fillers hidden or shown, phrases inside a turn or
+    /// across two, in the preview or past it.
+    @Test func anExcerptShowsExactlyWhenFindHasAMatch() throws {
+        let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        let short = try recording(["So um the budget is done, uh, mostly.", "Next quarter we plan the launch.",
+                                   "Um, right.", "We say thanks, um. Then the um budget."], in: container)
+        let long = try recording([Self.long, "Um so the budget, erm, needs another look.", "Agreed. The budget is fine."],
+                                 in: container)
+        let keywords = ["um", "uh", "erm", "budget", "the budget", "mostly. next", "done, mostly", "done, uh,",
+                        "mostly. Next quarter", "launch. um", "plan", "another look", "Agreed. The", "captions",
+                        "send it. um", "zebra", "UM", "thanks.", "the budget.", "Then the budget", "So the budget"]
+        for r in [short, long] {
+            let state = TranscriptViewState(recording: r, document: r.transcript, profileNames: [:])
+            for hide in [false, true] {
+                let cache = KeywordExcerptCache()
+                for k in keywords {
+                    let hits = state.searchHits(k, removeFillers: hide)
+                    let excerpt = cache.excerpt(for: r, keyword: k, hideFillers: hide)
+                    #expect((excerpt != nil) == !hits.isEmpty, "\(k), fillers hidden: \(hide)")
+                    #expect(cache.findWillMatch(r, keyword: k, hideFillers: hide) == !hits.isEmpty)
+                    if let excerpt, let first = hits.first {
+                        // The marked words are Find's first match.
+                        let text = state.displayText(first.turnIndex, removeFillers: hide)
+                        let lo = text.index(text.startIndex, offsetBy: first.range.lowerBound)
+                        let hi = text.index(text.startIndex, offsetBy: first.range.upperBound)
+                        #expect(SearchFold.fold(String(excerpt.text[excerpt.matchRange])) == SearchFold.fold(String(text[lo..<hi])))
+                    }
+                }
+            }
+        }
+        // The cases the review found: a filler with fillers hidden, and words across a change of speaker.
+        let cache = KeywordExcerptCache()
+        #expect(cache.excerpt(for: short, keyword: "um", hideFillers: false) != nil)
+        #expect(cache.excerpt(for: short, keyword: "um", hideFillers: true) == nil)
+        #expect(cache.excerpt(for: short, keyword: "mostly. next") == nil)
+        // With fillers hidden, words the filter joins up are found as Find finds them.
+        #expect(cache.excerpt(for: short, keyword: "So the budget", hideFillers: true) != nil)
+        #expect(cache.excerpt(for: short, keyword: "So the budget", hideFillers: false) == nil)
+    }
+
+    /// With fillers hidden the excerpt is the text the transcript shows (fillers left out), decoded once.
+    @Test func withFillersHiddenTheExcerptLeavesThemOut() throws {
+        let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        let r = try recording(["So um the budget is done, uh, mostly."], in: container)
+        let cache = KeywordExcerptCache()
+        let shown = try #require(cache.excerpt(for: r, keyword: "budget"))
+        #expect(shown.text == "So um the budget is done, uh, mostly.")
+        #expect(cache.decodeCount == 0)
+        let hidden = try #require(cache.excerpt(for: r, keyword: "budget", hideFillers: true))
+        #expect(hidden.text == FillerWordFilter.filter("So um the budget is done, uh, mostly."))
+        #expect(!hidden.text.contains("um ") && !hidden.text.contains("uh"))
+        _ = cache.excerpt(for: r, keyword: "done", hideFillers: true)
+        #expect(cache.decodeCount == 1)
+    }
 }

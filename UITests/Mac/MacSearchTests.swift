@@ -11,13 +11,63 @@ final class MacSearchTests: FlowTestCase {
         return app
     }
 
-    /// ⌘F focuses the field and shows the filter row.
+    /// ⌘F focuses the field (the filter row is always under it).
     @MainActor private func focusSearch(_ app: XCUIApplication) -> XCUIElement {
         let field = app.waitFor(AX.Mac.recordingSearch)
         app.shortcut("f")
         Wait.check(field, "the search field to take focus") { $0.hasKeyboardFocusValue }
         app.waitFor(AX.Search.filterRow)
         return field
+    }
+
+    /// The filter row shows from launch, without the field's focus, and stays when a row takes the focus (review of
+    /// round 3: the list never moves as the focus comes and goes).
+    @MainActor func testTheFilterRowAlwaysShows() {
+        let app = launchLibrary()
+        let field = app.waitFor(AX.Mac.recordingSearch)
+        app.waitFor(AX.Search.filterRow)
+        XCTAssertFalse(field.hasKeyboardFocusValue, "nothing focuses the field at launch")
+        let first = app.element(AX.Library.card(0)).frame
+        app.openCard(1)
+        app.waitFor(AX.Search.filterRow)
+        _ = focusSearch(app)
+        XCTAssertEqual(app.element(AX.Library.card(0)).frame, first, "the rows stay where they were")
+        field.typeText("kar")
+        app.waitFor(AX.Search.suggestions)
+        XCTAssertEqual(app.element(AX.Library.card(0)).frame, first, "the suggestions float over the rows")
+    }
+
+    /// Grouped by tag with Work collapsed, a search shows flat results: each recording once, none hidden. Grouping comes
+    /// back when the search ends.
+    @MainActor func testResultsAreFlatWhileSearching() {
+        let app = launchLibrary()
+        app.waitFor(AX.Library.groupToggle).click()
+        Wait.label(app.waitFor(AX.Library.section(1)), equals: "Work, 2 recordings")
+        app.element(AX.Library.section(1)).click()   // collapse Work
+        _ = focusSearch(app)
+        app.chooseFromPlainMenu(AX.Search.tagButton, item: "💼 Work", id: AX.Search.tagItem(2))
+        app.waitForGone(AX.Library.section(0))
+        app.assertCount(2, of: AX.Library.card)
+        app.waitFor(AX.Search.clear).click()
+        Wait.label(app.waitFor(AX.Library.section(1)), equals: "Work, 2 recordings")
+        app.element(AX.Library.section(1)).click()   // open Work again for the next run's settings
+    }
+
+    /// Inside the sidebar's Work, typing "wor" never suggests Work itself.
+    @MainActor func testTheSidebarsTagIsNotSuggested() {
+        let app = launchLibrary()
+        app.selectSidebarTag(named: "Work")
+        app.assertCount(2, of: AX.Library.card)
+        let field = focusSearch(app)
+        field.typeText("wor")
+        // "wor" makes no other suggestion in this seed: none show.
+        sleep(1)
+        XCTAssertFalse(app.element(AX.Search.suggestions).exists, "the sidebar's own tag is not suggested")
+        field.typeKey(.escape, modifierFlags: [])
+        app.selectSidebarTag(named: "Ideas")
+        _ = focusSearch(app)
+        field.typeText("wor")
+        Wait.label(app.waitFor(AX.Search.suggestion(0)), contains: "Work")
     }
 
     /// Person ▸ Karan narrows to A and B; the chip removes him again.

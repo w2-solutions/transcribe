@@ -8,10 +8,11 @@ import TranscribeKit
 /// filter is on, a filled chip for each (a person with their colour dot, a tag with its emoji, a date, a time of day),
 /// each removed by a tap. The buttons keep their place as chips come and go; many chips scroll sideways.
 ///
-/// iPhone: it takes the chip bar's place while search is open. Mac: under the list's search field while the field
-/// has focus or a filter is on.
+/// iPhone: it takes the chip bar's place while search is open. Mac: always under the list's search field.
 struct SearchFilterRow: View {
     @Binding var query: LibraryQuery
+    /// The search field's live text: Clear shows while it holds words, and empties it.
+    @Binding var keyword: String
     let context: SearchContext
     /// Mac: the sidebar's tag, which already scopes the list: shown checked and disabled in the Tag menu.
     var scopeTagID: UUID? = nil
@@ -27,9 +28,12 @@ struct SearchFilterRow: View {
                 tagMenu
                 whenMenu
                 Spacer(minLength: 4)
-                if query.hasFilterChips || !query.searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                if query.hasFilterChips || !keyword.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button(SearchCopy.clear) {
-                        withAnimation(reduceMotion ? nil : .snappy) { query.clearAll() }
+                        withAnimation(reduceMotion ? nil : .snappy) {
+                            query.clearAll()
+                            keyword = ""
+                        }
                     }
                     .buttonStyle(.plain)
                     .font(Metrics.buttonFont)
@@ -229,6 +233,7 @@ private enum Metrics {
     static let buttonFont = Font.system(size: 14, weight: .medium)
     static let chipFont = Font.system(size: 14, weight: .semibold)
     static let horizontal: CGFloat = 12
+    static let quietsWhenIdle = false
     #else
     static let inset: CGFloat = 16
     static let height: CGFloat = 24
@@ -238,10 +243,12 @@ private enum Metrics {
     static let buttonFont = Font.system(size: 12, weight: .medium)
     static let chipFont = Font.system(size: 12, weight: .semibold)
     static let horizontal: CGFloat = 10
+    static let quietsWhenIdle = true
     #endif
 }
 
-/// "Person ⌄": a quiet capsule (neutral fill, ink text); a small dot once something in it is chosen.
+/// "Person ⌄": a quiet capsule (neutral fill, ink text). On the Mac, where the row always shows under the field, the
+/// title is secondary until something in it is chosen, so an unused row stays quiet.
 private struct SearchMenuLabel: View {
     let title: String
     let isActive: Bool
@@ -254,7 +261,7 @@ private struct SearchMenuLabel: View {
                 .font(.system(size: Metrics.height * 0.3, weight: .semibold))
                 .foregroundStyle(DS.Colour.secondary)
         }
-        .foregroundStyle(DS.Colour.ink)
+        .foregroundStyle(Metrics.quietsWhenIdle && !isActive ? DS.Colour.secondary : DS.Colour.ink)
         .lineLimit(1)
         .padding(.horizontal, Metrics.horizontal)
         .frame(minHeight: Metrics.height)

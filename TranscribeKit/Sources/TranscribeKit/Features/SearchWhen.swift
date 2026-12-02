@@ -30,6 +30,14 @@ public struct SearchEnvironment: Sendable {
     func addingDays(_ days: Int, to date: Date) -> Date {
         calendar.date(byAdding: .day, value: days, to: date) ?? date.addingTimeInterval(Double(days) * 86_400)
     }
+
+    /// The start of the day whose night `date` falls in: the night of day D runs from D 22:00 to D+1 5:00, so a start
+    /// before 5:00 belongs to the day before. Judged on the wall clock, so a daylight-saving change in the night moves
+    /// nothing. (A date range with Night tests this day, not the start itself.)
+    func nightDay(of date: Date) -> Date {
+        let start = calendar.startOfDay(for: date)
+        return calendar.component(.hour, from: date) < TimeOfDay.night.hours.end ? addingDays(-1, to: start) : start
+    }
 }
 
 /// A calendar day (Gregorian), independent of time zone until resolved.
@@ -217,7 +225,8 @@ public enum TimeOfDay: String, CaseIterable, Hashable, Sendable {
     case afternoon
     /// 17:00 to 22:00.
     case evening
-    /// 22:00 to 5:00 (the same calendar day's early hours and late evening; with a date it is that day's).
+    /// 22:00 to 5:00. With a date it is that day's night, from 22:00 to 5:00 the next morning ("last night" at 1:00
+    /// is yesterday 22:00 to today 5:00), not the day's own early hours (`SearchEnvironment.nightDay(of:)`).
     case night
 
     /// Start hour (included) and end hour (excluded); night wraps past midnight.
@@ -271,18 +280,24 @@ public struct WhenPhrase: Hashable, Sendable {
     /// - today, yesterday; last week, past week, last 7 days (Last 7 days); last 30 days, past month (Last 30 days);
     ///   this month, last month, this year
     /// - a month ("nov", "november"): the most recent such month not in the future; with a year ("nov 2026")
-    /// - a day: "18 nov", "18th november", "nov 18", "18 nov 2026", day-first numbers "18/11", "18/11/2026",
-    ///   "18/11/26" (also with "." or "-"); without a year the most recent such day not in the future
+    /// - a day: "18 nov", "18th november", "nov 18", "18 nov 2026", numbers in the locale's order ("18/11" in
+    ///   en_AU, "11/18" in en_US; the other order when the locale's cannot be a date: "18/11" in en_US), with an
+    ///   optional year ("18/11/2026", "18/11/26"; also with "." or "-"), and ISO "2026-11-18"; without a year the most
+    ///   recent such day not in the future
     /// - a weekday ("tuesday", "tue"): the most recent one, today included; "last tuesday": the one before today
     /// - a time of day (morning, afternoon, evening, night) alone, before or after any of the above;
-    ///   "this morning", "this afternoon", "this evening", "tonight" (today), "last night" (yesterday, night)
+    ///   "this morning", "this afternoon", "this evening", "tonight" (today's night; before 5:00 the night still going
+    ///   on, yesterday's), "last night" (yesterday's night, which reaches 5:00 today)
     /// Anything else is nil; numbers alone ("18", "2026") are never a date; a day that does not exist is nil.
     public static func parse(_ text: String, in environment: SearchEnvironment) -> WhenPhrase? {
         var tokens = tokenize(text)
         guard !tokens.isEmpty, tokens.count <= 5 else { return nil }
         // Idioms that set both halves.
         switch tokens.joined(separator: " ") {
-        case "tonight": return WhenPhrase(dateRange: .today, timeOfDay: .night)
+        case "tonight":
+            // Before 5:00 the night going on began yesterday.
+            let early = environment.calendar.component(.hour, from: environment.now) < TimeOfDay.night.hours.end
+            return WhenPhrase(dateRange: early ? .yesterday : .today, timeOfDay: .night)
         case "last night": return WhenPhrase(dateRange: .yesterday, timeOfDay: .night)
         default: break
         }
@@ -323,7 +338,7 @@ public struct WhenPhrase: Hashable, Sendable {
         if t.count == 2, t[0] == "last", let weekday = names.weekday(t[1]) {
             return .day(recentWeekday(weekday, strictlyBefore: true, env))
         }
-        // Numeric day-first: 18/11, 18/11/2026, 18/11/26.
+        // Numbers: 18/11, 18/11/2026, 18/11/26 (the locale's order), 2026-11-18.
         if t.count == 1, let d = numericDay(t[0], env) { return .day(d) }
         // Month alone, or with a year.
         if t.count == 1, let m = names.month(t[0]) { return recentMonth(m, env) }
@@ -360,12 +375,23 @@ public struct WhenPhrase: Hashable, Sendable {
     }
 
     private static func numericDay(_ s: String, _ env: SearchEnvironment) -> CalendarDay? {
-        let parts = s.split(whereSeparator: { $0 == "/" || $0 == "." || $0 == "-" }).map(String.init)
-        guard parts.count == 2 || parts.count == 3, s.contains(where: { $0 == "/" || $0 == "." || $0 == "-" }),
-              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCIIDigit) }),
-              parts[0].count <= 2, parts[1].count <= 2,
-              let day = Int(parts[0]), let month = Int(parts[1]), (1...12).contains(month), (1...31).contains(day)
-        else { return nil }
+        let separators: Set<Character> = ["/", ".", "-"]
+        let parts = s.split(whereSeparator: { separators.contains($0) }).map(String.init)
+        guard parts.count == 2 || parts.count == 3, s.contains(where: { separators.contains($0) }),
+              parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isASCIIDigit) }) else { return nil }
+        // ISO, year first: 2026-11-18 (also 2026/11/18).
+        if parts.count == 3, parts[0].count == 4 {
+            guard let y = year(parts[0]), parts[1].count <= 2, parts[2].count <= 2,
+                  let month = Int(parts[1]), let day = Int(parts[2]), (1...12).contains(month), (1...31).contains(day)
+            else { return nil }
+            let d = CalendarDay(year: y, month: month, day: day)
+            return d.start(in: env) == nil ? nil : d
+        }
+        guard parts[0].count <= 2, parts[1].count <= 2, let a = Int(parts[0]), let b = Int(parts[1]) else { return nil }
+        // The locale's order; the other one only when the locale's cannot be a date ("18/11" in en_US).
+        var (day, month) = monthFirst(env) ? (b, a) : (a, b)
+        if !(1...12).contains(month), (1...12).contains(day) { (day, month) = (month, day) }
+        guard (1...12).contains(month), (1...31).contains(day) else { return nil }
         if parts.count == 3 {
             let y: Int
             if parts[2].count == 2, let short = Int(parts[2]) { y = 2000 + short }
@@ -375,6 +401,15 @@ public struct WhenPhrase: Hashable, Sendable {
             return d.start(in: env) == nil ? nil : d
         }
         return recentDay(month: month, day: day, env)
+    }
+
+    /// Whether the locale writes the month before the day in numeric dates (en_US "11/18"; en_AU and most others
+    /// "18/11"), from its own short date pattern.
+    static func monthFirst(_ env: SearchEnvironment) -> Bool {
+        let locale = env.calendar.locale ?? .current
+        guard let pattern = DateFormatter.dateFormat(fromTemplate: "dM", options: 0, locale: locale),
+              let m = pattern.firstIndex(of: "M"), let d = pattern.firstIndex(of: "d") else { return false }
+        return m < d
     }
 
     /// The most recent `month` not in the future: this year's when it has begun, else last year's.

@@ -154,7 +154,10 @@ public struct LibraryQuery: Equatable, Sendable {
             }
             if !query.selectedTagIDs.isEmpty, !query.selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }
             if let interval {
-                guard recording.createdAt >= interval.start, recording.createdAt < interval.end else { return false }
+                // With Night, a date means that day's night (22:00 to 5:00 the next morning): the hours before 5:00
+                // count for the day before. Intervals are whole days, so testing that day's start is enough.
+                let probe = query.timeOfDay == .night ? environment.nightDay(of: recording.createdAt) : recording.createdAt
+                guard probe >= interval.start, probe < interval.end else { return false }
             }
             if let time = query.timeOfDay, !time.contains(recording.createdAt, in: environment) { return false }
             for id in query.personIDs where peopleIn[id]?.contains(recording.id) != true { return false }

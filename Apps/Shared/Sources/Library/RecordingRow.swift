@@ -105,7 +105,8 @@ struct RecordingRow: View {
     private var titleLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             let title = recording.displayTitle
-            MarkedText(text: title, range: keyword.isEmpty ? nil : SearchFold.firstRange(of: keyword, in: title))
+            MarkedText(text: title, range: keyword.isEmpty ? nil : SearchFold.firstRange(of: keyword, in: title),
+                       onSelectedRow: isSelected)
                 .font(DS.Typo.listTitle)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(isLarge ? 2 : 1)
@@ -139,11 +140,13 @@ struct RecordingRow: View {
     // MARK: Line 2
 
     /// The keyword's excerpt from the transcript (two lines, the match marked), or the usual preview when the match is
-    /// only in the title, a name or a tag, or nothing is searched.
+    /// only in the title, a name or a tag, or nothing is searched. Cut from what Find in transcript reaches (fillers
+    /// left out when the transcript hides them), so an excerpt always means the transcript opens on a match.
     @ViewBuilder private var preview: some View {
         if !keyword.isEmpty, recording.stage == .ready,
-           let excerpt = KeywordExcerptCache.shared.excerpt(for: recording, keyword: keyword) {
-            MarkedText(text: excerpt.text, range: excerpt.matchRange)
+           let excerpt = KeywordExcerptCache.shared.excerpt(for: recording, keyword: keyword,
+                                                            hideFillers: env.settings.removeFillers) {
+            MarkedText(text: excerpt.text, range: excerpt.matchRange, onSelectedRow: isSelected)
                 .font(DS.Typo.listBody)
                 .foregroundStyle(DS.Colour.secondary)
                 .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge)

@@ -168,6 +168,25 @@ final class SearchFlowTests: FlowTestCase {
         app.waitFor(AX.Transcript.searchCount)
     }
 
+    /// With filler words hidden, a keyword Find cannot reach ("Karan. Um": B's transcript then shows "Karan. I") gives no
+    /// excerpt, and the result opens on its transcript without Find (review of round 3).
+    @MainActor func testAKeywordFindCannotReachOpensWithoutFind() {
+        let app = UITestApp.launch(seed: "library", route: "settings")
+        let fillers = app.scrollTo(AX.Settings.removeFillers)
+        fillers.flipSwitch()
+        Wait.switchState(fillers, on: true)
+        app.goBack()
+        app.waitFor(AX.Library.card(2), timeout: 20)
+        app.waitFor(AX.Library.searchButton).press()
+        field(app).typeText("Karan. Um")
+        app.assertCount(1, of: AX.Library.card)
+        XCTAssertFalse(app.element(AX.Library.cardExcerpt(0)).exists, "No excerpt: Find would show no match")
+        app.openCard(0)
+        app.waitFor(AX.Transcript.screen)
+        app.waitFor(AX.Transcript.turn(0))
+        XCTAssertFalse(app.element(AX.Transcript.searchField).waitForExistence(timeout: 2), "The transcript opens without Find")
+    }
+
     // MARK: Clear and leaving
 
     /// Clear removes every chip and the keyword; the empty result's Clear filters does too.

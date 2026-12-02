@@ -204,6 +204,56 @@ struct LibrarySearchQueryTests {
         }
     }
 
+    // MARK: Night
+
+    /// A date with Night is that day's night, 22:00 to 5:00 the next morning, judged on the wall clock in Sydney.
+    @Test func aDatedNightRunsFromTenToFiveTheNextMorning() throws {
+        let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        let sydney = TimeZone(identifier: "Australia/Sydney")!
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = sydney
+        func at(_ m: Int, _ d: Int, _ h: Int, _ min: Int = 0) -> Date {
+            cal.date(from: DateComponents(year: 2026, month: m, day: d, hour: h, minute: min))!
+        }
+        let env = SearchEnvironment(now: at(12, 1, 10), timeZone: sydney, locale: Locale(identifier: "en_AU"))
+        var byName: [String: Recording] = [:]
+        for (name, date) in [("today 1:00", at(12, 1, 1)), ("yesterday 2:00", at(11, 30, 2)),
+                             ("yesterday 23:00", at(11, 30, 23)), ("yesterday 21:00", at(11, 30, 21)),
+                             ("today 4:59", at(12, 1, 4, 59)), ("today 5:00", at(12, 1, 5)), ("today 22:30", at(12, 1, 22, 30)),
+                             // Daylight saving starts Sun 4 Oct 2026 (2:00 → 3:00) and ends Sun 5 Apr 2026 (3:00 → 2:00).
+                             ("4 Oct 4:30", at(10, 4, 4, 30)), ("5 Apr 4:30", at(4, 5, 4, 30)), ("5 Apr 2:30", at(4, 5, 2, 30))] {
+            let r = Recording(id: UUID(), createdAt: date, audioFileName: "\(name).wav", source: .microphone)
+            container.mainContext.insert(r)
+            byName[name] = r
+        }
+        let all = Array(byName.values)
+        func names(_ q: LibraryQuery) -> Set<String> {
+            let ids = Set(q.apply(to: all, tags: [], profiles: [], environment: env).map(\.id))
+            return Set(byName.filter { ids.contains($0.value.id) }.keys)
+        }
+        func query(_ phrase: String) throws -> LibraryQuery {
+            let p = try #require(WhenPhrase.parse(phrase, in: env))
+            return LibraryQuery(dateRange: p.dateRange, timeOfDay: p.timeOfDay)
+        }
+        // "last night" (Yesterday + Night from the menus too): yesterday 22:00 to today 5:00.
+        #expect(try names(query("last night")) == ["yesterday 23:00", "today 1:00", "today 4:59"])
+        #expect(names(LibraryQuery(dateRange: .yesterday, timeOfDay: .night)) == ["yesterday 23:00", "today 1:00", "today 4:59"])
+        // "tonight" at 10:00: today from 22:00, never this morning's early hours.
+        #expect(try names(query("tonight")) == ["today 22:30"])
+        // Night alone: every start from 22:00 to 5:00.
+        #expect(names(LibraryQuery(timeOfDay: .night)) == ["today 1:00", "yesterday 2:00", "yesterday 23:00", "today 4:59",
+                                                          "today 22:30", "4 Oct 4:30", "5 Apr 4:30", "5 Apr 2:30"])
+        // Across a daylight-saving change the night still ends at 5:00 on the clock.
+        let day = { (m: Int, d: Int) in DateRangeFilter.day(CalendarDay(year: 2026, month: m, day: d)) }
+        #expect(names(LibraryQuery(dateRange: day(10, 3), timeOfDay: .night)) == ["4 Oct 4:30"])
+        #expect(names(LibraryQuery(dateRange: day(10, 4), timeOfDay: .night)).isEmpty)
+        #expect(names(LibraryQuery(dateRange: day(4, 4), timeOfDay: .night)) == ["5 Apr 4:30", "5 Apr 2:30"])
+        #expect(names(LibraryQuery(dateRange: day(4, 5), timeOfDay: .night)).isEmpty)
+        // Other times of day keep the date as it is.
+        #expect(names(LibraryQuery(dateRange: .yesterday, timeOfDay: .evening)) == ["yesterday 21:00"])
+        #expect(names(LibraryQuery(dateRange: .today)) == ["today 1:00", "today 4:59", "today 5:00", "today 22:30"])
+    }
+
     // MARK: Speed
 
     /// 2,000 recordings with about 6,000 characters of transcript each, each with Liam named: a query with a keyword
@@ -230,15 +280,29 @@ struct LibrarySearchQueryTests {
             recordings.append(r)
         }
         let query = LibraryQuery(searchText: "zebra", personIDs: [ID.liam], dateRange: .thisYear, timeOfDay: .afternoon)
-        let clock = ContinuousClock()
+        let allMatch = LibraryQuery(searchText: "cafe", personIDs: [ID.liam])
         var result: [Recording] = []
-        let elapsed = clock.measure { result = query.apply(to: recordings, tags: [], environment: Self.env) }
+        result = query.apply(to: recordings, tags: [], environment: Self.env)
         #expect(result.isEmpty)
-        let found = clock.measure { result = LibraryQuery(searchText: "cafe", personIDs: [ID.liam]).apply(to: recordings, tags: []) }
+        result = allMatch.apply(to: recordings, tags: [])
         #expect(result.count == 2_000)
-        // Generous bounds (a loaded test machine); about 0.1 s each on an M4 Max.
-        #expect(elapsed < .seconds(2), "no match: \(elapsed)")
-        #expect(found < .seconds(2), "all match: \(found)")
-        print("LibrarySearchQueryTests: 2,000 recordings filtered in \(elapsed) (no match), \(found) (all match)")
+
+        // Timed against the work no keyword search can avoid, reading every recording's whole text once (a word none
+        // holds), in turn and best of five, so a busy machine slows both alike: a query that read each recording's speakers or fetched per row would
+        // be many times slower. (About 0.1 s each on an M4 Max.)
+        let clock = ContinuousClock()
+        var baseline = Duration.seconds(1_000), noMatch = baseline, found = baseline
+        for _ in 0..<5 {
+            baseline = min(baseline, clock.measure { _ = recordings.filter { SearchFold.contains($0.searchText, "zebra") } })
+            noMatch = min(noMatch, clock.measure { _ = query.apply(to: recordings, tags: [], environment: Self.env) })
+            found = min(found, clock.measure { _ = allMatch.apply(to: recordings, tags: []) })
+        }
+        let bound = baseline * 3 + .milliseconds(250)
+        #expect(noMatch < bound, "no match: \(noMatch), baseline \(baseline)")
+        #expect(found < bound, "all match: \(found), baseline \(baseline)")
+        // And never absurdly slow, however loaded the machine.
+        #expect(found < .seconds(10))
+        print("LibrarySearchQueryTests: 2,000 recordings filtered in \(noMatch) (no match), \(found) (all match); "
+              + "one keyword pass \(baseline)")
     }
 }

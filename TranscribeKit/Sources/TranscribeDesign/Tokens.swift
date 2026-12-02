@@ -12,7 +12,17 @@ public enum DS {
         public static let chevron      = Color.adaptive(light: Color(hex: 0x5E6875), dark: Color(hex: 0x8C95A3))  // row chevrons (settings, voice profile)
         public static let accent       = Color.adaptive(light: Color(hex: 0x2457F5), dark: Color(hex: 0x5B82FF))
         public static let accentText   = Color.adaptive(light: Color(hex: 0x1B45C9), dark: Color(hex: 0x8EA8FF))
-        public static let accentFill   = Color.adaptive(light: Color(hex: 0x2457F5, opacity: 0.10), dark: Color(hex: 0x5B82FF, opacity: 0.18))
+        public static let accentFill   = Color.adaptive(light: Color(hex: 0x2457F5, opacity: Opacity.accentFillLight),
+                                                        dark: Color(hex: 0x5B82FF, opacity: Opacity.accentFillDark))
+        /// The search keyword's mark on a selected Mac row, whose own fill is `accentFill` (where the usual `accentFill`
+        /// mark all but disappears): accent at 22% light, 34% dark. Ink on it is over 10:1 light and 8:1 dark.
+        public static let accentMarkSelected = Color.adaptive(light: Color(hex: 0x2457F5, opacity: Opacity.markSelectedLight),
+                                                               dark: Color(hex: 0x5B82FF, opacity: Opacity.markSelectedDark))
+        /// Opacities of the tints above, for their contrast tests.
+        public enum Opacity {
+            public static let accentFillLight = 0.10, accentFillDark = 0.18
+            public static let markSelectedLight = 0.22, markSelectedDark = 0.34
+        }
         public static let record       = Color(hex: 0xE5484D)
         /// Record red for fills that carry white text (the live strip): white on it is about 5.5:1, where `record` is 3.9:1.
         public static let recordStrong = Color(hex: 0xC8363C)

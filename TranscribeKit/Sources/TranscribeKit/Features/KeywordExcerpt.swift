@@ -83,57 +83,107 @@ public struct KeywordExcerpt: Equatable, Sendable {
 /// The transcript text excerpts are cut from, kept for the last few recordings asked about, so a visible row decodes
 /// its transcript at most once per keyword session.
 ///
+/// An excerpt is only ever made from what Find in transcript can reach (`TranscriptViewState.searchHits`): one turn's
+/// text at a time, with filler words left out when the transcript hides them. So a row shows an excerpt exactly when
+/// opening it with Find shows a match (a filler such as "um" with fillers hidden, or words across a change of speaker,
+/// give no excerpt and open the transcript without Find).
+///
 /// Cheap per visible row: a recording whose `searchText` (already in memory with the row) does not contain the keyword
-/// returns nil at once (the keyword then matched a tag); a match inside `previewText` (the transcript's first 200
-/// characters) is cut from it without decoding; only otherwise is `transcriptData` decoded, reading the turns' word
-/// texts only, and the joined text is cached by recording id and data size (an LRU of `capacity` entries).
+/// returns nil at once (the keyword then matched a tag); a one-word keyword inside `previewText` (the transcript's
+/// first 200 characters, turns joined by spaces) is cut from it without decoding while fillers show; only otherwise is
+/// `transcriptData` decoded, reading the turns' word texts only, and the text is cached by recording id and data size
+/// (an LRU of `capacity` entries).
 @MainActor
 public final class KeywordExcerptCache {
     public static let shared = KeywordExcerptCache()
 
     public let capacity: Int
-    private var texts: [UUID: (size: Int, text: String)] = [:]
+    private var texts: [UUID: Entry] = [:]
     private var order: [UUID] = []
     /// How many transcripts were decoded (tests).
     public private(set) var decodeCount = 0
 
+    private struct Entry {
+        let size: Int
+        let text: String
+        /// `text` with filler words removed, made the first time it is asked for.
+        var withoutFillers: String?
+    }
+
     public init(capacity: Int = 48) { self.capacity = Swift.max(1, capacity) }
 
-    /// The excerpt of `recording`'s transcript around the first match of `keyword`, or nil when the transcript does not
-    /// contain it (the match was in the title, a name or a tag: show the usual preview).
-    public func excerpt(for recording: Recording, keyword: String) -> KeywordExcerpt? {
+    /// The excerpt of `recording`'s transcript around the first match of `keyword` that Find in transcript would
+    /// show, or nil when Find would find nothing there (the match was in the title, a name or a tag, was a filler
+    /// word the transcript hides, or ran across two turns: show the usual preview).
+    /// - Parameter hideFillers: the transcript's "Remove filler words" setting.
+    public func excerpt(for recording: Recording, keyword: String, hideFillers: Bool = false) -> KeywordExcerpt? {
         let term = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !term.isEmpty, SearchFold.contains(recording.searchText, term) else { return nil }
-        // The preview is the transcript's start with turns joined by spaces: a match whose excerpt fits inside it is
-        // the transcript's first match.
-        let preview = recording.previewText
-        if let match = SearchFold.firstRange(of: term, in: preview) {
-            let tail = preview.distance(from: match.upperBound, to: preview.endIndex)
-            if preview.count < 200 || tail >= KeywordExcerpt.targetLength {
-                return KeywordExcerpt.make(in: preview, match: match)
+        guard !term.isEmpty, !term.contains(where: \.isNewline), Self.mayContain(recording.searchText, term, hideFillers)
+        else { return nil }
+        // The preview is the transcript's start with turns joined by spaces: a one-word match there (it cannot run
+        // across turns) whose excerpt fits inside it is the transcript's first match.
+        if !hideFillers, !term.contains(where: \.isWhitespace) {
+            let preview = recording.previewText
+            if let match = SearchFold.firstRange(of: term, in: preview) {
+                let tail = preview.distance(from: match.upperBound, to: preview.endIndex)
+                if preview.count < 200 || tail >= KeywordExcerpt.targetLength {
+                    return KeywordExcerpt.make(in: preview, match: match)
+                }
             }
         }
-        guard let text = transcriptText(of: recording) else { return nil }
+        guard let text = findableText(of: recording, hideFillers: hideFillers) else { return nil }
+        // Turns are separated by line breaks, which a trimmed keyword without one never matches: a match is inside
+        // one turn, as Find's.
         return KeywordExcerpt.make(in: text, keyword: term)
     }
 
-    /// The transcript as plain text (`TranscriptDocument.plainText`: turns' words joined by spaces, turns by line
-    /// breaks; the words alone when there are no turns), cached.
+    /// Whether the transcript can hold `term` at all, from the search text in memory (no decoding). With fillers
+    /// hidden the filter joins words a filler stood between and moves its full stop ("thanks, um." → "thanks."), so
+    /// each of the term's words is looked for on its own.
+    private static func mayContain(_ searchText: String, _ term: String, _ hideFillers: Bool) -> Bool {
+        guard hideFillers else { return SearchFold.contains(searchText, term) }
+        let words = term.split(whereSeparator: \.isWhitespace)
+            .map { $0.trimmingCharacters(in: .punctuationCharacters) }.filter { !$0.isEmpty }
+        return words.allSatisfy { SearchFold.contains(searchText, $0) }
+    }
+
+    /// Whether Find in transcript shows at least one match of `keyword` in `recording` (a Library result opens with
+    /// Find only then).
+    public func findWillMatch(_ recording: Recording, keyword: String, hideFillers: Bool) -> Bool {
+        excerpt(for: recording, keyword: keyword, hideFillers: hideFillers) != nil
+    }
+
+    /// The transcript as plain text (`TranscriptDocument.plainText`: each turn's words joined by spaces, turns by line
+    /// breaks; empty when there are no turns, as Find then has nothing to search), cached.
     public func transcriptText(of recording: Recording) -> String? {
+        entry(of: recording)?.text
+    }
+
+    /// The text Find searches: `transcriptText`, with filler words removed turn by turn when they are hidden.
+    func findableText(of recording: Recording, hideFillers: Bool) -> String? {
+        guard var e = entry(of: recording) else { return nil }
+        guard hideFillers else { return e.text }
+        if let filtered = e.withoutFillers { return filtered }
+        let filtered = FillerWordFilter.filter(e.text)
+        e.withoutFillers = filtered
+        texts[recording.id] = e
+        return filtered
+    }
+
+    private func entry(of recording: Recording) -> Entry? {
         guard let data = recording.transcriptData else { return nil }
         if let hit = texts[recording.id], hit.size == data.count {
             touch(recording.id)
-            return hit.text
+            return hit
         }
         guard let decoded = try? JSONDecoder().decode(TextOnly.self, from: data) else { return nil }
         decodeCount += 1
-        let text = decoded.turns.isEmpty
-            ? decoded.words.map(\.text).joined(separator: " ")
-            : decoded.turns.map { $0.words.map(\.text).joined(separator: " ") }.joined(separator: "\n")
-        texts[recording.id] = (data.count, text)
+        let text = decoded.turns.map { $0.words.map(\.text).joined(separator: " ") }.joined(separator: "\n")
+        let e = Entry(size: data.count, text: text)
+        texts[recording.id] = e
         touch(recording.id)
         while order.count > capacity { texts[order.removeFirst()] = nil }
-        return text
+        return e
     }
 
     /// Forgets every cached transcript.
@@ -151,7 +201,6 @@ public final class KeywordExcerptCache {
     private struct TextOnly: Decodable {
         struct Word: Decodable { let text: String }
         struct Turn: Decodable { let words: [Word] }
-        let words: [Word]
         let turns: [Turn]
     }
 }
