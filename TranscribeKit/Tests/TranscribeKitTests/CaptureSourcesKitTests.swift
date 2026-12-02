@@ -127,6 +127,13 @@ struct CaptureSourcesKitTests {
         #expect(recorder.levels == [0.4, 0.3] && recorder.systemLevels == [0.25, 1])
         session.continuation.yield(.notice(.systemAudioLost))
         #expect(await rigs.wait { recorder.notice == .systemAudioLost })
+        // 2026-12-01: the muted note, then unmuted, which leaves no note.
+        session.continuation.yield(.notice(.systemAudioMuted))
+        #expect(await rigs.wait { recorder.notice == .systemAudioMuted })
+        #expect(RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) == RecordingSourceCopy.mutedNote)
+        session.continuation.yield(.notice(.systemAudioUnmuted))
+        #expect(await rigs.wait { recorder.notice == .systemAudioUnmuted })
+        #expect(RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) == nil)
         _ = try await recorder.stop()
     }
 

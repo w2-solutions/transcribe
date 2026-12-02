@@ -89,6 +89,10 @@ public enum RecordingSourceCopy {
     public static let silentNote = "No sound from Mac audio. If you turned off access, allow Transcribe in Privacy & Security."
     public static let openPrivacySettings = "Open Privacy Settings"
 
+    /// Mac audio has been silent while another app plays sound and the Mac's output is muted, which silences Mac audio
+    /// (measured 2026-12-01). No Privacy Settings: access is not the cause.
+    public static let mutedNote = "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it."
+
     /// Mac audio stopped mid-recording; in Both mode the microphone carries on.
     public static let lostNote = "Mac audio stopped. Recording the microphone only."
 
@@ -99,12 +103,13 @@ public enum RecordingSourceCopy {
     }
 
     /// The note for a recording notice, by what the recording captures. A lost Mac audio stream in Mac-audio-only mode
-    /// pauses the recording instead (the status says so), so it has no note.
+    /// pauses the recording instead (the status says so), so it has no note. Unmuted and restored take the note away.
     public static func note(_ notice: RecordingNotice?, sources: CaptureSources) -> String? {
         switch notice {
         case .systemAudioSilent?: silentNote
+        case .systemAudioMuted?: mutedNote
         case .systemAudioLost?: sources == .both ? lostNote : nil
-        case .systemAudioRestored?, nil: nil
+        case .systemAudioUnmuted?, .systemAudioRestored?, nil: nil
         }
     }
 

@@ -328,6 +328,16 @@ final class MacRecordingSourceTests: FlowTestCase {
         stop(app)
     }
 
+    /// 2026-12-01: a muted output is named as the cause, with no Privacy Settings button.
+    @MainActor func testMutedMacAudioShowsANoteWithoutPrivacySettings() {
+        let app = launch(source: "macAudio", macAudio: "muted")
+        record(app, expecting: "Recording Mac audio only")
+        Wait.label(app.waitFor(AX.Recording.macAudioNote, timeout: 20),
+                   equals: "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it.")
+        XCTAssertFalse(app.element(AX.Recording.macAudioNoteOpenSettings).exists)
+        stop(app)
+    }
+
     @MainActor func testLostMacAudioCarriesOnWithTheMicrophone() {
         let app = launch(source: "both", macAudio: "lost")
         record(app, expecting: "Recording the microphone and Mac audio")

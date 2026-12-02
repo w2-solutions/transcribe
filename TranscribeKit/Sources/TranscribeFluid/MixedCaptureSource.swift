@@ -178,8 +178,8 @@ actor MixedCaptureSource: CaptureSource {
             deliver?(.event(event))
         case .event(.system, let event):
             switch event {
-            case .systemAudioSilent:
-                deliver?(.event(.systemAudioSilent))
+            case .systemAudioSilent, .systemAudioMuted, .systemAudioUnmuted:
+                deliver?(.event(event))   // notes only: the aligner's lost and restored state is untouched
             case .systemAudioLost, .routeLost, .failed, .mediaServicesReset:
                 guard !systemLost else { return }
                 systemLost = true

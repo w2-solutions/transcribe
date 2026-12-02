@@ -17,7 +17,8 @@ public final class RecorderController {
     public private(set) var systemLevels: [Float] = []
     /// What the running (or last) recording captures.
     public private(set) var sources: CaptureSources = .microphone
-    /// The latest Mac audio notice of the running recording (silent, lost); nil until one comes.
+    /// The latest Mac audio notice of the running recording (silent, muted, lost; unmuted and restored take the note
+    /// away); nil until one comes.
     public private(set) var notice: RecordingNotice?
     public private(set) var liveText = LiveText()
     public private(set) var liveTextNote: String?         // e.g. "Live text starts when setup finishes."

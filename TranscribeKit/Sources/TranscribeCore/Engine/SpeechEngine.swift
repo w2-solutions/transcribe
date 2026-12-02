@@ -68,6 +68,11 @@ public enum RecordingNotice: Sendable, Equatable {
     /// Mac audio has been exactly silent for a while although another app is playing sound: most likely access to
     /// Mac audio is off (System Settings → Privacy & Security → Screen & System Audio Recording).
     case systemAudioSilent
+    /// As `systemAudioSilent`, but the Mac's output is muted, which silences Mac audio (measured 2026-12-01 on
+    /// built-in speakers): the note says to unmute, and offers no Privacy Settings.
+    case systemAudioMuted
+    /// Mac audio has sound again after `systemAudioMuted` (the output was unmuted): the muted note goes.
+    case systemAudioUnmuted
     /// Mac audio stopped and could not be restarted. In a Both recording the microphone carries on.
     case systemAudioLost
     /// Mac audio came back after `systemAudioLost` (a later device change or a retry rebuilt it): the lost note goes.
