@@ -13,12 +13,16 @@ let source = assets.appending(path: "AppIcon.appiconset")
 let target = assets.appending(path: "AppIconDebug.appiconset")
 let canvas = 1024
 let sizes = [16, 32, 64, 128, 256, 512, 1024]
-/// The band covers the icon's empty foot, below the tallest bar (which ends 192 px from the bottom).
-let bandHeight: CGFloat = 176
+/// The band fills the icon's empty foot, from the bottom of its shape to this far under its lowest bar, cut to the
+/// shape. Both edges are measured from the icon, so a new icon needs only a rerun.
+let barGap = 18
+/// A pixel belongs to a bar when its colour channels differ by more than this (the icon's ground is white to grey).
+let barSaturation = 60
 let bandColour = CGColor(srgbRed: 0xFF / 255, green: 0xC7 / 255, blue: 0x2C / 255, alpha: 1)
 let label = "DEBUG"
-let labelPointSize: CGFloat = 120
-let labelKerning: CGFloat = 14
+/// The label's point size as a share of the band's height, and its kerning as a share of the point size.
+let labelScale: CGFloat = 0.68
+let kerningScale: CGFloat = 0.12
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write(Data("error: \(message)\n".utf8))
@@ -28,7 +32,7 @@ func fail(_ message: String) -> Never {
 func context(_ size: Int) -> CGContext {
     guard let ctx = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                              bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { fail("no \(size) px context") }
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { fail("no \(size) px context") }
     ctx.interpolationQuality = .high
     return ctx
 }
@@ -47,22 +51,55 @@ guard let input = CGImageSourceCreateWithURL(source.appending(path: "icon_1024.p
     fail("run from the repository root; needs \(source.path)/icon_1024.png at \(canvas) px")
 }
 
-// The full-size drawing: the icon, the band, and the label centred in the band (CoreGraphics' origin is bottom left).
-let full = context(canvas)
 let side = CGFloat(canvas)
-full.draw(icon, in: CGRect(x: 0, y: 0, width: side, height: side))
-full.setFillColor(bandColour)
-full.fill(CGRect(x: 0, y: 0, width: side, height: bandHeight))
+let whole = CGRect(x: 0, y: 0, width: side, height: side)
+
+/// The bottom of the icon's opaque shape and of its lowest bar, in pixels from the bottom edge.
+func measure(_ icon: CGImage) -> (shapeBottom: Int, barsBottom: Int) {
+    let ctx = context(canvas)
+    ctx.draw(icon, in: whole)
+    guard let data = ctx.data else { fail("cannot read the icon's pixels") }
+    let pixels = data.bindMemory(to: UInt8.self, capacity: ctx.bytesPerRow * canvas)
+    var shapeBottom = canvas, barsBottom = canvas
+    for row in 0..<canvas {  // The buffer's first row is the top of the image.
+        for x in 0..<canvas {
+            let i = row * ctx.bytesPerRow + x * 4
+            guard pixels[i + 3] > 128 else { continue }
+            let fromBottom = canvas - 1 - row
+            shapeBottom = min(shapeBottom, fromBottom)
+            let channels = [pixels[i], pixels[i + 1], pixels[i + 2]].map(Int.init)
+            if channels.max()! - channels.min()! > barSaturation { barsBottom = min(barsBottom, fromBottom) }
+        }
+    }
+    guard barsBottom < canvas, barsBottom - barGap > shapeBottom else { fail("found no room under the icon's bars") }
+    return (shapeBottom, barsBottom)
+}
+
+// The full-size drawing: the icon, the band cut to its shape, and the label centred in the band (CoreGraphics' origin
+// is bottom left).
+let (shapeBottom, barsBottom) = measure(icon)
+let band = CGRect(x: 0, y: CGFloat(shapeBottom), width: side, height: CGFloat(barsBottom - barGap - shapeBottom))
+let bandLayer = context(canvas)
+bandLayer.setFillColor(bandColour)
+bandLayer.fill(band)
+bandLayer.setBlendMode(.destinationIn)  // Keeps the band only where the icon is opaque.
+bandLayer.draw(icon, in: whole)
+guard let bandImage = bandLayer.makeImage() else { fail("no band image") }
+let full = context(canvas)
+full.draw(icon, in: whole)
+full.draw(bandImage, in: whole)
+let labelPointSize = band.height * labelScale
 let font = CTFontCreateUIFontForLanguage(.system, labelPointSize, nil)!
 let heavy = CTFontCreateCopyWithSymbolicTraits(font, labelPointSize, nil, .traitBold, .traitBold) ?? font
 let text = NSAttributedString(string: label, attributes: [
     NSAttributedString.Key(kCTFontAttributeName as String): heavy,
     NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1),
-    NSAttributedString.Key(kCTKernAttributeName as String): labelKerning,
+    NSAttributedString.Key(kCTKernAttributeName as String): labelPointSize * kerningScale,
 ])
 let line = CTLineCreateWithAttributedString(text)
 let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-full.textPosition = CGPoint(x: (side - bounds.width) / 2 - bounds.minX, y: (bandHeight - bounds.height) / 2 - bounds.minY)
+full.textPosition = CGPoint(x: (side - bounds.width) / 2 - bounds.minX,
+                            y: band.minY + (band.height - bounds.height) / 2 - bounds.minY)
 CTLineDraw(line, full)
 guard let drawn = full.makeImage() else { fail("no image") }
 
