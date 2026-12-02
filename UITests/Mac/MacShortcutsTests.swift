@@ -242,7 +242,9 @@ final class MacShortcutsTests: FlowTestCase {
 
         simulate(app, "Dictate Hands-free")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
-        simulate(app, "Cancel Dictation (Esc)")
+        // Twice: the menu clicks can take past 10 s, after which one Esc only asks for another (DictationMachineTests
+        // cover one Esc either side of that).
+        simulate(app, "Cancel Dictation (Esc Twice)")
         // The outcome, not the HUD: "Cancelled" shows for 1 s, which the menu click above has used up.
         Wait.value(app.element(AX.Dictation.lastOutcome), equals: "Cancelled")
         Wait.check(app.element(AX.Dictation.lastDelivered), "nothing delivered") { ($0.value as? String ?? "").isEmpty }
