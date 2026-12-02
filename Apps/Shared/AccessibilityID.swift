@@ -103,7 +103,7 @@ enum AX {
         static let source = "recording.source"                    // "Recording the microphone and Mac audio"
         static let levelMeterMic = "recording.levelMeter.mic"
         static let levelMeterMacAudio = "recording.levelMeter.macAudio"
-        static let macAudioNote = "recording.macAudioNote"        // silent / lost
+        static let macAudioNote = "recording.macAudioNote"        // silent / muted / lost
         static let macAudioNoteOpenSettings = "recording.macAudioNote.openSettings"
         static let headphonesHint = "recording.headphonesHint"
         static let pauseButton = "recording.pauseButton"     // label "Pause recording" / "Resume recording"
@@ -437,6 +437,9 @@ enum AX {
         static let hudDetail = "dictation.hud.detail"
         /// DEBUG, simulated shortcuts only: a hidden element whose value is the text the last dictation delivered.
         static let lastDelivered = "dictation.lastDelivered"
+        /// DEBUG, simulated shortcuts only: a hidden element whose value is the HUD title of the last dictation's
+        /// outcome ("Cancelled", "Copied — press ⌘V"), kept after the notice hides; empty before the first.
+        static let lastOutcome = "dictation.lastOutcome"
     }
 
     enum ModelSettings {

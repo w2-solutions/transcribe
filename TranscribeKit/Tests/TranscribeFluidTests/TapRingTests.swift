@@ -177,6 +177,52 @@ struct TapRingTests {
         receiver.finish()
     }
 
+    /// 2026-12-01: the receiver reports its first sound, and the first after each long silence it reported, so the
+    /// capture can take the muted note away; a gap shorter than a long silence reports nothing. `inLongSilence` says
+    /// whether a long-silence report still stands.
+    @Test func theReceiverReportsTheFirstSoundAfterALongSilence() throws {
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
+        let converter = try #require(TapConverter(inputFormat: format))
+        let ring = TapRing(slotCount: 8, bufferCount: 1, bytesPerBuffer: 4 * 4_800, expectedBufferCount: 1)
+        let reports = Mutex<[String]>([])
+        let receiver = TapReceiver(format: format, converter: converter, ring: ring, firstIndex: 0, bytesPerFrame: 4,
+                                   queue: DispatchQueue(label: "test.tap.sound"), deliver: { _ in },
+                                   silentFrames: 4_800,   // 0.3 s at 16 kHz; each cycle below is 0.1 s
+                                   onLongSilence: { reports.withLock { $0.append("silence") } },
+                                   onSound: { reports.withLock { $0.append("sound") } })
+        let tone = (0..<4_800).map { Float(0.25 * sin(2 * Double.pi * 440 * Double($0) / 48_000)) }
+        let zeros = [Float](repeating: 0, count: 4_800)
+        let host = mach_absolute_time()
+        var k: UInt64 = 0
+        func cycle(_ samples: [Float], times: Int = 1) {
+            for _ in 0..<times {
+                var stamp = AudioTimeStamp()
+                stamp.mHostTime = host + k
+                stamp.mFlags = .hostTimeValid
+                k += 1
+                var none = AudioTimeStamp()
+                withList([samples]) { list in
+                    receiver.ioBlock(&none, list, &stamp, UnsafeMutablePointer(mutating: list), &none)
+                }
+                receiver.flush()
+            }
+        }
+        cycle(zeros)                                    // silence before any sound: nothing yet
+        #expect(reports.withLock { $0 }.isEmpty)
+        cycle(tone, times: 2)                           // the first sound, once
+        cycle(zeros, times: 2)                          // shorter than a long silence
+        cycle(tone)
+        #expect(reports.withLock { $0 } == ["sound"])
+        #expect(!receiver.inLongSilence)
+        cycle(zeros, times: 6)                          // a long silence
+        #expect(receiver.inLongSilence)
+        cycle(tone, times: 2)
+        #expect(!receiver.inLongSilence)
+        let got = reports.withLock { $0 }
+        #expect(got.filter { $0 == "sound" }.count == 2 && got.contains("silence") && got.last == "sound", "\(got)")
+        receiver.finish()
+    }
+
     // MARK: Layout
 
     @Test func theTapIsFoundBesideTheOutputDevicesInputs() {
@@ -497,6 +543,46 @@ struct TapRingTests {
         s.stop()
         let afterStop = (s.noticed(), s.mayRebuild(), s.beginResume(), s.pause())
         #expect(afterStop == (.ignore, false, false, false) && !s.retryDue(attempt: again.attempt))
+    }
+
+    // MARK: Silence notes (2026-12-01)
+
+    /// Without a mute, as before: the access note once, and only while another app plays.
+    @Test func silenceWhileAnotherAppPlaysGivesTheAccessNoteOnce() {
+        var n = TapSilenceNotice()
+        #expect(n.longSilence(anotherProcessIsPlaying: false, outputMuted: false) == nil)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: false) == .systemAudioSilent)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: false) == nil)
+        #expect(n.sound() == nil)                       // sound never takes the access note away
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: false) == nil)
+    }
+
+    /// Measured 2026-12-01: a muted output gives the tap exact zeros while apps keep playing, so the note says muted,
+    /// never that access is off.
+    @Test func silenceWithTheOutputMutedGivesTheMutedNote() {
+        var n = TapSilenceNotice()
+        #expect(n.longSilence(anotherProcessIsPlaying: false, outputMuted: true) == nil)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: true) == .systemAudioMuted)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: true) == nil)   // once while it lasts
+    }
+
+    @Test func soundAfterTheMutedNoteTakesItAway() {
+        var n = TapSilenceNotice()
+        #expect(n.sound() == nil)                       // no note: nothing to take away
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: true) == .systemAudioMuted)
+        #expect(n.sound() == .systemAudioUnmuted)
+        #expect(n.sound() == nil)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: true) == .systemAudioMuted)   // muted again
+    }
+
+    /// The note follows the cause while the silence lasts: unmuted but still silent is the access note, and a mute
+    /// after the access note replaces it.
+    @Test func theNoteFollowsTheMute() {
+        var n = TapSilenceNotice()
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: true) == .systemAudioMuted)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: false) == .systemAudioSilent)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: true) == .systemAudioMuted)
+        #expect(n.longSilence(anotherProcessIsPlaying: true, outputMuted: false) == .systemAudioSilent)
     }
 }
 #endif

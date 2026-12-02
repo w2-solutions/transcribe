@@ -95,7 +95,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe
         # TestFlight needs a build number higher than the last upload for this version.
-        MARKETING_VERSION: "0.4.0"
+        MARKETING_VERSION: "0.4.1"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         TARGETED_DEVICE_FAMILY: "1"
@@ -156,7 +156,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe.AssetDownloader
-        MARKETING_VERSION: "0.4.0"
+        MARKETING_VERSION: "0.4.1"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
@@ -229,7 +229,7 @@ targets:
     info:
       path: Apps/Mac/Info.plist
       properties:
-        CFBundleDisplayName: Transcribe
+        CFBundleDisplayName: $(PRODUCT_NAME)
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         TranscribeICloudEnvironment: $(TRANSCRIBE_ICLOUD_ENV)
@@ -265,11 +265,16 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Transcribe
+        # Fixed, so that Debug's own PRODUCT_NAME (below) renames only the bundle and the app menu: the executable
+        # stays Contents/MacOS/Transcribe (scripts/mcp-smoke.sh finds copies with `pgrep -x Transcribe`) and the
+        # Swift module stays Transcribe.
+        EXECUTABLE_NAME: Transcribe
+        PRODUCT_MODULE_NAME: Transcribe
         # The update end-to-end test overrides TRANSCRIBE_MAC_BUNDLE_ID on the xcodebuild line, which renames this
         # target alone (overriding PRODUCT_BUNDLE_IDENTIFIER there would rename the helper too).
         PRODUCT_BUNDLE_IDENTIFIER: $(TRANSCRIBE_MAC_BUNDLE_ID)
         TRANSCRIBE_MAC_BUNDLE_ID: ai.w2solutions.transcribe.mac
-        MARKETING_VERSION: "0.4.0"
+        MARKETING_VERSION: "0.4.1"
         # Debug builds stay "1"; release-mac.sh sets the real build number (major*10000 + minor*100 + patch).
         CURRENT_PROJECT_VERSION: "1"
         TRANSCRIBE_FEED_URL: https://w2solutions.ai/transcribe/appcast.xml
@@ -296,6 +301,10 @@ targets:
         Debug:
           OTHER_CODE_SIGN_FLAGS: ""
           TRANSCRIBE_FEED_URL: ""
+          # A Debug build shares its bundle id and library with /Applications/Transcribe.app, so it must never pass
+          # for it: Spotlight, Finder and the Dock show the bundle's file name, and the app menu its CFBundleName.
+          PRODUCT_NAME: Transcribe Debug
+          ASSETCATALOG_COMPILER_APPICON_NAME: AppIconDebug
         # aps-environment stays "development" (as for the iPhone): the archive is signed with a development profile,
         # and the Developer ID export sets "production" from its profile (release-mac.sh checks the result).
         Release:

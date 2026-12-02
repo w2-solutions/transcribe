@@ -1,0 +1,7 @@
+Naming speakers one after another works again. After you saved the first name, the next speaker could show "Couldn't save". On the Mac, the "Not now" button in that sheet is no longer cut off.
+
+When your Mac's sound is muted, the recording window now says so: "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it." Before, it pointed you to Privacy Settings.
+
+The headphones hint in the recording window now follows where your call app sends its sound, so it no longer shows while the call is on a headset the app chose itself.
+
+A pasted dictation now ends with a space, so two dictations in a row don't run together.
