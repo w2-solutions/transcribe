@@ -143,11 +143,13 @@ enum CaptureRouteDetection {
         guard deviceID != AudioObjectID(kAudioObjectUnknown) else {
             return CaptureDetail(hardwareModel: CaptureChannel.hardwareModel, input: CaptureDetail.Input.unknown)
         }
-        let transport = uint32(deviceID, kAudioDevicePropertyTransportType)
+        // The engine's device is usually a private aggregate of the input and the output: name the microphone in it.
+        let device = SystemAudioCapture.physicalDevices(deviceID, scope: kAudioObjectPropertyScopeInput).first ?? deviceID
+        let transport = uint32(device, kAudioDevicePropertyTransportType)
         return CaptureDetail(hardwareModel: CaptureChannel.hardwareModel,
                              input: transport.map(input(transportType:)) ?? CaptureDetail.Input.unknown,
-                             inputName: string(deviceID, kAudioObjectPropertyName),
-                             inputModelUID: string(deviceID, kAudioDevicePropertyModelUID))
+                             inputName: string(device, kAudioObjectPropertyName),
+                             inputModelUID: string(device, kAudioDevicePropertyModelUID))
     }
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
