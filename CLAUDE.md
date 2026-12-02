@@ -13,7 +13,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Always-on listening | `always-on.md`, `always-on-status.md` | "Always-on listening" decisions; its tests, by-hand checks and open constants |
 | Audio sync | `audio-sync.md`, `audio-sync-status.md` | "Audio sync" decisions; its tests, "Releasing audio sync (0.3.4)", unverified points and open defaults |
 | Record sync and CloudKit | `sync.md` | "Sync design", CloudKit environments, Production schema deploys |
-| Mac audio (calls and other apps) | `mac-audio.md` | "Mac system audio": the tap, Both mode, source attribution |
+| Mac audio (calls and other apps) | `mac-audio.md`, `mac-audio-status.md` | "Mac system audio": the tap, Both mode, source attribution, call detection; its tests, unverified points and open decisions |
 | Mac audio echo | `mac-echo.md` | The echo canceller and the pipeline step that cleans the microphone and rebuilds the audio (real engine only), the direction for issues #33, #35 and #36, what was measured |
 | Schema V5 | `schema-v5.md` | "Schema V5", how `captureSource` syncs |
 | Schema V6 and tags | `schema-v6.md` | "Schema V6", the tags data and how tags sync |
@@ -171,7 +171,7 @@ When Liam says "ship it", merge the work to `main`: commit, push the branch, ope
 
 - iPhone: the merge uploads a TestFlight build through CI only if it changes the iPhone version (see the iPhone bullet below and "Releasing the iPhone app to TestFlight"). Watch the run; if the runner is offline, say so.
 - Mac: only when the Mac app changed and Liam wants a new version out (it reaches the download page and, from 0.3.0, every installed copy): bump TranscribeMac `MARKETING_VERSION` in `project.yml` and add `release-notes/mac/<version>.txt`; the merge starts `mac-release.yml`, which waits for Liam's or Tom's approval of the `mac-release` deployment in the Actions tab, then builds, notarises, signs and publishes. Watch the run (see "Publishing the Mac app").
-- iPhone: a TestFlight build is uploaded only when the merge changes the iPhone version (the Transcribe target's `MARKETING_VERSION`; decided 2026-11-25 at Liam's request), or by hand (`gh workflow run testflight.yml --ref main`). Keep the iPhone version equal to the Mac's when both ship (both 0.4.0, the redesign and schema V6, bumped 2026-12-02; both 0.3.9 earlier the same day). The Mac alone went to 0.3.8 the same day for the HUD fix; the iPhone stays 0.3.7. A V6 release (tags, the redesign) ships both apps together with equal versions, since 0.3.9 and earlier cannot open a V6 store.
+- iPhone: a TestFlight build is uploaded only when the merge changes the iPhone version (the Transcribe target's `MARKETING_VERSION`; decided 2026-11-25 at Liam's request), or by hand (`gh workflow run testflight.yml --ref main`). Keep the iPhone version equal to the Mac's when both ship (both 0.4.1, bumped 2026-12-03; both 0.4.0, the redesign and schema V6, on 2026-12-02; both 0.3.9 earlier the same day). The Mac alone went to 0.3.8 the same day for the HUD fix; the iPhone stays 0.3.7. A V6 release (tags, the redesign) ships both apps together with equal versions, since 0.3.9 and earlier cannot open a V6 store.
 
 Run `swift test` before merging. A merge that changes the store schema or CloudKit record types needs the checks in "Building and installing on the iPhone" and the Production schema deploy first. Audio sync (two new record types and an index) ships only after the steps in "Releasing audio sync (0.3.4)".
 
