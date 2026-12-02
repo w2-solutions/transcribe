@@ -9,6 +9,9 @@ extension XCUIApplication {
         typeKey(key, modifierFlags: modifiers)
     }
 
+    /// The app menu. UI tests run the Debug build, which `project.yml` names Transcribe Debug.
+    @MainActor var appMenu: XCUIElement { menuBars.menuBarItems["Transcribe Debug"] }
+
     /// A button by its identifier, falling back to its title. SwiftUI on macOS does not always pass an identifier
     /// from a button inside a confirmation dialog or an alert to the accessibility tree.
     @MainActor func button(_ id: String?, title: String, timeout: TimeInterval = 5,

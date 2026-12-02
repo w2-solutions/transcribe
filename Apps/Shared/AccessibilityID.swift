@@ -437,6 +437,9 @@ enum AX {
         static let hudDetail = "dictation.hud.detail"
         /// DEBUG, simulated shortcuts only: a hidden element whose value is the text the last dictation delivered.
         static let lastDelivered = "dictation.lastDelivered"
+        /// DEBUG, simulated shortcuts only: a hidden element whose value is the HUD title of the last dictation's
+        /// outcome ("Cancelled", "Copied — press ⌘V"), kept after the notice hides; empty before the first.
+        static let lastOutcome = "dictation.lastOutcome"
     }
 
     enum ModelSettings {

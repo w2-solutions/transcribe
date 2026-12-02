@@ -379,6 +379,35 @@ struct FluidLiveRecordingMacAudioTests {
         #expect(SystemOutputRoute.route(transportType: nil, dataSource: nil) == "other")
         #expect(fourCC("hdpn") == 0x6864_706E)
     }
+
+    /// The route follows where the playing apps send their sound: on 2026-12-01 a call app played to a USB headset
+    /// while macOS's default output stayed on the speakers (where a browser tab held its output open), and the old
+    /// check (the default output alone) said speakers.
+    @Test func outputRouteFollowsThePlayingApps() {
+        typealias Device = SystemOutputRoute.Device
+        typealias Player = SystemOutputRoute.Player
+        let speakers = Device(transportType: kAudioDeviceTransportTypeBuiltIn, dataSource: SystemOutputRoute.fourCC("ispk"))
+        let jack = Device(transportType: kAudioDeviceTransportTypeBuiltIn, dataSource: SystemOutputRoute.fourCC("hdpn"))
+        let usbHeadset = Device(transportType: kAudioDeviceTransportTypeUSB, dataSource: nil)
+        let bluetooth = Device(transportType: kAudioDeviceTransportTypeBluetooth, dataSource: nil)
+        func call(_ devices: Device...) -> Player { Player(records: true, devices: devices) }
+        func player(_ devices: Device...) -> Player { Player(records: false, devices: devices) }
+        func route(_ players: [Player], _ defaultOutput: Device?) -> String {
+            SystemOutputRoute.route(players: players, defaultOutput: defaultOutput)
+        }
+
+        #expect(route([call(usbHeadset), player(speakers)], speakers) == "other", "the call's headset decides")
+        #expect(route([player(usbHeadset)], speakers) == "other", "an app's headset, not the idle default output")
+        #expect(route([player(bluetooth)], speakers) == "bluetooth")
+        #expect(route([player(jack)], speakers) == "headphones")
+        #expect(route([player(usbHeadset), player(speakers)], usbHeadset) == "builtInSpeaker", "no call: any app on the speakers")
+        #expect(route([call(speakers), call(usbHeadset)], usbHeadset) == "builtInSpeaker", "a call on the speakers")
+        #expect(route([], speakers) == "builtInSpeaker", "nothing playing: the default output decides")
+        #expect(route([], usbHeadset) == "other")
+        #expect(route([], nil) == "other")
+        #expect(route([call(.unreadable)], speakers) == "builtInSpeaker", "an unreadable device counts as the default output")
+        #expect(route([player(.unreadable, bluetooth)], jack) == "headphones")
+    }
     #endif
 
     @Test func theEngineRecordsMacAudioWithoutTheMicrophoneAndPassesTheStems() async throws {

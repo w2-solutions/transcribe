@@ -2,7 +2,7 @@
 # Smoke test of Claude access (§8.5): drives the bundled helper (Contents/Helpers/transcribe-mcp) against a
 # fake-engine Debug build of the Mac app, through pairing.
 #
-#   scripts/mcp-smoke.sh "$DD/Build/Products/Debug/Transcribe.app"
+#   scripts/mcp-smoke.sh "$DD/Build/Products/Debug/Transcribe Debug.app"
 #
 # Agent-safe: the app runs with the fake engine and the seeded fake library only, on a throwaway port in 39000–39999
 # (not one of the well-known ports), passed for this session only (TRANSCRIBE_MCP_TEST_PORT; never saved). The helper

@@ -133,6 +133,19 @@ final class NameSpeakerFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.nameSpeakersButton).exists, "Nobody is left to name")
     }
 
+    /// The button bar's lower half sits over the home-indicator inset by design; "Not now" must still be on screen
+    /// and tappable (on the Mac the same padding cut it off).
+    @MainActor func testNotNowIsOnScreenAndTappable() {
+        let app = launchUnnamed()
+        app.element(AX.Transcript.turnChip(1)).press()
+        app.waitFor(AX.NameSpeaker.sheet)
+        let notNow = app.waitFor(AX.NameSpeaker.notNowButton)
+        let window = app.windows.firstMatch
+        XCTAssertLessThanOrEqual(notNow.frame.maxY, window.frame.maxY,
+                                 "Not now ends at \(notNow.frame.maxY), past the screen's bottom at \(window.frame.maxY)")
+        XCTAssertTrue(notNow.isHittable, "Not now should be tappable")
+    }
+
     /// `shortKaran`: recording G's Speaker 2 spoke for 6.2 s. Too little for a new voice (10 s), enough to add to a
     /// saved one (5 s), so choosing Karan turns Remember on.
     @MainActor func testShortSpeakerToSavedVoiceKeepsRemember() {

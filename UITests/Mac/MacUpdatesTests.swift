@@ -12,8 +12,8 @@ final class MacUpdatesTests: FlowTestCase {
         app.waitFor(AX.Mac.sidebarFooter)
         XCTAssertFalse(app.element(AX.Mac.sidebarUpdate).exists, "No update reminder without an update")
 
-        // The app menu, right after About Transcribe.
-        app.menuBars.menuBarItems["Transcribe"].click()
+        // The app menu, right after About Transcribe Debug.
+        app.appMenu.click()
         let check = app.menuBars.menuItems["Check for Updates…"]
         XCTAssertTrue(check.waitForExistence(timeout: 5), "No Check for Updates… in the app menu")
         Wait.enabled(check, false)
@@ -51,7 +51,7 @@ final class MacUpdatesTests: FlowTestCase {
         add(main)
         XCTAssertEqual(app.windows.count, 1, "Only the main window: no update window of its own")
 
-        app.menuBars.menuBarItems["Transcribe"].click()
+        app.appMenu.click()
         XCTAssertTrue(app.menuBars.menuItems["Update Available…"].waitForExistence(timeout: 5),
                       "The app menu reads Update Available…")
         XCTAssertFalse(app.menuBars.menuItems["Check for Updates…"].exists)

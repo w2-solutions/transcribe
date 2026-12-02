@@ -9,9 +9,10 @@ import TranscribeCore
 public protocol DictationOutput: AnyObject {
     /// The frontmost app's process id now; nil when unknown (tests, simulated runs).
     func noteTarget() -> Int32?
-    /// Pastes `text` into the app that was in front when the dictation stopped (`target`), or only copies it when it
-    /// cannot (no permission, secure input, the user switched apps).
-    func deliver(_ text: String, target: Int32?) async -> DeliveryOutcome
+    /// Pastes `pasteText` into the app that was in front when the dictation stopped (`target`), or only copies
+    /// `copyText` when it cannot (no permission, secure input, the user switched apps). The two differ only by the
+    /// space a paste ends with (`DictationText.forPasting`).
+    func deliver(paste pasteText: String, orCopy copyText: String, target: Int32?) async -> DeliveryOutcome
     /// Leaves `text` on the clipboard without pasting.
     func copy(_ text: String, reason: CopyReason) -> DeliveryOutcome
 }
@@ -442,7 +443,7 @@ public final class DictationController {
         let target = targetAtStop
         let output = self.output
         Task {
-            let outcome = await output.deliver(text, target: target)
+            let outcome = await output.deliver(paste: DictationText.forPasting(text), orCopy: text, target: target)
             self.remember(text)
             self.send(.delivered(outcome), for: current)
         }

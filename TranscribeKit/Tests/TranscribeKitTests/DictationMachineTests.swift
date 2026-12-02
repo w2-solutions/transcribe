@@ -268,4 +268,31 @@ import TranscribeCore
         #expect(DictationText.format([Self.word(" ", 0)], removeFillers: false) == nil)
         #expect(DictationText.format([Self.word("um", 0), Self.word("uh.", 1)], removeFillers: true) == nil)
     }
+
+    @Test func aPasteEndsWithOneSpace() {
+        // Latin, digits, emoji, and Korean (which spaces its words), including text that ends in Latin after CJK.
+        for text in ["Let's move it tomorrow.", "Ten", "10", "Ça va?", "👍", "안녕하세요", "안녕하세요.", "ㅋㅋ", "\u{FFA1}",
+                     "你好 world"] {
+            #expect(DictationText.forPasting(text) == text + " ", "\(text.unicodeScalars.map { $0.value })")
+        }
+    }
+
+    @Test func noSpaceAfterChineseOrJapanese() {
+        // Han (Extension B too), hiragana, katakana (half width too), a voiced kana written as two scalars, and CJK and
+        // full-width punctuation.
+        for text in ["你好", "你好。", "I said 你好", "\u{20000}", "ありがとう", "か\u{3099}", "テスト", "コーヒー", "ﾃｽﾄ",
+                     "「はい」", "本当？", "はい、"] {
+            #expect(DictationText.forPasting(text) == text, "\(text.unicodeScalars.map { $0.value })")
+        }
+    }
+
+    @Test func noSpaceAfterWhitespaceOrALineBreak() {
+        for text in ["Hello ", "Hello\t", "Hello\n", "Hello\r\n", "Hello\u{00A0}", "Hello\u{2028}", "你好\u{3000}"] {
+            #expect(DictationText.forPasting(text) == text, "\(text.unicodeScalars.map { $0.value })")
+        }
+    }
+
+    @Test func nothingStaysNothing() {
+        #expect(DictationText.forPasting("") == "")
+    }
 }

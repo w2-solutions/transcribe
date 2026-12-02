@@ -1025,21 +1025,49 @@ actor SystemAudioCapture: StampedCaptureSource {
     }
 
     /// Whether any process other than this one is playing sound now.
-    static func anotherProcessIsPlaying() -> Bool {
-        var addr = address(kAudioHardwarePropertyProcessObjectList)
-        let system = AudioObjectID(kAudioObjectSystemObject)
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(system, &addr, 0, nil, &size) == noErr, size > 0 else { return false }
-        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
-        guard AudioObjectGetPropertyData(system, &addr, 0, nil, &size, &objects) == noErr else { return false }
+    static func anotherProcessIsPlaying() -> Bool { !otherPlayingProcesses().isEmpty }
+
+    /// The Core Audio process objects of the other processes playing sound now.
+    static func otherPlayingProcesses() -> [AudioObjectID] {
         let own = getpid()
-        return objects.contains { object in
-            var pidAddr = address(kAudioProcessPropertyPID)
-            var pid: pid_t = 0
-            var pidSize = UInt32(MemoryLayout<pid_t>.size)
-            guard AudioObjectGetPropertyData(object, &pidAddr, 0, nil, &pidSize, &pid) == noErr, pid != own else { return false }
+        return objectList(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyProcessObjectList).filter { object in
+            guard let pid = processPID(object), pid != own else { return false }
             return uint32(object, kAudioProcessPropertyIsRunningOutput) == 1
         }
+    }
+
+    /// A process object's pid (`kAudioProcessPropertyPID`), or nil when it cannot be read (the process just went).
+    static func processPID(_ object: AudioObjectID) -> pid_t? {
+        var addr = address(kAudioProcessPropertyPID)
+        var pid: pid_t = 0
+        var size = UInt32(MemoryLayout<pid_t>.size)
+        guard AudioObjectGetPropertyData(object, &addr, 0, nil, &size, &pid) == noErr else { return nil }
+        return pid
+    }
+
+    /// An object's list of object ids under `selector` (empty when it cannot be read).
+    static func objectList(_ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
+                           scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID] {
+        var addr = address(selector, scope: scope)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(id, &addr, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var objects = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &objects) == noErr else { return [] }
+        return objects
+    }
+
+    /// The devices behind `id` in `scope`: an aggregate's active sub-devices with streams there, else `id` itself.
+    /// AVAudioEngine builds a private aggregate of the default input and output when they are different devices, and
+    /// apps can play through aggregates of their own, so an aggregate's own name and transport say nothing about the
+    /// route (seen 2026-12-01: every Mac recording logged `CADefaultDeviceAggregate-<pid>-0` as its microphone).
+    static func physicalDevices(_ id: AudioObjectID, scope: AudioObjectPropertyScope) -> [AudioObjectID] {
+        let transport = uint32(id, kAudioDevicePropertyTransportType)
+        guard transport == kAudioDeviceTransportTypeAggregate || transport == kAudioDeviceTransportTypeAutoAggregate else {
+            return [id]
+        }
+        let subDevices = objectList(id, kAudioAggregateDevicePropertyActiveSubDeviceList)
+            .filter { !streams($0, scope: scope).isEmpty }
+        return subDevices.isEmpty ? [id] : subDevices
     }
 
     /// The default output device as a capture detail (log-only): its name and model, and where the sound plays.
@@ -1053,18 +1081,61 @@ actor SystemAudioCapture: StampedCaptureSource {
     }
 }
 
-/// Where the Mac's sound is playing now, as a `CaptureDetail.OutputRoute` value (log-only; the recording window can
-/// also use it for its headphones hint). Built-in outputs are told apart by their data source ('ispk' speakers,
-/// 'hdpn' headphones).
+/// Where the Mac's sound is playing now, as a `CaptureDetail.OutputRoute` value (log-only; the recording window also
+/// uses it for its headphones hint). It reads the devices the other apps playing sound use (Core Audio's per-process
+/// device list), since a call app can send its sound to a headset while macOS's default output stays on the speakers
+/// (seen 2026-12-01). While a call runs (an app that plays and records at once) only the call's devices count, so a
+/// browser tab holding the speakers open in silence does not decide it; with no other app playing, the default output
+/// decides. Built-in outputs are told apart by their data source ('ispk' speakers, 'hdpn' headphones).
 public enum SystemOutputRoute {
-    public static func current() -> String {
-        guard let device = SystemAudioCapture.defaultOutputDevice() else { return CaptureDetail.OutputRoute.other }
-        let transport = SystemAudioCapture.uint32(device, kAudioDevicePropertyTransportType)
-        let dataSource = SystemAudioCapture.uint32(device, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput)
-        return route(transportType: transport, dataSource: dataSource)
+    /// An output device as the check sees it; nil fields when it cannot be read (another app's private device).
+    struct Device: Equatable {
+        var transportType: UInt32?
+        var dataSource: UInt32?
+        static let unreadable = Device(transportType: nil, dataSource: nil)
     }
 
-    /// The pure mapping (tests).
+    /// Another app playing sound: whether it also records (a call), and the output devices it plays to.
+    struct Player: Equatable {
+        var records: Bool
+        var devices: [Device]
+    }
+
+    /// The route reported when the sound goes to several: the built-in speakers first, since the microphone then hears
+    /// it too.
+    static let precedence = [CaptureDetail.OutputRoute.builtInSpeaker, CaptureDetail.OutputRoute.headphones,
+                             CaptureDetail.OutputRoute.bluetooth, CaptureDetail.OutputRoute.other]
+
+    public static func current() -> String {
+        let players = SystemAudioCapture.otherPlayingProcesses().map { process in
+            let ids = SystemAudioCapture.objectList(process, kAudioProcessPropertyDevices, scope: kAudioObjectPropertyScopeOutput)
+                .flatMap { SystemAudioCapture.physicalDevices($0, scope: kAudioObjectPropertyScopeOutput) }
+            return Player(records: SystemAudioCapture.uint32(process, kAudioProcessPropertyIsRunningInput) == 1,
+                          devices: ids.isEmpty ? [.unreadable] : ids.map(device))
+        }
+        return route(players: players, defaultOutput: SystemAudioCapture.defaultOutputDevice().map(device))
+    }
+
+    static func device(_ id: AudioObjectID) -> Device {
+        Device(transportType: SystemAudioCapture.uint32(id, kAudioDevicePropertyTransportType),
+               dataSource: SystemAudioCapture.uint32(id, kAudioDevicePropertyDataSource, scope: kAudioObjectPropertyScopeOutput))
+    }
+
+    /// The pure choice (tests). A device that cannot be read counts as the default output, so an app playing through a
+    /// device of its own never hides the speakers the default output would have reported.
+    static func route(players: [Player], defaultOutput: Device?) -> String {
+        let calls = players.filter(\.records)
+        let devices = (calls.isEmpty ? players : calls).flatMap(\.devices)
+        var routes = devices.filter { $0.transportType != nil }.map(route(of:))
+        if devices.isEmpty || routes.count < devices.count {
+            routes.append(defaultOutput.map(route(of:)) ?? CaptureDetail.OutputRoute.other)
+        }
+        return precedence.first(where: routes.contains) ?? CaptureDetail.OutputRoute.other
+    }
+
+    static func route(of device: Device) -> String { route(transportType: device.transportType, dataSource: device.dataSource) }
+
+    /// The pure mapping of one device (tests).
     static func route(transportType: UInt32?, dataSource: UInt32?) -> String {
         switch transportType {
         case kAudioDeviceTransportTypeBuiltIn:

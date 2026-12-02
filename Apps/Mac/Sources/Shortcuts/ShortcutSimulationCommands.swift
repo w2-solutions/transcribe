@@ -24,6 +24,12 @@ struct ShortcutSimulationCommands: Commands {
             }
             Divider()
             Button("Cancel Dictation (Esc)") { center.simulate(.escape) }
+            // A quick double press: it cancels however long the dictation has run (after 10 s one Esc only asks for a
+            // second within 2 s, and a UI test's menu clicks can outlast both).
+            Button("Cancel Dictation (Esc Twice)") {
+                center.simulate(.escape)
+                center.simulate(.escape)
+            }
         }
     }
 }
