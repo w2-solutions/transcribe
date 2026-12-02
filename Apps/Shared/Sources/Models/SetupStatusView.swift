@@ -19,6 +19,9 @@ struct SetupStatusView: View {
     let prefix: String
     /// Recordings waiting for setup before they can be processed.
     var waitingCount = 0
+    /// `.card` on the Library itself: the headline, the step, the bar with its time, and one note (what to do
+    /// meanwhile, or why it paused). The once-only and keep-open notes stay in the setup sheet and Settings.
+    var brief = false
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -141,8 +144,8 @@ struct SetupStatusView: View {
                 note(copy.setupPaused, .pausedNote)
             } else {
                 // Only the once-after-an-update setup says so; a warm load that ran slow does not.
-                if s.isColdSetup { note(copy.setupOnce, .onceNote) }
-                if let keepOpen = copy.setupKeepOpen { note(keepOpen, .keepOpenNote) }
+                if s.isColdSetup, !brief { note(copy.setupOnce, .onceNote) }
+                if !brief, let keepOpen = copy.setupKeepOpen { note(keepOpen, .keepOpenNote) }
                 if waitingCount > 0 {
                     note(copy.setupWaiting(count: waitingCount), .waitingNote)
                 } else {

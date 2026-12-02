@@ -60,13 +60,49 @@ public protocol LibraryStoring: AnyObject, Sendable {
 
     // MARK: Library edits
     func rename(id: UUID, title: String?) throws
-    func setFavourite(id: UUID, _ isFavourite: Bool) throws
     func markSeen(id: UUID) throws
     func delete(id: UUID) throws                              // row, speakers, audio file; samples keep vectors
-    func createFolder(name: String) throws -> UUID
-    func renameFolder(id: UUID, name: String) throws
-    func deleteFolder(id: UUID) throws
-    func move(recordingID: UUID, toFolder folderID: UUID?) throws
+
+    // MARK: Tags (V6; a tag is a `Folder`, see `Tag`)
+    // Every tag write on a recording changes the recording's row in the same save, so sync's change detector picks
+    // the recording up the way it picks up a folder move.
+
+    /// Finds or makes the tag named `name` (trimmed). A tag's emoji is the first character of its name ("💼 Work";
+    /// `TagName`, `Folder.emoji`, `Folder.title`): `emoji` (one emoji, or nil) is put before the title, replacing an
+    /// emoji typed in `name`. Matched by `Folder.sameTag`: "work " finds "Work", and "work" or "📁 Work" finds
+    /// "💼 Work" (it is returned as it is; its emoji is not changed). Returns the existing tag's id without saving
+    /// when one matches (the oldest, when several do), else inserts a tag and saves. Throws `StoreError.invalidName`
+    /// for an empty title, a title over `Folder.maxNameLength` (40) characters, or an `emoji` that is not one emoji.
+    /// Never touches a recording.
+    @discardableResult func createTag(name: String, emoji: String?) throws -> UUID
+    /// Renames the tag to the title `name` (trimmed; `StoreError.invalidName` when empty or over 40 characters). The tag
+    /// keeps its emoji unless `name` starts with one of its own ("📁 Clients"). A name or title taken by another tag
+    /// (`Folder.sameTag`) merges this tag into that one: every recording with this tag gets the other tag instead (and
+    /// keeps its primary tag on it when this was the primary), then this tag is deleted; the surviving tag keeps its
+    /// own name. A rename to the same title in other letter case renames in place. Recordings are never deleted.
+    func renameTag(id: UUID, name: String) throws
+    /// Sets the tag's emoji (exactly one emoji; `StoreError.invalidName` otherwise) or clears it with nil, so the tag
+    /// draws its default (`Folder.displayEmoji`). Keeps the title. Syncs as a rename. Saves only when it changed.
+    func setTagEmoji(id: UUID, emoji: String?) throws
+    /// Takes the tag off every recording (the next tag becomes the primary where it was), then deletes the tag.
+    /// Recordings are never deleted.
+    func deleteTag(id: UUID) throws
+    /// Sets the recording's tags. Every id new to the recording must name a tag on this device
+    /// (`StoreError.notFound` otherwise); ids the recording already carries whose tag has not arrived yet are kept,
+    /// since no screen can show them to remove. An empty set is a real "no tags". Saves only when something changed.
+    func setTags(recordingID: UUID, tagIDs: Set<UUID>) throws
+    /// Adds one tag to the recording (nothing when it already has it).
+    func addTag(_ tagID: UUID, toRecording recordingID: UUID) throws
+    /// Removes one tag from the recording (nothing when it does not have it).
+    func removeTag(_ tagID: UUID, fromRecording recordingID: UUID) throws
+    /// Finds or makes the tag named `name` (as `createTag`) and adds it to the recording, in one save: the picker's
+    /// "Add 'Client X'" row. Returns the tag's id.
+    @discardableResult func addTag(named name: String, emoji: String?, toRecording recordingID: UUID) throws -> UUID
+    /// Adds the tag to every listed recording in one save (Mac multi-select, drag onto a sidebar tag). Recordings that
+    /// no longer exist (deleted by sync while selected) are skipped; the tag must exist.
+    func addTag(_ tagID: UUID, toRecordings recordingIDs: [UUID]) throws
+    /// Removes the tag from every listed recording in one save. Missing recordings are skipped.
+    func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws
 
     // MARK: Speakers and voices
     func nameSpeaker(recordingID: UUID, key: SpeakerKey, as target: NameTarget, remember: Bool) throws -> NameResult
@@ -79,6 +115,11 @@ public protocol LibraryStoring: AnyObject, Sendable {
     func setAutoLabel(profileID: UUID, _ on: Bool) throws
     func setIsMe(profileID: UUID?) throws                    // at most one profile is "me"
     func renameProfile(profileID: UUID, name: String) throws
+    /// Sets the person's colour (redesign round 2, D4): `slot` is 0 to 11 (`SpeakerSlots.isValid`; slots 0 to 5 are the
+    /// app icon's colours, `SpeakerPalette`), else `StoreError.invalidSlot`. The profile syncs like a rename; no
+    /// recording is rewritten (speakers draw in their person's colour at display time, `SpeakerColours`). Saves only
+    /// when it changed.
+    func setProfileColour(profileID: UUID, slot: Int) throws
     func mergeProfiles(source: UUID, into target: UUID) throws
     func forgetProfile(_ profileID: UUID) throws              // keeps nameSnapshot on every speaker
     func addSample(profileID: UUID, fromSpeaker recordingSpeakerID: UUID) throws -> NameResult
@@ -102,6 +143,14 @@ public protocol LibraryStoring: AnyObject, Sendable {
 }
 
 public extension LibraryStoring {
+    /// `createTag(name:emoji:)` with no emoji of its own beyond one typed in `name`.
+    @discardableResult func createTag(name: String) throws -> UUID { try createTag(name: name, emoji: nil) }
+
+    /// `addTag(named:emoji:toRecording:)` with no emoji of its own beyond one typed in `name`.
+    @discardableResult func addTag(named name: String, toRecording recordingID: UUID) throws -> UUID {
+        try addTag(named: name, emoji: nil, toRecording: recordingID)
+    }
+
     /// A microphone recording (or an import).
     func createRecording(id: UUID, createdAt: Date, audioFileName: String, source: RecordingSource) throws {
         try createRecording(id: id, createdAt: createdAt, audioFileName: audioFileName, source: source,

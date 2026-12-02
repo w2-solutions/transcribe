@@ -23,7 +23,7 @@ struct ClaudeSettingsSection: View {
         let on = claude.isEnabled
         let problem = HelperLocation.problem
         VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("Claude").padding(.top, 14).padding(.bottom, 6)
+            SettingsSectionHeader("Claude")
             SettingsCard {
                 ToggleRow(systemImage: "sparkle", tint: .accent, title: "Let Claude read transcripts",
                           isOn: Binding(get: { claude.isEnabled }, set: { on in Task { await claude.setEnabled(on) } }))

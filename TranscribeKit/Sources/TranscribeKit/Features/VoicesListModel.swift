@@ -67,7 +67,7 @@ public struct VoicesListModel {
                          locale: Locale, timeZone: TimeZone, platform: DevicePlatform) -> SavedVoiceRow {
         let count = p.recordingCount
         return SavedVoiceRow(
-            id: p.id, name: p.name, initial: p.initial, isMe: p.isMe, slot: p.colourSlot,
+            id: p.id, name: p.name, initial: p.initial, isMe: p.isMe, slot: SpeakerSlots.wrapped(p.colourSlot),
             recordingCount: count, needsResample: p.needsResample,
             subtitle: subtitle(recordingCount: count, isMe: p.isMe, namedAt: p.namedAt, needsResample: p.needsResample,
                                locale: locale, timeZone: timeZone, platform: platform),
@@ -136,9 +136,10 @@ public struct VoicesListModel {
         let finished = recordings.filter { $0.stage == .ready }.sorted { $0.createdAt > $1.createdAt }
         var rows: [WaitingVoiceRow] = []
         for rec in finished {
+            let slots = rec.displaySlots
             for s in rec.speakersNeedingName {
                 rows.append(WaitingVoiceRow(
-                    id: s.id, recordingID: rec.id, key: s.key, ordinal: s.ordinal, slot: s.colourSlot,
+                    id: s.id, recordingID: rec.id, key: s.key, ordinal: s.ordinal, slot: slots[s.key] ?? s.displaySlot,
                     name: "Speaker \(s.ordinal)", isSuggested: s.label == .suggested,
                     dateText: DisplayFormat.dayDate(rec.createdAt, locale: locale, timeZone: timeZone),
                     durationText: DisplayFormat.duration(rec.duration), duration: rec.duration, recordingDate: rec.createdAt))

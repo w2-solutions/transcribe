@@ -22,14 +22,15 @@ final class MacShortcuts {
     /// Where dictation text goes: `PasteService`, or `SimulatedOutput` in a simulated run. Copy Last Dictation uses it
     /// too.
     @ObservationIgnored let output: any DictationOutput
+    /// Every way of starting a recording goes through it (redesign §3.5.3); the shortcut and the menu bar item too.
+    let starter: MacRecordingStarter
+    /// The Settings window's selected tab: "Shortcuts…", the sidebar note and the HUD's Accessibility click choose
+    /// Shortcuts.
+    let navigator: MacSettingsNavigator
     @ObservationIgnored private let meeting: MeetingShortcut
     @ObservationIgnored private let env: AppEnvironment
     @ObservationIgnored private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     @ObservationIgnored private var started = false
-
-    /// Set when something asks for Settings → Shortcuts (the HUD's "allow Accessibility" click, the sidebar note, the
-    /// Shortcuts… menu item); the section scrolls itself into view and clears it.
-    var revealSettingsSection = false
 
     /// A meeting recording or a dictation is capturing: Relaunch Transcribe waits for it to finish.
     var isCapturing: Bool { env.recorder.isActive || dictation.isBusy }
@@ -41,8 +42,9 @@ final class MacShortcuts {
                                      postEventAllowed: permissions.postEventAllowed)
     }
 
-    init(env: AppEnvironment, router: Router, selection: MacSelection) {
+    init(env: AppEnvironment, router: Router, selection: MacSelection, navigator: MacSettingsNavigator) {
         self.env = env
+        self.navigator = navigator
         #if DEBUG
         let simulation = env.config.shortcutSimulation
         #else
@@ -68,8 +70,10 @@ final class MacShortcuts {
         self.hud = hud
         let opener = MacWindowOpener()
         self.opener = opener
-        let meeting = MeetingShortcut(env: env, router: router, selection: selection, opener: opener,
-                                      dictation: dictation, hud: hud, settings: settings)
+        let starter = MacRecordingStarter(env: env, router: router, selection: selection, opener: opener,
+                                          dictation: dictation, hud: hud, shortcutSettings: settings)
+        self.starter = starter
+        let meeting = MeetingShortcut(env: env, starter: starter, dictation: dictation, hud: hud)
         self.meeting = meeting
         let otherCopyRunning: @MainActor () -> Bool = {
             NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
@@ -105,10 +109,15 @@ final class MacShortcuts {
         }
     }
 
-    /// Brings Transcribe forward with Settings open at Shortcuts. With no window's action yet, the main window opens
-    /// instead (`MacWindowOpener.showSettings`).
+    /// Brings Transcribe forward with Settings open at the Shortcuts tab. With no window's action yet, the main window
+    /// opens instead (`MacWindowOpener.showSettings`).
     func showShortcutSettings() {
-        revealSettingsSection = true
+        showSettings(.shortcuts)
+    }
+
+    /// Brings Transcribe forward with Settings open at `tab`.
+    func showSettings(_ tab: MacSettingsTab) {
+        navigator.tab = tab
         opener.showSettings()
     }
 

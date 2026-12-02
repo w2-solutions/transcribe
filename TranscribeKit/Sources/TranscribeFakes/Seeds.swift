@@ -45,6 +45,11 @@ public enum Seeds {
         public static let tomZoomSample = UUID(uuidString: "C0000000-0000-4000-8000-00000000000C")!
         /// The seeded "Teams" label on Tom's call group.
         public static let teamsLabel = UUID(uuidString: "D0000000-0000-4000-8000-000000000002")!
+        // Tags (`library` and every seed built on it): A is tagged Work, B Work and Ideas, C nothing; Personal is on no
+        // recording.
+        public static let tagWork = UUID(uuidString: "F0000000-0000-4000-8000-000000000001")!
+        public static let tagPersonal = UUID(uuidString: "F0000000-0000-4000-8000-000000000002")!
+        public static let tagIdeas = UUID(uuidString: "F0000000-0000-4000-8000-000000000003")!
     }
 
     // MARK: Dates (Calendar.current, device time zone)
@@ -73,9 +78,22 @@ public enum Seeds {
         public static var tomNamed: Date { date(17, 12, 0) }
         /// T3 (the Teams call): Tue 17 Nov 13:00; Tom's call samples at 13:01 and 13:02, the "Teams" label at 13:30.
         public static var t3: Date { date(17, 13, 0) }
+        /// The `library` tags were made on Tue 17 Nov at 08:00 (Work), 08:01 (Personal) and 08:02 (Ideas), so Work is
+        /// the oldest and the primary tag of B.
+        public static var tagWork: Date { date(17, 8, 0) }
+        public static var tagPersonal: Date { date(17, 8, 1) }
+        public static var tagIdeas: Date { date(17, 8, 2) }
 
         static func date(_ day: Int, _ hour: Int, _ minute: Int) -> Date {
             Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+        }
+    }
+
+    /// The tags each seed holds, by name (checked by `TagSeedTests`).
+    public static func expectedTagNames(_ seed: SeedName) -> [String] {
+        switch seed {
+        case .firstRun, .empty, .twoSpeakersUnnamed, .processingHeld, .failedProcessing: []
+        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls: ["💡 Ideas", "Personal", "💼 Work"]
         }
     }
 
@@ -94,10 +112,19 @@ public enum Seeds {
         }
     }
 
+    /// `TRANSCRIBE_STRETCH=<minutes>` (1–180): recording C becomes long talk repeated to that length (an hour and a
+    /// half gives about 600 turns), to measure following playback on a long transcript. Read only here, so only by
+    /// fake-engine runs (the only ones that seed).
+    public static let stretchEnvironmentKey = "TRANSCRIBE_STRETCH"
+
     @MainActor public static func apply(_ seed: SeedName, context: ModelContext, paths: AppPaths, clock: AppClock) throws {
         try wipe(context)
         try paths.prepare()
         var s = SeedBuilder(context: context, paths: paths)
+        if let raw = ProcessInfo.processInfo.environment[stretchEnvironmentKey], let minutes = Int(raw),
+           (1...180).contains(minutes) {
+            s.stretchMinutes = minutes
+        }
         switch seed {
         case .firstRun, .empty:
             break
@@ -153,6 +180,8 @@ struct SeedBuilder {
     var tom: VoiceProfile?
     /// (sample, recording id, speaker key) for linking sourceSpeakerID once speakers exist.
     var pendingLinks: [(VoiceSample, UUID, SpeakerKey)] = []
+    /// `TRANSCRIBE_STRETCH`: recording C as long talk of this many minutes.
+    var stretchMinutes: Int?
 
     static let modelKey = EmbeddingModelID.fake.key
     static let asrModelID = "fake-parakeet"
@@ -166,6 +195,37 @@ struct SeedBuilder {
         try recordingA()
         try recordingB(id: Seeds.ID.recordingB, named: true)
         try recordingC()
+        libraryTags()
+    }
+
+    /// Work, Personal and Ideas; A tagged Work, B Work and Ideas (Work, the oldest, is its primary tag), C untagged
+    /// (never written, as a recording from before tags), Personal on no recording. Work and Ideas carry their own emoji
+    /// ("💼 Work", "💡 Ideas"); Personal has none and draws its default (🙂, by keyword), so both paths show.
+    func libraryTags() {
+        let work = addTag(id: Seeds.ID.tagWork, name: "💼 Work", createdAt: Seeds.Dates.tagWork)
+        _ = addTag(id: Seeds.ID.tagPersonal, name: "Personal", createdAt: Seeds.Dates.tagPersonal)
+        let ideas = addTag(id: Seeds.ID.tagIdeas, name: "💡 Ideas", createdAt: Seeds.Dates.tagIdeas)
+        let recordings = (try? context.fetch(FetchDescriptor<Recording>())) ?? []
+        for r in recordings {
+            switch r.id {
+            case Seeds.ID.recordingA: tag(r, [work], primary: work)
+            case Seeds.ID.recordingB: tag(r, [work, ideas], primary: work)
+            default: break
+            }
+        }
+    }
+
+    @discardableResult
+    func addTag(id: UUID, name: String, createdAt: Date) -> Tag {
+        let tag = Tag(id: id, name: name, createdAt: createdAt)
+        context.insert(tag)
+        return tag
+    }
+
+    /// Writes the recording's tags as the store does: sorted by `uuidString`, the primary tag in `folder`.
+    func tag(_ r: Recording, _ tags: [Tag], primary: Tag) {
+        r.tagIDs = tags.map(\.id).sorted { $0.uuidString < $1.uuidString }
+        r.folder = primary
     }
 
     mutating func twoSpeakersUnnamed() throws {
@@ -222,7 +282,8 @@ struct SeedBuilder {
         finish(r)
     }
 
-    /// B (0:24): Conversation B. `named` → S1 Liam / S2 Karan (favourite); otherwise B′ with both unnamed.
+    /// B (0:24): Conversation B. `named` → S1 Liam / S2 Karan; otherwise B′ with both unnamed. `named` B keeps
+    /// `isFavourite` set: the app no longer shows favourites, but the field still syncs (the sync tests read it).
     mutating func recordingB(id: UUID, named: Bool) throws {
         let r = try makeRecording(id: id, createdAt: Seeds.Dates.b, turns: SeedContent.conversationB,
                                   duration: SeedContent.conversationBDuration, stage: .ready, speakers: true)
@@ -243,9 +304,11 @@ struct SeedBuilder {
 
     /// C (12:48): S1 Liam (named) and an unnamed S2 with 42 s of clean speech.
     mutating func recordingC() throws {
-        let turns = SeedContent.conversationC
+        let stretched = stretchMinutes.map { SeedContent.stretchedLongTalk(minutes: $0) }
+        let turns = stretched?.turns ?? SeedContent.conversationC
         let r = try makeRecording(id: Seeds.ID.recordingC, createdAt: Seeds.Dates.c, turns: turns,
-                                  duration: SeedContent.conversationCDuration, stage: .ready, speakers: true,
+                                  duration: stretched?.duration ?? SeedContent.conversationCDuration, stage: .ready,
+                                  speakers: true,
                                   persons: ["S1": .liam, "S2": .stranger])
         let s1Total = turns.filter { $0.key == "S1" }.reduce(0) { $0 + $1.segment.duration }
         let s2Total = turns.filter { $0.key == "S2" }.reduce(0) { $0 + $1.segment.duration }

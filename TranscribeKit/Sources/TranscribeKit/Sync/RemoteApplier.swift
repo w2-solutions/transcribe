@@ -109,6 +109,7 @@ final class RemoteApplier {
             var unresolved = row.unresolvedLinks
             let local = RecordProjector.hashes(e, unresolved: unresolved)
             let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes)
+            let tagsBefore = TagsBefore(e, unresolved: unresolved)
             var applied: Set<String> = []
             for g in SyncSchema.groupNames(id.type) {
                 switch actions[g] ?? .same {
@@ -121,12 +122,23 @@ final class RemoteApplier {
                         touch(e, effects: &effects)
                         continue
                     }
+                    // The same for a recording's tag list (V6): a record without the field is unknown, never a clear
+                    // (a clear is `SyncSchema.noTagsMarker`), so the list is kept and sent back.
+                    if g == SyncSchema.Group.tags, case .recording(let r) = e, r.tagIDs != nil, serverHashes[g] == nil {
+                        touch(e, effects: &effects)
+                        continue
+                    }
                     applied.insert(g)
                     touch(e, effects: &effects)
                 case .union:
                     if case .speaker(let s) = e {
                         let theirs = (server.fields["rejectedProfileIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:))
                         s.rejectedProfileIDs = LibraryStore.sortedIDs(s.rejectedProfileIDs + theirs)
+                    } else if case .recording(let r) = e {
+                        // V6 tags: both sides' sets (this device's derived one too, when it never wrote one). The
+                        // primary tag stays inside the union, since each side's primary is in its own set.
+                        let theirs = (server.fields["tagIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:))
+                        r.tagIDs = LibraryStore.sortedIDs(tagsBefore.tags + theirs)
                     }
                 case .keepLocalJoinSource:
                     if case .speaker(let s) = e {
@@ -136,6 +148,10 @@ final class RemoteApplier {
                 case .same, .keepLocal:
                     break
                 }
+            }
+            if case .recording(let r) = e {
+                reconcileTags(r, before: tagsBefore, actions: actions, server: server, serverHashes: serverHashes,
+                              base: row.baseHashes, unresolved: &unresolved)
             }
             row.unresolvedLinks = unresolved
             let after = RecordProjector.hashes(e, unresolved: unresolved)
@@ -172,6 +188,10 @@ final class RemoteApplier {
         let e = store.remoteInsert(server)
         var unresolved: [String: String] = [:]
         for g in SyncSchema.groupNames(id.type) { store.remoteApply(group: g, of: server, to: e, unresolved: &unresolved) }
+        if case .recording(let r) = e {
+            reconcileTags(r, before: TagsBefore(), actions: [:], server: server, serverHashes: serverHashes, base: [:],
+                          unresolved: &unresolved)
+        }
         let row = state ?? newRow(id)
         row.unresolvedLinks = unresolved
         row.baseHashes = RecordProjector.hashes(e, unresolved: unresolved)
@@ -179,6 +199,71 @@ final class RemoteApplier {
         row.pending = .none
         row.updatedAt = clock.now
         touch(e, effects: &effects)
+    }
+
+    // MARK: Tags (V6)
+
+    /// A recording's tags as the merge found them: whether this device had written them (`tagIDs` non-nil), and its
+    /// primary tag (the folder, or the id of one that has not arrived).
+    struct TagsBefore {
+        var explicit = false
+        var primary: UUID?
+        var tags: [UUID] = []
+
+        init() {}
+
+        init(_ e: SyncEntity, unresolved: [String: String]) {
+            guard case .recording(let r) = e else { return }
+            explicit = r.tagIDs != nil
+            primary = r.folder?.id ?? unresolved["folderID"].flatMap(UUID.init(uuidString:))
+            tags = r.tagIDs ?? (primary.map { [$0] } ?? [])
+        }
+    }
+
+    /// Keeps a recording's tag list and its primary tag (`folder`, the one folder builds before V6 read and write)
+    /// together after a merge, so the folder is always one of the tags:
+    ///
+    /// - **A folder move alone** (the server's `folder` group changed and its `tags` group did not, and this device
+    ///   takes the folder): an older build's "Move to folder". A V6 device never sends that alone, since its primary
+    ///   tag is part of the list's value (`SyncValue.tagList`). On a recording whose tags were written here it
+    ///   replaces the previous primary tag with the new folder and keeps the others; "No folder" removes only the
+    ///   primary. When the new folder is already one of the tags, nothing is removed and only the primary changes:
+    ///   the older build may have moved from a primary this device no longer has (its save met a V6 change of the
+    ///   primary, kept its own folder and re-sent it), and removing this device's primary would then drop a tag
+    ///   nobody removed (review 2026-11-30). The cost is that such a move keeps its old folder as a tag here (a tag
+    ///   kept, never one lost). The list then differs from the server's and is sent, so the other V6 devices get it
+    ///   explicitly (each makes the same translation, so it converges). A recording whose tags were never written
+    ///   here needs nothing: its tags follow the folder.
+    /// - **Otherwise a folder outside the list** (the server's list and folder come from different writers, or this
+    ///   device's own folder move meets a new server list) is added to the list, so it shows as a tag. When this device
+    ///   moved its own folder since it last agreed with the server and keeps that move, the server's folder leaves the
+    ///   list (the move replaces it, as above). With no agreed base (a join, an account merge, a restore) nothing here
+    ///   was moved, so both sides' tags are kept (review 2026-11-30: a derived list used to lose the server's primary).
+    ///   As the tags group was applied, this is not sent by itself: the device that wrote the list sends the
+    ///   translated one.
+    ///
+    /// It also notes the list's ids whose tag has not arrived (`noteMissingTags`).
+    private func reconcileTags(_ r: Recording, before: TagsBefore, actions: [String: MergePolicy.Action], server: SyncRecord,
+                               serverHashes: [String: String], base: [String: String], unresolved: inout [String: String]) {
+        typealias G = SyncSchema.Group
+        let serverFolder = server.fields["folderID"]?.stringValue.flatMap(UUID.init(uuidString:))
+        let primary = r.folder?.id ?? unresolved["folderID"].flatMap(UUID.init(uuidString:))
+        if before.explicit, actions[G.folder] == .takeServer, serverHashes[G.tags] == base[G.tags], let ids = r.tagIDs {
+            var next = Set(ids)
+            if serverFolder.map({ !next.contains($0) }) ?? true {
+                if let old = before.primary { next.remove(old) }
+                if let serverFolder { next.insert(serverFolder) }
+            }
+            let sorted = LibraryStore.sortedIDs(Array(next))
+            if sorted != ids { r.tagIDs = sorted }
+        } else if let ids = r.tagIDs, let primary, !ids.contains(primary) {
+            var next = Set(ids)
+            // keepLocal against an agreed base means this device moved the folder since then.
+            if actions[G.folder] == .keepLocal, !base.isEmpty, let serverFolder { next.remove(serverFolder) }
+            next.insert(primary)
+            r.tagIDs = LibraryStore.sortedIDs(Array(next))
+        }
+        store.noteMissingTags(of: r, unresolved: &unresolved)
     }
 
     private func newRow(_ id: SyncRecordID) -> SyncRecordState {
@@ -254,6 +339,21 @@ final class RemoteApplier {
             guard let id = row.recordID, let e = projector.entity(id) else { continue }
             var links = row.unresolvedLinks
             for (field, raw) in links.sorted(by: { $0.key < $1.key }) {
+                if field == LibraryStore.missingTagsKey {
+                    // V6: tag ids with no tag here. Forget the ones that arrived; drop the rest from the list once
+                    // they have been missing as long as a link may be (the write syncs like an edit).
+                    guard case .recording(let r) = e else { links.removeValue(forKey: field); continue }
+                    let missing = store.missingTagIDs(of: r)
+                    if missing.isEmpty {
+                        links.removeValue(forKey: field)
+                    } else if clock.now.timeIntervalSince(row.updatedAt) >= Self.unresolvedLinkLifetime {
+                        store.writeTags(Set(r.tagIDs ?? []).subtracting(missing), to: r, index: (try? store.tagIndex()) ?? [:])
+                        links.removeValue(forKey: field)
+                    } else {
+                        links[field] = missing.map(\.uuidString).joined(separator: ",")
+                    }
+                    continue
+                }
                 if LibraryStore.linkIsSet(field: field, on: e) {
                     links.removeValue(forKey: field)
                 } else if let target = UUID(uuidString: raw), store.resolveLink(field: field, targetID: target, on: e) {
