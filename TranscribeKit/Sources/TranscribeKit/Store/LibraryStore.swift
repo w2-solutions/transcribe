@@ -17,6 +17,13 @@ public final class LibraryStore: LibraryStoring {
     /// tests). New recordings get it, and `stampCaptureChannels()` gives it to rows that have none.
     public let localChannel: String
 
+    /// User default that keeps the per-stream files of a recording of the microphone and Mac audio after it is ready
+    /// (`defaults write ai.w2solutions.transcribe.mac keepStems -bool YES`, or `--args -keepStems YES`), so a real
+    /// call's stems can be studied afterwards (issue #35). No UI. Off, they are deleted as before.
+    public static let keepStemsKey = "keepStems"
+    /// Set from `keepStemsKey` at launch. Kept stems never sync and still go when their recording is deleted.
+    public var keepsStems = false
+
     /// Key of the install id first recorded with this store. It lives in a small plist next to the store file, so it
     /// travels with the store (backup/restore) but never with the Keychain item. Informational only: nothing is
     /// ever deleted because it differs from the current install id.
@@ -101,10 +108,11 @@ public final class LibraryStore: LibraryStoring {
     }
 
     /// Deletes the temporary per-stream files of a recording that captured the microphone and Mac audio
-    /// (`Audio/Stems/<base>.mic.wav` and `.system.wav`). Nothing happens when there are none.
+    /// (`Audio/Stems/<base>.mic.wav` and `.system.wav`, and the cleaned microphone and scratch files of
+    /// `EchoCleaning`). Nothing happens when there are none.
     func removeStems(of recording: Recording) {
         let stems = CaptureStems.beside(audioURL: paths.audioURL(fileName: recording.audioFileName))
-        for stream in CaptureStream.allCases { try? FileManager.default.removeItem(at: stems.url(stream)) }
+        for url in stems.all { try? FileManager.default.removeItem(at: url) }
     }
 
     static func trimmed(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -377,8 +385,9 @@ public final class LibraryStore: LibraryStoring {
 
     /// Deletes stems (`Audio/Stems/*.wav`) older than `minimumAge` whose recording is gone or already ready: stems are
     /// deleted when a recording becomes ready, so these are left over from a crash or a failed delete. Stems of a
-    /// recording still processing (or failed, which can be retried) are kept. `sweepOrphanAudio` calls this too (the
-    /// stems live in a subfolder it does not list). Returns the number of files deleted.
+    /// recording still processing (or failed, which can be retried) are kept, and with `keepsStems` those of a ready
+    /// recording too. `sweepOrphanAudio` calls this too (the stems live in a subfolder it does not list). Returns the
+    /// number of files deleted.
     @discardableResult
     public func sweepOrphanStems(minimumAge: TimeInterval = 3_600, now: Date = Date()) throws -> Int {
         let fm = FileManager.default
@@ -389,9 +398,9 @@ public final class LibraryStore: LibraryStoring {
         var removed = 0
         for url in files where url.pathExtension.lowercased() == "wav" {
             let name = url.lastPathComponent
-            guard let stream = CaptureStream.allCases.first(where: { name.hasSuffix(".\($0.rawValue).wav") }) else { continue }
-            let base = String(name.dropLast(".\(stream.rawValue).wav".count))
-            if let stage = stageByFile[base + ".wav"], stage != .ready { continue }
+            guard let suffix = CaptureStems.suffixes.first(where: { name.hasSuffix($0) }) else { continue }
+            let base = String(name.dropLast(suffix.count))
+            if let stage = stageByFile[base + ".wav"], stage != .ready || keepsStems { continue }
             let values = try? url.resourceValues(forKeys: Set(keys))
             guard values?.isRegularFile == true, let modified = values?.contentModificationDate,
                   now.timeIntervalSince(modified) >= minimumAge else { continue }
@@ -597,7 +606,7 @@ public final class LibraryStore: LibraryStoring {
         r.noSpeech = false
         rebuildSearchText(r)
         try context.save()
-        removeStems(of: r)   // temporary: every speaker has been embedded from them
+        if !keepsStems { removeStems(of: r) }   // temporary: every speaker has been embedded from them
         return Self.outcome(of: r)
     }
 
@@ -628,7 +637,7 @@ public final class LibraryStore: LibraryStoring {
         r.attemptCount = 0
         rebuildSearchText(r)
         try context.save()
-        removeStems(of: r)
+        if !keepsStems { removeStems(of: r) }
         return ProcessingOutcome(noSpeech: noSpeech)
     }
 

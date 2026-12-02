@@ -14,6 +14,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Audio sync | `audio-sync.md`, `audio-sync-status.md` | "Audio sync" decisions; its tests, "Releasing audio sync (0.3.4)", unverified points and open defaults |
 | Record sync and CloudKit | `sync.md` | "Sync design", CloudKit environments, Production schema deploys |
 | Mac audio (calls and other apps) | `mac-audio.md` | "Mac system audio": the tap, Both mode, source attribution |
+| Mac audio echo | `mac-echo.md` | The echo canceller and the pipeline step that cleans the microphone and rebuilds the audio (real engine only), the direction for issues #33, #35 and #36, what was measured |
 | Schema V5 | `schema-v5.md` | "Schema V5", how `captureSource` syncs |
 | Voice sample groups and matching | `voice-matching.md` | "Voice sample groups", "Matching and curation by sound group" |
 | Claude access | `claude-access.md` | "Claude access (MCP)": server, pairing, helper |

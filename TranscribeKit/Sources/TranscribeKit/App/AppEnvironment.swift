@@ -102,9 +102,14 @@ public final class AppEnvironment {
         self.monitor = monitor
         let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,
                                  localChannel: config.channel ?? CaptureChannel.current)
+        store.keepsStems = UserDefaults.standard.bool(forKey: LibraryStore.keepStemsKey)
         self.store = store
+        // Real engine only: the fake engine's scripted stems put one voice on both streams on purpose.
+        let cancelsEcho = !config.useFakeEngine && !config.uiTesting
+            && (UserDefaults.standard.object(forKey: ProcessingCoordinator.echoCancelKey) == nil
+                || UserDefaults.standard.bool(forKey: ProcessingCoordinator.echoCancelKey))
         let coordinator = ProcessingCoordinator(engine: engine, store: store, monitor: monitor, settings: settings,
-                                                paths: paths, background: background)
+                                                paths: paths, background: background, cancelsEcho: cancelsEcho)
         self.coordinator = coordinator
         // The recorder is made after the models (it reads them), so onReady reaches it through this box.
         let readyRecorder = RecorderBox()
