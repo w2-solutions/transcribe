@@ -12,7 +12,7 @@ Removing the Mac's own sound from the microphone of a recording that captured th
 
 - Built (2026-12-02, at Liam's request "put the fix in the app"): `EchoCanceller` (pure, `TranscribeCore/Capture/EchoCanceller.swift`), `EchoCleaning` (the recording's files, `TranscribeCore/Capture/EchoCleaning.swift`), the pipeline step that calls it, and the `keepStems` setting (see `mac-audio.md`, the stems bullet).
 - In the app, with the real engine only: before a recording of the microphone and Mac audio is transcribed, its microphone stem is cleaned and its audio rebuilt (steps 1 and 3 below). Steps 2 and 4 are not built: speakers are still separated on the one audio file and attributed by `SourceAttribution`, and the Record setting is unchanged.
-- Never run on a real call or on stems the app wrote. Not in a release.
+- Never run on a real call or on stems the app wrote. It is in 0.3.9 all the same: on 2026-12-02 Liam asked to ship it ("ship this") after being told that. The first real call on speakers is still the open check (issue #46); with `keepStems` on, that recording's original streams are kept.
 
 ## Why
 
