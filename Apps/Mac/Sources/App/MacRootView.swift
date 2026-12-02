@@ -148,7 +148,7 @@ struct MacRootView: View {
         .copyFeedbackToast()
         .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
         #if DEBUG
-        .background { lastDeliveredProbe }
+        .background { dictationProbes }
         #endif
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
@@ -185,16 +185,29 @@ struct MacRootView: View {
     }
 
     #if DEBUG
-    /// Simulated shortcuts only: the text the last dictation delivered, as a hidden element's value, so UI tests never
-    /// read a pasteboard.
-    @ViewBuilder private var lastDeliveredProbe: some View {
+    /// Simulated shortcuts only, as hidden elements' values: the text the last dictation delivered, so UI tests never
+    /// read a pasteboard, and the HUD title of its outcome, which stays after the notice hides (a 1 s "Cancelled" is
+    /// gone before XCUITest has finished clicking the menu item that caused it).
+    @ViewBuilder private var dictationProbes: some View {
         if let output = shortcuts.simulatedOutput {
-            Color.clear
-                .frame(width: 1, height: 1)
-                .accessibilityElement()
-                .accessibilityIdentifier(AX.Dictation.lastDelivered)
-                .accessibilityValue(output.lastDelivered)
+            let outcome = shortcuts.dictation.lastOutcome.map {
+                DictationHUD.message(for: $0, bindings: shortcuts.settings.bindings).title
+            }
+            ZStack {
+                probe(AX.Dictation.lastDelivered, value: output.lastDelivered)
+                probe(AX.Dictation.lastOutcome, value: outcome ?? "")
+            }
         }
+    }
+
+    private func probe(_ id: String, value: String) -> some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            // Without a role SwiftUI publishes no value (AXUnknown, value nil), so a test only ever read "".
+            .accessibilityAddTraits(.isStaticText)
+            .accessibilityIdentifier(id)
+            .accessibilityValue(value)
     }
     #endif
 
