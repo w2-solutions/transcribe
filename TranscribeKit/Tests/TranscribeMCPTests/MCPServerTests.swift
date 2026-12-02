@@ -125,4 +125,45 @@ struct MCPServerTests {
         #expect(reply["result"]?["content"]?.arrayValue?.first?["text"]?.string == BridgeMessages.notSetUp)
         #expect(reply["result"]?["content"]?.arrayValue?.first?["type"] == "text")
     }
+
+    // MARK: Tags
+
+    /// list_recordings gained one optional string, `tag`, and kept every parameter it had: a Claude session started
+    /// before the update keeps the old tool list, and pairing does not depend on the schema.
+    @Test func listRecordingsHasAnOptionalTag() async throws {
+        let reply = await server.handle(request(2, "tools/list")).json
+        let list = try #require(reply["result"]?["tools"]?.arrayValue?.first)
+        guard case .object(let properties)? = list["inputSchema"]?["properties"] else { Issue.record("no properties"); return }
+        #expect(Set(properties.keys) == ["query", "speaker", "tag", "from_date", "to_date", "limit", "cursor"])
+        #expect(properties["tag"]?["type"] == "string")
+        #expect(list["inputSchema"]?["required"] == nil)
+        let description = list["description"]?.string ?? ""
+        #expect(description.contains("tags") && description.contains("Use speaker") && !description.contains("folder"))
+    }
+
+    /// A call without `tag` (what a helper from before tags sends) reaches the library with no tag; one with it passes
+    /// the trimmed name through.
+    @Test func theTagReachesTheLibrary() async throws {
+        let log = QueryLog()
+        var lib = library
+        lib.queries = log
+        let server = MCPServer(version: "1", library: lib, timeZone: { Fixture.sydney })
+        _ = await call("list_recordings", ["query": "hello"], server: server)
+        let tagged = await call("list_recordings", ["tag": " Work "], server: server)
+        let queries = await log.all
+        #expect(queries.map(\.tag) == [nil, "Work"])
+        #expect(tagged["result"]?["isError"] == nil)
+        let text = tagged["result"]?["content"]?.arrayValue?.first?["text"]?.string ?? ""
+        #expect(text.hasPrefix("1 recording with the tag \"Work\" (1 shown).") && text.contains("· tags: Work ·"))
+    }
+
+    /// A tag that names no tag is a plain answer listing the tags, never `isError` (the call was well formed).
+    @Test func anUnknownTagIsNotAnError() async {
+        let lib = FakeLibrary(page: MCPRecordingPage(items: [], total: 0, knownTags: ["Clients", "Work"]))
+        let server = MCPServer(version: "1", library: lib, timeZone: { Fixture.sydney })
+        let reply = await call("list_recordings", ["tag": "Wrok"], server: server)
+        #expect(reply["result"]?["isError"] == nil)
+        #expect(reply["result"]?["content"]?.arrayValue?.first?["text"]?.string
+                == "No tag is called \"Wrok\", so no recordings match. The tags are: Clients, Work.")
+    }
 }

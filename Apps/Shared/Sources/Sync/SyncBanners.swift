@@ -12,15 +12,17 @@ extension AppEnvironment {
     }
 }
 
-/// A ready transcript whose audio is not on this device (not in iCloud, not downloaded yet, or not syncing here):
-/// shown instead of the player bar, at the top of the transcript. It says where the audio is and what happens next
-/// ("Audio is in iCloud (14 MB). It downloads on Wi-Fi."), shows a download's progress, and offers Download Now or Try
-/// Again when audio sync can act (`DeviceCopy.audioBanner`). The player appears when the file lands.
+/// A transcript whose audio is not on this device (not in iCloud, not downloaded yet, or not syncing here): the
+/// transcript's bottom slot in place of the player (redesign §2.3.5), a glass rounded rectangle. It says where the
+/// audio is and what happens next ("Audio is in iCloud (14 MB). It downloads on Wi-Fi."), shows a download's
+/// progress, and offers Download Now or Try Again when audio sync can act (`DeviceCopy.audioBanner`, strings
+/// unchanged). The player takes the slot when the file lands.
 struct AudioBanner: View {
     let state: RecordingAudioState
     let recordingID: UUID
 
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         if let copy = env.copy.audioBanner(state) {
@@ -29,39 +31,56 @@ struct AudioBanner: View {
     }
 
     private func content(_ copy: AudioBannerCopy) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 12) {
-                BannerIcon(systemImage: symbol, tint: DS.Colour.secondary, fill: DS.Colour.neutralFill)
-                Text(copy.text)
-                    .scaledFont(size: 14, relativeTo: .subheadline)
-                    .lineSpacing(2)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        return layout {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .medium))
                     .foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, 2)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(copy.text)
-            .accessibilityValue(copy.text)
-            .accessibilityIdentifier(AX.Transcript.audioElsewhere)
-            if case .downloading(let fraction) = state {
-                let percent = Int(((fraction ?? 0) * 100).rounded())
-                AccentProgressBar(fraction: fraction ?? 0)
-                    .padding(.leading, 44)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Download progress")
-                    .accessibilityValue("\(percent)%")
-                    .accessibilityIdentifier(AX.Transcript.audioBannerProgress)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(copy.text)
+                        .font(DS.Typo.callout14)
+                        .foregroundStyle(DS.Colour.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel(copy.text)
+                        .accessibilityValue(copy.text)
+                        .accessibilityIdentifier(AX.Transcript.audioElsewhere)
+                    if case .downloading(let fraction) = state {
+                        let percent = Int(((fraction ?? 0) * 100).rounded())
+                        ProgressView(value: fraction ?? 0)
+                            .progressViewStyle(.linear)
+                            .tint(DS.Colour.accent)
+                            .accessibilityLabel("Download progress")
+                            .accessibilityValue("\(percent)%")
+                            .accessibilityIdentifier(AX.Transcript.audioBannerProgress)
+                    }
+                }
             }
             if let action = copy.action {
-                InkPillButton(action.title) { env.sync?.audio?.downloadNow(recordingID) }
-                    .fixedSize()
-                    .padding(.leading, 44)
-                    .accessibilityIdentifier(AX.Transcript.audioBannerAction)
+                Button { env.sync?.audio?.downloadNow(recordingID) } label: {
+                    Text(action.title)
+                        .font(DS.Typo.callout14.weight(.semibold))
+                        .foregroundStyle(DS.Colour.onInk)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(Capsule(style: .continuous).fill(DS.Colour.ink))
+                        .contentShape(Capsule())
+                        .frame(minHeight: DS.Space.hit)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 36 : 0)
+                .accessibilityIdentifier(AX.Transcript.audioBannerAction)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface(padding: EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 16), radius: DS.Radius.banner)
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .contain)
     }
 
@@ -90,43 +109,62 @@ struct AudioBanner: View {
 
 /// "Audio now syncs with iCloud" (decision 24): shown once at the top of the Library to a device that already synced
 /// before this version, while it has audio to upload or download. Turn Off turns Sync audio off on this device; OK
-/// keeps it on. Content on a plain surface, not glass.
+/// keeps it on. Compact (redesign §2.1, about 76 pt): the title, one or two lines of detail, and two small buttons,
+/// on a quiet fill rather than a card.
 struct AudioIntroCard: View {
     let audio: AudioSync
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         let summary = audio.summary
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 12) {
-                BannerIcon(systemImage: "waveform", tint: DS.Colour.accentText, fill: DS.Colour.accentFill)
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        layout {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(SyncCopy.audioIntroTitle)
-                    .font(.headline)
-                    .tracking(-0.2)
+                    .font(DS.Typo.listMeta.weight(.semibold))
                     .foregroundStyle(DS.Colour.ink)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityAddTraits(.isHeader)
+                Text(SyncCopy.audioIntroBody(uploads: summary.uploadsLeft, bytes: summary.uploadBytesLeft, platform: .current))
+                    .font(DS.Typo.listMeta)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(SyncCopy.audioIntroBody(uploads: summary.uploadsLeft, bytes: summary.uploadBytesLeft, platform: .current))
-                .scaledFont(size: 14, relativeTo: .subheadline)
-                .lineSpacing(2)
-                .foregroundStyle(DS.Colour.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
-                InkPillButton(SyncCopy.audioIntroTurnOff) { audio.dismissIntro(turnOff: true) }
-                    .fixedSize()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                smallButton(SyncCopy.audioIntroTurnOff, prominent: false) { audio.dismissIntro(turnOff: true) }
                     .accessibilityLabel("Turn off Sync audio")
                     .accessibilityIdentifier(AX.Sync.audioIntroTurnOff)
-                InkPillButton(SyncCopy.audioIntroOK) { audio.dismissIntro(turnOff: false) }
-                    .fixedSize()
+                smallButton(SyncCopy.audioIntroOK, prominent: true) { audio.dismissIntro(turnOff: false) }
                     .accessibilityIdentifier(AX.Sync.audioIntroOK)
             }
+            .fixedSize()
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .cardSurface(padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16), radius: DS.Radius.banner)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(DS.Colour.neutralFill))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(SyncCopy.audioIntroTitle)
         .accessibilityIdentifier(AX.Sync.audioIntro)
+    }
+
+    private func smallButton(_ title: String, prominent: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(DS.Typo.callout14.weight(.semibold))
+                .foregroundStyle(prominent ? DS.Colour.onInk : DS.Colour.ink)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 30)
+                .background(Capsule(style: .continuous).fill(prominent ? DS.Colour.ink : DS.Colour.neutralFill))
+                .contentShape(Capsule())
+                .frame(minHeight: DS.Space.hit)
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -139,7 +177,7 @@ struct DuplicateVoiceBanner: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
-                BannerIcon(systemImage: "person.2.badge.gearshape", tint: DS.Colour.unnamedText, fill: DS.Colour.neutralFill)
+                BannerIcon(systemImage: "person.2.badge.gearshape", tint: DS.Colour.warningText, fill: DS.Colour.neutralFill)
                 Text(SyncCopy.duplicateTitle(name))
                     .font(.headline)
                     .tracking(-0.2)

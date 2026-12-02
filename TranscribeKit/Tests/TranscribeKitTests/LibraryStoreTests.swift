@@ -261,26 +261,36 @@ struct LibraryStoreTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// The folder entry points the app still calls are thin wrappers over tags (`TagStoreTests` covers tags).
     @Test func folders() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }
         try h.seed(.library)
-        #expect(throws: StoreError.invalidName) { _ = try h.store.createFolder(name: "  ") }
-        let work = try h.store.createFolder(name: " Work ")
-        try h.store.move(recordingID: Seeds.ID.recordingA, toFolder: work)
-        try h.store.move(recordingID: Seeds.ID.recordingC, toFolder: work)
-        var folder = try #require(try h.context.fetch(FetchDescriptor<Folder>()).first)
-        #expect(folder.name == "Work" && folder.recordings.count == 2)
-        try h.store.renameFolder(id: work, name: "Projects")
-        #expect(folder.name == "Projects")
+        #expect(throws: StoreError.invalidName) { _ = try h.store.createTag(name: "  ") }
+        // A folder is a tag: a taken name returns the seeded Work tag; a new name makes one.
+        #expect(try h.store.createTag(name: " work ") == Seeds.ID.tagWork)
+        let projects = try h.store.createTag(name: " Projects ")
+        #expect(try h.store.folder(projects).name == "Projects")
+        // C (no tags written) moves as before: only its folder changes.
+        try h.store.move(recordingID: Seeds.ID.recordingC, toFolder: projects)
+        var c = try h.recording(Seeds.ID.recordingC)
+        #expect(c.folder?.id == projects && c.tagIDs == nil && c.tagIDSet == [projects])
+        // B (Work and Ideas, Work primary): "Move to folder" replaces the primary tag and keeps Ideas.
+        try h.store.move(recordingID: Seeds.ID.recordingB, toFolder: projects)
+        let b = try h.recording(Seeds.ID.recordingB)
+        #expect(b.tagIDSet == [projects, Seeds.ID.tagIdeas] && b.folder?.id == projects)
+        // "No folder" takes the primary tag off; the next tag becomes the primary.
+        try h.store.move(recordingID: Seeds.ID.recordingB, toFolder: nil)
+        #expect(b.tagIDSet == [Seeds.ID.tagIdeas] && b.folder?.id == Seeds.ID.tagIdeas)
         try h.store.move(recordingID: Seeds.ID.recordingC, toFolder: nil)
-        #expect(try h.recording(Seeds.ID.recordingC).folder == nil)
-        folder = try #require(try h.context.fetch(FetchDescriptor<Folder>()).first)
-        #expect(folder.recordings.map(\.id) == [Seeds.ID.recordingA])
-        try h.store.deleteFolder(id: work)
-        #expect(try h.count(Folder.self) == 0)
+        c = try h.recording(Seeds.ID.recordingC)
+        #expect(c.folder == nil && c.tagIDs == nil)
+        try h.store.renameTag(id: projects, name: "Clients")
+        #expect(try h.store.folder(projects).name == "Clients")
+        try h.store.deleteTag(id: Seeds.ID.tagWork)
+        #expect(try h.count(Folder.self) == 3)
         #expect(try h.count(Recording.self) == 3)
-        #expect(try h.recording(Seeds.ID.recordingA).folder == nil)
+        #expect(try h.recording(Seeds.ID.recordingA).folder == nil && (try h.recording(Seeds.ID.recordingA).tagIDs == []))
         #expect(throws: StoreError.self) { try h.store.move(recordingID: Seeds.ID.recordingA, toFolder: UUID()) }
     }
 

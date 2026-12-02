@@ -43,7 +43,7 @@ struct ColourAssignerTests {
         let r = ColourAssigner.assign(requests)
         #expect((1...6).allSatisfy { r["S\($0)"] == $0 - 1 })
         #expect(r["S7"] == 0 && r["S8"] == 1)
-        #expect(SpeakerSlots.count == 6)
+        #expect(SpeakerSlots.defaultCount == 6 && SpeakerSlots.paletteCount == 12)
     }
 
     @Test func wrapUsesOrdinalAfterProfileSlots() {
@@ -113,12 +113,39 @@ struct ColourAssignerTests {
 
     // MARK: Defensive inputs
 
-    @Test func outOfRangeSlotsWrap() {
-        #expect(ColourAssigner.assign([req("S1", 1, 7)]) == ["S1": 1])
-        #expect(ColourAssigner.assign([req("S1", 1, -1)]) == ["S1": 5])
-        #expect(ColourAssigner.reassign(key: "S1", toProfileSlot: 8, current: ["S1": 0, "S2": 2]) == ["S1": 2, "S2": 0])
-        #expect(ColourAssigner.slotForNewProfile(speakerSlot: 7, profileSlots: []) == 1)
-        #expect(ColourAssigner.slotForNewProfile(speakerSlot: 1, profileSlots: [7]) == 0)
+    @Test func outOfRangeSlotsWrapIntoThePalette() {
+        // 6 to 11 are a person's chosen colours (D4): kept as they are.
+        #expect(ColourAssigner.assign([req("S1", 1, 7)]) == ["S1": 7])
+        #expect(ColourAssigner.assign([req("S1", 1, 13)]) == ["S1": 1])
+        #expect(ColourAssigner.assign([req("S1", 1, -1)]) == ["S1": 11])
+        #expect(ColourAssigner.reassign(key: "S1", toProfileSlot: 8, current: ["S1": 0, "S2": 2]) == ["S1": 8, "S2": 2])
+        #expect(ColourAssigner.reassign(key: "S1", toProfileSlot: 14, current: ["S1": 0, "S2": 2]) == ["S1": 2, "S2": 0])
+        // A new profile always gets a default slot: a speaker drawn in a chosen colour gives the lowest free one.
+        #expect(ColourAssigner.slotForNewProfile(speakerSlot: 7, profileSlots: []) == 0)
+        #expect(ColourAssigner.slotForNewProfile(speakerSlot: 7, profileSlots: [0, 1]) == 2)
+        #expect(ColourAssigner.slotForNewProfile(speakerSlot: 1, profileSlots: [7]) == 1)
+        #expect(ColourAssigner.slotForNewProfile(speakerSlot: 9, profileSlots: [0, 1, 2, 3, 4, 5]) == 3)
+    }
+
+    @Test func aChosenColourDisplacesNobodyOutsideItsSlot() {
+        // Karan's chosen pink (6) is honoured; the other speakers still fill the default slots in order.
+        #expect(ColourAssigner.assign([req("S1", 1), req("S2", 2, 6), req("S3", 3)]) == ["S1": 0, "S2": 6, "S3": 1])
+    }
+
+    /// Default assignment (no profile slot, or a new profile) never leaves 0 to 5, however many speakers or profiles.
+    @Test func defaultAssignmentStaysInTheIconColours() {
+        for n in 1...20 {
+            let slots = ColourAssigner.assign((1...n).map { req("S\($0)", $0) })
+            #expect(slots.values.allSatisfy(SpeakerSlots.isDefault))
+        }
+        for owned in 0...12 {
+            for speakerSlot in -2...14 {
+                let slot = ColourAssigner.slotForNewProfile(speakerSlot: speakerSlot, profileSlots: Set(0..<owned))
+                #expect(SpeakerSlots.isDefault(slot))
+            }
+        }
+        let moved = ColourAssigner.reassign(key: "S1", toProfileSlot: 9, current: ["S1": 0, "S2": 9, "S3": 1])
+        #expect(moved == ["S1": 9, "S2": 0, "S3": 1])
     }
 
     @Test func repeatedKeyKeepsItsFirstAssignment() {
@@ -130,5 +157,49 @@ struct ColourAssignerTests {
         #expect(ColourAssigner.assign([req("S1", 1), req("S2", 2, 3)], slotCount: 0) == ["S1": 0, "S2": 0])
         #expect(ColourAssigner.reassign(key: "S1", toProfileSlot: 2, current: [:], slotCount: 0) == ["S1": 2])
         #expect(ColourAssigner.slotForNewProfile(speakerSlot: 3, profileSlots: [3], slotCount: 0) == 3)
+    }
+
+    // MARK: Display slots (D4)
+
+    private func input(_ key: SpeakerKey, _ ordinal: Int, own: Int, profile: Int? = nil) -> SpeakerColourInput {
+        SpeakerColourInput(key: key, ordinal: ordinal, ownSlot: own, profileSlot: profile)
+    }
+
+    @Test func namedSpeakersDrawInTheirPersonsColour() {
+        let slots = SpeakerColours.displaySlots([input("S1", 1, own: 0, profile: 9), input("S2", 2, own: 1)])
+        #expect(slots == ["S1": 9, "S2": 1])
+    }
+
+    @Test func anUnnamedSpeakerMovesOffANamedPersonsColour() {
+        // Liam changed his colour to orange (1), which Speaker 2 already had: Speaker 2 moves to the lowest free slot.
+        let slots = SpeakerColours.displaySlots([input("S1", 1, own: 0, profile: 1), input("S2", 2, own: 1),
+                                                 input("S3", 3, own: 2)])
+        #expect(slots == ["S1": 1, "S2": 0, "S3": 2])
+    }
+
+    @Test func movedSpeakersTakeExtraSlotsOnlyWhenTheIconColoursAreUsed() {
+        var speakers = (0..<6).map { input("N\($0)", $0 + 1, own: $0, profile: $0) }
+        speakers.append(input("U1", 7, own: 3))
+        let slots = SpeakerColours.displaySlots(speakers)
+        #expect(slots["U1"] == 6)
+    }
+
+    @Test func twoPeopleMayShareAColourAndNothingIsMovedForThat() {
+        let slots = SpeakerColours.displaySlots([input("S1", 1, own: 0, profile: 4), input("S2", 2, own: 1, profile: 4)])
+        #expect(slots == ["S1": 4, "S2": 4])
+    }
+
+    @Test func displaySlotsDoNotDependOnInputOrder() {
+        let speakers = [input("S1", 1, own: 0, profile: 2), input("S2", 2, own: 2), input("S3", 3, own: 0),
+                        input("S4", 4, own: 5, profile: 0)]
+        let expected = SpeakerColours.displaySlots(speakers)
+        #expect(expected == ["S1": 2, "S2": 1, "S3": 3, "S4": 0])
+        for _ in 0..<10 { #expect(SpeakerColours.displaySlots(speakers.shuffled()) == expected) }
+    }
+
+    @Test func outOfPaletteSlotsWrap() {
+        #expect(SpeakerColours.displaySlot(ownSlot: 13, profileSlot: nil) == 1)
+        #expect(SpeakerColours.displaySlot(ownSlot: 0, profileSlot: -1) == 11)
+        #expect(SpeakerSlots.wrapped(12) == 0 && SpeakerSlots.isValid(11) && !SpeakerSlots.isValid(12))
     }
 }
