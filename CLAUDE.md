@@ -21,6 +21,7 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | Voice sample groups and matching | `voice-matching.md` | "Voice sample groups", "Matching and curation by sound group" |
 | Claude access | `claude-access.md` | "Claude access (MCP)": server, pairing, helper |
 | Shortcuts, dictation, menu bar | `shortcuts-dictation.md` | "Global shortcuts and dictation", "Menu bar item" |
+| Dictation word list and boosting | `dictation-words.md` | "Word boosting", "Dictation word list": fixing a dictation, learning from fixes, the list, Undo; their tests and unverified points |
 | Mac updates | `mac-updates.md` | "Mac updates (Sparkle)", the update key, delta updates, the update end-to-end test |
 | Mac release | `mac-release.md` | "Building and releasing the Mac app" (Release, DMG, signing), "Publishing the Mac app", "Team access: Tom shipping like Liam" |
 | Model setup | `model-setup.md` | "Setup after install or update", "Keyword model, Mac only" |
