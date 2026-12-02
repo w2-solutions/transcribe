@@ -171,11 +171,11 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
     }
 
-    /// "Name speakers" walks the unnamed speakers. After a Save the Mac swaps the sheet's content in place, and the
+    /// ⋯ → Name Speakers… walks the unnamed speakers. After a Save the Mac swaps the sheet's content in place, and the
     /// sheet used to keep the first speaker's state: it still showed Speaker 1, and Save failed with "Couldn't save".
     @MainActor func testNameSpeakersMovesOnToTheNextSpeakerAfterASave() {
         let app = launchUnnamed()
-        app.waitFor(AX.Transcript.nameSpeakersButton).click()
+        app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Name Speakers…", id: AX.Transcript.nameSpeakersButton)
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 1")
         app.waitFor(AX.NameSpeaker.savedVoice("liam")).click()
