@@ -18,7 +18,7 @@ final class MacShortcutsTests: FlowTestCase {
         app.waitFor(AX.Mac.main, timeout: 20)
 
         // The app menu's Shortcuts…, after Settings, opens Settings at the section.
-        app.menuBars.menuBarItems["Transcribe"].click()
+        app.appMenu.click()
         let item = app.menuBars.menuItems["Shortcuts…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "No Shortcuts… in the app menu")
         item.click()
