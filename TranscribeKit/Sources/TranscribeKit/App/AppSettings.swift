@@ -64,10 +64,18 @@ public final class AppSettings {
     /// "Sync with iCloud" on this device (§8.4, D3). Off by default.
     public var syncEnabled: Bool { didSet { defaults.set(syncEnabled, forKey: Key.syncEnabled) } }                  // default false
     /// What New Recording captures on this Mac (Settings → Recording, the toolbar menu, File → Record From). Per
-    /// device, never synced; the iPhone records the microphone only and never reads it. Default `.microphone`.
+    /// device, never synced; the iPhone records the microphone only and never reads it. Default
+    /// `defaultRecordingSource`. The key is written only when the choice changes, so a Mac whose user never chose
+    /// keeps reading the default.
     public var recordingSource: CaptureSources {
         didSet { defaults.set(recordingSource.rawValue, forKey: Key.recordingSource) }
     }
+    /// What a Mac records until its user chooses: the microphone and Mac audio (Liam, 2026-12-02: a recording should
+    /// pick up everything without the user working out whether to include Mac audio; it was `.microphone` before).
+    /// A Mac that cannot record Mac audio, and the iPhone, record the microphone (`effectiveRecordingSource`).
+    public static let defaultRecordingSource: CaptureSources = .both
+    /// This device's user has chosen a source (or a test hook has set one): the stored key exists.
+    public var hasChosenRecordingSource: Bool { defaults.object(forKey: Key.recordingSource) != nil }
     /// The Mac audio explainer sheet has been shown (and Continue chosen) once on this device.
     public var macAudioExplained: Bool { didSet { defaults.set(macAudioExplained, forKey: Key.macAudioExplained) } }   // default false
     /// "Sync audio" on this device: acts only while `syncEnabled` is on. Its default (`syncAudioDefault`) is on,
@@ -139,7 +147,7 @@ public final class AppSettings {
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceSetting.init(rawValue:)) ?? .system
         autoCopy = defaults.string(forKey: Key.autoCopy).flatMap(CopyFormat.init(rawValue:)) ?? .textOnly
         syncEnabled = defaults.object(forKey: Key.syncEnabled) as? Bool ?? false
-        recordingSource = defaults.string(forKey: Key.recordingSource).flatMap(CaptureSources.init(rawValue:)) ?? .microphone
+        recordingSource = defaults.string(forKey: Key.recordingSource).flatMap(CaptureSources.init(rawValue:)) ?? Self.defaultRecordingSource
         macAudioExplained = defaults.object(forKey: Key.macAudioExplained) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: alwaysOnKeyPrefix + Key.alwaysOn) as? Bool ?? false

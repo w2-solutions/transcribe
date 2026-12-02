@@ -7,6 +7,8 @@ import TranscribeKit
 /// that access was given, so this sheet is the explanation and the recording window's silent note is the follow-up.
 struct MacAudioExplainerSheet: View {
     let onContinue: () -> Void
+    /// Record the microphone alone, now and from now on (Microphone becomes this Mac's setting).
+    let onMicrophoneOnly: () -> Void
     let onCancel: () -> Void
 
     var body: some View {
@@ -34,6 +36,8 @@ struct MacAudioExplainerSheet: View {
                 Button(RecordingSourceCopy.explainerCancel, role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier(AX.MacAudioExplainer.cancel)
+                Button(RecordingSourceCopy.explainerMicrophoneOnly, action: onMicrophoneOnly)
+                    .accessibilityIdentifier(AX.MacAudioExplainer.microphoneOnly)
                 Button(RecordingSourceCopy.explainerContinue, action: onContinue)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
@@ -42,7 +46,7 @@ struct MacAudioExplainerSheet: View {
             .controlSize(.large)
         }
         .padding(24)
-        .frame(width: 440)
+        .frame(width: 480)
         .frame(minHeight: 280)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacAudioExplainer.sheet)

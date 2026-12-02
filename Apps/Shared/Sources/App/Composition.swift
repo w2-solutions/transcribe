@@ -78,7 +78,13 @@ import TranscribeFakes
             let environment = ProcessInfo.processInfo.environment
             Platform.outputRouteOverride = environment["TRANSCRIBE_OUTPUT_ROUTE"].flatMap { $0.isEmpty ? nil : $0 }
             if config.uiTesting {
-                if let source = config.source { env.settings.recordingSource = source }
+                // A UI test that names no source records the microphone, as before the default became both
+                // (2026-12-02): the flows that are not about Mac audio then meet no explainer and one meter.
+                if let source = config.source {
+                    env.settings.recordingSource = source
+                } else if !env.settings.hasChosenRecordingSource {
+                    env.settings.recordingSource = .microphone
+                }
                 if let explained = environment["TRANSCRIBE_MAC_AUDIO_EXPLAINED"] {
                     env.settings.macAudioExplained = ["1", "yes", "true", "on"].contains(explained.lowercased())
                 }

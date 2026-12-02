@@ -59,7 +59,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         app.shortcut(",")
         app.waitFor(AX.Settings.screen)
         Wait.label(app.waitFor(AX.RecordingSource.picker), contains: microphone)
-        Wait.label(app.waitFor(AX.RecordingSource.footnote), contains: "Use headphones with both")
+        Wait.label(app.waitFor(AX.RecordingSource.footnote), contains: "Choose Microphone to leave it out")
     }
 
     @MainActor func testBothShowsTwoMetersAndTheSourceLine() {

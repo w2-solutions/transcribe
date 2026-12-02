@@ -240,6 +240,7 @@ enum AX {
         static let sheet = "macAudioExplainer.sheet"
         static let continueButton = "macAudioExplainer.continue"
         static let cancel = "macAudioExplainer.cancel"
+        static let microphoneOnly = "macAudioExplainer.microphoneOnly"
     }
 
     /// "Sync with iCloud" (§8.6): the Settings section, the leave dialog, and the account and mass-delete sheets.

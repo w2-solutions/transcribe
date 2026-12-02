@@ -17,11 +17,22 @@ struct RecordingSourceSettingsTests {
         return defaults
     }
 
-    @Test func microphoneByDefaultAndRemembered() {
+    /// A Mac whose user never chose records the microphone and Mac audio (2026-12-02; the microphone before).
+    @Test func bothByDefaultAndRemembered() {
         let defaults = freshDefaults()
         let settings = AppSettings(defaults: defaults)
-        #expect(settings.recordingSource == .microphone)
+        #expect(AppSettings.defaultRecordingSource == .both)
+        #expect(settings.recordingSource == .both)
+        #expect(!settings.hasChosenRecordingSource, "reading the default writes nothing")
+        #expect(defaults.object(forKey: "settings.recordingSource") == nil)
         #expect(!settings.macAudioExplained)
+        // Where Mac audio cannot be recorded (the iPhone, a Mac without it) the default is the microphone.
+        #expect(settings.effectiveRecordingSource(systemAudioAvailable: false) == .microphone)
+        #expect(settings.effectiveRecordingSource(systemAudioAvailable: true) == .both)
+        // A choice of the microphone is kept: the default never overrides it.
+        settings.recordingSource = .microphone
+        #expect(settings.hasChosenRecordingSource)
+        #expect(AppSettings(defaults: defaults).recordingSource == .microphone)
         settings.recordingSource = .both
         settings.macAudioExplained = true
         #expect(defaults.string(forKey: "settings.recordingSource") == "both")
@@ -35,7 +46,7 @@ struct RecordingSourceSettingsTests {
         #expect(CaptureSources.allCases.map(\.rawValue) == ["microphone", "both", "macAudio"])
         let defaults = freshDefaults()
         defaults.set("somethingElse", forKey: "settings.recordingSource")
-        #expect(AppSettings(defaults: defaults).recordingSource == .microphone, "an unknown value reads as the microphone")
+        #expect(AppSettings(defaults: defaults).recordingSource == .both, "an unknown value reads as the default")
     }
 
     @Test func effectiveSourceIsTheMicrophoneWithoutMacAudio() {
@@ -53,9 +64,35 @@ struct RecordingSourceCopyTests {
         #expect(CaptureSources.allCases.map(RecordingSourceCopy.title) == ["Microphone", "Microphone and Mac audio", "Mac audio only"])
         #expect(RecordingSourceCopy.sourceLine(.both) == "Recording the microphone and Mac audio")
         #expect(RecordingSourceCopy.footnote
-                == "Mac audio records calls and other apps' sound. Use headphones with both, so the other side isn't recorded twice. Let people know you're recording.")
+                == "Mac audio is the sound of calls and other apps on this Mac. Choose Microphone to leave it out. Let people know you're recording.")
         #expect(RecordingSourceCopy.explainerBody.contains("Screen & System Audio Recording"))
         #expect(RecordingSourceCopy.explainerBody.contains("never your screen"))
+        #expect(RecordingSourceCopy.explainerBody.hasPrefix("Transcribe records your microphone and your Mac's audio"))
+        #expect(RecordingSourceCopy.explainerMicrophoneOnly == "Microphone Only")
+    }
+
+    /// The shortcut and the menu bar record this Mac's setting, as the record button does. The first recording of
+    /// Mac audio needs the explainer, which needs a window: in front it is shown; from another app, where they never
+    /// open a window, that recording is the microphone alone and the notice says so.
+    @Test func aStartWithoutAWindowFollowsTheSettingOnceMacAudioIsExplained() {
+        typealias Plan = RecordingStartPlan
+        for active in [true, false] {
+            for explained in [true, false] {
+                #expect(Plan.withoutWindow(setting: .microphone, explained: explained, appActive: active)
+                        == .record(.microphone, microphoneOnlyUntilExplained: false))
+            }
+            #expect(Plan.withoutWindow(setting: .both, explained: true, appActive: active) == .record(.both, microphoneOnlyUntilExplained: false))
+            #expect(Plan.withoutWindow(setting: .macAudio, explained: true, appActive: active)
+                    == .record(.macAudio, microphoneOnlyUntilExplained: false))
+        }
+        for setting in [CaptureSources.both, .macAudio] {
+            #expect(Plan.withoutWindow(setting: setting, explained: false, appActive: true) == .explainInWindow)
+            #expect(Plan.withoutWindow(setting: setting, explained: false, appActive: false)
+                    == .record(.microphone, microphoneOnlyUntilExplained: true))
+        }
+        let notice = DictationHUD.meetingStartedMicrophoneOnly
+        #expect(notice.title == "Recording started" && notice.tone == .record)
+        #expect(notice.detail == "Microphone only. Record once in Transcribe to add Mac audio.")
     }
 
     @Test func notices() {
