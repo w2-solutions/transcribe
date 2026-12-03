@@ -1,0 +1,177 @@
+import Foundation
+import SwiftData
+import TranscribeCore
+
+/// Each recording's current summary inputs hash, kept in memory (`summaries-engine.md` "Staleness, by hashing").
+///
+/// A hash is computed once per launch (the inputs are built on the main actor, the hashing runs off it) unless a save
+/// touches the recording: a `ModelContext.didSave` observer marks every recording a save touched (a `Recording`, a
+/// `RecordingSpeaker`, or a `VoiceProfile` through its speakers) and hashes them again 2 s after the last such save,
+/// coalesced. When the new hash differs from the old one it stamps an input change with its origin: remote when sync
+/// was applying what came from iCloud at every save in the window (`SyncCoordinator.isApplyingRemote`), else local.
+/// Only a real input change counts, so a summary arriving (or written here) never triggers a remake. A recording
+/// waiting to be hashed again is "dirty": the jobs leave it alone until then.
+@MainActor
+final class SummaryHashCache {
+    /// What the jobs read per recording.
+    struct Entry: Sendable, Equatable {
+        var hash: String
+        /// Words in the inputs (`SummaryInput.wordCount`), for eligibility.
+        var words: Int
+    }
+
+    private(set) var entries: [UUID: Entry] = [:]
+    /// The last input change seen this run, per recording.
+    private(set) var changes: [UUID: SummaryPlanner.InputChange] = [:]
+    /// Recordings a save touched, waiting to be hashed again, with the origin of their saves (local wins).
+    private var dirty: [UUID: SummaryPlanner.InputChange.Origin] = [:]
+    /// Recordings being hashed again now.
+    private var recomputing: Set<UUID> = []
+    private var recomputeTask: Task<Void, Never>?
+    private var recomputeID = 0
+    private var observer: (any NSObjectProtocol)?
+
+    /// The wait after the last save before hashing again (tests set zero).
+    var delay: Duration = SummaryPolicy.hashRecomputeDelay
+    /// Whether a save happening now applies what came from iCloud.
+    var isRemote: @MainActor () -> Bool = { false }
+    /// Called after a recompute (the jobs pump).
+    var onRecomputed: @MainActor () -> Void = {}
+
+    let store: LibraryStore
+    let clock: AppClock
+
+    init(store: LibraryStore, clock: AppClock) {
+        self.store = store
+        self.clock = clock
+    }
+
+    func startObserving() {
+        guard observer == nil else { return }
+        let key = ModelContext.NotificationKey.self
+        observer = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: store.context,
+                                                          queue: nil) { [weak self] note in
+            let info = note.userInfo ?? [:]
+            let changed = (info[key.insertedIdentifiers.rawValue] as? [PersistentIdentifier] ?? [])
+                + (info[key.updatedIdentifiers.rawValue] as? [PersistentIdentifier] ?? [])
+            let work: @MainActor @Sendable () -> Void = { self?.saved(changed) }
+            if Thread.isMainThread { MainActor.assumeIsolated { work() } } else { Task { @MainActor in work() } }
+        }
+    }
+
+    func stopObserving() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        recomputeTask?.cancel()
+        recomputeTask = nil
+    }
+
+    func entry(_ id: UUID) -> Entry? { entries[id] }
+    func change(_ id: UUID) -> SummaryPlanner.InputChange? { changes[id] }
+    func isDirty(_ id: UUID) -> Bool { dirty[id] != nil || recomputing.contains(id) }
+
+    /// The entry of a recording, computed now on the main actor when it is missing (a view asking about one
+    /// recording). Never stamps a change.
+    func entryNow(_ r: Recording) -> Entry {
+        if let e = entries[r.id] { return e }
+        let input = SummaryInputs.make(r)
+        let e = Entry(hash: input.hash, words: input.wordCount)
+        if !isDirty(r.id) { entries[r.id] = e }
+        return e
+    }
+
+    /// Fills the missing entries of these recordings (not the dirty ones): the inputs built here, hashed off the main
+    /// actor. Never stamps a change.
+    func ensure(_ recordings: [Recording]) async {
+        let missing = recordings.filter { entries[$0.id] == nil && !isDirty($0.id) }
+        guard !missing.isEmpty else { return }
+        let inputs = missing.map { ($0.id, SummaryInputs.make($0)) }
+        let computed = await Self.hash(inputs)
+        for (id, e) in computed where entries[id] == nil && !isDirty(id) { entries[id] = e }
+    }
+
+    /// Forgets everything (a relaunch forgets it too).
+    func forget(_ id: UUID) {
+        entries[id] = nil
+        changes[id] = nil
+        dirty[id] = nil
+    }
+
+    /// Tests: hashes what is dirty now, without the wait, and returns once every recompute has ended.
+    func settle() async {
+        if !dirty.isEmpty {
+            recomputeTask?.cancel()
+            recomputeTask = nil
+            await recompute()
+        }
+        while let task = recomputeTask { await task.value }
+    }
+
+    // MARK: Saves
+
+    private func saved(_ changed: [PersistentIdentifier]) {
+        var ids: Set<UUID> = []
+        for pid in changed {
+            switch store.context.model(for: pid) {
+            case let r as Recording: ids.insert(r.id)
+            case let s as RecordingSpeaker: if let id = s.recording?.id { ids.insert(id) }
+            case let p as VoiceProfile: for s in p.speakers { if let id = s.recording?.id { ids.insert(id) } }
+            default: break
+            }
+        }
+        guard !ids.isEmpty else { return }
+        let origin: SummaryPlanner.InputChange.Origin = isRemote() ? .remote : .local
+        for id in ids {
+            dirty[id] = dirty[id] == .local ? .local : origin
+        }
+        schedule()
+    }
+
+    /// Hashes the dirty recordings again `delay` after the last save that touched one.
+    private func schedule() {
+        recomputeTask?.cancel()
+        recomputeID += 1
+        let id = recomputeID, delay = self.delay
+        recomputeTask = Task { [weak self] in
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            await self.recompute()
+            if self.recomputeID == id { self.recomputeTask = nil }
+        }
+    }
+
+    private func recompute() async {
+        let batch = dirty
+        guard !batch.isEmpty else { return }
+        dirty = [:]
+        recomputing.formUnion(batch.keys)
+        var inputs: [(UUID, SummaryInput)] = []
+        for id in batch.keys {
+            guard let r = try? store.recording(id) else {
+                entries[id] = nil
+                changes[id] = nil
+                continue
+            }
+            inputs.append((id, SummaryInputs.make(r)))
+        }
+        let computed = await Self.hash(inputs)
+        let now = clock.now
+        for (id, e) in computed {
+            if let old = entries[id], old.hash != e.hash, let origin = batch[id] {
+                changes[id] = SummaryPlanner.InputChange(origin: origin, at: now)
+            }
+            entries[id] = e
+        }
+        recomputing.subtract(batch.keys)
+        onRecomputed()
+    }
+
+    /// The hashes and word counts of these inputs, computed off the main actor.
+    private static func hash(_ inputs: [(UUID, SummaryInput)]) async -> [(UUID, Entry)] {
+        await Task.detached {
+            inputs.map { ($0.0, Entry(hash: $0.1.hash, words: $0.1.wordCount)) }
+        }.value
+    }
+}

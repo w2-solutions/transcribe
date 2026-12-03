@@ -71,6 +71,12 @@ public final class AudioSync {
         }
     }
 
+    /// An upload or a download is in flight (sharing reads it to stay out of the way).
+    public var isTransferring: Bool {
+        _ = revision
+        return current?.job.isTransfer ?? false
+    }
+
     /// Set by `AppEnvironment` (defaults suit tests).
     @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }      // recording or processing
     @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }

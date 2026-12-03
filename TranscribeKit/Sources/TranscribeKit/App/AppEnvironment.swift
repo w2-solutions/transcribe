@@ -43,6 +43,8 @@ public final class AppEnvironment {
     /// The language-model providers (`summaries-engine.md` "Choosing a provider"); nil when the app was built without
     /// an on-device provider (tests that do not summarise).
     public let providers: LanguageProviders?
+    /// The summary jobs (`summaries-engine.md` "Decisions: the jobs"); nil without `providers`.
+    public let summaries: SummaryJobs?
     /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
     @ObservationIgnored private var pushRegistration: PushRegistration?
     /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
@@ -83,11 +85,14 @@ public final class AppEnvironment {
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
                 appVersion: String = "0", platform: DevicePlatform = .iPhone,
-                languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true) throws {
+                languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true,
+                summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil) throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
-        self.clock = config.clock
+        // `clock` is for tests (a clock they move); the app passes none and reads the launch's.
+        let clock = clock ?? config.clock
+        self.clock = clock
         // `paths` and `defaults` are for tests: a folder and a defaults suite of their own, where UI-test runs would
         // otherwise share one per process.
         let paths = paths ?? AppPaths(config: config)
@@ -122,7 +127,7 @@ public final class AppEnvironment {
         self.collapsedTagSections = CollapsedTagSections(defaults: defaults)
         let monitor = ProcessingMonitor()
         self.monitor = monitor
-        let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,
+        let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: clock,
                                  localChannel: config.channel ?? CaptureChannel.current)
         store.keepsStems = UserDefaults.standard.bool(forKey: LibraryStore.keepStemsKey)
         self.store = store
@@ -135,8 +140,11 @@ public final class AppEnvironment {
         self.coordinator = coordinator
         // The recorder is made after the models (it reads them), so onReady reaches it through this box.
         let readyRecorder = RecorderBox()
+        let readySummaries = SummariesBox()
         let models = ModelManager(engine: engine, background: background, activity: activity, onReady: {
             Task { await coordinator.modelsBecameReady() }
+            // The speech models' setup held the summary jobs (it counts as busy).
+            readySummaries.summaries?.pump()
             // A recording started during setup gets its live text now.
             if let recorder = readyRecorder.recorder { Task { await recorder.modelsBecameReady() } }
         })
@@ -144,7 +152,7 @@ public final class AppEnvironment {
         let captureGate = CaptureGate()
         self.captureGate = captureGate
         let recorder = RecorderController(engine: engine, store: store, coordinator: coordinator, models: models,
-                                          paths: paths, settings: settings, clock: config.clock, gate: captureGate)
+                                          paths: paths, settings: settings, clock: clock, gate: captureGate)
         readyRecorder.recorder = recorder
         self.recorder = recorder
         let player = PlaybackController()
@@ -156,7 +164,7 @@ public final class AppEnvironment {
         // The other-copy check is the Mac app's (`otherCopyRunning`, set after init), reached through this box.
         let otherCopy = OtherCopyBox()
         let alwaysOn = AlwaysOnController(
-            engine: engine, store: store, coordinator: coordinator, paths: paths, settings: settings, clock: config.clock,
+            engine: engine, store: store, coordinator: coordinator, paths: paths, settings: settings, clock: clock,
             gate: captureGate, background: background, conditions: conditions, timers: LiveAlwaysOnTimers(),
             platform: .current, inThisBuild: alwaysOnInThisBuild, sessionModeOverride: config.alwaysOnSessionMode,
             inFront: { !activity.inBackground },
@@ -174,7 +182,7 @@ public final class AppEnvironment {
         }
         let modelKey = engine.info.embeddingModel.key
         self.sync = syncTransport.map {
-            SyncCoordinator(store: store, transport: $0, settings: settings, clock: config.clock, modelKey: modelKey,
+            SyncCoordinator(store: store, transport: $0, settings: settings, clock: clock, modelKey: modelKey,
                             audio: audio)
         }
         let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
@@ -182,6 +190,31 @@ public final class AppEnvironment {
         // The Mac honours the saved provider only with `-showModelProviders` (DEBUG test runs); the iPhone never.
         self.providers = languageProvider.map {
             LanguageProviders(onDevice: $0, settings: settings, platform: platform, showsChoice: config.showModelProviders)
+        }
+        // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
+        // in fake-engine and UI-test runs.
+        let sync = self.sync
+        let jobConditions = summaryConditions ?? Self.alwaysOnConditions(config: config)
+        let summaries = self.providers.map {
+            SummaryJobs(store: store, settings: settings, providers: $0, sync: sync, clock: clock,
+                        conditions: jobConditions, platform: platform)
+        }
+        self.summaries = summaries
+        readySummaries.summaries = summaries
+        if let summaries {
+            summaries.isBusy = { [weak recorder, weak monitor, weak captureGate, weak models] in
+                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false) || captureGate?.owner != nil
+                    || models?.status == .preparing
+            }
+            summaries.captureOwner = { [weak captureGate] in captureGate?.owner }
+            summaries.isInFront = { !activity.inBackground }
+            summaries.background = background
+            summaries.onCapabilityChange = { [weak heartbeat] state, model in
+                heartbeat?.setSummarizer(state, model: model)
+            }
+            monitor.onSettled = { [weak summaries] _ in summaries?.pump() }
+            captureGate.onClaim = { [weak summaries] _ in summaries?.captureClaimed() }
+            captureGate.onRelease = { [weak summaries] _ in summaries?.pump() }
         }
         // The 60 s check's tick (the Mac's, whenever it runs) writes the device record when it is over an hour old.
         sync?.onPollTick = { [weak heartbeat] in heartbeat?.tick() }
@@ -290,11 +323,14 @@ public final class AppEnvironment {
         // `onPhase(.active)` leaves always-on alone until `isLaunched`: tell it now, so it arms and drops the
         // "Always-on is off" notice of a background launch.
         if launchedInBackground, !activity.inBackground { alwaysOn.appPhase(.active) }
+        // What this device can do about summaries goes into the device record before its launch write.
+        summaries?.refreshCapability(force: true)
         heartbeat.noteLaunch()
         if settings.syncEnabled, let sync { syncLaunch = Task { await sync.start() } }
         let models = self.models
         Task { await models.prepareIfInstalled() }
         isLaunched = true
+        summaries?.launched()
     }
 
     /// background: sync leaves the front, recorder.appDidEnterBackground; active: sync comes to the front (it fetches
@@ -308,6 +344,7 @@ public final class AppEnvironment {
         switch phase {
         case .background:
             sync?.setForeground(false)
+            summaries?.appPhase(.background)
             alwaysOn.appPhase(.background)
             await recorder.appDidEnterBackground()
         case .active:
@@ -315,6 +352,7 @@ public final class AppEnvironment {
             if activityPhase != nil { await models.appBecameActive() }
             guard isLaunched else { return }
             heartbeat.noteForeground()
+            summaries?.appPhase(.active)
             alwaysOn.appPhase(.active)
             await models.prepareIfInstalled()
             await recorder.appWillEnterForeground()
@@ -339,7 +377,10 @@ public final class AppEnvironment {
     /// record when it is over 15 minutes old); the 60 s check runs whenever sync runs (`pollsWhileRunning`), so
     /// resigning changes only audio's foreground state.
     public func syncForeground(_ active: Bool) {
-        if active, isLaunched { heartbeat.noteForeground() }
+        if active, isLaunched {
+            heartbeat.noteForeground()
+            summaries?.pump()
+        }
         guard !config.uiTesting else { return }
         sync?.setForeground(active)
     }
@@ -403,6 +444,11 @@ public final class AppEnvironment {
 /// Lets `ModelManager.onReady` reach the recorder, which is made after it.
 @MainActor private final class RecorderBox {
     weak var recorder: RecorderController?
+}
+
+/// Lets `ModelManager.onReady` reach the summary jobs, which are made after it.
+@MainActor private final class SummariesBox {
+    weak var summaries: SummaryJobs?
 }
 
 /// Lets always-on's other-copy check reach the environment, which is not finished when the controller is made.

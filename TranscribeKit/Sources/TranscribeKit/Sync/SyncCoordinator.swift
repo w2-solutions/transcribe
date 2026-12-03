@@ -97,6 +97,9 @@ public final class SyncCoordinator {
     @ObservationIgnored private var replayAttempted = false
     /// This run has tried `runCatchUpsIfNeeded` (successful or not); `run` clears it.
     @ObservationIgnored private var catchUpsAttempted = false
+    /// This run's first fetch has ended (with its catch-ups, the late-upgrade backfill included), whether it went
+    /// through or not; `run` clears it (`awaitsBackfill`).
+    @ObservationIgnored private var firstFetchEnded = false
     /// Bumped whenever a run starts or stops and when the sync state is cleared, so work that awaited across a stop and
     /// a start (sync off and on, an account merge, a removed zone) can tell that its run is gone (`isCurrent`).
     @ObservationIgnored private(set) var runGeneration = 0
@@ -485,6 +488,7 @@ public final class SyncCoordinator {
         }
         replayAttempted = false
         catchUpsAttempted = false
+        firstFetchEnded = false
         try? context.save()
         ignoreStateUpdates = false
         deletedZoneItself = false
@@ -512,7 +516,10 @@ public final class SyncCoordinator {
     @discardableResult
     private func fetch() async -> Bool {
         fetchDepth += 1
-        defer { fetchDepth -= 1 }
+        defer {
+            fetchDepth -= 1
+            firstFetchEnded = true
+        }
         do {
             try await transport.fetchChanges()
             fetchSucceededSinceReset = true
@@ -606,6 +613,16 @@ public final class SyncCoordinator {
             if let row = rows[name], row.pending != .none { return false }
         }
         return true
+    }
+
+    /// Sync runs and this run has not yet tried the late-upgrade backfill (`"recordingFields.v8"`): its first fetch,
+    /// which runs the catch-ups, has not ended, and the backfill is not done for this account. The summary jobs make
+    /// no summary of a recording with system fields meanwhile, since the backfill may bring the summary iCloud already
+    /// has (`summaries-engine.md` "Planner"). Once the attempt ended, failed or not, jobs go ahead: a first summary
+    /// always goes out as a create, so it meets the server's copy and the first in iCloud is kept.
+    public var awaitsBackfill: Bool {
+        settings.syncEnabled && running && !crashed && !status.isPaused && !firstFetchEnded
+            && !(account.catchUpsDone ?? []).contains(CatchUp.recordingFields)
     }
 
     /// Dictation word records an older build skipped. A build without them (0.4.1 and earlier) moved both change

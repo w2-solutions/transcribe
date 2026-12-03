@@ -109,6 +109,12 @@ public enum DeviceDirectory {
         }
         return .noDevice
     }
+
+    /// The kinds (capture channels) of the other devices that are `ready` and were active in the last 30 days.
+    public static func readyChannels(devices: [Device], selfID: UUID?, now: Date) -> Set<String> {
+        Set(devices.filter { $0.id != selfID && $0.summarizer == .ready && now.timeIntervalSince($0.activeAt) <= staleAfter }
+            .map(\.kind))
+    }
 }
 
 public extension LibraryStore {
@@ -124,6 +130,20 @@ public extension LibraryStore {
     /// (an account merge) or from before Remove iCloud Copy stays in the store (rows are never deleted) but is not a
     /// device of this library now, so it is not waited for. It counts again once the record arrives in the zone.
     func summaryWait(here: SummarizerState, syncOn: Bool) throws -> SummaryWait {
+        DeviceDirectory.summaryWait(here: here, syncOn: syncOn, devices: try countedDevices(syncOn: syncOn),
+                                    selfID: deviceRecordID, now: clock.now)
+    }
+
+    /// The capture channels of the other devices that make summaries (`ready`, active in the last 30 days, counted as
+    /// `summaryWait` counts them). The summary jobs wait 30 minutes before summarising a recording of such a channel,
+    /// since its own device usually summarises it first (`summaries-engine.md` "Planner").
+    func readySummarizerChannels(syncOn: Bool) throws -> Set<String> {
+        DeviceDirectory.readyChannels(devices: try countedDevices(syncOn: syncOn), selfID: deviceRecordID, now: clock.now)
+    }
+
+    /// The device rows that count: every row while sync is off; while it is on, this device's row and the rows whose
+    /// record came from the current account's zone since sync last joined.
+    private func countedDevices(syncOn: Bool) throws -> [DeviceDirectory.Device] {
         var devices = try libraryDevices()
         if syncOn {
             let raw = SyncRecordType.device.rawValue
@@ -131,7 +151,6 @@ public extension LibraryStore {
                 .filter { $0.systemFields != nil }.map(\.entityID))
             devices = devices.filter { $0.id == deviceRecordID || synced.contains($0.id) }
         }
-        return DeviceDirectory.summaryWait(here: here, syncOn: syncOn, devices: devices, selfID: deviceRecordID,
-                                           now: clock.now)
+        return devices
     }
 }

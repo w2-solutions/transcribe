@@ -27,6 +27,11 @@ public final class CaptureGate {
 
     /// Always-on listening, when this app has it. Held weakly: the environment owns it.
     @ObservationIgnored public weak var standby: (any CaptureStandby)?
+    /// Called after a successful claim, after the standby was told: the summary jobs cancel the job in flight
+    /// (`summaries-engine.md` "Gates").
+    @ObservationIgnored public var onClaim: (@MainActor (Owner) -> Void)?
+    /// Called after a release that freed the gate, after the standby was told: the summary jobs go on.
+    @ObservationIgnored public var onRelease: (@MainActor (Owner) -> Void)?
 
     /// What a meeting recording started during a dictation says.
     public static let dictationBusyMessage = "Finish dictating first."
@@ -39,6 +44,7 @@ public final class CaptureGate {
         guard owner == nil else { return false }
         owner = who
         standby?.ownerClaimed(who)
+        onClaim?(who)
         return true
     }
 
@@ -48,6 +54,7 @@ public final class CaptureGate {
         guard owner == who else { return }
         owner = nil
         standby?.ownerReleased()
+        onRelease?(who)
     }
 
     /// Waits until the standby has let go of the microphone (its stop has finished). Returns at once without one.

@@ -39,4 +39,23 @@ public extension LibraryStore {
         try context.save()
         return true
     }
+
+    /// Records that this device's model declined a retry of the recording's declined summary for `inputsHash` (the
+    /// retry by another model, `summaries.md` "Declined summaries sync"): the declined result is not written, and the
+    /// planner does not try this hash here again. Local only, one save. Nothing else changes.
+    func markDeclinedHere(recordingID: UUID, inputsHash: String) throws {
+        let r = try recording(recordingID)
+        guard r.summaryDeclinedHere != inputsHash else { return }
+        r.summaryDeclinedHere = inputsHash
+        try context.save()
+    }
+
+    /// The finished recordings, newest first: what the summary jobs plan over.
+    func readyRecordings() throws -> [Recording] {
+        let ready = RecordingStage.ready.rawValue
+        var d = FetchDescriptor<Recording>(predicate: #Predicate { $0.stageRaw == ready },
+                                           sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        d.includePendingChanges = true
+        return try context.fetch(d)
+    }
 }
