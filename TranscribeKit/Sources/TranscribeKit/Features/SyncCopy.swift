@@ -10,9 +10,9 @@ public enum SyncCopy {
     public static func explanation(audio: Bool, platform: DevicePlatform) -> String {
         let speech = "Speech is still processed on each device. A voice learned on another device is asked about first (\"Is this Karan?\") until you confirm it here."
         guard audio else {
-            return "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + speech
+            return "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + speech
         }
-        let start = "Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud."
+        let start = "Transcripts, summaries, audio, speaker labels, tags and voice profiles sync through your private iCloud."
         if platform == .mac {
             return start + " Audio moves on Wi-Fi or Ethernet as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. " + speech
         }
@@ -177,7 +177,7 @@ public enum SyncCopy {
         } else {
             keeps = "This device keeps its library and its audio."
         }
-        return "Transcripts, audio and voices are deleted from iCloud, and sync turns off on this device. " + keeps
+        return "Transcripts, summaries, audio and voices are deleted from iCloud, and sync turns off on this device. " + keeps
             + " Your other devices keep theirs but stop syncing until sync is turned on there again."
     }
 

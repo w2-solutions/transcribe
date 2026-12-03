@@ -1,0 +1,206 @@
+import Foundation
+import TranscribeCore
+
+/// Every string of summaries and chat (`summaries-ui.md` "Wording"): the Summary section, its statuses, the menus, the
+/// chat panel and Settings → Summaries. The one home of these strings; the views never spell one out. Strings that
+/// name the device take it from `platform` ("this iPhone", "this Mac"); the waits and the provenance line, which name
+/// another device, are `DeviceCopy`'s (`summaryWait`, `summaryMadeOn`). Mac buttons and menu items are in title case.
+public struct SummaryCopy: Sendable, Equatable {
+    public var platform: DevicePlatform
+
+    public init(platform: DevicePlatform = .current) {
+        self.platform = platform
+    }
+
+    private var noun: String { platform.noun }
+    private var isMac: Bool { platform == .mac }
+
+    // MARK: The section
+
+    public static let sectionTitle = "Summary"
+    /// The header's status while this device makes the summary again.
+    public static let updating = "Updating…"
+    /// The header's status while the summary is stale and a remake is coming.
+    public static let willUpdate = "Will update"
+    public static let keyPoints = "Key points"
+    public static let decisions = "Decisions"
+    public static let actionItems = "Action items"
+    /// After an action item's text, in secondary: " — Karan".
+    public static func owner(_ name: String) -> String { " — \(name)" }
+    public static let partialNote = "Part of this conversation couldn't be summarised."
+    /// The provenance line's second sentence, after "Made on this Mac." (`DeviceCopy.summaryMadeOn`).
+    public static let checkDetails = " Check important details in the transcript."
+    /// VoiceOver value of the section's header button.
+    public static let collapsed = "Collapsed"
+    public static let expanded = "Expanded"
+
+    // MARK: Statuses without a summary
+
+    public static let tooShort = "Too short to summarise."
+    public static let newer = "Update Transcribe to read this summary."
+    public static let unreadable = "This summary can't be read."
+    public static let off = "Automatic summaries are off."
+
+    /// "Summarising…", or "Summarising… part 2 of 5" while the summariser reads one part of several.
+    public static func summarising(_ progress: ChunkedSummariser.Progress) -> String {
+        if case .reading(let part, let of) = progress, of > 1 { return "Summarising… part \(part) of \(of)" }
+        return "Summarising…"
+    }
+
+    /// Why this device's job waits.
+    public func hold(_ hold: SummaryHold) -> String {
+        switch hold {
+        case .busy, .inLine: "The summary will be made in a moment."
+        case .lowPower: "The summary waits while Low Power Mode is on."
+        case .hot: "The summary waits until your \(noun) cools down."
+        case .namesChanging: "The summary will update in a moment."
+        case .inFrontOnly: "The summary is made while Transcribe is open."
+        }
+    }
+
+    /// Why this device cannot make the summary now, when no other device will (`SummaryStatus.notHere`). Only
+    /// `appleIntelligenceOff` and `modelNotReady` reach the section; the others have a fallback line.
+    public func notHere(_ reason: LanguageUnavailableReason) -> String {
+        switch reason {
+        case .appleIntelligenceOff:
+            isMac ? "Turn on Apple Intelligence in System Settings to make summaries on this Mac."
+                : "Turn on Apple Intelligence in Settings to make summaries on this \(noun)."
+        case .modelNotReady: "Apple Intelligence is still getting ready on this \(noun). Summaries start when it's done."
+        case .deviceNotEligible: "This \(noun) can't make summaries."
+        case .notSetUp: Self.notSetUp
+        case .unsupportedLanguage: Self.declinedLanguage
+        }
+    }
+
+    public static let declinedRefused = "The on-device model wouldn't summarise this conversation."
+    public static let declinedLanguage = "Summaries aren't available in this recording's language."
+    public static let failedLine = "Couldn't make a summary."
+
+    /// A declined summary's line: the model refused (or its guardrails stopped it), or the language is not supported.
+    public static func declined(_ reason: RecordingSummary.DeclineReason?) -> String {
+        reason == .language ? declinedLanguage : declinedRefused
+    }
+
+    /// A transient failure's line (the job tries again later by itself).
+    public static func failed(_ failure: SummaryFailure) -> String {
+        switch failure {
+        case .model, .unknown: failedLine
+        }
+    }
+
+    /// The section's buttons, drawn in ink like "Add tag".
+    public var tryAgain: String { isMac ? "Try Again" : "Try again" }
+    public static let summarise = "Summarise"
+
+    // MARK: Menus, Copy and the toast
+
+    public var summariseAgain: String { isMac ? "Summarise Again" : "Summarise again" }
+    public var chatAboutThisRecording: String { isMac ? "Chat About This Recording" : "Chat about this recording" }
+    public var copySummary: String { isMac ? "Copy Summary" : "Copy summary" }
+    public static let summaryCopied = "Summary copied"
+    /// The Mac toolbar item and its help.
+    public static let chatToolbar = "Chat"
+    public static let chatToolbarHelp = "Chat about this recording (⌘J)"
+    /// The Mac's View menu.
+    public static let showChat = "Show Chat"
+    public static let hideChat = "Hide Chat"
+
+    // MARK: Chat
+
+    public static let chatTitle = "Chat"
+    public static let chatPrompt = "Ask about this conversation"
+    public static let send = "Send"
+    public static let stop = "Stop"
+    public var newChat: String { isMac ? "New Chat" : "New chat" }
+    public static let done = "Done"
+    /// The note at the top of an empty chat.
+    public var chatNote: String { "Answers come from this transcript, made on this \(noun). Chats aren't saved." }
+    /// The two suggestions of an empty chat.
+    public static let suggestions = ["What was decided?", "Who agreed to do what?"]
+    public static let notSetUp = "This model isn't set up yet."
+    public static let openSettings = "Open Settings"
+    public static let noText = "There's nothing to chat about in this recording."
+    public static let answering = "Answering"
+    public static let stopped = "Stopped"
+    public static let couldNotAnswer = "Couldn't answer that."
+    public static let cutShort = "The answer was cut short."
+
+    /// Why chat cannot run here (the panel shows it instead of the input bar).
+    public func chatUnavailable(_ reason: LanguageUnavailableReason) -> String {
+        switch reason {
+        case .deviceNotEligible: "Chat isn't available on this \(noun): it needs Apple Intelligence."
+        case .appleIntelligenceOff: "Turn on Apple Intelligence to chat about this transcript."
+        case .modelNotReady: "Apple Intelligence is still getting ready."
+        case .notSetUp: Self.notSetUp
+        case .unsupportedLanguage: "Chat isn't available in this recording's language."
+        }
+    }
+
+    // MARK: Settings → Summaries
+
+    public static let settingsTitle = "Summaries"
+    public static let autoSwitch = "Summarise recordings automatically"
+    public static let modelRow = "Model"
+    public static let localServerField = "Server address"
+    public static let modelNameField = "Model name"
+    public static let apiKeyField = "API key"
+    public static let apiKeyNote = "Kept until Transcribe quits."
+    public static let stubStatus = "Not set up. Connecting to other models isn't available in this version."
+
+    /// The Model row's value: what the chosen provider can do on this device.
+    public func modelValue(_ availability: LanguageAvailability) -> String {
+        switch availability {
+        case .available, .unavailable(.unsupportedLanguage): "Apple Intelligence"
+        case .unavailable(.appleIntelligenceOff): "Turn on Apple Intelligence"
+        case .unavailable(.modelNotReady): "Getting ready"
+        case .unavailable(.deviceNotEligible): "Not available on this \(noun)"
+        case .unavailable(.notSetUp): "Not set up"
+        }
+    }
+
+    /// The Mac's hidden provider picker (`-showModelProviders`). The fake is never offered there; it reads as Apple's.
+    public static func providerOption(_ kind: LanguageProviderKind) -> String {
+        switch kind {
+        case .apple, .fake: "Apple (on this Mac)"
+        case .localServer: "Local model server"
+        case .remoteAPI: "Hosted model (API key)"
+        }
+    }
+
+    /// Under the switch.
+    public var footnote: String {
+        "Summaries and titles are made on this \(noun) by Apple's on-device model; nothing is sent anywhere to make them. With Sync with iCloud on, they sync to your other devices, and a device that can't make them gets them from one that can. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript."
+    }
+
+    /// Under the disabled switch on a device that cannot run Apple's model.
+    public var ineligibleFootnote: String {
+        "This \(noun) can't run Apple's on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here."
+    }
+
+    // MARK: Copy summary
+
+    /// The text "Copy summary" puts on the clipboard: the title (when there is one), the overview, then each list that
+    /// has items under its heading as "- " lines (an action item's owner after " — "), then the partial note. Blocks are
+    /// separated by one blank line. Nil for a summary that is not ready (a declined one has no text).
+    public static func plainText(_ summary: RecordingSummary) -> String? {
+        guard summary.status == .ready else { return nil }
+        var blocks: [String] = []
+        if let title = summary.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { blocks.append(title) }
+        let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !overview.isEmpty { blocks.append(overview) }
+        func list(_ heading: String, _ items: [String]) {
+            let lines = items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            guard !lines.isEmpty else { return }
+            blocks.append(([heading] + lines.map { "- " + $0 }).joined(separator: "\n"))
+        }
+        list(Self.keyPoints, summary.keyPoints)
+        list(Self.decisions, summary.decisions)
+        list(Self.actionItems, summary.actionItems.map { item in
+            let who = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return who.isEmpty ? item.text : item.text + Self.owner(who)
+        })
+        if summary.partial == true { blocks.append(partialNote) }
+        guard !blocks.isEmpty else { return nil }
+        return blocks.joined(separator: "\n\n")
+    }
+}

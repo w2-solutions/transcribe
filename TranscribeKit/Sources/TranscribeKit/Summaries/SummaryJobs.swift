@@ -98,6 +98,8 @@ public final class SummaryJobs {
     @ObservationIgnored var jobsRun = 0
     @ObservationIgnored var maxConcurrentJobs = 0
     @ObservationIgnored var runningJobs = 0
+    /// Views' hashing of recordings with no cached hash (`viewStatus(of:)`), one task per recording.
+    @ObservationIgnored var viewHashing: [UUID: Task<Void, Never>] = [:]
 
     public init(store: LibraryStore, settings: AppSettings, providers: LanguageProviders, sync: SyncCoordinator?,
                 clock: AppClock, conditions: any AlwaysOnConditions, platform: DevicePlatform) {
@@ -251,10 +253,57 @@ public final class SummaryJobs {
 
     /// What the recording's summary section shows (`SummaryStatus.resolve`).
     public func status(of r: Recording) -> SummaryStatus {
+        status(of: r, entry: hashes.entryNow(r))
+    }
+
+    /// What a view shows, without ever hashing on the main actor (`SummaryHashCache.entryNow`): `status(of:)` from the
+    /// cached hash when there is one. Without one (no pass has hashed the recording yet, as just after it arrived or
+    /// while automatic work is held), the hash is computed off the main actor and `revision` bumps when it lands;
+    /// meanwhile a stored summary shows as it is (not yet known to be stale) and a recording without one shows no
+    /// section (nil), since whether it is too short needs the hash.
+    public func viewStatus(of r: Recording) -> SummaryStatus? {
+        _ = revision
+        if let entry = hashes.entry(r.id) { return status(of: r, entry: entry) }
+        hashForView(r)
+        guard r.storedSummary.isPresent else {
+            // No speech or not ready reads as no section either way.
+            return nil
+        }
+        return status(of: r, entry: nil)
+    }
+
+    /// Hashes one recording off the main actor for a view (once at a time per recording), then bumps `revision`.
+    private func hashForView(_ r: Recording) {
+        // A recording waiting to be hashed again is left to that recompute, which pumps (and so bumps) when it ends.
+        guard viewHashing[r.id] == nil, !hashes.isDirty(r.id) else { return }
+        viewHashing[r.id] = Task { [weak self] in
+            guard let self else { return }
+            await self.hashes.ensure([r])
+            self.viewHashing[r.id] = nil
+            self.revision += 1
+        }
+    }
+
+    /// Tests: waits until every view's hashing has ended.
+    func settleViewHashing() async {
+        while let task = viewHashing.values.first { await task.value }
+    }
+
+    /// `entry` nil: the hash is not known yet, so the summary reads as not stale and the planner is not asked (only a
+    /// recording with a stored summary gets here, and its status never reads the planner's decision).
+    private func status(of r: Recording, entry: SummaryHashCache.Entry?) -> SummaryStatus {
         _ = revision
         let now = clock.now
-        let entry = hashes.entryNow(r)
         let stored = r.storedSummary
+        guard let entry else {
+            // A stored summary resolves before the wait, the hold, the planner or eligibility is read, and reads as
+            // not stale, so none of them is gathered here.
+            let running = current?.job.id == r.id ? (progress[r.id] ?? .preparing) : nil
+            return SummaryStatus.resolve(SummaryStatus.Facts(
+                ready: r.stage == .ready, noSpeech: r.noSpeech, stored: stored,
+                eligibility: r.noSpeech ? .noSpeech : .eligible, stale: false, running: running,
+                here: localCapability, available: providers.current.availability().isAvailable))
+        }
         let stale = stored.summary.map {
             SummaryPlanner.isStale($0, currentHash: entry.hash, changeSeen: hashes.change(r.id) != nil)
         } ?? false

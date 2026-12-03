@@ -288,7 +288,7 @@ import Testing
     }
 
     @Test func removeMessage() {
-        let start = "Transcripts, audio and voices are deleted from iCloud, and sync turns off on this device."
+        let start = "Transcripts, summaries, audio and voices are deleted from iCloud, and sync turns off on this device."
         let end = " Your other devices keep theirs but stop syncing until sync is turned on there again."
         for platform in DevicePlatform.allCases {
             #expect(SyncCopy.removeMessage(cloudOnly: 0, platform: platform)

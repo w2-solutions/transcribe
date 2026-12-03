@@ -604,6 +604,63 @@ struct SummaryJobsTests {
         s.jobs.hashes.beforeHashing = nil
     }
 
+    /// A view's status never hashes on the main actor (M13, the M10 review's carry-over): with no cached hash it is
+    /// computed off the main actor and `revision` bumps when it lands; meanwhile a stored summary shows as it is and a
+    /// recording without one shows no section.
+    @Test func viewStatusNeverHashesOnTheMainActor() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.settings.autoSummaries = false
+        let id = try s.record()
+        await s.jobs.drain()
+        let hashed = Mutex<[UUID]>([])
+        s.jobs.hashes.beforeHashing = { ids in hashed.withLock { $0 += ids } }
+        defer { s.jobs.hashes.beforeHashing = nil }
+
+        // No summary and no hash yet (as at launch): no section until the hash lands.
+        s.jobs.hashes.forget(id)
+        let before = s.jobs.revision
+        #expect(s.jobs.viewStatus(of: try s.recording(id)) == nil)
+        #expect(s.jobs.hashes.entry(id) == nil, "nothing hashed on the main actor")
+        _ = s.jobs.viewStatus(of: try s.recording(id))   // a second render starts no second hashing
+        await s.jobs.settleViewHashing()
+        #expect(hashed.withLock { $0 } == [id], "hashed once, off the main actor")
+        #expect(s.jobs.hashes.entry(id)?.hash == (try s.hash(id)))
+        #expect(s.jobs.revision > before, "the view hears that the hash landed")
+        #expect(s.jobs.viewStatus(of: try s.recording(id)) == s.jobs.status(of: try s.recording(id)))
+
+        // A stored summary shows at once while its hash is computed.
+        try s.store(try s.foreignSummary(id), on: id)
+        await s.jobs.hashes.settle()
+        s.jobs.hashes.forget(id)
+        hashed.withLock { $0 = [] }
+        let stored = try #require(try s.stored(id).summary)
+        #expect(s.jobs.viewStatus(of: try s.recording(id)) == .ready(stored, update: nil))
+        #expect(s.jobs.hashes.entry(id) == nil, "nothing hashed on the main actor")
+        await s.jobs.settleViewHashing()
+        #expect(hashed.withLock { $0 } == [id])
+        #expect(s.jobs.hashes.entry(id) != nil)
+
+        // A recording waiting to be hashed again (a save touched it) is left to that recompute.
+        s.jobs.hashes.delay = .seconds(3600)
+        s.jobs.hashes.forget(id)
+        try s.rename(id, to: "Karan")
+        #expect(await wp3WaitFor(.seconds(5)) { s.jobs.hashes.isDirty(id) })
+        hashed.withLock { $0 = [] }
+        let revisionWhileDirty = s.jobs.revision
+        #expect(s.jobs.viewStatus(of: try s.recording(id)) == .ready(stored, update: nil))
+        // No task for the view: one would end at once (`ensure` skips a dirty recording) and bump `revision`, and so
+        // re-render the view, again and again until the recompute.
+        #expect(s.jobs.viewHashing.isEmpty, "no hashing for the view while a recompute is due")
+        await s.jobs.settleViewHashing()
+        #expect(hashed.withLock { $0 }.isEmpty)
+        #expect(s.jobs.revision == revisionWhileDirty)
+        s.jobs.hashes.delay = .zero
+        await s.jobs.hashes.settle()
+        #expect(s.jobs.hashes.entry(id) != nil)
+    }
+
     @Test func runsWithSyncOff() async throws {
         let without = try SummaryApp()
         defer { without.cleanUp() }

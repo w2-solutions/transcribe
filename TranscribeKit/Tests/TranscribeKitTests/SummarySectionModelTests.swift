@@ -1,0 +1,241 @@
+import Foundation
+import Testing
+import TranscribeCore
+@testable import TranscribeKit
+
+/// The Summary section's pure model (`SummarySectionModel.make`, `summaries-ui.md` "Mapping"): one case per row of the
+/// mapping, the waits, the provenance line and the expand rule.
+@Suite struct SummarySectionModelTests {
+    static let now = Date(timeIntervalSince1970: 1_795_000_000)
+    static let en = Locale(identifier: "en_US")
+    static let me = UUID(uuidString: "00000000-0000-0000-0000-0000000000AB")!
+    static let macID = UUID(uuidString: "00000000-0000-0000-0000-0000000000AC")!
+    static let phone = DeviceCopy(platform: .iPhone)
+    static let mac = DeviceCopy(platform: .mac)
+
+    static func summary(overview: String = "Karan and Liam tested the app.", keyPoints: [String] = [],
+                        decisions: [String] = [], actions: [RecordingSummary.ActionItem] = [], partial: Bool? = nil,
+                        device: UUID = macID, channel: String = "mac") -> RecordingSummary {
+        RecordingSummary.ready(
+            title: "Testing", overview: overview, keyPoints: keyPoints, decisions: decisions, actionItems: actions,
+            partial: partial, method: .structured,
+            by: .init(device: device, channel: channel, provider: "apple", model: "apple.core3", inputs: "h",
+                      promptVersion: 1, madeAt: now, how: .auto))
+    }
+
+    static func make(_ status: SummaryStatus, copy: DeviceCopy = phone, selfID: UUID? = me,
+                     askedDeclined: RecordingSummary.DeclineReason? = nil) -> SummarySectionModel? {
+        SummarySectionModel.make(status: status, copy: copy, selfDeviceID: selfID, now: now, askedDeclined: askedDeclined,
+                                 locale: en)
+    }
+
+    /// The status line of a model without a summary: text, slug, progress and action.
+    static func line(_ status: SummaryStatus, copy: DeviceCopy = phone) -> SummarySectionModel.Status? {
+        guard let m = make(status, copy: copy) else { return nil }
+        #expect(m.summary == nil && m.madeOn == nil && !m.canExpand && !m.showsPartialNote)
+        #expect(m.status?.inHeader == false)
+        #expect(m.slug == m.status?.slug)
+        return m.status
+    }
+
+    static func info(_ platform: DevicePlatform, ago: TimeInterval) -> DeviceInfo {
+        DeviceInfo(id: macID, platform: platform, activeAt: now.addingTimeInterval(-ago))
+    }
+
+    // MARK: Mapping rows
+
+    @Test func noneHasNoSection() {
+        #expect(Self.make(.none) == nil)
+    }
+
+    @Test func tooShortNewerUnreadable() {
+        #expect(Self.line(.tooShort) == .init(text: "Too short to summarise.", slug: "tooShort"))
+        #expect(Self.line(.newer) == .init(text: "Update Transcribe to read this summary.", slug: "newer"))
+        #expect(Self.line(.unreadable) == .init(text: "This summary can't be read.", slug: "unreadable"))
+    }
+
+    @Test func readyShowsTheSummary() throws {
+        let s = Self.summary()
+        let m = try #require(Self.make(.ready(s, update: nil)))
+        #expect(m.summary == s && m.slug == "ready" && m.status == nil)
+        #expect(m.madeOn == "Made on your Mac. Check important details in the transcript.")
+        #expect(!m.showsPartialNote && !m.canExpand)
+    }
+
+    @Test func readyUpdatingShowsProgressInTheHeader() throws {
+        let m = try #require(Self.make(.ready(Self.summary(), update: .updating(.reading(part: 1, of: 3)))))
+        #expect(m.summary != nil && m.slug == "updating")
+        #expect(m.status == .init(text: "Updating…", slug: "updating", progress: true, inHeader: true))
+    }
+
+    @Test func readyStaleSaysWillUpdate() throws {
+        let m = try #require(Self.make(.ready(Self.summary(), update: .willUpdate)))
+        #expect(m.summary != nil && m.slug == "stale")
+        #expect(m.status == .init(text: "Will update", slug: "stale", inHeader: true))
+    }
+
+    @Test func declinedOffersTryAgainOnlyWhenItCan() {
+        let refused = RecordingSummary.declined(.refused, method: .structured, by: Self.summary().by)
+        #expect(Self.line(.declined(refused, canRetry: true))
+                == .init(text: "The on-device model wouldn't summarise this conversation.", slug: "declined", action: .tryAgain))
+        #expect(Self.line(.declined(refused, canRetry: false))
+                == .init(text: "The on-device model wouldn't summarise this conversation.", slug: "declined"))
+        let language = RecordingSummary.declined(.language, method: .structured, by: Self.summary().by)
+        #expect(Self.line(.declined(language, canRetry: false))?.text == "Summaries aren't available in this recording's language.")
+    }
+
+    @Test func makingShowsTheParts() {
+        #expect(Self.line(.making(.preparing)) == .init(text: "Summarising…", slug: "summarising", progress: true))
+        #expect(Self.line(.making(.reading(part: 2, of: 5)))
+                == .init(text: "Summarising… part 2 of 5", slug: "summarising", progress: true))
+    }
+
+    @Test func heldShowsTheHoldsLine() {
+        #expect(Self.line(.held(.busy)) == .init(text: "The summary will be made in a moment.", slug: "hold.busy"))
+        #expect(Self.line(.held(.inLine)) == .init(text: "The summary will be made in a moment.", slug: "hold.inLine"))
+        #expect(Self.line(.held(.lowPower)) == .init(text: "The summary waits while Low Power Mode is on.", slug: "hold.lowPower"))
+        #expect(Self.line(.held(.hot)) == .init(text: "The summary waits until your iPhone cools down.", slug: "hold.hot"))
+        #expect(Self.line(.held(.hot), copy: Self.mac)?.text == "The summary waits until your Mac cools down.")
+        #expect(Self.line(.held(.namesChanging))
+                == .init(text: "The summary will update in a moment.", slug: "hold.namesChanging"))
+        #expect(Self.line(.held(.inFrontOnly))
+                == .init(text: "The summary is made while Transcribe is open.", slug: "hold.inFrontOnly"))
+        for hold in SummaryHold.allCases { #expect(Self.line(.held(hold))?.action == nil) }
+    }
+
+    @Test func failedOffersTryAgainOnlyWhenItCan() {
+        #expect(Self.line(.failed(.model, canRetry: true))
+                == .init(text: "Couldn't make a summary.", slug: "failed.model", action: .tryAgain))
+        #expect(Self.line(.failed(.unknown, canRetry: false))
+                == .init(text: "Couldn't make a summary.", slug: "failed.unknown"))
+        #expect(SummarySectionModel.Action.tryAgain.title(SummaryCopy(platform: .iPhone)) == "Try again")
+        #expect(SummarySectionModel.Action.tryAgain.title(SummaryCopy(platform: .mac)) == "Try Again")
+        #expect(SummarySectionModel.Action.summarise.title(SummaryCopy(platform: .mac)) == "Summarise")
+    }
+
+    @Test func notHereSaysWhatToDoHere() {
+        #expect(Self.line(.notHere(.appleIntelligenceOff))
+                == .init(text: "Turn on Apple Intelligence in Settings to make summaries on this iPhone.",
+                         slug: "noModel.appleIntelligenceOff"))
+        #expect(Self.line(.notHere(.appleIntelligenceOff), copy: Self.mac)?.text
+                == "Turn on Apple Intelligence in System Settings to make summaries on this Mac.")
+        #expect(Self.line(.notHere(.modelNotReady))
+                == .init(text: "Apple Intelligence is still getting ready on this iPhone. Summaries start when it's done.",
+                         slug: "noModel.modelNotReady"))
+    }
+
+    @Test func offOffersSummariseOnlyWhenThisDeviceCan() {
+        #expect(Self.line(.off(canSummarise: true))
+                == .init(text: "Automatic summaries are off.", slug: "off", action: .summarise))
+        #expect(Self.line(.off(canSummarise: false)) == .init(text: "Automatic summaries are off.", slug: "off"))
+    }
+
+    // MARK: Waits
+
+    @Test func everyWaitHasItsSlugAndLine() {
+        let mac = Self.info(.mac, ago: 300)
+        let cases: [(SummaryWait, String, String)] = [
+            (.making(mac), "making", "Transcribe is open on your Mac, so it will make the summary soon."),
+            (.offElsewhere(mac), "offElsewhere", "Summaries are off on your Mac. Turn them on in Transcribe's Settings there."),
+            (.aiOffElsewhere(mac), "aiOffElsewhere", "Your Mac can make the summary once Apple Intelligence is turned on there."),
+            (.preparingElsewhere(mac), "preparingElsewhere",
+             "Apple Intelligence is still getting ready on your Mac. The summary is made when it's done."),
+            (.needsSync, "needsSync",
+             "This iPhone can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can."),
+            (.noDevice, "noDevice",
+             "This iPhone can't make summaries. A Mac with Transcribe, or an iPhone with Apple Intelligence, can make them and sync them here."),
+        ]
+        for (wait, slug, text) in cases {
+            #expect(Self.line(.elsewhere(wait)) == .init(text: text, slug: slug), "\(slug)")
+        }
+    }
+
+    @Test func waitingWithAndWithoutALastActiveTime() {
+        #expect(Self.line(.elsewhere(.waiting(Self.info(.mac, ago: 2 * 3600))))
+                == .init(text: "Waiting for your Mac to make the summary. It does when Transcribe is open there; last active 2 hours ago.",
+                         slug: "waiting"))
+        // The other device's clock runs ahead of this one's: no "last active".
+        #expect(Self.line(.elsewhere(.waiting(Self.info(.mac, ago: -60))))
+                == .init(text: "Waiting for your Mac to make the summary. It does when Transcribe is open there.", slug: "waiting"))
+    }
+
+    @Test func nounsForIPhoneIPadAndMac() {
+        for (platform, noun) in [(DevicePlatform.iPhone, "iPhone"), (.iPad, "iPad"), (.mac, "Mac")] {
+            let copy = DeviceCopy(platform: platform)
+            #expect(Self.line(.elsewhere(.needsSync), copy: copy)?.text
+                    == "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can.")
+            #expect(Self.line(.held(.hot), copy: copy)?.text == "The summary waits until your \(noun) cools down.")
+            // The other device is "your other {device}" when it is of this kind.
+            for other in DevicePlatform.allCases {
+                let name = other == platform ? "your other \(other.noun)" : "your \(other.noun)"
+                #expect(Self.line(.elsewhere(.making(Self.info(other, ago: 60))), copy: copy)?.text
+                        == "Transcribe is open on \(name), so it will make the summary soon.")
+            }
+        }
+    }
+
+    /// This device's switch is off but another device is making it: the resolved status is the wait, never "off".
+    @Test func offButAnotherDeviceWillMakeItShowsTheWait() {
+        let wait = SummaryWait.making(Self.info(.mac, ago: 60))
+        let status = SummaryStatus.resolve(.init(here: .off, available: true, wait: wait))
+        #expect(status == .elsewhere(wait))
+        #expect(Self.line(status)?.slug == "making")
+        // With no other device it is off, with Summarise.
+        let alone = SummaryStatus.resolve(.init(here: .off, available: true, wait: .noDevice))
+        #expect(Self.line(alone) == .init(text: "Automatic summaries are off.", slug: "off", action: .summarise))
+    }
+
+    // MARK: Provenance, expand, partial
+
+    @Test func madeOnThisVersusYourOtherMac() throws {
+        let mine = Self.summary(device: Self.me, channel: "mac")
+        #expect(try #require(Self.make(.ready(mine, update: nil), copy: Self.mac)).madeOn
+                == "Made on this Mac. Check important details in the transcript.")
+        let other = Self.summary(device: Self.macID, channel: "mac")
+        #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.mac)).madeOn
+                == "Made on your other Mac. Check important details in the transcript.")
+        #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.phone)).madeOn
+                == "Made on your Mac. Check important details in the transcript.")
+        let phoneMade = Self.summary(device: Self.macID, channel: "iphone")
+        #expect(try #require(Self.make(.ready(phoneMade, update: nil), copy: Self.mac)).madeOn
+                == "Made on your iPhone. Check important details in the transcript.")
+    }
+
+    @Test func canExpandRule() {
+        #expect(!SummarySectionModel.canExpand(Self.summary()))
+        #expect(SummarySectionModel.canExpand(Self.summary(keyPoints: ["a"])))
+        #expect(SummarySectionModel.canExpand(Self.summary(decisions: ["a"])))
+        #expect(SummarySectionModel.canExpand(Self.summary(actions: [.init(text: "a")])))
+        #expect(!SummarySectionModel.canExpand(Self.summary(overview: String(repeating: "a", count: 240))))
+        #expect(SummarySectionModel.canExpand(Self.summary(overview: String(repeating: "a", count: 241))))
+        #expect(Self.make(.ready(Self.summary(keyPoints: ["a"]), update: nil))?.canExpand == true)
+    }
+
+    @Test func partialNoteOnlyForAPartialSummary() {
+        #expect(Self.make(.ready(Self.summary(partial: true), update: nil))?.showsPartialNote == true)
+        #expect(Self.make(.ready(Self.summary(partial: false), update: nil))?.showsPartialNote == false)
+        #expect(Self.make(.ready(Self.summary(), update: nil))?.showsPartialNote == false)
+    }
+
+    /// Summarise Again by hand that the model declined over a ready summary: the summary stays, with the declined line.
+    @Test func aDeclinedRemakeByHandKeepsTheSummaryAndSaysSo() throws {
+        let s = Self.summary()
+        let m = try #require(Self.make(.ready(s, update: nil), askedDeclined: .refused))
+        #expect(m.summary == s && m.slug == "declined")
+        #expect(m.status == .init(text: "The on-device model wouldn't summarise this conversation.", slug: "declined"))
+        // A new run making it again wins.
+        let updating = try #require(Self.make(.ready(s, update: .updating(.preparing)), askedDeclined: .refused))
+        #expect(updating.slug == "updating")
+    }
+
+    /// The overview a row (O1) and the collapsed section read: a ready summary's, trimmed; nothing else gives one.
+    @Test func overviewOnlyFromAReadySummary() {
+        #expect(SummarySectionModel.overview(.ready(Self.summary(overview: "  Hello.\n"))) == "Hello.")
+        #expect(SummarySectionModel.overview(.ready(Self.summary(overview: "  "))) == nil)
+        let declined = RecordingSummary.declined(.refused, method: .structured, by: Self.summary().by)
+        #expect(SummarySectionModel.overview(.declined(declined)) == nil)
+        #expect(SummarySectionModel.overview(.newer) == nil)
+        #expect(SummarySectionModel.overview(.unreadable) == nil)
+        #expect(SummarySectionModel.overview(.none) == nil)
+    }
+}

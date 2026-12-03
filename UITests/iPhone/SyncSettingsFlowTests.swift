@@ -38,7 +38,7 @@ final class SyncSettingsFlowTests: FlowTestCase {
         Wait.switchState(audio, on: true)
         Wait.check(audio, "Sync audio disabled while sync is off") { !$0.toggleControl.isEnabled }
         let explanation = app.scrollTo(AX.Sync.explanation)
-        for part in ["Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud",
+        for part in ["Transcripts, summaries, audio, speaker labels, tags and voice profiles sync through your private iCloud",
                      "Audio moves on Wi-Fi as a compressed copy",
                      "A voice learned on another device is asked about first"] {
             Wait.label(explanation, contains: part)
