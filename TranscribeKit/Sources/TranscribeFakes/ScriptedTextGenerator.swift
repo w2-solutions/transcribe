@@ -18,7 +18,10 @@ public enum ScriptedReply: Sendable, Equatable {
 /// The scripted `TextGenerating` for `swift test`, fake-engine and UI-test runs (`summaries-engine.md` "Targets").
 /// One token is 1 per `charsPerToken` characters (4, rounded up); the context is configurable. Replies come from the
 /// queue (`enqueue`) first, then from the responder. Plain-text calls stream their snapshots through the caller's
-/// `RepetitionGuard`, as the real generator does, so a scripted loop is cut early.
+/// `RepetitionGuard`, as the real generator does, so a scripted loop is cut early. With `limitsResponses` (the
+/// default) an answer stops at the request's `maxResponseTokens`, as a real model's does: plain text is cut to
+/// `maxResponseTokens × charsPerToken` characters, and a draft that would be longer fails with `.decoding` (guided
+/// output cut short does not decode).
 ///
 /// It records every request, every count and how many snapshots each plain-text call delivered, and the peak
 /// number of calls in flight. Throws only `LanguageError`.
@@ -30,6 +33,8 @@ public actor ScriptedTextGenerator: TextGenerating {
     /// Whether instructions + prompt + `maxResponseTokens` over the context throw `.contextExceeded`, as a real
     /// model's would.
     public nonisolated let enforcesContext: Bool
+    /// Whether answers stop at the request's `maxResponseTokens`.
+    public nonisolated let limitsResponses: Bool
     private let responder: Responder
     /// How long each call waits before it takes its reply (it counts as in flight while it waits).
     public nonisolated let callDelay: Duration
@@ -52,13 +57,15 @@ public actor ScriptedTextGenerator: TextGenerating {
     private var inFlight = 0
 
     public init(contextSize: Int = 4096, supportsGuidedGeneration: Bool = true, modelID: String? = nil,
-                charsPerToken: Int = 4, enforcesContext: Bool = true, callDelay: Duration = .zero,
+                charsPerToken: Int = 4, enforcesContext: Bool = true, limitsResponses: Bool = true,
+                callDelay: Duration = .zero,
                 snapshotDelay: Duration = .zero, wordsPerSnapshot: Int = 4,
                 responder: @escaping Responder = ScriptedTextGenerator.defaultReply) {
         self.info = LanguageModelInfo(kind: .fake, modelID: modelID ?? "fake.\(contextSize)",
                                       contextSize: contextSize, supportsGuidedGeneration: supportsGuidedGeneration)
         self.charsPerToken = max(1, charsPerToken)
         self.enforcesContext = enforcesContext
+        self.limitsResponses = limitsResponses
         self.callDelay = callDelay
         self.snapshotDelay = snapshotDelay
         self.wordsPerSnapshot = max(1, wordsPerSnapshot)
@@ -72,6 +79,13 @@ public actor ScriptedTextGenerator: TextGenerating {
     /// Tokens in a text: characters / `charsPerToken`, rounded up.
     public nonisolated func tokens(in text: String) -> Int {
         (text.count + charsPerToken - 1) / charsPerToken
+    }
+
+    /// Tokens in a draft: every field and item, one line each.
+    public nonisolated func tokens(in draft: SummaryDraftValue) -> Int {
+        let lines = [draft.title ?? "", draft.overview] + draft.keyPoints + draft.decisions
+            + draft.actionItems.map { ($0.owner.map { $0 + ": " } ?? "") + $0.text }
+        return tokens(in: lines.joined(separator: "\n"))
     }
 
     public func countTokens(instructions: String) async throws -> Int {
@@ -90,13 +104,24 @@ public actor ScriptedTextGenerator: TextGenerating {
         defer { inFlight -= 1 }
         do {
             let reply = try await begin(request, guided: false)
-            let snapshots: [String]
+            var snapshots: [String]
             switch reply {
             case .text(let text): snapshots = Self.snapshots(of: text, wordsPerSnapshot: wordsPerSnapshot)
             case .snapshots(let list): snapshots = list
             case .draft: throw LanguageError.decoding
             case .fail(let error): throw error
             case .hold: try await Self.holdUntilCancelled()
+            }
+            if limitsResponses, let limit = request.maxResponseTokens {
+                // The stream stops at the limit: snapshots past it are cut there, and repeats of the cut one dropped.
+                let characters = max(0, limit) * charsPerToken
+                var cut: [String] = []
+                for snapshot in snapshots {
+                    let s = snapshot.count > characters ? String(snapshot.prefix(characters)) : snapshot
+                    if cut.last != s { cut.append(s) }
+                    if snapshot.count > characters { break }
+                }
+                snapshots = cut
             }
             let feed = SnapshotFeed(snapshots)
             let delay = snapshotDelay
@@ -119,7 +144,11 @@ public actor ScriptedTextGenerator: TextGenerating {
         do {
             let reply = try await begin(request, guided: true)
             switch reply {
-            case .draft(let draft): return draft
+            case .draft(let draft):
+                if limitsResponses, let limit = request.maxResponseTokens, tokens(in: draft) > limit {
+                    throw LanguageError.decoding
+                }
+                return draft
             case .fail(let error): throw error
             case .hold: try await Self.holdUntilCancelled()
             case .text, .snapshots: throw LanguageError.decoding

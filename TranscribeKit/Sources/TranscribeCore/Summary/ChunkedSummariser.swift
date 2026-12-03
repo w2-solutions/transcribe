@@ -14,11 +14,16 @@ import Foundation
 /// retried once with the softened instructions, then the chunk is split in half and a half refused again is skipped
 /// (the summary is `partial`); more than half of the transcript skipped ends the job declined; `contextExceeded`
 /// shrinks the budget to 3/4 and splits, once per chunk; `timeout` and `busy` are retried once after 2 s;
-/// `unsupportedLanguage` ends the job declined (`language`) at once; `rateLimited`, `unavailable` and anything else
-/// stop the job with that error, for the job to back off. `gate` and `Task.checkCancellation()` run before every
-/// call.
+/// `unsupportedLanguage` before any call has answered ends the job declined (`language`) at once, and after that is
+/// handled like a refusal (no softened retry); `rateLimited`, `unavailable` and anything else stop the job with that
+/// error, for the job to back off. `gate` and `Task.checkCancellation()` run before every call.
 ///
-/// Throws only `LanguageError` (`.cancelled` for cancellation) and whatever `gate` throws.
+/// Notes the model would not combine (a level of the reduce that made no progress, or a last combine that failed)
+/// go to the finish as they are when they fit it, with a smaller answer if need be; when they do not fit, the job
+/// ends declined, so a permanent refusal is never reported as a size problem.
+///
+/// Throws only `LanguageError` (`.cancelled` for cancellation) and whatever `gate` throws, passed through unchanged
+/// (a gate's error is never taken for a failed call).
 public struct ChunkedSummariser: Sendable {
     /// What the summariser is doing, for the views' "Reading part 2 of 5".
     public enum Progress: Sendable, Equatable {
@@ -55,6 +60,9 @@ public struct ChunkedSummariser: Sendable {
     public static let busyRetryDelay: Duration = .seconds(2)
     /// The notes-only overview is the notes cut to this many characters.
     public static let notesOnlyLimit = RecordingSummary.overviewLimit
+    /// The least the draft or the labelled text may answer with when uncombined notes leave less than
+    /// `SummaryPrompts.finishResponseTokens`; below it the notes do not fit the finish.
+    public static let minimumFinishResponse = TokenBudget.minimumResponse
 
     public typealias Gate = @Sendable () async throws -> Void
     public typealias Wait = @Sendable (Duration) async throws -> Void
@@ -77,10 +85,12 @@ public struct ChunkedSummariser: Sendable {
         var run = Run(input: input, seed: seed, info: generator.info)
         do {
             return try await summarise(&run, progress: progress)
-        } catch Stop.language {
-            return .declined(.language, method: run.declinedMethod)
-        } catch Stop.mostlySkipped(let reason) {
+        } catch Stop.declined(let reason) {
             return .declined(reason, method: run.declinedMethod)
+        } catch let failure as GateFailure {
+            // The gate's own error, unchanged (cancellation as `.cancelled`).
+            if failure.error is CancellationError { throw LanguageError.cancelled }
+            throw failure.error
         } catch let error as LanguageError {
             throw error
         } catch is CancellationError {
@@ -92,8 +102,13 @@ public struct ChunkedSummariser: Sendable {
 
     /// Ends the run early with a declined outcome.
     private enum Stop: Error {
-        case language
-        case mostlySkipped(RecordingSummary.DeclineReason)
+        case declined(RecordingSummary.DeclineReason)
+    }
+
+    /// What the gate threw, wrapped so that no catch meant for a model call's error (the title's, the map's
+    /// `contextExceeded`) takes it for one; `run` unwraps it.
+    private struct GateFailure: Error {
+        let error: any Error
     }
 
     private struct Run {
@@ -103,7 +118,12 @@ public struct ChunkedSummariser: Sendable {
         /// Characters of the rendered transcript, to measure what was skipped.
         let totalCharacters: Int
         var skippedCharacters = 0
-        var skippedByGuardrail = 0
+        /// Skipped characters by the reason they were skipped.
+        var skippedBy: [RecordingSummary.DeclineReason: Int] = [:]
+        /// Combine calls refused even softened, by reason.
+        var notCombinedBy: [RecordingSummary.DeclineReason: Int] = [:]
+        /// Whether any call has answered yet (`unsupportedLanguage` before that declines the whole job).
+        var answered = false
         var calls = 0
         /// Instruction token counts, counted once per job.
         var instructionTokens: [String: Int] = [:]
@@ -126,6 +146,22 @@ public struct ChunkedSummariser: Sendable {
         mutating func nextSeed() -> UInt64 {
             defer { calls += 1 }
             return SummaryPrompts.seed(seed, call: calls)
+        }
+
+        /// The decline reason for a tally: `guardrail` or `language` when it caused more than half, else `refused`.
+        static func reason(_ tally: [RecordingSummary.DeclineReason: Int]) -> RecordingSummary.DeclineReason {
+            let total = tally.values.reduce(0, +)
+            if tally[.guardrail, default: 0] * 2 > total { return .guardrail }
+            if tally[.language, default: 0] * 2 > total { return .language }
+            return .refused
+        }
+    }
+
+    private static func declineReason(_ error: LanguageError?) -> RecordingSummary.DeclineReason {
+        switch error {
+        case .guardrail: .guardrail
+        case .unsupportedLanguage: .language
+        default: .refused
         }
     }
 
@@ -157,9 +193,16 @@ public struct ChunkedSummariser: Sendable {
 
         // Finish.
         progress(.finishing)
-        let names = run.speakerNames
-        var (draft, method) = try await finish(notes, speakerNames: names, &run)
-        draft = Self.tidied(draft, speakerNames: names)
+        guard let responseTokens = try await finishResponseTokens(notes, &run) else {
+            // Only notes the model would not combine can be too long for the finish (one note is at most O).
+            guard notes.count > 1 else {
+                throw LanguageError.contextExceeded(limit: run.info.contextSize,
+                                                    used: try await count(SummaryPrompts.draftPrompt(notes)))
+            }
+            throw Stop.declined(Run.reason(run.notCombinedBy))
+        }
+        var (draft, method) = try await finish(notes, speakerNames: run.speakerNames,
+                                               responseTokens: responseTokens, &run)
         if draft.title == nil {
             draft.title = try await title(notes, &run)
         }
@@ -220,10 +263,10 @@ public struct ChunkedSummariser: Sendable {
     private func skip(_ lines: [SummaryInput.Line], refusal: LanguageError?, _ run: inout Run) throws {
         let characters = lines.reduce(0) { $0 + $1.rendered.count + 1 }
         run.skippedCharacters += characters
-        if refusal == .guardrail { run.skippedByGuardrail += characters }
+        run.skippedBy[Self.declineReason(refusal), default: 0] += characters
         if run.skippedCharacters * 2 > run.totalCharacters {
             // Named after what skipped most of it.
-            throw Stop.mostlySkipped(run.skippedByGuardrail * 2 > run.skippedCharacters ? .guardrail : .refused)
+            throw Stop.declined(Run.reason(run.skippedBy))
         }
     }
 
@@ -249,7 +292,8 @@ public struct ChunkedSummariser: Sendable {
     // MARK: Reduce
 
     /// Notes combined into one: a single combine call when they fit one prompt, else batches that fit, combined
-    /// level by level (at most `maximumReduceDepth` levels in all).
+    /// level by level (at most `maximumReduceDepth` levels in all). A level that combined nothing ends the reduce
+    /// with its notes, so refusals are never repeated level after level; the finish decides whether they fit.
     private func reduce(_ start: [String], _ run: inout Run) async throws -> [String] {
         let instructions = try await instructionTokens(
             SummaryPrompts.combineInstructions(language: run.language, softened: true), &run)
@@ -267,8 +311,11 @@ public struct ChunkedSummariser: Sendable {
             for batch in batches {
                 next += try await combine(batch, softened: false, &run)
             }
+            let progressed = next.count < notes.count
             notes = next
-            if batches.count == 1 { break }   // the last combine: what it made goes to the finish as it is
+            // The last combine: what it made goes to the finish as it is. No progress: the same batches would only
+            // be refused again.
+            if batches.count == 1 || !progressed { break }
         }
         return notes
     }
@@ -313,7 +360,8 @@ public struct ChunkedSummariser: Sendable {
         case .looped(let kept):
             if Self.wordCount(kept) >= Self.minimumKeptWords { return [kept] }
             return try await combineHalves(batch, softened: softened, &run)
-        case .refused:
+        case .refused(let error):
+            run.notCombinedBy[Self.declineReason(error), default: 0] += 1
             return try await combineHalves(batch, softened: true, &run)
         }
     }
@@ -326,12 +374,35 @@ public struct ChunkedSummariser: Sendable {
 
     // MARK: Finish
 
-    private func finish(_ notes: [String], speakerNames: [String],
+    /// How many tokens the draft and the labelled text may answer with for these notes:
+    /// `SummaryPrompts.finishResponseTokens`, or less when the prompt leaves less room (C − I − prompt − S, with I
+    /// the longer of the two finish instructions); nil when that is under `minimumFinishResponse`.
+    private func finishResponseTokens(_ notes: [String], _ run: inout Run) async throws -> Int? {
+        let language = run.language
+        let guided = run.info.supportsGuidedGeneration
+        var instructions = try await instructionTokens(
+            SummaryPrompts.labelledInstructions(language: language, softened: true), &run)
+        var prompt = try await count(SummaryPrompts.labelledPrompt(notes))
+        if guided {
+            instructions = max(instructions, try await instructionTokens(
+                SummaryPrompts.draftInstructions(language: language), &run))
+            if SummaryPrompts.draftPrompt(notes) != SummaryPrompts.labelledPrompt(notes) {
+                prompt = max(prompt, try await count(SummaryPrompts.draftPrompt(notes)))
+            }
+        }
+        let context = run.info.contextSize
+        let room = context - instructions - prompt - TokenBudget(contextSize: context, instructionTokens: 0).margin
+        guard room >= Self.minimumFinishResponse else { return nil }
+        return min(SummaryPrompts.finishResponseTokens(contextSize: context), room)
+    }
+
+    /// The draft (tidied), then the labelled text, then the notes alone.
+    private func finish(_ notes: [String], speakerNames: [String], responseTokens: Int,
                         _ run: inout Run) async throws -> (SummaryDraftValue, RecordingSummary.Method) {
-        let responseTokens = SummaryPrompts.finishResponseTokens(contextSize: run.info.contextSize)
         let language = run.language
         if run.info.supportsGuidedGeneration,
-           let draft = try await structuredDraft(notes, responseTokens: responseTokens, &run) {
+           let draft = try await structuredDraft(notes, speakerNames: speakerNames, responseTokens: responseTokens,
+                                                 &run) {
             return (draft, .structured)
         }
         let outcome = try await call(
@@ -341,7 +412,10 @@ public struct ChunkedSummariser: Sendable {
             startSoftened: false, &run)
         switch outcome {
         case .text(let text), .looped(let text):
-            if let draft = SummaryTextParser.parse(text, speakerNames: speakerNames) { return (draft, .plainText) }
+            if let parsed = SummaryTextParser.parse(text, speakerNames: speakerNames) {
+                let draft = Self.tidied(parsed, speakerNames: speakerNames)
+                if !draft.isEmpty { return (draft, .plainText) }
+            }
         case .refused:
             break
         }
@@ -350,9 +424,10 @@ public struct ChunkedSummariser: Sendable {
         return (SummaryDraftValue(overview: overview), .notesOnly)
     }
 
-    /// The guided draft, or nil to fall back to the labelled plain text (guardrail, refusal, decoding, no guided
-    /// generation, a loop, or an empty draft). `timeout` and `busy` are retried once after 2 s.
-    private func structuredDraft(_ notes: [String], responseTokens: Int,
+    /// The guided draft, tidied, or nil to fall back to the labelled plain text (guardrail, refusal, decoding, no
+    /// guided generation, a loop, an unsupported language, or a draft with nothing left once tidied, such as lists
+    /// that only say "None"). `timeout` and `busy` are retried once after 2 s.
+    private func structuredDraft(_ notes: [String], speakerNames: [String], responseTokens: Int,
                                  _ run: inout Run) async throws -> SummaryDraftValue? {
         let request = GenerationRequest(
             purpose: .draft, instructions: SummaryPrompts.draftInstructions(language: run.language),
@@ -362,7 +437,8 @@ public struct ChunkedSummariser: Sendable {
         while true {
             try await beforeCall()
             do {
-                let draft = try await generator.generateDraft(request)
+                let draft = Self.tidied(try await generator.generateDraft(request), speakerNames: speakerNames)
+                run.answered = true
                 return draft.isEmpty ? nil : draft
             } catch {
                 switch LanguageError(error) {
@@ -373,7 +449,9 @@ public struct ChunkedSummariser: Sendable {
                     waited = true
                     try await wait(Self.busyRetryDelay)
                 case .unsupportedLanguage:
-                    throw Stop.language
+                    // The notes were made, so the model reads this conversation: the labelled text is tried.
+                    if !run.answered { throw Stop.declined(.language) }
+                    return nil
                 case let other:
                     throw other
                 }
@@ -382,6 +460,8 @@ public struct ChunkedSummariser: Sendable {
     }
 
     /// One more call for a missing title; a title the model will not give is left out (the date shows instead).
+    /// It starts "softened" so a refusal is not retried: the title has no softened instructions, and the same request
+    /// with the same seed would only be refused again. A loop still gets its retry with another seed.
     private func title(_ notes: [String], _ run: inout Run) async throws -> String? {
         let instructions = SummaryPrompts.titleInstructions(language: run.language)
         let outcome: CallOutcome
@@ -389,7 +469,7 @@ public struct ChunkedSummariser: Sendable {
             outcome = try await call(
                 purpose: .title, instructions: { _ in instructions },
                 prompt: SummaryPrompts.titlePrompt(notes), maxResponseTokens: SummaryPrompts.titleResponseTokens,
-                startSoftened: false, &run)
+                startSoftened: true, &run)
         } catch let error as LanguageError where error != .cancelled {
             // The summary is made: a failed title call does not undo it.
             if case .unavailable = error { throw error }
@@ -433,13 +513,15 @@ public struct ChunkedSummariser: Sendable {
         case text(String)
         /// Looped twice: the text up to the first repeat of the second try.
         case looped(kept: String)
-        /// A guardrail or refusal on the softened try.
+        /// A guardrail or refusal on the softened try, or an unsupported language after the first answer.
         case refused(LanguageError)
     }
 
     /// One plain-text call with the per-call retries: a loop once with another seed at the retry temperature, a
     /// guardrail or refusal once with the softened instructions (unless the call starts softened), `timeout` or
-    /// `busy` once after 2 s. `unsupportedLanguage` stops the job; `contextExceeded` and everything else is thrown.
+    /// `busy` once after 2 s. `unsupportedLanguage` before any call has answered stops the job declined; after that it
+    /// comes back as `.refused` at once (softening does not change a language). `contextExceeded` and everything else
+    /// is thrown.
     private func call(purpose: GenerationPurpose, instructions: (Bool) -> String, prompt: String,
                       maxResponseTokens: Int, startSoftened: Bool, _ run: inout Run) async throws -> CallOutcome {
         var softened = startSoftened
@@ -456,6 +538,7 @@ public struct ChunkedSummariser: Sendable {
             let kept: String
             do {
                 let result = try await generator.generate(request, guard: .standard)
+                run.answered = true
                 guard result.stoppedForRepetition else {
                     return .text(result.text.trimmingCharacters(in: .whitespacesAndNewlines))
                 }
@@ -474,7 +557,8 @@ public struct ChunkedSummariser: Sendable {
                     try await wait(Self.busyRetryDelay)
                     continue
                 case .unsupportedLanguage:
-                    throw Stop.language
+                    if !run.answered { throw Stop.declined(.language) }
+                    return .refused(.unsupportedLanguage)
                 case let other:
                     throw other
                 }
@@ -488,7 +572,7 @@ public struct ChunkedSummariser: Sendable {
 
     private func beforeCall() async throws {
         do { try Task.checkCancellation() } catch { throw LanguageError.cancelled }
-        try await gate()
+        do { try await gate() } catch { throw GateFailure(error: error) }
         do { try Task.checkCancellation() } catch { throw LanguageError.cancelled }
     }
 

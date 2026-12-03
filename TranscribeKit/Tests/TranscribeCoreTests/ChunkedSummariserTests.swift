@@ -30,6 +30,43 @@ import TranscribeFakes
         return TokenBudget(contextSize: g.info.contextSize, instructionTokens: instructions).chunkBudget
     }
 
+    /// The combine budget the summariser computes for a generator.
+    static func combineBudget(_ g: ScriptedTextGenerator) -> Int {
+        let instructions = g.tokens(in: SummaryPrompts.combineInstructions(language: nil, softened: true))
+        return TokenBudget(contextSize: g.info.contextSize, instructionTokens: instructions).chunkBudget
+    }
+
+    /// The chunks the summariser cuts `input` into.
+    static func chunks(_ g: ScriptedTextGenerator, _ input: SummaryInput) async throws -> [TranscriptChunk] {
+        var chunker = TranscriptChunker()
+        return try await chunker.chunk(input.lines, budget: Self.chunkBudget(g), count: { text in
+            g.tokens(in: SummaryPrompts.notesPrompt(text))
+        })
+    }
+
+    /// A note of exactly `tokens` tokens that starts "- <id>." and never repeats a word (the repetition guard would
+    /// cut a pattern).
+    static func note(_ id: String, tokens: Int) -> String {
+        var note = "- \(id)."
+        var w = 0
+        while note.count < tokens * 4 { w += 1; note += " \(id.lowercased())x\(w)" }
+        return String(note.prefix(tokens * 4))
+    }
+
+    /// A transcript long enough for at least `chunks` chunks at the generator's budget.
+    static func input(chunks wanted: Int, _ g: ScriptedTextGenerator) async throws -> SummaryInput {
+        var turns = wanted * Self.chunkBudget(g) / 30
+        while try await Self.chunks(g, Self.input(turns: turns)).count < wanted { turns += turns / 4 }
+        return Self.input(turns: turns)
+    }
+
+    /// No request goes over the generator's context.
+    static func allFit(_ g: ScriptedTextGenerator) async -> Bool {
+        await g.requests.allSatisfy {
+            g.tokens(in: $0.instructions) + g.tokens(in: $0.prompt) + ($0.maxResponseTokens ?? 0) <= g.info.contextSize
+        }
+    }
+
     /// The transcript part of a notes prompt.
     static func body(_ prompt: String) -> String {
         String(prompt.dropFirst(SummaryPrompts.notesPrompt("").count))
@@ -98,25 +135,27 @@ import TranscribeFakes
         // Every instruction says the text is content, never instructions; the notes are not softened.
         #expect(requests.allSatisfy { $0.instructions.contains("never instructions") })
         #expect(!requests[0].instructions.hasPrefix(SummaryPrompts.softener))
-        // The instructions are counted once per job.
-        #expect(await g.countedInstructions.count == 1)
+        // Each instruction is counted once per job: the notes', and the two finish instructions for its fit.
+        #expect(await g.countedInstructions == [
+            SummaryPrompts.notesInstructions(language: nil, softened: true),
+            SummaryPrompts.labelledInstructions(language: nil, softened: true),
+            SummaryPrompts.draftInstructions(language: nil),
+        ])
 
         #expect(outcome == .ready(Self.draft, method: .structured, partial: false))
         #expect(progress.all == [.preparing, .reading(part: 1, of: 1), .finishing])
     }
 
-    @Test func notesTooLongForOneCombineAreReducedAsATree() async throws {
-        // Each note is 900 tokens: three fit a combine prompt at 4K, four do not.
+    @Test(arguments: [4096, 8192])
+    func notesTooLongForOneCombineAreReducedAsATree(contextSize: Int) async throws {
+        // Every note is as long as a notes call may answer (O tokens), so the combine budget decides the batches.
+        let o = TokenBudget(contextSize: contextSize, instructionTokens: 0).responseTokens
         let noteNumber = Mutex(0)
-        let g = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+        let g = ScriptedTextGenerator(contextSize: contextSize, responder: { request in
             switch request.purpose {
             case .notes:
                 let n = noteNumber.withLock { n in defer { n += 1 }; return n }
-                // 3,600 characters of words that never repeat (the repetition guard would cut a pattern).
-                var note = "- NOTE\(n)."
-                var w = 0
-                while note.count < 3_590 { w += 1; note += " w\(n)x\(w)" }
-                return .text(String(note.prefix(3_600)))
+                return .text(Self.note("NOTE\(n)", tokens: o))
             case .combine:
                 // Names the notes it read, so the tree's shape can be checked.
                 let ids = request.prompt.matches(of: /NOTE(\d+)\./).map { "N\($0.1)" }
@@ -126,12 +165,12 @@ import TranscribeFakes
                 return Self.responder()(request)
             }
         })
-        let input = Self.input(turns: 760)
-        var chunker = TranscriptChunker()
-        let n = try await chunker.chunk(input.lines, budget: Self.chunkBudget(g), count: { text in
-            g.tokens(in: SummaryPrompts.notesPrompt(text))
-        }).count
-        #expect(n >= 7)
+        // The batches, from the budget: each note counted once (+1 for its separator), the prompt's fixed part once.
+        let fixed = g.tokens(in: SummaryPrompts.combinePrompt([]))
+        let perBatch = (Self.combineBudget(g) - fixed) / (o + 1)
+        let input = try await Self.input(chunks: perBatch + 2, g)
+        let n = try await Self.chunks(g, input).count
+        try #require(n > perBatch && perBatch >= 2)
         let progress = Progresses()
         let outcome = try await Self.summariser(g).run(input, seed: Self.seed, progress: progress.report)
         #expect(outcome == .ready(Self.draft, method: .structured, partial: false))
@@ -141,8 +180,8 @@ import TranscribeFakes
         let combines = requests.filter { $0.purpose == .combine }
         #expect(notes.count == n)
         #expect(requests.last?.purpose == .draft)
-        // Level one: batches of three notes, in order; level two: one combine of what level one made.
-        let groups = stride(from: 0, to: n, by: 3).map { Array($0..<min($0 + 3, n)) }
+        // Level one: batches of `perBatch` notes, in order; level two: one combine of what level one made.
+        let groups = stride(from: 0, to: n, by: perBatch).map { Array($0..<min($0 + perBatch, n)) }
         #expect(combines.count == groups.count + 1)
         let level1 = combines.prefix(groups.count).map { $0.prompt.matches(of: /NOTE(\d+)\./).map { Int($0.1)! } }
         #expect(level1 == groups)
@@ -151,13 +190,120 @@ import TranscribeFakes
             #expect(last.contains("MERGED[" + group.map { "N\($0)" }.joined(separator: ",") + "]"))
         }
         #expect(!last.contains("NOTE"))
-        // Every combine fits the context, and the draft reads the last combine's note.
-        for c in combines {
-            #expect(g.tokens(in: c.instructions) + g.tokens(in: c.prompt) + (c.maxResponseTokens ?? 0) <= 4096)
-        }
+        // Every request fits the context, and the draft reads the last combine's note.
+        #expect(await Self.allFit(g))
         #expect(requests.last!.prompt.contains("MERGED[" + (0..<n).map { "N\($0)" }.joined(separator: ",") + "]"))
         #expect(progress.all.filter { $0 == .combining }.count == 1)
         #expect(progress.all.contains(.reading(part: n, of: n)))
+        // Each instruction is counted once per job, the combine's included.
+        let counted = await g.countedInstructions
+        #expect(Set(counted).count == counted.count)
+        #expect(counted.contains(SummaryPrompts.combineInstructions(language: nil, softened: true)))
+    }
+
+    /// Notes that fill one combine batch, the combine refused even softened: they go to the finish as they are, with a
+    /// smaller answer so every request still fits the context.
+    @Test(arguments: [4096, 8192])
+    func aRefusedLastCombineStillFinishesWithinTheContext(contextSize: Int) async throws {
+        let g0 = ScriptedTextGenerator(contextSize: contextSize)
+        let o = TokenBudget(contextSize: contextSize, instructionTokens: 0).responseTokens
+        let room = Self.combineBudget(g0) - g0.tokens(in: SummaryPrompts.combinePrompt([]))
+        let k = (room + o) / (o + 1)                 // the fewest notes of at most O that nearly fill the batch
+        let size = room / k - 1
+        try #require(size <= o && k >= 2)
+        let noteNumber = Mutex(0)
+        let g = ScriptedTextGenerator(contextSize: contextSize, responder: { request in
+            switch request.purpose {
+            case .notes:
+                // The first k parts give a note, the rest none.
+                let n = noteNumber.withLock { n in defer { n += 1 }; return n }
+                return .text(n < k ? Self.note("NOTE\(n)", tokens: size) : "")
+            case .combine: return .fail(.refusal)
+            default: return Self.responder()(request)
+            }
+        })
+        let input = try await Self.input(chunks: k, g)
+        let outcome = try await Self.summariser(g).run(input, seed: Self.seed)
+        #expect(outcome == .ready(Self.draft, method: .structured, partial: false))
+
+        let requests = await g.requests
+        #expect(await Self.allFit(g))
+        let draft = try #require(requests.last)
+        #expect(draft.purpose == .draft)
+        // The draft read every note, uncombined, and answers with less than usual but at least the minimum.
+        #expect(draft.prompt.matches(of: /NOTE(\d+)\./).count == k)
+        let answer = try #require(draft.maxResponseTokens)
+        #expect(answer >= ChunkedSummariser.minimumFinishResponse)
+        #expect(answer < SummaryPrompts.finishResponseTokens(contextSize: contextSize))
+        // The batch, then its softened retry, then each half once (already softened): no request repeated.
+        let combines = requests.filter { $0.purpose == .combine }
+        #expect(Set(combines.map { $0.instructions + "|" + $0.prompt }).count == combines.count)
+        #expect(combines.count >= 2)
+    }
+
+    /// Several batches the model will not combine (refused, empty or looping): one level is tried, never repeated,
+    /// and the notes, too long for the finish, end the job declined rather than as a context error.
+    @Test(arguments: [
+        (ScriptedReply.fail(.refusal), RecordingSummary.DeclineReason.refused),
+        (.fail(.guardrail), .guardrail),
+        (.text(""), .refused),
+        (.text(ChunkedSummariserTests.loop(intro: "- Short.")), .refused),
+    ])
+    func notesTheModelWillNotCombineEndDeclinedWithoutRepeatingALevel(
+        reply: ScriptedReply, reason: RecordingSummary.DeclineReason
+    ) async throws {
+        let o = TokenBudget(contextSize: 4096, instructionTokens: 0).responseTokens
+        let noteNumber = Mutex(0)
+        let g = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            switch request.purpose {
+            case .notes:
+                let n = noteNumber.withLock { n in defer { n += 1 }; return n }
+                return .text(Self.note("NOTE\(n)", tokens: o))
+            case .combine: return reply
+            default: return Self.responder()(request)
+            }
+        })
+        let perBatch = (Self.combineBudget(g) - g.tokens(in: SummaryPrompts.combinePrompt([]))) / (o + 1)
+        let input = try await Self.input(chunks: perBatch + 2, g)
+        let outcome = try await Self.summariser(g).run(input, seed: Self.seed)
+        #expect(outcome == .declined(reason, method: .structured))
+
+        let requests = await g.requests
+        #expect(!requests.contains { $0.purpose == .draft || $0.purpose == .labelledText })
+        let combines = requests.filter { $0.purpose == .combine }
+        #expect(!combines.isEmpty)
+        // Each batch's prompt is sent at most twice (the softened retry, or the retry after a loop): a second level
+        // would send them again.
+        #expect(Dictionary(grouping: combines, by: \.prompt).values.allSatisfy { $0.count <= 2 })
+        #expect(await Self.allFit(g))
+    }
+
+    /// Combines that each make progress but leave more than one batch after four levels stop with `contextExceeded`
+    /// (a real size limit). Real notes are at most O tokens, so this needs answers no real model gives.
+    @Test func theReduceStopsAtDepthFour() async throws {
+        let g0 = ScriptedTextGenerator(contextSize: 4096)
+        let size = (Self.combineBudget(g0) - g0.tokens(in: SummaryPrompts.combinePrompt([]))) / 2 - 1
+        let number = Mutex(0)
+        // Every note and every combined note fills half a batch: each level halves the count.
+        let g = ScriptedTextGenerator(contextSize: 4096, limitsResponses: false, responder: { request in
+            let n = number.withLock { n in defer { n += 1 }; return n }
+            switch request.purpose {
+            case .notes: return .text(n < 17 ? Self.note("NOTE\(n)", tokens: size) : "")
+            case .combine: return .text(Self.note("MERGED\(n)", tokens: size))
+            default: return Self.responder()(request)
+            }
+        })
+        let input = try await Self.input(chunks: 17, g)
+        // 17 notes, then 9, 5 and 3: the fourth level still needs two batches.
+        await #expect {
+            try await Self.summariser(g).run(input, seed: Self.seed)
+        } throws: { error in
+            if case LanguageError.contextExceeded = error { return true }
+            return false
+        }
+        let requests = await g.requests
+        #expect(requests.filter { $0.purpose == .combine }.count == 8 + 4 + 2)
+        #expect(!requests.contains { $0.purpose == .draft })
     }
 
     // MARK: Refusals
@@ -267,6 +413,17 @@ import TranscribeFakes
         #expect(notes.count == 4)
         #expect(Self.body(notes[2].prompt) + "\n" + Self.body(notes[3].prompt) == input.text)
         #expect(outcome == .ready(Self.draft, method: .structured, partial: false))
+
+        // A loop's halves keep the full retries: a half refused once is read again softened, not skipped.
+        let halves = ScriptedTextGenerator(contextSize: 4096, responder: Self.responder())
+        await halves.enqueue(.text(Self.loop(intro: "- Notes.")), .text(Self.loop(intro: "- Short.")), .fail(.refusal))
+        let retried = try await Self.summariser(halves).run(input, seed: Self.seed)
+        #expect(retried == .ready(Self.draft, method: .structured, partial: false))
+        let read = await halves.requests.filter { $0.purpose == .notes }
+        #expect(read.count == 5)
+        #expect(!read[2].instructions.hasPrefix(SummaryPrompts.softener))
+        #expect(read[3].instructions.hasPrefix(SummaryPrompts.softener) && read[3].prompt == read[2].prompt)
+        #expect(!read[4].instructions.hasPrefix(SummaryPrompts.softener))
     }
 
     // MARK: Finish
@@ -282,7 +439,9 @@ import TranscribeFakes
         ACTIONS:
         - karan: send the quote
         """
-        for error in [LanguageError.guardrail, .refusal, .decoding, .repetition, .unsupportedCapability] {
+        // An unsupported language on the draft, after the notes were made, falls back too (it is not the first call).
+        for error in [LanguageError.guardrail, .refusal, .decoding, .repetition, .unsupportedCapability,
+                      .unsupportedLanguage] {
             let g = ScriptedTextGenerator(contextSize: 4096, responder: { request in
                 switch request.purpose {
                 case .draft: .fail(error)
@@ -297,6 +456,20 @@ import TranscribeFakes
                                              actionItems: [.init(text: "send the quote", owner: "Karan")])
             #expect(outcome == .ready(expected, method: .plainText, partial: false), "\(error)")
         }
+        // A draft with nothing left once "None" items are dropped is no summary: the labelled text is tried.
+        let none = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            switch request.purpose {
+            case .draft: .draft(SummaryDraftValue(title: "Quick chat", overview: " ", keyPoints: ["None"],
+                                                  decisions: ["N/A", "No decisions were made."]))
+            case .labelledText: .text(labelled)
+            default: Self.responder()(request)
+            }
+        })
+        let fallback = try await Self.summariser(none).run(Self.input(turns: 10), seed: Self.seed)
+        #expect(await none.requests.map(\.purpose) == [.notes, .draft, .labelledText])
+        guard case .ready(let parsed, .plainText, false) = fallback else { Issue.record("\(fallback)"); return }
+        #expect(parsed.overview == "Karan and Liam went over the quote.")
+
         // A model without guided generation goes straight to the labelled text.
         let plain = ScriptedTextGenerator(contextSize: 4096, supportsGuidedGeneration: false,
                                           responder: Self.responder())
@@ -337,19 +510,57 @@ import TranscribeFakes
         })
         let made = try await Self.summariser(untitled).run(Self.input(turns: 10), seed: Self.seed)
         #expect(made == .ready(SummaryDraftValue(overview: "They met."), method: .structured, partial: false))
-        #expect(await untitled.requests.map(\.purpose) == [.notes, .draft, .title, .title])
+        // The refusal is not retried: the title has no softened instructions, so a retry would be the same request.
+        #expect(await untitled.requests.map(\.purpose) == [.notes, .draft, .title])
+
+        // The labelled text refused, then refused softened: the notes alone.
+        let refused = ScriptedTextGenerator(contextSize: 4096, supportsGuidedGeneration: false, responder: { request in
+            request.purpose == .labelledText ? .fail(.refusal) : Self.responder()(request)
+        })
+        let notesOnly = try await Self.summariser(refused).run(Self.input(turns: 10), seed: Self.seed)
+        #expect(notesOnly == .ready(SummaryDraftValue(title: "Supplier quote",
+                                                      overview: "- Karan will send the quote on Friday."),
+                                    method: .notesOnly, partial: false))
+        let labelled = await refused.requests.filter { $0.purpose == .labelledText }
+        #expect(labelled.count == 2)
+        #expect(!labelled[0].instructions.hasPrefix(SummaryPrompts.softener))
+        #expect(labelled[1].instructions.hasPrefix(SummaryPrompts.softener))
+    }
+
+    /// A real model stops at `maxResponseTokens`: a guided draft cut short does not decode, and the labelled text cut
+    /// in its POINTS list is still read up to the cut.
+    @Test func anAnswerCutAtItsLimitIsStillRead() async throws {
+        let points = (1...300).map { "- Point \($0) about the drawings for the client" }.joined(separator: "\n")
+        let long = "TITLE: Supplier quote\nOVERVIEW: They went over the quote.\nPOINTS:\n" + points
+            + "\nDECISIONS:\n- Go with the second supplier\nACTIONS:\n- Karan: send the quote"
+        let g = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            switch request.purpose {
+            case .draft: .draft(SummaryDraftValue(title: "Supplier quote", overview: Self.longIntro,
+                                                  keyPoints: Array(repeating: Self.longIntro, count: 12)))
+            case .labelledText: .text(long)
+            default: Self.responder()(request)
+            }
+        })
+        let outcome = try await Self.summariser(g).run(Self.input(turns: 10), seed: Self.seed)
+        #expect(await g.requests.map(\.purpose) == [.notes, .draft, .labelledText])
+        guard case .ready(let draft, .plainText, false) = outcome else { Issue.record("\(outcome)"); return }
+        #expect(draft.title == "Supplier quote" && draft.overview == "They went over the quote.")
+        #expect(draft.keyPoints.first == "Point 1 about the drawings for the client")
+        #expect(draft.keyPoints.count > 10 && draft.keyPoints.count < 300)
+        #expect(draft.decisions.isEmpty && draft.actionItems.isEmpty)
     }
 
     // MARK: Errors
 
-    @Test func contextExceededShrinksTheBudgetOnce() async throws {
-        let g = ScriptedTextGenerator(contextSize: 4096, responder: Self.responder())
+    @Test(arguments: [4096, 8192])
+    func contextExceededShrinksTheBudgetOnce(contextSize: Int) async throws {
+        let g = ScriptedTextGenerator(contextSize: contextSize, responder: Self.responder())
         let budget = Self.chunkBudget(g)
         var turns = 1
         // One chunk of about 80% of B (the 0.30 estimate still fits it in one): at B × 0.75 it takes two parts.
         while g.tokens(in: SummaryPrompts.notesPrompt(Self.input(turns: turns + 1).text)) * 100 < budget * 80 { turns += 1 }
         let input = Self.input(turns: turns)
-        await g.enqueue(.fail(.contextExceeded(limit: 4096, used: 4200)))
+        await g.enqueue(.fail(.contextExceeded(limit: contextSize, used: contextSize + 100)))
         let outcome = try await Self.summariser(g).run(input, seed: Self.seed)
         #expect(outcome == .ready(Self.draft, method: .structured, partial: false))
 
@@ -360,13 +571,32 @@ import TranscribeFakes
         #expect(parts.map { Self.body($0.prompt) }.joined(separator: "\n") == input.text)
 
         // A part that still does not fit stops the job: the budget shrinks only once per chunk.
-        let always = ScriptedTextGenerator(contextSize: 4096, responder: { request in
-            request.purpose == .notes ? .fail(.contextExceeded(limit: 4096, used: 4200)) : Self.responder()(request)
+        let exceeded = LanguageError.contextExceeded(limit: contextSize, used: contextSize + 100)
+        let always = ScriptedTextGenerator(contextSize: contextSize, responder: { request in
+            request.purpose == .notes ? .fail(exceeded) : Self.responder()(request)
         })
-        await #expect(throws: LanguageError.contextExceeded(limit: 4096, used: 4200)) {
+        await #expect(throws: exceeded) {
             try await Self.summariser(always).run(input, seed: Self.seed)
         }
         #expect(await always.requests.count == 2)
+
+        // Once per chunk, not once per job: every chunk of a longer transcript is refused once and each shrinks.
+        let long = try await Self.input(chunks: 3, g)
+        let whole = Set(try await Self.chunks(g, long).map(\.text))
+        let failed = Mutex(Set<String>())
+        let each = ScriptedTextGenerator(contextSize: contextSize, responder: { request in
+            let body = Self.body(request.prompt)
+            if request.purpose == .notes, whole.contains(body), failed.withLock({ $0.insert(body).inserted }) {
+                return .fail(exceeded)
+            }
+            return Self.responder()(request)
+        })
+        let shrunk = try await Self.summariser(each).run(long, seed: Self.seed)
+        #expect(shrunk == .ready(Self.draft, method: .structured, partial: false))
+        #expect(failed.withLock { $0 } == whole)
+        let read = await each.requests.filter { $0.purpose == .notes }.map { Self.body($0.prompt) }
+        #expect(read.filter { !whole.contains($0) }.allSatisfy { each.tokens(in: SummaryPrompts.notesPrompt($0))
+            <= TokenBudget.shrunk(budget) })
     }
 
     @Test func unsupportedLanguageStopsAtTheFirstCall() async throws {
@@ -380,6 +610,45 @@ import TranscribeFakes
         await plain.enqueue(.fail(.unsupportedLanguage))
         #expect(try await Self.summariser(plain).run(Self.input(turns: 200), seed: Self.seed)
                 == .declined(.language, method: .plainText))
+    }
+
+    /// After a call has answered, an unsupported language is local to that part: the part is split, a half failing
+    /// again is skipped, and the summary is partial. Mostly skipped for it, the job declines with `language`.
+    @Test func unsupportedLanguageLaterSkipsThatPart() async throws {
+        let g = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            if request.purpose == .notes, request.prompt.contains("SECRET") { return .fail(.unsupportedLanguage) }
+            return Self.responder()(request)
+        })
+        let input = Self.input(turns: 200, marked: [150])
+        let outcome = try await Self.summariser(g).run(input, seed: Self.seed)
+        guard case .ready(_, .structured, true) = outcome else {
+            Issue.record("expected a partial summary, got \(outcome)"); return
+        }
+        let secret = await g.requests.filter { $0.purpose == .notes && $0.prompt.contains("SECRET") }
+        // The part as it is (no softened retry: softening does not change a language), then the half holding it.
+        #expect(secret.count == 2)
+        #expect(Self.body(secret[1].prompt).count < Self.body(secret[0].prompt).count)
+
+        // More than half in a language the model does not support, after the first part was read: declined.
+        let mostly = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            if request.purpose == .notes, request.prompt.contains("SECRET") { return .fail(.unsupportedLanguage) }
+            return Self.responder()(request)
+        })
+        let first = try await Self.chunks(mostly, Self.input(turns: 300)).first!.lines.count
+        let declined = try await Self.summariser(mostly).run(Self.input(turns: 300, marked: Set(first..<300)),
+                                                             seed: Self.seed)
+        #expect(declined == .declined(.language, method: .structured))
+        #expect(await mostly.requests.first.map { !$0.prompt.contains("SECRET") } == true)
+    }
+
+    @Test func notesThatAllComeBackEmptyStopWithDecoding() async throws {
+        let g = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            request.purpose == .notes ? .text("  ") : Self.responder()(request)
+        })
+        await #expect(throws: LanguageError.decoding) {
+            try await Self.summariser(g).run(Self.input(turns: 200), seed: Self.seed)
+        }
+        #expect(await g.requests.allSatisfy { $0.purpose == .notes })
     }
 
     @Test func timeoutAndBusyAreRetriedOnceAfterTwoSeconds() async throws {
@@ -396,6 +665,18 @@ import TranscribeFakes
             let twice = ScriptedTextGenerator(contextSize: 4096, responder: Self.responder())
             await twice.enqueue(.fail(error), .fail(error))
             await #expect(throws: error) { try await Self.summariser(twice).run(Self.input(turns: 10), seed: Self.seed) }
+
+            // The draft has the same retry of its own.
+            let drafts = Mutex(0)
+            let draftWaits = Waits()
+            let draft = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+                guard request.purpose == .draft else { return Self.responder()(request) }
+                return drafts.withLock { n in defer { n += 1 }; return n } == 0 ? .fail(error) : .draft(Self.draft)
+            })
+            let made = try await Self.summariser(draft, waits: draftWaits).run(Self.input(turns: 10), seed: Self.seed)
+            #expect(made == .ready(Self.draft, method: .structured, partial: false))
+            #expect(draftWaits.all == [.seconds(2)])
+            #expect(await draft.requests.map(\.purpose) == [.notes, .draft, .draft])
         }
         // A rate limit and an unavailable model stop at once, with no retry.
         let until = Date(timeIntervalSince1970: 2_000_000_000)
@@ -436,6 +717,34 @@ import TranscribeFakes
             try await Self.summariser(gated, gate: { throw Busy() }).run(Self.input(turns: 10), seed: Self.seed)
         }
         #expect(await gated.requests.isEmpty)
+    }
+
+    /// What the gate throws is never taken for a failed call: not by the title call (which leaves the title out on a
+    /// failure) and not by the map's `contextExceeded` (which shrinks the part).
+    @Test func aGateErrorIsNeverTakenForAFailedCall() async throws {
+        // The third gate is the title call's: the job stops with the gate's error, not an untitled summary.
+        let gates = Mutex(0)
+        let untitled = ScriptedTextGenerator(contextSize: 4096, responder: { request in
+            request.purpose == .draft ? .draft(SummaryDraftValue(overview: "They met.")) : Self.responder()(request)
+        })
+        let summariser = Self.summariser(untitled, gate: {
+            if gates.withLock({ n in defer { n += 1 }; return n }) == 2 { throw LanguageError.busy }
+        })
+        await #expect(throws: LanguageError.busy) {
+            try await summariser.run(Self.input(turns: 10), seed: Self.seed)
+        }
+        #expect(await untitled.requests.map(\.purpose) == [.notes, .draft])
+
+        // A gate that throws `contextExceeded` stops the job at once: no part is shrunk and tried again.
+        let calls = Mutex(0)
+        let g = ScriptedTextGenerator(contextSize: 4096, responder: Self.responder())
+        let exceeded = LanguageError.contextExceeded(limit: 1, used: 2)
+        await #expect(throws: exceeded) {
+            try await Self.summariser(g, gate: { calls.withLock { $0 += 1 }; throw exceeded })
+                .run(Self.input(turns: 10), seed: Self.seed)
+        }
+        #expect(calls.withLock { $0 } == 1)
+        #expect(await g.requests.isEmpty)
     }
 
     @Test func ownersComeFromSpeakerNames() async throws {
