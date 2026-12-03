@@ -485,16 +485,19 @@ public final class SyncCoordinator {
 
     /// The one-off catch-ups, in the order they run. Each name is kept in `SyncAccountState.catchUpsDone` once it went
     /// through. `"devices"`: every `Device` record, which a build before V8 (0.4.3) dropped while its change tokens moved
-    /// past them (`summaries.md` "Device replay").
-    static let catchUps = [CatchUp.devices]
+    /// past them (`summaries.md` "Device replay"). `"recordingFields.v8"`: the summaries and tag lists of recordings this
+    /// device fetched on a build that did not know them (`RecordingFieldsBackfill`); the share owner gates on it too.
+    static let catchUps = [CatchUp.devices, CatchUp.recordingFields]
 
     public enum CatchUp {
         public static let devices = "devices"
+        public static let recordingFields = "recordingFields.v8"
     }
 
     /// Runs the catch-ups not done yet, in order, once per run, after a fetch that went through, with the gates of
-    /// `replayDictationWordsIfNeeded` (sync on, past the environment and account checks, not paused). Each one is a
-    /// read-only refetch (`SyncTransport.refetchAll`) applied through `handleFetched` like any fetch; it never touches
+    /// `replayDictationWordsIfNeeded` (sync on, past the environment and account checks, not paused). `"devices"` is a
+    /// read-only refetch (`SyncTransport.refetchAll`) applied through `handleFetched` like any fetch; the backfill reads
+    /// fields by id (`SyncTransport.fetchFields`) and applies them itself (`RecordingFieldsBackfill`). Neither touches
     /// the engine state, the engine's pending changes or either change token. A catch-up's marker is set only after it
     /// went through; a failure stops the rest, and the next run (a relaunch, or sync starting again) tries again. A
     /// fresh join (no engine state) fetches everything itself, so `run` marks them all done.
@@ -520,8 +523,22 @@ public final class SyncCoordinator {
     private func runCatchUp(_ name: String) async throws {
         switch name {
         case CatchUp.devices: try await transport.refetchAll(.device)
+        case CatchUp.recordingFields: try await backfillRecordingFields()
         default: break
         }
+    }
+
+    /// The late-upgrade backfill (`RecordingFieldsBackfill`): reads the candidates' `summary`, `tagIDs` and `folderID`
+    /// by id and applies them, conditions checked again per record at apply time. Throws when the read or a save
+    /// failed, or when sync stopped meanwhile, so the marker stays unset for the next start.
+    private func backfillRecordingFields() async throws {
+        let backfill = RecordingFieldsBackfill(store: store, detector: detector, clock: clock)
+        let ids = try backfill.candidates()
+        guard !ids.isEmpty else { return }
+        log.notice("Backfill: reading the summaries and tags of \(ids.count, privacy: .public) recordings")
+        let partials = try await transport.fetchFields(ids, keys: RecordingFieldsBackfill.keys)
+        guard running, !crashed, !status.isPaused else { throw CancellationError() }
+        _ = try await backfill.apply(partials)
     }
 
     /// A full scan; queues its result. False when the breaker tripped (sync is then paused).

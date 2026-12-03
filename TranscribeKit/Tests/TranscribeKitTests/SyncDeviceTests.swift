@@ -330,7 +330,7 @@ extension SyncSuites {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }
             try await aDeviceWrittenWhileBRunsAnOlderBuild(t)
-            #expect(t.b.sync.account.catchUpsDone == [SyncCoordinator.CatchUp.devices])   // B joined fresh
+            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)   // B joined fresh
 
             // Without the replay (the marker set): later fetches start from the token that moved past the record.
             await t.b.relaunch()
@@ -353,7 +353,7 @@ extension SyncSuites {
             await t.b.sync.start()
             #expect(await t.b.transport.refetchCount == 1)
             #expect(row(t.b, try id(t.a))?.summarizerRaw == "ready")
-            #expect(t.b.sync.account.catchUpsDone == [SyncCoordinator.CatchUp.devices])
+            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
             expectDevicesConverged(t.devices)
@@ -371,7 +371,7 @@ extension SyncSuites {
             defer { c.cleanup() }
             await c.sync.enable()
             #expect(await c.transport.refetchCount == 0)
-            #expect(c.sync.account.catchUpsDone == [SyncCoordinator.CatchUp.devices])
+            #expect(c.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(row(c, try id(t.a)) != nil)
         }
 

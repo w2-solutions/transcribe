@@ -30,6 +30,11 @@ public actor FakeTransport: SyncTransport {
     /// build that does not know them (its codec decodes only the fields it knows), such as 0.4.3 and the V8 `summary`.
     private var droppedFields: Set<String> = []
     private var refetchFails = false
+    public private(set) var fetchFieldsCount = 0
+    /// How many ids each `fetchFields` call asked for, in order.
+    public private(set) var fetchFieldsAsked: [Int] = []
+    private var fetchFieldsFails = false
+    private var fetchFieldsHook: (@MainActor @Sendable () async -> Void)?
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
     /// record queued again after a merged conflict until a later send.
     public private(set) var maxAttemptsPerSend = 3
@@ -58,6 +63,10 @@ public actor FakeTransport: SyncTransport {
     public func dropFields(_ fields: Set<String>) { droppedFields = fields }
     /// The next `refetchAll` fails before it reads anything.
     public func failNextRefetch() { refetchFails = true }
+    /// The next `fetchFields` fails before it reads anything.
+    public func failNextFetchFields() { fetchFieldsFails = true }
+    /// Runs once, inside the next `fetchFields`, after it read the server and before it returns.
+    public func setFetchFieldsHook(_ hook: (@MainActor @Sendable () async -> Void)?) { fetchFieldsHook = hook }
 
     public func signOut() async {
         account = nil
@@ -156,6 +165,37 @@ public actor FakeTransport: SyncTransport {
             guard started else { throw SyncTransportError.notStarted }
             start += fetchPageSize
         }
+    }
+
+    /// `SyncTransport.fetchFields`: the server's current copies of `ids`, holding only `keys` (less `droppedFields`, so
+    /// a read that does not return a key can be tested), without system fields. Nothing else moves: no token, no
+    /// pending change, no event. `fetchFieldsHook` runs after the read and before the result returns (a full fetch
+    /// that lands between the backfill's read and its apply).
+    public func fetchFields(_ ids: [SyncRecordID], keys: [String]) async throws -> [SyncRecord] {
+        guard started else { throw SyncTransportError.notStarted }
+        guard let account else { throw SyncTransportError.noAccount }
+        fetchFieldsCount += 1
+        fetchFieldsAsked.append(ids.count)
+        if fetchFieldsFails {
+            fetchFieldsFails = false
+            throw SyncTransportError.incomplete
+        }
+        let wanted = Set(keys).subtracting(droppedFields)
+        var out: [SyncRecord] = []
+        var start = 0
+        while start < ids.count {   // batches of 200, as `CloudKitTransport`
+            let batch = ids[start..<min(start + 200, ids.count)]
+            for record in try await cloud.records(account: account, names: batch.map(\.recordName)) {
+                out.append(SyncRecord(id: record.id, fields: record.fields.filter { wanted.contains($0.key) }))
+            }
+            start += 200
+        }
+        if let hook = fetchFieldsHook {
+            fetchFieldsHook = nil
+            await hook()
+        }
+        guard started else { throw SyncTransportError.notStarted }
+        return out
     }
 
     public func sendChanges() async throws {

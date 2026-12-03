@@ -196,6 +196,17 @@ public actor FakeCloud {
         removeZone(account: account, reason: .deleted)
     }
 
+    /// The records of `names` the zone holds now, by id (a missing one is left out), as `CKDatabase.records(for:)`
+    /// returns them. A zone that is gone fails, as CloudKit's `zoneNotFound` does for every item.
+    func records(account: String, names: [String]) throws -> [SyncRecord] {
+        if networkDown { throw SyncTransportError.networkUnavailable }
+        guard let db = databases[account], db.zoneExists else { throw SyncTransportError.incomplete }
+        return names.compactMap { name in
+            guard let stored = db.records[name], let id = SyncRecordID(recordName: name) else { return nil }
+            return SyncRecord(id: id, fields: stored.fields, systemFields: Self.systemFields(stored.tag))
+        }
+    }
+
     func fetch(account: String, token: FakeToken?) throws -> FetchResult {
         if networkDown { throw SyncTransportError.networkUnavailable }
         let db = databases[account] ?? Database()
