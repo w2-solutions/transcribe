@@ -78,8 +78,59 @@ struct SummaryJobsTests {
         s.jobs.summariseNow(id)
         await s.jobs.drain()
         #expect(try s.recording(id).summaryData == ready, "a declined Summarise Again never replaces a current ready one")
-        #expect(s.jobs.askedDeclined[id] == .refused)
+        #expect(s.jobs.askedDeclined[id]?.reason == .refused)
         #expect(try s.recording(id).autoTitle == "Conversation summary")
+    }
+
+    /// A by-hand decline is about the summary it was declined over: a remake written here, or a summary that arrives
+    /// through sync, is not declined, and the section reads `ready` under it.
+    @Test func aDeclineByHandIsOnlyAboutTheSummaryItWasDeclinedOver() async throws {
+        let refuse = JobFlag()
+        let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
+            contextSize: 8192, responder: { request in
+                refuse.isOn ? .fail(.refusal) : ScriptedTextGenerator.defaultReply(request)
+            })))
+        defer { s.cleanUp() }
+        await s.launch()
+        let id = try s.record()
+        await s.jobs.drain()
+        func section() throws -> SummarySectionModel? {
+            SummarySectionModel.make(status: s.jobs.status(of: try s.recording(id)), copy: DeviceCopy(platform: .mac),
+                                     selfDeviceID: nil, now: s.clock.date, askedDeclined: s.jobs.askedDeclined[id],
+                                     locale: Locale(identifier: "en_US"))
+        }
+        let first = try #require(try s.stored(id).summary)
+        refuse.set(true)
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        #expect(s.jobs.askedDeclined[id] == SummaryAskedDecline(reason: .refused, over: first.by))
+        #expect(try section()?.slug == "declined")
+
+        // A summary from another device arrives (as sync applies it): it was never declined.
+        let arrived = try s.foreignSummary(id)
+        try s.store(arrived, on: id)
+        await s.jobs.hashes.settle()
+        await s.jobs.drain()
+        #expect(try s.stored(id).summary == arrived)
+        let shown = try #require(try section())
+        #expect(shown.summary == arrived && shown.slug == "ready" && shown.status == nil)
+
+        // Declined again by hand over that one, then a rename's automatic remake writes a new summary here.
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        #expect(s.jobs.askedDeclined[id] == SummaryAskedDecline(reason: .refused, over: arrived.by))
+        #expect(try section()?.slug == "declined")
+        refuse.set(false)
+        try s.rename(id, to: "Karan")
+        await s.jobs.hashes.settle()
+        await s.jobs.drain()
+        s.clock.advance(121)
+        await s.jobs.drain()
+        guard case .ready(let remade) = try s.stored(id), remade.by != arrived.by else {
+            Issue.record("no remake"); return
+        }
+        #expect(s.jobs.askedDeclined[id] == nil, "a summary written here clears the decline")
+        #expect(try section()?.slug == "ready")
     }
 
     // MARK: When jobs run
@@ -659,6 +710,26 @@ struct SummaryJobsTests {
         s.jobs.hashes.delay = .zero
         await s.jobs.hashes.settle()
         #expect(s.jobs.hashes.entry(id) != nil)
+        #expect(s.jobs.revision > revisionWhileDirty, "the view hears that the recompute landed")
+
+        // The same without a stored summary: no section and no task while dirty, then the section once it lands.
+        let bare = try s.record(ago: 30)   // automatic summaries are off: it gets none
+        await s.jobs.drain()
+        await s.jobs.hashes.settle()
+        #expect(!(try s.stored(bare).isPresent))
+        s.jobs.hashes.delay = .seconds(3600)
+        s.jobs.hashes.forget(bare)
+        try s.rename(bare, to: "Karan")
+        #expect(await wp3WaitFor(.seconds(5)) { s.jobs.hashes.isDirty(bare) })
+        let bareWhileDirty = s.jobs.revision
+        #expect(s.jobs.viewStatus(of: try s.recording(bare)) == nil, "no section until the hash lands")
+        #expect(s.jobs.viewHashing.isEmpty)
+        #expect(s.jobs.revision == bareWhileDirty)
+        s.jobs.hashes.delay = .zero
+        await s.jobs.hashes.settle()
+        #expect(s.jobs.revision > bareWhileDirty, "the view hears that the recompute landed")
+        let landed = try #require(s.jobs.viewStatus(of: try s.recording(bare)))
+        #expect(landed == s.jobs.status(of: try s.recording(bare)))
     }
 
     @Test func runsWithSyncOff() async throws {
@@ -898,7 +969,7 @@ struct SummaryJobsTests {
         s.jobs.summariseNow(id)
         await s.jobs.drain()
         #expect(try s.recording(id).summaryData == ready)
-        #expect(s.jobs.askedDeclined[id] == .language)
+        #expect(s.jobs.askedDeclined[id]?.reason == .language)
         #expect(s.jobs.failures.isEmpty && s.jobs.retryAt.isEmpty)
     }
 

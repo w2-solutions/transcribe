@@ -157,7 +157,7 @@ import TranscribeCore
             keyPoints: ["Speakers separate well", "Names stick"], decisions: ["Ship on Friday"],
             actionItems: [.init(text: "Send the drawings", owner: "Liam"), .init(text: "Book the room")],
             partial: true, method: .structured, by: Self.by())
-        #expect(SummaryCopy.plainText(s) == """
+        #expect(SummaryCopy.plainText(s, title: "Testing the transcription app") == """
         Testing the transcription app
 
         Karan and Liam tested the app.
@@ -177,8 +177,22 @@ import TranscribeCore
         """)
         // Empty lists, no title and a complete summary: the overview alone.
         let plain = RecordingSummary.ready(title: nil, overview: "  Only an overview. ", method: .plainText, by: Self.by())
-        #expect(SummaryCopy.plainText(plain) == "Only an overview.")
+        #expect(SummaryCopy.plainText(plain, title: nil) == "Only an overview.")
+        #expect(SummaryCopy.plainText(plain, title: " \n ") == "Only an overview.")
         // A declined summary has no text.
-        #expect(SummaryCopy.plainText(.declined(.refused, method: .structured, by: Self.by())) == nil)
+        #expect(SummaryCopy.plainText(.declined(.refused, method: .structured, by: Self.by()), title: "A title") == nil)
+    }
+
+    /// The title at the top is the one the recording shows: a typed title wins over the summary's automatic one, and
+    /// it is put on one line.
+    @Test func plainTextUsesTheShownTitle() {
+        let s = RecordingSummary.ready(title: "Testing the transcription app", overview: "Karan and Liam tested the app.",
+                                       method: .structured, by: Self.by())
+        #expect(SummaryCopy.plainText(s, title: "Supplier call with Karan")
+            == "Supplier call with Karan\n\nKaran and Liam tested the app.")
+        #expect(SummaryCopy.plainText(s, title: "Supplier call\n  with Karan ")
+            == "Supplier call with Karan\n\nKaran and Liam tested the app.")
+        #expect(SummaryCopy.plainText(s, title: nil) == "Karan and Liam tested the app.",
+                "with no title shown, none is copied")
     }
 }

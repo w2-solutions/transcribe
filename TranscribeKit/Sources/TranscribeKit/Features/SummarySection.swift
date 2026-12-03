@@ -63,10 +63,11 @@ public struct SummarySectionModel: Equatable, Sendable {
     ///   - copy: this device's wording (its platform names the device).
     ///   - selfDeviceID: this device's derived device id (`LibraryStore.deviceRecordID`), for "Made on this Mac".
     ///   - askedDeclined: Summarise Again by hand that this device's model declined over a ready summary
-    ///     (`SummaryJobs.askedDeclined`): the summary stays and the declined line shows under it.
+    ///     (`SummaryJobs.askedDeclined`): the summary stays and the declined line shows under it, only while the ready
+    ///     summary shown is the one it was declined over (same provenance); under any later summary it is ignored.
     ///   - now: the app's clock, for "last active 2 hours ago".
     public static func make(status: SummaryStatus, copy: DeviceCopy, selfDeviceID: UUID?, now: Date,
-                            askedDeclined: RecordingSummary.DeclineReason? = nil,
+                            askedDeclined: SummaryAskedDecline? = nil,
                             locale: Locale = .current) -> SummarySectionModel? {
         let words = SummaryCopy(platform: copy.platform)
         func line(_ text: String, _ slug: String, progress: Bool = false, action: Action? = nil) -> SummarySectionModel {
@@ -94,9 +95,10 @@ public struct SummarySectionModel: Equatable, Sendable {
             case nil:
                 break
             }
-            // A by-hand remake declined over this summary: the summary stays and says so, unless a new run is making it.
-            if let askedDeclined, model.status?.slug != "updating" {
-                model.status = Status(text: SummaryCopy.declined(askedDeclined), slug: "declined")
+            // A by-hand remake declined over this very summary: it stays and says so, unless a new run is making it. A
+            // summary written or synced since is not the one declined, so the line does not show under it.
+            if let askedDeclined, askedDeclined.over == summary.by, model.status?.slug != "updating" {
+                model.status = Status(text: SummaryCopy.declined(askedDeclined.reason), slug: "declined")
             }
             model.slug = model.status?.slug ?? "ready"
             return model

@@ -24,7 +24,7 @@ import TranscribeCore
     }
 
     static func make(_ status: SummaryStatus, copy: DeviceCopy = phone, selfID: UUID? = me,
-                     askedDeclined: RecordingSummary.DeclineReason? = nil) -> SummarySectionModel? {
+                     askedDeclined: SummaryAskedDecline? = nil) -> SummarySectionModel? {
         SummarySectionModel.make(status: status, copy: copy, selfDeviceID: selfID, now: now, askedDeclined: askedDeclined,
                                  locale: en)
     }
@@ -220,12 +220,26 @@ import TranscribeCore
     /// Summarise Again by hand that the model declined over a ready summary: the summary stays, with the declined line.
     @Test func aDeclinedRemakeByHandKeepsTheSummaryAndSaysSo() throws {
         let s = Self.summary()
-        let m = try #require(Self.make(.ready(s, update: nil), askedDeclined: .refused))
+        let decline = SummaryAskedDecline(reason: .refused, over: s.by)
+        let m = try #require(Self.make(.ready(s, update: nil), askedDeclined: decline))
         #expect(m.summary == s && m.slug == "declined")
         #expect(m.status == .init(text: "The on-device model wouldn't summarise this conversation.", slug: "declined"))
         // A new run making it again wins.
-        let updating = try #require(Self.make(.ready(s, update: .updating(.preparing)), askedDeclined: .refused))
+        let updating = try #require(Self.make(.ready(s, update: .updating(.preparing)), askedDeclined: decline))
         #expect(updating.slug == "updating")
+    }
+
+    /// The decline is about the summary it was declined over: under a later one (a remake, or one from another device
+    /// through sync) it is ignored, so that summary reads ready, or "Will update" when it goes stale.
+    @Test func aDeclineByHandIsIgnoredUnderALaterSummary() throws {
+        let old = Self.summary()
+        let decline = SummaryAskedDecline(reason: .refused, over: old.by)
+        let later = Self.summary(overview: "Made again.", device: UUID())
+        #expect(later.by != old.by)
+        let m = try #require(Self.make(.ready(later, update: nil), askedDeclined: decline))
+        #expect(m.summary == later && m.slug == "ready" && m.status == nil)
+        let stale = try #require(Self.make(.ready(later, update: .willUpdate), askedDeclined: decline))
+        #expect(stale.slug == "stale" && stale.status?.inHeader == true)
     }
 
     /// The overview a row (O1) and the collapsed section read: a ready summary's, trimmed; nothing else gives one.

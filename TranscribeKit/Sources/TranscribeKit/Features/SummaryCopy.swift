@@ -179,13 +179,19 @@ public struct SummaryCopy: Sendable, Equatable {
 
     // MARK: Copy summary
 
-    /// The text "Copy summary" puts on the clipboard: the title (when there is one), the overview, then each list that
-    /// has items under its heading as "- " lines (an action item's owner after " — "), then the partial note. Blocks are
-    /// separated by one blank line. Nil for a summary that is not ready (a declined one has no text).
-    public static func plainText(_ summary: RecordingSummary) -> String? {
+    /// The text "Copy summary" puts on the clipboard: the recording's title as shown (when there is one) on one line,
+    /// the overview, then each list that has items under its heading as "- " lines (an action item's owner after
+    /// " — "), then the partial note. Blocks are separated by one blank line. Nil for a summary that is not ready (a
+    /// declined one has no text).
+    /// - Parameter title: `Recording.effectiveTitle`, the title the transcript and the Library show: the typed title,
+    ///   else the automatic one. The summary's own title is never used, so a typed title always wins.
+    public static func plainText(_ summary: RecordingSummary, title: String?) -> String? {
         guard summary.status == .ready else { return nil }
         var blocks: [String] = []
-        if let title = summary.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty { blocks.append(title) }
+        if let title = title?.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " "),
+           !title.isEmpty {
+            blocks.append(title)
+        }
         let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !overview.isEmpty { blocks.append(overview) }
         func list(_ heading: String, _ items: [String]) {

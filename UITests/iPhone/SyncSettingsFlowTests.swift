@@ -70,7 +70,7 @@ final class SyncSettingsFlowTests: FlowTestCase {
         let again = app.scrollTo(AX.Sync.audio)
         again.flipSwitch()
         Wait.switchState(again, on: true)
-        Wait.label(app.scrollTo(AX.Sync.explanation), contains: "Transcripts, audio, speaker labels")
+        Wait.label(app.scrollTo(AX.Sync.explanation), contains: "Transcripts, summaries, audio, speaker labels")
     }
 
     @MainActor func testTurnOnThenOffKeepingTheICloudCopy() {

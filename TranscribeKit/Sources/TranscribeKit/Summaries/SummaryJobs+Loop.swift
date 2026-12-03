@@ -260,13 +260,15 @@ extension SummaryJobs {
                 let r = try store.recording(id)
                 if case .ready(let s) = r.storedSummary,
                    !SummaryPlanner.isStale(s, currentHash: hash, changeSeen: hashes.change(id) != nil) {
-                    if job.how == .asked { askedDeclined[id] = reason }
+                    if job.how == .asked { askedDeclined[id] = SummaryAskedDecline(reason: reason, over: s.by) }
                     log.notice("summary \(id, privacy: .public): declined (\(reason.rawValue, privacy: .public)); the ready summary stays")
                     return
                 }
             }
             let written = try store.writeSummary(summary, recordingID: id, expected: expected, inputsHash: hash,
                                                  inputsSource: source)
+            // A new summary is not the one a by-hand decline was about.
+            if written { askedDeclined[id] = nil }
             log.notice("summary \(id, privacy: .public): \(summary.status.rawValue, privacy: .public) \(written ? "written" : "not written: changed meanwhile", privacy: .public)")
         } catch {
             log.error("summary \(id, privacy: .public): saving failed")

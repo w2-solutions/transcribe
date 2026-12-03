@@ -4,6 +4,18 @@ import os
 import SwiftData
 import TranscribeCore
 
+/// A Summarise Again by hand that this device's model declined over a ready summary: why, and the provenance of the
+/// ready summary it was declined over. The Summary section shows the declined line only while that summary is the one
+/// on screen (`SummarySectionModel.make`), never under a later one written here or arriving through sync.
+public struct SummaryAskedDecline: Equatable, Sendable {
+    public var reason: RecordingSummary.DeclineReason
+    public var over: RecordingSummary.Provenance
+
+    public init(reason: RecordingSummary.DeclineReason, over: RecordingSummary.Provenance) {
+        self.reason = reason; self.over = over
+    }
+}
+
 /// Makes, remakes, holds and reports the summaries of this device's library (`summaries-engine.md` "Decisions: the
 /// jobs"). Owned by `AppEnvironment`, modelled on `AudioSync`: the backlog is derived from the store on every pass and
 /// never stored, one job runs at a time, and it runs with sync off. It never takes the processing coordinator's
@@ -18,8 +30,9 @@ public final class SummaryJobs {
     /// The job in flight's progress, by recording.
     public internal(set) var progress: [UUID: ChunkedSummariser.Progress] = [:]
     /// Summarise Again by hand that this device's model declined over a ready summary (the ready one is kept; the
-    /// view shows the failure line). Cleared by the next request for it.
-    public internal(set) var askedDeclined: [UUID: RecordingSummary.DeclineReason] = [:]
+    /// view shows the failure line under that summary only). Cleared by the next request for it and by a summary
+    /// written here; one that arrives through sync is told apart by `SummaryAskedDecline.over`.
+    public internal(set) var askedDeclined: [UUID: SummaryAskedDecline] = [:]
     /// What this device can do about summaries now: its `Device` record says so (`DeviceHeartbeat.setSummarizer`).
     public internal(set) var localCapability: SummarizerState = .unsupported
     /// Chat answers being made now (chat sets it): automatic jobs wait while any runs, and go on when the last ends.
