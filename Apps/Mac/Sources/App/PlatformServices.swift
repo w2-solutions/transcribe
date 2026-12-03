@@ -38,11 +38,14 @@ import TranscribeKit
     }
 
     /// The Mac syncs each time the app becomes active, and checks every 60 s whenever Transcribe runs, behind other
-    /// apps and with no window too (Liam, 2026-12-03; `SyncCoordinator.pollsWhileRunning`, set in `Composition`), so a
-    /// missed push only delays a change. Resigning active changes only audio's foreground state. A launch's own sync
-    /// start is never doubled: the coordinator skips a refresh while it starts.
-    static func syncOnActivation(_ env: AppEnvironment, active: Bool) {
-        env.syncForeground(active)
+    /// apps and with no window too (Liam, 2026-12-03; `SyncCoordinator.pollsWhileRunning`, set by `AppEnvironment`),
+    /// so a missed push only delays a change. Resigning active changes audio's foreground state and makes the check's
+    /// rounds records-only. Followed from `App.init`, not from a window (`AppEnvironment.followAppActivation`), so
+    /// closing the main window while another stays open does not leave sync thinking Transcribe is in front. A
+    /// launch's own sync start is never doubled: the coordinator skips a refresh while it starts.
+    static func followAppActivation(_ env: AppEnvironment) {
+        env.followAppActivation(becameActive: NSApplication.didBecomeActiveNotification,
+                                resignedActive: NSApplication.didResignActiveNotification)
     }
 }
 

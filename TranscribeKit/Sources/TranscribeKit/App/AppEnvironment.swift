@@ -42,6 +42,8 @@ public final class AppEnvironment {
     public let heartbeat: DeviceHeartbeat
     /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
     @ObservationIgnored private var pushRegistration: PushRegistration?
+    /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
+    @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
     /// The launch's sync start (fetch, scan, send). It runs beside the rest of the launch, so a slow network never
     /// delays the library or the models.
     public private(set) var syncLaunch: Task<Void, Never>?
@@ -331,6 +333,23 @@ public final class AppEnvironment {
         if active, isLaunched { heartbeat.noteForeground() }
         guard !config.uiTesting else { return }
         sync?.setForeground(active)
+    }
+
+    /// The Mac: follows the app becoming (`becameActive`) and resigning (`resignedActive`) active through
+    /// `syncForeground`, whichever windows are open. Called once, from `App.init`, not from a window: with the main
+    /// window closed and Settings or the recording window open, a window's observers are gone and the scene phase
+    /// only moves to `.inactive`, so sync would think Transcribe was still in front and its 60 s check would pump
+    /// audio behind other apps (M06 review). A second call adds nothing. The names are AppKit's
+    /// `NSApplication.didBecomeActiveNotification` and `didResignActiveNotification`, passed in by the app (the kit
+    /// does not import AppKit); AppKit posts them on the main thread.
+    public func followAppActivation(center: NotificationCenter = .default, becameActive: Notification.Name,
+                                    resignedActive: Notification.Name) {
+        guard activationObservers.isEmpty else { return }
+        for (name, active) in [(becameActive, true), (resignedActive, false)] {
+            activationObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncForeground(active) }
+            })
+        }
     }
 
     /// Registers for iCloud pushes whenever "Sync with iCloud" is on: now when it is on, and each time it is turned

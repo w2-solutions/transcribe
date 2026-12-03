@@ -38,6 +38,7 @@ public actor FakeTransport: SyncTransport {
     private var fetchFieldsFails = false
     private var fetchFieldsHook: (@MainActor @Sendable () async -> Void)?
     private var fetchFails = false
+    private var fetchHook: (@MainActor @Sendable () async -> Void)?
     private var sendHook: (@MainActor @Sendable () async -> Void)?
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
     /// record queued again after a merged conflict until a later send.
@@ -73,6 +74,9 @@ public actor FakeTransport: SyncTransport {
     public func setFetchFieldsHook(_ hook: (@MainActor @Sendable () async -> Void)?) { fetchFieldsHook = hook }
     /// The next `fetchChanges` fails (no network) before it reads anything.
     public func failNextFetch() { fetchFails = true }
+    /// Runs once, inside the next `fetchChanges`, before it reads the server (work that lands while a fetch is in
+    /// flight, such as a local send during the Mac's check round).
+    public func setFetchHook(_ hook: (@MainActor @Sendable () async -> Void)?) { fetchHook = hook }
     /// Runs once, inside the next `sendChanges` that has records to send, before they reach the server (a local edit
     /// made while a send is in flight).
     public func setSendHook(_ hook: (@MainActor @Sendable () async -> Void)?) { sendHook = hook }
@@ -136,6 +140,11 @@ public actor FakeTransport: SyncTransport {
         if fetchFails {
             fetchFails = false
             throw SyncTransportError.networkUnavailable
+        }
+        if let hook = fetchHook {
+            fetchHook = nil
+            await hook()
+            guard started else { throw SyncTransportError.notStarted }
         }
         switch try await cloud.fetch(account: account, token: token) {
         case .zoneDeleted(let reason):

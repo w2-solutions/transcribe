@@ -103,6 +103,9 @@ import TranscribeMCPHost
         _callDetection = State(initialValue: callDetection)
         // iCloud pushes sync whichever windows are open (a background launch may open none).
         PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
+        // Sync follows the app becoming and resigning active from here, not from a window: with the main window closed
+        // and another window open, a window's observers are gone (M06 review).
+        PlatformServices.followAppActivation(env)
         Task { @MainActor in
             // Registration follows "Sync with iCloud" from here, not from a window: on now registers, and so does
             // turning it on later; nothing registers while it is off. The app delegate exists by now.
@@ -138,12 +141,10 @@ import TranscribeMCPHost
                     if ProcessInfo.processInfo.arguments.contains("-seedCloudSchema") { await CloudSchemaSeeder.seed() }
                 }
                 #endif
+                // Sync follows activation from `App.init` (`PlatformServices.followAppActivation`), whichever windows
+                // are open.
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    PlatformServices.syncOnActivation(env, active: true)
                     updater.startIfNeeded()
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-                    PlatformServices.syncOnActivation(env, active: false)
                 }
         }
         .defaultSize(width: 1280, height: 820)

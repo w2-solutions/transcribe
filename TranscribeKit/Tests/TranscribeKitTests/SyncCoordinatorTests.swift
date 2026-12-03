@@ -191,6 +191,11 @@ extension SyncSuites {
             let b = t.b
             let local = try b.record([SyncVoices.stranger(41)])
             #expect(b.sync.isSettled(recordingID: local))   // sync off
+            // Sync on but not started yet (a launch before its start task runs, a sign-in before its start): not
+            // settled either (M06 review).
+            b.settings.syncEnabled = true
+            #expect(!b.sync.running)
+            #expect(!b.sync.isSettled(recordingID: local))
             var duringStart: [Bool] = []
             let sync = b.sync
             let observer = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: b.context,
@@ -204,6 +209,42 @@ extension SyncSuites {
             #expect(!duringStart.isEmpty)
             #expect(!duringStart.contains(true))
             #expect(b.sync.isSettled(recordingID: local))   // sent and agreed once it runs
+        }
+
+        /// A launch with sync on: nothing is settled before the launch (sync on, not started), nor in the same stretch
+        /// as the start task's creation (the launch-end trigger), until the launch's start has run; a sign-out pause
+        /// then settles everything, and signing in again unsettles it until its start runs (M06 review).
+        @Test func nothingIsSettledAtLaunchUntilSyncStarts() async throws {
+            let h = try SyncPollPolicyTests.Harness(platform: .mac)
+            defer { h.cleanup() }
+            h.app.settings.syncEnabled = true
+            let sync = try #require(h.app.sync)
+            let transport = try #require(h.transport)
+            let any = UUID()
+            #expect(!sync.isSettled(recordingID: any))   // sync on, launch has not run
+            // The launch's last synchronous stretch (where the launch-end trigger runs): `isLaunched` turns true right
+            // after the start task is created and before it has run. Read there, synchronously, as the trigger would.
+            var atLaunchEnd: (running: Bool, starting: Bool, settled: Bool)?
+            withObservationTracking { _ = h.app.isLaunched } onChange: {
+                MainActor.assumeIsolated {
+                    atLaunchEnd = (sync.running, sync.isStarting, sync.isSettled(recordingID: any))
+                }
+            }
+            await h.app.onLaunch()
+            let seen = try #require(atLaunchEnd)
+            #expect(!seen.running && !seen.starting)   // the start task has not run yet
+            #expect(!seen.settled)
+            await h.app.syncLaunch?.value
+            #expect(sync.running)
+            #expect(await transport.fetchCount > 0)
+
+            // Signed out: paused, so nothing waits on sync. Signed in again: not settled until the start has run.
+            await transport.signOut()
+            #expect(sync.status == .paused(.noAccount))
+            #expect(sync.isSettled(recordingID: any))
+            await transport.signIn("account-1")
+            #expect(!sync.isSettled(recordingID: any))
+            try await eventually { sync.running }
         }
 
         /// A mass-delete hold pauses sync while it still runs: nothing goes or arrives until the user answers, so a
@@ -279,15 +320,33 @@ extension SyncSuites {
             #expect(saves.contains(true))   // the send result
             #expect(!sync.isApplyingRemote)
 
-            // A send result's merge (the server changed the record meanwhile) saves as remote.
+            // A send result's merge (the server changed the record meanwhile) saves as remote. The Mac changes another
+            // group (favourite) than the iPhone (title), so the merge visibly takes the Mac's favourite and keeps the
+            // iPhone's title; every save it makes reads as remote (M06 review: a system-field save alone would also
+            // have read true).
             await t.a.sync.syncNow()
-            try t.b.store.rename(id: t.r1, title: "Mac first")
+            #expect(t.a.recording(t.r1)?.isFavourite == false)
+            try t.b.store.setFavourite(id: t.r1, true)
             await t.b.sync.syncNow()
             try t.a.store.rename(id: t.r1, title: "iPhone second")
             await t.a.sync.flushAndEnqueue()
-            saves = []
+            // Saves that change library data (not only sync's own bookkeeping, such as the engine state a
+            // `.stateUpdate` writes after every send), and whether each read as remote.
+            var librarySaves: [Bool] = []
+            let bookkeeping: Set<String> = ["SyncAccountState", "SyncRecordState"]
+            let libraryObserver = NotificationCenter.default.addObserver(forName: ModelContext.didSave,
+                                                                         object: t.a.context, queue: nil) { note in
+                let keys = [ModelContext.NotificationKey.insertedIdentifiers, .updatedIdentifiers, .deletedIdentifiers]
+                let ids = keys.flatMap { note.userInfo?[$0.rawValue] as? [PersistentIdentifier] ?? [] }
+                let library = ids.contains { !bookkeeping.contains($0.entityName) }
+                MainActor.assumeIsolated { if library { librarySaves.append(sync.isApplyingRemote) } }
+            }
+            defer { NotificationCenter.default.removeObserver(libraryObserver) }
             try await t.a.transport.sendChanges()   // the engine's own send meets the server's newer copy
-            #expect(saves.contains(true))
+            #expect(t.a.recording(t.r1)?.isFavourite == true)   // merged in from the server's copy
+            #expect(t.a.recording(t.r1)?.title == "iPhone second")
+            #expect(!librarySaves.isEmpty)                 // the merge wrote the recording
+            #expect(!librarySaves.contains(false))         // and every such save read as remote
             #expect(!sync.isApplyingRemote)
         }
     }

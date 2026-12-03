@@ -93,6 +93,72 @@ extension SyncSuites {
             #expect(mac.sync.audioPumpCount == behind)
         }
 
+        /// Only the check's own rounds are records-only (M06 review): a local change sent while a check round out of the
+        /// front is in flight still pumps audio, and so does the engine's own send of a new recording, so its audio
+        /// does not wait for the front (`theBackgroundCheckPumpsNoAudio` covers the check's own rounds).
+        @Test func aSendDuringABackgroundCheckStillPumpsAudio() async throws {
+            let cloud = FakeCloud()
+            let mac = try FakeDevice("Mac", cloud: cloud, channel: CaptureChannel.mac, audio: true, platform: .mac)
+            defer { mac.cleanup() }
+            await mac.sync.enable()
+            #expect(!mac.sync.inFront)   // behind other apps: never came to the front
+            let sync = mac.sync
+            var inCheck = 0, afterLocal = 0, afterEngine = 0
+            var local: UUID?, engine: UUID?
+            await mac.transport.setFetchHook { @MainActor in
+                // Inside the check round's fetch: a recording made now goes by the debounced send of local changes.
+                inCheck = sync.audioPumpCount
+                sync.debounce = .milliseconds(1)
+                local = try? mac.record([SyncVoices.stranger(3)])
+                try? await eventually { sync.audioPumpCount > inCheck }
+                afterLocal = sync.audioPumpCount
+                // The engine's own send of another new recording, still inside the check round.
+                sync.debounce = .seconds(3600)
+                engine = try? mac.record([SyncVoices.stranger(4)])
+                await sync.flushAndEnqueue()
+                try? await mac.transport.sendChanges()
+                afterEngine = sync.audioPumpCount
+            }
+            await sync.sync(fullScan: false, backgroundCheck: true)
+            let local1 = try #require(local), engine1 = try #require(engine)
+            #expect(afterLocal > inCheck)        // the local send's round end and its result pumped
+            #expect(afterEngine > afterLocal)    // the engine's send result saved a recording: pumped
+            #expect(mac.stateRow(SyncRecordID(type: .recording, entityID: local1))?.systemFields != nil)
+            #expect(mac.stateRow(SyncRecordID(type: .recording, entityID: engine1))?.systemFields != nil)
+            // Both recordings' audio went up behind other apps, without the front or a later push.
+            var waited = 0
+            while await AudioScenario.markerIDs(cloud) != [local1, engine1], waited < 250 {
+                try await Task.sleep(for: .milliseconds(20))
+                waited += 1
+            }
+            #expect(await AudioScenario.markerIDs(cloud) == [local1, engine1])
+            #expect(await AudioScenario.blobIDs(cloud) == [local1, engine1])
+        }
+
+        /// The Mac follows the app becoming and resigning active from the environment, not from a window
+        /// (`followAppActivation`, M06 review): with the main window closed and another open, resigning still reaches
+        /// sync, so the check's rounds behind other apps stay records-only.
+        @Test func activationIsFollowedWithoutAWindow() async throws {
+            let h = try Harness(platform: .mac)
+            defer { h.cleanup() }
+            let sync = try #require(h.app.sync)
+            let center = NotificationCenter()
+            let became = Notification.Name("test.becameActive"), resigned = Notification.Name("test.resignedActive")
+            h.app.followAppActivation(center: center, becameActive: became, resignedActive: resigned)
+            #expect(!sync.inFront)
+            center.post(name: became, object: nil)
+            try await eventually { sync.inFront }
+            center.post(name: resigned, object: nil)
+            try await eventually { !sync.inFront }
+            // In UI tests sync never follows the front (as `syncForeground`).
+            let ui = try Harness(platform: .mac, uiTesting: true)
+            defer { ui.cleanup() }
+            ui.app.followAppActivation(center: center, becameActive: became, resignedActive: resigned)
+            center.post(name: became, object: nil)
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(ui.app.sync?.inFront == false)
+        }
+
         /// The iPhone: no check while sync runs out of the front; in front it checks; leaving the front stops it.
         @Test func theIPhoneStopsInTheBackground() async throws {
             let t = try await TwoDevices.make()
@@ -325,6 +391,8 @@ extension SyncSuites {
             let app: AppEnvironment
             let root: URL
             let suite: String
+            /// The fake iCloud transport (nil with `transport` false).
+            let transport: FakeTransport?
 
             init(platform: DevicePlatform = .iPhone, uiTesting: Bool = false, transport: Bool = true) throws {
                 var arguments = [LaunchConfig.argUseFakeEngine]
@@ -334,10 +402,12 @@ extension SyncSuites {
                                                                                      isDirectory: true)
                 suite = "poll-env-\(UUID().uuidString)"
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                let fake = transport ? FakeTransport(cloud: FakeCloud()) : nil
+                self.transport = fake
                 app = try AppEnvironment(config: config,
                                          engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
                                          background: NoopBackgroundTaskBridge(), deviceIdentity: FixedDeviceIdentity("poll-env"),
-                                         seeder: nil, syncTransport: transport ? FakeTransport(cloud: FakeCloud()) : nil,
+                                         seeder: nil, syncTransport: fake,
                                          paths: AppPaths(root: root), defaults: UserDefaults(suiteName: suite)!,
                                          platform: platform)
             }
