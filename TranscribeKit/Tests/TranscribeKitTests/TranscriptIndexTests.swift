@@ -103,8 +103,13 @@ enum ChatFixtures {
     /// A question that is mostly a name finds that speaker's own passages, which seldom hold the name, not the
     /// passages where others address them (M15 review).
     @Test func aNameOnlyQuestionFindsThatSpeakersOwnPassages() {
-        let index = TranscriptIndex(ChatFixtures.transcript([
-            (0, "Liam", "Karan, what do you think of the venue?"),
+        // Five turns with no speaker ("Speaker") come first: "Speaker 2" never names them (M15 review), or they would
+        // tie with Speaker 2's own passage and, being earlier, fill the top 5.
+        let unplaced: [(TimeInterval, String, String)] = (0..<5).flatMap { i in
+            [(TimeInterval(i), "Speaker", "Sorry, line \(i) cut out."), (TimeInterval(i) + 0.5, "Ana", "Go on.")]
+        }
+        let index = TranscriptIndex(ChatFixtures.transcript(unplaced + [
+            (5, "Liam", "Karan, what do you think of the venue?"),
             (10, "Karan", "It is too small for the launch."),
             (20, "Ana", "Thanks Karan, that helps."),
             (30, "Karan", "We should look at the Harbourside Hall instead."),
@@ -113,8 +118,54 @@ enum ChatFixtures {
         ]))
         #expect(index.search("What did Karan say?").map(\.start) == [10, 30])
         #expect(index.search("What did Speaker 2 say?").map(\.start) == [40])
+        #expect(index.search("what did speaker 2 say").map(\.start) == [40])
         // With other words, the named speaker's matching passage comes first.
         #expect(index.search("What did Karan say about the hall?", limit: 1).map(\.start) == [30])
+        // The bare "Speaker" is nobody's name: only the word is found.
+        #expect(index.search("What did the Speaker say?").map(\.start) == [50])
+    }
+
+    /// A name that is also an ordinary word names its speaker only when written as a name, with a capital: "the max
+    /// budget" is about the budget, and other speakers' passages about it are still found (M15 review).
+    @Test func aNameThatIsAnOrdinaryWordNamesOnlyWithACapital() {
+        var lines: [(TimeInterval, String, String)] = []
+        for i in 0..<6 {
+            lines.append((TimeInterval(i * 20), "Max", "Point \(i): the rooms look fine to me."))
+            lines.append((TimeInterval(i * 20 + 10), "Bill", "Point \(i): I can bring the coffee."))
+        }
+        lines.append((200, "Liam", "The max budget is forty thousand."))
+        lines.append((210, "Ana", "The bill for the catering came in on Friday."))
+        let index = TranscriptIndex(ChatFixtures.transcript(lines))
+        #expect(index.search("What's the max budget?", limit: 1).map(\.start) == [200])
+        #expect(index.search("what is the max").map(\.start) == [200])
+        #expect(index.search("What about the bill?").map(\.start) == [210])
+        let plain = index.scores("max bill")
+        #expect(index.scores("What about the max and the bill?") == plain, "a lower-case word named a speaker")
+        // Written as names, they name the speakers.
+        #expect(index.search("What did Max say?").map(\.speaker) == Array(repeating: "Max", count: 5))
+        #expect(index.search("What did Bill say about the coffee?", limit: 1).map(\.speaker) == ["Bill"])
+    }
+
+    /// A one-word name that is a stop word ("Will") never names its speaker, capitalised or not (M15 review).
+    @Test func aStopWordNameNeverNamesItsSpeaker() {
+        var lines: [(TimeInterval, String, String)] = []
+        for i in 0..<8 { lines.append((TimeInterval(i * 10), "Will", "Point \(i) about the rooms.")) }
+        lines.append((100, "Liam", "The deposit is paid on the 14th of March."))
+        let index = TranscriptIndex(ChatFixtures.transcript(lines))
+        let plain = index.scores("deposit paid")
+        #expect(index.scores("When will the deposit be paid?") == plain)
+        #expect(index.scores("Will the deposit be paid?") == plain)
+        #expect(index.search("When will the deposit be paid?").map(\.start) == [100])
+        #expect(TranscriptIndex.namedSpeakers(in: "What did Will say?", among: ["Will", "Liam"]).isEmpty)
+    }
+
+    /// When one named name holds another ("Karan" and "Karan Shah"), only the longer is named.
+    @Test func theLongerOfTwoNamesWins() {
+        #expect(TranscriptIndex.namedSpeakers(in: "What did Karan Shah say?", among: ["Karan", "Karan Shah"])
+                == ["Karan Shah"])
+        #expect(TranscriptIndex.namedSpeakers(in: "What did Speaker 2 say?", among: ["Speaker", "Speaker 2"])
+                == ["Speaker 2"])
+        #expect(TranscriptIndex.namedSpeakers(in: "Ask Zoë", among: ["Zoë"]) == ["Zoë"])
     }
 
     /// A range inside one long turn reads that turn, and a range that starts during a turn includes it (M15 review).

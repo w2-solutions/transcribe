@@ -212,16 +212,23 @@ struct SummaryJobsTests {
         s.jobs.chatStarted()
         s.jobs.chatStarted()
         let id = try s.record()
+        // The loop looked at the holds after `checks` and has stopped (or, wrongly, started a job).
+        func lookedAgain(_ checks: Int) -> Bool {
+            s.jobs.holdChecks > checks && (s.jobs.loopTask == nil || s.jobs.current != nil)
+        }
+        var checks = s.jobs.holdChecks
         s.jobs.pump()
         // No `drain()`: a job that started anyway would wait inside it until the test's limit.
         #expect(await wp3WaitFor(.seconds(60)) { (try? s.jobs.status(of: s.recording(id))) == .held(.busy) },
                 "\(s.diagnostics())")
-        try await Task.sleep(for: .milliseconds(200))
+        // The loop looked at the holds after the recording was there (M15 review: not a wait that may be too short).
+        #expect(await wp3WaitFor(.seconds(600)) { lookedAgain(checks) }, "\(s.diagnostics())")
         #expect(s.jobs.current == nil, "no job starts while a chat answers")
         #expect(await s.generator.requests.isEmpty, "no call while a chat answers")
-        // One of two chats ends: still held.
+        // One of two chats ends: still held, once the loop has looked again.
+        checks = s.jobs.holdChecks
         s.jobs.chatEnded()
-        try await Task.sleep(for: .milliseconds(200))
+        #expect(await wp3WaitFor(.seconds(600)) { lookedAgain(checks) }, "\(s.diagnostics())")
         #expect(s.jobs.current == nil)
         #expect(s.jobs.status(of: try s.recording(id)) == .held(.busy))
         #expect(await s.generator.requests.isEmpty, "the other chat still answers")
@@ -246,11 +253,13 @@ struct SummaryJobsTests {
         let id = try s.record()
         s.jobs.pump()
         #expect(await wp3WaitFor(.seconds(600)) { s.jobs.heldNow == .busy }, "the next call waits")
-        // A chat starts while the job waits; the other hold ends.
+        // A chat starts while the job waits; the other hold ends. The gate looks again (M15 review: proof, not a
+        // short wait) and is still held.
+        let checks = s.jobs.holdChecks
         s.jobs.chatStarted()
         busy.set(false)
         s.jobs.pump()
-        try await Task.sleep(for: .milliseconds(200))
+        #expect(await wp3WaitFor(.seconds(600)) { s.jobs.holdChecks > checks }, "\(s.diagnostics())")
         #expect(await s.generator.requests.count == 1, "no call while a chat answers")
         #expect(s.jobs.heldNow == .busy)
         s.jobs.chatEnded()

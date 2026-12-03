@@ -59,6 +59,9 @@ import TranscribeCore
         #expect(asked.hasPrefix("Passages from the transcript that may help:\n"))
         #expect(asked.contains("[0:25:00] Tom: We are booking the Harbourside Hall"))
         #expect(asked.hasSuffix("\n\nQuestion: Which hall are they booking?"))
+        // What the engine records as injected is what the session was sent (the gated real-model case reads it).
+        let injected = try #require(chat.engine.lastInjectedPassages)
+        #expect(asked == ChatPrompts.question("Which hall are they booking?", passages: injected))
         #expect(chat.messages.last?.status == .done)
     }
 
@@ -252,20 +255,35 @@ import TranscribeCore
         let provider = Self.provider()
         let gate = provider.chatCountGate
         let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: provider, jobs: nil)
+        var steps: [String] = []
+        chat.onTurnStep = { steps.append("\($0) \($1.rawValue)") }
         await Self.ask(chat, "Who sends the drawings?")
         gate.close()
         // Held while the turn measures the session; stopped there.
         chat.send("When does the quote come?")
         #expect(await wp3WaitFor(.seconds(600)) { gate.waiting >= 1 })
         chat.stop()
-        // The next question would rebuild with the first exchange; New Chat comes while that is pending.
+        // The next question would rebuild with the first exchange; New Chat comes while that is pending. Each new
+        // turn's task has started, yet waits for the stopped turn (still at the gate) instead of going into the
+        // engine: one turn at a time (M15 review; without the chaining a turn enters as soon as its task starts).
+        let stopped = try #require(chat.messages.last?.id)
         chat.send("Anything else?")
-        try await Task.sleep(for: .milliseconds(50))
+        let next = try #require(chat.messages.last?.id)
+        #expect(await wp3WaitFor(.seconds(600)) { steps.contains("\(next) queued") })
+        #expect(!steps.contains("\(next) entered"), "a question went into the engine while a stopped turn was in it")
+        #expect(gate.waiting == 1)
         chat.reset()
         chat.send("What was agreed?")
-        try await Task.sleep(for: .milliseconds(100))
+        let fresh = try #require(chat.messages.last?.id)
+        #expect(await wp3WaitFor(.seconds(600)) { steps.contains("\(fresh) queued") })
+        #expect(!steps.contains("\(fresh) entered"))
+        #expect(gate.waiting == 1)
         gate.open()
-        #expect(await wp3WaitFor(.seconds(600)) { !chat.isResponding })
+        #expect(await wp3WaitFor(.seconds(600)) { !chat.isResponding && steps.contains("\(fresh) ended") })
+        let first = stopped - 2
+        #expect(steps.filter { !$0.hasSuffix("queued") } == [first, stopped, next, fresh].flatMap {
+            ["\($0) entered", "\($0) ended"]
+        }, "turns overlapped in the engine")
         #expect(chat.messages.map(\.text) == ["What was agreed?", FakeChatSession.answer])
         #expect(chat.messages.last?.status == .done)
         #expect(chat.engine.exchanges.map(\.question) == ["What was agreed?"])

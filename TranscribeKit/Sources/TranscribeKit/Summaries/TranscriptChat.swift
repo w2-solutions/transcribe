@@ -62,6 +62,10 @@ public final class TranscriptChat {
     @ObservationIgnored private let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "chat")
     /// Tests: called with the answer message after every snapshot is applied.
     @ObservationIgnored var onUpdate: ((ChatMessage) -> Void)?
+    /// Tests: a turn's steps, with its answer's id. `queued` when its task starts, `entered` once the turn before it
+    /// has ended and it goes into the engine, `ended` after its answer is closed.
+    enum TurnStep: String, Sendable { case queued, entered, ended }
+    @ObservationIgnored var onTurnStep: ((Int, TurnStep) -> Void)?
 
     /// `provider` is the one this device uses for this transcript (`LanguageProviders.current`; a shared copy's
     /// chat uses `onDevice`). `summary` gives its overview to a long transcript's instructions when it is ready.
@@ -118,8 +122,10 @@ public final class TranscriptChat {
         let engine = engine
         let previous = engineTask
         let task = Task { [weak self] in
+            self?.onTurnStep?(answerID, .queued)
             // A stopped answer's task may still be inside the engine: this turn starts once it has ended.
             await previous?.value
+            self?.onTurnStep?(answerID, .entered)
             let result: Result<ChatEngine.Outcome, LanguageError>
             do {
                 let outcome = try await engine.answer(question) { [weak self] text in
@@ -130,6 +136,7 @@ public final class TranscriptChat {
                 result = .failure(LanguageError(error))
             }
             self?.finish(answerID, result)
+            self?.onTurnStep?(answerID, .ended)
         }
         answerTask = task
         engineTask = task
@@ -239,6 +246,8 @@ final class ChatEngine {
     private(set) var toolbox: TranscriptToolbox?
     /// The finished exchanges, as asked (never with injected passages): what a rebuilt session carries.
     private(set) var exchanges: [ChatExchange] = []
+    /// Tests: the passages the last question was sent with, as fitted to R (nil when none were).
+    private(set) var lastInjectedPassages: String?
     /// The next turn rebuilds the session from `exchanges` (after a stopped, failed or cut answer, whose session
     /// holds an exchange the chat did not keep).
     var needsRebuild = false
@@ -366,6 +375,7 @@ final class ChatEngine {
                 if fitted != TranscriptToolbox.noRoom { passages = fitted }
             }
         }
+        lastInjectedPassages = passages
         let prompt = ChatPrompts.question(question, passages: passages)
         let guardian = RepetitionGuard.standard
         var last = ""

@@ -120,10 +120,11 @@ struct AppleModelTests {
               + "\(chat.engine.budget?.contextSize ?? 0), tool outputs \(chat.engine.toolbox?.outputs.count ?? 0), "
               + "\(chat.engine.toolbox?.remaining ?? 0) of R left")
         // The fixture is too long for the instructions on any model so far: this case tests our retrieval (M15
-        // review), and the fact is in the passages our search injects with the question.
+        // review), and the fact is in the passages the engine sent with the question, as fitted to R.
         #expect(chat.engine.mode == .retrieval)
-        #expect(chat.engine.index.search(question).contains { $0.lines.contains { $0.text.contains("Harbourside") } },
-                "the injected passages hold no Harbourside turn")
+        let injected = chat.engine.lastInjectedPassages
+        print("AppleModelTests: chat injected \(injected?.count ?? 0) characters of passages")
+        #expect(injected?.contains("Harbourside") == true, "the injected passages hold no Harbourside turn")
         #expect(answer.status == .done)
         #expect(answer.text.localizedCaseInsensitiveContains("Harbourside"))
         #expect(answer.text.range(of: #"\[\d{1,2}:\d{2}(:\d{2})?\]"#, options: .regularExpression) != nil,

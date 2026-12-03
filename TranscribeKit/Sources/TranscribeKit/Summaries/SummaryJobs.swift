@@ -110,6 +110,9 @@ public final class SummaryJobs {
     @ObservationIgnored var startedJobs: [UUID] = []
     /// What holds the job in flight at its gate, if anything.
     @ObservationIgnored var heldNow: SummaryHold?
+    /// Tests: how many times the loop or a job's gate looked at what holds work (proof that a hold was looked at
+    /// again after a change, rather than a wait that may have been too short).
+    @ObservationIgnored var holdChecks = 0
     @ObservationIgnored var waiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored var wakeTask: Task<Void, Never>?
     @ObservationIgnored var wakeAt: Date?

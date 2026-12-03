@@ -68,6 +68,7 @@ extension SummaryJobs {
             }
             asked.removeFirst()
         }
+        holdChecks += 1
         guard automaticHold() == nil else {
             armWake(nil)
             return nil
@@ -301,6 +302,7 @@ extension SummaryJobs {
                 cancelCurrent(.capture)
                 throw CancellationError()
             }
+            holdChecks += 1
             guard let hold = gateHold(byHand: byHand) else { break }
             if heldNow != hold {
                 heldNow = hold

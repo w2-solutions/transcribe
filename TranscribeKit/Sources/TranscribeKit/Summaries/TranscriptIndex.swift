@@ -105,8 +105,9 @@ public struct ChatTranscript: Sendable, Equatable {
 /// Our own keyword search over a chat transcript (`summaries-ui.md` "TranscriptIndex"): passages of about 120 words,
 /// each one speaker's (consecutive turns of one speaker joined, a longer turn split at sentence ends, else at words),
 /// folded as the Library search folds (`SearchFold`), with a short English stop list. A passage's score is the sum of
-/// tf × idf over the query's words; when the query names a speaker, that name's words are not scored (a person
-/// seldom says their own name) and that speaker's passages score (sum + 1) × 2. The top 5 come back in time order.
+/// tf × idf over the query's words; when the query names a speaker (`names`: a name written with a capital, or a
+/// "Speaker 2" label), that name's words are not scored (a person seldom says their own name) and that speaker's
+/// passages score (sum + 1) × 2. The top 5 come back in time order.
 public struct TranscriptIndex: Sendable {
     public static let passageWords = 120
     public static let topCount = 5
@@ -150,8 +151,7 @@ public struct TranscriptIndex: Sendable {
 
     /// Every passage's score for a query (tests).
     func scores(_ query: String) -> [Double] {
-        let folded = Self.words(query)
-        let named = Set(transcript.speakers.filter { Self.names($0, in: folded) })
+        let named = Self.namedSpeakers(in: query, among: transcript.speakers)
         let queryTerms = Set(Self.terms(query)).subtracting(named.flatMap(Self.words))
         let n = Double(passages.count)
         return passages.indices.map { i in
@@ -195,15 +195,39 @@ public struct TranscriptIndex: Sendable {
 
     static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
-    /// Whether a query (its folded words) names a speaker: every word of the name, or a person's first name
-    /// ("Karan" for "Karan Shah"; never "Speaker" alone for "Speaker 2").
-    static func names(_ speaker: String, in queryWords: [String]) -> Bool {
+    /// The speakers a query names (`names`). When one named name's words are all in another's ("Karan" and
+    /// "Karan Shah"), only the longer counts.
+    static func namedSpeakers(in query: String, among speakers: [String]) -> Set<String> {
+        let all = Set(words(query))
+        let capitalised = capitalisedWords(query)
+        let matched = speakers.filter { names($0, all: all, capitalised: capitalised) }
+        let sets = matched.map { Set(words($0)) }
+        return Set(matched.indices.filter { i in
+            !sets.indices.contains { j in j != i && sets[i].isStrictSubset(of: sets[j]) }
+        }.map { matched[$0] })
+    }
+
+    /// Whether a query names a speaker (M15 review). A "Speaker 2" label: both its words, in any case. A person's
+    /// name only as a name is written, with a capital (or in a script without case), so "the max budget" never names
+    /// Max and "the bill" never names Bill: every word of the name, or the first name ("Karan" for "Karan Shah"). Never
+    /// the bare "Speaker" of turns with no speaker, nor a one-word name that is a stop word ("Will").
+    static func names(_ speaker: String, all: Set<String>, capitalised: Set<String>) -> Bool {
         let name = words(speaker)
-        guard !name.isEmpty else { return false }
-        let query = Set(queryWords)
-        if name.allSatisfy(query.contains) { return true }
-        guard name.count > 1, name[0] != "speaker", !stopWords.contains(name[0]) else { return false }
-        return query.contains(name[0])
+        guard !name.isEmpty, name != words(SummaryInputs.unknownSpeakerName) else { return false }
+        if name.count > 1, name[0] == "speaker", name.dropFirst().allSatisfy({ $0.allSatisfy(\.isNumber) }) {
+            return name.allSatisfy(all.contains)
+        }
+        if name.count == 1 { return !stopWords.contains(name[0]) && capitalised.contains(name[0]) }
+        if name.allSatisfy(capitalised.contains) { return true }
+        guard name[0] != "speaker", !stopWords.contains(name[0]) else { return false }
+        return capitalised.contains(name[0])
+    }
+
+    /// The folded words of a text that are written with a capital, or in a script without case.
+    static func capitalisedWords(_ text: String) -> Set<String> {
+        Set(text.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .filter { word in word.first.map { !$0.isLowercase } ?? false }
+            .flatMap { words(String($0)) })
     }
 
     // MARK: Passages
