@@ -296,8 +296,8 @@ final class SummaryFlowTests: FlowTestCase {
 
     /// O1 (2026-12-03, at Liam's request): a Library row's line 2 is the summary's overview when a ready summary exists
     /// (A, and C's stale one), else the transcript's start (B none, D declined, E newer: no overview element); a
-    /// keyword excerpt still wins while searching. Then, with summaries on, B's summary is made and its row shows the
-    /// new overview.
+    /// keyword excerpt still wins while searching. Then, with summaries on and the `lingering` model, B's row first shows
+    /// the transcript's start and redraws with the new overview once its summary is made.
     @MainActor func testLibraryRowsShowTheOverview() {
         let app = UITestApp.launch(seed: "summaries", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
         Wait.label(app.waitFor(AX.Library.cardOverview(Card.a), timeout: 20), equals: "Summary: " + Self.aOverview)
@@ -316,10 +316,14 @@ final class SummaryFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Library.cardOverview(0)).exists, "The keyword excerpt wins over the overview")
         app.terminate()
 
-        // Summaries on: B (no summary) is summarised by the fake model, and its row shows the new overview.
-        let on = UITestApp.launch(seed: "summaries")
+        // Summaries on: B (no summary) is summarised by the fake model while its row is on screen, and the row redraws
+        // with the new overview. `lingering` (8 s a call, and a summary takes at least two: the notes and the draft)
+        // keeps the summary from arriving before the Library first draws B, so the row starts with the transcript's
+        // start and the test covers a summary that arrives while the row shows (made here, or synced from the Mac).
+        let on = UITestApp.launch(seed: "summaries", extraEnvironment: ["TRANSCRIBE_LLM": "lingering"])
         on.waitFor(AX.Library.card(Card.b), timeout: 20)
-        Wait.label(on.waitFor(AX.Library.cardOverview(Card.b), timeout: 60), contains: "Summary: ")
+        XCTAssertFalse(on.element(AX.Library.cardOverview(Card.b)).exists, "B's row starts without an overview")
+        Wait.label(on.waitFor(AX.Library.cardOverview(Card.b), timeout: 90), contains: "Summary: ")
         Wait.label(on.element(AX.Library.cardOverview(Card.a)), equals: "Summary: " + Self.aOverview)
     }
 }
