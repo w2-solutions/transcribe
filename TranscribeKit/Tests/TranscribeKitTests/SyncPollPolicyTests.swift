@@ -46,6 +46,53 @@ extension SyncSuites {
             #expect(mac.sync.isPolling)
         }
 
+        /// The Mac's check behind other apps is for records only (`audio-sync.md`: no audio timer or background
+        /// polling): its rounds, and the finished fetches inside them, pump no audio. A push still does, and in front
+        /// the check's rounds pump as before.
+        @Test func theBackgroundCheckPumpsNoAudio() async throws {
+            let cloud = FakeCloud()
+            let mac = try FakeDevice("Mac", cloud: cloud, channel: CaptureChannel.mac, audio: true, platform: .mac)
+            defer { mac.cleanup() }
+            await mac.sync.enable()
+            #expect(mac.sync.audioPumpCount > 0)   // the start's round pumps, as before
+            mac.sync.foregroundPollInterval = .milliseconds(40)
+            mac.sync.minRefreshGap = .zero
+            var ticks = 0
+            mac.sync.onPollTick = { ticks += 1 }
+            mac.sync.pollsWhileRunning = true
+            defer { mac.sync.pollsWhileRunning = false }
+            #expect(mac.sync.isPolling)
+
+            // Behind other apps (never in front): checks fetch, and pump nothing.
+            let pumps = mac.sync.audioPumpCount
+            let fetches = await mac.transport.fetchCount
+            try await eventually { ticks >= 4 }
+            try await Task.sleep(for: .milliseconds(30))   // the last tick's round ends
+            #expect(await mac.transport.fetchCount >= fetches + 2)
+            #expect(mac.sync.audioPumpCount == pumps)
+
+            // A push behind other apps still pumps (an existing trigger).
+            await mac.sync.remoteChangeNotified()
+            #expect(mac.sync.audioPumpCount > pumps)
+
+            // In front, the check's rounds pump as before.
+            mac.sync.setForeground(true)
+            try await eventually { ticks >= 6 }
+            let inFront = mac.sync.audioPumpCount
+            let seen = ticks
+            try await eventually { ticks >= seen + 3 }
+            #expect(mac.sync.audioPumpCount > inFront)
+
+            // Behind other apps again: no pumps from the check.
+            mac.sync.setForeground(false)
+            try await Task.sleep(for: .milliseconds(30))
+            let behind = mac.sync.audioPumpCount
+            let seenBehind = ticks
+            try await eventually { ticks >= seenBehind + 3 }
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(mac.sync.audioPumpCount == behind)
+        }
+
         /// The iPhone: no check while sync runs out of the front; in front it checks; leaving the front stops it.
         @Test func theIPhoneStopsInTheBackground() async throws {
             let t = try await TwoDevices.make()
@@ -106,15 +153,18 @@ extension SyncSuites {
             await mac.transport.signIn("account-1")
             try await eventually { mac.sync.isPolling }
 
-            // Sync off: the check stops and no fetch follows.
+            // Sync off: the check stops and no tick follows (a stopped transport could never count a fetch, so the
+            // ticks are what is counted).
+            var ticks = 0
+            mac.sync.onPollTick = { ticks += 1 }
+            try await eventually { ticks > 0 }   // the hook is reached while the check runs
             try await mac.sync.disable(removeCloudCopy: false)
             #expect(!mac.sync.isPolling)
             mac.sync.setForeground(true)   // coming to the front with sync off starts nothing
             #expect(!mac.sync.isPolling)
-            try await Task.sleep(for: .milliseconds(60))
-            let fetches = await mac.transport.fetchCount
+            let stoppedAt = ticks
             try await Task.sleep(for: .milliseconds(250))
-            #expect(await mac.transport.fetchCount == fetches)
+            #expect(ticks == stoppedAt)
 
             // Sync on again: the check is back.
             await mac.sync.enable()
@@ -163,6 +213,62 @@ extension SyncSuites {
             #expect(appRegistered == 0)
         }
 
+        /// The environment registers for pushes outside UI tests, with a sync coordinator: at once when sync is on,
+        /// once only for a second call, again each time sync is turned on; never while it is off; and never in a
+        /// build without sync.
+        @Test func theEnvironmentRegistersForPushesWhileSyncIsOn() async throws {
+            let h = try Harness()
+            defer { h.cleanup() }
+            h.app.settings.syncEnabled = true
+            var registered = 0
+            h.app.followSyncSwitchForPushes { registered += 1 }
+            #expect(registered == 1)
+            h.app.followSyncSwitchForPushes { registered += 100 }   // a second call adds nothing
+            #expect(registered == 1)
+            h.app.settings.syncEnabled = false
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(registered == 1)
+            h.app.settings.syncEnabled = true
+            try await eventually { registered == 2 }
+
+            // Off at the start: nothing until it is turned on.
+            let off = try Harness()
+            defer { off.cleanup() }
+            var offRegistered = 0
+            off.app.followSyncSwitchForPushes { offRegistered += 1 }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(offRegistered == 0)
+            off.app.settings.syncEnabled = true
+            try await eventually { offRegistered == 1 }
+
+            // A build without sync (no transport) never registers.
+            let noSync = try Harness(transport: false)
+            defer { noSync.cleanup() }
+            #expect(noSync.app.sync == nil)
+            noSync.app.settings.syncEnabled = true
+            var noSyncRegistered = 0
+            noSync.app.followSyncSwitchForPushes { noSyncRegistered += 1 }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(noSyncRegistered == 0)
+        }
+
+        /// The Mac's check runs whenever sync runs (`pollsWhileRunning`), set by the environment from the platform: on
+        /// the Mac outside UI tests only.
+        @Test func onlyTheMacPollsWhileRunning() throws {
+            let mac = try Harness(platform: .mac)
+            defer { mac.cleanup() }
+            #expect(mac.app.sync?.pollsWhileRunning == true)
+            let phone = try Harness(platform: .iPhone)
+            defer { phone.cleanup() }
+            #expect(phone.app.sync?.pollsWhileRunning == false)
+            let iPad = try Harness(platform: .iPad)
+            defer { iPad.cleanup() }
+            #expect(iPad.app.sync?.pollsWhileRunning == false)
+            let macUITest = try Harness(platform: .mac, uiTesting: true)
+            defer { macUITest.cleanup() }
+            #expect(macUITest.app.sync?.pollsWhileRunning == false)
+        }
+
         /// The environment wires the heartbeat: launch writes this device's record, and the check's tick reaches it.
         @Test func theHeartbeatIsWiredAtLaunchAndAtTheTick() async throws {
             let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting], environment: [:])
@@ -175,10 +281,71 @@ extension SyncSuites {
             let rows = try app.container.mainContext.fetch(FetchDescriptor<LibraryDevice>())
             #expect(rows.count == 1 && rows.first?.appVersion == "9.9")
             let sync = try #require(app.sync)
-            #expect(sync.onPollTick != nil)
-            let activeAt = try #require(rows.first?.activeAt)
-            sync.onPollTick?()   // under an hour old: no write
-            #expect(rows.first?.activeAt == activeAt)
+            let row = try #require(rows.first)
+            let now = app.clock.now
+            /// The row was written just now (the environment's clock may run).
+            func written() -> Bool { row.activeAt >= now.addingTimeInterval(-1) }
+
+            // The check's tick: under an hour old, no write; over an hour, a write.
+            row.activeAt = now.addingTimeInterval(-20 * 60)
+            try app.container.mainContext.save()
+            sync.onPollTick?()
+            #expect(row.activeAt == now.addingTimeInterval(-20 * 60))
+            row.activeAt = now.addingTimeInterval(-2 * 3600)
+            try app.container.mainContext.save()
+            sync.onPollTick?()
+            #expect(written())
+
+            // The Mac coming to the front (`syncForeground`): over 15 minutes old, a write; under, none.
+            row.activeAt = now.addingTimeInterval(-10 * 60)
+            try app.container.mainContext.save()
+            app.syncForeground(true)
+            #expect(row.activeAt == now.addingTimeInterval(-10 * 60))
+            row.activeAt = now.addingTimeInterval(-20 * 60)
+            try app.container.mainContext.save()
+            app.syncForeground(true)
+            #expect(written())
+            row.activeAt = now.addingTimeInterval(-20 * 60)
+            try app.container.mainContext.save()
+            app.syncForeground(false)   // resigning writes nothing
+            #expect(row.activeAt == now.addingTimeInterval(-20 * 60))
+
+            // The iPhone coming to the front (`onPhase(.active)`): over 15 minutes old, a write.
+            row.activeAt = now.addingTimeInterval(-20 * 60)
+            try app.container.mainContext.save()
+            await app.onPhase(.active)
+            #expect(written())
+            #expect(try app.container.mainContext.fetch(FetchDescriptor<LibraryDevice>()).count == 1)
+        }
+
+        /// A fake-engine environment outside UI tests (or in them), in a folder and defaults suite of its own, with a
+        /// fake iCloud transport unless `transport` is false.
+        @MainActor
+        final class Harness {
+            let app: AppEnvironment
+            let root: URL
+            let suite: String
+
+            init(platform: DevicePlatform = .iPhone, uiTesting: Bool = false, transport: Bool = true) throws {
+                var arguments = [LaunchConfig.argUseFakeEngine]
+                if uiTesting { arguments.append(LaunchConfig.argUITesting) }
+                let config = LaunchConfig(arguments: arguments, environment: [:])
+                root = FileManager.default.temporaryDirectory.appendingPathComponent("poll-env-\(UUID().uuidString)",
+                                                                                     isDirectory: true)
+                suite = "poll-env-\(UUID().uuidString)"
+                try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+                app = try AppEnvironment(config: config,
+                                         engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
+                                         background: NoopBackgroundTaskBridge(), deviceIdentity: FixedDeviceIdentity("poll-env"),
+                                         seeder: nil, syncTransport: transport ? FakeTransport(cloud: FakeCloud()) : nil,
+                                         paths: AppPaths(root: root), defaults: UserDefaults(suiteName: suite)!,
+                                         platform: platform)
+            }
+
+            func cleanup() {
+                try? FileManager.default.removeItem(at: root)
+                UserDefaults().removePersistentDomain(forName: suite)
+            }
         }
     }
 }

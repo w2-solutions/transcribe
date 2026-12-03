@@ -61,6 +61,15 @@ public final class SyncCoordinator {
     @ObservationIgnored private var fetchDepth = 0
     /// Remote applies in progress (`isApplyingRemote`).
     @ObservationIgnored private var applyingRemoteDepth = 0
+    /// Rounds of the 60 s check started out of the front (the Mac behind other apps or with no window) that have not
+    /// ended. Their round ends, and the send results and finished fetches inside them, do not pump audio: the check is
+    /// for records only, and audio has no timer (`audio-sync.md`).
+    @ObservationIgnored private var backgroundCheckDepth = 0
+    /// Round ends that pumped audio (tests).
+    @ObservationIgnored private(set) var audioPumpCount = 0
+    /// Records a send result reported saved or deleted, audio markers included (`sendAll` tells whether its send
+    /// saved anything).
+    @ObservationIgnored private var recordsSentCount = 0
     /// Coming to the front again within this long after the last refresh does not fetch again.
     @ObservationIgnored public var minRefreshGap: Duration = .seconds(10)
 
@@ -167,7 +176,7 @@ public final class SyncCoordinator {
         if running { await sync(fullScan: true); return }
         guard !starting else { return }   // already starting (the launch's start and an activation's)
         starting = true
-        defer { starting = false }
+        defer { startEnded() }
         ensureEventLoop()
         let account = self.account
         if account.pausedReason == .zoneRemoved { status = .paused(.zoneRemoved); return }
@@ -185,7 +194,7 @@ public final class SyncCoordinator {
         // sync users is never needed after it (decision 24). A coordinator without audio sync has nothing to say.
         if audio != nil { settings.syncAudioIntroShown = true }
         starting = true
-        defer { starting = false }
+        defer { startEnded() }
         ensureEventLoop()
         if !running { resetIfCloudEnvironmentChanged() }
         guard let hash = await transport.accountHash() else { pause(.noAccount); return }
@@ -353,7 +362,9 @@ public final class SyncCoordinator {
                 try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
                 self.onPollTick?()
-                Task { await self.refresh(fullScan: false) }
+                // Out of the front (the Mac's check behind other apps): records only, so this round pumps no audio.
+                let background = !self.inFront
+                Task { await self.refresh(fullScan: false, backgroundCheck: background) }
             }
         }
     }
@@ -369,8 +380,9 @@ public final class SyncCoordinator {
 
     /// One catch-up sync, skipped within `minRefreshGap` of the last one, while another runs, or while sync starts.
     /// `fullScan` (coming to the front) also scans and retries a pause the next sync can end (full quota, no account);
-    /// the timer's check only fetches and sends, and does nothing while paused.
-    func refresh(fullScan: Bool) async {
+    /// the timer's check only fetches and sends, and does nothing while paused. `backgroundCheck`: a tick of the 60 s
+    /// check out of the front (the Mac's), whose round pumps no audio.
+    func refresh(fullScan: Bool, backgroundCheck: Bool = false) async {
         guard settings.syncEnabled, !crashed, !starting, !refreshing else { return }
         if status.isPaused {
             guard fullScan else { return }
@@ -383,7 +395,7 @@ public final class SyncCoordinator {
         refreshing = true
         defer { refreshing = false }
         log.notice("Refresh (\(fullScan ? "in front" : "timer", privacy: .public))")
-        await sync(fullScan: fullScan)
+        await sync(fullScan: fullScan, backgroundCheck: backgroundCheck)
     }
 
     // MARK: Problems and follow-ups
@@ -422,9 +434,15 @@ public final class SyncCoordinator {
 
     // MARK: Running
 
-    func sync(fullScan: Bool) async {
+    /// One round: fetch, scan or flush, send. `backgroundCheck`: a tick of the 60 s check out of the front, whose round
+    /// (and the send results and finished fetches inside it) pumps no audio.
+    func sync(fullScan: Bool, backgroundCheck: Bool = false) async {
         var fetched = false, sent = false
-        defer { roundEnded(fetched: fetched, sent: sent) }
+        if backgroundCheck { backgroundCheckDepth += 1 }
+        defer {
+            if backgroundCheck { backgroundCheckDepth -= 1 }
+            roundEnded(fetched: fetched, sent: sent, pumpsAudio: !backgroundCheck || inFront)
+        }
         guard settings.syncEnabled, !crashed else { return }
         if case .paused(let reason) = status {
             switch reason {
@@ -514,14 +532,30 @@ public final class SyncCoordinator {
         roundObservers.append(observer)
     }
 
-    /// The end of a round: audio's pump (as before), the 60 s check started again after a pause that ended, then the
-    /// round observers.
-    private func roundEnded(fetched: Bool, sent: Bool) {
-        audio?.pump()
+    /// The end of a round: audio's pump (as before, except in a round of the 60 s check out of the front), the 60 s
+    /// check started again after a pause that ended, then the round observers. `pumpsAudio` nil: the round's own
+    /// rule (a send result or finished fetch pumps unless it is inside such a check round).
+    private func roundEnded(fetched: Bool, sent: Bool, pumpsAudio: Bool? = nil) {
+        if let audio, pumpsAudio ?? (backgroundCheckDepth == 0 || inFront) {
+            audio.pump()
+            audioPumpCount += 1
+        }
         updatePoll()
+        notifyRoundObservers(fetched: fetched, sent: sent)
+    }
+
+    private func notifyRoundObservers(fetched: Bool, sent: Bool) {
         guard !roundObservers.isEmpty else { return }
         let outcome = SyncRoundOutcome(fetched: fetched, sent: sent, settled: roundSettled)
         for observer in roundObservers { observer(outcome) }
+    }
+
+    /// `start` or `enable` ended. One that ended without running (paused: no account, another account, the copy
+    /// removed) still tells the round observers, since `isSettled` read false while it was starting and reads true
+    /// now. One that runs has reported its round already.
+    private func startEnded() {
+        starting = false
+        if !running { notifyRoundObservers(fetched: false, sent: false) }
     }
 
     /// Sync runs (on, not crashed, not paused), no fetch is in flight and nothing is waiting to be sent.
@@ -538,12 +572,16 @@ public final class SyncCoordinator {
     private func beginApplyingRemote() { applyingRemoteDepth += 1 }
     private func endApplyingRemote() { applyingRemoteDepth = max(0, applyingRemoteDepth - 1) }
 
-    /// The recording is settled with iCloud: true when sync is off or not running. While it runs: its `rec.` row has
-    /// system fields and nothing pending; every `spk.` row of its speakers has nothing pending and no unresolved
-    /// links; the `vp.` rows of the profiles those speakers are linked to have nothing pending; and no fetch is in
-    /// flight. A recording with no `rec.` row (not ready, or not seen by sync yet) is not settled.
+    /// The recording is settled with iCloud: true when sync is off, not running or paused (a full iCloud, a mass-delete
+    /// hold: nothing would arrive or go until the pause ends). False while sync starts (`start`/`enable` before it
+    /// runs: the account check and the first fetch are on their way). While it runs: its `rec.` row has system fields
+    /// and nothing pending; every `spk.` row of its speakers has nothing pending and no unresolved links; the `vp.`
+    /// rows of the profiles those speakers are linked to have nothing pending; and no fetch is in flight. A recording
+    /// with no `rec.` row (not ready, or not seen by sync yet) is not settled.
     public func isSettled(recordingID: UUID) -> Bool {
-        guard settings.syncEnabled, running, !crashed else { return true }
+        guard settings.syncEnabled, !crashed else { return true }
+        if starting, !running { return false }
+        guard running, !status.isPaused else { return true }
         guard fetchDepth == 0 else { return false }
         guard let rec = try? detector.stateRow(named: SyncRecordID(type: .recording, entityID: recordingID).recordName),
               rec.systemFields != nil, rec.pending == .none else { return false }
@@ -679,7 +717,8 @@ public final class SyncCoordinator {
         }
     }
 
-    /// Sends until nothing is left (at most 8 sends). True when a send went through.
+    /// Sends until nothing is left (at most 8 sends). True when a send went through: its results saved or deleted at
+    /// least one record (a send whose every record failed, such as a full iCloud, is not one).
     @discardableResult
     private func sendAll() async -> Bool {
         var sentAny = false
@@ -690,9 +729,11 @@ public final class SyncCoordinator {
             let pending = pendingCount()
             guard pending > 0 else { break }
             if case .joining = status {} else { status = .syncing(pending: pending) }
+            let before = recordsSentCount
             do {
                 try await transport.sendChanges()
-                sentAny = true
+                // Went through only if its results saved or deleted a record (failures come back as results too).
+                if recordsSentCount > before { sentAny = true }
             } catch is CancellationError {
                 // The engine started its own send of the same changes first; it reports that one itself.
                 log.notice("Send overtaken by the engine's own send")
@@ -1026,7 +1067,10 @@ public final class SyncCoordinator {
 
     private func handleSent(_ allSaved: [SyncRecord], _ allDeleted: [SyncRecordID], _ allFailures: [SendFailure]) async {
         log.notice("Sent \(allSaved.count, privacy: .public) saves and \(allDeleted.count, privacy: .public) deletes, \(allFailures.count, privacy: .public) failed. Saved: \(Self.names(allSaved.map(\.id) + allDeleted), privacy: .public)")
-        defer { roundEnded(fetched: false, sent: true) }
+        // `sent` only when a record went through (audio markers included); a result of failures alone is not a send.
+        let wentThrough = !allSaved.isEmpty || !allDeleted.isEmpty
+        recordsSentCount += allSaved.count + allDeleted.count
+        defer { roundEnded(fetched: false, sent: wentThrough) }
         await flushAndEnqueue()
         beginApplyingRemote()
         defer { endApplyingRemote() }

@@ -37,6 +37,8 @@ public actor FakeTransport: SyncTransport {
     public private(set) var fetchFieldsBatches: [Int] = []
     private var fetchFieldsFails = false
     private var fetchFieldsHook: (@MainActor @Sendable () async -> Void)?
+    private var fetchFails = false
+    private var sendHook: (@MainActor @Sendable () async -> Void)?
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
     /// record queued again after a merged conflict until a later send.
     public private(set) var maxAttemptsPerSend = 3
@@ -69,6 +71,11 @@ public actor FakeTransport: SyncTransport {
     public func failNextFetchFields() { fetchFieldsFails = true }
     /// Runs once, inside the next `fetchFields`, after it read the server and before it returns.
     public func setFetchFieldsHook(_ hook: (@MainActor @Sendable () async -> Void)?) { fetchFieldsHook = hook }
+    /// The next `fetchChanges` fails (no network) before it reads anything.
+    public func failNextFetch() { fetchFails = true }
+    /// Runs once, inside the next `sendChanges` that has records to send, before they reach the server (a local edit
+    /// made while a send is in flight).
+    public func setSendHook(_ hook: (@MainActor @Sendable () async -> Void)?) { sendHook = hook }
 
     public func signOut() async {
         account = nil
@@ -126,6 +133,10 @@ public actor FakeTransport: SyncTransport {
         guard started else { throw SyncTransportError.notStarted }
         guard let account else { throw SyncTransportError.noAccount }
         fetchCount += 1
+        if fetchFails {
+            fetchFails = false
+            throw SyncTransportError.networkUnavailable
+        }
         switch try await cloud.fetch(account: account, token: token) {
         case .zoneDeleted(let reason):
             token = nil
@@ -228,6 +239,10 @@ public actor FakeTransport: SyncTransport {
             }
             for id in deletes { attempts[id, default: 0] += 1 }
             guard !saves.isEmpty || !deletes.isEmpty else { continue }
+            if let hook = sendHook {
+                sendHook = nil
+                await hook()
+            }
             var result = try await cloud.modify(account: account, saves: saves, deletes: deletes)
             if !droppedFields.isEmpty {
                 result.failures = result.failures.map { failure in

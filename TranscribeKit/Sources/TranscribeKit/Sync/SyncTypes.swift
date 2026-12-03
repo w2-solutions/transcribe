@@ -176,12 +176,12 @@ public enum SyncPending: Int, Sendable {
     case parkedDelete = 3
 }
 
-/// Who is signed in to iCloud now, as the transport reports it. Hashes are `sha256(userRecordID.recordName)`.
 /// What a sync round did, as `SyncCoordinator.addRoundObserver` reports it at the round's end.
 public struct SyncRoundOutcome: Sendable, Equatable {
     /// The round fetched from iCloud and the fetch went through (a sync's fetch, or a finished fetch).
     public var fetched: Bool
-    /// A send went through in the round (a sync's send, or a send result).
+    /// A send went through in the round (a sync's send, or a send result): at least one record was saved or deleted.
+    /// A send whose every record failed (a full iCloud) is not one.
     public var sent: Bool
     /// At the round's end sync runs (on, not paused), no fetch is in flight and nothing waits to be sent.
     public var settled: Bool
@@ -191,6 +191,7 @@ public struct SyncRoundOutcome: Sendable, Equatable {
     }
 }
 
+/// Who is signed in to iCloud now, as the transport reports it. Hashes are `sha256(userRecordID.recordName)`.
 public enum AccountChange: Sendable, Equatable {
     case signIn(String), signOut, switchAccounts(String)
 }

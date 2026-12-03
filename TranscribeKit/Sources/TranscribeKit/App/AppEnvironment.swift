@@ -77,7 +77,7 @@ public final class AppEnvironment {
                 activity: AppActivity = AppActivity(), activityPhase: (@MainActor () -> AppPhase)? = nil,
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
-                appVersion: String = "0") throws {
+                appVersion: String = "0", platform: DevicePlatform = .iPhone) throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
@@ -174,6 +174,9 @@ public final class AppEnvironment {
         self.heartbeat = heartbeat
         // The 60 s check's tick (the Mac's, whenever it runs) writes the device record when it is over an hour old.
         sync?.onPollTick = { [weak heartbeat] in heartbeat?.tick() }
+        // The Mac checks iCloud every 60 s whenever Transcribe runs, with or without a window (Liam, 2026-12-03); the
+        // iPhone only while in front. UI tests never run the check (they never call `setForeground` either).
+        sync?.pollsWhileRunning = Self.syncPollsWhileRunning(platform: platform, config: config)
         // Real iCloud only: UI tests and fake-engine runs use a fake iCloud, which has no environment to change.
         if !config.uiTesting && !config.useFakeEngine {
             sync?.cloudEnvironment = Bundle.main.object(forInfoDictionaryKey: "TranscribeICloudEnvironment") as? String
@@ -188,6 +191,12 @@ public final class AppEnvironment {
             audioSync.background = background
         }
         otherCopy.check = { [weak self] in self?.alwaysOnOtherCopy(otherCopyRunning: self?.otherCopyRunning() ?? false) ?? false }
+    }
+
+    /// Whether sync's 60 s check runs whenever sync runs (`SyncCoordinator.pollsWhileRunning`): the Mac, except in UI
+    /// tests.
+    static func syncPollsWhileRunning(platform: DevicePlatform, config: LaunchConfig) -> Bool {
+        platform == .mac && !config.uiTesting
     }
 
     /// The conditions always-on reads: nominal ones playing the run's fact in a DEBUG fake-engine or UI-test run, the
