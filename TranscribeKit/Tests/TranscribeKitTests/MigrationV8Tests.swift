@@ -214,6 +214,56 @@ struct MigrationV8Tests {
         #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v8VersionHashes()))
     }
 
+    // MARK: The new fields and model
+
+    /// Values written to every V8 field of an upgraded store (a recording's summary, automatic title and declined
+    /// marker, the account's catch-ups and a device row) read back field for field after a reopen, and the other
+    /// recordings stay empty.
+    @Test func summaryRoundTripsInAnUpgradedStore() throws {
+        let (root, storeURL, _) = try copyV7Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let summary = Data(#"{"by":{"inputs":"abc"},"status":"ready","title":"Planning the launch","v":1}"#.utf8)
+        let deviceID = UUID(uuidString: "D8000000-0000-4000-8000-000000000001")!
+        let created = V4FixtureWriter.date(day: 30, hour: 9, minute: 0)
+        let active = V4FixtureWriter.date(day: 30, hour: 11, minute: 15)
+        let recordingID: UUID
+        do {
+            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+            let context = container.mainContext
+            let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).sorted { $0.id.uuidString < $1.id.uuidString }.first)
+            recordingID = recording.id
+            recording.summaryData = summary
+            recording.autoTitle = "Planning the launch"
+            recording.summaryDeclinedHere = "def"
+            let account = try #require(try context.fetch(FetchDescriptor<SyncAccountState>()).first)
+            account.catchUpsDone = ["recordingFields.v8", "devices.v8"]
+            let device = LibraryDevice(id: deviceID, kind: CaptureChannel.mac, appVersion: "0.5.0", summarizerRaw: "ready", now: created)
+            context.insert(device)
+            device.summaryModel = "apple.core3"
+            device.activeAt = active
+            try context.save()
+        }
+
+        let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let context = reopened.mainContext
+        let recordings = try context.fetch(FetchDescriptor<Recording>())
+        #expect(recordings.count == 3)
+        let recording = try #require(recordings.first { $0.id == recordingID })
+        #expect(recording.summaryData == summary)
+        #expect(recording.autoTitle == "Planning the launch" && recording.summaryDeclinedHere == "def")
+        #expect(recording.title == nil)
+        #expect(recordings.filter { $0.id != recordingID }
+            .allSatisfy { $0.summaryData == nil && $0.autoTitle == nil && $0.summaryDeclinedHere == nil })
+        let account = try #require(try context.fetch(FetchDescriptor<SyncAccountState>()).first)
+        #expect(account.catchUpsDone == ["recordingFields.v8", "devices.v8"] && account.dictationWordsReplayed == true)
+        let devices = try context.fetch(FetchDescriptor<LibraryDevice>())
+        #expect(devices.count == 1)
+        let device = try #require(devices.first)
+        #expect(device.id == deviceID && device.kind == CaptureChannel.mac && device.appVersion == "0.5.0")
+        #expect(device.summarizerRaw == "ready" && device.summaryModel == "apple.core3")
+        #expect(device.createdAt == created && device.activeAt == active)
+    }
+
     // MARK: Manifest read with the current types
 
     /// The same rows `V7FixtureWriter.readManifest` reads with the V7 types, read through the current aliases.
