@@ -69,8 +69,10 @@ public actor LibraryReader: MCPLibrary {
         var descriptor = FetchDescriptor<Recording>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
         guard let r = try context.fetch(descriptor).first, r.stage == .ready else { return nil }
-        let document = r.transcript ?? TranscriptDocument(words: [], turns: [], asrModelID: r.asrModelID ?? "")
-        return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: try tagIndex(context)),
+        let decoded = r.transcript
+        let document = decoded ?? TranscriptDocument(words: [], turns: [], asrModelID: r.asrModelID ?? "")
+        return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: try tagIndex(context),
+                                                   spokenKeys: Self.spokenKeys(decoded)),
                              document: document)
     }
 
@@ -118,12 +120,41 @@ public actor LibraryReader: MCPLibrary {
         return kept.sorted(by: Tag.displayOrder).map(\.name)
     }
 
+    /// `spokenKeys`: the speaker keys with a line in the summary inputs, when the transcript was decoded (get_transcript);
+    /// nil in the list, which decodes no transcript.
     private static func summary(_ r: Recording, profiles: [UUID: (name: String, isMe: Bool)],
-                                tags: [UUID: Tag]) -> MCPRecordingSummary {
-        MCPRecordingSummary(id: r.id, title: r.displayTitle, createdAt: r.createdAt, duration: r.duration,
-                            tags: names(r.tags(resolvingIn: tags)), language: r.languageRaw,
+                                tags: [UUID: Tag], spokenKeys: Set<SpeakerKey>? = nil) -> MCPRecordingSummary {
+        MCPRecordingSummary(id: r.id, title: r.displayTitle, titleIsAuto: r.isTitleAuto, createdAt: r.createdAt,
+                            duration: r.duration, tags: names(r.tags(resolvingIn: tags)), language: r.languageRaw,
                             device: DevicePlatform(channel: r.captureChannel)?.noun,
-                            speakers: r.sortedSpeakers.map { speaker($0, profiles: profiles) })
+                            speakers: r.sortedSpeakers.map { speaker($0, profiles: profiles) },
+                            generated: generated(r, spokenKeys: spokenKeys))
+    }
+
+    /// The recording's ready summary as Claude reads it; nil for none, a declined summary, one from a newer build
+    /// and one that does not decode (`StoredSummary`).
+    static func generated(_ r: Recording, spokenKeys: Set<SpeakerKey>?) -> MCPGeneratedSummary? {
+        guard case .ready(let s) = r.storedSummary else { return nil }
+        // The speaker that names each key, as in the summary's inputs (`Recording.speaker(_:)`: the smallest id).
+        var autoNames: [String] = []
+        for key in r.sortedSpeakers.map(\.key) {
+            guard let named = r.speaker(key), named.label == .autoLabelled,
+                  spokenKeys.map({ $0.contains(key) }) ?? true,
+                  !autoNames.contains(named.displayName) else { continue }
+            autoNames.append(named.displayName)
+        }
+        return MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints, decisions: s.decisions,
+                                   actionItems: s.actionItems.map { MCPActionItem(text: $0.text, owner: $0.owner) },
+                                   madeOn: DevicePlatform(channel: s.by.channel)?.noun, autoNames: autoNames)
+    }
+
+    /// The keys of the turns that keep a line in the summary inputs (`SummaryInput.make`: filler words removed, empty
+    /// turns left out), worked out by the same function so the two always agree.
+    static func spokenKeys(_ document: TranscriptDocument?) -> Set<SpeakerKey> {
+        let turns = (document?.turns ?? []).compactMap { turn -> (speaker: String, text: String)? in
+            turn.effectiveSpeakerKey.map { (speaker: $0, text: turn.text) }
+        }
+        return Set(SummaryInput.make(turns: turns, language: nil).lines.map(\.speaker))
     }
 
     private static func speaker(_ s: RecordingSpeaker, profiles: [UUID: (name: String, isMe: Bool)]) -> MCPSpeaker {

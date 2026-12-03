@@ -30,9 +30,40 @@ public struct MCPSnippet: Sendable, Equatable {
     public init(start: Double, speaker: String?, text: String) { self.start = start; self.speaker = speaker; self.text = text }
 }
 
+/// One action item of a generated summary: what to do and, when the model named one, who.
+public struct MCPActionItem: Sendable, Equatable {
+    public var text: String
+    public var owner: String?
+    public init(text: String, owner: String? = nil) { self.text = text; self.owner = owner }
+}
+
+/// A recording's summary as Claude reads it (`summaries.md` "Decisions: Claude access"): only a ready summary, made
+/// by a model on one of the user's devices. A declined, newer or unreadable summary is never one of these.
+public struct MCPGeneratedSummary: Sendable, Equatable {
+    public var overview: String
+    public var keyPoints: [String]
+    public var decisions: [String]
+    public var actionItems: [MCPActionItem]
+    /// The kind of device that made it ("Mac", "iPhone", "iPad"), from the summary's own provenance; nil when this
+    /// build does not know the channel.
+    public var madeOn: String?
+    /// Names of auto-labelled speakers that the summary may repeat, in speaker order. `get_transcript`'s read gives
+    /// only those with a line in the summary's inputs; `list_recordings` (which decodes no transcript) gives every
+    /// auto-labelled speaker's name. Each name once.
+    public var autoNames: [String]
+    public init(overview: String, keyPoints: [String] = [], decisions: [String] = [], actionItems: [MCPActionItem] = [],
+                madeOn: String? = nil, autoNames: [String] = []) {
+        self.overview = overview; self.keyPoints = keyPoints; self.decisions = decisions; self.actionItems = actionItems
+        self.madeOn = madeOn; self.autoNames = autoNames
+    }
+}
+
 public struct MCPRecordingSummary: Sendable, Equatable {
     public var id: UUID
+    /// The typed title, else the automatic title, else the date (`Recording.displayTitle`).
     public var title: String
+    /// The title is the automatic one a model wrote (no typed title).
+    public var titleIsAuto: Bool
     public var createdAt: Date
     public var duration: Double
     /// The recording's tag names in display order (by name, case ignored), one per name; empty when it has none.
@@ -41,10 +72,14 @@ public struct MCPRecordingSummary: Sendable, Equatable {
     public var device: String?          // "iPhone"/"iPad"/"Mac"
     public var speakers: [MCPSpeaker]   // ordinal order
     public var snippet: MCPSnippet?
-    public init(id: UUID, title: String, createdAt: Date, duration: Double, tags: [String] = [], language: String? = nil,
-                device: String? = nil, speakers: [MCPSpeaker] = [], snippet: MCPSnippet? = nil) {
-        self.id = id; self.title = title; self.createdAt = createdAt; self.duration = duration; self.tags = tags
-        self.language = language; self.device = device; self.speakers = speakers; self.snippet = snippet
+    /// The ready summary, if any.
+    public var generated: MCPGeneratedSummary?
+    public init(id: UUID, title: String, titleIsAuto: Bool = false, createdAt: Date, duration: Double, tags: [String] = [],
+                language: String? = nil, device: String? = nil, speakers: [MCPSpeaker] = [], snippet: MCPSnippet? = nil,
+                generated: MCPGeneratedSummary? = nil) {
+        self.id = id; self.title = title; self.titleIsAuto = titleIsAuto; self.createdAt = createdAt
+        self.duration = duration; self.tags = tags; self.language = language; self.device = device
+        self.speakers = speakers; self.snippet = snippet; self.generated = generated
     }
 }
 

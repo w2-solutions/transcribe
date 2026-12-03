@@ -413,4 +413,77 @@ struct LibraryReaderTests {
         }
         return raw
     }
+
+    // MARK: Summaries
+
+    /// A ready summary reaches Claude with its device and the auto-labelled names; the automatic title shows and is
+    /// marked until the user types one. The `summaries` seed: A ready (made on the Mac, Liam and Karan auto-labelled),
+    /// B none, C a typed title and a stale but ready summary.
+    @Test func summaryAndAutoTitleFilled() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        let expected = MCPGeneratedSummary(
+            overview: "Liam and Karan checked whether the app remembers who is speaking.",
+            keyPoints: ["The app labelled both voices by itself.", "Karan started speaking near the end.",
+                        "The recording was short, about twenty seconds."],
+            decisions: ["Keep testing with longer conversations."],
+            actionItems: [MCPActionItem(text: "Try a longer recording", owner: "Karan"),
+                          MCPActionItem(text: "Check the speaker labels")],
+            madeOn: "Mac", autoNames: ["Liam", "Karan"])
+        let a = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(a.summary.title == "Testing the transcription app" && a.summary.titleIsAuto)
+        #expect(a.summary.generated == expected)
+        let items = try await all().items
+        let listed = try #require(items.first { $0.id == Seeds.ID.recordingA })
+        #expect(listed.title == "Testing the transcription app" && listed.titleIsAuto && listed.generated == expected)
+        // B has none; C's typed title wins and is not marked, its summary still reads.
+        let b = try #require(items.first { $0.id == Seeds.ID.recordingB })
+        #expect(b.generated == nil && !b.titleIsAuto)
+        let c = try #require(try await reader.transcript(id: Seeds.ID.recordingC))
+        #expect(c.summary.title == "Planning the week" && !c.summary.titleIsAuto)
+        #expect(c.summary.generated?.overview == "Liam went through last week's list.")
+
+        // Only auto-labelled speakers are named, and in get_transcript only those with a line in the summary inputs.
+        let context = container.mainContext
+        let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        try #require(recording.speaker("S1")).label = .named
+        recording.title = "Typed"
+        try context.save()
+        let renamed = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(renamed.summary.generated?.autoNames == ["Karan"])
+        #expect(renamed.summary.title == "Typed" && !renamed.summary.titleIsAuto)
+        let doc = TranscriptDocument(words: [], turns: [
+            turn(0, "S1", "We should test it."), turn(1, "S2", "um uh"), turn(2, nil, "Nobody"), turn(3, "S3", " "),
+        ], asrModelID: "test")
+        #expect(LibraryReader.spokenKeys(doc) == ["S1"])
+        #expect(LibraryReader.spokenKeys(nil).isEmpty)
+    }
+
+    /// A declined summary, one from a newer build and bytes that do not decode never reach Claude, and give no
+    /// automatic title (D is declined, E holds a format-2 summary).
+    @Test func declinedNewerAndUnreadableReadAsNone() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        for id in [Seeds.ID.recordingD, Seeds.ID.recordingE] {
+            let t = try #require(try await reader.transcript(id: id))
+            #expect(t.summary.generated == nil && !t.summary.titleIsAuto, "\(id)")
+        }
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        a.summaryData = Data("{not json".utf8)
+        a.autoTitle = nil
+        try context.save()
+        let t = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(t.summary.generated == nil && !t.summary.titleIsAuto)
+        let items = try await all().items
+        #expect(items.filter { $0.generated != nil }.map(\.id) == [Seeds.ID.recordingC])
+    }
+
+    private func turn(_ index: Int, _ key: SpeakerKey?, _ text: String) -> Turn {
+        let words = text.split(separator: " ").enumerated().map { i, w in
+            TimedWord(text: String(w), range: TimeRange(start: Double(index) + Double(i) * 0.1, end: Double(index) + Double(i + 1) * 0.1))
+        }
+        return Turn(id: Turn.stableID(index: index), speakerKey: key, range: TimeRange(start: Double(index), end: Double(index) + 1),
+                    words: words.isEmpty ? [TimedWord(text: text, range: TimeRange(start: Double(index), end: Double(index) + 1))] : words)
+    }
 }

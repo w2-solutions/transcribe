@@ -10,6 +10,8 @@ enum RecordingListFormatter {
     static let tagNameLimit = 40
     /// At most this many names when a `tag` names no tag.
     static let knownTagLimit = 50
+    /// A list item's `summary:` line holds at most this many characters of the overview.
+    static let summaryLineLimit = 240
 
     static func text(_ page: MCPRecordingPage, args: ListArguments, timeZone: TimeZone) -> String {
         if let known = page.knownTags, let tag = args.tag { return unknownTag(tag, known: known) }
@@ -26,12 +28,13 @@ enum RecordingListFormatter {
         var lines = ["\(page.total) \(noun)\(tagged) (\(shown)). Times are in the user's time zone."]
         for (i, r) in page.items.enumerated() {
             lines.append("")
-            lines.append("\(first + i). \(TranscriptText.oneLine(r.title))")
+            lines.append("\(first + i). \(TranscriptText.oneLine(r.title))" + (r.titleIsAuto ? TranscriptPager.autoTitleMark : ""))
             lines.append("   id: \(r.id.uuidString)")
             lines.append("   recorded: " + recordedFields(r, timeZone: timeZone, tagLimit: listTagLimit).joined(separator: " · "))
             if !r.speakers.isEmpty {
                 lines.append("   speakers: " + r.speakers.map(SpeakerLabelText.bracket).joined(separator: " · "))
             }
+            if let line = summaryLine(r.generated) { lines.append("   summary: " + line) }
             if !args.terms.isEmpty, let s = r.snippet {
                 let who = s.speaker.map { "\($0): " } ?? ""
                 lines.append("   match: [\(MCPTime.stamp(s.start, longForm: r.duration >= 3600))] \(who)\"\(s.text)\"")
@@ -42,6 +45,13 @@ enum RecordingListFormatter {
             lines.append("next_cursor: \(ListArguments.cursor(offset: last)) (call list_recordings again with this cursor)")
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// The overview on one line, at most `summaryLineLimit` characters ("…" when cut); nil with no ready summary or an
+    /// empty overview.
+    static func summaryLine(_ g: MCPGeneratedSummary?) -> String? {
+        guard let overview = g.map({ TranscriptText.collapsed($0.overview) }), !overview.isEmpty else { return nil }
+        return overview.count > summaryLineLimit ? String(overview.prefix(summaryLineLimit - 1)) + "…" : overview
     }
 
     /// "2026-11-18T14:31:00+11:00", "length 12:48", "on Mac", "tags: Clients, Work", "language: en"; missing ones

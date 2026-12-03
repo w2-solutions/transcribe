@@ -112,4 +112,45 @@ struct RecordingListFormatterTests {
                 == "tags: Work, " + String(repeating: "y", count: 40) + "…")
         #expect(RecordingListFormatter.tagsField([], limit: 10) == nil)
     }
+
+    // MARK: Summaries
+
+    /// The overview on one line under the speakers, cut to 240 characters with "…"; none without a ready summary or
+    /// with an empty overview.
+    @Test func aSummaryLineIsOneShortLine() throws {
+        var r = summary(0)
+        r.generated = MCPGeneratedSummary(overview: "Liam and Karan\nplanned  the budget review.", madeOn: "Mac")
+        let text = RecordingListFormatter.text(MCPRecordingPage(items: [r], total: 1), args: try args(), timeZone: tz)
+        #expect(text.hasSuffix("""
+           speakers: Liam [the user, named] · Karan [recognised automatically, not confirmed] · Speaker 3 [unnamed, Transcribe guesses Priya]
+           summary: Liam and Karan planned the budget review.
+        """))
+        // Before the match line when there is one.
+        r.snippet = MCPSnippet(start: 3, speaker: "Liam", text: "budget")
+        let matched = RecordingListFormatter.text(MCPRecordingPage(items: [r], total: 1), args: try args(["query": "budget"]),
+                                                  timeZone: tz)
+        #expect(matched.contains("\n   summary: Liam and Karan planned the budget review.\n   match: [0:03] Liam: \"budget\""))
+        // A long overview is cut to 240 characters.
+        r.generated = MCPGeneratedSummary(overview: String(repeating: "word ", count: 200))
+        let long = RecordingListFormatter.text(MCPRecordingPage(items: [r], total: 1), args: try args(), timeZone: tz)
+        let line = try #require(long.split(separator: "\n").first { $0.hasPrefix("   summary: ") })
+        let overview = line.dropFirst("   summary: ".count)
+        #expect(overview.count == RecordingListFormatter.summaryLineLimit && overview.hasSuffix("…"))
+        #expect(!overview.contains("\n"))
+        // None without a summary, or with an empty overview.
+        r.generated = MCPGeneratedSummary(overview: "  \n ")
+        #expect(!RecordingListFormatter.text(MCPRecordingPage(items: [r], total: 1), args: try args(), timeZone: tz).contains("summary:"))
+        #expect(!RecordingListFormatter.text(MCPRecordingPage(items: [summary(0)], total: 1), args: try args(), timeZone: tz)
+                .contains("summary:"))
+    }
+
+    @Test func anAutoTitleIsMarked() throws {
+        var auto = summary(0)
+        auto.title = "Weekly sync"
+        auto.titleIsAuto = true
+        let typed = summary(1)
+        let text = RecordingListFormatter.text(MCPRecordingPage(items: [auto, typed], total: 2), args: try args(), timeZone: tz)
+        #expect(text.contains("\n1. Weekly sync (auto title)\n   id: "))
+        #expect(text.contains("\n2. Team sync\n   id: "))
+    }
 }

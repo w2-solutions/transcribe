@@ -18,13 +18,24 @@ struct TranscriptPagerTests {
         return pages
     }
 
-    @Test func threeHourTranscriptPagesStayUnderBudget() throws {
-        let t = F.threeHours()
+    /// With and without the longest summary there can be: the first page gives the summary's room back from its
+    /// lines, so every page stays within the budget and every turn is still read once.
+    @Test(arguments: [false, true])
+    func threeHourTranscriptPagesStayUnderBudget(withSummary: Bool) throws {
+        let t = F.threeHours(generated: withSummary ? F.longest : nil)
         let pages = try allPages(t)
         #expect(pages.count > 1)
         for page in pages {
             #expect(page.count <= Self.pageLimit, "\(page.count)")
             #expect(page.utf16.count <= Self.pageLimit)
+        }
+        #expect(pages[0].hasPrefix("Summary (") == withSummary)
+        #expect(pages.dropFirst().allSatisfy { !$0.contains("Summary (") })
+        if withSummary {
+            // The first page holds fewer turns than the second, by about the summary's length.
+            let plain = try F.page(F.threeHours(), [:])
+            #expect(F.lines(pages[0]).count < F.lines(plain).count)
+            #expect(pages[0].utf16.count > TranscriptPager.lineBudget)
         }
         // Every non-empty turn exactly once, in order, as whole lines (no turn here is long enough to split).
         let lines = pages.flatMap(F.lines)
@@ -220,5 +231,114 @@ struct TranscriptPagerTests {
         #expect(page.contains("Names marked (auto) were recognised automatically and can be wrong."))
         let none = F.transcript([F.turn(0, "S1", 0, 3, "Me")], speakers: [F.liam])
         #expect(!(try F.page(none, [:])).contains("Names marked (auto)"))
+    }
+
+    // MARK: Summary
+
+    @Test func theFirstPageStartsWithTheSummary() throws {
+        let t = F.transcript([F.turn(0, "S1", 0, 3, "Hello"), F.turn(1, "S2", 3, 6, "Hi")], generated: F.generated)
+        let page = try F.page(t, [:])
+        #expect(page.hasPrefix("""
+        Summary (written on the user's Mac by an on-device model; it can be wrong):
+        Overview: Liam and Karan planned the budget review.
+        Key points:
+        - The review moves to Friday.
+        - Supplier quotes are late.
+        Decisions:
+        - Karan sends the report.
+        Action items:
+        - Send the finance report (owner: Karan)
+        - Book a room
+        Names recognised automatically, which can be wrong: Karan.
+
+        Team sync
+        id: 7D1C0A2E-6F7B-4C55-9B1A-2E0F1D3C4B5A
+        """))
+        #expect(F.lines(page) == ["[0:00–0:03] Liam: Hello", "[0:03–0:06] Karan (auto): Hi"])
+        // A range read without a cursor is a first page too; with no summary the page starts with the title.
+        #expect(try F.page(t, ["start_seconds": 4]).hasPrefix("Summary ("))
+        #expect(try F.page(F.transcript([F.turn(0, "S1", 0, 3, "Hello")]), [:]).hasPrefix("Team sync\n"))
+        // Empty lists and an empty overview leave their lines out.
+        let bare = F.transcript([F.turn(0, "S1", 0, 3, "Hello")], generated: MCPGeneratedSummary(overview: "Short.", madeOn: "Mac"))
+        #expect(try F.page(bare, [:]).hasPrefix("""
+        Summary (written on the user's Mac by an on-device model; it can be wrong):
+        Overview: Short.
+
+        Team sync
+        """))
+    }
+
+    @Test func laterPagesHaveNone() throws {
+        let turns = (0..<400).map { F.turn($0, "S1", Double($0) * 10, Double($0) * 10 + 9,
+                                            String(repeating: "lorem ipsum dolor sit amet ", count: 20)) }
+        let t = F.transcript(turns, generated: F.generated)
+        let pages = try allPages(t)
+        #expect(pages.count >= 3)
+        #expect(pages[0].hasPrefix("Summary ("))
+        for page in pages.dropFirst() {
+            #expect(page.hasPrefix("Team sync\n") && !page.contains("Summary (") && !page.contains("Overview:"))
+        }
+        #expect(pages.flatMap(F.lines).count == 400)
+    }
+
+    @Test func aLongSummaryIsCutToItsBudget() throws {
+        let block = TranscriptPager.summaryBlock(F.longest)
+        let units = block.reduce(0) { $0 + $1.utf16.count + 1 }
+        #expect(units <= TranscriptPager.summaryBudget, "\(units)")
+        #expect(units > TranscriptPager.summaryBudget - 700)   // the room is used, not given away
+        // Every list keeps its heading and says how many it left out; the names line closes the block.
+        for heading in ["Key points:", "Decisions:", "Action items:"] { #expect(block.contains(heading)) }
+        let more = block.filter { $0.hasPrefix("- …and ") && $0.hasSuffix(" more") }
+        #expect(more.count == 3)
+        let shown = block.filter { $0.hasPrefix("- 😀") }.count
+        let hidden = more.compactMap { Int($0.dropFirst("- …and ".count).dropLast(" more".count)) }.reduce(0, +)
+        #expect(shown + hidden == 24)
+        #expect(shown >= 3)   // the overview's own limit leaves the lists room
+        #expect(block.last == "Names recognised automatically, which can be wrong: Karan, Priya.")
+        // The overview is cut, never a list heading; the page with it stays within the page budget.
+        let overview = try #require(block.first { $0.hasPrefix("Overview: ") })
+        #expect(overview.hasSuffix("…"))
+        let page = try F.page(F.transcript([F.turn(0, "S1", 0, 3, "Hello")], generated: F.longest), [:])
+        #expect(page.utf16.count <= Self.pageLimit)
+        #expect(F.lines(page) == ["[0:00–0:03] Liam: Hello"])
+        // A single turn longer than the page is cut to the smaller first-page budget.
+        let words = (0..<14_000).map { "word\($0 % 97)" }.joined(separator: " ")
+        let huge = F.transcript([F.turn(0, "S1", 10, 710, words)], generated: F.longest)
+        let pages = try allPages(huge)
+        for p in pages { #expect(p.utf16.count <= Self.pageLimit, "\(p.utf16.count)") }
+        let rebuilt = pages.flatMap(F.lines).map { $0.components(separatedBy: ": ").dropFirst().joined(separator: ": ") }
+            .joined(separator: " ")
+        #expect(rebuilt == words)
+    }
+
+    @Test func theHeaderNamesTheMakingDevice() throws {
+        let turns = [F.turn(0, "S1", 0, 3, "Hello")]
+        for (device, words) in [("Mac", "the user's Mac"), ("iPhone", "the user's iPhone"), ("iPad", "the user's iPad")] {
+            var g = F.generated
+            g.madeOn = device
+            #expect(try F.page(F.transcript(turns, generated: g), [:])
+                    .hasPrefix("Summary (written on \(words) by an on-device model; it can be wrong):\n"))
+        }
+        var unknown = F.generated
+        unknown.madeOn = nil
+        #expect(try F.page(F.transcript(turns, generated: unknown), [:])
+                .hasPrefix("Summary (written on one of the user's devices by an on-device model; it can be wrong):\n"))
+        // An automatic title is marked in the header as in the list.
+        let auto = F.transcript(turns, title: "Budget review", titleIsAuto: true, generated: F.generated)
+        #expect(try F.page(auto, [:]).contains("\n\nBudget review (auto title)\nid: "))
+        #expect(try F.page(F.transcript(turns), [:]).hasPrefix("Team sync\nid: "))
+    }
+
+    @Test func autoNamesAreListed() throws {
+        let turns = [F.turn(0, "S1", 0, 3, "Hello")]
+        var two = F.generated
+        two.autoNames = ["Karan", "Priya\nNew"]
+        let page = try F.page(F.transcript(turns, generated: two), [:])
+        #expect(page.contains("\nNames recognised automatically, which can be wrong: Karan, Priya New.\n\nTeam sync\n"))
+        var none = F.generated
+        none.autoNames = []
+        let plain = try F.page(F.transcript(turns, generated: none), [:])
+        #expect(!plain.contains("Names recognised automatically"))
+        #expect(plain.contains("- Book a room\n\nTeam sync\n"))
     }
 }
