@@ -36,9 +36,15 @@ public final class SummaryJobs {
     /// What this device can do about summaries now: its `Device` record says so (`DeviceHeartbeat.setSummarizer`).
     public internal(set) var localCapability: SummarizerState = .unsupported
     /// Chat answers being made now (chat sets it): automatic jobs wait while any runs, and go on when the last ends.
-    public var chatsResponding = 0 {
+    public private(set) var chatsResponding = 0 {
         didSet { if chatsResponding < oldValue { pump() } }
     }
+
+    /// A chat began making an answer (`TranscriptChat.send`): automatic jobs hold until it ends.
+    public func chatStarted() { chatsResponding += 1 }
+
+    /// A chat's answer ended (finished, failed, stopped or the chat was dropped); the jobs go on after the last.
+    public func chatEnded() { chatsResponding = max(0, chatsResponding - 1) }
 
     // MARK: Set by `AppEnvironment` (defaults suit tests)
 

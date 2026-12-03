@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import TranscribeCore
 import TranscribeAppleModel
+@testable import TranscribeKit
 
 /// The real on-device model, gated: `cd TranscribeKit && TRANSCRIBE_APPLE_MODEL=1 swift test --filter AppleModelTests`
 /// on a Mac with Apple Intelligence on (`summaries-engine-status.md` "Testing"). Not part of the regular `swift test`. The
@@ -87,6 +88,40 @@ struct AppleModelTests {
         case .declined(let reason, let method):
             Issue.record("declined: \(reason.rawValue), method \(method.rawValue)")
         }
+    }
+
+    /// Chat over the 45-minute fixture (too long for the instructions at 4K or 8K, so retrieval with the two tools and
+    /// the injected passages): the answer names the venue (the Harbourside Hall) and gives a time as [m:ss]. The
+    /// fixture's turns have no times, so each gets an even share of its length.
+    @Test(.timeLimit(.minutes(5))) @MainActor func chatFindsAFactViaSearch() async throws {
+        let url = try #require(Bundle.module.url(forResource: "planning-meeting", withExtension: "json",
+                                                 subdirectory: "Fixtures"))
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        let step = Double(fixture.durationSeconds) / Double(max(1, fixture.turns.count))
+        let lines = ChatTranscript.lines(turns: fixture.turns.enumerated().map {
+            (start: Double($0.offset) * step, speaker: $0.element.speaker, text: $0.element.text)
+        })
+        let transcript = ChatTranscript(id: "fixture", title: "Planning meeting", date: Date(),
+                                        duration: Double(fixture.durationSeconds), lines: lines,
+                                        language: fixture.language)
+        let provider = AppleLanguageProvider()
+        let chat = TranscriptChat(transcript: transcript, summary: nil, provider: provider, jobs: nil)
+        print("AppleModelTests: chat availability \(chat.availability)")
+        try #require(chat.availability == .available)
+        let clock = ContinuousClock()
+        let start = clock.now
+        chat.send("Which venue are they booking, and when is the deposit due?")
+        while chat.isResponding { try await Task.sleep(for: .milliseconds(100)) }
+        let answer = try #require(chat.messages.last)
+        print("AppleModelTests: chat \(answer.status) in \(clock.now - start), \(answer.text.count) characters")
+        print("AppleModelTests: chat answer \(answer.text)")
+        print("AppleModelTests: chat mode \(String(describing: chat.engine.mode)), context "
+              + "\(chat.engine.budget?.contextSize ?? 0), tool outputs \(chat.engine.toolbox?.outputs.count ?? 0), "
+              + "\(chat.engine.toolbox?.remaining ?? 0) of R left")
+        #expect(answer.status == .done)
+        #expect(answer.text.localizedCaseInsensitiveContains("Harbourside"))
+        #expect(answer.text.range(of: #"\[\d{1,2}:\d{2}(:\d{2})?\]"#, options: .regularExpression) != nil,
+                "the answer gives no [m:ss] time")
     }
 
     /// The guided `SummaryDraft` on its own, from short notes: the streamed snapshots end in a whole draft.

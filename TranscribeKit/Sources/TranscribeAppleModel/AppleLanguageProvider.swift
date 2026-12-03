@@ -9,7 +9,7 @@ import TranscribeCore
 /// `SystemLanguageModel.availability` and watched with `Observations` (the model is `Observable`), which hands over
 /// each value after it is set and watches without a gap; the handler is called on no particular thread.
 ///
-/// Chat (`AppleChatSession`) is built later (M15): until then `chatSession` throws `.unsupportedCapability`.
+/// Chat runs in an `AppleChatSession` (M15) on the same model.
 public final class AppleLanguageProvider: LanguageProviding {
     public let kind = LanguageProviderKind.apple
     private let model: SystemLanguageModel
@@ -68,6 +68,6 @@ public final class AppleLanguageProvider: LanguageProviding {
     public func chatSession(instructions: String, toolbox: (any ChatToolbox)?,
                             history: [ChatExchange]) throws -> any ChatSessioning {
         if case .unavailable(let reason) = availability() { throw LanguageError.unavailable(reason) }
-        throw LanguageError.unsupportedCapability
+        return AppleChatSession(model: model, instructions: instructions, toolbox: toolbox, history: history)
     }
 }

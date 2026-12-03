@@ -48,7 +48,9 @@ let package = Package(
         .testTarget(name: "TranscribeMCPTests", dependencies: ["TranscribeMCP"]),
         .testTarget(name: "TranscribeMCPHostTests", dependencies: ["TranscribeMCPHost", "TranscribeMCP", "TranscribeKit", "TranscribeFakes"]),
         // `AppleErrorsTests` always runs; `AppleModelTests` needs `TRANSCRIBE_APPLE_MODEL=1` and Apple Intelligence on.
-        .testTarget(name: "TranscribeAppleModelTests", dependencies: ["TranscribeAppleModel", "TranscribeCore"],
+        // TranscribeKit for the gated chat case (`TranscriptChat` over the real model).
+        .testTarget(name: "TranscribeAppleModelTests",
+                    dependencies: ["TranscribeAppleModel", "TranscribeCore", "TranscribeKit"],
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "TranscribeFluidTests", dependencies: ["TranscribeFluid"], resources: [.copy("Fixtures")]),
     ],

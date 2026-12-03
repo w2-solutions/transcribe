@@ -21,6 +21,10 @@ public final class FakeLanguageProvider: LanguageProviding {
     public let textGenerator: ScriptedTextGenerator
     public let chatReply: FakeChatSession.Reply
     public let chatSnapshotDelay: Duration
+    /// The tool calls every chat session makes before answering (only sessions with a toolbox make them).
+    public let chatToolCalls: [FakeChatSession.ToolCall]
+    /// Chat sessions fail a turn that does not fit their context (`FakeChatSession.enforcesContext`).
+    public let chatEnforcesContext: Bool
 
     private struct State {
         var availability: LanguageAvailability
@@ -35,11 +39,14 @@ public final class FakeLanguageProvider: LanguageProviding {
     public init(kind: LanguageProviderKind = .fake, availability: LanguageAvailability = .available,
                 supportedLanguages: Set<String>? = nil, generator: ScriptedTextGenerator = ScriptedTextGenerator(),
                 chatReply: FakeChatSession.Reply = .answer(FakeChatSession.answer),
-                chatSnapshotDelay: Duration = .zero) {
+                chatSnapshotDelay: Duration = .zero, chatToolCalls: [FakeChatSession.ToolCall] = [],
+                chatEnforcesContext: Bool = false) {
         self.kind = kind
         self.textGenerator = generator
         self.chatReply = chatReply
         self.chatSnapshotDelay = chatSnapshotDelay
+        self.chatToolCalls = chatToolCalls
+        self.chatEnforcesContext = chatEnforcesContext
         state = Mutex(State(availability: availability, supportedLanguages: supportedLanguages))
     }
 
@@ -117,7 +124,8 @@ public final class FakeLanguageProvider: LanguageProviding {
         try state.withLock { s in
             if case .unavailable(let reason) = s.availability { throw LanguageError.unavailable(reason) }
             let session = FakeChatSession(info: textGenerator.info, instructions: instructions, toolbox: toolbox,
-                                          history: history, reply: chatReply, snapshotDelay: chatSnapshotDelay)
+                                          history: history, reply: chatReply, snapshotDelay: chatSnapshotDelay,
+                                          toolCalls: chatToolCalls, enforcesContext: chatEnforcesContext)
             s.chatSessions.append(session)
             return session
         }
