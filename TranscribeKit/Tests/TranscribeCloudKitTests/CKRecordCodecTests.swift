@@ -347,24 +347,24 @@ struct CKRecordCodecTests {
         #expect(SyncSchema.hashes(absent)[SyncSchema.Group.summary] == nil)
     }
 
-    /// An update from 0.4.3 (before summaries) rebuilds the record from its system fields and sets only the fields it
-    /// knows: `summary` is neither sent nor cleared, so CloudKit keeps the server's. A V8 device that never fetched
-    /// the summary (nil) sends no clear either.
-    @Test func anOlderBuildsUpdateNeverTouchesSummary() throws {
+    /// A V8 device holds no summary (nil) for a record it fetched before it knew the field (0.4.3, or before the
+    /// backfill). Its update never sends that null as a clear (`SyncSchema.addedFields`): setting nil on a record
+    /// rebuilt from system fields would delete the server's summary. Other nulls still clear, and a value is still sent.
+    /// (What 0.4.3 itself sends is outside this codec: it sets only the keys it knows, `SyncSummaryTests`.)
+    @Test func aNullSummaryIsNeverSentAsAClear() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         let id = SyncRecordID(type: .recording, entityID: UUID())
-        let fields: [String: SyncValue] = ["title": .string("A"), "summary": .bytes(Data(#"{"v":1}"#.utf8)), "sv": .int(1)]
-        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
-        var older = fields
-        older.removeValue(forKey: "summary")
-        older["title"] = .string("B")
-        let update = try codec.encode(SyncRecord(id: id, fields: older, systemFields: CKRecordCodec.systemFields(saved)))
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("A"), "summary": .bytes(Data(#"{"v":1}"#.utf8)),
+                                                                 "sv": .int(1)]))
+        let update = try codec.encode(SyncRecord(id: id, fields: ["title": .string("B"), "summary": .null, "folderID": .null,
+                                                                  "sv": .int(1)],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
         #expect(!update.changedKeys().contains("summary"))
         #expect(update.changedKeys().contains("title"))
-        var stale = fields
-        stale["summary"] = .null
-        let staleUpdate = try codec.encode(SyncRecord(id: id, fields: stale, systemFields: CKRecordCodec.systemFields(saved)))
-        #expect(!staleUpdate.changedKeys().contains("summary"))
+        #expect(update.changedKeys().contains("folderID"))   // other nulls still clear
+        let remade = try codec.encode(SyncRecord(id: id, fields: ["summary": .bytes(Data(#"{"v":2}"#.utf8))],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(remade.changedKeys().contains("summary"))
     }
 
     @Test func theSchemaSeedFillsSummary() throws {

@@ -57,7 +57,7 @@ public final class SyncCoordinator {
     @ObservationIgnored private(set) var followUpTask: Task<Void, Never>?
     /// `followUpTask` is still waiting out its delay: no other follow-up is scheduled meanwhile.
     @ObservationIgnored private var followUpWaiting = false
-    @ObservationIgnored private var followUpAttempt = 0
+    @ObservationIgnored private(set) var followUpAttempt = 0
     @ObservationIgnored private var lastRefresh: ContinuousClock.Instant?
     @ObservationIgnored private var refreshing = false
     /// `start` or `enable` is between its first await and running: a refresh then would start sync a second time.
@@ -67,7 +67,7 @@ public final class SyncCoordinator {
     /// This run has tried `replayDictationWordsIfNeeded` (successful or not); `run` clears it.
     @ObservationIgnored private var replayAttempted = false
     /// Counts `noteProblem` calls, so a round can tell whether it went through.
-    @ObservationIgnored private var problemCount = 0
+    @ObservationIgnored private(set) var problemCount = 0
     /// Hashes of the projection handed to the transport, by record name, until its send result arrives.
     @ObservationIgnored private var inFlight: [String: [String: String]] = [:]
     /// Recording records handed to the transport as a create although the server has them (`forcesCreate`), by record
@@ -359,11 +359,13 @@ public final class SyncCoordinator {
     }
 
     /// The coordinator's own sync a little later, after a send left work behind. Never runs inside an event handler
-    /// (the engine waits for that handler), and backs off while the problem lasts.
-    private func scheduleFollowUp() {
+    /// (the engine waits for that handler), and backs off while the problem lasts. `backingOff: false` is for work a
+    /// send leaves behind by design (a forced create's merge, `forcesCreate`): it waits the current delay without
+    /// moving the backoff on.
+    private func scheduleFollowUp(backingOff: Bool = true) {
         guard running, !crashed, !followUpWaiting, let last = followUpDelays.last else { return }
         let delay = followUpAttempt < followUpDelays.count ? followUpDelays[followUpAttempt] : last
-        followUpAttempt += 1
+        if backingOff { followUpAttempt += 1 }
         log.notice("Follow-up sync in \(delay.description, privacy: .public) (attempt \(self.followUpAttempt, privacy: .public))")
         followUpWaiting = true
         followUpTask = Task { [weak self] in
@@ -699,7 +701,8 @@ public final class SyncCoordinator {
     /// record before it knew the field (0.4.3, or before the late-upgrade backfill), so a plain save could replace a
     /// summary another device made first. Meeting the server's copy, the merge keeps the server's (the first to reach
     /// iCloud), unless it is a declined one of the same inputs (`RemoteApplier.keepsLocalSummary`). Unconditional, like
-    /// the tags rule; one extra round trip per recording's first summary.
+    /// the tags rule; one extra round trip per recording's first summary. That merge is by design, so `handleSent`
+    /// shows no problem for it and its follow-up does not move the backoff on.
     ///
     /// A create that goes through means the server had no such record: it was deleted elsewhere, and `handleSent`
     /// lets the delete win, as for `unknownItem`.
@@ -837,6 +840,9 @@ public final class SyncCoordinator {
         let rows = (try? detector.stateRows(named: names)) ?? [:]
         var zoneGone = audioEffects.zoneGone && !deletedZoneItself, quotaFull = audioEffects.quotaFull
         var merged = 0, retry = audioEffects.retry, refused: [String] = audioEffects.refused
+        // Forced creates (`forcesCreate`) that met the server's copy and go out again: expected on every recording's
+        // first tag list or summary, so neither a problem nor a step of the follow-up backoff.
+        var forcedMerged = 0
         effects.saves += audioEffects.saves
         effects.deletes += audioEffects.deletes
 
@@ -889,13 +895,14 @@ public final class SyncCoordinator {
         }
         for failure in failures {
             let id = failure.recordID
-            if forcedCreates.remove(id.recordName) != nil, case .serverRecordChanged = failure { metServer.insert(id.recordName) }
+            let forced = forcedCreates.remove(id.recordName) != nil
+            if forced, case .serverRecordChanged = failure { metServer.insert(id.recordName) }
             switch failure {
             case .serverRecordChanged(let server):
                 inFlight.removeValue(forKey: id.recordName)
                 applier.merge(server: server, state: rows[id.recordName], effects: &effects)
                 let again = rows[id.recordName]?.pending == .save
-                if again { merged += 1 }
+                if again { if forced { forcedMerged += 1 } else { merged += 1 } }
                 log.notice("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) changed on the server: merged\(again ? ", sending again" : "", privacy: .public)")
             case .unknownItem:
                 // The server no longer has it: delete wins.
@@ -952,6 +959,8 @@ public final class SyncCoordinator {
         if let message = Self.sendProblem(merged: merged, retry: retry, refused: refused) { noteProblem(message) }
         if merged > 0 || retry > 0 {
             scheduleFollowUp()
+        } else if forcedMerged > 0 {
+            scheduleFollowUp(backingOff: false)
         } else if allFailures.isEmpty, pendingCount() == 0 {
             // An automatic send by the engine drained everything: the status line says so.
             switch status {

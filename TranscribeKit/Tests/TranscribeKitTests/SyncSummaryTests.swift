@@ -289,6 +289,39 @@ extension SyncSuites {
             expectConverged(t.devices)
         }
 
+        /// A first summary on a settled recording meets a server copy with none, merges and goes out again. That is by
+        /// design, not a conflict: no problem is noted (Settings → iCloud shows none) and the follow-up backoff does not
+        /// move on. With one attempt per send (as `CKSyncEngine`), the follow-up's resend is covered too.
+        @Test(arguments: [3, 1])
+        func aFirstSummaryShowsNoSyncProblem(attemptsPerSend: Int) async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            await t.a.transport.setMaxAttemptsPerSend(attemptsPerSend)
+            let viaFollowUp = attemptsPerSend == 1
+            if viaFollowUp { t.a.sync.followUpDelays = [.milliseconds(1)] }
+            #expect(t.a.sync.lastError == nil)
+            let problems = t.a.sync.problemCount
+            for (id, title) in [(t.r1, "Alpha notes"), (t.r2, "Beta notes")] {
+                let data = try write(try summary(on: t.a, id, title: title), on: t.a, id)
+                let row = try #require(t.a.stateRow(SyncRecordID(type: .recording, entityID: id)))
+                #expect(row.systemFields != nil && row.baseHashes[SyncSchema.Group.summary] == nil, "a forced create")
+                await t.a.sync.syncNow()
+                if viaFollowUp {
+                    await t.a.sync.followUpTask?.value
+                } else {
+                    // No follow-up has run: what the send left is what Settings shows.
+                    #expect(t.a.sync.lastError == nil, "\(title)")
+                    #expect(t.a.sync.followUpAttempt == 0, "\(title)")
+                }
+                #expect(t.a.sync.problemCount == problems, "\(title)")
+                #expect(t.a.sync.lastError == nil, "\(title)")
+                #expect(t.a.pending == 0, "\(title)")
+                #expect(try await server(t, id).fields["summary"]?.bytesValue == data, "\(title)")
+            }
+            await t.settleBoth()
+            expectConverged(t.devices)
+        }
+
         enum ReadyPath: String, CaseIterable, Sendable {
             /// Both start with none; the declined one reaches iCloud first.
             case declinedFirst
