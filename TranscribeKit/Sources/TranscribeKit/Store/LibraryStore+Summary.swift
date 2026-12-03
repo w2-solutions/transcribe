@@ -1,0 +1,32 @@
+import Foundation
+import SwiftData
+import TranscribeCore
+
+/// Writing a recording's summary (`summaries.md` "Writing"). One transaction, one save.
+public extension LibraryStore {
+    /// The device id stamped as a summary's `by.device`: derived from this store's install id, nil when it is empty.
+    var deviceRecordID: UUID? { DeviceRecordID.id(of: deviceIdentity) }
+
+    /// A compare-and-set write of a summary made on this device. It writes nothing and returns false when the stored
+    /// `summaryData` is not `expected` (a summary arrived by sync while the model ran) or when the recording's current
+    /// inputs hash is not `inputsHash` (the inputs changed during the job). Otherwise, in one save, it writes the
+    /// summary's JSON (limited, sorted keys), the automatic title from that JSON (nil for a declined result or a
+    /// summary with no title, so a remake never leaves an old title behind), clears `summaryDeclinedHere`, rebuilds
+    /// the search text so the automatic title is searchable at once, and returns true.
+    ///
+    /// Without the compare-and-set a local result would count as "local changed, server unchanged" and overwrite the
+    /// summary that reached iCloud first.
+    @discardableResult
+    func writeSummary(_ summary: RecordingSummary, recordingID: UUID, expected: Data?, inputsHash: String) throws -> Bool {
+        let r = try recording(recordingID)
+        guard r.summaryData == expected else { return false }
+        guard SummaryInputs.make(r).hash == inputsHash else { return false }
+        let data = try summary.encode()
+        r.summaryData = data
+        r.autoTitle = RecordingSummary.read(data).autoTitle
+        r.summaryDeclinedHere = nil
+        rebuildSearchText(r)
+        try context.save()
+        return true
+    }
+}

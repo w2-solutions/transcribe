@@ -24,7 +24,8 @@ import UniformTypeIdentifiers
                             longForm: DisplayFormat.usesLongTimes(duration: r.duration))
     }
 
-    /// Share and Export: the header (title, date and length, speakers, `tags`) and the body with speakers and times.
+    /// Share and Export: the header (the effective title, date and length, speakers, `tags`) and the body with speakers
+    /// and times. The file name uses the effective title too.
     public static func export(_ r: Recording, document: TranscriptDocument, tags: [Tag], hideFillers: Bool) -> TranscriptExport {
         export(r, document: document, tags: tags, hideFillers: hideFillers, locale: .current, timeZone: .current)
     }
@@ -34,7 +35,7 @@ import UniformTypeIdentifiers
                               locale: Locale, timeZone: TimeZone) -> TranscriptExport {
         let text = TranscriptCopy.export(document, header: header(r, document: document, tags: tags),
                                          hideFillers: hideFillers, locale: locale, timeZone: timeZone, name: names(r))
-        return TranscriptExport(fileName: TranscriptCopy.fileName(title: r.title, start: r.createdAt, timeZone: timeZone),
+        return TranscriptExport(fileName: TranscriptCopy.fileName(title: r.effectiveTitle, start: r.createdAt, timeZone: timeZone),
                                 text: text, recordingID: r.id)
     }
 
@@ -43,7 +44,7 @@ import UniformTypeIdentifiers
         let keys = Set(document.turns.compactMap(\.effectiveSpeakerKey))
         let speakers = r.sortedSpeakers.filter { keys.contains($0.key) }.map(\.displayName)
         let tagNames = tags.sorted(by: Folder.displayOrder).map(\.name)
-        return TranscriptCopy.Header(title: r.title, start: r.createdAt, duration: r.duration, speakers: speakers,
+        return TranscriptCopy.Header(title: r.effectiveTitle, start: r.createdAt, duration: r.duration, speakers: speakers,
                                      tags: tagNames)
     }
 

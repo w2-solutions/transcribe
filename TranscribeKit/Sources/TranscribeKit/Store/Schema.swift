@@ -1639,7 +1639,13 @@ public extension TranscribeSchemaV8.Recording {
     var queueReason: QueueReason? { queueReasonRaw.flatMap(QueueReason.init(rawValue:)) }
     var language: LanguageHint { languageRaw.map(LanguageHint.language) ?? .automatic }
     var transcript: TranscriptDocument? { transcriptData.flatMap { try? TranscriptDocument.decode($0) } }
-    var displayTitle: String { title ?? DisplayFormat.cardDate(createdAt) }
+    /// The typed title, else the automatic title from the summary (V8). A typed title always wins.
+    var effectiveTitle: String? { title ?? autoTitle }
+    var displayTitle: String { effectiveTitle ?? DisplayFormat.cardDate(createdAt) }
+    /// The automatic title is showing: no typed title, and the summary gave one.
+    var isTitleAuto: Bool { title == nil && autoTitle != nil }
+    /// What `summaryData` holds (`RecordingSummary.read`).
+    var storedSummary: StoredSummary { RecordingSummary.read(summaryData) }
     var sortedSpeakers: [RecordingSpeaker] { speakers.sorted { $0.ordinal < $1.ordinal } }
     func speaker(_ key: SpeakerKey) -> RecordingSpeaker? { speakers.first { $0.key == key } }
     /// Speakers that still need a name (unnamed or suggested) with ≥ 3 s clean speech.

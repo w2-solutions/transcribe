@@ -117,10 +117,10 @@ public final class LibraryStore: LibraryStoring {
 
     static func trimmed(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// lowercased title + transcript + speaker names
+    /// lowercased title (the typed one, else the automatic one) + transcript + speaker names
     func rebuildSearchText(_ recording: Recording) {
         var parts: [String] = []
-        if let title = recording.title { parts.append(title) }
+        if let title = recording.effectiveTitle { parts.append(title) }
         if let doc = recording.transcript { parts.append(doc.plainText) }
         parts.append(contentsOf: recording.sortedSpeakers.filter(\.hasName).map(\.displayName))
         recording.searchText = parts.joined(separator: "\n").lowercased()

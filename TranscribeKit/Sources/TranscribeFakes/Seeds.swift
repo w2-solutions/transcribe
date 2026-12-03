@@ -577,7 +577,7 @@ struct SeedBuilder {
     /// searchText = lowercased title + transcript + speaker names.
     func finish(_ r: Recording) {
         var parts: [String] = []
-        if let title = r.title { parts.append(title) }
+        if let title = r.effectiveTitle { parts.append(title) }
         if let doc = r.transcript { parts.append(doc.plainText) }
         parts.append(contentsOf: r.sortedSpeakers.filter(\.hasName).map(\.displayName))
         r.searchText = parts.joined(separator: "\n").lowercased()

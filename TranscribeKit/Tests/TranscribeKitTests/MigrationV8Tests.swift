@@ -218,11 +218,21 @@ struct MigrationV8Tests {
 
     /// Values written to every V8 field of an upgraded store (a recording's summary, automatic title and declined
     /// marker, the account's catch-ups and a device row) read back field for field after a reopen, and the other
-    /// recordings stay empty.
+    /// recordings stay empty. A summary written through `writeSummary` (M02) reads back as itself, with its automatic
+    /// title showing and searchable.
     @Test func summaryRoundTripsInAnUpgradedStore() throws {
         let (root, storeURL, _) = try copyV7Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
-        let summary = Data(#"{"by":{"inputs":"abc"},"status":"ready","title":"Planning the launch","v":1}"#.utf8)
+        let by = RecordingSummary.Provenance(device: try #require(DeviceRecordID.id(installID: "mac")),
+                                             channel: CaptureChannel.mac, provider: "apple", model: "apple.core3",
+                                             inputs: "abc", promptVersion: 1, madeAt: Seeds.Dates.d, how: .auto)
+        let made = RecordingSummary.ready(title: "Planning the launch", overview: "Dates and owners.",
+                                          actionItems: [.init(text: "Book the room", owner: "Karan")],
+                                          method: .structured, by: by)
+        let summary = try made.encode()
+        let written = RecordingSummary.ready(title: "Beta feedback", overview: "What testers said.", method: .plainText,
+                                             by: by)
+        var writtenID: UUID?
         let deviceID = UUID(uuidString: "D8000000-0000-4000-8000-000000000001")!
         let created = V4FixtureWriter.date(day: 30, hour: 9, minute: 0)
         let active = V4FixtureWriter.date(day: 30, hour: 11, minute: 15)
@@ -242,6 +252,13 @@ struct MigrationV8Tests {
             device.summaryModel = "apple.core3"
             device.activeAt = active
             try context.save()
+
+            // The store's own write, on another recording of the upgraded store.
+            let other = try #require(try context.fetch(FetchDescriptor<Recording>())
+                .sorted { $0.id.uuidString < $1.id.uuidString }.first { $0.id != recordingID && $0.title == nil })
+            writtenID = other.id
+            let hash = SummaryInputs.make(other).hash
+            #expect(try store(context, root: root).writeSummary(written, recordingID: other.id, expected: nil, inputsHash: hash))
         }
 
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
@@ -252,7 +269,13 @@ struct MigrationV8Tests {
         #expect(recording.summaryData == summary)
         #expect(recording.autoTitle == "Planning the launch" && recording.summaryDeclinedHere == "def")
         #expect(recording.title == nil)
-        #expect(recordings.filter { $0.id != recordingID }
+        #expect(recording.storedSummary == .ready(made.limited()))
+        #expect(recording.effectiveTitle == "Planning the launch" && recording.isTitleAuto)
+        let other = try #require(recordings.first { $0.id == writtenID })
+        #expect(other.storedSummary == .ready(written) && other.autoTitle == "Beta feedback")
+        #expect(other.summaryDeclinedHere == nil && other.searchText.contains("beta feedback"))
+        #expect(other.title == nil && other.displayTitle == "Beta feedback" && other.isTitleAuto)
+        #expect(recordings.filter { $0.id != recordingID && $0.id != writtenID }
             .allSatisfy { $0.summaryData == nil && $0.autoTitle == nil && $0.summaryDeclinedHere == nil })
         let account = try #require(try context.fetch(FetchDescriptor<SyncAccountState>()).first)
         #expect(account.catchUpsDone == ["recordingFields.v8", "devices.v8"] && account.dictationWordsReplayed == true)

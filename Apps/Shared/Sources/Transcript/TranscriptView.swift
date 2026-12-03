@@ -183,10 +183,11 @@ struct TranscriptView: View {
         #endif
     }
 
-    /// "Wed 18 Nov · 2:29 pm · 12:48"; untitled (the title is the date already): "12:48".
+    /// "Wed 18 Nov · 2:29 pm · 12:48"; untitled (the title is the date already): "12:48". An automatic title counts as
+    /// a title.
     private func subtitle(_ recording: Recording) -> String {
         let length = DisplayFormat.duration(recording.duration)
-        return recording.title == nil ? length : "\(DisplayFormat.cardDate(recording.createdAt)) · \(length)"
+        return recording.effectiveTitle == nil ? length : "\(DisplayFormat.cardDate(recording.createdAt)) · \(length)"
     }
 
     // MARK: Processing (§6.3, redesign §2.3.4)
@@ -1013,7 +1014,7 @@ private final class ExportCache {
 
     func export(_ recording: Recording, document: TranscriptDocument?, tags: [Tag], hideFillers: Bool) -> TranscriptExport? {
         guard let document else { return nil }
-        let next = Key(document: document, title: recording.title, tags: tags.map(\.name),
+        let next = Key(document: document, title: recording.effectiveTitle, tags: tags.map(\.name),
                        speakers: recording.sortedSpeakers.map(\.displayName), hideFillers: hideFillers)
         if next != key {
             key = next
