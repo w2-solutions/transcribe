@@ -20,6 +20,8 @@ Most feature detail is in `.claude/rules/`, split out of this file on 2026-11-30
 | UI redesign | `ui-redesign.md`, `ui-redesign-rounds.md` | The 2026-11-30 redesign: Library, tags UI, record key, transcript, Copy, Settings, Mac record control, test hooks; later rounds |
 | Voice sample groups and matching | `voice-matching.md` | "Voice sample groups", "Matching and curation by sound group" |
 | Claude access | `claude-access.md` | "Claude access (MCP)": server, pairing, helper |
+| Summaries, automatic titles and chat (designed 2026-12-03, not built) | `summaries.md`, `summaries-engine.md`, `summaries-ui.md` | Schema V8: the summary field, device records, how summaries sync, the late-upgrade backfill, the Mac's background check, Claude reading summaries; the on-device model, stub providers and summary jobs; the Summary section, automatic titles, chat, Settings → Summaries, wording and tests |
+| Sharing with other people (designed 2026-12-03, not built) | `sharing.md`, `sharing-ui.md` | Schema V9: people, rules, share zones, the owner and recipient coordinators, what is never shared; the share sheet, Settings → Sharing, Shared with me, the shared transcript, wording and tests |
 | Shortcuts, dictation, menu bar | `shortcuts-dictation.md` | "Global shortcuts and dictation", "Menu bar item" |
 | Dictation word list and boosting | `dictation-words.md` | "Word boosting", "Dictation word list": fixing a dictation, learning from fixes, the list, Undo; their tests and unverified points |
 | Mac updates | `mac-updates.md` | "Mac updates (Sparkle)", the update key, delta updates, the update end-to-end test |
