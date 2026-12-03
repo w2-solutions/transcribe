@@ -9,6 +9,9 @@ extension SummaryJobs {
         let id: UUID
         let kind: SummaryPlanner.Kind
         let how: RecordingSummary.How
+        /// The stored summary bytes when the job was chosen: the compare-and-set's `expected`. Read at the decision,
+        /// not when the job's task first runs, so a summary arriving in between is never overwritten.
+        let expected: Data?
     }
 
     /// Why a job was cancelled. None counts as a failure. A capture, the background time ending and a pre-emption by
@@ -27,7 +30,6 @@ extension SummaryJobs {
 
     func loop(id: Int) async {
         attempted = []
-        remakesThisPass = 0
         while !Task.isCancelled, loopID == id {
             guard let job = await nextJob() else { break }
             await perform(job)
@@ -45,8 +47,8 @@ extension SummaryJobs {
 
     /// The next job: requests by hand first (whenever the provider is available), then, only while automatic work may
     /// run, the planner's jobs in order: opened transcripts, own recordings newest first, other devices' newest first,
-    /// then remakes (and retries by another model), at most `remakesPerPass` per pass. Arms the wake task for the
-    /// earliest dated wait.
+    /// then remakes (and retries by another model), at most `remakesPerPass` in any `remakePassGap` (the budget is
+    /// kept across passes). Arms the wake task for the earliest dated wait.
     func nextJob() async -> Job? {
         refreshCapability()
         // Nothing starts while a capture holds the microphone, nor on the iPhone out of the front (a job cancelled for
@@ -60,8 +62,8 @@ extension SummaryJobs {
                providers.current.availability().isAvailable {
                 switch r.storedSummary {
                 case .newer, .unreadable: break
-                case .none: return Job(id: id, kind: .first, how: .asked)
-                case .ready, .declined: return Job(id: id, kind: .remake, how: .asked)
+                case .none: return Job(id: id, kind: .first, how: .asked, expected: r.summaryData)
+                case .ready, .declined: return Job(id: id, kind: .remake, how: .asked, expected: r.summaryData)
                 }
             }
             asked.removeFirst()
@@ -92,7 +94,7 @@ extension SummaryJobs {
             case .wait(_, let wait): note(wait.until)
             case .run where attempted.contains(r.id): continue
             case .run(let kind):
-                let job = Job(id: r.id, kind: kind, how: .auto)
+                let job = Job(id: r.id, kind: kind, how: .auto, expected: r.summaryData)
                 if opened.contains(r.id) {
                     openedRuns.append(job)
                 } else {
@@ -108,9 +110,13 @@ extension SummaryJobs {
                 }
             }
         }
-        if remakesThisPass >= SummaryPolicy.remakesPerPass, !remakes.isEmpty {
+        if let start = remakeWindowStart, now >= start.addingTimeInterval(SummaryPolicy.remakePassGap) {
+            remakeWindowStart = nil
+            remakesInWindow = 0
+        }
+        if remakesInWindow >= SummaryPolicy.remakesPerPass, !remakes.isEmpty, let start = remakeWindowStart {
             remakes = []
-            note(now.addingTimeInterval(SummaryPolicy.remakePassGap))
+            note(start.addingTimeInterval(SummaryPolicy.remakePassGap))
         }
         armWake(earliest)
         return (openedRuns + own + others + remakes).first
@@ -121,8 +127,13 @@ extension SummaryJobs {
     func perform(_ job: Job) async {
         if job.how == .auto {
             attempted.insert(job.id)
-            if job.kind != .first { remakesThisPass += 1 }
+            if job.kind != .first {
+                if remakeWindowStart == nil { remakeWindowStart = clock.now }
+                remakesInWindow += 1
+            }
         }
+        startedJobs.append(job.id)
+        if startedJobs.count > 100 { startedJobs.removeFirst() }
         jobToken += 1
         let token = jobToken
         let task = Task { [weak self] () -> Void in await self?.execute(job, token: token) }
@@ -155,7 +166,6 @@ extension SummaryJobs {
         guard let r = try? store.recording(id) else { return }
         let input = SummaryInputs.make(r)
         let hash = input.hash
-        let expected = r.summaryData
         guard let device = store.deviceRecordID else {
             log.error("summary \(id, privacy: .public): no device id yet")
             noteFailure(id, .unavailable(.notSetUp))
@@ -176,8 +186,10 @@ extension SummaryJobs {
         let outcome: ChunkedSummariser.Outcome
         do {
             try await gate(token: token, byHand: byHand)
+            // The pinned language, else a confident guess; by hand an unpinned language is left to the model (its own
+            // `unsupportedLanguage` on the first call declines), so a wrong guess never blocks Summarise Again.
             var code = input.language
-            if code == nil { code = await Self.dominantLanguage(input) }
+            if code == nil, !byHand { code = await Self.dominantLanguage(input) }
             if let code, !provider.supports(languageCode: code) {
                 outcome = .declined(.language, method: generator.info.supportsGuidedGeneration ? .structured : .plainText)
             } else {
@@ -210,7 +222,7 @@ extension SummaryJobs {
         failures[id] = nil
         retryAt[id] = nil
         lastFailure[id] = nil
-        save(outcome.summary(by: by), outcome: outcome, job: job, expected: expected, hash: hash)
+        save(outcome.summary(by: by), outcome: outcome, job: job, expected: job.expected, hash: hash)
     }
 
     /// Writes the result (`summaries-engine.md` "Saving" and "Failures"): a ready result by compare-and-set; a
@@ -232,9 +244,11 @@ extension SummaryJobs {
                     log.notice("summary \(id, privacy: .public): declined again (\(reason.rawValue, privacy: .public)); not written")
                     return
                 }
+                // Current as the planner reads it: a summary from an older rendering is stale once a change was seen,
+                // so a declined remake of it is written (else the same remake would run at every pass).
                 let r = try store.recording(id)
                 if case .ready(let s) = r.storedSummary,
-                   !SummaryPlanner.isStale(s, currentHash: hash, changeSeen: false) {
+                   !SummaryPlanner.isStale(s, currentHash: hash, changeSeen: hashes.change(id) != nil) {
                     if job.how == .asked { askedDeclined[id] = reason }
                     log.notice("summary \(id, privacy: .public): declined (\(reason.rawValue, privacy: .public)); the ready summary stays")
                     return
@@ -377,15 +391,23 @@ extension SummaryJobs {
 
     // MARK: Language
 
-    /// The dominant language of the inputs (ISO 639-1, on-device, nothing downloaded), or nil when unsure: then the
-    /// job attempts the summary.
+    /// The dominant language of the inputs (ISO 639-1, on-device, nothing downloaded), or nil when unsure (no
+    /// language at `SummaryPolicy.languageConfidence` or more): then the job attempts the summary.
     static func dominantLanguage(_ input: SummaryInput) async -> String? {
         let text = String(input.lines.map(\.text).joined(separator: "\n").prefix(20_000))
         return await Task.detached {
             let recognizer = NLLanguageRecognizer()
             recognizer.processString(text)
-            guard let language = recognizer.dominantLanguage, language != .undetermined else { return nil }
-            return String(language.rawValue.prefix(while: { $0 != "-" }))
+            let hypotheses = recognizer.languageHypotheses(withMaximum: 2)
+            return confidentLanguage(Dictionary(uniqueKeysWithValues: hypotheses.map { ($0.key.rawValue, $0.value) }))
         }.value
+    }
+
+    /// The most likely language when its probability is at least `SummaryPolicy.languageConfidence`, as ISO 639-1
+    /// (the region or script cut off); nil when unsure or undetermined.
+    nonisolated static func confidentLanguage(_ hypotheses: [String: Double]) -> String? {
+        guard let (code, p) = hypotheses.max(by: { $0.value < $1.value }),
+              p >= SummaryPolicy.languageConfidence, code != NLLanguage.undetermined.rawValue else { return nil }
+        return String(code.prefix(while: { $0 != "-" }))
     }
 }

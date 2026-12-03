@@ -169,6 +169,34 @@ struct SummaryJobsTests {
         #expect(await s.app.coordinator.exclusiveAcquisitions == 1, "the jobs never took it")
     }
 
+    @Test func jobsRunInTheDesignedOrder() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        // A stale summary whose remake is due.
+        let remade = try s.record(ago: 600)
+        await s.jobs.drain()
+        try s.rename(remade, to: "Karan")
+        await s.jobs.drain()
+        s.clock.advance(121)
+        // Nothing starts while a capture holds the microphone, so the whole backlog is in place before the first pick.
+        let owner = s.jobs.captureOwner
+        s.jobs.captureOwner = { .meeting }
+        let other = try s.record(other: true, ago: 5)   // the newest, but another device's
+        let ownNewest = try s.record(ago: 10)
+        let ownOlder = try s.record(ago: 20)
+        let opened = try s.record(ago: 30)
+        let asked = try s.record(ago: 40)
+        s.jobs.transcriptOpened(opened)
+        s.jobs.summariseNow(asked)
+        await s.jobs.drain()
+        #expect(s.jobs.startedJobs == [remade])
+        s.jobs.captureOwner = owner
+        await s.jobs.drain()
+        #expect(Array(s.jobs.startedJobs.dropFirst()) == [asked, opened, ownNewest, ownOlder, other, remade],
+                "\(s.jobs.startedJobs.map { $0.uuidString.prefix(4) })")
+    }
+
     @Test func oneJobAtATime() async throws {
         let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
             contextSize: 8192, callDelay: .milliseconds(20))))
@@ -214,10 +242,40 @@ struct SummaryJobsTests {
         s.jobs.summariseNow(c)
         #expect(await wp3WaitFor(.seconds(600)) { s.jobs.heldNow == .hot })
         #expect(try s.recording(c).summaryData == nil)
+        // The heat notification wakes it (no pump by hand).
         s.conditions.thermal = .nominal
-        s.jobs.pump()
+        s.conditions.changed()
+        #expect(await wp3WaitFor(.seconds(60)) { (try? s.recording(c).summaryData) != nil }, "\(s.diagnostics())")
+    }
+
+    @Test func lowPowerEndingResumesAutomaticJobsByItself() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        s.conditions.lowPower = true
+        let id = try s.record()
         await s.jobs.drain()
-        #expect(try s.recording(c).summaryData != nil)
+        #expect(try s.recording(id).summaryData == nil)
+        #expect(s.jobs.wakeAt == nil, "nothing dated wakes it")
+        // Only the Low Power Mode notification: no pump, no drain.
+        s.conditions.lowPower = false
+        s.conditions.changed()
+        #expect(await wp3WaitFor(.seconds(60)) { (try? s.recording(id).summaryData) != nil }, "\(s.diagnostics())")
+    }
+
+    @Test func theSpeechModelsBecomingReadyStartsTheBacklog() async throws {
+        let latch = OpenLatch()
+        let s = try SummaryApp(beforePrepareStage: { _ in await latch.wait() })
+        defer { s.cleanUp() }
+        await s.app.onLaunch()
+        #expect(await wp3WaitFor(.seconds(60)) { s.app.models.status == .preparing })
+        let id = try s.record()
+        await s.jobs.drain()
+        #expect(try s.recording(id).summaryData == nil, "the models' setup counts as busy")
+        #expect(s.jobs.status(of: try s.recording(id)) == .held(.busy))
+        // Only `onReady`: no pump, no drain.
+        latch.open()
+        #expect(await wp3WaitFor(.seconds(60)) { (try? s.recording(id).summaryData) != nil }, "\(s.diagnostics())")
     }
 
     @Test func iPhoneStartsOnlyInFrontAndBackgroundExpiryRequeues() async throws {
@@ -260,6 +318,7 @@ struct SummaryJobsTests {
         #expect(s.jobs.retryAt[id] == s.clock.date.addingTimeInterval(60))
         #expect(s.jobs.status(of: try s.recording(id)) == .failed(.unknown, canRetry: true))
         #expect(s.jobs.wakeAt == s.clock.date.addingTimeInterval(60))
+        #expect(abs(milliseconds(try #require(s.sleeper.requests.last)) - 60_050) <= 2, "\(s.sleeper.requests)")
         #expect(try s.recording(id).summaryData == nil, "a transient failure writes nothing")
         let runs = s.jobs.jobsRun
         await s.jobs.drain()
@@ -488,6 +547,7 @@ struct SummaryJobsTests {
         await s.jobs.drain()
         #expect(s.jobs.wakeAt == s.clock.date.addingTimeInterval(120))
         #expect(s.sleeper.pending == 1)
+        #expect(abs(milliseconds(try #require(s.sleeper.requests.last)) - 120_050) <= 2, "\(s.sleeper.requests)")
         s.clock.advance(121)
         s.sleeper.fire()   // nothing else pumps: the wake task does
         #expect(await wp3WaitFor(.seconds(600)) { (try? s.recording(id).summaryData) != first })
@@ -573,18 +633,215 @@ struct SummaryJobsTests {
         let runs = s.jobs.jobsRun
         #expect(runs == 7)
         s.clock.advance(121)
-        // Saves no longer pump at once, so this drain is one pass.
-        s.jobs.hashes.delay = .seconds(3_600)
+        // Each remake's own write is hashed again and pumps (the hash delay stays zero), so passes follow one another;
+        // the budget holds across them.
         await s.jobs.drain()
         #expect(s.jobs.jobsRun == runs + 5, "ran \(s.jobs.jobsRun - runs)")
+        for _ in 0..<3 {
+            s.jobs.pump()
+            await s.jobs.drain()
+        }
+        #expect(s.jobs.jobsRun == runs + 5, "more triggers before the gap run nothing more")
         let stale = try ids.filter { id in
             guard let summary = try s.stored(id).summary else { return true }
             return summary.by.inputs != (try s.hash(id))
         }
         #expect(stale.count == 2, "stale \(stale.count) wake \(String(describing: s.jobs.wakeAt))")
         #expect(s.jobs.wakeAt == s.clock.date.addingTimeInterval(SummaryPolicy.remakePassGap))
-        await s.jobs.hashes.settle()
+        #expect(abs(milliseconds(try #require(s.sleeper.requests.last)) - 60_050) <= 2, "\(s.sleeper.requests)")
+        s.clock.advance(59)
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == runs + 5)
+        s.clock.advance(2)
+        s.sleeper.fire()   // the wake task pumps
+        #expect(await wp3WaitFor(.seconds(60)) { s.jobs.jobsRun == runs + 7 }, "\(s.diagnostics())")
         await s.jobs.drain()
         #expect(s.jobs.jobsRun == runs + 7)
+    }
+
+    // MARK: Review fixes
+
+    @Test func aDeclinedRemakeOfAnOlderRenderingIsWrittenAndNotRepeated() async throws {
+        let refuse = JobFlag()
+        let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
+            contextSize: 8192, responder: { request in
+                refuse.isOn ? .fail(.refusal) : ScriptedTextGenerator.defaultReply(request)
+            })))
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.settings.autoSummaries = false
+        let id = try s.record()
+        let old = try s.foreignSummary(id, inputs: "h1:older", inputsVersion: SummaryInput.version - 1)
+        try s.store(old, on: id)
+        s.app.settings.autoSummaries = true
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == 0, "an older rendering is not stale until an input change is seen")
+        try s.rename(id, to: "Karan")
+        await s.jobs.drain()
+        s.clock.advance(121)
+        refuse.set(true)
+        await s.jobs.drain()
+        guard case .declined(let d) = try s.stored(id) else { Issue.record("the declined remake was not written"); return }
+        #expect(d.by.inputs == (try s.hash(id)))
+        #expect(d.by.inputsVersion == SummaryInput.version)
+        let requests = await s.generator.requests.count
+        let runs = s.jobs.jobsRun
+        s.clock.advance(600)
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == runs, "the remake does not repeat")
+        #expect(await s.generator.requests.count == requests)
+    }
+
+    @Test func aSummaryArrivingBeforeTheJobsFirstLineIsKept() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        let isBusy = s.jobs.isBusy
+        s.jobs.isBusy = { true }   // holds automatic jobs while the recording is set up
+        let id = try s.record()
+        await s.jobs.drain()
+        s.jobs.isBusy = isBusy
+        // The planner picks the first summary while there is none...
+        let job = try #require(await s.jobs.nextJob())
+        #expect(job.id == id && job.kind == .first && job.expected == nil)
+        // ...and another device's summary is applied before the job's task runs.
+        let arrived = try s.foreignSummary(id, title: "From the iPhone")
+        try s.store(arrived, on: id)
+        await s.jobs.perform(job)
+        #expect(try s.stored(id) == .ready(arrived), "the summary that reached iCloud first stays")
+        #expect(s.jobs.failures.isEmpty)
+    }
+
+    @Test func aRemoteRenameBeforeTheFirstPassWaitsTenMinutes() async throws {
+        let cloud = FakeCloud()
+        let clock = TestClock()
+        let phone = try FakeDevice("phone", cloud: cloud, channel: CaptureChannel.iphone, clock: clock)
+        let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, clock: clock, platform: .mac)
+        defer { phone.cleanup(); mac.cleanup() }
+        let id = try phone.record([SyncVoices.karan(1), SyncVoices.liam(2)])
+        await phone.sync.enable()
+        await mac.sync.enable()
+        await settle([phone, mac])
+        let first = summaryJobs(on: mac)
+        await first.drain()
+        #expect(mac.recording(id)?.summaryData != nil)
+        await settle([phone, mac])
+        first.hashes.stopObserving()
+        // A relaunch where no pass gets past its guards (the switch is off): nothing is hashed yet.
+        mac.settings.autoSummaries = false
+        let jobs = summaryJobs(on: mac)
+        await jobs.drain()
+        #expect(jobs.hashes.entry(id) == nil)
+        _ = try phone.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Liam"), remember: false)
+        await settle([phone, mac])
+        await jobs.hashes.settle()
+        let changedAt = clock.date
+        #expect(jobs.hashes.change(id) == .init(origin: .remote, at: changedAt), "the summary's own hash stands in")
+        mac.settings.autoSummaries = true
+        await jobs.drain()
+        #expect(jobs.jobsRun == 0)
+        #expect(jobs.wakeAt == changedAt.addingTimeInterval(600))
+    }
+
+    @Test func theLanguageGuessDeclinesOnlyWhenConfident() {
+        #expect(SummaryJobs.confidentLanguage([:]) == nil)
+        #expect(SummaryJobs.confidentLanguage(["en": 0.6, "da": 0.3]) == nil)
+        #expect(SummaryJobs.confidentLanguage(["da": 0.95, "en": 0.04]) == "da")
+        #expect(SummaryJobs.confidentLanguage(["zh-Hans": 0.9]) == "zh")
+        #expect(SummaryJobs.confidentLanguage(["und": 0.99]) == nil)
+    }
+
+    @Test func summariseAgainLeavesAnUnpinnedLanguageToTheModel() async throws {
+        let provider = FakeLanguageProvider(supportedLanguages: ["da"],
+                                            generator: ScriptedTextGenerator(contextSize: 8192))
+        let s = try SummaryApp(provider: provider)
+        defer { s.cleanUp() }
+        await s.launch()
+        let id = try s.record()
+        #expect(try s.recording(id).languageRaw == nil)
+        await s.jobs.drain()
+        // The English conversation is guessed confidently, and this model does not take English: declined at once.
+        guard case .declined(let d) = try s.stored(id) else { Issue.record("not declined"); return }
+        #expect(d.declined == .language)
+        #expect(await s.generator.requests.isEmpty)
+        // By hand the guess is not used: the model decides (the fake takes it).
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        guard case .ready(let made) = try s.stored(id) else { Issue.record("by hand was blocked by the guess"); return }
+        #expect(made.by.how == .asked)
+    }
+
+    @Test func theCapabilityReachesTheDeviceRecordAtLaunch() async throws {
+        let s = try SummaryApp(arguments: [LaunchConfig.argShowModelProviders])
+        defer { s.cleanUp() }
+        let writes = SaveCounter(context: s.context, entity: "LibraryDevice")
+        defer { writes.stop() }
+        await s.launch()
+        let deviceID = try #require(s.store.deviceRecordID)
+        func row() -> LibraryDevice? { try? s.store.deviceRow(deviceID) }
+        #expect(row()?.summarizerRaw == SummarizerState.ready.rawValue)
+        #expect(row()?.summaryModel == s.generator.info.modelID)
+        #expect(writes.saves == 1, "the launch write carries the capability")
+        s.app.settings.autoSummaries = false
+        #expect(await wp3WaitFor(.seconds(60)) { row()?.summarizerRaw == SummarizerState.off.rawValue })
+        s.app.settings.autoSummaries = true
+        #expect(await wp3WaitFor(.seconds(60)) { row()?.summarizerRaw == SummarizerState.ready.rawValue })
+        s.app.settings.languageProvider = .localServer
+        #expect(await wp3WaitFor(.seconds(60)) {
+            row()?.summarizerRaw == SummarizerState.unsupported.rawValue && row()?.summaryModel == nil
+        })
+    }
+
+    @Test func aRecordingDeletedDuringItsJobIsDroppedWithoutFailure() async throws {
+        let busy = JobFlag()
+        let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
+            contextSize: 8192, responder: { request in
+                if request.purpose == .notes { busy.set(true) }
+                return ScriptedTextGenerator.defaultReply(request)
+            })))
+        defer { s.cleanUp() }
+        await s.launch()
+        let isBusy = s.jobs.isBusy
+        s.jobs.isBusy = { busy.isOn || isBusy() }
+        let id = try s.record()
+        s.jobs.pump()
+        #expect(await wp3WaitFor(.seconds(60)) { s.jobs.heldNow == .busy })
+        try s.store.delete(id: id)
+        busy.set(false)
+        s.jobs.isBusy = isBusy
+        s.jobs.pump()
+        await s.jobs.drain()
+        #expect((try? s.store.recording(id)) == nil)
+        #expect(s.jobs.failures.isEmpty && s.jobs.retryAt.isEmpty, "a deleted recording is no failure")
+        #expect(s.jobs.jobsRun == 1)
+    }
+
+    @Test func noDeviceIDYetBacksOffAsATransientFailure() async throws {
+        let s = try SummaryApp(installID: "")
+        defer { s.cleanUp() }
+        await s.launch()
+        #expect(s.store.deviceRecordID == nil)
+        let id = try s.record()
+        await s.jobs.drain()
+        #expect(s.jobs.failures[id] == 1)
+        #expect(s.jobs.retryAt[id] == s.clock.date.addingTimeInterval(60))
+        #expect(try s.recording(id).summaryData == nil, "nothing written")
+        #expect(await s.generator.requests.isEmpty)
+    }
+
+    @Test func iPhoneByHandWaitsForTheFront() async throws {
+        let s = try SummaryApp(platform: .iPhone, phased: true)
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.followActivity(.background)
+        let id = try s.record()
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == 0, "by hand included, nothing starts out of the front")
+        #expect(s.jobs.asked == [id], "the request stays in line")
+        await s.app.onPhase(.active)
+        #expect(await wp3WaitFor(.seconds(60)) { (try? s.recording(id).summaryData) != nil }, "\(s.diagnostics())")
+        guard case .ready(let made) = try s.stored(id) else { Issue.record("no summary"); return }
+        #expect(made.by.how == .asked)
     }
 }

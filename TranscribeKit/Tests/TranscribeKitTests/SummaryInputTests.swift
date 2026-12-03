@@ -85,6 +85,15 @@ struct SummaryInputTests {
         #expect(input.hash == "h1:0dfea9ccc68090719dc9b1a071ff0881")
     }
 
+    @Test func theSourceRendersOffTheMainActor() async throws {
+        let f = try Fixture()
+        let source = SummaryInputs.source(f.recording)
+        // The hash cache decodes and renders off the main actor: the same lines and hash as the golden.
+        let input = await Task.detached { SummaryInputs.make(source) }.value
+        #expect(input.text == Self.goldenText)
+        #expect(input.hash == "h1:0dfea9ccc68090719dc9b1a071ff0881")
+    }
+
     @Test func fillerWordsAreAlwaysRemovedWhateverTheSetting() throws {
         let withFillers = try Fixture()
         let without = try Fixture(turns: [

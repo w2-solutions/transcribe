@@ -53,6 +53,67 @@ final class ManualSleeper: Sendable {
     }
 }
 
+/// A gate that holds every waiter until the test opens it, and stays open after.
+final class OpenLatch: Sendable {
+    private let state = Mutex<(open: Bool, waiters: [CheckedContinuation<Void, Never>])>((false, []))
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let open = state.withLock { s -> Bool in
+                if !s.open { s.waiters.append(c) }
+                return s.open
+            }
+            if open { c.resume() }
+        }
+    }
+
+    func open() {
+        let all = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.open = true
+            defer { s.waiters = [] }
+            return s.waiters
+        }
+        for c in all { c.resume() }
+    }
+}
+
+/// A count shared between a notification handler and the test.
+final class SharedCount: Sendable {
+    private let value = Mutex(0)
+    var value_: Int { value.withLock { $0 } }
+    func add() { value.withLock { $0 += 1 } }
+}
+
+/// Counts the saves of a context that touched an entity.
+@MainActor
+final class SaveCounter {
+    private let count = SharedCount()
+    private var observer: (any NSObjectProtocol)?
+    var saves: Int { count.value_ }
+
+    init(context: ModelContext, entity: String) {
+        let key = ModelContext.NotificationKey.self
+        let count = self.count
+        observer = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: context,
+                                                          queue: nil) { note in
+            let info = note.userInfo ?? [:]
+            let ids = (info[key.insertedIdentifiers.rawValue] as? [PersistentIdentifier] ?? [])
+                + (info[key.updatedIdentifiers.rawValue] as? [PersistentIdentifier] ?? [])
+            if ids.contains(where: { $0.entityName == entity }) { count.add() }
+        }
+    }
+
+    func stop() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+    }
+}
+
+/// A duration in milliseconds.
+func milliseconds(_ d: Duration) -> Double {
+    Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15
+}
+
 /// A background bridge whose short tasks the test ends (`expire()`), as iOS ends one.
 final class SummaryTaskBridge: BackgroundTaskBridge, Sendable {
     private let state = Mutex<(names: [String], expiries: [@Sendable () -> Void], ended: Int)>(([], [], 0))
@@ -109,7 +170,8 @@ final class SummaryApp {
     var context: ModelContext { app.container.mainContext }
 
     init(platform: DevicePlatform = .mac, provider: FakeLanguageProvider? = nil, arguments: [String] = [],
-         syncTransport: (any SyncTransport)? = nil, phased: Bool = false) throws {
+         syncTransport: (any SyncTransport)? = nil, phased: Bool = false, installID: String = "summary-app",
+         beforePrepareStage: (@Sendable (PrepareStage) async -> Void)? = nil) throws {
         let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting] + arguments,
                                   environment: [:])
         let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
@@ -120,8 +182,9 @@ final class SummaryApp {
         var phase: (@MainActor () -> AppPhase)?
         if phased { phase = { @MainActor in AppPhase.active } }
         let app = try AppEnvironment(config: config,
-                                     engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
-                                     background: bridge, deviceIdentity: FixedDeviceIdentity("summary-app"), seeder: nil,
+                                     engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script),
+                                                              beforeStage: beforePrepareStage),
+                                     background: bridge, deviceIdentity: FixedDeviceIdentity(installID), seeder: nil,
                                      syncTransport: syncTransport, activityPhase: phase,
                                      alwaysOnInThisBuild: false, paths: paths, defaults: UserDefaults(suiteName: suite)!,
                                      platform: platform, languageProvider: provider, summaryConditions: conditions,
@@ -173,10 +236,11 @@ final class SummaryApp {
 
     /// A summary as another device made it, for the current inputs (or `inputs`).
     func foreignSummary(_ id: UUID, provider: String = "apple", model: String = "apple.core3", declined: Bool = false,
-                        inputs: String? = nil, title: String = "From elsewhere") throws -> RecordingSummary {
+                        inputs: String? = nil, inputsVersion: Int = SummaryInput.version,
+                        title: String = "From elsewhere") throws -> RecordingSummary {
         let by = RecordingSummary.Provenance(device: UUID(), channel: CaptureChannel.iphone, provider: provider,
-                                             model: model, inputs: try inputs ?? hash(id), promptVersion: 1,
-                                             madeAt: clock.date, how: .auto)
+                                             model: model, inputs: try inputs ?? hash(id), inputsVersion: inputsVersion,
+                                             promptVersion: 1, madeAt: clock.date, how: .auto)
         return declined ? .declined(.refused, method: .structured, by: by)
             : .ready(title: title, overview: "Made elsewhere.", method: .structured, by: by)
     }

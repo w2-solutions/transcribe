@@ -15,10 +15,15 @@ public enum SummaryPolicy {
     public static let handoffWait: TimeInterval = 30 * 60
     /// On the iPhone and iPad, automatic jobs cover the recordings of the last 30 days; older ones run when opened.
     public static let handheldWindow: TimeInterval = 30 * 24 * 3600
-    /// At most this many remakes (and retries by another model) run in one pass of the loop.
+    /// At most this many remakes (and retries by another model) start in any `remakePassGap`, however many passes
+    /// run meanwhile (a rename of a frequent speaker remakes that person's summaries gradually).
     public static let remakesPerPass = 5
-    /// When a pass left remakes undone, the wake task pumps again after this long.
+    /// The remake budget's window: once `remakesPerPass` started, the rest wait until this long after the first of
+    /// them started, and the wake task pumps then.
     public static let remakePassGap: TimeInterval = 60
+    /// The language pre-check declines only when the guessed language is at least this likely; below it the job
+    /// attempts the summary and the model decides.
+    public static let languageConfidence = 0.8
     /// A saved input change is hashed again this long after the last save that touched the recording (coalesced).
     public static let hashRecomputeDelay: Duration = .seconds(2)
     /// The waits after 1, 2, 3 and 4 or more transient failures in a row: 1 min, 10 min, 1 h, then 6 h.

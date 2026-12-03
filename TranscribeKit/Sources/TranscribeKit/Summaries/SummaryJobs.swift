@@ -82,7 +82,13 @@ public final class SummaryJobs {
     @ObservationIgnored var backgroundToken: BackgroundToken?
     /// Recordings this pass already ran automatically (a pass never runs one twice).
     @ObservationIgnored var attempted: Set<UUID> = []
-    @ObservationIgnored var remakesThisPass = 0
+    /// The remake budget, kept across passes (a pass starts at every trigger, and each remake's own write is one):
+    /// when the first remake of the window started, and how many started since. At most `SummaryPolicy.remakesPerPass`
+    /// start in any `SummaryPolicy.remakePassGap`.
+    @ObservationIgnored var remakeWindowStart: Date?
+    @ObservationIgnored var remakesInWindow = 0
+    /// Tests: the recordings whose jobs started, in order (the last 100).
+    @ObservationIgnored var startedJobs: [UUID] = []
     /// What holds the job in flight at its gate, if anything.
     @ObservationIgnored var heldNow: SummaryHold?
     @ObservationIgnored var waiters: [CheckedContinuation<Void, Never>] = []

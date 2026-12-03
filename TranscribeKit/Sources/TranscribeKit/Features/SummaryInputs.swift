@@ -7,14 +7,36 @@ import TranscribeCore
 /// language (nil when automatic). The title is not an input.
 @MainActor public enum SummaryInputs {
     /// What a turn prints as when the recording has no speaker with its key, or the turn has none. Fixed English.
-    public static let unknownSpeakerName = "Speaker"
+    public nonisolated static let unknownSpeakerName = "Speaker"
+
+    /// What the inputs are made from, read from a recording on the main actor without decoding anything: the
+    /// transcript's JSON, the pinned language and each speaker's printed name by key. `make(_:)` on a `Source` does
+    /// the decoding and rendering anywhere, so the hash cache can do it off the main actor.
+    public struct Source: Sendable {
+        public var transcriptData: Data?
+        public var language: String?
+        /// The printed name of each speaker key (the first speaker with a key wins, as before).
+        public var names: [String: String]
+    }
+
+    /// The cheap part, on the main actor: reads stored values and the speakers, decodes nothing.
+    public static func source(_ r: Recording) -> Source {
+        var names: [String: String] = [:]
+        for s in r.speakers where names[s.key] == nil { names[s.key] = name(s) }
+        return Source(transcriptData: r.transcriptData, language: r.languageRaw, names: names)
+    }
+
+    /// The expensive part (the transcript's JSON decoded, every turn rendered), callable off the main actor.
+    public nonisolated static func make(_ source: Source) -> SummaryInput {
+        let transcript = source.transcriptData.flatMap { try? TranscriptDocument.decode($0) }
+        let turns = (transcript?.turns ?? []).map { turn -> (speaker: String, text: String) in
+            (speaker: turn.effectiveSpeakerKey.flatMap { source.names[$0] } ?? unknownSpeakerName, text: turn.text)
+        }
+        return SummaryInput.make(turns: turns, language: source.language)
+    }
 
     public static func make(_ r: Recording) -> SummaryInput {
-        let byKey = Dictionary(r.speakers.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        let turns = (r.transcript?.turns ?? []).map { turn -> (speaker: String, text: String) in
-            (speaker: turn.effectiveSpeakerKey.flatMap { byKey[$0] }.map(name) ?? unknownSpeakerName, text: turn.text)
-        }
-        return SummaryInput.make(turns: turns, language: r.languageRaw)
+        make(source(r))
     }
 
     /// The recording's eligibility, from its no-speech flag and its inputs.

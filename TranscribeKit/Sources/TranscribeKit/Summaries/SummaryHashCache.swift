@@ -4,13 +4,17 @@ import TranscribeCore
 
 /// Each recording's current summary inputs hash, kept in memory (`summaries-engine.md` "Staleness, by hashing").
 ///
-/// A hash is computed once per launch (the inputs are built on the main actor, the hashing runs off it) unless a save
-/// touches the recording: a `ModelContext.didSave` observer marks every recording a save touched (a `Recording`, a
-/// `RecordingSpeaker`, or a `VoiceProfile` through its speakers) and hashes them again 2 s after the last such save,
-/// coalesced. When the new hash differs from the old one it stamps an input change with its origin: remote when sync
-/// was applying what came from iCloud at every save in the window (`SyncCoordinator.isApplyingRemote`), else local.
-/// Only a real input change counts, so a summary arriving (or written here) never triggers a remake. A recording
-/// waiting to be hashed again is "dirty": the jobs leave it alone until then.
+/// A hash is computed once per launch unless a save touches the recording. Only cheap stored values are read on the
+/// main actor (`SummaryInputs.source`); the transcript's JSON is decoded, the lines rendered and the hash computed off
+/// it. A `ModelContext.didSave` observer marks every recording a save touched (a `Recording`, a `RecordingSpeaker`, or
+/// a `VoiceProfile` through its speakers) and hashes them again 2 s after the last such save, coalesced. When the new
+/// hash differs from the old one it stamps an input change with its origin: remote when sync was applying what came
+/// from iCloud at every save in the window (`SyncCoordinator.isApplyingRemote`), else local. With no old hash yet (no
+/// pass has hashed the recording this run) the stored summary's `by.inputs` stands in for it, when that summary was
+/// made from this build's rendering, so a remote rename seen before the first pass still waits 10 minutes. Only a
+/// real input change counts, so a summary arriving (or written here) never triggers a remake, and a new recording (no
+/// old hash, no summary) is no change. A recording waiting to be hashed again is "dirty": the jobs leave it alone
+/// until then.
 @MainActor
 final class SummaryHashCache {
     /// What the jobs read per recording.
@@ -80,13 +84,13 @@ final class SummaryHashCache {
         return e
     }
 
-    /// Fills the missing entries of these recordings (not the dirty ones): the inputs built here, hashed off the main
-    /// actor. Never stamps a change.
+    /// Fills the missing entries of these recordings (not the dirty ones): their stored values read here, the inputs
+    /// decoded, rendered and hashed off the main actor. Never stamps a change.
     func ensure(_ recordings: [Recording]) async {
         let missing = recordings.filter { entries[$0.id] == nil && !isDirty($0.id) }
         guard !missing.isEmpty else { return }
-        let inputs = missing.map { ($0.id, SummaryInputs.make($0)) }
-        let computed = await Self.hash(inputs)
+        let sources = missing.map { ($0.id, SummaryInputs.source($0)) }
+        let computed = await Self.hash(sources)
         for (id, e) in computed where entries[id] == nil && !isDirty(id) { entries[id] = e }
     }
 
@@ -147,19 +151,25 @@ final class SummaryHashCache {
         guard !batch.isEmpty else { return }
         dirty = [:]
         recomputing.formUnion(batch.keys)
-        var inputs: [(UUID, SummaryInput)] = []
+        var sources: [(UUID, SummaryInputs.Source)] = []
+        // The stored summary's `by.inputs`, when it was made from this build's rendering: the old hash when none is
+        // cached yet.
+        var summarised: [UUID: String] = [:]
         for id in batch.keys {
             guard let r = try? store.recording(id) else {
                 entries[id] = nil
                 changes[id] = nil
                 continue
             }
-            inputs.append((id, SummaryInputs.make(r)))
+            sources.append((id, SummaryInputs.source(r)))
+            if let s = r.storedSummary.summary, s.by.inputsVersion == SummaryInput.version {
+                summarised[id] = s.by.inputs
+            }
         }
-        let computed = await Self.hash(inputs)
+        let computed = await Self.hash(sources)
         let now = clock.now
         for (id, e) in computed {
-            if let old = entries[id], old.hash != e.hash, let origin = batch[id] {
+            if let origin = batch[id], let old = entries[id]?.hash ?? summarised[id], old != e.hash {
                 changes[id] = SummaryPlanner.InputChange(origin: origin, at: now)
             }
             entries[id] = e
@@ -168,10 +178,13 @@ final class SummaryHashCache {
         onRecomputed()
     }
 
-    /// The hashes and word counts of these inputs, computed off the main actor.
-    private static func hash(_ inputs: [(UUID, SummaryInput)]) async -> [(UUID, Entry)] {
+    /// The inputs of these sources decoded and rendered, and their hashes and word counts, all off the main actor.
+    private static func hash(_ sources: [(UUID, SummaryInputs.Source)]) async -> [(UUID, Entry)] {
         await Task.detached {
-            inputs.map { ($0.0, Entry(hash: $0.1.hash, words: $0.1.wordCount)) }
+            sources.map { id, source in
+                let input = SummaryInputs.make(source)
+                return (id, Entry(hash: input.hash, words: input.wordCount))
+            }
         }.value
     }
 }
