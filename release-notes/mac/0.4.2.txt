@@ -1,0 +1,11 @@
+Dictation now has a word list, for names and terms it tends to mishear. You'll find it in Settings → Shortcuts, under Dictation words, where you can add a word by hand or delete one.
+
+Edit → Copy Last Dictation… now opens your last dictation so you can fix a misheard word before you copy it. Transcribe can learn the word from your fix. It asks before it starts learning, and you can turn "Learn from my fixes" on or off in Settings → Shortcuts. When it learns a word, a notice says so; click the notice to undo it.
+
+Dictation on this Mac now leans towards the words on your list.
+
+With Sync with iCloud on, your word list syncs through iCloud. What you dictate is never saved or synced.
+
+This update is a larger download than usual, once: Transcribe now includes a second speech model for the word list.
+
+Update Transcribe on every device that syncs with iCloud. Once a device has 0.4.2, its library can't be opened by an older version.
