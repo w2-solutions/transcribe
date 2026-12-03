@@ -24,7 +24,7 @@ import TranscribeCore
     /// The cheap part, on the main actor: reads stored values and the speakers, decodes nothing.
     public static func source(_ r: Recording) -> Source {
         var names: [String: String] = [:]
-        for s in r.speakers.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where names[s.key] == nil {
+        for s in r.speakersByID where names[s.key] == nil {
             names[s.key] = name(s)
         }
         return Source(transcriptData: r.transcriptData, language: r.languageRaw, names: names)

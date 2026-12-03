@@ -1646,8 +1646,19 @@ public extension TranscribeSchemaV8.Recording {
     var isTitleAuto: Bool { title == nil && autoTitle != nil }
     /// What `summaryData` holds (`RecordingSummary.read`).
     var storedSummary: StoredSummary { RecordingSummary.read(summaryData) }
-    var sortedSpeakers: [RecordingSpeaker] { speakers.sorted { $0.ordinal < $1.ordinal } }
-    func speaker(_ key: SpeakerKey) -> RecordingSpeaker? { speakers.first { $0.key == key } }
+    /// Ordinal order; speakers with the same ordinal by smallest id, so the order never depends on the store's.
+    var sortedSpeakers: [RecordingSpeaker] {
+        speakers.sorted { ($0.ordinal, $0.id.uuidString) < ($1.ordinal, $1.id.uuidString) }
+    }
+    /// The speakers by smallest id. When several share a key (two devices separated the recording again at once, and
+    /// sync kept both new sets), the first one with that key is the one `speaker(_:)` returns: every place that turns
+    /// a key into a speaker (naming, the transcript, copied text, the summary's inputs) takes it from here, so they
+    /// agree with each other and on every device.
+    var speakersByID: [RecordingSpeaker] { speakers.sorted { $0.id.uuidString < $1.id.uuidString } }
+    /// The speaker that names `key`: the one with the smallest id when several share it (see `speakersByID`).
+    func speaker(_ key: SpeakerKey) -> RecordingSpeaker? {
+        speakers.filter { $0.key == key }.min { $0.id.uuidString < $1.id.uuidString }
+    }
     /// Speakers that still need a name (unnamed or suggested) with ≥ 3 s clean speech.
     var speakersNeedingName: [RecordingSpeaker] {
         sortedSpeakers.filter { ($0.label == .unnamed || $0.label == .suggested) && $0.cleanSeconds >= MatchPolicy.default.minIdentifySeconds }

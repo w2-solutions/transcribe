@@ -386,6 +386,29 @@ extension SyncSuites {
             #expect(phoneJobs.jobsRun + macJobs.jobsRun == runs, "a summary is remade again and again")
             #expect(p.mac.recording(id)?.storedSummary.summary?.by.inputs == hash)
             expectConverged(p.devices)
+
+            // Renaming that speaker on either device renames the one the inputs read (the smallest id, as everywhere a
+            // key is resolved), so the inputs change and the summary is remade with the new name on both.
+            for (d, name) in [(p.mac, "Sam"), (p.phone, "Tom")] {
+                let before = try Self.hash(d, id)
+                _ = try d.store.nameSpeaker(recordingID: id, key: "S1", as: .newPerson(name: name), remember: false)
+                let renamed = try #require(d.recording(id))
+                #expect(renamed.speaker("S1")?.id == first.id, "naming resolves the key to the smallest id")
+                #expect(SummaryInputs.make(renamed).lines.first?.speaker == name)
+                let after = try Self.hash(d, id)
+                #expect(after != before, "the rename changed the inputs")
+                await p.settleBoth()
+                #expect(try Self.hash(p.phone, id) == after && Self.hash(p.mac, id) == after)
+                for _ in 0..<3 {
+                    p.clock.advance(SummaryPolicy.remoteRemakeDelay + SummaryPolicy.localRemakeDelay + 60)
+                    await phoneJobs.drain()
+                    await macJobs.drain()
+                    await p.settleBoth()
+                }
+                #expect(p.mac.recording(id)?.storedSummary.summary?.by.inputs == after, "remade with \(name)")
+                #expect(p.phone.recording(id)?.storedSummary.summary?.by.inputs == after)
+                expectConverged(p.devices)
+            }
         }
 
         // MARK: Retry once by another model

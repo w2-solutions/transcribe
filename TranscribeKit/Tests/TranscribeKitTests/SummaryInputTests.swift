@@ -163,6 +163,50 @@ struct SummaryInputTests {
         #expect(SummaryInputs.make(f.recording).hash == SummaryInputs.make(composed.recording).hash)
     }
 
+    /// Two speakers on one key (two devices separated the recording again at once and sync kept both sets): the one
+    /// with the smallest id names it, whatever order the store holds them in, and naming, the transcript, copied text
+    /// and the summary's inputs all take that same one (M11 review).
+    @Test(arguments: [false, true], [false, true])
+    func twoSpeakersOnOneKeyResolveToTheSmallestIDWhateverTheOrder(duplicateIsSmaller: Bool, duplicateFirst: Bool) throws {
+        let f = try Fixture()
+        let context = f.container.mainContext
+        let original = try #require(f.recording.speakers.first { $0.key == "S1" })
+        // The original keeps its random id; the duplicate's is below or above every possible one.
+        let id = duplicateIsSmaller ? UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+                                    : UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!
+        let bo = VoiceProfile(name: "Bo", colourSlot: 2, embeddingModelKey: "test", now: Self.start)
+        context.insert(bo)
+        let duplicate = RecordingSpeaker(id: id, key: "S1", ordinal: original.ordinal, colourSlot: 0)
+        duplicate.profile = bo
+        duplicate.label = .named
+        context.insert(duplicate)
+        f.recording.speakers = duplicateFirst ? [duplicate] + f.recording.speakers : f.recording.speakers + [duplicate]
+        try context.save()
+
+        let winner = duplicateIsSmaller ? duplicate : original
+        let expected = duplicateIsSmaller ? "Bo" : "Liam"
+        #expect(f.recording.speaker("S1")?.id == winner.id)
+        #expect(SummaryInputs.make(f.recording).lines.first?.speaker == expected)
+        #expect(SummaryInputs.source(f.recording).names["S1"] == expected)
+        #expect(RecordingText.names(f.recording)("S1") == expected)
+        let view = TranscriptViewState(recording: f.recording, document: f.recording.transcript, profileNames: [:])
+        #expect(view.speaker("S1")?.name == expected)
+        #expect(view.speaker(forTurn: 0)?.name == expected)
+
+        // The same recording with the speakers the other way round renders the same lines and hash.
+        let before = SummaryInputs.make(f.recording)
+        f.recording.speakers = Array(f.recording.speakers.reversed())
+        try context.save()
+        #expect(SummaryInputs.make(f.recording) == before)
+        #expect(f.recording.speaker("S1")?.id == winner.id)
+
+        // Renaming the speaker that names the key (what naming resolves) changes the inputs.
+        try #require(f.recording.speaker("S1")).profile?.name = "Sam"
+        let renamed = SummaryInputs.make(f.recording)
+        #expect(renamed.hash != before.hash)
+        #expect(renamed.lines.first?.speaker == "Sam")
+    }
+
     @Test func aTurnsLineBreaksBecomeSpaces() {
         let input = SummaryInput.make(turns: [(speaker: "Liam", text: "First line\nsecond   line ")], language: nil)
         #expect(input.text == "Liam: First line second line")

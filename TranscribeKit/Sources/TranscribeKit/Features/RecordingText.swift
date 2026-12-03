@@ -50,7 +50,7 @@ import UniformTypeIdentifiers
 
     /// Speaker key → display name, looked up once per call.
     static func names(_ r: Recording) -> (SpeakerKey) -> String {
-        let byKey = Dictionary(r.speakers.map { ($0.key, $0.displayName) }, uniquingKeysWith: { a, _ in a })
+        let byKey = Dictionary(r.speakersByID.map { ($0.key, $0.displayName) }, uniquingKeysWith: { a, _ in a })
         return { byKey[$0] ?? unknownSpeakerName }
     }
 }
