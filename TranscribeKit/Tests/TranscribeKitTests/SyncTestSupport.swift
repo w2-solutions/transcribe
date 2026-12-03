@@ -67,9 +67,55 @@ final class FakeDevice {
         configure()
     }
 
+    /// This launch's summary jobs, its device record's heartbeat and its language provider (`startSummaries`).
+    private(set) var summaries: SummaryJobs?
+    private(set) var heartbeat: DeviceHeartbeat?
+    private(set) var provider: FakeLanguageProvider?
+    /// Whether the app is in front (read by the summary jobs; the Mac always counts as in front).
+    var inFront = true
+    /// Automatic summary work is held while this is on, as while the device records or processes (`SummaryJobs.isBusy`).
+    var summariesBusy = false
+
+    /// Starts summaries on this launch as `AppEnvironment` does: the provider (8K scripted replies unless given), the
+    /// jobs on this device's store, settings, sync and clock, and the heartbeat that writes this device's `Device` record
+    /// with what the jobs say it can do. Then the launch steps: the capability, the device record's launch write, and
+    /// `launched()`. The wake task sleeps until the test drains again (`ManualSleeper`, never fired).
+    @discardableResult
+    func startSummaries(_ provider: FakeLanguageProvider? = nil) -> SummaryJobs {
+        let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
+        let providers = LanguageProviders(onDevice: provider, settings: settings, platform: platform, showsChoice: false)
+        let heartbeat = DeviceHeartbeat(store: store, appVersion: "0.5.0")
+        let jobs = SummaryJobs(store: store, settings: settings, providers: providers, sync: sync,
+                               clock: clock.appClock, conditions: FakeAlwaysOnConditions(), platform: platform)
+        jobs.hashes.delay = .zero
+        jobs.retryWait = { _ in }
+        jobs.sleep = ManualSleeper().sleep
+        jobs.isInFront = { [weak self] in self?.inFront ?? false }
+        jobs.isBusy = { [weak self] in self?.summariesBusy ?? false }
+        jobs.onCapabilityChange = { [weak heartbeat] state, model in heartbeat?.setSummarizer(state, model: model) }
+        jobs.refreshCapability(force: true)
+        heartbeat.noteLaunch()
+        jobs.launched()
+        self.provider = provider
+        self.heartbeat = heartbeat
+        summaries = jobs
+        return jobs
+    }
+
+    /// The summary jobs (`startSummaries` first).
+    var jobs: SummaryJobs { summaries! }
+
+    /// The scripted generator of this launch's provider.
+    var generator: ScriptedTextGenerator { provider!.textGenerator }
+
     /// An app restart: unsaved changes are lost; a new transport restarts from the saved engine state. `audio`
-    /// switches audio sync on or off for the new launch (an update from or to a build without it).
+    /// switches audio sync on or off for the new launch (an update from or to a build without it). Summaries stop
+    /// with the old launch (`startSummaries` again for the new one).
     func relaunch(account: String? = nil, audio: Bool? = nil) async {
+        summaries?.hashes.stopObserving()
+        summaries = nil
+        heartbeat = nil
+        provider = nil
         sync.audio?.stop()
         context.rollback()
         if let audio { audioOn = audio }

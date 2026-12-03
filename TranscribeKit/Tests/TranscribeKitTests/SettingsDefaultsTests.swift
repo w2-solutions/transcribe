@@ -165,6 +165,22 @@ struct SettingsDefaultsTests {
 
     /// A Debug build with the real engine shares the installed app's container and defaults on the Mac: its
     /// automatic summaries are off unless switched on. Release builds, fake-engine runs and UI tests have them on.
+    /// `TRANSCRIBE_SUMMARIES=off` (fake engine and UI tests only) starts "Summarise recordings automatically" off,
+    /// without writing the key; the real app ignores it.
+    @Test func theSummariesOffHookStartsTheSwitchOff() {
+        let env = ["TRANSCRIBE_SUMMARIES": "off"]
+        for args in [[LaunchConfig.argUseFakeEngine], [LaunchConfig.argUITesting]] {
+            let config = LaunchConfig(arguments: args, environment: env)
+            #expect(!AppSettings.autoSummariesDefault(config: config, debugBuild: true), "\(args)")
+            #expect(!AppSettings.autoSummariesDefault(config: config, debugBuild: false), "\(args)")
+        }
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(AppSettings.autoSummariesDefault(config: real, debugBuild: false))
+        let defaults = Self.freshDefaults()
+        let off = AppSettings(defaults: defaults, autoSummariesDefault: false)
+        #expect(!off.autoSummaries && defaults.object(forKey: "settings.autoSummaries") == nil)
+    }
+
     @Test func autoSummariesOffInRealEngineDebug() {
         let real = LaunchConfig(arguments: [], environment: [:])
         let fakeEngine = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine], environment: [:])

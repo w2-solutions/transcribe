@@ -6,6 +6,7 @@ public enum SeedName: String, Sendable, CaseIterable {
     case karanFromIPhone   // library, with Karan's samples and his source recordings heard on an iPhone (§7)
     case voiceGroups       // library + Tom: three sound groups on this device, one on an iPad, a saved label
     case voiceGroupsCalls  // voiceGroups + a Teams call recorded with Mac audio: Tom's call group, labelled "Teams"
+    case summaries         // library + D and E, summaries of every kind, and a Mac that makes them (`Seeds`)
 }
 public enum FakeScriptName: String, Sendable, CaseIterable {
     case newVoices, knownVoices, askKaran, noSpeech, failSeparation, holdAtSeparating
@@ -18,6 +19,26 @@ public enum FakeSyncScenario: String, Sendable, CaseIterable {
     /// `remoteLibrary` with the iPhone's audio in iCloud too: each recording's blob and its marker.
     case remoteLibraryWithAudio
     case signedOut, accountSwitched, zoneRemoved, duplicateKaran, massDelete
+    /// Run with the `summaries` seed on a device that cannot make summaries (`TRANSCRIBE_LLM=ineligible`): the Mac's
+    /// `Device` record (ready, last active 2 hours ago) is in iCloud and already known here, so a recording without a
+    /// summary waits for the Mac from the first frame.
+    case summaryWaitingForMac
+    /// Run with the `empty` seed, like `remoteLibrary`: the iPhone's library is in iCloud, recording B with a summary
+    /// the Mac made, and the Mac's `Device` record (ready, active 5 minutes ago), so A and C show the Mac making theirs.
+    case summaryFromMac
+}
+/// What this device can do about summaries in a fake-engine or UI-test run (`TRANSCRIBE_SUMMARIZER`): `ready` (the fake
+/// model is available) or `unsupported` (it cannot run here, as on an iPhone 15). `TRANSCRIBE_LLM` wins when both are set.
+public enum FakeSummarizer: String, Sendable, CaseIterable {
+    case ready, unsupported
+
+    /// The fake model's behaviour this state stands for.
+    public var languageBehaviour: FakeLanguageBehaviour {
+        switch self {
+        case .ready: .available
+        case .unsupported: .ineligible
+        }
+    }
 }
 /// The network a fake-engine or UI-test run pretends to be on (`TRANSCRIBE_NETWORK`), for audio sync's network rules.
 public enum FakeNetwork: String, Sendable {
@@ -116,6 +137,8 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envLLM = "TRANSCRIBE_LLM"                    // a `FakeLanguageBehaviour` (fake engine and UI tests only)
     public static let envLLMContext = "TRANSCRIBE_LLM_CONTEXT"     // the fake model's context in tokens, 1024–65536
                                                                    // (fake engine and UI tests only)
+    public static let envSummaries = "TRANSCRIBE_SUMMARIES"        // off (fake engine and UI tests only)
+    public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -203,6 +226,15 @@ public struct LaunchConfig: Sendable, Equatable {
     /// The fake language model's context in tokens (`TRANSCRIBE_LLM_CONTEXT`, `llmContextRange`); nil = 4,096. Read
     /// only with the fake engine or `-uiTesting`.
     public var llmContext: Int?
+    /// "Summarise recordings automatically" starts off (`TRANSCRIBE_SUMMARIES=off`): its default while its key is absent
+    /// (`AppSettings.autoSummariesDefault`). Read only with the fake engine or `-uiTesting`, like `channel`; UI tests
+    /// have settings of their own and a plain fake-engine run keeps its summary keys under "fake.", so it never changes
+    /// the installed app's switch.
+    public var summariesOff: Bool
+    /// What this device can do about summaries (`TRANSCRIBE_SUMMARIZER=ready|unsupported`), played by the fake model:
+    /// when `TRANSCRIBE_LLM` is absent, `llm` takes `languageBehaviour` from it. Read only with the fake engine or
+    /// `-uiTesting`, like `channel`.
+    public var summarizer: FakeSummarizer?
     /// `-showModelProviders`: the Mac shows the hidden model picker and honours the saved provider (Liam,
     /// 2026-12-03: the stubs stay hidden until they work, reachable for testing only). Read only with the fake engine
     /// or `-uiTesting`, in DEBUG builds; Release ignores it, so a stray saved choice can never stop summaries there.
@@ -239,7 +271,10 @@ public struct LaunchConfig: Sendable, Equatable {
         alwaysOnOn = uiTesting && alwaysOn.on
         alwaysOnConsent = alwaysOn.consent
         alwaysOnBuffer = alwaysOn.buffer
-        llm = testRun ? Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:)) : nil
+        summariesOff = testRun && Self.trimmed(environment[Self.envSummaries])?.lowercased() == "off"
+        summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
+        llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
+            ?? summarizer?.languageBehaviour) : nil
         llmContext = testRun ? Self.trimmed(environment[Self.envLLMContext]).flatMap { Int($0) }.flatMap {
             Self.llmContextRange.contains($0) ? $0 : nil
         } : nil

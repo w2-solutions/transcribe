@@ -183,6 +183,37 @@ struct LaunchConfigTests {
         }
     }
 
+    /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only
+    /// with the fake engine or `-uiTesting`; the summarizer state is played by the fake model, `TRANSCRIBE_LLM` winning.
+    @Test func summaryHooks() {
+        #expect(LaunchConfig.envSummaries == "TRANSCRIBE_SUMMARIES" && LaunchConfig.envSummarizer == "TRANSCRIBE_SUMMARIZER")
+        let none = LaunchConfig(arguments: ["-uiTesting"], environment: [:])
+        #expect(!none.summariesOff && none.summarizer == nil && none.llm == nil)
+        let env = ["TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_SUMMARIZER": "unsupported"]
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(!real.summariesOff && real.summarizer == nil && real.llm == nil, "the real app ignores the hooks")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.summariesOff && c.summarizer == .unsupported && c.llm == .ineligible, "\(args)")
+        }
+        for raw in ["off", " OFF ", "Off"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIES": raw]).summariesOff, "\(raw)")
+        }
+        for bad in ["", "on", "no", "0"] {
+            #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIES": bad]).summariesOff, "\(bad)")
+        }
+        let ready = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIZER": " ready "])
+        #expect(ready.summarizer == .ready && ready.llm == .available)
+        let both = LaunchConfig(arguments: ["-uiTesting"],
+                                environment: ["TRANSCRIBE_SUMMARIZER": "unsupported", "TRANSCRIBE_LLM": "notEnabled"])
+        #expect(both.summarizer == .unsupported && both.llm == .notEnabled, "TRANSCRIBE_LLM wins")
+        for bad in ["", "Ready", "off", "ineligible"] {
+            let c = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIZER": bad])
+            #expect(c.summarizer == nil && c.llm == nil, "\(bad)")
+        }
+        #expect(FakeSummarizer.allCases.map(\.rawValue) == ["ready", "unsupported"])
+    }
+
     /// The summaries hooks (M09): `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` read only with the fake engine or
     /// `-uiTesting`; `-showModelProviders` too, in DEBUG builds.
     @Test func languageModelHooks() {

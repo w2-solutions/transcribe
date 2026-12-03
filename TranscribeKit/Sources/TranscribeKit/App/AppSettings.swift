@@ -130,9 +130,11 @@ public final class AppSettings {
     /// What "Summarise recordings automatically" reads while its key is absent: on, except in a Debug build running
     /// the real engine outside UI tests (as Sync audio's default is decided: a Debug Mac build shares its container
     /// and defaults with /Applications/Transcribe.app, whose library it must not start summarising). `debugBuild` is
-    /// the app's DEBUG flag.
+    /// the app's DEBUG flag. Off in a fake-engine or UI-test run launched with `TRANSCRIBE_SUMMARIES=off`.
     public static func autoSummariesDefault(config: LaunchConfig, debugBuild: Bool) -> Bool {
-        !debugBuild || config.useFakeEngine || config.uiTesting
+        // `TRANSCRIBE_SUMMARIES=off` (read only in fake-engine and UI-test runs) starts the switch off.
+        if config.summariesOff { return false }
+        return !debugBuild || config.useFakeEngine || config.uiTesting
     }
 
     /// Reads `alwaysOn` again from the defaults, which another copy of Transcribe on this Mac shares and may have

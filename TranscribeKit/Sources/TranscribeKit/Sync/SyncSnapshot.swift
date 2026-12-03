@@ -16,4 +16,11 @@ public enum SyncSnapshot {
         }
         return out
     }
+
+    /// Every `LibraryDevice` row as the record its own device sends (the fake scenarios put another device's record in
+    /// iCloud this way; a real device only ever sends its own), by record name, without system fields.
+    @MainActor public static func deviceRecords(_ context: ModelContext) throws -> [SyncRecord] {
+        try context.fetch(FetchDescriptor<LibraryDevice>()).map { RecordProjector.record(.device($0, isLocal: true)) }
+            .sorted { $0.id.recordName < $1.id.recordName }
+    }
 }

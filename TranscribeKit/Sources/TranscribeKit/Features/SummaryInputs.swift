@@ -15,14 +15,18 @@ import TranscribeCore
     public struct Source: Sendable, Equatable {
         public var transcriptData: Data?
         public var language: String?
-        /// The printed name of each speaker key (the first speaker with a key wins, as before).
+        /// The printed name of each speaker key. When several speakers share a key (two devices separated the
+        /// recording again at once, and sync kept both new sets), the one with the smallest id names it, so every
+        /// device renders the same lines whatever order its store returns the speakers in.
         public var names: [String: String]
     }
 
     /// The cheap part, on the main actor: reads stored values and the speakers, decodes nothing.
     public static func source(_ r: Recording) -> Source {
         var names: [String: String] = [:]
-        for s in r.speakers where names[s.key] == nil { names[s.key] = name(s) }
+        for s in r.speakers.sorted(by: { $0.id.uuidString < $1.id.uuidString }) where names[s.key] == nil {
+            names[s.key] = name(s)
+        }
         return Source(transcriptData: r.transcriptData, language: r.languageRaw, names: names)
     }
 

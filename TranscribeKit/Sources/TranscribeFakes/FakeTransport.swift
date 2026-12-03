@@ -40,6 +40,7 @@ public actor FakeTransport: SyncTransport {
     private var fetchFails = false
     private var fetchHook: (@MainActor @Sendable () async -> Void)?
     private var sendHook: (@MainActor @Sendable () async -> Void)?
+    private var pageHook: (@MainActor @Sendable (Int) async -> Void)?
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
     /// record queued again after a merged conflict until a later send.
     public private(set) var maxAttemptsPerSend = 3
@@ -80,6 +81,10 @@ public actor FakeTransport: SyncTransport {
     /// Runs once, inside the next `sendChanges` that has records to send, before they reach the server (a local edit
     /// made while a send is in flight).
     public func setSendHook(_ hook: (@MainActor @Sendable () async -> Void)?) { sendHook = hook }
+    /// Runs inside every `fetchChanges` after each page of modifications was handled and before the next page (or the
+    /// deletions and the end of the fetch) is delivered, with the page's index from 0, until set to nil: work that
+    /// lands between two pages of one fetch, such as the summary jobs between a recording and its speakers.
+    public func setPageHook(_ hook: (@MainActor @Sendable (Int) async -> Void)?) { pageHook = hook }
 
     public func signOut() async {
         account = nil
@@ -160,6 +165,10 @@ public actor FakeTransport: SyncTransport {
                 let page = Array(mods[start..<min(start + fetchPageSize, mods.count)])
                 await deliver(.fetched(modifications: page, deletions: []))
                 guard started else { return }
+                if let pageHook {
+                    await pageHook(start / max(1, fetchPageSize))
+                    guard started else { return }
+                }
                 start += fetchPageSize
             }
             if !dels.isEmpty { await deliver(.fetched(modifications: [], deletions: dels)) }

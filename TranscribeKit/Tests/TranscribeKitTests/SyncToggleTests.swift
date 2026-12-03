@@ -201,7 +201,10 @@ extension SyncSuites {
             #expect(LaunchConfig(arguments: fake, environment: [LaunchConfig.envSync: "fake:nope"]).sync == nil)
             #expect(LaunchConfig(arguments: [], environment: [LaunchConfig.envSync: "fake:fresh"]).sync == nil)   // real engine: ignored
             #expect(Set(FakeSyncScenario.allCases.map(\.rawValue)) ==
-                    ["fresh", "remoteLibrary", "remoteLibraryWithAudio", "signedOut", "accountSwitched", "zoneRemoved", "duplicateKaran", "massDelete"])
+                    ["fresh", "remoteLibrary", "remoteLibraryWithAudio", "signedOut", "accountSwitched", "zoneRemoved", "duplicateKaran", "massDelete",
+                     "summaryWaitingForMac", "summaryFromMac"])
+            #expect(LaunchConfig(arguments: fake, environment: [LaunchConfig.envSync: "fake:summaryWaitingForMac"]).sync
+                    == .summaryWaitingForMac)
         }
 
         @Test func syncEnabledDefaultsOffAndPersists() {

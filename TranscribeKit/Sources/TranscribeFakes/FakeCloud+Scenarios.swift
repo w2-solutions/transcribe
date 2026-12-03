@@ -119,13 +119,63 @@ public extension FakeCloud {
                     context.insert(state)
                 }
             }
+
+        case .summaryWaitingForMac?:
+            // The Mac that makes summaries was last active 2 hours ago. Its record is in iCloud, and this device fetched
+            // it before (the `summaries` seed holds its row): its `dv.` state row holds the system fields, so the wait
+            // shows before the first fetch too (a row counts while sync is on only once its record came from the zone).
+            let records = iPhoneRecords(clock: clock) { context, paths in
+                SeedBuilder(context: context, paths: paths).macDevice(activeAt: clock.now.addingTimeInterval(-2 * 3600))
+            }
+            let cloud = FakeCloud(accounts: [account: records])
+            return FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: true) { context, now in
+                for (i, record) in records.enumerated() {
+                    let state = SyncRecordState(recordName: record.id.recordName, type: record.id.type,
+                                                entityID: record.id.entityID, now: now)
+                    state.baseHashes = SyncSchema.hashes(record)
+                    state.systemFields = FakeCloud.systemFields(i + 1)
+                    state.pending = .none
+                    context.insert(state)
+                }
+            }
+
+        case .summaryFromMac?:
+            // The iPhone's library is in iCloud (as `remoteLibrary`); the Mac summarised B, and was active 5 minutes ago.
+            let records = iPhoneRecords(clock: clock) { context, paths in
+                try Seeds.apply(.library, context: context, paths: paths, clock: clock)
+                try Self.insertMacSummary(context, recordingID: Seeds.ID.recordingB, now: clock.now)
+                SeedBuilder(context: context, paths: paths).macDevice(activeAt: clock.now.addingTimeInterval(-5 * 60))
+            }
+            let cloud = FakeCloud(accounts: [account: records])
+            return FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: true)
         }
+    }
+
+    /// The title of the summary `summaryFromMac`'s Mac made of B.
+    static let macSummaryTitle = "Trying out the transcription app"
+
+    /// A ready summary of the recording's current inputs, made by the Mac (`Seeds.ID.macDevice`) 10 minutes before
+    /// `now`, stored as `writeSummary` stores it.
+    @MainActor private static func insertMacSummary(_ context: ModelContext, recordingID: UUID, now: Date) throws {
+        guard let r = try context.fetch(FetchDescriptor<Recording>()).first(where: { $0.id == recordingID }) else { return }
+        let by = RecordingSummary.Provenance(device: Seeds.ID.macDevice, channel: CaptureChannel.mac, provider: "apple",
+                                             model: "apple.coreAdvanced3", inputs: SummaryInputs.make(r).hash,
+                                             promptVersion: 1, madeAt: now.addingTimeInterval(-600), how: .auto)
+        let summary = RecordingSummary.ready(
+            title: macSummaryTitle, overview: "Liam checked with Karan that the transcription app works.",
+            keyPoints: ["Karan confirmed he was testing the app too."],
+            actionItems: [RecordingSummary.ActionItem(text: "Send the test results", owner: "Liam")],
+            method: .structured, by: by)
+        r.summaryData = try summary.encode()
+        r.autoTitle = r.storedSummary.autoTitle
+        try context.save()
     }
 
     // MARK: Building the other device's library
 
     /// Builds a library on a throwaway in-memory "iPhone" store (its own temporary audio folder, deleted afterwards),
-    /// stamps it with the iPhone's capture channel, and returns what that iPhone would upload.
+    /// stamps it with the iPhone's capture channel, and returns what that iPhone would upload, then any `LibraryDevice`
+    /// row the build inserted as that device's own record.
     @MainActor private static func iPhoneRecords(clock: AppClock,
                                                  _ build: (ModelContext, AppPaths) throws -> Void) -> [SyncRecord] {
         iPhoneLibrary(clock: clock, withAudio: false, build).records
@@ -160,7 +210,7 @@ public extension FakeCloud {
                     audio.append(StoredAudio(descriptor: d, data: data, created: clock.now))
                 }
             }
-            return (try SyncSnapshot.records(container.mainContext), audio)
+            return (try SyncSnapshot.records(container.mainContext) + SyncSnapshot.deviceRecords(container.mainContext), audio)
         } catch {
             assertionFailure("Building the fake iPhone library failed: \(error)")
             return ([], [])
