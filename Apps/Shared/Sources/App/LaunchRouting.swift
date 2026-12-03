@@ -7,6 +7,8 @@ import TranscribeKit
 enum ResolvedRoute: Equatable {
     case library, recording, voices, settings, models, attributions
     case transcript(UUID)
+    /// The transcript with its chat open.
+    case chat(UUID)
     case name(UUID, SpeakerKey)
     case voice(UUID)
 }
@@ -31,6 +33,9 @@ enum ResolvedRoute: Equatable {
         case .nameSpeaker(let ref, let key):
             guard let id = recordingID(ref, env: env) else { return .library }
             return .name(id, key)
+        case .chat(let ref):
+            guard let id = recordingID(ref, env: env) else { return .library }
+            return .chat(id)
         case .voice(let name):
             let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
             guard let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
@@ -65,6 +70,10 @@ enum ResolvedRoute: Equatable {
         case .attributions:
             router.path = [.settings, .attributions]
         case .transcript(let id):
+            router.showTranscript(id, replacingPath: true)
+        case .chat(let id):
+            // The transcript opens its sheet once it is on screen and ready.
+            router.chatRequest = id
             router.showTranscript(id, replacingPath: true)
         case .name(let id, let key):
             router.showTranscript(id, replacingPath: true)

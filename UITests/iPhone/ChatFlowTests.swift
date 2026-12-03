@@ -1,0 +1,201 @@
+import XCTest
+
+/// Chat with a transcript on the iPhone (`summaries-ui.md` "Decisions: chat UI"): the sheet, its messages, Stop, the
+/// suggestions, New chat, the unavailable note and the Summary section's chat button. The `summaries` seed with
+/// automatic summaries off (Library order E, D, A, B, C; `chat:2` is A, with a ready summary) and the fake model,
+/// whose chat answer is fixed and streams in four snapshots (`FakeChatSession.answer`; `TRANSCRIBE_LLM=lingering` takes
+/// 3 s a snapshot, so a test can read a part of it and press Stop; at `slow`'s 1 s the queries missed the stream). Nothing is saved: UI-test stores are in memory, and the chat lives only as long as the transcript.
+final class ChatFlowTests: FlowTestCase {
+    /// The fake model's fixed answer.
+    static let answer = "Karan said the supplier quote comes on Friday [0:04]. Liam agreed to send the drawings [0:12]."
+    static let cardA = 2
+
+    @MainActor private func launch(route: String, llm: String? = nil, seed: String = "summaries") -> XCUIApplication {
+        var environment = ["TRANSCRIBE_SUMMARIES": "off"]
+        if let llm { environment["TRANSCRIBE_LLM"] = llm }
+        let app = UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        return app
+    }
+
+    /// The transcript A with its chat open by the launch route.
+    @MainActor private func launchChat(llm: String? = nil) -> XCUIApplication {
+        let app = launch(route: "chat:\(Self.cardA)", llm: llm)
+        app.waitFor(AX.Chat.panel, timeout: 15)
+        return app
+    }
+
+    @MainActor private func ask(_ app: XCUIApplication, _ question: String) {
+        let field = app.waitFor(AX.Chat.field)
+        field.press()
+        field.typeText(question)
+        app.waitFor(AX.Chat.send).press()
+    }
+
+    /// A question shows in its bubble; the answer streams into one message (a part of it shows while it is made,
+    /// with Stop in Send's place), then reads whole and Send is back.
+    @MainActor func testAskStreamsAnAnswer() {
+        let app = launchChat(llm: "lingering")
+        app.waitFor(AX.Chat.note)
+        ask(app, "When does the quote come?")
+        let question = app.waitFor(AX.Chat.message(0))
+        Wait.value(question, equals: "user")
+        Wait.label(question, equals: "When does the quote come?")
+        let answer = app.waitFor(AX.Chat.message(1))
+        // Part of the answer, while it is still being made.
+        Wait.until(answer, "value == 'answering' AND label BEGINSWITH 'Karan'", timeout: 15)
+        let partial = answer.label
+        XCTAssertTrue(Self.answer.hasPrefix(partial) && partial.count < Self.answer.count,
+                      "A streamed part of the answer, not all of it: “\(partial)”")
+        XCTAssertTrue(app.element(AX.Chat.stop).exists, "Stop shows while answering")
+        Wait.value(answer, equals: "answer", timeout: 30)
+        Wait.label(answer, equals: Self.answer)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: AX.Chat.message(1)).count, 1,
+                       "One message grew in place")
+        XCTAssertFalse(app.element(AX.Chat.message(2)).exists, "Two messages: the question and its answer")
+        app.waitFor(AX.Chat.send)
+        XCTAssertFalse(app.element(AX.Chat.stop).exists, "Send is back once the answer is done")
+        XCTAssertFalse(app.element(AX.Chat.note).exists, "The note shows only over an empty chat")
+    }
+
+    /// Stop keeps what was said so far, marked stopped, and the answer never grows after it.
+    @MainActor func testStopKeepsThePartialAnswer() {
+        let app = launchChat(llm: "lingering")
+        ask(app, "What did Karan say?")
+        let answer = app.waitFor(AX.Chat.message(1))
+        Wait.until(answer, "value == 'answering' AND label BEGINSWITH 'Karan'", timeout: 15)
+        app.waitFor(AX.Chat.stop).press()
+        Wait.value(answer, equals: "stopped")
+        let kept = answer.label
+        XCTAssertFalse(kept.isEmpty, "The partial answer stays")
+        XCTAssertTrue(Self.answer.hasPrefix(kept) && kept.count < Self.answer.count,
+                      "Only the part said before Stop: “\(kept)”")
+        app.waitFor(AX.Chat.send)
+        // Past the next snapshot (3 s apart): nothing more arrives.
+        XCTAssertFalse(app.element(AX.Chat.message(1)).waitForValue(notEqual: "stopped", timeout: 7),
+                       "The stopped answer stays stopped")
+        XCTAssertEqual(answer.label, kept, "The stopped answer never grows")
+    }
+
+    /// A suggestion asks itself.
+    @MainActor func testSuggestionSends() {
+        let app = launchChat()
+        Wait.label(app.waitFor(AX.Chat.suggestion(0)), equals: "What was decided?")
+        Wait.label(app.waitFor(AX.Chat.suggestion(1)), equals: "Who agreed to do what?")
+        app.element(AX.Chat.suggestion(0)).press()
+        Wait.label(app.waitFor(AX.Chat.message(0)), equals: "What was decided?")
+        let answer = app.waitFor(AX.Chat.message(1))
+        Wait.value(answer, equals: "answer", timeout: 15)
+        Wait.label(answer, equals: Self.answer)
+        app.waitForGone(AX.Chat.suggestion(0))
+    }
+
+    /// New chat clears the messages, without asking, and the empty chat's note and suggestions are back.
+    @MainActor func testNewChatClears() {
+        let app = launchChat()
+        app.waitFor(AX.Chat.suggestion(1)).press()
+        Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+        app.waitFor(AX.Chat.newChat).press()
+        app.waitForGone(AX.Chat.message(0))
+        app.waitFor(AX.Chat.note)
+        app.waitFor(AX.Chat.suggestion(0))
+        // A new question starts the numbering again.
+        ask(app, "Who spoke?")
+        Wait.label(app.waitFor(AX.Chat.message(0)), equals: "Who spoke?")
+    }
+
+    /// The chat is kept while its transcript is open (Done, then ⋯ Chat about this recording shows the same messages),
+    /// and gone once the transcript closes: opening it again starts an empty chat.
+    @MainActor func testChatIsGoneAfterLeavingTheTranscript() {
+        let app = launchChat()
+        app.waitFor(AX.Chat.suggestion(0)).press()
+        Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+        app.waitFor(AX.Chat.done).press()
+        app.waitForGone(AX.Chat.panel)
+
+        openChatFromTheMenu(app)
+        Wait.label(app.waitFor(AX.Chat.message(0)), equals: "What was decided?")
+        app.waitFor(AX.Chat.done).press()
+        app.waitForGone(AX.Chat.panel)
+
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.openCard(Self.cardA)
+        app.waitFor(AX.Transcript.screen)
+        openChatFromTheMenu(app)
+        app.waitFor(AX.Chat.note)
+        XCTAssertFalse(app.element(AX.Chat.message(0)).exists, "Nothing kept after leaving the transcript")
+    }
+
+    /// An iPhone that can't run Apple's model: ⋯ still opens the panel, which says why, with no input bar, and New
+    /// chat has nothing to clear.
+    @MainActor func testUnavailableOnAnIneligiblePhone() {
+        let app = launch(route: "transcript:\(Self.cardA)", llm: "ineligible")
+        openChatFromTheMenu(app)
+        Wait.label(app.waitFor(AX.Chat.unavailable),
+                   equals: "Chat isn't available on this iPhone: it needs Apple Intelligence.")
+        XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
+        XCTAssertFalse(app.element(AX.Chat.send).exists, "No Send")
+        XCTAssertFalse(app.element(AX.Chat.suggestion(0)).exists, "No suggestions")
+        XCTAssertFalse(app.element(AX.Chat.openSettings).exists, "Nothing to set up on the iPhone")
+    }
+
+    /// The Summary section's "Chat about this recording" shows only where chat can run, and opens the chat.
+    @MainActor func testSectionChatButtonOnlyWhenAvailable() {
+        let app = launch(route: "transcript:\(Self.cardA)")
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        let button = app.waitFor(AX.Transcript.Summary.chat)
+        Wait.label(button, contains: "Chat about this recording")
+        button.press()
+        app.waitFor(AX.Chat.panel)
+        app.waitFor(AX.Chat.field)
+        app.terminate()
+
+        let ineligible = launch(route: "transcript:\(Self.cardA)", llm: "ineligible")
+        Wait.value(ineligible.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        XCTAssertFalse(ineligible.element(AX.Transcript.Summary.chat).waitForExistence(timeout: 3),
+                       "No chat button where chat can't run")
+        ineligible.terminate()
+
+        let notEnabled = launch(route: "transcript:\(Self.cardA)", llm: "notEnabled")
+        Wait.value(notEnabled.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        XCTAssertFalse(notEnabled.element(AX.Transcript.Summary.chat).waitForExistence(timeout: 3),
+                       "No chat button while Apple Intelligence is off")
+    }
+
+    /// With the chat open at its medium height the transcript stays usable: tapping a speaker chip closes the chat
+    /// and opens Name Speaker (one sheet at a time); closing that, the chat opens again with its messages.
+    @MainActor func testTappingASpeakerChipWithChatOpenShowsNameSpeaker() {
+        let app = launch(route: "chat:latest", seed: "twoSpeakersUnnamed")
+        app.waitFor(AX.Chat.panel, timeout: 15)
+        app.waitFor(AX.Chat.suggestion(0)).press()
+        Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+
+        let chip = app.waitFor(AX.Transcript.speaker(2))
+        Wait.label(chip, equals: "Speaker 2")
+        XCTAssertTrue(chip.isHittable, "The speakers line shows above the chat at its medium height")
+        chip.press()
+        app.waitFor(AX.NameSpeaker.sheet)
+        app.waitForGone(AX.Chat.panel)
+
+        app.waitFor(AX.NameSpeaker.closeButton).press()
+        app.waitForGone(AX.NameSpeaker.sheet)
+        openChatFromTheMenu(app)
+        Wait.label(app.waitFor(AX.Chat.message(0)), equals: "What was decided?")
+    }
+
+    @MainActor private func openChatFromTheMenu(_ app: XCUIApplication) {
+        app.waitFor(AX.Transcript.moreButton).press()
+        app.waitFor(AX.Transcript.Menu.chat, timeout: 5).press()
+        app.waitFor(AX.Chat.panel)
+    }
+}
+
+private extension XCUIElement {
+    /// Waits for the value to become something other than `value`; true when it did within `timeout`.
+    @MainActor func waitForValue(notEqual value: String, timeout: TimeInterval) -> Bool {
+        let predicate = NSPredicate(format: "value != %@", value)
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+}

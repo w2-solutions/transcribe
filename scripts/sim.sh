@@ -4,7 +4,7 @@
 #   ./scripts/sim.sh <seed> [route] [script] [speed]      one screenshot
 #   ./scripts/sim.sh --mockups                            the nine mockup screens, then the redesign shots
 #   ./scripts/sim.sh --redesign                           the redesign shots only (10 to 13)
-#   ./scripts/sim.sh --summaries                          the summary shots only (14 to 16)
+#   ./scripts/sim.sh --summaries                          the summary and chat shots only (14 to 17)
 #
 # Mockup 5 types "Karan" into the focused name field and presses Return (needs axe), as in the mockup.
 # The redesign shots (chip bar, group by tag, tag picker, live strip) tap controls by accessibility identifier
@@ -58,6 +58,7 @@ screen_for_route() {
     ""|-) echo library.screen ;;
     recording) echo recording.screen ;;
     transcript:*) echo transcript.screen ;;
+    chat:*) echo chat.panel ;;
     name:*) echo nameSpeaker.sheet ;;
     voices) echo voices.screen ;;
     voice:*) echo voiceDetail.screen ;;
@@ -123,13 +124,15 @@ redesign_shots() {
 }
 
 # The Summary section (`summaries-ui.md` "Screenshots"), with the `summaries` seed (Library order E, D, A, B, C): A's
-# summary collapsed, then expanded, and B waiting for the Mac on an iPhone that can't make summaries.
+# summary collapsed, then expanded, B waiting for the Mac on an iPhone that can't make summaries, and the chat sheet
+# over E with the first suggestion asked (needs axe for the tap).
 summary_shots() {
   local P="${PREFIX:-}"
   shoot summaries transcript:2 - instant "${P}14-summary-collapsed"
   shoot summaries transcript:2 - instant "${P}15-summary-expanded" "" transcript.summary.toggle
   shoot summaries transcript:3 - instant "${P}16-summary-waiting-for-mac" "" "" \
     "TRANSCRIBE_LLM=ineligible,TRANSCRIBE_SYNC=fake:summaryWaitingForMac"
+  shoot summaries chat:0       - instant "${P}17-chat" "" chat.suggestion.0
 }
 
 xcrun simctl boot "$UDID" 2>/dev/null || true

@@ -70,7 +70,8 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
     /// 1 s per call and per snapshot.
     case slow
     /// 8 s per call and 1 s per snapshot: a job still ends, but late enough for a UI test to open a menu while it runs
-    /// (M14 review: with `slow` the remake had usually ended by then).
+    /// (M14 review: with `slow` the remake had usually ended by then). A chat answer takes 3 s a snapshot (M16), so a
+    /// UI test can read part of it and press Stop.
     case lingering
     /// Every call fails with a transient error.
     case fail
@@ -92,8 +93,12 @@ public enum LaunchRoute: Sendable, Equatable {
     case transcript(String)                 // "latest" or library index "0", "1", …
     case nameSpeaker(String, SpeakerKey)    // "latest:S2"
     case voice(String)                      // profile name, case-insensitive
+    /// The transcript with its chat open (`summaries-ui.md` "Decisions: chat UI"): the iPhone's sheet, the Mac's
+    /// inspector. "latest" or a library index, as `transcript`.
+    case chat(String)                       // "chat:latest", "chat:0"
     /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | settings:<page> | models | attributions |
-    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name>. An unknown settings page is no route.
+    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n>. An unknown settings page is no
+    /// route.
     public init?(_ raw: String) {
         let p = raw.split(separator: ":", maxSplits: 2).map(String.init)
         switch p.first {
@@ -109,6 +114,7 @@ public enum LaunchRoute: Sendable, Equatable {
         case "transcript" where p.count == 2: self = .transcript(p[1])
         case "name" where p.count == 3: self = .nameSpeaker(p[1], p[2])
         case "voice" where p.count == 2: self = .voice(p[1])
+        case "chat" where p.count == 2: self = .chat(p[1])
         default: return nil
         }
     }

@@ -34,6 +34,10 @@ import TranscribeKit
         case .transcript(let id):
             selection.sidebar = .all
             selection.recording = id
+        case .chat(let id):
+            selection.sidebar = .all
+            selection.recording = id
+            selection.chatOpen = true
         case .name(let id, let key):
             selection.sidebar = .all
             selection.recording = id

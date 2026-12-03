@@ -21,7 +21,8 @@ extension FocusedValues {
 ///
 /// Copy, Export and Find go through `TranscriptCommands`, the path the transcript's own Copy control uses, so the text,
 /// the glyph, the toast and what VoiceOver hears are the same however the user asked.
-/// - View: Group by Tag ⌃⌘G, Hide Filler Words, Sync Now ⌘R.
+/// - View: Group by Tag ⌃⌘G, Hide Filler Words, Show Chat / Hide Chat ⌘J (with a ready transcript on screen), Sync
+///   Now ⌘R.
 /// - Playback: Play / Pause.
 ///
 /// Every start goes through `MacRecordingStarter`. Space plays and pauses from the transcript itself (`onKeyPress` in
@@ -110,6 +111,10 @@ struct MacCommands: Commands {
                 .keyboardShortcut("g", modifiers: [.command, .control])
             Toggle("Hide Filler Words", isOn: Binding(get: { env.settings.removeFillers },
                                                       set: { env.settings.removeFillers = $0 }))
+            Button(selection.chatOpen ? SummaryCopy.hideChat : SummaryCopy.showChat) { selection.chatOpen.toggle() }
+                .keyboardShortcut("j")
+                .disabled(chatRecording == nil)
+                .accessibilityIdentifier(AX.Mac.menuChat)
             Divider()
         }
         CommandGroup(after: .toolbar) {
@@ -136,6 +141,13 @@ struct MacCommands: Commands {
     /// A recording with a transcript to copy or export.
     private var readyRecording: Recording? {
         guard let id = recordingID, let r = env.libraryRecording(id), r.stage == .ready, r.transcript != nil else { return nil }
+        return r
+    }
+
+    /// The transcript on screen when it is ready with words to chat about (View → Show Chat needs one).
+    private var chatRecording: Recording? {
+        guard env.providers != nil, let id = focusedTranscript, let r = env.libraryRecording(id), r.stage == .ready,
+              r.transcript?.turns.isEmpty == false else { return nil }
         return r
     }
 

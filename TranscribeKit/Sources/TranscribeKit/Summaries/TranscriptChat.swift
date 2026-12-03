@@ -165,13 +165,19 @@ public final class TranscriptChat {
     // MARK: Private
 
     private static func availability(of engine: ChatEngine) -> Availability {
-        if engine.transcript.isEmpty { return .noText }
-        switch engine.provider.availability() {
+        availability(hasText: !engine.transcript.isEmpty, language: engine.transcript.language,
+                     provider: engine.provider)
+    }
+
+    /// Whether a transcript can be chatted about with `provider`, without making a chat (the iPhone's Summary section
+    /// shows its chat button only when this is `.available`, M16): no words is `.noText`; then the provider's
+    /// availability; then the recording's pinned language (nil: automatic, any).
+    public static func availability(hasText: Bool, language: String?, provider: any LanguageProviding) -> Availability {
+        if !hasText { return .noText }
+        switch provider.availability() {
         case .unavailable(let reason): return .unavailable(reason)
         case .available:
-            if let language = engine.transcript.language, !engine.provider.supports(languageCode: language) {
-                return .unavailable(.unsupportedLanguage)
-            }
+            if let language, !provider.supports(languageCode: language) { return .unavailable(.unsupportedLanguage) }
             return .available
         }
     }

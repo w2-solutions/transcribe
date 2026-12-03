@@ -209,6 +209,8 @@ enum AX {
             static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
             static func decision(_ i: Int) -> String { "transcript.summary.decision.\(i)" }
             static func actionItem(_ i: Int) -> String { "transcript.summary.actionItem.\(i)" }
+            /// The iPhone's "Chat about this recording" at the foot of the section, only while chat is available.
+            static let chat = "transcript.summary.chat"
         }
         enum TurnMenu {
             static func play(_ i: Int) -> String { "transcript.turn.\(i).menu.play" }
@@ -230,7 +232,34 @@ enum AX {
             static let hideFillers = "transcript.menu.hideFillers"
             /// ⋯ Summarise again (this device can make the summary, and it is not being made now).
             static let summariseAgain = "transcript.menu.summariseAgain"
+            /// ⋯ Chat about this recording (the ready layout with turns).
+            static let chat = "transcript.menu.chat"
         }
+        /// The Mac's toolbar item "Chat" (before Share): shows or hides the chat inspector.
+        static let toolbarChat = "transcript.toolbar.chat"
+    }
+
+    /// The chat panel (`summaries-ui.md` "Decisions: chat UI"): the iPhone's sheet, the Mac's inspector.
+    enum Chat {
+        static let panel = "chat.panel"
+        static let field = "chat.field"
+        static let send = "chat.send"
+        static let stop = "chat.stop"
+        static let newChat = "chat.newChat"
+        /// iPhone only: closes the sheet (the chat is kept until the transcript closes).
+        static let done = "chat.done"
+        /// "Answers come from this transcript, …" over an empty chat.
+        static let note = "chat.note"
+        /// Why chat can't run here (no input bar then).
+        static let unavailable = "chat.unavailable"
+        /// The Mac's "Open Settings" under `notSetUp`.
+        static let openSettings = "chat.openSettings"
+        /// O2: the iPhone header's play/pause while this recording plays.
+        static let playPause = "chat.playPause"
+        static func suggestion(_ i: Int) -> String { "chat.suggestion.\(i)" }
+        /// A message: label = its text; value `user`, `answering`, `answer`, `stopped`, `declined`, `cutShort` or
+        /// `failed`.
+        static func message(_ i: Int) -> String { "chat.message.\(i)" }
     }
 
     enum Player {   // hard-coded inside TranscribeDesign.PlayerBar — keep in sync
@@ -628,6 +657,8 @@ enum AX {
         static let tagDeleteCancel = "mac.sidebar.tagDelete.cancel"
         /// "Mac audio needs a one-time OK", after a background start fell back to the microphone.
         static let sidebarMacAudioNote = "mac.sidebar.macAudioNote"
+        /// View → Show Chat / Hide Chat (⌘J).
+        static let menuChat = "mac.menuChat"
     }
 
     /// The tag picker and its rename / merge / delete flows (redesign, F0). `i` is the option's row index.

@@ -36,4 +36,15 @@ struct LaunchRouteTests {
         let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "settings:alwaysOn"])
         #expect(config.route == .settingsPage(.alwaysOn))
     }
+
+    /// The chat panel (M16): "chat:latest" or a library index opens that transcript with its chat; a bare "chat" or
+    /// one with more parts is no route.
+    @Test func chatLatestOpensTheTranscriptsChat() {
+        #expect(LaunchRoute("chat:latest") == .chat("latest"))
+        #expect(LaunchRoute("chat:2") == .chat("2"))
+        #expect(LaunchRoute("chat") == nil)
+        #expect(LaunchRoute("chat:latest:extra") == nil)
+        let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "chat:latest"])
+        #expect(config.route == .chat("latest"))
+    }
 }

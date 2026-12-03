@@ -10,8 +10,13 @@ import TranscribeKit
 /// lines); a summary with a list, a partial one, or a long overview, expands from its header. A summary with nothing
 /// to expand shows whole from the start (`SummarySectionModel.showsWhole`), its provenance included. Without a summary
 /// the content is one quiet secondary line and at most one text button in ink (Try Again, Summarise); never amber.
+///
+/// On the iPhone the section ends with a quiet "Chat about this recording" (`onChat`), given only while chat can run
+/// for this transcript.
 struct SummarySection: View {
     let recording: Recording
+    /// Opens the chat (iPhone only, and only while chat is available). Nil: no button.
+    var onChat: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Not remembered: the transcript view is made again for every recording (and every opening).
@@ -42,6 +47,9 @@ struct SummarySection: View {
                 }
             } else if let status = model.status {
                 statusLine(status)
+            }
+            if let onChat {
+                chatButton(onChat)
             }
             Rectangle()
                 .fill(DS.Colour.divider)
@@ -188,6 +196,19 @@ struct SummarySection: View {
             .foregroundStyle(DS.Colour.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier(id)
+    }
+
+    /// "Chat about this recording": one quiet text button in ink, drawn as "Add tag" and the status actions are.
+    private func chatButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(copy.chatAboutThisRecording, systemImage: "bubble.left.and.text.bubble.right")
+                .font(DS.Typo.meta.weight(.semibold))
+                .foregroundStyle(DS.Colour.ink)
+                .phoneHitHeight(drawn: 20)
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+        .accessibilityIdentifier(AX.Transcript.Summary.chat)
     }
 
     // MARK: Status without a summary

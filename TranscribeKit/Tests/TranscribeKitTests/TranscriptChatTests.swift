@@ -333,6 +333,22 @@ import TranscribeCore
         #expect(german.availability == .available)
     }
 
+    /// The static check the Summary section's chat button reads (M16) agrees with a chat's own availability.
+    @Test func staticAvailabilityMatchesTheChats() {
+        let provider = Self.provider()
+        provider.setSupportedLanguages(["en"])
+        #expect(TranscriptChat.availability(hasText: false, language: nil, provider: provider) == .noText)
+        #expect(TranscriptChat.availability(hasText: true, language: nil, provider: provider) == .available)
+        #expect(TranscriptChat.availability(hasText: true, language: "de", provider: provider)
+                == .unavailable(.unsupportedLanguage))
+        let ineligible = Self.provider(availability: .unavailable(.deviceNotEligible))
+        #expect(TranscriptChat.availability(hasText: true, language: nil, provider: ineligible)
+                == .unavailable(.deviceNotEligible))
+        let chat = TranscriptChat(transcript: ChatFixtures.transcript([(0, "Karan", "Hallo.")], language: "de"),
+                                  summary: nil, provider: provider, jobs: nil)
+        #expect(chat.availability == TranscriptChat.availability(hasText: true, language: "de", provider: provider))
+    }
+
     @Test func droppingOrStoppingReleasesTheSummaryHold() async throws {
         let app = try SummaryApp(provider: Self.provider(reply: .hold))
         let jobs = app.jobs

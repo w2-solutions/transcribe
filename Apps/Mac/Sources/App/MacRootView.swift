@@ -290,6 +290,14 @@ struct MacRootView: View {
                         transcriptFocused = true
                     }
                 })
+                // The chat inspector stays open across recordings; "Open Settings" under a model not set up lands on
+                // the Summaries tab.
+                .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
+                                                               set: { selection.chatOpen = $0 }))
+                .environment(\.transcriptOpenSummariesSettings, {
+                    navigator.tab = .summaries
+                    openSettings()
+                })
                 .focusedSceneValue(\.macTranscriptID, id)
                 .focusedValue(\.macTranscriptFocused, id)
                 .focusable()

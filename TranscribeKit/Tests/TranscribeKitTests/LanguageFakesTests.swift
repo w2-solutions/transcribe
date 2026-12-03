@@ -150,11 +150,12 @@ import TranscribeFakes
     func behavioursMatchTheLaunchHook(_ behaviour: FakeLanguageProvider.Behaviour) async throws {
         let p = FakeLanguageProvider(behaviour: behaviour)
         #expect(FakeLanguageProvider.Behaviour(rawValue: behaviour.rawValue) == behaviour)
-        // Only `.slow` and `.lingering` are slow: 1 s per call (8 s lingering) and per snapshot, chat included.
+        // Only `.slow` and `.lingering` are slow: 1 s per call (8 s lingering) and per snapshot, chat included (3 s a
+        // chat snapshot lingering, M16).
         let delay: Duration = behaviour == .slow || behaviour == .lingering ? .seconds(1) : .zero
         #expect(p.textGenerator.callDelay == (behaviour == .lingering ? .seconds(8) : delay))
         #expect(p.textGenerator.snapshotDelay == delay)
-        #expect(p.chatSnapshotDelay == delay)
+        #expect(p.chatSnapshotDelay == (behaviour == .lingering ? .seconds(3) : delay))
 
         let unavailable: LanguageUnavailableReason? = switch behaviour {
         case .ineligible: .deviceNotEligible

@@ -52,4 +52,7 @@ final class MacSelection {
     var renameFromList: UUID?
     /// Bumped to give the recording list the keyboard focus (after a rename started from a row).
     var listFocusRequest = 0
+    /// The chat inspector shows beside the transcript (toolbar Chat, View → Show Chat ⌘J, ⋯ Chat About This
+    /// Recording). In memory only; it stays open across recordings, each of which gets a new chat.
+    var chatOpen = false
 }

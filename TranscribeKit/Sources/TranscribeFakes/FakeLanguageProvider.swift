@@ -87,7 +87,10 @@ public final class FakeLanguageProvider: LanguageProviding {
         }
         let generator = ScriptedTextGenerator(contextSize: contextSize, callDelay: callDelay, snapshotDelay: slow,
                                               responder: responder)
-        self.init(availability: availability, generator: generator, chatReply: chatReply, chatSnapshotDelay: slow)
+        // A lingering chat answer takes 3 s a snapshot (about 12 s): long enough for a UI test to read a part of it
+        // and press Stop while it streams (M16: at 1 s the simulator's queries missed the whole stream).
+        let chatDelay: Duration = behaviour == .lingering ? .seconds(3) : slow
+        self.init(availability: availability, generator: generator, chatReply: chatReply, chatSnapshotDelay: chatDelay)
     }
 
     public func availability() -> LanguageAvailability { state.withLock { $0.availability } }
