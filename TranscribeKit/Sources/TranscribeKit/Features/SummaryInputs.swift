@@ -12,7 +12,7 @@ import TranscribeCore
     /// What the inputs are made from, read from a recording on the main actor without decoding anything: the
     /// transcript's JSON, the pinned language and each speaker's printed name by key. `make(_:)` on a `Source` does
     /// the decoding and rendering anywhere, so the hash cache can do it off the main actor.
-    public struct Source: Sendable {
+    public struct Source: Sendable, Equatable {
         public var transcriptData: Data?
         public var language: String?
         /// The printed name of each speaker key (the first speaker with a key wins, as before).

@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import Synchronization
 import Testing
 import TranscribeCore
 @testable import TranscribeFakes
@@ -577,6 +578,32 @@ struct SummaryJobsTests {
         #expect(s.jobs.failures.isEmpty, "a pre-emption is no failure")
     }
 
+    @Test func hashesAreFilledOffTheMainActorWhenThisDeviceMakesNothing() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.settings.autoSummaries = false
+        let id = try s.record()
+        await s.jobs.drain()
+        s.jobs.hashes.forget(id)   // as at launch: nothing hashed yet
+        let hashed = Mutex<[UUID]>([])
+        s.jobs.hashes.beforeHashing = { ids in hashed.withLock { $0 += ids } }
+        s.jobs.pump()
+        await s.jobs.drain()
+        #expect(s.jobs.localCapability == .off)
+        #expect(s.jobs.hashes.entry(id)?.hash == (try s.hash(id)), "a pass fills it, so status(of:) need not")
+        #expect(hashed.withLock { $0 } == [id], "hashed off the main actor")
+        #expect(s.jobs.jobsRun == 0)
+        // Not while automatic work is held.
+        s.jobs.hashes.forget(id)
+        let isBusy = s.jobs.isBusy
+        s.jobs.isBusy = { true }
+        await s.jobs.drain()
+        #expect(s.jobs.hashes.entry(id) == nil)
+        s.jobs.isBusy = isBusy
+        s.jobs.hashes.beforeHashing = nil
+    }
+
     @Test func runsWithSyncOff() async throws {
         let without = try SummaryApp()
         defer { without.cleanUp() }
@@ -649,14 +676,22 @@ struct SummaryJobsTests {
         #expect(stale.count == 2, "stale \(stale.count) wake \(String(describing: s.jobs.wakeAt))")
         #expect(s.jobs.wakeAt == s.clock.date.addingTimeInterval(SummaryPolicy.remakePassGap))
         #expect(abs(milliseconds(try #require(s.sleeper.requests.last)) - 60_050) <= 2, "\(s.sleeper.requests)")
+        // A new recording while the budget is used up: its first summary runs at once; the remakes still wait.
+        let fresh = try s.record(ago: 5)
+        await s.jobs.drain()
+        #expect(try s.stored(fresh).summary != nil, "a first summary never waits for the remake budget")
+        #expect(s.jobs.jobsRun == runs + 6, "only the first summary ran")
+        #expect(s.jobs.startedJobs.last == fresh)
+        #expect(try ids.filter { id in try s.stored(id).summary?.by.inputs != (try s.hash(id)) }.count == 2)
+        #expect(s.jobs.wakeAt == s.clock.date.addingTimeInterval(SummaryPolicy.remakePassGap))
         s.clock.advance(59)
         await s.jobs.drain()
-        #expect(s.jobs.jobsRun == runs + 5)
+        #expect(s.jobs.jobsRun == runs + 6)
         s.clock.advance(2)
         s.sleeper.fire()   // the wake task pumps
-        #expect(await wp3WaitFor(.seconds(60)) { s.jobs.jobsRun == runs + 7 }, "\(s.diagnostics())")
+        #expect(await wp3WaitFor(.seconds(60)) { s.jobs.jobsRun == runs + 8 }, "\(s.diagnostics())")
         await s.jobs.drain()
-        #expect(s.jobs.jobsRun == runs + 7)
+        #expect(s.jobs.jobsRun == runs + 8)
     }
 
     // MARK: Review fixes
@@ -727,9 +762,10 @@ struct SummaryJobsTests {
         #expect(mac.recording(id)?.summaryData != nil)
         await settle([phone, mac])
         first.hashes.stopObserving()
-        // A relaunch where no pass gets past its guards (the switch is off): nothing is hashed yet.
-        mac.settings.autoSummaries = false
+        // A relaunch where no pass gets past its first guard (automatic work is held): nothing is hashed yet.
         let jobs = summaryJobs(on: mac)
+        let isBusy = jobs.isBusy
+        jobs.isBusy = { true }
         await jobs.drain()
         #expect(jobs.hashes.entry(id) == nil)
         _ = try phone.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Liam"), remember: false)
@@ -737,7 +773,7 @@ struct SummaryJobsTests {
         await jobs.hashes.settle()
         let changedAt = clock.date
         #expect(jobs.hashes.change(id) == .init(origin: .remote, at: changedAt), "the summary's own hash stands in")
-        mac.settings.autoSummaries = true
+        jobs.isBusy = isBusy
         await jobs.drain()
         #expect(jobs.jobsRun == 0)
         #expect(jobs.wakeAt == changedAt.addingTimeInterval(600))
@@ -749,6 +785,10 @@ struct SummaryJobsTests {
         #expect(SummaryJobs.confidentLanguage(["da": 0.95, "en": 0.04]) == "da")
         #expect(SummaryJobs.confidentLanguage(["zh-Hans": 0.9]) == "zh")
         #expect(SummaryJobs.confidentLanguage(["und": 0.99]) == nil)
+        // The threshold itself counts as confident.
+        #expect(SummaryPolicy.languageConfidence == 0.8)
+        #expect(SummaryJobs.confidentLanguage(["da": 0.8, "en": 0.2]) == "da")
+        #expect(SummaryJobs.confidentLanguage(["da": 0.79, "en": 0.21]) == nil)
     }
 
     @Test func summariseAgainLeavesAnUnpinnedLanguageToTheModel() async throws {
@@ -769,6 +809,122 @@ struct SummaryJobsTests {
         await s.jobs.drain()
         guard case .ready(let made) = try s.stored(id) else { Issue.record("by hand was blocked by the guess"); return }
         #expect(made.by.how == .asked)
+    }
+
+    @Test func byHandTheModelsOwnLanguageDeclineIsWrittenDeclined() async throws {
+        let unsupported = JobFlag()
+        let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
+            contextSize: 8192, responder: { request in
+                unsupported.isOn ? .fail(.unsupportedLanguage) : ScriptedTextGenerator.defaultReply(request)
+            })))
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.settings.autoSummaries = false   // only work by hand runs
+        unsupported.set(true)
+        let id = try s.record()
+        #expect(try s.recording(id).languageRaw == nil)
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        // No summary yet: the model's own decline on its first call is written, as asked, and is no failure.
+        guard case .declined(let d) = try s.stored(id) else { Issue.record("not declined"); return }
+        #expect(d.declined == .language)
+        #expect(d.by.how == .asked)
+        #expect(await s.generator.requests.count == 1, "declined at the first call, nothing else run")
+        #expect(s.jobs.failures.isEmpty && s.jobs.retryAt.isEmpty, "a language decline is permanent, not backed off")
+        // Over a current ready summary the decline is not written: the ready one stays and the view is told.
+        unsupported.set(false)
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        let ready = try s.recording(id).summaryData
+        guard case .ready = RecordingSummary.read(ready) else { Issue.record("no ready summary"); return }
+        unsupported.set(true)
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        #expect(try s.recording(id).summaryData == ready)
+        #expect(s.jobs.askedDeclined[id] == .language)
+        #expect(s.jobs.failures.isEmpty && s.jobs.retryAt.isEmpty)
+    }
+
+    @Test func byHandAPinnedUnsupportedLanguageDeclinesBeforeAnyCall() async throws {
+        let provider = FakeLanguageProvider(supportedLanguages: ["da"],
+                                            generator: ScriptedTextGenerator(contextSize: 8192))
+        let s = try SummaryApp(provider: provider)
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.settings.autoSummaries = false   // only work by hand runs
+        let id = try s.record()
+        let r = try s.recording(id)
+        r.languageRaw = "en"   // pinned by the user
+        try s.context.save()
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        guard case .declined(let d) = try s.stored(id) else { Issue.record("not declined"); return }
+        #expect(d.declined == .language)
+        #expect(d.by.how == .asked)
+        #expect(await s.generator.requests.isEmpty, "a pinned language the model does not take is never sent to it")
+        #expect(s.jobs.failures.isEmpty)
+    }
+
+    @Test func anOlderRenderingNeverStandsInForTheOldHash() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        let isBusy = s.jobs.isBusy
+        s.jobs.isBusy = { true }   // no pass gets past its first guard, so no pass hashes anything
+        let older = try s.record()
+        try s.store(try s.foreignSummary(older, inputs: "h1:older", inputsVersion: SummaryInput.version - 1), on: older)
+        let current = try s.record(ago: 30)
+        try s.store(try s.foreignSummary(current), on: current)
+        await s.jobs.hashes.settle()
+        // As after a relaunch: nothing hashed yet, so a save falls back to the stored summary's `by.inputs`.
+        for id in [older, current] {
+            s.jobs.hashes.forget(id)
+            #expect(s.jobs.hashes.entry(id) == nil)
+        }
+        // Saves that touch the recordings but change no input (the user's titles).
+        let olderRecording = try s.recording(older), currentRecording = try s.recording(current)
+        olderRecording.title = "Budget"
+        currentRecording.title = "Roadmap"
+        try s.context.save()
+        await s.jobs.hashes.settle()
+        #expect(s.jobs.hashes.entry(older) != nil && s.jobs.hashes.entry(current) != nil)
+        #expect(s.jobs.hashes.change(older) == nil,
+                "an older rendering's inputs hash always differs: it must never stand in for the old hash")
+        #expect(s.jobs.hashes.change(current) == nil, "this build's rendering stands in, and it is unchanged")
+        s.jobs.isBusy = isBusy
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == 0, "neither summary is stale: no remake")
+        #expect(s.jobs.wakeAt == nil)
+    }
+
+    @Test func aLaterSavesHashIsNeverOverwrittenByAnEarlierBatch() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        let id = try s.record()
+        await s.jobs.drain()
+        let calls = SharedCount()
+        let latch = OpenLatch()
+        s.jobs.hashes.beforeHashing = { _ in
+            calls.add()
+            if calls.value_ == 1 { await latch.wait() }   // the first batch is slow (a large one)
+        }
+        let isBusy = s.jobs.isBusy
+        s.jobs.isBusy = { true }   // no job runs meanwhile
+        try s.rename(id, to: "Ka")
+        #expect(await wp3WaitFor(.seconds(60)) { calls.value_ == 1 }, "the first batch is hashing")
+        try s.rename(id, to: "Karan")   // saved again while the first batch hashes the older values
+        _ = await wp3WaitFor(.milliseconds(300)) { calls.value_ >= 2 }
+        #expect(calls.value_ == 1, "the second batch waits for the first")
+        #expect(s.jobs.hashes.isDirty(id), "the recording stays dirty until a batch that read its new values ends")
+        latch.open()
+        await s.jobs.hashes.settle()
+        #expect(calls.value_ == 2)
+        #expect(!s.jobs.hashes.isDirty(id))
+        #expect(s.jobs.hashes.entry(id)?.hash == (try s.hash(id)), "the newest values' hash is kept")
+        #expect(s.jobs.hashes.change(id)?.origin == .local)
+        s.jobs.hashes.beforeHashing = nil
+        s.jobs.isBusy = isBusy
     }
 
     @Test func theCapabilityReachesTheDeviceRecordAtLaunch() async throws {

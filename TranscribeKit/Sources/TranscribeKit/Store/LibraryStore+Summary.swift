@@ -25,12 +25,22 @@ public extension LibraryStore {
     ///
     /// Without the compare-and-set a local result would count as "local changed, server unchanged" and overwrite the
     /// summary that reached iCloud first.
+    ///
+    /// `inputsSource`, when given, is the `SummaryInputs.Source` that `inputsHash` was computed from (the summary
+    /// jobs pass the one their job hashed off the main actor): when the recording's stored values still equal it, the
+    /// inputs are unchanged without decoding the transcript here on the main actor; otherwise they are decoded and
+    /// hashed as without it.
     @discardableResult
-    func writeSummary(_ summary: RecordingSummary, recordingID: UUID, expected: Data?, inputsHash: String) throws -> Bool {
+    func writeSummary(_ summary: RecordingSummary, recordingID: UUID, expected: Data?, inputsHash: String,
+                      inputsSource: SummaryInputs.Source? = nil) throws -> Bool {
         guard summary.by.inputs == inputsHash else { return false }
         let r = try recording(recordingID)
         guard r.summaryData == expected else { return false }
-        guard SummaryInputs.make(r).hash == inputsHash else { return false }
+        if let inputsSource, SummaryInputs.source(r) == inputsSource {
+            // The very values the hash was made from: unchanged.
+        } else {
+            guard SummaryInputs.make(r).hash == inputsHash else { return false }
+        }
         let data = try summary.encode()
         r.summaryData = data
         r.autoTitle = RecordingSummary.read(data).autoTitle

@@ -68,13 +68,20 @@ extension SummaryJobs {
             }
             asked.removeFirst()
         }
-        guard localCapability == .ready, automaticHold() == nil else {
+        guard automaticHold() == nil else {
             armWake(nil)
             return nil
         }
+        // The hashes are filled off the main actor even when this device makes nothing (its switch off, a stub, a
+        // device without the model), so a view's `status(of:)` rarely has to compute one on the main actor. Not while
+        // automatic work is held (a recording, processing, Low Power Mode, heat).
         let recordings = (try? store.readyRecordings()) ?? []
         await hashes.ensure(recordings)
-        guard !Task.isCancelled, localCapability == .ready else { return nil }
+        guard !Task.isCancelled else { return nil }
+        guard localCapability == .ready else {
+            armWake(nil)
+            return nil
+        }
         let now = clock.now
         let channels = (try? store.readySummarizerChannels(syncOn: settings.syncEnabled)) ?? []
         var openedRuns: [Job] = [], own: [Job] = [], others: [Job] = [], remakes: [Job] = []
@@ -164,7 +171,11 @@ extension SummaryJobs {
     func execute(_ job: Job, token: Int) async {
         let id = job.id
         guard let r = try? store.recording(id) else { return }
-        let input = SummaryInputs.make(r)
+        // Only stored values are read here; the transcript is decoded and rendered off the main actor. The write
+        // compares the recording's values with this source again, so a change meanwhile is never missed.
+        let source = SummaryInputs.source(r)
+        let input = await Task.detached { SummaryInputs.make(source) }.value
+        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else { return }
         let hash = input.hash
         guard let device = store.deviceRecordID else {
             log.error("summary \(id, privacy: .public): no device id yet")
@@ -222,7 +233,7 @@ extension SummaryJobs {
         failures[id] = nil
         retryAt[id] = nil
         lastFailure[id] = nil
-        save(outcome.summary(by: by), outcome: outcome, job: job, expected: job.expected, hash: hash)
+        save(outcome.summary(by: by), outcome: outcome, job: job, expected: job.expected, hash: hash, source: source)
     }
 
     /// Writes the result (`summaries-engine.md` "Saving" and "Failures"): a ready result by compare-and-set; a
@@ -230,7 +241,7 @@ extension SummaryJobs {
     /// retry by another model (only `summaryDeclinedHere` records the try), else by compare-and-set too. A refused
     /// write changes nothing: the inputs changed (the backlog picks the recording again) or a summary arrived.
     func save(_ summary: RecordingSummary, outcome: ChunkedSummariser.Outcome, job: Job, expected: Data?,
-              hash: String) {
+              hash: String, source: SummaryInputs.Source? = nil) {
         let id = job.id
         // A recording deleted while the model ran: the job is dropped, nothing is written and nothing failed.
         guard (try? store.recording(id)) != nil else {
@@ -254,7 +265,8 @@ extension SummaryJobs {
                     return
                 }
             }
-            let written = try store.writeSummary(summary, recordingID: id, expected: expected, inputsHash: hash)
+            let written = try store.writeSummary(summary, recordingID: id, expected: expected, inputsHash: hash,
+                                                 inputsSource: source)
             log.notice("summary \(id, privacy: .public): \(summary.status.rawValue, privacy: .public) \(written ? "written" : "not written: changed meanwhile", privacy: .public)")
         } catch {
             log.error("summary \(id, privacy: .public): saving failed")

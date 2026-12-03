@@ -124,6 +124,28 @@ struct LibraryStoreSummaryTests {
         #expect(try h.recording(id).summaryDeclinedHere == nil)
     }
 
+    @Test func theJobsSourceSkipsDecodingOnlyWhileTheValuesAreUnchanged() throws {
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        let (id, hash) = try ready(h)
+        let source = SummaryInputs.source(try h.recording(id))
+        #expect(SummaryInputs.make(source).hash == hash)
+        // A speaker named since the job read its source: the values differ, so the inputs are hashed again and the
+        // write is refused.
+        _ = try h.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Karan"), remember: false)
+        #expect(SummaryInputs.source(try h.recording(id)) != source)
+        let before = Snapshot(try h.recording(id))
+        #expect(try !h.store.writeSummary(try Self.summary(h.store, inputs: hash), recordingID: id, expected: nil,
+                                          inputsHash: hash, inputsSource: source))
+        #expect(Snapshot(try h.recording(id)) == before)
+        // The values the job read are the current ones: the write goes ahead.
+        let current = SummaryInputs.make(try h.recording(id)).hash
+        let now = SummaryInputs.source(try h.recording(id))
+        #expect(try h.store.writeSummary(try Self.summary(h.store, inputs: current), recordingID: id, expected: nil,
+                                         inputsHash: current, inputsSource: now))
+        #expect(try h.recording(id).storedSummary.summary?.by.inputs == current)
+    }
+
     @Test func autoTitleComesFromTheLimitedJSON() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }

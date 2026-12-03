@@ -14,7 +14,9 @@ import TranscribeCore
 /// made from this build's rendering, so a remote rename seen before the first pass still waits 10 minutes. Only a
 /// real input change counts, so a summary arriving (or written here) never triggers a remake, and a new recording (no
 /// old hash, no summary) is no change. A recording waiting to be hashed again is "dirty": the jobs leave it alone
-/// until then.
+/// until then. Recomputes run one at a time: a batch whose wait ends while another is hashing waits for it, then takes
+/// what is dirty, so a later save's hash is always written last and a recording stays dirty until the batch that read
+/// its newest values has ended.
 @MainActor
 final class SummaryHashCache {
     /// What the jobs read per recording.
@@ -33,6 +35,8 @@ final class SummaryHashCache {
     private var recomputing: Set<UUID> = []
     private var recomputeTask: Task<Void, Never>?
     private var recomputeID = 0
+    /// The batch hashing now, if any (one at a time).
+    private var batchTask: Task<Void, Never>?
     private var observer: (any NSObjectProtocol)?
 
     /// The wait after the last save before hashing again (tests set zero).
@@ -41,6 +45,8 @@ final class SummaryHashCache {
     var isRemote: @MainActor () -> Bool = { false }
     /// Called after a recompute (the jobs pump).
     var onRecomputed: @MainActor () -> Void = {}
+    /// Tests: runs off the main actor before each hashing (a recompute's or `ensure`'s), with the recordings it hashes.
+    var beforeHashing: (@Sendable ([UUID]) async -> Void)?
 
     let store: LibraryStore
     let clock: AppClock
@@ -90,7 +96,7 @@ final class SummaryHashCache {
         let missing = recordings.filter { entries[$0.id] == nil && !isDirty($0.id) }
         guard !missing.isEmpty else { return }
         let sources = missing.map { ($0.id, SummaryInputs.source($0)) }
-        let computed = await Self.hash(sources)
+        let computed = await Self.hash(sources, before: beforeHashing)
         for (id, e) in computed where entries[id] == nil && !isDirty(id) { entries[id] = e }
     }
 
@@ -108,7 +114,15 @@ final class SummaryHashCache {
             recomputeTask = nil
             await recompute()
         }
-        while let task = recomputeTask { await task.value }
+        while true {
+            if let task = recomputeTask {
+                await task.value
+            } else if let task = batchTask {
+                await task.value
+            } else {
+                return
+            }
+        }
     }
 
     // MARK: Saves
@@ -146,7 +160,21 @@ final class SummaryHashCache {
         }
     }
 
+    /// Hashes what is dirty now, after the batch in flight (if any) has ended: batches never overlap, so an older
+    /// batch can never write its out-of-date hash (or stamp a change) after a newer one, and a recording saved again
+    /// during a batch stays dirty until a batch that read its new values has ended.
     private func recompute() async {
+        // Each batch clears `batchTask` itself before it ends, so a waiter woken here finds it nil or a newer batch.
+        while let previous = batchTask { await previous.value }
+        let task = Task { @MainActor [weak self] in
+            await self?.recomputeBatch()
+            self?.batchTask = nil
+        }
+        batchTask = task
+        await task.value
+    }
+
+    private func recomputeBatch() async {
         let batch = dirty
         guard !batch.isEmpty else { return }
         dirty = [:]
@@ -166,7 +194,7 @@ final class SummaryHashCache {
                 summarised[id] = s.by.inputs
             }
         }
-        let computed = await Self.hash(sources)
+        let computed = await Self.hash(sources, before: beforeHashing)
         let now = clock.now
         for (id, e) in computed {
             if let origin = batch[id], let old = entries[id]?.hash ?? summarised[id], old != e.hash {
@@ -179,9 +207,11 @@ final class SummaryHashCache {
     }
 
     /// The inputs of these sources decoded and rendered, and their hashes and word counts, all off the main actor.
-    private static func hash(_ sources: [(UUID, SummaryInputs.Source)]) async -> [(UUID, Entry)] {
+    private static func hash(_ sources: [(UUID, SummaryInputs.Source)],
+                             before: (@Sendable ([UUID]) async -> Void)?) async -> [(UUID, Entry)] {
         await Task.detached {
-            sources.map { id, source in
+            await before?(sources.map(\.0))
+            return sources.map { id, source in
                 let input = SummaryInputs.make(source)
                 return (id, Entry(hash: input.hash, words: input.wordCount))
             }
