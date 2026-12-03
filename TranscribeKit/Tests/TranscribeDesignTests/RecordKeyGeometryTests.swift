@@ -151,14 +151,18 @@ import Testing
 
     @Test func sizesMatchTheSpecTable() {
         let hero = RecordKeyGeometry.hero
-        #expect([hero.hit, hero.ring, hero.ringWidth, hero.ringWidthIncreasedContrast, hero.core, hero.squareRadius]
-                == [84, 76, 3, 4, 66, 20])
+        #expect([hero.hit, hero.ring, hero.ringWidth, hero.ringWidthIncreasedContrast, hero.core] == [84, 76, 3, 4, 66])
         #expect([hero.liveMin, hero.liveMax, hero.restingTallest] == [3, 34, 34])
         let window = RecordKeyGeometry.window
-        #expect([window.hit, window.ring, window.ringWidth, window.core, window.squareRadius] == [64, 58, 2.5, 50, 15])
+        #expect([window.hit, window.ring, window.ringWidth, window.core] == [64, 58, 2.5, 50])
         #expect([window.liveMin, window.liveMax, window.restingTallest] == [2, 26, 26])
+        // The Mac main window's key is the window key at nine tenths, drawn at that size (never scaled).
+        let compact = RecordKeyGeometry.compact
+        #expect(compact == window.scaled(by: 0.9))
+        #expect(abs(compact.hit - 57.6) < 0.001 && abs(compact.ring - 52.2) < 0.001 && abs(compact.core - 45) < 0.001)
+        #expect(compact.layout.totalWidth / compact.core == window.layout.totalWidth / window.core)
         // The bars always fit inside the core, at rest and at their loudest.
-        for m in [hero, window, RecordKeyGeometry.glyph] {
+        for m in [hero, window, compact, RecordKeyGeometry.glyph] {
             #expect(m.layout.totalWidth < m.core)
             #expect(m.liveMax < m.core)
             #expect(m.restingTallest * 1.35 < m.core)

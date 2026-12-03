@@ -7,9 +7,13 @@ import SwiftUI
     var recordKeyLevels: [Float] { get }
 }
 
-/// The record control: the app icon made pressable. A dark disc carrying the icon's seven prism bars inside a
-/// record-red ring (a ring says "press to capture"); while recording, the disc becomes a red rounded square ("stop")
-/// whose seven bars, now white, are the live level meter.
+/// The record control: the app icon made pressable, in Liquid Glass. A glass disc carries a lens (the icon's ground:
+/// light in light mode, dark in dark mode) with the icon's seven prism bars, inside a record-red ring (a ring says
+/// "press to capture"). While recording the key stays a circle: the glass and the lens turn record red and the seven
+/// bars, now white, are the live level meter.
+///
+/// Touching it is the system's interactive glass (it swells and its highlight follows the finger), and the key adds
+/// its own: the glass blushes red, the ring glows, the lens dips, its rim highlight swings round and the bars squash.
 ///
 /// Callers pass the state label (4.1.5: "Start recording", "Stop recording", …) and set the id with
 /// `.accessibilityIdentifier` on the key. Performance: only the private bars child view reads
@@ -17,7 +21,9 @@ import SwiftUI
 /// re-renders with the meter.
 public struct RecordKey: View {
     public enum Mode: Equatable, Sendable { case idle, starting, recording, paused, stopping, disabled }
-    public enum Size: Sendable { case hero, window }        // hero 84 pt hit, window 64 pt hit
+    /// Hit sizes: hero 84 pt (iPhone), window 64 pt (the recording screen and window), compact 57.6 pt (the Mac main
+    /// window's floating key).
+    public enum Size: Sendable { case hero, window, compact }
 
     let mode: Mode
     let size: Size
@@ -31,6 +37,7 @@ public struct RecordKey: View {
     var menu: AnyView?
 
     @State private var isPressed = false
+    @Environment(\.colorScheme) private var colorScheme
     private let a11y = DesignAccessibility()
 
     public init(mode: Mode, size: Size = .hero, levels: (any RecordKeyLevelSource)?,
@@ -39,11 +46,18 @@ public struct RecordKey: View {
         self.levelsAccessibilityID = levelsAccessibilityID; self.action = action
     }
 
-    private var metrics: RecordKeyGeometry.Metrics { size == .hero ? RecordKeyGeometry.hero : RecordKeyGeometry.window }
+    private var metrics: RecordKeyGeometry.Metrics {
+        switch size {
+        case .hero: RecordKeyGeometry.hero
+        case .window: RecordKeyGeometry.window
+        case .compact: RecordKeyGeometry.compact
+        }
+    }
     private var pressed: Bool { (isPressed || forcePressed) && acceptsTaps }
     /// Starting and stopping are disabled: the double-tap guard is visible as the ripple or the flattening bars.
     private var acceptsTaps: Bool { mode == .idle || mode == .recording || mode == .paused }
-    private var isSquare: Bool { mode == .recording || mode == .paused || mode == .stopping }
+    /// A recording is running (or ending): the ring is gone and the lens carries the red (paused: ink) fill.
+    private var isLive: Bool { mode == .recording || mode == .paused || mode == .stopping }
 
     public var body: some View {
         Button(action: action) { face }
@@ -69,21 +83,33 @@ public struct RecordKey: View {
             // Over the button and its bars, inside the glass: a tap still runs `action` with the pressed look and the
             // touch-down haptic, touch and hold opens the menu instead, and the lifted preview shows the whole face.
             .modifier(KeyMenu(menu: menu, enabled: acceptsTaps))
-            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffect(glass, in: .circle)
+            .animation(glassAnimation, value: glass)
             .modifier(SingleElement(isSingle: levelsAccessibilityID == nil, label: label,
                                     traits: mode == .idle ? [.isButton, .startsMediaSession] : .isButton,
                                     isEnabled: acceptsTaps, action: action))
     }
 
+    /// The key's glass. Its tint is the state: clear at rest, a red blush under a finger and while starting, record
+    /// red while recording (deeper under a finger), ink while paused. Always interactive, so the system's own press
+    /// (the swell, the highlight that follows the touch) plays in every state that takes a tap.
+    private var glass: Glass {
+        let tint: Color = switch mode {
+        case .idle: DS.Colour.record.opacity(pressed ? RecordKeyLens.blush : 0)
+        case .starting: DS.Colour.record.opacity(RecordKeyLens.blush)
+        case .recording: pressed ? DS.Colour.recordStrong : DS.Colour.record
+        case .stopping: DS.Colour.record
+        case .paused: DS.Colour.ink.opacity(pressed ? 0.8 : 1)
+        case .disabled: DS.Colour.record.opacity(0)
+        }
+        return Glass.regular.tint(tint).interactive()
+    }
+
     private var face: some View {
         let m = metrics
         return ZStack {
-            Circle()
-                .strokeBorder(mode == .disabled ? DS.Colour.tertiary : DS.Colour.record,
-                              lineWidth: a11y.increaseContrast ? m.ringWidthIncreasedContrast : m.ringWidth)
-                .frame(width: m.ring, height: m.ring)
-                .animation(a11y.reduceMotion ? nil : .easeOut(duration: 0.2)) { $0.opacity(isSquare ? 0 : 1) }
-            core
+            ring
+            lens
                 .scaleEffect(pressed && !a11y.reduceMotion ? RecordKeyGeometry.pressedScale : 1)
                 .opacity(pressed && a11y.reduceMotion ? RecordKeyGeometry.pressedReducedMotionOpacity : 1)
                 .animation(pressAnimation, value: pressed)
@@ -92,24 +118,41 @@ public struct RecordKey: View {
         .contentShape(Circle())
     }
 
-    /// The disc (idle) or the rounded square (recording): the icon's dark radial ground, the red or ink square, and
-    /// the inner hairline that keeps the disc from melting into a dark ground.
-    private var core: some View {
+    /// The record-red ring; under a finger it glows through the glass. Gone while a recording runs.
+    private var ring: some View {
         let m = metrics
-        // The disc's corner (33) eases to the square's (20) while the fills crossfade. Under Reduce Motion nothing
-        // changes shape: the disc and the square each keep theirs and only crossfade.
-        let radius = isSquare ? m.squareRadius : m.core / 2
-        let disc = RoundedRectangle(cornerRadius: a11y.reduceMotion ? m.core / 2 : radius, style: .circular)
-        let square = RoundedRectangle(cornerRadius: a11y.reduceMotion ? m.squareRadius : radius, style: .circular)
-        let ground = RadialGradient(colors: [Color(hex: 0x1B212B), Color(hex: 0x0B0E13)],
-                                    center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: m.core * 0.62)
+        return Circle()
+            .strokeBorder(mode == .disabled ? DS.Colour.tertiary : DS.Colour.record,
+                          lineWidth: a11y.increaseContrast ? m.ringWidthIncreasedContrast : m.ringWidth)
+            .frame(width: m.ring, height: m.ring)
+            .shadow(color: DS.Colour.record.opacity(pressed ? RecordKeyLens.ringGlow : 0),
+                    radius: pressed ? m.ringWidth * 2.5 : 0)
+            .animation(pressAnimation, value: pressed)
+            .animation(a11y.reduceMotion ? nil : .easeOut(duration: 0.2)) { $0.opacity(isLive ? 0 : 1) }
+    }
+
+    /// The lens: always a circle. At rest the icon's ground for the colour scheme, see-through enough that the glass
+    /// under it still shows; while recording the red (paused: ink) fill. Over either, a soft highlight at the top and
+    /// a rim whose highlights sit top left and bottom right, as on the system's glass, and swing a quarter turn under
+    /// a finger. Increase Contrast makes the ground opaque and the rim stronger.
+    private var lens: some View {
+        let m = metrics
+        let dark = colorScheme == .dark
+        let disc = Circle()
+        let dimmed: Double = mode == .disabled ? 0.4 : 1
+        let lift = ShadowStyle.drop(color: .black.opacity(dark ? 0.35 : 0.14), radius: m.core * 0.05, y: m.core * 0.025)
         return ZStack {
-            disc.fill(ground)
-                .opacity(isSquare ? 0 : (mode == .disabled ? 0.4 : 1))
-            square.fill(mode == .paused ? DS.Colour.ink : DS.Colour.record)
-                .opacity(isSquare ? 1 : 0)
-            disc.strokeBorder(Color.white.opacity(a11y.increaseContrast ? 0.30 : 0.14), lineWidth: 1)
-                .opacity(isSquare ? 0 : (mode == .disabled ? 0.4 : 1))
+            disc.fill(RecordKeyLens.ground(dark: dark, diameter: m.core).shadow(lift))
+                .opacity(isLive ? 0 : dimmed * RecordKeyLens.groundOpacity(increaseContrast: a11y.increaseContrast))
+            disc.fill(mode == .paused ? DS.Colour.ink : DS.Colour.record)
+                .opacity(isLive ? 1 : 0)
+            disc.fill(RecordKeyLens.gloss(diameter: m.core))
+                .opacity(RecordKeyLens.glossOpacity(dark: dark, live: isLive, paused: mode == .paused) * dimmed)
+            disc.strokeBorder(RecordKeyLens.rim(dark: dark, live: isLive, increaseContrast: a11y.increaseContrast),
+                              lineWidth: 1)
+                .rotationEffect(.degrees(pressed && !a11y.reduceMotion ? RecordKeyLens.rimSwing : 0))
+                .opacity(dimmed)
+                .animation(pressAnimation, value: pressed)
         }
         .frame(width: m.core, height: m.core)
         .animation(shapeAnimation, value: mode)
@@ -119,9 +162,60 @@ public struct RecordKey: View {
         a11y.reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.22, dampingFraction: 0.82)
     }
 
-    /// Circle ↔ rounded square and the fill crossfade; a 0.2 s crossfade under Reduce Motion.
+    /// The lens' fills crossfading between ground and red; a 0.2 s crossfade under Reduce Motion.
     private var shapeAnimation: Animation {
         a11y.reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.38, dampingFraction: 0.85)
+    }
+
+    /// The glass taking or losing its tint: with the press under a finger, with the lens when the state changes.
+    private var glassAnimation: Animation {
+        a11y.reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.32, dampingFraction: 0.86)
+    }
+}
+
+/// The lens' paint, shared with the static glyph (`RecordKeyGlyph`): the icon's two grounds, the highlight and the rim.
+enum RecordKeyLens {
+    /// How red the glass turns under a finger and while starting (the tint's opacity).
+    static let blush: Double = 0.32
+    /// The ring's glow under a finger (the shadow's opacity).
+    static let ringGlow: Double = 0.6
+    /// How far the rim's highlights swing under a finger, in degrees.
+    static let rimSwing: Double = 90
+
+    /// The icon's ground (`design/AppIcon.icon`): white to `#EEF1F5` in light, `#1B212B` to `#0B0E13` in dark, lit
+    /// from a little above the centre.
+    static func ground(dark: Bool, diameter: CGFloat) -> RadialGradient {
+        RadialGradient(colors: dark ? [Color(hex: 0x1B212B), Color(hex: 0x0B0E13)] : [.white, Color(hex: 0xEEF1F5)],
+                       center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: diameter * 0.62)
+    }
+
+    /// The ground lets a quarter of the glass through, so the key reads as glass, not as paint on glass.
+    static func groundOpacity(increaseContrast: Bool) -> Double { increaseContrast ? 1 : 0.76 }
+
+    /// A soft highlight from the lens' top edge, fading out before its middle.
+    static func gloss(diameter: CGFloat) -> RadialGradient {
+        RadialGradient(colors: [.white, .white.opacity(0)], center: UnitPoint(x: 0.5, y: 0.04),
+                       startRadius: 0, endRadius: diameter * 0.6)
+    }
+
+    /// Nothing on the light ground (white on white), a hint on the dark one, more on the red.
+    static func glossOpacity(dark: Bool, live: Bool, paused: Bool) -> Double {
+        if live { return paused ? 0.10 : 0.26 }
+        return dark ? 0.10 : 0
+    }
+
+    /// The rim: bright top left, a second highlight bottom right, quiet between them. On the light ground the quiet
+    /// stretches are a faint shade instead, which is what separates a white lens from light glass.
+    static func rim(dark: Bool, live: Bool, increaseContrast: Bool) -> AngularGradient {
+        let onDark = dark || live
+        let high = Color.white.opacity(onDark ? (increaseContrast ? 0.7 : 0.42) : 1)
+        let second = Color.white.opacity(onDark ? (increaseContrast ? 0.4 : 0.2) : 0.9)
+        let quiet = onDark ? Color.white.opacity(increaseContrast ? 0.3 : 0.06)
+                           : Color.black.opacity(increaseContrast ? 0.35 : 0.12)
+        return AngularGradient(stops: [.init(color: high, location: 0), .init(color: quiet, location: 0.25),
+                                       .init(color: second, location: 0.5), .init(color: quiet, location: 0.75),
+                                       .init(color: high, location: 1)],
+                               center: .center, angle: .degrees(225))
     }
 }
 
@@ -167,7 +261,7 @@ private struct SingleElement: ViewModifier {
     }
 }
 
-/// The key's touch-and-hold menu, lifted as a circle (the hit area), not the square frame.
+/// The key's touch-and-hold menu, lifted as a circle (the hit area), not its rectangular frame.
 private struct KeyMenu: ViewModifier {
     let menu: AnyView?
     let enabled: Bool
