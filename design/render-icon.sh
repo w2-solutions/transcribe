@@ -1,8 +1,11 @@
 #!/bin/sh
 # The app icon is design/AppIcon.icon, an Icon Composer document (Liquid Glass) used by both apps: a light and a dark
-# ground (fill-specializations in icon.json) under one glass layer, Assets/Bars.svg (the seven prism bars), which is
-# drawn white in the tinted and clear looks. design/AppIcon.svg is the flat master the bars come from (the record
-# key's geometry test reads it too), so change the bars there and run this script.
+# ground (fill-specializations in icon.json) under two glass groups. In front, Assets/Bars.svg (the seven prism bars,
+# each lit on its own), drawn white in the tinted and clear looks. Behind them, Assets/Disc.svg, a frosted glass lens
+# (a circle of radius 416, blue-grey in light, slate in dark, mostly see-through): the record key's disc, and the
+# surface that gives the icon its glass rim, highlight and depth. design/AppIcon.svg is the flat master the bars come
+# from (the record key's geometry test reads it too), so change the bars there and run this script; Disc.svg is
+# written by hand.
 #
 #   design/render-icon.sh [output-dir]       regenerate Assets/Bars.svg from AppIcon.svg, then render iOS and macOS
 #                                            in Default (light), Dark, TintedLight, TintedDark, ClearLight and

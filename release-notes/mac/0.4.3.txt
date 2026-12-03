@@ -1,0 +1,3 @@
+Transcribe has a new app icon: the same seven coloured bars, now in front of a frosted glass lens.
+
+The record button is now Liquid Glass. It stays round while you record, follows light and dark mode, and lights up when you press it. Its glass also sits centred behind the button in the main window; before, it was slightly off.

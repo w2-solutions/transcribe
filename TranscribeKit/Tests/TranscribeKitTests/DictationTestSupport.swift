@@ -131,6 +131,7 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
     let failPrepare: Bool
     private let started = Mutex<[SpyLiveRecording]>([])
     private let receivedVocabularies = Mutex<[[VocabularyTerm]]>([])
+    private let receivedRequests = Mutex<[RecordingRequest]>([])
 
     init(base: FakeSpeechEngine, startGate: AsyncGate? = nil, prepareGate: AsyncGate? = nil,
          transcribeGate: AsyncGate? = nil, failPrepare: Bool = false) {
@@ -142,7 +143,11 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
     /// The word list of every vocabulary transcription, in order.
     var vocabularies: [[VocabularyTerm]] { receivedVocabularies.withLock { $0 } }
 
+    /// Every capture asked for, in order, refused ones too.
+    var requests: [RecordingRequest] { receivedRequests.withLock { $0 } }
+
     var info: EngineInfo { base.info }
+    var systemAudioAvailable: Bool { base.systemAudioAvailable }
     func modelStatus() async -> ModelStatus { await base.modelStatus() }
     func prepareModels() async throws { try await prepareModels(onEvent: { _ in }) }
     func prepareModels(onEvent: @escaping @Sendable (PrepareEvent) -> Void) async throws {
@@ -153,6 +158,7 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
     func microphonePermission() async -> MicPermission { await base.microphonePermission() }
     func requestMicrophonePermission() async -> Bool { await base.requestMicrophonePermission() }
     func startRecording(_ request: RecordingRequest) async throws -> any LiveRecording {
+        receivedRequests.withLock { $0.append(request) }
         await startGate?.wait()
         let session = SpyLiveRecording(base: try await base.startRecording(request))
         started.withLock { $0.append(session) }

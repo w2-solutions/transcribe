@@ -50,8 +50,6 @@ struct MacRecordControl: View {
     @Environment(MacRecordingStarter.self) private var starter
     @Environment(MacSelection.self) private var selection
 
-    /// The key's ring, about 52 pt (the window-size key is 58).
-    static let keyScale: CGFloat = 0.9
     static let chevronSide: CGFloat = 28
     static let chevronGap: CGFloat = 4
 
@@ -79,12 +77,11 @@ struct MacRecordControl: View {
     }
 
     private func key(blocked: Bool) -> some View {
-        let full = RecordKeyGeometry.window.hit
         let mode: RecordKey.Mode = starter.isStarting ? .starting : (blocked ? .disabled : .idle)
-        return RecordKey(mode: mode, size: .window, levels: nil, label: "Start recording", action: onRecord)
+        // The compact key is drawn at its own size. Shrinking the window key with `scaleEffect` left its glass full
+        // size and off centre behind it (the glass container does not follow the transform).
+        return RecordKey(mode: mode, size: .compact, levels: nil, label: "Start recording", action: onRecord)
             .longPressMenu { menuContent }
-            .scaleEffect(Self.keyScale)
-            .frame(width: full * Self.keyScale, height: full * Self.keyScale)
     }
 
     /// The menu on a click, for people who never right-click: a small glass disc attached to the key.
