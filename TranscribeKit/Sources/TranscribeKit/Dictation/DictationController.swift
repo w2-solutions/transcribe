@@ -218,7 +218,9 @@ public final class DictationController {
         }
         let url = paths.newDictationURL()
         fileURL = url
-        let request = RecordingRequest(audioURL: url, liveText: false, language: settings.language)
+        // Always the microphone alone: `settings.recordingSource` is for recordings, and Mac audio would type other
+        // apps' sound at the cursor.
+        let request = RecordingRequest(audioURL: url, liveText: false, language: settings.language, sources: .microphone)
         let engine = self.engine
         Task {
             do {

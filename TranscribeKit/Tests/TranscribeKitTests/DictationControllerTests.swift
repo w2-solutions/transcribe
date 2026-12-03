@@ -64,6 +64,20 @@ struct DictationControllerTests {
         #expect(r.dictationFiles.isEmpty)
     }
 
+    /// The recording source is for recordings: dictation never captures Mac audio, whatever it is set to.
+    @Test(arguments: CaptureSources.allCases, [DictationMachine.Event.holdPressed, .togglePressed])
+    func recordsTheMicrophoneOnlyWhateverTheRecordingSource(source: CaptureSources, press: DictationMachine.Event) async throws {
+        let r = try await DictationRig()
+        defer { r.cleanup() }
+        r.settings.recordingSource = source
+        #expect(await r.pressAndListen(press))
+        r.controller.handle(press == .holdPressed ? .holdReleased : .togglePressed)
+        #expect(await r.settled())
+        #expect(r.controller.lastOutcome == .pasted)
+        #expect(r.engine.requests.map(\.sources) == [.microphone])
+        #expect(r.settings.recordingSource == source, "dictating leaves the recording source alone")
+    }
+
     @Test func noSpeech() async throws {
         let r = try await DictationRig(script: .noSpeech)
         defer { r.cleanup() }
