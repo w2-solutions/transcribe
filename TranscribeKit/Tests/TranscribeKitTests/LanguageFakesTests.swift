@@ -150,9 +150,9 @@ import TranscribeFakes
     func behavioursMatchTheLaunchHook(_ behaviour: FakeLanguageProvider.Behaviour) async throws {
         let p = FakeLanguageProvider(behaviour: behaviour)
         #expect(FakeLanguageProvider.Behaviour(rawValue: behaviour.rawValue) == behaviour)
-        // Only `.slow` is slow: 1 s per call and per snapshot, chat included.
-        let delay: Duration = behaviour == .slow ? .seconds(1) : .zero
-        #expect(p.textGenerator.callDelay == delay)
+        // Only `.slow` and `.lingering` are slow: 1 s per call (8 s lingering) and per snapshot, chat included.
+        let delay: Duration = behaviour == .slow || behaviour == .lingering ? .seconds(1) : .zero
+        #expect(p.textGenerator.callDelay == (behaviour == .lingering ? .seconds(8) : delay))
         #expect(p.textGenerator.snapshotDelay == delay)
         #expect(p.chatSnapshotDelay == delay)
 
@@ -160,7 +160,7 @@ import TranscribeFakes
         case .ineligible: .deviceNotEligible
         case .notEnabled: .appleIntelligenceOff
         case .notReady: .modelNotReady
-        case .available, .refuse, .loop, .slow, .fail, .hold: nil
+        case .available, .refuse, .loop, .slow, .lingering, .fail, .hold: nil
         }
         if let unavailable {
             #expect(p.availability() == .unavailable(unavailable))
@@ -175,9 +175,9 @@ import TranscribeFakes
         let chat = try p.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
 
         switch behaviour {
-        case .available, .slow:
+        case .available, .slow, .lingering:
             #expect(p.chatReply == .answer(FakeChatSession.answer))
-            guard behaviour == .available else { break }   // `.slow` takes seconds per call; its delays are above
+            guard behaviour == .available else { break }   // the slow ones take seconds per call; their delays are above
             let result = try await g.generate(Self.request(), guard: .standard)
             #expect(result.repetition == nil && !result.text.isEmpty)
             #expect(!(try await g.generateDraft(Self.request(.draft))).isEmpty)

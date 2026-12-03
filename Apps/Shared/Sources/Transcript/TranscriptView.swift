@@ -173,7 +173,7 @@ struct TranscriptView: View {
             if old.isProcessing, new == .ready {
                 completing = true
                 Task {
-                    try? await Task.sleep(for: .milliseconds(800))
+                    try? await Task.sleep(for: env.config.completingHold.map { .seconds($0) } ?? .milliseconds(800))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { completing = false }
                 }
             }

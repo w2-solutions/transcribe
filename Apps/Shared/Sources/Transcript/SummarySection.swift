@@ -7,8 +7,9 @@ import TranscribeKit
 /// line on the ready layout. No card: a "Summary" header row, the content on the plain ground, one hairline under it.
 /// What it shows is `SummarySectionModel.make` over `SummaryJobs.viewStatus(of:)` (which never hashes a transcript on
 /// the main actor); nil from either means no section. Collapsed each time a transcript opens (the overview in three
-/// lines); a summary with a list, or a long overview, expands from its header. Without a summary the content is one
-/// quiet secondary line and at most one text button in ink (Try Again, Summarise); never amber.
+/// lines); a summary with a list, a partial one, or a long overview, expands from its header. A summary with nothing
+/// to expand shows whole from the start (`SummarySectionModel.showsWhole`), its provenance included. Without a summary
+/// the content is one quiet secondary line and at most one text button in ink (Try Again, Summarise); never amber.
 struct SummarySection: View {
     let recording: Recording
     @Environment(AppEnvironment.self) private var env
@@ -35,7 +36,7 @@ struct SummarySection: View {
         return VStack(alignment: .leading, spacing: 8) {
             header(model, isExpanded: isExpanded)
             if let summary = model.summary {
-                summaryBody(summary, model: model, isExpanded: isExpanded)
+                summaryBody(summary, model: model, whole: model.showsWhole(expanded: isExpanded))
                 if let status = model.status, !status.inHeader {
                     statusLine(status)
                 }
@@ -114,19 +115,19 @@ struct SummarySection: View {
     // MARK: The summary
 
     @ViewBuilder
-    private func summaryBody(_ summary: RecordingSummary, model: SummarySectionModel, isExpanded: Bool) -> some View {
+    private func summaryBody(_ summary: RecordingSummary, model: SummarySectionModel, whole: Bool) -> some View {
         let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !overview.isEmpty {
             Text(overview)
                 .font(DS.Typo.cardBody)
                 .lineSpacing(3)
                 .foregroundStyle(DS.Colour.ink)
-                .lineLimit(isExpanded ? nil : 3)
+                .lineLimit(whole ? nil : 3)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .accessibilityIdentifier(AX.Transcript.Summary.overview)
         }
-        if isExpanded {
+        if whole {
             list(SummaryCopy.keyPoints, items: summary.keyPoints.map { AttributedString($0) }, id: AX.Transcript.Summary.point)
             list(SummaryCopy.decisions, items: summary.decisions.map { AttributedString($0) },
                  id: AX.Transcript.Summary.decision)

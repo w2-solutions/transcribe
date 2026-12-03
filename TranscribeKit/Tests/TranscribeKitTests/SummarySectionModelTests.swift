@@ -209,6 +209,28 @@ import TranscribeCore
         #expect(!SummarySectionModel.canExpand(Self.summary(overview: String(repeating: "a", count: 240))))
         #expect(SummarySectionModel.canExpand(Self.summary(overview: String(repeating: "a", count: 241))))
         #expect(Self.make(.ready(Self.summary(keyPoints: ["a"]), update: nil))?.canExpand == true)
+        // A partial summary expands to its note, however short its overview.
+        #expect(SummarySectionModel.canExpand(Self.summary(partial: true)))
+        #expect(!SummarySectionModel.canExpand(Self.summary(partial: false)))
+    }
+
+    /// A list-less summary with a mid-length overview (over three iPhone lines, under the limit) cannot expand, so it
+    /// shows whole from the start: the overview uncut and where it was made. One that can expand shows whole only
+    /// when expanded. A short partial summary expands to its note and provenance (M14 review).
+    @Test func aSummaryThatCannotExpandShowsWhole() throws {
+        let mid = "Karan and Liam went over the supplier quote and the drawing revisions for the north wing, and agreed "
+            + "to meet again once the quote arrives on Friday to confirm the order."
+        #expect(mid.count > 135 && mid.count <= SummarySectionModel.collapsedOverviewLimit)
+        let plain = try #require(Self.make(.ready(Self.summary(overview: mid), update: nil)))
+        #expect(!plain.canExpand)
+        #expect(plain.showsWhole(expanded: false))
+        #expect(plain.madeOn != nil)
+        let partial = try #require(Self.make(.ready(Self.summary(overview: mid, partial: true), update: nil)))
+        #expect(partial.canExpand && partial.showsPartialNote && partial.madeOn != nil)
+        #expect(!partial.showsWhole(expanded: false))
+        #expect(partial.showsWhole(expanded: true))
+        let listed = try #require(Self.make(.ready(Self.summary(keyPoints: ["a"]), update: nil)))
+        #expect(!listed.showsWhole(expanded: false) && listed.showsWhole(expanded: true))
     }
 
     @Test func partialNoteOnlyForAPartialSummary() {
@@ -259,7 +281,7 @@ import TranscribeCore
         let s = Self.summary()
         let declined = RecordingSummary.declined(.refused, method: .structured, by: s.by)
         let offered: [SummaryStatus] = [
-            .ready(s, update: nil), .ready(s, update: .willUpdate), .declined(declined, canRetry: true), .unreadable,
+            .ready(s, update: nil), .ready(s, update: .willUpdate), .declined(declined, canRetry: true),
             .held(.lowPower), .failed(.model, canRetry: true), .elsewhere(.needsSync), .notHere(.modelNotReady),
             .off(canSummarise: true),
         ]
@@ -268,7 +290,8 @@ import TranscribeCore
             #expect(!SummarySectionModel.offersSummariseAgain(status: status, available: false), "\(status)")
         }
         let never: [SummaryStatus?] = [
-            nil, SummaryStatus.none, .tooShort, .newer, .making(.preparing),
+            // An unreadable summary is never replaced (`SummaryJobs.nextJob` drops a by-hand request for it).
+            nil, SummaryStatus.none, .tooShort, .newer, .unreadable, .making(.preparing),
             .ready(s, update: .updating(.reading(part: 1, of: 2))),
         ]
         for status in never {

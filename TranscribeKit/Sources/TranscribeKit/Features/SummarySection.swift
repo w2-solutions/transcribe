@@ -41,12 +41,12 @@ public struct SummarySectionModel: Equatable, Sendable {
     /// "ready" with a summary and nothing else to say; else the status's slug. The section's accessibility value.
     public var slug: String
     public var status: Status?
-    /// The header is a button that expands the summary: it has a list, or an overview longer than
-    /// `collapsedOverviewLimit` characters.
+    /// The header is a button that expands the summary: it has a list, it is partial, or its overview is longer than
+    /// `collapsedOverviewLimit` characters. A summary that cannot expand shows whole from the start (`showsWhole`).
     public var canExpand: Bool
-    /// "Made on this Mac. Check important details in the transcript." (expanded only).
+    /// "Made on this Mac. Check important details in the transcript." (at the end of the whole summary).
     public var madeOn: String?
-    /// "Part of this conversation couldn't be summarised." (expanded only).
+    /// "Part of this conversation couldn't be summarised." (at the end of the whole summary).
     public var showsPartialNote: Bool
 
     public init(summary: RecordingSummary? = nil, slug: String, status: Status? = nil, canExpand: Bool = false,
@@ -57,6 +57,12 @@ public struct SummarySectionModel: Equatable, Sendable {
 
     /// An overview longer than this can be expanded even without a list (collapsed, it shows three lines).
     public static let collapsedOverviewLimit = 240
+
+    /// Whether the summary shows whole (the overview with no line limit, the lists, the partial note and `madeOn`):
+    /// when it is expanded, or when it has nothing to expand, so a short overview is never cut at three lines with no
+    /// way to read the rest (an iPhone line holds about 45 characters of `cardBody`, fewer at larger sizes) and its
+    /// provenance never disappears (M14 review).
+    public func showsWhole(expanded: Bool) -> Bool { expanded || !canExpand }
 
     /// - Parameters:
     ///   - status: `SummaryJobs.status(of:)` (or `viewStatus(of:)`).
@@ -119,21 +125,25 @@ public struct SummarySectionModel: Equatable, Sendable {
         }
     }
 
-    /// Any key point, decision or action item, or an overview over `collapsedOverviewLimit` characters.
+    /// Any key point, decision or action item, a partial summary (its note sits at the end), or an overview over
+    /// `collapsedOverviewLimit` characters.
     public static func canExpand(_ summary: RecordingSummary) -> Bool {
         !summary.keyPoints.isEmpty || !summary.decisions.isEmpty || !summary.actionItems.isEmpty
+            || summary.partial == true
             || summary.overview.trimmingCharacters(in: .whitespacesAndNewlines).count > collapsedOverviewLimit
     }
 
     /// Whether ⋯ "Summarise Again" shows (M14): this device's provider is available, the recording is eligible (it has
-    /// a section and is not too short), nothing is making its summary now, and the summary is not from a newer build
-    /// (this build never replaces one). `status` nil (the view does not know the recording's status yet) offers nothing.
+    /// a section and is not too short), nothing is making its summary now, and the stored summary is neither from a
+    /// newer build nor unreadable (the engine never replaces either: `SummaryJobs.nextJob` drops a by-hand request for
+    /// one, so the item would do nothing; M14 review). `status` nil (the view does not know the recording's status
+    /// yet) offers nothing.
     public static func offersSummariseAgain(status: SummaryStatus?, available: Bool) -> Bool {
         guard available, let status else { return false }
         switch status {
-        case .none, .tooShort, .newer, .making: return false
+        case .none, .tooShort, .newer, .unreadable, .making: return false
         case .ready(_, .updating): return false
-        case .ready, .declined, .unreadable, .held, .failed, .elsewhere, .notHere, .off: return true
+        case .ready, .declined, .held, .failed, .elsewhere, .notHere, .off: return true
         }
     }
 

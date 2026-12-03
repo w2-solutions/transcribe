@@ -64,13 +64,19 @@ final class MacSummaryTests: FlowTestCase {
         XCTAssertTrue(text.contains("Action items\n- Try a longer recording — Karan\n- Check the speaker labels"), text)
     }
 
-    /// ⋯ Summarise Again remakes the summary here; the automatic title follows.
+    /// ⋯ Summarise Again remakes the summary here; the automatic title follows, and the new summary says it was made
+    /// on this Mac (the view's own device id, `SummaryJobs.deviceID`; M14 review).
     @MainActor func testSummariseAgainFromTheMoreMenu() {
         let app = launch(card: 2)
         Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
         app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
         Wait.value(app.element(AX.Transcript.Summary.section), equals: "ready", timeout: 30)
         Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
+        let toggle = app.waitFor(AX.Transcript.Summary.toggle)
+        if (toggle.value as? String) != "Expanded" { toggle.click() }
+        Wait.value(toggle, equals: "Expanded")
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
+                   equals: "Made on this Mac. Check important details in the transcript.")
     }
 
     /// A summary from a newer version: the line, and neither Copy Summary nor Summarise Again.
@@ -81,6 +87,13 @@ final class MacSummaryTests: FlowTestCase {
         app.waitFor(AX.Transcript.moreButton).click()
         app.menuItems.firstMatch.waitForExistence(timeout: 5)
         XCTAssertFalse(app.menuItems["Summarise Again"].exists, "A newer summary is never replaced")
+        app.typeKey(.escape, modifierFlags: [])
+        // The Copy control's menu (a long press: a click copies) offers no Copy Summary for it.
+        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        XCTAssertTrue(app.menuItems["Copy Text Only"].waitForExistence(timeout: 5)
+                      || app.element(AX.Transcript.CopyMenu.textOnly).waitForExistence(timeout: 2), "The Copy menu opened")
+        XCTAssertFalse(app.menuItems["Copy Summary"].exists, "A summary this build can't read isn't copied")
+        XCTAssertFalse(app.element(AX.Transcript.CopyMenu.summary).exists, "A summary this build can't read isn't copied")
         app.typeKey(.escape, modifierFlags: [])
     }
 }

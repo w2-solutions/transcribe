@@ -79,7 +79,8 @@ final class SummaryFlowTests: FlowTestCase {
     /// No Summary section while the recording processes, nor during the completing hold, even with automatic summaries
     /// off (whose line every ready recording shows): the processing panel is the one status place.
     @MainActor func testNoSectionWhileProcessing() {
-        // Held at separating: the panel shows, the section does not.
+        // Held at separating: no section. The recording is not ready, so its status is `.none` and nothing would show
+        // wherever the section sat; this half checks the status, not the view's gate (the second half does).
         let held = UITestApp.launch(seed: "processingHeld", script: "holdAtSeparating", route: "transcript:latest",
                                     extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
         held.waitFor(AX.Transcript.screen, timeout: 20)
@@ -88,21 +89,33 @@ final class SummaryFlowTests: FlowTestCase {
                        "No Summary section while processing")
         held.terminate()
 
-        // A new recording: no section while the panel shows (the completing hold included), then the off line.
-        let app = UITestApp.launch(seed: "empty", script: "newVoices", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        // A new recording, with the completing hold stretched to 8 s (`TRANSCRIBE_COMPLETING_HOLD`; 0.8 s otherwise,
+        // shorter than one query on a simulator). The panel goes exactly when the hold ends, so the samples taken in
+        // the panel's last 6 s fall inside the hold (a query takes about a second, hence the margin), when the
+        // recording is ready and its status known (`off`): the section must be absent in every sample, and at least
+        // one must fall in that window. Then the off line shows.
+        let app = UITestApp.launch(seed: "empty", script: "newVoices",
+                                   extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_COMPLETING_HOLD": "8"])
         app.waitFor(AX.Library.recordButton, timeout: 20).press()
         app.waitFor(AX.Recording.screen)
         Wait.label(app.element(AX.Recording.liveTranscript), contains: "Karan", timeout: 5)
         app.element(AX.Recording.stopButton).press()
         app.waitFor(AX.Transcript.screen)
-        let panel = app.element(AX.Processing.panel)
+        let panel = app.waitFor(AX.Processing.panel, timeout: 10)
         let section = app.element(AX.Transcript.Summary.section)
-        if panel.waitForExistence(timeout: 5) {
-            let deadline = Date().addingTimeInterval(30)
-            while panel.exists, Date() < deadline {
-                XCTAssertFalse(section.exists, "No Summary section while the processing panel shows")
-            }
+        var samples: [Date] = []
+        let deadline = Date().addingTimeInterval(90)
+        while panel.exists, Date() < deadline {
+            let shown = section.exists
+            let stillPanel = panel.exists
+            guard stillPanel else { break }
+            XCTAssertFalse(shown, "No Summary section while the processing panel shows")
+            samples.append(Date())
         }
+        XCTAssertFalse(panel.exists, "The processing panel went")
+        let gone = Date()
+        XCTAssertTrue(samples.contains { gone.timeIntervalSince($0) <= 6 },
+                      "A sample fell inside the completing hold (samples: \(samples.map { gone.timeIntervalSince($0) }))")
         app.waitFor(AX.Transcript.speakers, timeout: 15)
         Wait.value(self.section(app), equals: "off")
         let status = app.waitFor(AX.Transcript.Summary.status)
@@ -146,7 +159,10 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.label(status, equals: "Transcribe is open on your Mac, so it will make the summary soon.")
     }
 
-    /// The model refuses: the declined line, with Try again (this iPhone can run the model), which tries again.
+    /// The model refuses: the declined line, with Try again (this iPhone can run the model). Pressing it leaves the same
+    /// screen (a second decline is not written, and a declined status shows no progress), so this test cannot see the
+    /// retry run: `SummaryJobsTests.tryAgainOnADeclineMadeHereRunsTheModelAgain` shows that `summariseNow` runs the
+    /// model again for a decline made here, and `testOffOffersSummarise` that the section's button calls it.
     @MainActor func testRefusedOffersTryAgain() {
         let app = launch(card: Card.b, llm: "refuse")
         Wait.value(section(app), equals: "declined", timeout: 20)
@@ -155,7 +171,7 @@ final class SummaryFlowTests: FlowTestCase {
         let tryAgain = app.waitFor(AX.Transcript.Summary.action)
         Wait.label(tryAgain, equals: "Try again")
         tryAgain.press()
-        // It refuses again: the same line and button come back.
+        // It refuses again: the same line and button stay.
         Wait.value(section(app), equals: "declined", timeout: 20)
         Wait.label(app.waitFor(AX.Transcript.Summary.action), equals: "Try again")
         XCTAssertFalse(app.element(AX.Transcript.Summary.overview).exists, "A declined summary has no text")
@@ -176,14 +192,16 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.value(section(app), equals: "ready", timeout: 30)
         app.waitFor(AX.Transcript.Summary.overview)
         Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle)
+        expectMadeOnThisIPhone(app)
     }
 
     /// ⋯ Summarise again remakes a ready summary on this iPhone: "Updating…" in the header while the old one stays, then
-    /// the new summary and its automatic title. While it is being made the menu does not offer it. (A model that never
-    /// answers would hold the remake open, but its endless spinner keeps XCUITest waiting for the app to settle, so
-    /// the slow model is used and the menu is checked against the section's state at that moment.)
+    /// the new summary, its automatic title, and "Made on this iPhone" (the view's own device id). While it is being
+    /// made the menu does not offer it; once it has ended the menu offers it again. (`TRANSCRIBE_LLM=lingering` keeps
+    /// the remake running about 8 s, long enough to open the menu during it; a model that never answers would keep
+    /// its spinner turning and XCUITest waiting for the app to settle.)
     @MainActor func testSummariseAgainFromTheMenu() {
-        let app = launch(card: Card.a, llm: "slow")
+        let app = launch(card: Card.a, llm: "lingering")
         let section = self.section(app)
         Wait.value(section, equals: "ready")
         Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.aTitle)
@@ -191,27 +209,48 @@ final class SummaryFlowTests: FlowTestCase {
         let again = app.waitFor(AX.Transcript.Menu.summariseAgain, timeout: 5)
         Wait.label(again, equals: "Summarise again")
         again.press()
-        Wait.value(section, equals: "updating", timeout: 15)
+        Wait.value(section, equals: "updating", timeout: 5)
         Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Updating…")
         XCTAssertTrue(app.element(AX.Transcript.Summary.overview).exists, "The summary stays while it updates")
 
-        // Not offered while it is being made: offered again only once the remake has ended.
+        // Not offered while it is being made.
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
-        if app.element(AX.Transcript.Menu.summariseAgain).exists {
-            XCTAssertNotEqual(section.value as? String, "updating", "Not offered while it is being made")
-        }
-        // Closes the menu: Rename… then Return on the empty field changes nothing (the title stays automatic).
-        app.element(AX.Transcript.Menu.rename).press()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The title field took the focus")
-        app.typeText("\n")
-        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "The edit ended")
+        XCTAssertEqual(section.value as? String, "updating", "Still being made while the menu is open")
+        XCTAssertFalse(app.element(AX.Transcript.Menu.summariseAgain).exists, "Not offered while it is being made")
+        closeMoreMenu(app)
 
         Wait.value(section, equals: "ready", timeout: 60)
         Wait.check(app.waitFor(AX.Transcript.Summary.overview), "the overview is the new one") {
             $0.label != Self.aOverview
         }
         Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle, timeout: 10)
+        // Offered again once it has ended.
+        app.waitFor(AX.Transcript.moreButton).press()
+        app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
+        XCTAssertTrue(app.element(AX.Transcript.Menu.summariseAgain).waitForExistence(timeout: 5),
+                      "Offered again once the remake has ended")
+        closeMoreMenu(app)
+        // Made here: the provenance names this iPhone.
+        expectMadeOnThisIPhone(app)
+    }
+
+    /// Closes the ⋯ menu: Rename… then Return on the empty field changes nothing (the title stays automatic).
+    @MainActor private func closeMoreMenu(_ app: XCUIApplication) {
+        app.element(AX.Transcript.Menu.rename).press()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The title field took the focus")
+        app.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "The edit ended")
+    }
+
+    /// Expands a ready summary made on this iPhone (the fake's has a key point) and reads where it was made.
+    @MainActor private func expectMadeOnThisIPhone(_ app: XCUIApplication, file: StaticString = #filePath,
+                                                   line: UInt = #line) {
+        let toggle = app.waitFor(AX.Transcript.Summary.toggle, file: file, line: line)
+        if (toggle.value as? String) != "Expanded" { toggle.press() }
+        Wait.value(toggle, equals: "Expanded", file: file, line: line)
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
+                   equals: "Made on this iPhone. Check important details in the transcript.", file: file, line: line)
     }
 
     /// A summary declined on another device, which this iPhone can't retry, and one from a newer version.

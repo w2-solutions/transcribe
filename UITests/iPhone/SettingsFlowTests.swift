@@ -143,6 +143,33 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.switchState(auto, on: true)
     }
 
+    /// The switch is what drives automatic summaries (M14 review): turned off here, a recording without a summary says
+    /// so (`off`, with Summarise), and a ready summary stays (turning it off deletes nothing). The `summaries` seed
+    /// (Library order E, D, A, B, C) with `TRANSCRIBE_LLM=hold`, so the automatic job that starts at launch never ends
+    /// on its own; turning the switch off drops it.
+    @MainActor func testTurningSummariesOffKeepsTheSummaries() {
+        let app = UITestApp.launch(seed: "summaries", route: "settings", extraEnvironment: ["TRANSCRIBE_LLM": "hold"])
+        app.waitFor(AX.Settings.screen, timeout: 20)
+        let auto = app.scrollTo(AX.Summaries.auto)
+        Wait.switchState(auto, on: true)
+        auto.flipSwitch()
+        Wait.switchState(auto, on: false)
+        app.goBack()
+        app.waitFor(AX.Library.card(4), timeout: 20)
+        app.openCard(3)   // B: no summary
+        app.waitFor(AX.Transcript.screen)
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "off")
+        Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Automatic summaries are off.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.action), equals: "Summarise")
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.openCard(2)   // A: its ready summary is still there
+        app.waitFor(AX.Transcript.screen)
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        Wait.label(app.waitFor(AX.Transcript.Summary.overview),
+                   equals: "Liam and Karan checked whether the app remembers who is speaking.")
+    }
+
     /// An iPhone that can't run Apple's model: the switch is disabled and the footnote says summaries come by sync.
     @MainActor func testSwitchDisabledOnAnIneligiblePhone() {
         let app = UITestApp.launch(seed: "library", route: "settings", extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])

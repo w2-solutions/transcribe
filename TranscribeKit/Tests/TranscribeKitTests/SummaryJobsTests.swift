@@ -410,6 +410,38 @@ struct SummaryJobsTests {
         #expect(await s.generator.requests.count == requests, "the same model does not try again")
     }
 
+    /// The section's Try Again (`summariseNow`) on a summary this device declined runs the model again, although the
+    /// automatic jobs never try that inputs hash twice; when the model answers, the summary is written (M14 review:
+    /// the UI test cannot see a retry that is declined again, since the screen stays the same).
+    @Test func tryAgainOnADeclineMadeHereRunsTheModelAgain() async throws {
+        let refuse = JobFlag()
+        refuse.set(true)
+        let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
+            contextSize: 8192, responder: { request in
+                refuse.isOn ? .fail(.refusal) : ScriptedTextGenerator.defaultReply(request)
+            })))
+        defer { s.cleanUp() }
+        await s.launch()
+        let id = try s.record()
+        await s.jobs.drain()
+        guard case .declined(let d) = try s.stored(id) else { Issue.record("not declined"); return }
+        #expect(s.jobs.status(of: try s.recording(id)) == .declined(d, canRetry: true))
+        // Declined again by hand: the model did run.
+        var requests = await s.generator.requests.count
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        #expect(await s.generator.requests.count > requests, "Try Again ran the model")
+        // It answers this time: the summary and its title are written.
+        refuse.set(false)
+        requests = await s.generator.requests.count
+        s.jobs.summariseNow(id)
+        await s.jobs.drain()
+        #expect(await s.generator.requests.count > requests)
+        guard case .ready(let made) = try s.stored(id) else { Issue.record("no ready summary"); return }
+        #expect(made.by.how == .asked)
+        #expect(try s.recording(id).autoTitle == "Conversation summary")
+    }
+
     @Test func discardsWhenInputsChangedDuringTheJob() async throws {
         let busy = JobFlag()
         let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(

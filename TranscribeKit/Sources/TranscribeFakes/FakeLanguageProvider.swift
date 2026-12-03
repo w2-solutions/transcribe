@@ -49,9 +49,13 @@ public final class FakeLanguageProvider: LanguageProviding {
         case .ineligible: .unavailable(.deviceNotEligible)
         case .notEnabled: .unavailable(.appleIntelligenceOff)
         case .notReady: .unavailable(.modelNotReady)
-        case .available, .refuse, .loop, .slow, .fail, .hold: .available
+        case .available, .refuse, .loop, .slow, .lingering, .fail, .hold: .available
         }
-        let slow = behaviour == .slow ? Duration.seconds(1) : .zero
+        let slow: Duration = switch behaviour {
+        case .slow, .lingering: .seconds(1)
+        default: .zero
+        }
+        let callDelay: Duration = behaviour == .lingering ? .seconds(8) : slow
         let responder: ScriptedTextGenerator.Responder = switch behaviour {
         case .refuse: { _ in .fail(.refusal) }
         case .fail: { _ in .fail(FakeLanguageProvider.failure) }
@@ -61,16 +65,16 @@ public final class FakeLanguageProvider: LanguageProviding {
                 ? .fail(.repetition)
                 : .text(Array(repeating: FakeChatSession.loopSentence, count: 12).joined(separator: " "))
         }
-        case .available, .ineligible, .notEnabled, .notReady, .slow: ScriptedTextGenerator.defaultReply
+        case .available, .ineligible, .notEnabled, .notReady, .slow, .lingering: ScriptedTextGenerator.defaultReply
         }
         let chatReply: FakeChatSession.Reply = switch behaviour {
         case .refuse: .fail(.refusal)
         case .fail: .fail(FakeLanguageProvider.failure)
         case .hold: .hold
         case .loop: .loop
-        case .available, .ineligible, .notEnabled, .notReady, .slow: .answer(FakeChatSession.answer)
+        case .available, .ineligible, .notEnabled, .notReady, .slow, .lingering: .answer(FakeChatSession.answer)
         }
-        let generator = ScriptedTextGenerator(contextSize: contextSize, callDelay: slow, snapshotDelay: slow,
+        let generator = ScriptedTextGenerator(contextSize: contextSize, callDelay: callDelay, snapshotDelay: slow,
                                               responder: responder)
         self.init(availability: availability, generator: generator, chatReply: chatReply, chatSnapshotDelay: slow)
     }

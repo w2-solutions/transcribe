@@ -183,6 +183,22 @@ struct LaunchConfigTests {
         }
     }
 
+    /// `TRANSCRIBE_COMPLETING_HOLD` (M14 review): whole seconds 1–30, read only with `-uiTesting`.
+    @Test func completingHoldHook() {
+        #expect(LaunchConfig.envCompletingHold == "TRANSCRIBE_COMPLETING_HOLD")
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [:]).completingHold == nil)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_COMPLETING_HOLD": " 8 "]).completingHold == 8)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_COMPLETING_HOLD": "30"]).completingHold == 30)
+        for bad in ["", "0", "31", "-1", "1.5", "long"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_COMPLETING_HOLD": bad]).completingHold
+                    == nil, "\(bad)")
+        }
+        for args in [[], ["-useFakeEngine"]] {
+            #expect(LaunchConfig(arguments: args, environment: ["TRANSCRIBE_COMPLETING_HOLD": "8"]).completingHold == nil,
+                    "\(args)")
+        }
+    }
+
     /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only
     /// with the fake engine or `-uiTesting`; the summarizer state is played by the fake model, `TRANSCRIBE_LLM` winning.
     @Test func summaryHooks() {
@@ -232,7 +248,7 @@ struct LaunchConfigTests {
                     == behaviour)
         }
         #expect(FakeLanguageBehaviour.allCases.map(\.rawValue)
-                == ["available", "ineligible", "notEnabled", "notReady", "refuse", "loop", "slow", "fail", "hold"])
+                == ["available", "ineligible", "notEnabled", "notReady", "refuse", "loop", "slow", "lingering", "fail", "hold"])
         for bad in ["", "on", "Slow", "unavailable"] {
             #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM": bad]).llm == nil, "\(bad)")
         }

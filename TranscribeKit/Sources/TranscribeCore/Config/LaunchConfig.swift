@@ -69,6 +69,9 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
     case loop
     /// 1 s per call and per snapshot.
     case slow
+    /// 8 s per call and 1 s per snapshot: a job still ends, but late enough for a UI test to open a menu while it runs
+    /// (M14 review: with `slow` the remake had usually ended by then).
+    case lingering
     /// Every call fails with a transient error.
     case fail
     /// No call ever finishes.
@@ -140,6 +143,7 @@ public struct LaunchConfig: Sendable, Equatable {
                                                                    // (fake engine and UI tests only)
     public static let envSummaries = "TRANSCRIBE_SUMMARIES"        // off (fake engine and UI tests only)
     public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
+    public static let envCompletingHold = "TRANSCRIBE_COMPLETING_HOLD" // seconds, 1–30 (UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -240,6 +244,10 @@ public struct LaunchConfig: Sendable, Equatable {
     /// 2026-12-03: the stubs stay hidden until they work, reachable for testing only). Read only with the fake engine
     /// or `-uiTesting`, in DEBUG builds; Release ignores it, so a stray saved choice can never stop summaries there.
     public var showModelProviders: Bool
+    /// How long, in seconds, a transcript keeps its processing layout after its recording turns ready (the
+    /// "completing" hold, 0.8 s without this) (`TRANSCRIBE_COMPLETING_HOLD`, 1–30, else ignored). UI tests only:
+    /// `SummaryFlowTests.testNoSectionWhileProcessing` needs the hold long enough to look at (M14 review).
+    public var completingHold: Int?
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -273,6 +281,9 @@ public struct LaunchConfig: Sendable, Equatable {
         alwaysOnConsent = alwaysOn.consent
         alwaysOnBuffer = alwaysOn.buffer
         summariesOff = testRun && Self.trimmed(environment[Self.envSummaries])?.lowercased() == "off"
+        completingHold = uiTesting ? Self.trimmed(environment[Self.envCompletingHold]).flatMap { Int($0) }.flatMap {
+            (1...30).contains($0) ? $0 : nil
+        } : nil
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
             ?? summarizer?.languageBehaviour) : nil
