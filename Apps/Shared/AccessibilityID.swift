@@ -53,6 +53,8 @@ enum AX {
         static let noResults = "library.noResults"
         /// A row's keyword excerpt while searching (round 3; label "Match: …").
         static func cardExcerpt(_ i: Int) -> String { "library.card.\(i).excerpt" }
+        /// A row's line 2 when it is the summary's overview (O1; label "Summary: …").
+        static func cardOverview(_ i: Int) -> String { "library.card.\(i).overview" }
         enum MicDenied {
             static let sheet = "micDenied.sheet"
             static let openSettings = "micDenied.openSettings"

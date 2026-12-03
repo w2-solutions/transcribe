@@ -26,6 +26,7 @@ import TranscribeCore
         #expect(SummaryCopy.partialNote == "Part of this conversation couldn't be summarised.")
         #expect(SummaryCopy.checkDetails == " Check important details in the transcript.")
         #expect(SummaryCopy.collapsed == "Collapsed" && SummaryCopy.expanded == "Expanded")
+        #expect(SummaryCopy.rowOverview("Liam went through the list.") == "Summary: Liam went through the list.")
         #expect(SummaryCopy.tooShort == "Too short to summarise.")
         #expect(SummaryCopy.newer == "Update Transcribe to read this summary.")
         #expect(SummaryCopy.unreadable == "This summary can't be read.")

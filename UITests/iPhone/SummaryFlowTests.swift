@@ -293,4 +293,33 @@ final class SummaryFlowTests: FlowTestCase {
         XCTAssertTrue(pasted.hasPrefix(Self.aTitle), "The title comes first: \(pasted)")
         XCTAssertTrue(pasted.contains("Liam and Karan checked"), "Then the overview: \(pasted)")
     }
+
+    /// O1 (2026-12-03, at Liam's request): a Library row's line 2 is the summary's overview when a ready summary exists
+    /// (A, and C's stale one), else the transcript's start (B none, D declined, E newer: no overview element); a
+    /// keyword excerpt still wins while searching. Then, with summaries on, B's summary is made and its row shows the
+    /// new overview.
+    @MainActor func testLibraryRowsShowTheOverview() {
+        let app = UITestApp.launch(seed: "summaries", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        Wait.label(app.waitFor(AX.Library.cardOverview(Card.a), timeout: 20), equals: "Summary: " + Self.aOverview)
+        Wait.label(app.waitFor(AX.Library.cardOverview(Card.c)), equals: "Summary: Liam went through last week's list.")
+        for card in [Card.b, Card.d, Card.e] {
+            app.waitFor(AX.Library.card(card))
+            XCTAssertFalse(app.element(AX.Library.cardOverview(card)).exists, "Card \(card) shows the transcript's start")
+        }
+
+        app.waitFor(AX.Library.searchButton).press()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "The search field shows")
+        field.typeText("remembers")
+        app.assertCount(1, of: AX.Library.card)
+        Wait.label(app.waitFor(AX.Library.cardExcerpt(0)), contains: "remembers")
+        XCTAssertFalse(app.element(AX.Library.cardOverview(0)).exists, "The keyword excerpt wins over the overview")
+        app.terminate()
+
+        // Summaries on: B (no summary) is summarised by the fake model, and its row shows the new overview.
+        let on = UITestApp.launch(seed: "summaries")
+        on.waitFor(AX.Library.card(Card.b), timeout: 20)
+        Wait.label(on.waitFor(AX.Library.cardOverview(Card.b), timeout: 60), contains: "Summary: ")
+        Wait.label(on.element(AX.Library.cardOverview(Card.a)), equals: "Summary: " + Self.aOverview)
+    }
 }

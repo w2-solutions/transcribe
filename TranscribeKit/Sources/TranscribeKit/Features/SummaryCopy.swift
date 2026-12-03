@@ -33,6 +33,9 @@ public struct SummaryCopy: Sendable, Equatable {
     /// VoiceOver value of the section's header button.
     public static let collapsed = "Collapsed"
     public static let expanded = "Expanded"
+    /// VoiceOver label of a Library row's line 2 when it is the summary's overview (O1), as a keyword excerpt's is
+    /// "Match: …".
+    public static func rowOverview(_ overview: String) -> String { "Summary: \(overview)" }
 
     // MARK: Statuses without a summary
 

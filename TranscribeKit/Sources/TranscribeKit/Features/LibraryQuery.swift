@@ -232,22 +232,32 @@ public struct TagSection: Identifiable {
     }
 }
 
-/// Row 3 of a Library card: the preview line and whether it is a secondary-coloured placeholder.
+/// Line 2 of a Library row: the preview text, whether it is a secondary-coloured placeholder, and whether it is the
+/// summary's overview (O1) rather than the transcript's start.
 public struct LibraryCardPreview: Equatable, Sendable {
     public var text: String
     public var isPlaceholder: Bool
+    /// The text is the ready summary's overview (O1, 2026-12-03): the row gives it its own accessibility element.
+    public var isOverview: Bool
 
-    public init(text: String, isPlaceholder: Bool) {
+    public init(text: String, isPlaceholder: Bool, isOverview: Bool = false) {
         self.text = text
         self.isPlaceholder = isPlaceholder
+        self.isOverview = isOverview
     }
 
     /// The placeholder of a recording waiting for setup (its pill already says "Waiting for setup").
     public static let waitingForSetupText = "Processed when setup finishes."
 
-    public static func make(previewText: String, stage: RecordingStage, noSpeech: Bool,
+    /// - Parameter overview: the ready summary's overview (`SummaryPreviewCache.overview(for:)`, which reads it through
+    ///   `SummarySectionModel.overview`), or nil. On a `.ready` recording a non-empty overview replaces the transcript's
+    ///   start (O1); otherwise it is ignored, so every placeholder and the transcript start stay as they were.
+    public static func make(previewText: String, overview: String? = nil, stage: RecordingStage, noSpeech: Bool,
                             queueReason: QueueReason? = nil,
                             platform: DevicePlatform = .current) -> LibraryCardPreview {
+        if stage == .ready, let overview = overview?.trimmingCharacters(in: .whitespacesAndNewlines), !overview.isEmpty {
+            return LibraryCardPreview(text: overview, isPlaceholder: false, isOverview: true)
+        }
         let trimmed = previewText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return LibraryCardPreview(text: trimmed, isPlaceholder: false) }
         if stage.isProcessing, stage != .capturing, queueReason == .modelsNotReady {

@@ -13,13 +13,14 @@ import TranscribeKit
 ///    Liam and 1 other                  [💼 Work] [💡 Ideas] +1
 /// ```
 ///
-/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title and the duration. Line 2: the two-line preview. Line 3: the speaker text, or the status while the recording is not
+/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title and the duration. Line 2: the two-line preview (the summary's overview when a ready summary exists, O1; else the transcript's start). Line 3: the speaker text, or the status while the recording is not
 /// ready (one indicator, never two), and up to two tag chips that filter by their tag. At accessibility text sizes
 /// the title takes 2 lines, the preview 3, and the chips move to a line of their own.
 ///
 /// VoiceOver reads the row as one element (`LibraryRowText.accessibilitySummary`, the status as its value) followed by
 /// the tag chips as buttons ("Filter by tag Work"). Its custom actions come from `recordingRowActions(...)`, which
-/// the caller applies to the row. Accessibility ids: the row `library.card.<i>`; the summary element
+/// the caller applies to the row. Accessibility ids: the row `library.card.<i>`; the overview `library.card.<i>.overview`
+/// (label "Summary: …"; only when line 2 is the overview); the summary element
 /// `library.card.<i>.status` (value `recording`, `processing`, `waiting`, `failed`, `new` or `ready`), wrapped while
 /// the result is unseen in a container `library.card.<i>.unseen`; the chips `library.card.<i>.tag.<j>`.
 struct RecordingRow: View {
@@ -161,9 +162,13 @@ struct RecordingRow: View {
         }
     }
 
-    private var usualPreview: some View {
-        let preview = LibraryCardPreview.make(previewText: recording.previewText, stage: recording.stage,
-                                              noSpeech: recording.noSpeech,
+    /// The summary's overview when the recording has a ready summary (O1, 2026-12-03 at Liam's request), else the
+    /// transcript's start or a placeholder. The overview is read through `SummaryPreviewCache`, which decodes a stored
+    /// summary once (reading `summaryData` here also redraws the row when a summary is made or arrives).
+    @ViewBuilder private var usualPreview: some View {
+        let overview = recording.stage == .ready ? SummaryPreviewCache.shared.overview(for: recording) : nil
+        let preview = LibraryCardPreview.make(previewText: recording.previewText, overview: overview,
+                                              stage: recording.stage, noSpeech: recording.noSpeech,
                                               queueReason: ProcessingViewState.queueReason(
                                                   snapshot: env.monitor.snapshot(for: recording.id),
                                                   stored: recording.queueReason))
@@ -171,13 +176,23 @@ struct RecordingRow: View {
         // ("Tap to go back to the recording.", "Transcribing…", "No speech found") is a one-line status, so its row
         // closes up instead of showing an empty second line; it grows once, when the transcript arrives. At
         // accessibility sizes three lines, never reserved.
-        return Text(preview.text)
+        let text = Text(preview.text)
             .font(DS.Typo.listBody)
             .foregroundStyle(DS.Colour.secondary)
             .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge && !preview.isPlaceholder)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityHidden(true)
+        if preview.isOverview {
+            // VoiceOver reads the overview after the row (as it does a keyword excerpt); the transcript's start and
+            // the placeholders stay hidden (the status is the row's value).
+            text
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(SummaryCopy.rowOverview(preview.text))
+                .accessibilityIdentifier(AX.Library.cardOverview(index))
+                .accessibilitySortPriority(0.5)
+        } else {
+            text.accessibilityHidden(true)
+        }
     }
 
     // MARK: Line 3
