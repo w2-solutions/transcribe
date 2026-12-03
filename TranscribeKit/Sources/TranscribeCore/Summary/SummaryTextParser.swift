@@ -1,0 +1,148 @@
+import Foundation
+
+/// Reads the labelled plain-text summary (`summaries-engine.md` "Summarising"), the fallback when guided generation
+/// fails or is missing:
+///
+///     TITLE: Supplier quote and drawings
+///     OVERVIEW: Karan and Liam went over the supplier quote …
+///     POINTS:
+///     - The quote comes on Friday
+///     DECISIONS:
+///     1. Go with the second supplier
+///     ACTIONS:
+///     • Karan: send the quote
+///
+/// Labels in any case, with Markdown around them (`**Title:**`, `## Key points`), the text on the label's line or
+/// after it; synonyms "summary" (overview), "key points", "main points", "action items", "next steps". Bullets `-`,
+/// `•`, `*`, `–`, `1.`, `1)`; a line without a bullet continues the item above, and a list with no bullets at all
+/// has one item per line. "None", "N/A" and "No decisions were made" are dropped. An action "Karan: send the quote"
+/// gets owner Karan only when the prefix is one of the speaker names (case and accents ignored), written as the
+/// speaker list writes it.
+///
+/// Returns nil when no label is found, or when there is no overview and no item (a title alone is not a summary).
+public enum SummaryTextParser {
+    enum Section: Hashable { case title, overview, points, decisions, actions }
+
+    private static let labels: [String: Section] = [
+        "title": .title,
+        "overview": .overview, "summary": .overview,
+        "points": .points, "key points": .points, "main points": .points, "keypoints": .points,
+        "decisions": .decisions, "key decisions": .decisions,
+        "actions": .actions, "action items": .actions, "next steps": .actions,
+    ]
+    private static let markers: Set<Character> = ["*", "_", "#"]
+    private static let bullets: Set<Character> = ["-", "•", "*", "–", "—", "·", "◦", "▪"]
+
+    public static func parse(_ text: String, speakerNames: [String]) -> SummaryDraftValue? {
+        var current: Section?
+        var found = false
+        var lines: [Section: [String]] = [:]
+        for raw in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let (section, rest) = label(line) {
+                current = section
+                found = true
+                if !rest.isEmpty { lines[section, default: []].append(rest) }
+                continue
+            }
+            guard let current, !line.isEmpty else { continue }
+            lines[current, default: []].append(line)
+        }
+        guard found else { return nil }
+
+        let title = (lines[.title] ?? []).lazy.compactMap(TitleCleaner.clean).first
+        let overview = (lines[.overview] ?? [])
+            .map { bulletContent(Substring($0)).map(String.init) ?? $0 }
+            .joined(separator: " ")
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        let names = speakerNames.map { ($0, fold($0)) }.filter { !$0.1.isEmpty }
+        let actions = items(lines[.actions] ?? []).map { item -> RecordingSummary.ActionItem in
+            guard let colon = item.firstIndex(of: ":") else { return .init(text: item) }
+            let head = fold(stripMarkers(item[..<colon]))
+            let rest = stripMarkers(item[item.index(after: colon)...])
+            guard !rest.isEmpty, let name = names.first(where: { $0.1 == head })?.0 else { return .init(text: item) }
+            return .init(text: rest, owner: name)
+        }
+        let draft = SummaryDraftValue(title: title, overview: overview, keyPoints: items(lines[.points] ?? []),
+                                      decisions: items(lines[.decisions] ?? []), actionItems: actions)
+        return draft.isEmpty ? nil : draft
+    }
+
+    /// The text after a list bullet ("- x", "• x", "1. x", "2) x"), or nil when the line has no bullet. A bullet
+    /// needs whitespace after it, so "-5 degrees" and "**Bold**" are not bullets.
+    static func bulletContent(_ s: Substring) -> Substring? {
+        let t = s.drop(while: { $0.isWhitespace })
+        guard let first = t.first else { return nil }
+        if bullets.contains(first) {
+            let rest = t.dropFirst()
+            guard let next = rest.first, next.isWhitespace else { return nil }
+            return rest.drop(while: { $0.isWhitespace })
+        }
+        let digits = t.prefix(while: { $0.isASCII && $0.isNumber })
+        guard (1...3).contains(digits.count) else { return nil }
+        let rest = t.dropFirst(digits.count)
+        guard let mark = rest.first, mark == "." || mark == ")" else { return nil }
+        let after = rest.dropFirst()
+        guard let next = after.first, next.isWhitespace else { return nil }
+        return after.drop(while: { $0.isWhitespace })
+    }
+
+    /// The section a line starts, and the text after its label. A bulleted line is never a label.
+    private static func label(_ line: String) -> (Section, String)? {
+        guard !line.isEmpty, bulletContent(Substring(line)) == nil else { return nil }
+        if let colon = line.firstIndex(of: ":") {
+            let head = labelKey(line[..<colon])
+            guard let section = labels[head] else { return nil }
+            return (section, stripMarkers(line[line.index(after: colon)...]))
+        }
+        // A heading with no colon: "## Key points", "**DECISIONS**".
+        guard let section = labels[labelKey(Substring(line))] else { return nil }
+        return (section, "")
+    }
+
+    private static func labelKey(_ s: Substring) -> String {
+        stripMarkers(s).lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private static func items(_ lines: [String]) -> [String] {
+        let anyBullet = lines.contains { bulletContent(Substring($0)) != nil }
+        var items: [String] = []
+        for line in lines {
+            if let content = bulletContent(Substring(line)) {
+                items.append(String(content))
+            } else if anyBullet, let last = items.indices.last {
+                items[last] += " " + line
+            } else {
+                items.append(line)
+            }
+        }
+        return items.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !isNone($0) }
+    }
+
+    private static let noneWords: Set<String> = [
+        "none", "n/a", "na", "nil", "nothing", "no", "none noted", "none mentioned", "none recorded",
+        "none identified", "not applicable",
+    ]
+
+    /// "None.", "N/A", "No decisions were made", "No action items."
+    private static func isNone(_ item: String) -> Bool {
+        let t = stripMarkers(Substring(item)).lowercased()
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".!;:-–— ").union(.whitespaces))
+        if noneWords.contains(t) || t.isEmpty { return true }
+        let words = t.split(whereSeparator: { $0.isWhitespace })
+        guard words.first == "no", words.count <= 6 else { return false }
+        return ["decision", "action", "point", "item"].contains { t.contains($0) }
+    }
+
+    private static func stripMarkers(_ s: Substring) -> String {
+        var t = s
+        while let first = t.first, markers.contains(first) || first.isWhitespace { t.removeFirst() }
+        while let last = t.last, markers.contains(last) || last.isWhitespace { t.removeLast() }
+        return String(t)
+    }
+
+    private static func fold(_ s: String) -> String {
+        s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+}

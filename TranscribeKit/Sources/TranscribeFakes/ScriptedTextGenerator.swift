@@ -1,0 +1,215 @@
+import Foundation
+import Synchronization
+import TranscribeCore
+
+/// What one scripted call does.
+public enum ScriptedReply: Sendable, Equatable {
+    /// Plain text, streamed as growing snapshots (`wordsPerSnapshot` words at a time, then the whole text).
+    case text(String)
+    /// Exactly these snapshots, each the whole answer so far.
+    case snapshots([String])
+    /// A structured draft (for `generateDraft`; a plain-text call that gets one fails with `.decoding`).
+    case draft(SummaryDraftValue)
+    case fail(LanguageError)
+    /// Never finishes until the calling task is cancelled (then `.cancelled`).
+    case hold
+}
+
+/// The scripted `TextGenerating` for `swift test`, fake-engine and UI-test runs (`summaries-engine.md` "Targets").
+/// One token is 1 per `charsPerToken` characters (4, rounded up); the context is configurable. Replies come from the
+/// queue (`enqueue`) first, then from the responder. Plain-text calls stream their snapshots through the caller's
+/// `RepetitionGuard`, as the real generator does, so a scripted loop is cut early.
+///
+/// It records every request, every count and how many snapshots each plain-text call delivered, and the peak
+/// number of calls in flight. Throws only `LanguageError`.
+public actor ScriptedTextGenerator: TextGenerating {
+    public typealias Responder = @Sendable (GenerationRequest) -> ScriptedReply
+
+    public nonisolated let info: LanguageModelInfo
+    public nonisolated let charsPerToken: Int
+    /// Whether instructions + prompt + `maxResponseTokens` over the context throw `.contextExceeded`, as a real
+    /// model's would.
+    public nonisolated let enforcesContext: Bool
+    private let responder: Responder
+    private let callDelay: Duration
+    private let snapshotDelay: Duration
+    private let wordsPerSnapshot: Int
+    private var queue: [ScriptedReply] = []
+
+    /// Every `generate` and `generateDraft` request, in order.
+    public private(set) var requests: [GenerationRequest] = []
+    /// Every prompt passed to `countTokens(prompt:)`, in order.
+    public private(set) var countedPrompts: [String] = []
+    /// Every text passed to `countTokens(instructions:)`, in order.
+    public private(set) var countedInstructions: [String] = []
+    /// Per plain-text call that streamed, how many snapshots the guard read before it returned.
+    public private(set) var snapshotsDelivered: [Int] = []
+    /// Peak number of calls running at once.
+    public private(set) var maxInFlight = 0
+    private var inFlight = 0
+
+    public init(contextSize: Int = 4096, supportsGuidedGeneration: Bool = true, modelID: String? = nil,
+                charsPerToken: Int = 4, enforcesContext: Bool = true, callDelay: Duration = .zero,
+                snapshotDelay: Duration = .zero, wordsPerSnapshot: Int = 4,
+                responder: @escaping Responder = ScriptedTextGenerator.defaultReply) {
+        self.info = LanguageModelInfo(kind: .fake, modelID: modelID ?? "fake.\(contextSize)",
+                                      contextSize: contextSize, supportsGuidedGeneration: supportsGuidedGeneration)
+        self.charsPerToken = max(1, charsPerToken)
+        self.enforcesContext = enforcesContext
+        self.callDelay = callDelay
+        self.snapshotDelay = snapshotDelay
+        self.wordsPerSnapshot = max(1, wordsPerSnapshot)
+        self.responder = responder
+    }
+
+    /// Replies for the next calls, used before the responder.
+    public func enqueue(_ replies: ScriptedReply...) { queue += replies }
+    public func enqueue(contentsOf replies: [ScriptedReply]) { queue += replies }
+
+    /// Tokens in a text: characters / `charsPerToken`, rounded up.
+    public nonisolated func tokens(in text: String) -> Int {
+        (text.count + charsPerToken - 1) / charsPerToken
+    }
+
+    public func countTokens(instructions: String) async throws -> Int {
+        countedInstructions.append(instructions)
+        return tokens(in: instructions)
+    }
+
+    public func countTokens(prompt: String) async throws -> Int {
+        countedPrompts.append(prompt)
+        return tokens(in: prompt)
+    }
+
+    public func generate(_ request: GenerationRequest,
+                         guard repetitionGuard: RepetitionGuard) async throws -> GenerationResult {
+        do {
+            let reply = try await begin(request, guided: false)
+            defer { inFlight -= 1 }
+            let snapshots: [String]
+            switch reply {
+            case .text(let text): snapshots = Self.snapshots(of: text, wordsPerSnapshot: wordsPerSnapshot)
+            case .snapshots(let list): snapshots = list
+            case .draft: throw LanguageError.decoding
+            case .fail(let error): throw error
+            case .hold: try await Self.holdUntilCancelled()
+            }
+            let feed = SnapshotFeed(snapshots)
+            let delay = snapshotDelay
+            let stream = AsyncThrowingStream<String, any Error>(unfolding: {
+                if delay > .zero { try await Task.sleep(for: delay) }
+                try Task.checkCancellation()
+                return feed.next()
+            })
+            let result = try await repetitionGuard.watch(stream)
+            snapshotsDelivered.append(feed.delivered)
+            return result
+        } catch {
+            throw LanguageError(error)
+        }
+    }
+
+    public func generateDraft(_ request: GenerationRequest) async throws -> SummaryDraftValue {
+        do {
+            let reply = try await begin(request, guided: true)
+            defer { inFlight -= 1 }
+            switch reply {
+            case .draft(let draft): return draft
+            case .fail(let error): throw error
+            case .hold: try await Self.holdUntilCancelled()
+            case .text, .snapshots: throw LanguageError.decoding
+            }
+        } catch {
+            throw LanguageError(error)
+        }
+    }
+
+    // MARK: Calls
+
+    /// Records the request, waits the call delay, checks the context and guided support, then takes the reply.
+    /// On success the call counts as in flight until the caller's `defer`.
+    private func begin(_ request: GenerationRequest, guided: Bool) async throws -> ScriptedReply {
+        requests.append(request)
+        if callDelay > .zero { try await Task.sleep(for: callDelay) }
+        try Task.checkCancellation()
+        if guided && !info.supportsGuidedGeneration { throw LanguageError.unsupportedCapability }
+        if enforcesContext {
+            let used = tokens(in: request.instructions) + tokens(in: request.prompt) + (request.maxResponseTokens ?? 0)
+            if used > info.contextSize { throw LanguageError.contextExceeded(limit: info.contextSize, used: used) }
+        }
+        let reply = queue.isEmpty ? responder(request) : queue.removeFirst()
+        inFlight += 1
+        maxInFlight = max(maxInFlight, inFlight)
+        return reply
+    }
+
+    private static func holdUntilCancelled() async throws -> Never {
+        while true { try await Task.sleep(for: .seconds(3_600)) }
+    }
+
+    /// Growing prefixes of `text`, `wordsPerSnapshot` words at a time; the last is `text` itself.
+    public static func snapshots(of text: String, wordsPerSnapshot: Int) -> [String] {
+        var out: [String] = []
+        var wordsSeen = 0
+        var inWord = false
+        for idx in text.indices {
+            let isSpace = text[idx].isWhitespace
+            if !isSpace && !inWord {
+                if wordsSeen > 0, wordsSeen % wordsPerSnapshot == 0 {
+                    out.append(String(text[..<idx]).trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                wordsSeen += 1
+            }
+            inWord = !isSpace
+        }
+        out.append(text)
+        return out
+    }
+
+    // MARK: The default replies (fake-engine and UI-test runs)
+
+    /// Plausible text built from the prompt's last line, by purpose: notes, a draft, the labelled text, a title.
+    public static let defaultReply: Responder = { request in
+        let long = ScriptedTextGenerator.gist(of: request.prompt, words: 24)
+        let short = ScriptedTextGenerator.gist(of: request.prompt, words: 10)
+        let title = "Conversation summary"
+        switch request.purpose {
+        case .notes, .combine:
+            return .text("- " + long)
+        case .draft:
+            return .draft(SummaryDraftValue(title: title, overview: long, keyPoints: [short]))
+        case .labelledText:
+            return .text("TITLE: \(title)\nOVERVIEW: \(long)\nPOINTS:\n- \(short)")
+        case .title:
+            return .text(title)
+        case .other:
+            return .text(long)
+        }
+    }
+
+    /// The first `words` words of the last non-empty line of `prompt`.
+    static func gist(of prompt: String, words: Int) -> String {
+        let line = prompt.split(whereSeparator: \.isNewline).last(where: {
+            !$0.trimmingCharacters(in: .whitespaces).isEmpty
+        }) ?? ""
+        let text = line.split(whereSeparator: { $0.isWhitespace }).prefix(words).joined(separator: " ")
+        return text.isEmpty ? "A short conversation." : text
+    }
+}
+
+/// The snapshots of one call, handed out one at a time; `delivered` counts what the consumer took.
+private final class SnapshotFeed: Sendable {
+    private let state: Mutex<(snapshots: [String], delivered: Int)>
+
+    init(_ snapshots: [String]) { state = Mutex((snapshots, 0)) }
+
+    func next() -> String? {
+        state.withLock { s in
+            guard s.delivered < s.snapshots.count else { return nil }
+            defer { s.delivered += 1 }
+            return s.snapshots[s.delivered]
+        }
+    }
+
+    var delivered: Int { state.withLock { $0.delivered } }
+}
