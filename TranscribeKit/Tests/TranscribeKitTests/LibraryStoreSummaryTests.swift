@@ -27,6 +27,32 @@ struct LibraryStoreSummaryTests {
         return (id, SummaryInputs.make(try h.recording(id)).hash)
     }
 
+    /// What a refused write must leave alone: it writes nothing, so every summary field, the declined-here marker and
+    /// the search text are as they were, and nothing is left unsaved.
+    struct Snapshot: Equatable {
+        let summaryData: Data?
+        let autoTitle: String?
+        let declinedHere: String?
+        let searchText: String
+
+        init(_ r: Recording) {
+            summaryData = r.summaryData
+            autoTitle = r.autoTitle
+            declinedHere = r.summaryDeclinedHere
+            searchText = r.searchText
+        }
+    }
+
+    /// Writes `s` expecting a refusal, and checks that the refusal wrote nothing.
+    func expectRefused(_ h: WP3Harness, _ s: RecordingSummary, id: UUID, expected: Data?, inputsHash: String,
+                       sourceLocation: SourceLocation = #_sourceLocation) throws {
+        let before = Snapshot(try h.recording(id))
+        #expect(try !h.store.writeSummary(s, recordingID: id, expected: expected, inputsHash: inputsHash),
+                sourceLocation: sourceLocation)
+        #expect(Snapshot(try h.recording(id)) == before, sourceLocation: sourceLocation)
+        #expect(!h.context.hasChanges, sourceLocation: sourceLocation)
+    }
+
     @Test func compareAndSetDropsALateResult() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }
@@ -40,17 +66,21 @@ struct LibraryStoreSummaryTests {
         #expect(RecordingSummary.read(stored) == .ready(first))
         #expect(try h.recording(id).summaryDeclinedHere == nil)
 
-        // A second job that also started with nothing stored is too late: nothing changes.
+        // A second job that also started with nothing stored is too late: nothing changes, not even a declined-here
+        // marker set since (a refused write must never let the planner retry the same hash again).
+        try h.recording(id).summaryDeclinedHere = hash
+        try h.context.save()
         let late = try Self.summary(h.store, inputs: hash, title: "Second")
-        #expect(try !h.store.writeSummary(late, recordingID: id, expected: nil, inputsHash: hash))
+        try expectRefused(h, late, id: id, expected: nil, inputsHash: hash)
         #expect(try h.recording(id).summaryData == stored)
         #expect(try h.recording(id).autoTitle == "First")
+        #expect(try h.recording(id).summaryDeclinedHere == hash)
 
         // A summary that arrived by sync while a remake ran wins over the remake's result.
         let arrived = try Self.summary(h.store, inputs: hash, title: "From the Mac").encode()
         try h.recording(id).summaryData = arrived
         try h.context.save()
-        #expect(try !h.store.writeSummary(late, recordingID: id, expected: stored, inputsHash: hash))
+        try expectRefused(h, late, id: id, expected: stored, inputsHash: hash)
         #expect(try h.recording(id).summaryData == arrived)
 
         // A remake that read the current bytes replaces them.
@@ -64,22 +94,55 @@ struct LibraryStoreSummaryTests {
         defer { h.cleanup() }
         let (id, hash) = try ready(h)
         let s = try Self.summary(h.store, inputs: hash)
+        // An earlier try on this device declined: a refused write leaves the marker as it is.
+        try h.recording(id).summaryDeclinedHere = hash
+        try h.context.save()
 
         // Karan is named while the model runs: the result describes old inputs.
         _ = try h.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Karan"), remember: false)
         #expect(SummaryInputs.make(try h.recording(id)).hash != hash)
-        #expect(try !h.store.writeSummary(s, recordingID: id, expected: nil, inputsHash: hash))
+        try expectRefused(h, s, id: id, expected: nil, inputsHash: hash)
         #expect(try h.recording(id).summaryData == nil && h.recording(id).autoTitle == nil)
+        #expect(try h.recording(id).summaryDeclinedHere == hash)
 
         // A turn moved to another speaker changes the inputs too.
         let named = SummaryInputs.make(try h.recording(id)).hash
         let turn = try #require(try h.recording(id).transcript?.turns.first)
         try h.store.reassignTurn(recordingID: id, turnID: turn.id, to: .speaker("S2"))
-        #expect(try !h.store.writeSummary(s, recordingID: id, expected: nil, inputsHash: named))
+        let sNamed = try Self.summary(h.store, inputs: named)
+        try expectRefused(h, sNamed, id: id, expected: nil, inputsHash: named)
 
-        // With the current hash it writes.
+        // A summary whose own `by.inputs` is not the hash it is written under is refused, even when that hash is the
+        // current one: its provenance would name inputs it was not checked against.
         let current = SummaryInputs.make(try h.recording(id)).hash
-        #expect(try h.store.writeSummary(s, recordingID: id, expected: nil, inputsHash: current))
+        try expectRefused(h, s, id: id, expected: nil, inputsHash: current)
+
+        // Made from the current inputs and written under them, it writes.
+        let made = try Self.summary(h.store, inputs: current)
+        #expect(try h.store.writeSummary(made, recordingID: id, expected: nil, inputsHash: current))
+        #expect(try h.recording(id).storedSummary.summary?.by.inputs == current)
+        #expect(try h.recording(id).summaryDeclinedHere == nil)
+    }
+
+    @Test func autoTitleComesFromTheLimitedJSON() throws {
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        let (id, hash) = try ready(h)
+        // A model's title over 60 characters, with a line break and space runs.
+        let long = "Planning the public launch of the app\nwith   the beta testers and the marketing team"
+        #expect(long.count > RecordingSummary.titleLimit)
+        #expect(try h.store.writeSummary(Self.summary(h.store, inputs: hash, title: long), recordingID: id,
+                                         expected: nil, inputsHash: hash))
+        let r = try h.recording(id)
+        let auto = try #require(r.autoTitle)
+        // The cached title is the stored JSON's (the one other devices derive from the synced bytes), not the model's.
+        #expect(auto == r.storedSummary.summary?.title)
+        #expect(auto == RecordingSummary.read(r.summaryData).autoTitle)
+        #expect(auto.count <= RecordingSummary.titleLimit)
+        #expect(!auto.contains("\n") && !auto.contains("  "))
+        #expect(auto.hasPrefix("Planning the public launch of the app with the beta"))
+        #expect(r.searchText.hasPrefix(auto.lowercased() + "\n"))
+        #expect(!r.searchText.contains("marketing team"))
     }
 
     @Test func aDeclinedRemakeClearsTheAutoTitle() throws {

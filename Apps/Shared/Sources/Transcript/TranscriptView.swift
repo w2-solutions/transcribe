@@ -183,11 +183,12 @@ struct TranscriptView: View {
         #endif
     }
 
-    /// "Wed 18 Nov · 2:29 pm · 12:48"; untitled (the title is the date already): "12:48". An automatic title counts as
-    /// a title.
+    /// "Wed 18 Nov · 2:29 pm · 12:48"; with neither a typed nor an automatic title (the heading is the date already):
+    /// "12:48". The same rule as the heading's (`TranscriptHeading`), so the date never shows twice.
     private func subtitle(_ recording: Recording) -> String {
-        let length = DisplayFormat.duration(recording.duration)
-        return recording.effectiveTitle == nil ? length : "\(DisplayFormat.cardDate(recording.createdAt)) · \(length)"
+        TranscriptHeading.subtitle(typedTitle: recording.title, autoTitle: recording.autoTitle,
+                                   dateTitle: DisplayFormat.cardDate(recording.createdAt),
+                                   length: DisplayFormat.duration(recording.duration))
     }
 
     // MARK: Processing (§6.3, redesign §2.3.4)
@@ -750,9 +751,9 @@ struct TranscriptView: View {
         isExporting = true
     }
 
-    /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the date shows again.
+    /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the automatic title or the date shows again.
     private func titleView(_ recording: Recording) -> some View {
-        TranscriptTitle(title: recording.title, dateTitle: DisplayFormat.cardDate(recording.createdAt),
+        TranscriptTitle(title: recording.title, autoTitle: recording.autoTitle, dateTitle: DisplayFormat.cardDate(recording.createdAt),
                         subtitle: subtitle(recording), isEditing: $isEditingTitle, onCommit: { title in
             perform { try env.store.rename(id: recordingID, title: title) }
         }, onKeyboardEnd: titleKeyboardEnd)

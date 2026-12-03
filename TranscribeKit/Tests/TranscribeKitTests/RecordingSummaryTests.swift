@@ -39,15 +39,17 @@ struct RecordingSummaryTests {
     @Test func overviewListsAndOwnersAreLimited() {
         var s = Self.ready()
         s.overview = String(repeating: "x", count: 1_500)
-        s.keyPoints = (1...10).map { "Point \($0)" } + [""]
+        // Blank items come first: they are dropped before the cap of 8, so no real item is lost to them.
+        s.keyPoints = ["", "  ", "\n"] + (1...10).map { "Point \($0)" } + [""]
         s.decisions = ["  ", String(repeating: "d", count: 400)]
-        s.actionItems = (1...9).map { .init(text: "Do \($0)", owner: $0 == 1 ? String(repeating: "o", count: 70) : " ") }
+        s.actionItems = [.init(text: "", owner: "Nobody"), .init(text: " \t ", owner: nil)]
+            + (1...9).map { .init(text: "Do \($0)", owner: $0 == 1 ? String(repeating: "o", count: 70) : " ") }
             + [.init(text: " \n ", owner: "Nobody")]
         let l = s.limited()
         #expect(l.overview.count == RecordingSummary.overviewLimit)
         #expect(l.keyPoints == (1...8).map { "Point \($0)" })
         #expect(l.decisions == [String(repeating: "d", count: RecordingSummary.itemLimit)])
-        #expect(l.actionItems.count == RecordingSummary.itemsPerListLimit)
+        #expect(l.actionItems.map(\.text) == (1...8).map { "Do \($0)" })
         #expect(l.actionItems.first?.owner == String(repeating: "o", count: RecordingSummary.ownerLimit))
         #expect(l.actionItems.dropFirst().allSatisfy { $0.owner == nil })
         #expect(!l.actionItems.contains { $0.text.isEmpty })
@@ -128,6 +130,10 @@ struct RecordingSummaryTests {
         #expect(DeviceRecordID.id(installID: "4C1D5B2E-INSTALL-B") != derived)
         #expect(DictationWordRules.id(forKey: installID) != derived)
         #expect(DeviceRecordID.id(installID: "") == nil)
+        // Golden: this id is every device's `Device` record id and every summary's `by.device`, so it must never
+        // change between app versions. Worked out outside Swift (Python hashlib): the first 16 bytes of
+        // SHA-256("ai.w2solutions.transcribe.device:4C1D5B2E-INSTALL-A"), with the version 8 and variant bits set.
+        #expect(derived == UUID(uuidString: "A4BA0FA0-C626-8FA3-8838-116DD6727D47"))
         #expect(DeviceRecordID.id(of: FixedDeviceIdentity(installID)) == derived)
 
         // A summary stamps the derived id; the raw install id never appears in what is stored and synced.

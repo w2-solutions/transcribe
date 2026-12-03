@@ -230,7 +230,7 @@ struct MigrationV8Tests {
                                           actionItems: [.init(text: "Book the room", owner: "Karan")],
                                           method: .structured, by: by)
         let summary = try made.encode()
-        let written = RecordingSummary.ready(title: "Beta feedback", overview: "What testers said.", method: .plainText,
+        var written = RecordingSummary.ready(title: "Beta feedback", overview: "What testers said.", method: .plainText,
                                              by: by)
         var writtenID: UUID?
         let deviceID = UUID(uuidString: "D8000000-0000-4000-8000-000000000001")!
@@ -258,6 +258,7 @@ struct MigrationV8Tests {
                 .sorted { $0.id.uuidString < $1.id.uuidString }.first { $0.id != recordingID && $0.title == nil })
             writtenID = other.id
             let hash = SummaryInputs.make(other).hash
+            written.by.inputs = hash
             #expect(try store(context, root: root).writeSummary(written, recordingID: other.id, expected: nil, inputsHash: hash))
         }
 
