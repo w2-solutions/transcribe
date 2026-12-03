@@ -56,8 +56,12 @@ struct AppleModelTests {
         #expect(instructions > 0)
     }
 
+    /// The whole summariser on the fixture. A `.ready` result alone proves little: the summariser shrinks a chunk
+    /// that went over the context, skips refused or looping parts (`partial`) and falls back from the guided draft to
+    /// the labelled text. So every error the model threw is counted, and the run must have fit its budget (no
+    /// `contextExceeded`), skipped nothing and, where the model has guided generation, ended with the guided draft.
     @Test(.timeLimit(.minutes(20))) func summarisesTheFixtureWithinContext() async throws {
-        let generator = try Self.generator()
+        let generator = CountingGenerator(try Self.generator())
         let input = try Self.fixture()
         let clock = ContinuousClock()
         let start = clock.now
@@ -67,6 +71,8 @@ struct AppleModelTests {
         }
         let elapsed = clock.now - start
         print("AppleModelTests: \(input.wordCount) words in \(elapsed), progress \(progress.steps)")
+        print("AppleModelTests: \(generator.calls) calls, errors \(generator.errorSummary)")
+        #expect(generator.contextExceeded == 0, "a chunk went over the context and was shrunk")
         switch outcome {
         case .ready(let draft, let method, let partial):
             print("AppleModelTests: ready, method \(method.rawValue), partial \(partial), title \(draft.title ?? "-")")
@@ -74,9 +80,86 @@ struct AppleModelTests {
             print("AppleModelTests: \(draft.keyPoints.count) points, \(draft.decisions.count) decisions, "
                   + "\(draft.actionItems.count) actions, owners \(draft.actionItems.compactMap(\.owner))")
             #expect(!draft.overview.isEmpty)
+            #expect(!partial, "a part of the transcript was skipped")
+            if generator.info.supportsGuidedGeneration {
+                #expect(method == .structured, "the guided draft failed and the summariser fell back")
+            }
         case .declined(let reason, let method):
             Issue.record("declined: \(reason.rawValue), method \(method.rawValue)")
         }
+    }
+
+    /// The guided `SummaryDraft` on its own, from short notes: the streamed snapshots end in a whole draft.
+    @Test(.timeLimit(.minutes(5))) func draftsFromShortNotes() async throws {
+        let generator = try Self.generator()
+        try #require(generator.info.supportsGuidedGeneration, "the model reports no guided generation")
+        let notes = ["Priya, Tom and Ana planned the spring launch. They moved the launch from February to March "
+                     + "because the supplier quote is late. Tom will ask the supplier for the quote by Friday. Ana "
+                     + "will update the budget once the quote arrives. They agreed to meet again next Tuesday."]
+        let request = GenerationRequest(purpose: .draft, instructions: SummaryPrompts.draftInstructions(language: "en"),
+                                        prompt: SummaryPrompts.draftPrompt(notes), maxResponseTokens: 600,
+                                        temperature: SummaryPrompts.temperature,
+                                        sampling: SummaryPrompts.sampling(seed: 0x2026_1203))
+        let draft = try await generator.generateDraft(request)
+        print("AppleModelTests: draft title \(draft.title ?? "-"), \(draft.keyPoints.count) points, "
+              + "\(draft.decisions.count) decisions, \(draft.actionItems.count) actions, "
+              + "owners \(draft.actionItems.compactMap(\.owner))")
+        #expect(!draft.overview.isEmpty)
+        #expect(!(draft.title ?? "").isEmpty)
+    }
+}
+
+/// Passes every call to the real generator and counts the `LanguageError`s it throws, by log name, so the gated run
+/// can see the failures the summariser recovers from (a shrink, a skipped part, a fallback).
+final class CountingGenerator: TextGenerating, @unchecked Sendable {
+    private let base: any TextGenerating
+    private let lock = NSLock()
+    private var errors: [String: Int] = [:]
+    private var callCount = 0
+    private var contextCount = 0
+
+    init(_ base: any TextGenerating) { self.base = base }
+
+    var info: LanguageModelInfo { base.info }
+    var calls: Int { lock.withLock { callCount } }
+    var contextExceeded: Int { lock.withLock { contextCount } }
+    var errorSummary: String {
+        lock.withLock { errors.isEmpty ? "none" : errors.sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }
+            .joined(separator: ", ") }
+    }
+
+    private func counted<T>(_ call: () async throws -> T) async throws -> T {
+        lock.withLock { callCount += 1 }
+        do {
+            return try await call()
+        } catch {
+            let mapped = LanguageError(error)
+            lock.withLock {
+                if case .contextExceeded = mapped { contextCount += 1 }
+                let name = mapped.logName.split(separator: "(").first.map(String.init) ?? mapped.logName
+                errors[name, default: 0] += 1
+            }
+            throw error
+        }
+    }
+
+    func countTokens(instructions: String) async throws -> Int {
+        try await counted { try await base.countTokens(instructions: instructions) }
+    }
+
+    func countTokens(prompt: String) async throws -> Int {
+        try await counted { try await base.countTokens(prompt: prompt) }
+    }
+
+    func generate(_ request: GenerationRequest, guard repetitionGuard: RepetitionGuard) async throws -> GenerationResult {
+        let result = try await counted { try await base.generate(request, guard: repetitionGuard) }
+        // A loop the guard cut is a result, not an error: counted too.
+        if let kind = result.repetition { lock.withLock { errors["loop.\(kind.rawValue)", default: 0] += 1 } }
+        return result
+    }
+
+    func generateDraft(_ request: GenerationRequest) async throws -> SummaryDraftValue {
+        try await counted { try await base.generateDraft(request) }
     }
 }
 

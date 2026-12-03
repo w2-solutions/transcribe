@@ -33,17 +33,65 @@ struct StubProvidersTests {
         }
     }
 
-    /// The stubs have no network code: nothing in their file can open a connection (the product rule on network
-    /// use; a real provider needs Liam's decision first).
+    /// The stubs have no network code: nothing in their file, or in any other file under `Summaries/`, can open a
+    /// connection (the product rule on network use; a real provider needs Liam's decision first). A text scan, so
+    /// `everyStubCallMakesNoRequest` checks the same rule by behaviour.
     @Test func theStubsFileOpensNoConnection() throws {
-        let source = URL(fileURLWithPath: #filePath)
+        let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/TranscribeKit/Summaries/LanguageProviders.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
-        for forbidden in ["import Network", "URLSession", "URLRequest", "NWConnection", "Socket", "CFStream",
-                          "import FoundationNetworking", "SecItem"] {
-            #expect(!text.contains(forbidden), "\(forbidden)")
+            .appendingPathComponent("Sources/TranscribeKit/Summaries")
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "swift" }
+        #expect(files.contains { $0.lastPathComponent == "LanguageProviders.swift" })
+        let network = ["import Network", "URLSession", "URLRequest", "NWConnection", "Socket", "socket(", "CFStream",
+                       "CFReadStream", "CFWriteStream", "CFHTTP", "NSURLConnection", "NSStream", "InputStream(url",
+                       "import FoundationNetworking", "SecItem"]
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for forbidden in network {
+                #expect(!text.contains(forbidden), "\(forbidden) in \(file.lastPathComponent)")
+            }
+            // Reading a URL's contents (`Data(contentsOf:)`, `String(contentsOf:)`) fetches http URLs too.
+            if file.lastPathComponent == "LanguageProviders.swift" {
+                #expect(!text.contains("contentsOf:"), "contentsOf: in \(file.lastPathComponent)")
+            }
         }
+    }
+
+    /// Every stub call, through `LanguageProviders` with model URLs set, makes no URL-loading request: a recording
+    /// `URLProtocol` sees any request to those URLs (and answers it with an error, so nothing reaches the network).
+    @Test func everyStubCallMakesNoRequest() async throws {
+        let token = UUID().uuidString.lowercased()
+        URLProtocol.registerClass(RequestRecorder.self)
+        defer { URLProtocol.unregisterClass(RequestRecorder.self) }
+        RequestRecorder.watch(token)
+        defer { RequestRecorder.stop(token) }
+
+        let settings = Self.settings()
+        settings.localModelURL = "http://127.0.0.1:11434/\(token)"
+        settings.localModelName = "local-\(token)"
+        settings.remoteModelURL = "https://\(token).example/v1"
+        settings.remoteModelName = "remote-\(token)"
+        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
+                                          showsChoice: true)
+        providers.remoteAPIKey = "sk-\(token)"
+        for kind in [LanguageProviderKind.localServer, .remoteAPI] {
+            settings.languageProvider = kind
+            let stub = providers.current
+            #expect(stub.kind == kind)
+            _ = stub.availability()
+            _ = stub.supports(languageCode: "en")
+            stub.setOnAvailabilityChange {}
+            _ = try? stub.generator()
+            _ = try? stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
+            _ = try? stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil, history: [])
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(RequestRecorder.seen(token).isEmpty)
+
+        // The recorder works: a request to one of those URLs is seen (and fails without reaching the network).
+        _ = try? await URLSession.shared.data(from: URL(string: settings.remoteModelURL)!)
+        #expect(RequestRecorder.seen(token) == [settings.remoteModelURL])
     }
 
     @Test func providerSettingIgnoredWithoutLaunchArgument() {
@@ -129,4 +177,33 @@ final class StubFlag: @unchecked Sendable {
     private var isSet = false
     func set() { lock.withLock { isSet = true } }
     var value: Bool { lock.withLock { isSet } }
+}
+
+/// Records URL-loading requests whose URL holds a watched token and fails them at once, so a test can see whether
+/// code made a request without anything reaching the network. Other requests (other suites' loopback calls) are
+/// left alone.
+final class RequestRecorder: URLProtocol, @unchecked Sendable {
+    private static let state = NSLock()
+    nonisolated(unsafe) private static var tokens: [String: [String]] = [:]
+
+    static func watch(_ token: String) { state.withLock { tokens[token] = [] } }
+    static func stop(_ token: String) { _ = state.withLock { tokens.removeValue(forKey: token) } }
+    static func seen(_ token: String) -> [String] { state.withLock { tokens[token] ?? [] } }
+
+    private static func token(for request: URLRequest) -> String? {
+        guard let url = request.url?.absoluteString.lowercased() else { return nil }
+        return state.withLock { tokens.keys.first { url.contains($0) } }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { token(for: request) != nil }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        if let token = Self.token(for: request), let url = request.url?.absoluteString {
+            Self.state.withLock { Self.tokens[token]?.append(url) }
+        }
+        client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+    }
+
+    override func stopLoading() {}
 }

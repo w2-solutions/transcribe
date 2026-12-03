@@ -38,14 +38,22 @@ struct SummaryDraft {
     }
 }
 
+extension SummaryDraft {
+    /// Whether `guard` trips on any one section (`summaries-engine.md` "As built (M09, `TranscribeAppleModel`)"):
+    /// the overview on its own, and the key points, the decisions and the action items' texts each as their own list,
+    /// one item per line. A loop repeats within one section; one sentence written once in each of three sections
+    /// (the overview, a key point and a decision) is not a loop, so the sections are never read as one text.
+    static func loops(overview: String?, keyPoints: [String]?, decisions: [String]?, actionTexts: [String]?,
+                      guard repetitionGuard: RepetitionGuard = .standard) -> Bool {
+        let sections = [overview ?? ""] + [keyPoints, decisions, actionTexts].map { ($0 ?? []).joined(separator: "\n") }
+        return sections.contains { repetitionGuard.check($0) != nil }
+    }
+}
+
 extension SummaryDraft.PartiallyGenerated {
-    /// The text written so far, one field or item per line, for the repetition guard.
-    var guardText: String {
-        var lines: [String] = []
-        if let overview { lines.append(overview) }
-        lines += keyPoints ?? []
-        lines += decisions ?? []
-        lines += (actionItems ?? []).compactMap { $0.text }
-        return lines.joined(separator: "\n")
+    /// Whether the draft written so far loops within one of its sections (`SummaryDraft.loops`).
+    func loops(guard repetitionGuard: RepetitionGuard = .standard) -> Bool {
+        SummaryDraft.loops(overview: overview, keyPoints: keyPoints, decisions: decisions,
+                           actionTexts: (actionItems ?? []).compactMap { $0.text }, guard: repetitionGuard)
     }
 }

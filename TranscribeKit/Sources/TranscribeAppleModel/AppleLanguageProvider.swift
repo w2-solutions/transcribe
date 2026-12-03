@@ -6,8 +6,8 @@ import TranscribeCore
 
 /// Apple's on-device model as a `LanguageProviding` (`summaries-engine.md` "Targets"): the general use case with
 /// permissive guardrails for content transformations (summarising what people said). Availability is read from
-/// `SystemLanguageModel.availability` and watched with `withObservationTracking` (the model is `Observable`); the
-/// handler is called after the change has landed, on no particular thread.
+/// `SystemLanguageModel.availability` and watched with `Observations` (the model is `Observable`), which hands over
+/// each value after it is set and watches without a gap; the handler is called on no particular thread.
 ///
 /// Chat (`AppleChatSession`) is built later (M15): until then `chatSession` throws `.unsupportedCapability`.
 public final class AppleLanguageProvider: LanguageProviding {
@@ -16,13 +16,15 @@ public final class AppleLanguageProvider: LanguageProviding {
 
     private struct State {
         var onChange: (@Sendable () -> Void)?
-        var observing = false
+        var watcher: Task<Void, Never>?
     }
     private let state = Mutex(State())
 
     public init() {
         model = SystemLanguageModel(useCase: .general, guardrails: .permissiveContentTransformations)
     }
+
+    deinit { state.withLock { $0.watcher?.cancel() } }
 
     public func availability() -> LanguageAvailability { AppleErrors.availability(model.availability) }
 
@@ -31,24 +33,29 @@ public final class AppleLanguageProvider: LanguageProviding {
     }
 
     public func setOnAvailabilityChange(_ handler: @escaping @Sendable () -> Void) {
-        let start = state.withLock { s in
+        let model = model
+        let initial = availability()
+        state.withLock { s in
             s.onChange = handler
-            defer { s.observing = true }
-            return !s.observing
+            guard s.watcher == nil else { return }
+            s.watcher = Self.watch(initial: initial, { AppleErrors.availability(model.availability) }) { [weak self] in
+                self?.state.withLock { $0.onChange }?()
+            }
         }
-        if start { observe() }
     }
 
-    /// Re-armed after every change: `withObservationTracking` fires once, before the new value is set, so the
-    /// handler runs from a task that starts after it.
-    private func observe() {
-        withObservationTracking {
-            _ = model.availability
-        } onChange: { [weak self] in
-            Task { [weak self] in
-                guard let self else { return }
-                self.state.withLock { $0.onChange }?()
-                self.observe()
+    /// Calls `onChange` whenever `read` gives a value other than the last one seen (starting from `initial`, read
+    /// when watching began, so a change before the first value arrives is not missed). `Observations` hands over
+    /// values after they are set, and keeps watching between them, so `onChange` always finds the new value and a
+    /// quick second change is never lost. Runs until the task is cancelled.
+    static func watch(initial: LanguageAvailability,
+                      _ read: @escaping @isolated(any) @Sendable () -> LanguageAvailability,
+                      onChange: @escaping @Sendable () -> Void) -> Task<Void, Never> {
+        Task {
+            var last = initial
+            for await value in Observations(read) where value != last {
+                last = value
+                onChange()
             }
         }
     }

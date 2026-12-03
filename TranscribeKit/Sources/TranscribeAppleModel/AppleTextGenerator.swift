@@ -38,9 +38,9 @@ public final class AppleTextGenerator: TextGenerating {
         }
     }
 
-    /// The draft by guided generation, streamed so a loop is caught early (the standard guard on the text written so
-    /// far throws `.repetition`); the last snapshot's content is read as the whole draft, and content that does not
-    /// read as one throws `.decoding`.
+    /// The draft by guided generation, streamed so a loop is caught early (the standard guard on each section written
+    /// so far, never on the sections read as one text, throws `.repetition`); the last snapshot's content is read as
+    /// the whole draft, and content that does not read as one throws `.decoding`.
     public func generateDraft(_ request: GenerationRequest) async throws -> SummaryDraftValue {
         guard info.supportsGuidedGeneration else { throw LanguageError.unsupportedCapability }
         do {
@@ -52,7 +52,7 @@ public final class AppleTextGenerator: TextGenerating {
             var last: GeneratedContent?
             for try await snapshot in stream {
                 last = snapshot.rawContent
-                if RepetitionGuard.standard.check(snapshot.content.guardText) != nil { throw LanguageError.repetition }
+                if snapshot.content.loops() { throw LanguageError.repetition }
             }
             guard let last, let draft = try? SummaryDraft(last) else { throw LanguageError.decoding }
             return draft.value
