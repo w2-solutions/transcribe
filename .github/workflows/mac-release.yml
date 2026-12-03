@@ -154,7 +154,9 @@ jobs:
             FROM="$MODELS" TRANSCRIBE_ED_PUBLIC_KEY="$TEST_PUB" ./scripts/release-mac.sh "${ARGS[@]}"
 
       - name: Delta from the published release
-        run: ./scripts/ci-mac-delta.sh "dist/Transcribe-$V-TEST.dmg" "$RUNNER_TEMP/previous" "$RUNNER_TEMP/mac-release"
+        run: |
+          PUBLISHED_CACHE="$HOME/Library/Caches/transcribe-published" \
+            ./scripts/ci-mac-delta.sh "dist/Transcribe-$V-TEST.dmg" "$RUNNER_TEMP/previous" "$RUNNER_TEMP/mac-release"
 
       - name: EdDSA-sign with the throwaway key
         run: |
@@ -305,7 +307,9 @@ jobs:
       # No key and no token: the published DMG comes through the site and is checked against the committed key.
       - name: Delta from the published release
         if: env.MODE == 'release'
-        run: ./scripts/ci-mac-delta.sh "dist/Transcribe-$V.dmg" "$RUNNER_TEMP/previous" "$RUNNER_TEMP/mac-release"
+        run: |
+          PUBLISHED_CACHE="$HOME/Library/Caches/transcribe-published" \
+            ./scripts/ci-mac-delta.sh "dist/Transcribe-$V.dmg" "$RUNNER_TEMP/previous" "$RUNNER_TEMP/mac-release"
 
       - name: EdDSA-sign
         if: env.MODE == 'release'
@@ -328,6 +332,17 @@ jobs:
           for d in dist/Transcribe-*-"$V".delta; do [ -f "$d" ] && ARGS+=(--delta "$d"); done
           ./scripts/publish-mac.sh --release "dist/Transcribe-$V.latest.json" --dmg "dist/Transcribe-$V.dmg" \
             ${ARGS[@]+"${ARGS[@]}"} --appcast "dist/Transcribe-$V.appcast.xml"
+
+      # The next release's delta starts from this DMG. fetch-published-mac.sh checks it again before using it, and
+      # downloads the published one when it is missing or different, so a failure here costs only time.
+      - name: Keep the published DMG for the next delta
+        if: env.MODE == 'release'
+        continue-on-error: true
+        run: |
+          KEPT="$HOME/Library/Caches/transcribe-published"
+          mkdir -p "$KEPT"
+          rm -f "$KEPT"/Transcribe-*.dmg
+          cp -c "dist/Transcribe-$V.dmg" "$KEPT/"
 
       # Resume: the bucket's latest.json is the record. It is read from the bucket (never through the site), must be
       # project.yml's version, and its DMG must verify against the committed key, before the update key signs a feed
