@@ -22,6 +22,11 @@ public actor FakeTransport: SyncTransport {
     public var fetchPageSize = 400
     public private(set) var fetchCount = 0
     public private(set) var sendCount = 0
+    public private(set) var refetchCount = 0
+    /// Record types a fetch skips, records and deletions alike, while its token moves past them: a build that does
+    /// not know them (its codec decodes them as nothing).
+    private var droppedTypes: Set<SyncRecordType> = []
+    private var refetchFails = false
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
     /// record queued again after a merged conflict until a later send.
     public private(set) var maxAttemptsPerSend = 3
@@ -44,6 +49,10 @@ public actor FakeTransport: SyncTransport {
     public var pendingCount: Int { pendingSaves.count + pendingDeletes.count }
     public var isStarted: Bool { started }
     public func setMaxAttemptsPerSend(_ n: Int) { maxAttemptsPerSend = max(1, n) }
+    /// Fetches behave like an older build that does not know `types` (see `droppedTypes`).
+    public func dropRecordTypes(_ types: Set<SyncRecordType>) { droppedTypes = types }
+    /// The next `refetchAll` fails before it reads anything.
+    public func failNextRefetch() { refetchFails = true }
 
     public func signOut() async {
         account = nil
@@ -107,7 +116,9 @@ public actor FakeTransport: SyncTransport {
             pendingSaves = []
             pendingDeletes = []
             await deliver(.zoneDeleted(reason))
-        case .changes(let mods, let dels, let newToken):
+        case .changes(let allMods, let allDels, let newToken):
+            let mods = allMods.filter { !droppedTypes.contains($0.id.type) }
+            let dels = allDels.filter { !droppedTypes.contains($0.type) }
             var start = 0
             while start < mods.count {
                 let page = Array(mods[start..<min(start + fetchPageSize, mods.count)])
@@ -120,6 +131,25 @@ public actor FakeTransport: SyncTransport {
             token = newToken
             await deliver(.stateUpdate(serialized()))
             await deliver(.fetchFinished)
+        }
+    }
+
+    public func refetchAll(_ type: SyncRecordType) async throws {
+        guard started else { throw SyncTransportError.notStarted }
+        guard let account else { throw SyncTransportError.noAccount }
+        refetchCount += 1
+        if refetchFails {
+            refetchFails = false
+            throw SyncTransportError.networkUnavailable
+        }
+        // From no token the fake lists what the zone holds now; it reports a deleted zone only against a token.
+        guard case .changes(let all, _, _) = try await cloud.fetch(account: account, token: nil) else { return }
+        let mods = all.filter { $0.id.type == type }
+        var start = 0
+        while start < mods.count {
+            await deliver(.fetched(modifications: Array(mods[start..<min(start + fetchPageSize, mods.count)]), deletions: []))
+            guard started else { throw SyncTransportError.notStarted }
+            start += fetchPageSize
         }
     }
 

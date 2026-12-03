@@ -95,8 +95,7 @@ struct SyncRandomRun {
             let op = operate(on: d, roll: roll)
             log.append("\(step) \(d.name) \(op)")
             if d.sync.running {
-                await d.sync.flushAndEnqueue()
-                let misses = Self.undetectedChanges(d)
+                let misses = await Self.flushAndCheck(d)
                 if !misses.isEmpty { undetected.append("\(step) \(d.name) \(op): \(misses)") }
             }
         }
@@ -183,6 +182,32 @@ struct SyncRandomRun {
             d.context.rollback()
             return "reprocess failed: \(error)"
         }
+    }
+
+    /// The fast path (`SyncCoordinator.flushAndEnqueue`: flush what `didSave` collected, hand the result to the
+    /// transport), with `undetectedChanges` checked between the two steps. Returns the misses.
+    ///
+    /// The check must see the store as the flush left it, in the same main-actor turn. The hand-over awaits the
+    /// transport (an actor), and while it waits other work of the device runs on the main actor: with audio, the audio
+    /// loop's marker send (`sendAudioMarkers` sends every pending record), whose `.sent` result can apply an
+    /// `unknownItem` deletion or a merge. Those saves are collected by `didSave` and go out at the next flush, but a
+    /// check made after the hand-over counted them as misses of the operation's flush (seed 4 of
+    /// `randomRunWithAudioConverges` in full parallel runs, and seed 9 of a filtered run of 40 seeds, 2026-12-03).
+    static func flushAndCheck(_ d: FakeDevice) async -> [String] {
+        guard d.sync.running, !d.sync.crashed else { return [] }
+        let outcome: ChangeDetector.Outcome
+        do {
+            outcome = try d.sync.detector.flush()
+        } catch {
+            return ["flush failed: \(error)"]
+        }
+        let misses = undetectedChanges(d)
+        // What `flushAndEnqueue` does next (`d.transport` is the coordinator's transport). Its other step, cancelling
+        // the debounced flush, changes nothing here: `FakeDevice` debounces for an hour, so that flush never runs.
+        if !outcome.saves.isEmpty || !outcome.deletes.isEmpty {
+            await d.transport.enqueue(saves: outcome.saves, deletes: outcome.deletes)
+        }
+        return misses
     }
 
     /// What a full scan would find that the fast path left behind.

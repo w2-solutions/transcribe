@@ -1,10 +1,17 @@
 #!/bin/bash
-# Checks a BundledModels folder against scripts/models.lock. Runs as the pre-build phase of both app targets.
+# Checks the bundled model folders against their locks. Runs as the pre-build phase of both app targets.
+#   BundledModels          scripts/models.lock           the speech models, in both apps
+#   BundledKeywordModels   scripts/keyword-models.lock   the keyword model, in the Mac app only: checked for a Mac
+#                                                        build, with --mac, and in a built Mac app
 #
-#   ./scripts/check-models.sh              <repo>/BundledModels; mode from Xcode's environment (below)
-#   ./scripts/check-models.sh --hash       also compare sha256 (= make check-models)
-#   ./scripts/check-models.sh --app PATH   BundledModels inside a built Transcribe.app (iPhone: PATH/BundledModels,
-#                                          Mac: PATH/Contents/Resources/BundledModels); always strict
+#   ./scripts/check-models.sh              <repo>/BundledModels, and <repo>/BundledKeywordModels for a Mac build;
+#                                          mode from Xcode's environment (below)
+#   ./scripts/check-models.sh --hash       also compare sha256
+#   ./scripts/check-models.sh --mac        also <repo>/BundledKeywordModels, as a Mac build does
+#                                          (make check-models runs --hash --mac)
+#   ./scripts/check-models.sh --app PATH   the models inside a built Transcribe.app; always strict. iPhone:
+#                                          PATH/BundledModels, and no BundledKeywordModels. Mac: BundledModels and
+#                                          BundledKeywordModels in PATH/Contents/Resources
 #   ./scripts/check-models.sh --app PATH --pack
 #                                          a built iPhone app whose models are an asset pack (prototype): no
 #                                          BundledModels inside, Info.plist names the pack of scripts/models.lock,
@@ -16,26 +23,29 @@
 #
 # Modes (without --app):
 #   PLATFORM_NAME=iphonesimulator                 skip silently (simulator builds leave the models out)
+#   PLATFORM_NAME=macosx                          a Mac build: the keyword model too, as with --mac
 #   CONFIGURATION=Release or ACTION=install       strict: any problem is an error and fails the build;
 #                                                 sha256 is always checked (archives set ACTION=install)
-#   anything else (Debug device builds, by hand)  a problem is only a warning
+#   anything else (Debug builds, by hand)         a problem is only a warning
 #
 # Problems: a lock file missing, of the wrong size or (when hashing) the wrong sha256; a symlink; or a file the
-# lock does not list. Allowed extras are the top-level README.md and any .DS_Store (Xcode strips those).
+# lock does not list. Allowed extras are each folder's top-level README.md and any .DS_Store (Xcode strips those).
 # Runs on macOS /bin/bash 3.2.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-LOCK="$ROOT/scripts/models.lock"
+SPEECH_LOCK="$ROOT/scripts/models.lock"
+KEYWORD_LOCK="$ROOT/scripts/keyword-models.lock"
 
 usage() {
-  echo "usage: $0 [--app PATH [--pack]] [--hash]" >&2
+  echo "usage: $0 [--app PATH [--pack]] [--hash] [--mac]" >&2
   exit 2
 }
 
 APP=""
 HASH=0
 PACK=0
+MAC=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --app)
@@ -49,6 +59,10 @@ while [ $# -gt 0 ]; do
       ;;
     --pack)
       PACK=1
+      shift
+      ;;
+    --mac)
+      MAC=1
       shift
       ;;
     *) usage ;;
@@ -98,21 +112,32 @@ fi
 
 STRICT=0
 if [ -n "$APP" ]; then
-  if [ -d "$APP/Contents/Resources" ]; then DIR="$APP/Contents/Resources/BundledModels"; else DIR="$APP/BundledModels"; fi
+  if [ -d "$APP/Contents/Resources" ]; then
+    MODELS_ROOT="$APP/Contents/Resources"
+    MAC=1
+  else
+    MODELS_ROOT="$APP"
+    MAC=0
+  fi
   STRICT=1
 else
-  DIR="$ROOT/BundledModels"
+  MODELS_ROOT="$ROOT"
   [ "${PLATFORM_NAME:-}" != iphonesimulator ] || exit 0
+  [ "${PLATFORM_NAME:-}" != macosx ] || MAC=1
   if [ "${CONFIGURATION:-}" = Release ] || [ "${ACTION:-}" = install ]; then
     STRICT=1
   fi
 fi
 [ "$STRICT" = 0 ] || HASH=1
+SPEECH_DIR="$MODELS_ROOT/BundledModels"
+KEYWORD_DIR="$MODELS_ROOT/BundledKeywordModels"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/check-models.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 PROBLEMS="$WORK/problems"
+SUMMARY="$WORK/summary"
 : >"$PROBLEMS"
+: >"$SUMMARY"
 
 problem() { echo "$*" >>"$PROBLEMS"; }
 
@@ -123,59 +148,72 @@ finish() {
   [ "$count" != 0 ] || return 0
   first="$(head -n 1 "$PROBLEMS")"
   if [ "$count" -gt 1 ]; then
-    first="$first (and $((count - 1)) more problem(s) in $DIR)"
+    first="$first (and $((count - 1)) more problem(s))"
   fi
   sed -n '1,20s/^/  /p' "$PROBLEMS" >&2
   if [ "$STRICT" = 1 ]; then
     echo "error: bundled models: $first — run ./scripts/fetch-models.sh" >&2
     exit 1
   fi
-  echo "warning: bundled models: $first (device builds of the real engine need ./scripts/fetch-models.sh)" >&2
+  echo "warning: bundled models: $first (real-engine builds need ./scripts/fetch-models.sh)" >&2
   exit 0
 }
 
-if [ ! -f "$LOCK" ]; then
-  problem "scripts/models.lock is missing"
-  finish
-fi
-if [ ! -d "$DIR" ]; then
-  problem "$DIR does not exist"
-  finish
-fi
-
 TAB="$(printf '\t')"
-files=0
-bytes=0
-echo "README.md" >"$WORK/wanted"
-while IFS="$TAB" read -r local_path _repo _rev _remote size sha <&3; do
-  case "$local_path" in "" | "#"* | "@"*) continue ;; esac
-  echo "$local_path" >>"$WORK/wanted"
-  files=$((files + 1))
-  bytes=$((bytes + size))
-  path="$DIR/$local_path"
-  if [ -L "$path" ]; then
-    problem "$local_path is a symlink"
-  elif [ ! -f "$path" ]; then
-    problem "$local_path is missing"
-  elif [ "$(stat -f %z "$path")" != "$size" ]; then
-    problem "$local_path has the wrong size ($(stat -f %z "$path") bytes, lock says $size)"
-  elif [ "$HASH" = 1 ] && [ "$(shasum -a 256 "$path" | cut -d ' ' -f 1)" != "$sha" ]; then
-    problem "$local_path has the wrong sha256"
-  fi
-done 3<"$LOCK"
-
-# Everything that is not a folder must be a lock file, the top-level README.md or a .DS_Store.
-LC_ALL=C sort -u "$WORK/wanted" >"$WORK/wanted.sorted"
-(cd "$DIR" && find . ! -type d ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort) >"$WORK/present"
-LC_ALL=C comm -23 "$WORK/present" "$WORK/wanted.sorted" | while IFS= read -r extra; do
-  if [ -L "$DIR/$extra" ]; then
-    problem "$extra is a symlink"
-  else
-    problem "unexpected file $extra (not in scripts/models.lock)"
-  fi
-done
-
-finish
 how="sizes"
 [ "$HASH" = 0 ] || how="sizes and sha256"
-echo "Bundled models OK ($files files, $((bytes / 1048576)) MB, $how checked) in $DIR"
+
+# check_set LOCK DIR: every file LOCK lists is in DIR with its size (and sha256 when hashing), and DIR holds
+# nothing else. Problems name the file as <folder>/<path>.
+check_set() {
+  local lock="$1" dir="$2" name lock_name files=0 bytes=0 local_path _repo _rev _remote size sha path
+  name="$(basename "$dir")"
+  lock_name="scripts/$(basename "$lock")"
+  if [ ! -f "$lock" ]; then
+    problem "$lock_name is missing"
+    return 0
+  fi
+  if [ ! -d "$dir" ]; then
+    problem "$dir does not exist"
+    return 0
+  fi
+  echo "README.md" >"$WORK/wanted"
+  while IFS="$TAB" read -r local_path _repo _rev _remote size sha <&3; do
+    case "$local_path" in "" | "#"* | "@"*) continue ;; esac
+    echo "$local_path" >>"$WORK/wanted"
+    files=$((files + 1))
+    bytes=$((bytes + size))
+    path="$dir/$local_path"
+    if [ -L "$path" ]; then
+      problem "$name/$local_path is a symlink"
+    elif [ ! -f "$path" ]; then
+      problem "$name/$local_path is missing"
+    elif [ "$(stat -f %z "$path")" != "$size" ]; then
+      problem "$name/$local_path has the wrong size ($(stat -f %z "$path") bytes, lock says $size)"
+    elif [ "$HASH" = 1 ] && [ "$(shasum -a 256 "$path" | cut -d ' ' -f 1)" != "$sha" ]; then
+      problem "$name/$local_path has the wrong sha256"
+    fi
+  done 3<"$lock"
+
+  # Everything that is not a folder must be a lock file, the top-level README.md or a .DS_Store.
+  LC_ALL=C sort -u "$WORK/wanted" >"$WORK/wanted.sorted"
+  (cd "$dir" && find . ! -type d ! -name .DS_Store | sed 's|^\./||' | LC_ALL=C sort) >"$WORK/present"
+  LC_ALL=C comm -23 "$WORK/present" "$WORK/wanted.sorted" | while IFS= read -r extra; do
+    if [ -L "$dir/$extra" ]; then
+      problem "$name/$extra is a symlink"
+    else
+      problem "unexpected file $name/$extra (not in $lock_name)"
+    fi
+  done
+  echo "Bundled models OK ($files files, $((bytes / 1048576)) MB, $how checked) in $dir" >>"$SUMMARY"
+}
+
+check_set "$SPEECH_LOCK" "$SPEECH_DIR"
+[ "$MAC" = 0 ] || check_set "$KEYWORD_LOCK" "$KEYWORD_DIR"
+
+finish
+if [ "$MAC" = 0 ] && [ -n "$APP" ] && [ -e "$KEYWORD_DIR" ]; then
+  echo "error: $KEYWORD_DIR exists, but the keyword model ships in the Mac app only (see project.yml)" >&2
+  exit 1
+fi
+cat "$SUMMARY"

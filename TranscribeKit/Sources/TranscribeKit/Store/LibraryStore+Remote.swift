@@ -61,6 +61,13 @@ extension LibraryStore {
                                     captureChannel: f["captureChannel"]?.stringValue ?? "", anchors: [])
             context.insert(l)
             return .groupLabel(l)
+        case .dictationWord:
+            // Never refused for a full list: a word another device added is kept (the cap holds new words added here).
+            let text = f["text"]?.stringValue ?? ""
+            let w = DictationWord(id: id, key: f["key"]?.stringValue ?? DictationWordRules.key(text), text: text,
+                                  now: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(w)
+            return .dictationWord(w)
         case .audio:
             preconditionFailure("audio markers are handled by AudioSync")
         }
@@ -188,6 +195,15 @@ extension LibraryStore {
             l.anchorVectorData = v["anchor"]?.bytesValue ?? Data()   // the exact bytes: never decoded and packed again
             l.anchorDimension = Int(v["anchorDimension"]?.intValue ?? 0)
 
+        case (.dictationWord(let w), G.body):
+            // Exactly what the server holds (aliases over the limit included, from a build with a higher one), so the
+            // applied word projects back to the server's hashes and nothing is sent again.
+            if let k = v["key"]?.stringValue { w.key = k }
+            if let t = v["text"]?.stringValue { w.text = t }
+            if let d = v["createdAt"]?.dateValue { w.createdAt = d }
+            if let d = v["editedAt"]?.dateValue { w.editedAt = d }
+            w.learnedAliases = Self.learnedAliases(v, createdAt: w.createdAt)
+
         case (.folder(let f), G.name):
             if let n = v["name"]?.stringValue { f.name = n }
         case (.folder(let f), G.meta):
@@ -215,6 +231,33 @@ extension LibraryStore {
 
     static func sortedIDs(_ ids: [UUID]) -> [UUID] {
         Array(Set(ids)).sorted { $0.uuidString < $1.uuidString }
+    }
+
+    /// A dictation word record's aliases with their learned times (milliseconds in `aliasLearnedAt`, index for index);
+    /// a missing time reads as `createdAt`.
+    static func learnedAliases(_ v: [String: SyncValue], createdAt: Date) -> [LearnedAlias] {
+        let texts = v["aliases"]?.stringsValue ?? []
+        let millis = v["aliasLearnedAt"]?.doublesValue ?? []
+        return texts.enumerated().map { i, text in
+            LearnedAlias(text: text, learnedAt: i < millis.count ?SyncValue.dateFrom(millis: Int64(millis[i])) : createdAt)
+        }
+    }
+
+    /// Both devices changed the word since they last agreed (`MergePolicy.Action.mergeWord`): writes
+    /// `DictationWordRules.merged` of the local word and the server's record into `w`. Does not save.
+    func remoteMerge(_ w: DictationWord, with record: SyncRecord) {
+        let f = record.fields
+        let local = DictationWordRules.WordValue(text: w.text, createdAt: w.createdAt, editedAt: w.editedAt,
+                                                 aliases: w.learnedAliases)
+        let serverCreated = f["createdAt"]?.dateValue ?? w.createdAt
+        let server = DictationWordRules.WordValue(text: f["text"]?.stringValue ?? w.text, createdAt: serverCreated,
+                                                  editedAt: f["editedAt"]?.dateValue ?? .distantPast,
+                                                  aliases: Self.learnedAliases(f, createdAt: serverCreated))
+        let merged = DictationWordRules.merged(local, server)
+        w.text = merged.text
+        w.createdAt = merged.createdAt
+        w.editedAt = merged.editedAt
+        w.learnedAliases = merged.aliases
     }
 
     /// The card preview: the first ~200 characters of the transcript (as `setTranscript` writes it).
@@ -328,6 +371,8 @@ extension LibraryStore {
         case .groupLabel(let l):
             l.profile?.groupLabels.removeAll { $0.id == l.id }
             context.delete(l)
+        case .dictationWord(let w):
+            context.delete(w)
         }
     }
 

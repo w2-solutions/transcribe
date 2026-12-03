@@ -276,7 +276,7 @@ public enum DictationText {
 public struct HUDMessage: Equatable, Sendable {
     public enum Tone: Sendable, Equatable { case neutral, accent, record, problem }
     /// What a click on the HUD does; a HUD without one lets clicks through.
-    public enum Action: Sendable, Equatable { case openMicSettings, openApp, openShortcutSettings }
+    public enum Action: Sendable, Equatable { case openMicSettings, openApp, openShortcutSettings, undoLearnedWords }
 
     /// An SF Symbol name.
     public var symbol: String

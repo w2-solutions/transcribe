@@ -6,7 +6,7 @@ import TranscribeCore
 @MainActor
 enum SyncEntity {
     case recording(Recording), speaker(RecordingSpeaker), profile(VoiceProfile), sample(VoiceSample)
-    case negative(VoiceNegative), folder(Folder), groupLabel(VoiceGroupLabel)
+    case negative(VoiceNegative), folder(Folder), groupLabel(VoiceGroupLabel), dictationWord(DictationWord)
 
     var recordID: SyncRecordID {
         switch self {
@@ -17,6 +17,7 @@ enum SyncEntity {
         case .negative(let n): SyncRecordID(type: .negative, entityID: n.id)
         case .folder(let f): SyncRecordID(type: .folder, entityID: f.id)
         case .groupLabel(let l): SyncRecordID(type: .groupLabel, entityID: l.id)
+        case .dictationWord(let w): SyncRecordID(type: .dictationWord, entityID: w.id)
         }
     }
 
@@ -29,6 +30,7 @@ enum SyncEntity {
         case .negative(let m): m
         case .folder(let m): m
         case .groupLabel(let m): m
+        case .dictationWord(let m): m
         }
     }
 
@@ -42,7 +44,7 @@ enum SyncEntity {
     }
 
     /// Syncable rule (§8.2): a recording only at `.ready`, a speaker only when its recording is. Every profile, sample,
-    /// negative, folder and group label is syncable. Rows that are not syncable are frozen: nothing is sent for them.
+    /// negative, folder, group label and dictation word is syncable. Rows that are not syncable are frozen: nothing is sent for them.
     var isSyncable: Bool {
         switch self {
         case .recording(let r): r.stage == .ready
@@ -82,6 +84,8 @@ struct RecordProjector {
             return first(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.folder)
         case .groupLabel:
             return first(FetchDescriptor<VoiceGroupLabel>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.groupLabel)
+        case .dictationWord:
+            return first(FetchDescriptor<DictationWord>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.dictationWord)
         case .audio:
             return nil   // an audio marker has no entity (AudioSync keeps its own rows)
         }
@@ -103,6 +107,7 @@ struct RecordProjector {
         case .negative: try context.fetch(FetchDescriptor<VoiceNegative>()).map(SyncEntity.negative)
         case .folder: try context.fetch(FetchDescriptor<Folder>()).map(SyncEntity.folder)
         case .groupLabel: try context.fetch(FetchDescriptor<VoiceGroupLabel>()).map(SyncEntity.groupLabel)
+        case .dictationWord: try context.fetch(FetchDescriptor<DictationWord>()).map(SyncEntity.dictationWord)
         case .audio: []
         }
     }
@@ -117,6 +122,7 @@ struct RecordProjector {
         case .negative: Set(try context.fetch(FetchDescriptor<VoiceNegative>()).map(\.id))
         case .folder: Set(try context.fetch(FetchDescriptor<Folder>()).map(\.id))
         case .groupLabel: Set(try context.fetch(FetchDescriptor<VoiceGroupLabel>()).map(\.id))
+        case .dictationWord: Set(try context.fetch(FetchDescriptor<DictationWord>()).map(\.id))
         case .audio: []
         }
     }
@@ -131,6 +137,7 @@ struct RecordProjector {
         case let n as VoiceNegative: .negative(n)
         case let f as Folder: .folder(f)
         case let l as VoiceGroupLabel: .groupLabel(l)
+        case let w as DictationWord: .dictationWord(w)
         default: nil
         }
     }
@@ -145,6 +152,7 @@ struct RecordProjector {
         case "VoiceNegative": .negative
         case "Folder": .folder
         case "VoiceGroupLabel": .groupLabel
+        case "DictationWord": .dictationWord
         default: nil
         }
     }
@@ -223,6 +231,12 @@ struct RecordProjector {
                  "createdAt": .date(l.createdAt), "editedAt": .date(l.editedAt),
                  "embeddingModelKey": .string(l.embeddingModelKey), "captureChannel": .string(l.captureChannel),
                  "anchor": .bytes(l.anchorVectorData), "anchorDimension": .int(l.anchorDimension)]
+        case .dictationWord(let w):
+            // Read through `learnedAliases`, so the two arrays always have one entry per alias.
+            let aliases = w.learnedAliases
+            f = ["key": .string(w.key), "text": .string(w.text), "createdAt": .date(w.createdAt), "editedAt": .date(w.editedAt),
+                 "aliases": .strings(aliases.map(\.text)),
+                 "aliasLearnedAt": .doubles(aliases.map { Double(SyncValue.millis($0.learnedAt)) })]
         }
         f[SyncSchema.versionField] = .int(SyncSchema.version)
         return f

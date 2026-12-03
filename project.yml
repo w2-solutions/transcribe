@@ -182,6 +182,13 @@ targets:
       - path: BundledModels
         type: folder
         buildPhase: resources
+      # The Mac app alone also ships FluidAudio's CTC keyword model for dictation's word list (filled by
+      # scripts/fetch-models.sh from scripts/keyword-models.lock), copied verbatim into
+      # Transcribe.app/Contents/Resources/BundledKeywordModels. Never add it to the iPhone target.
+      - path: BundledKeywordModels
+        type: folder
+        buildPhase: resources
+    # On the Mac (PLATFORM_NAME=macosx) the check covers BundledKeywordModels as well as BundledModels.
     preBuildScripts:
       - name: Check bundled models
         script: '"$SRCROOT/scripts/check-models.sh"'

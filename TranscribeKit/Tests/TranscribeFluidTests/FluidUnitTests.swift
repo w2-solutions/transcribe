@@ -422,6 +422,9 @@ struct FluidEngineNoModelsTests {
         await #expect(throws: EngineError.modelsMissing) { try await engine.prepareModels() }
         let url = URL(fileURLWithPath: "/nonexistent.wav")
         await #expect(throws: EngineError.modelsMissing) { _ = try await engine.transcribe(url, language: .automatic) { _ in } }
+        await #expect(throws: EngineError.modelsMissing) {
+            _ = try await engine.transcribe(url, language: .automatic, vocabulary: [VocabularyTerm(text: "Niamh")]) { _ in }
+        }
         await #expect(throws: EngineError.modelsMissing) { _ = try await engine.separateSpeakers(url) { _ in } }
         await #expect(throws: EngineError.modelsMissing) {
             _ = try await engine.embedVoice(url, spans: [TimeRange(start: 0, end: 1)])
@@ -522,6 +525,20 @@ struct FluidEngineNoModelsTests {
         let summary = PrepareLog.summary(try #require(await engine.lastPrepareRecord))
         #expect(summary.hasPrefix("prepare outcome=failed") && summary.contains("diarizer=") && summary.contains("!/f"))
         #expect(summary.utf8.count <= PrepareLog.summaryLimit)
+    }
+
+    /// The keyword model for dictation boosting loads only after a prepare has succeeded.
+    @Test func aFailedPrepareStartsNoKeywordModelLoad() async throws {
+        let base = try TestAudio.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let bundle = try FakeModelTree.make(in: base.appendingPathComponent("App.app", isDirectory: true))
+        let keywordFolder = base.appendingPathComponent(DictationBoosting.modelFolderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: keywordFolder, withIntermediateDirectories: true)
+        let engine = FluidSpeechEngine(modelsRoot: bundle, keywordModelsDirectory: keywordFolder,
+                                       captureFactory: { ScriptedCaptureSource() })
+        await #expect(throws: EngineError.self) { try await engine.prepareModels() }
+        #expect(await engine.keywordLoadStarted == false)
+        #expect(await engine.awaitKeywordModels() == false)
     }
 
     @Test func engineLocksFluidAudioDown() throws {

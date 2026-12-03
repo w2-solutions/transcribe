@@ -11,6 +11,9 @@ import Foundation
 public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
     case recording = "Recording", speaker = "Speaker", profile = "VoiceProfile", sample = "VoiceSample",
          negative = "VoiceNegative", folder = "Folder", groupLabel = "VoiceGroupLabel",
+         /// A word of the dictation word list (schema V7). Its record name is derived from the word's key
+         /// (`DictationWordRules.id(forKey:)`), so it names the word: logs redact it (`SyncRecordID.logName`).
+         dictationWord = "DictationWord",
          /// An audio marker: this recording's audio is in iCloud (`AudioFile` in the default zone). Never a SwiftData
          /// entity; `SyncCoordinator` hands these records to `AudioSync` before any generic code sees them.
          audio = "RecordingAudio"
@@ -33,13 +36,14 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
         case .negative: "vn"
         case .folder: "fd"
         case .groupLabel: "vg"
+        case .dictationWord: "dw"
         case .audio: "au"
         }
     }
 
     /// Order in which fetched records are applied, so a link's target usually arrives before the record that names
     /// it (folders and profiles first, then recordings, their speakers, then samples, negatives and group labels;
-    /// audio markers last, though they never reach the applier).
+    /// dictation words, which name nothing, after them; audio markers last, though they never reach the applier).
     public var applyOrder: Int {
         switch self {
         case .folder: 0
@@ -49,7 +53,8 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
         case .sample: 4
         case .negative: 5
         case .groupLabel: 6
-        case .audio: 7
+        case .dictationWord: 7
+        case .audio: 8
         }
     }
 
@@ -76,6 +81,15 @@ public struct SyncRecordID: Hashable, Sendable, Codable, CustomStringConvertible
     }
 
     public var description: String { recordName }
+
+    /// The record name as logs show it. A dictation word's name is derived from the word itself (anyone can hash a
+    /// guess and compare), so logs show it as "dw.<word>"; every other name is shown as it is.
+    public var logName: String { type == .dictationWord ? "\(type.prefix).<word>" : recordName }
+
+    /// `logName` of a raw record name; a name that is not one of ours is shown as it is.
+    public static func logName(_ recordName: String) -> String {
+        SyncRecordID(recordName: recordName)?.logName ?? recordName
+    }
 }
 
 /// One field value in its canonical form (§8.1). Dates are milliseconds since 1970, float arrays are little-endian
@@ -167,7 +181,7 @@ public enum ZoneDeletionReason: String, Sendable, Codable {
 
 // MARK: - Typed accessors on the sync models (current schema)
 
-public extension TranscribeSchemaV6.SyncRecordState {
+public extension TranscribeSchemaV7.SyncRecordState {
     var pending: SyncPending {
         get { SyncPending(rawValue: pendingRaw) ?? .none }
         set { pendingRaw = newValue.rawValue }
@@ -218,7 +232,7 @@ public extension TranscribeSchemaV6.SyncRecordState {
     }
 }
 
-public extension TranscribeSchemaV6.SyncAccountState {
+public extension TranscribeSchemaV7.SyncAccountState {
     var pausedReason: SyncPauseReason? {
         get { pausedReasonRaw.flatMap(SyncPauseReason.init(rawValue:)) }
         set { pausedReasonRaw = newValue?.rawValue }

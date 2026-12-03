@@ -316,6 +316,18 @@ struct TwoDevices {
     var devices: [FakeDevice] { [a, b] }
     func cleanup() { a.cleanup(); b.cleanup() }
     func settleBoth() async { await settle([a, b]) }
+
+    /// `make()` plus C, a second Mac on the same cloud, account and clock. With `syncC` it has sync on and all three
+    /// have settled; without, C's sync is off (the other two have settled).
+    static func makeWithSecondMac(syncC: Bool = true) async throws -> (t: TwoDevices, c: FakeDevice) {
+        let t = try await make()
+        let c = try FakeDevice("C", cloud: t.cloud, channel: CaptureChannel.mac, clock: t.a.clock)
+        if syncC {
+            await c.sync.enable()
+            await settle([t.a, t.b, c])
+        }
+        return (t, c)
+    }
 }
 
 /// Every sync suite runs inside this one, one test at a time. They do a lot of main-actor work, and the app's

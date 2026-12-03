@@ -17,6 +17,11 @@ public protocol SyncTransport: AnyObject, Sendable {
     func fetchChanges() async throws
     func sendChanges() async throws
     func accountHash() async -> String?          // nil = no account / restricted
+    /// A one-off fetch of every `type` record the zone holds, from no change token, delivered as `.fetched` events
+    /// (modifications only) like any fetch. Read-only: the engine's state, its pending changes and every stored change
+    /// token stay as they were, and it sends no `.stateUpdate` or `.fetchFinished`. Throws (a `SyncTransportError`)
+    /// unless every page was read and delivered. For records an older build skipped (`dictationWordsReplayed`).
+    func refetchAll(_ type: SyncRecordType) async throws
     /// The coordinator has finished (and saved) the oldest event it was given. Default: nothing to wait for.
     func eventHandled() async
 }
@@ -54,4 +59,6 @@ public enum SyncTransportError: Error, Sendable, Equatable {
     case networkUnavailable
     case notStarted
     case noAccount
+    /// `refetchAll` could not read every page or record (the transport logs why).
+    case incomplete
 }
