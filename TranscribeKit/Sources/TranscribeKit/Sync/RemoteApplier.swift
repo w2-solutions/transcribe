@@ -16,7 +16,7 @@ struct SyncCrash: Error {}
 ///
 /// A fetched modification and a `serverRecordChanged` copy go through the same three-way merge. A fetch is applied
 /// in chunks of 100 records, modifications first (folders, profiles, recordings, speakers, samples, negatives, group
-/// labels, dictation words) and
+/// labels, dictation words, devices) and
 /// deletions last, each chunk committing the entity writes and their state rows in one save.
 @MainActor
 final class RemoteApplier {
@@ -40,7 +40,7 @@ final class RemoteApplier {
     let modelKey: String?
     var fault: ((SyncFaultPoint) throws -> Void)?
     var context: ModelContext { store.context }
-    private var projector: RecordProjector { RecordProjector(context: context) }
+    private var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
 
     init(store: LibraryStore, detector: ChangeDetector, clock: AppClock, modelKey: String?) {
         self.store = store; self.detector = detector; self.clock = clock; self.modelKey = modelKey
@@ -108,7 +108,10 @@ final class RemoteApplier {
             let row = state ?? newRow(id)
             var unresolved = row.unresolvedLinks
             let local = RecordProjector.hashes(e, unresolved: unresolved)
-            let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes)
+            var ownDevice = false
+            if case .device(_, let isLocal) = e { ownDevice = isLocal }
+            let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
+                                             ownDevice: ownDevice)
             let tagsBefore = TagsBefore(e, unresolved: unresolved)
             var applied: Set<String> = []
             for g in SyncSchema.groupNames(id.type) {
@@ -314,6 +317,7 @@ final class RemoteApplier {
         case .negative(let n): if let p = n.profile { effects.touchedProfiles.insert(p.id) }
         case .folder, .groupLabel: break   // a label changes no profile state: its group is worked out when drawn
         case .dictationWord: break         // the engine reads the list when a dictation starts
+        case .device: break                // the device directory reads the rows when it is asked
         }
     }
 

@@ -149,13 +149,14 @@ final class FakeDevice {
 
     // MARK: Observing
 
-    /// Every syncable entity's projection, by record name (the state the devices must agree on).
+    /// Every syncable entity's projection, by record name (the state the devices must agree on). Every device row
+    /// counts, whichever device it is (V8): only its own device sends it, and every device must hold the same list.
     func projections() -> [String: [String: SyncValue]] {
         let projector = RecordProjector(context: context)
         let rows = Dictionary(stateRows().map { ($0.recordName, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [String: [String: SyncValue]] = [:]
         for type in SyncRecordType.libraryCases {
-            for e in (try? projector.all(type)) ?? [] where e.isSyncable {
+            for e in (try? projector.all(type)) ?? [] where e.isSyncable || type == .device {
                 out[e.recordID.recordName] = RecordProjector.fields(e, unresolved: rows[e.recordID.recordName]?.unresolvedLinks ?? [:])
             }
         }

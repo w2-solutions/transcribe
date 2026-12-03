@@ -10,6 +10,8 @@ public final class LibraryStore: LibraryStoring {
     public let context: ModelContext
     let paths: AppPaths
     let deviceIdentity: any DeviceIdentity
+    /// `deviceRecordID` once the install id was known.
+    var cachedDeviceRecordID: UUID?
     let clock: AppClock
     let policy: MatchPolicy
     let alignment: AlignmentConfig

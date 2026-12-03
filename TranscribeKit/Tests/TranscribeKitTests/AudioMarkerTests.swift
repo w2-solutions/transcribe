@@ -55,11 +55,12 @@ struct AudioMarkerTests {
     @Test func theAudioTypeIsNoLibraryEntity() {
         #expect(SyncRecordType.audio.rawValue == "RecordingAudio")
         #expect(SyncRecordType.audio.prefix == "au")
-        #expect(SyncRecordType.audio.applyOrder == 8)   // last
+        #expect(SyncRecordType.audio.applyOrder == 9)   // last (V8 devices are 8)
+        #expect(SyncRecordType.device.applyOrder == 8)
         #expect(SyncRecordType.audio.applyOrder == SyncRecordType.allCases.map(\.applyOrder).max())
         #expect(!SyncRecordType.audio.isLibraryEntity)
         #expect(SyncRecordType.libraryCases == [.recording, .speaker, .profile, .sample, .negative, .folder, .groupLabel,
-                                                .dictationWord])
+                                                .dictationWord, .device])
         #expect(SyncRecordType.libraryCases.allSatisfy { $0.isLibraryEntity })
         #expect(Set(SyncRecordType.allCases) == Set(SyncRecordType.libraryCases + [.audio]))
         // Apply orders stay distinct.

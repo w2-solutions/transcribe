@@ -68,6 +68,13 @@ extension LibraryStore {
                                   now: f["createdAt"]?.dateValue ?? clock.now)
             context.insert(w)
             return .dictationWord(w)
+        case .device:
+            // V8. Another device's row, or this device's own after its store was replaced (a reinstall keeps the
+            // iPhone's Keychain install id): the body group brings every value.
+            let d = LibraryDevice(id: id, kind: f["kind"]?.stringValue ?? "", appVersion: f["appVersion"]?.stringValue ?? "",
+                                  summarizerRaw: f["summarizer"]?.stringValue ?? "", now: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(d)
+            return .device(d, isLocal: id == deviceRecordID)
         case .audio:
             preconditionFailure("audio markers are handled by AudioSync")
         }
@@ -212,6 +219,15 @@ extension LibraryStore {
             if let d = v["createdAt"]?.dateValue { w.createdAt = d }
             if let d = v["editedAt"]?.dateValue { w.editedAt = d }
             w.learnedAliases = Self.learnedAliases(v, createdAt: w.createdAt)
+
+        case (.device(let d, _), G.body):
+            // Exactly what the server holds, so the row projects back to the server's hash.
+            d.kind = v["kind"]?.stringValue ?? ""
+            d.appVersion = v["appVersion"]?.stringValue ?? ""
+            d.summarizerRaw = v["summarizer"]?.stringValue ?? ""
+            d.summaryModel = v["summaryModel"]?.stringValue
+            if let at = v["activeAt"]?.dateValue { d.activeAt = at }
+            if let at = v["createdAt"]?.dateValue { d.createdAt = at }
 
         case (.folder(let f), G.name):
             if let n = v["name"]?.stringValue { f.name = n }
@@ -382,6 +398,10 @@ extension LibraryStore {
             context.delete(l)
         case .dictationWord(let w):
             context.delete(w)
+        case .device(let d, _):
+            // Only a removed iCloud copy deletes device records; this device's own row is written again by the
+            // heartbeat when it next finds none.
+            context.delete(d)
         }
     }
 

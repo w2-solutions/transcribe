@@ -4,8 +4,15 @@ import TranscribeCore
 
 /// Writing a recording's summary (`summaries.md` "Writing"). One transaction, one save.
 public extension LibraryStore {
-    /// The device id stamped as a summary's `by.device`: derived from this store's install id, nil when it is empty.
-    var deviceRecordID: UUID? { DeviceRecordID.id(of: deviceIdentity) }
+    /// The device id stamped as a summary's `by.device` and the id of this device's `LibraryDevice` row: derived from
+    /// this store's install id, nil when it is empty. Kept once known (sync asks for it on every projection); an empty
+    /// install id (a locked Keychain before the first unlock) is asked again next time.
+    var deviceRecordID: UUID? {
+        if let cachedDeviceRecordID { return cachedDeviceRecordID }
+        let id = DeviceRecordID.id(of: deviceIdentity)
+        cachedDeviceRecordID = id
+        return id
+    }
 
     /// A compare-and-set write of a summary made on this device. It writes nothing and returns false when the stored
     /// `summaryData` is not `expected` (a summary arrived by sync while the model ran) or when the recording's current

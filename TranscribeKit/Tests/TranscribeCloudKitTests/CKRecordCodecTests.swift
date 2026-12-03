@@ -16,7 +16,8 @@ struct CKRecordCodecTests {
     var codec: CKRecordCodec { CKRecordCodec(outgoingDirectory: outgoing) }
 
     /// The seeded library plus a folder, a negative, a group label, two dictation words (one with aliases, one
-    /// without), an audio marker, odd floats and empty lists: every record type and field kind.
+    /// without), two devices (one with a summary model, one without), an audio marker, odd floats and empty lists: every
+    /// record type and field kind.
     func library() throws -> (ModelContainer, [SyncRecord]) {
         let container = try ModelContainerFactory.make(inMemory: true, url: nil)
         let context = container.mainContext
@@ -49,6 +50,14 @@ struct CKRecordCodecTests {
         context.insert(niamh)
         context.insert(DictationWord(id: DictationWordRules.id(forKey: "sinéad"), key: "sinéad", text: "Sinéad",
                                      now: Date(timeIntervalSince1970: 1_763_500_006.5)))   // empty alias lists
+        let mac = LibraryDevice(id: try #require(DeviceRecordID.id(installID: "mac")), kind: CaptureChannel.mac,
+                                appVersion: "0.5.0", summarizerRaw: "ready", now: Date(timeIntervalSince1970: 1_763_500_007.000_3))
+        mac.summaryModel = "apple.core3"
+        mac.activeAt = Date(timeIntervalSince1970: 1_763_503_607.999_7)
+        context.insert(mac)                                    // V8
+        context.insert(LibraryDevice(id: try #require(DeviceRecordID.id(installID: "phone")), kind: CaptureChannel.iphone,
+                                     appVersion: "0.5.0", summarizerRaw: "unsupported",
+                                     now: Date(timeIntervalSince1970: 1_763_500_008.5)))   // no summary model
         let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>())
         speakers.first?.rejectedProfileIDs = [UUID(), UUID()]
         speakers.last?.rejectedProfileIDs = []                 // an empty list of strings
@@ -108,6 +117,15 @@ struct CKRecordCodecTests {
                 #expect(Set(ck.allKeys()).subtracting(encrypted) == [SyncSchema.versionField])
                 #expect(ck.recordType == "RecordingAudio")
                 #expect(ck.recordID.recordName.hasPrefix("au."))
+            }
+            if record.id.type == .device {
+                // A device: every field encrypted (a missing summary model is simply absent), sv plain.
+                let expected: Set<String> = record.fields["summaryModel"] == .null
+                    ? ["kind", "appVersion", "summarizer", "activeAt", "createdAt"]
+                    : ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"]
+                #expect(encrypted == expected)
+                #expect(ck.recordType == "Device")
+                #expect(ck.recordID.recordName.hasPrefix("dv."))
             }
             if record.id.type == .dictationWord, record.fields["aliases"] != .strings([]) {
                 // A word with aliases: every field encrypted, sv plain; the name is derived from the key.
@@ -372,6 +390,41 @@ struct CKRecordCodecTests {
         let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
         #expect(recording.fields["summary"]?.bytesValue?.isEmpty == false)
         #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
+    }
+
+    /// A device record (V8) round-trips exactly, its dates as Int64 milliseconds, so a fetched row projects back to the
+    /// hash its device sent and nothing echoes. A summary model it no longer has goes out as a clear: it is no added
+    /// field, the device's own value is the whole truth.
+    @Test func aDeviceRoundTrips() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .device, entityID: try #require(DeviceRecordID.id(installID: "mac")))
+        let fields: [String: SyncValue] = ["kind": .string("mac"), "appVersion": .string("0.5.0"), "summarizer": .string("ready"),
+                                           "summaryModel": .string("apple.core3"), "activeAt": .dateMillis(1_763_503_607_999),
+                                           "createdAt": .dateMillis(1_763_500_007_001), "sv": .int(1)]
+        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
+        #expect(saved.encryptedValues.object(forKey: "activeAt") as? NSNumber == NSNumber(value: Int64(1_763_503_607_999)))
+        #expect(saved["kind"] == nil && saved["sv"] as? NSNumber == 1)
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields == fields)
+        #expect(SyncSchema.hashes(back) == SyncSchema.hashes(fields, type: .device))
+        var cleared = fields
+        cleared["summaryModel"] = .null
+        let update = try codec.encode(SyncRecord(id: id, fields: cleared, systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(update.changedKeys().contains("summaryModel"))
+        #expect(try #require(try codec.decode(try overTheWire(update))).fields == cleared)
+    }
+
+    /// Seeding Development defines the `Device` type with every field and the recording's `summary` (the V8 delta).
+    @Test func theSchemaSeedFillsEveryDeviceAndSummaryField() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let device = try #require(CloudSchemaSeeder.records().first { $0.id.type == .device })
+        let ck = try codec.encode(device)
+        #expect(ck.recordType == "Device")
+        #expect(Set(ck.encryptedValues.allKeys()) == ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"])
+        #expect(Set(ck.allKeys()).subtracting(ck.encryptedValues.allKeys()) == [SyncSchema.versionField])
+        let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
+        #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
+        #expect(Set(CloudSchemaSeeder.records().map(\.id.type)) == Set(SyncRecordType.allCases))
     }
 
     /// Seeding Development defines the `DictationWord` type with every field (an empty list would leave its field out).

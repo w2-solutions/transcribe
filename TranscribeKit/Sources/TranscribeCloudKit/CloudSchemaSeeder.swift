@@ -9,7 +9,8 @@ import TranscribeKit
 /// save with an unknown type or field fails there. A field that has only ever been empty on the developer's devices
 /// (a title, bookmarks, a rejected name, a negative) is therefore missing from the schema. This saves one record of
 /// every type with every field filled, in a zone of its own, then deletes that zone. Audio markers (`RecordingAudio`)
-/// are one of those types. The audio blob type (`AudioFile`) lives in the default zone, so one blob with every key is
+/// and, from V8, devices (`Device`) and the recording's `summary` are among them: every field of
+/// `CKRecordCodec.kinds`, so a new type or field needs no change here. The audio blob type (`AudioFile`) lives in the default zone, so one blob with every key is
 /// saved there and deleted by id. Run it from a Debug build with the launch argument `-seedCloudSchema`, then deploy
 /// the schema in the CloudKit Console.
 public enum CloudSchemaSeeder {

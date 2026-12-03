@@ -28,7 +28,7 @@ final class ChangeDetector {
     let store: LibraryStore
     let clock: AppClock
     var context: ModelContext { store.context }
-    private var projector: RecordProjector { RecordProjector(context: context) }
+    private var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
 
     private var observer: (any NSObjectProtocol)?
     private var changedIDs: Set<SyncRecordID> = []

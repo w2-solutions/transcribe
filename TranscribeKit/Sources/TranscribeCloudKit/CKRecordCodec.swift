@@ -85,6 +85,10 @@ public struct CKRecordCodec: Sendable {
         case .dictationWord:
             k = ["key": .string, "text": .string, "createdAt": .dateMillis, "editedAt": .dateMillis, "aliases": .strings,
                  "aliasLearnedAt": .doubles]
+        case .device:
+            // V8 (2026-12-03): a device of the library; dates are Int64 milliseconds.
+            k = ["kind": .string, "appVersion": .string, "summarizer": .string, "summaryModel": .string,
+                 "activeAt": .dateMillis, "createdAt": .dateMillis]
         case .audio:
             k = ["bytes": .int, "sha256": .string, "format": .string, "duration": .double]
         }

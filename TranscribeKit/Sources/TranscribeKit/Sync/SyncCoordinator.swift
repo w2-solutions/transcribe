@@ -66,6 +66,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private(set) var fetchSucceededSinceReset = false
     /// This run has tried `replayDictationWordsIfNeeded` (successful or not); `run` clears it.
     @ObservationIgnored private var replayAttempted = false
+    /// This run has tried `runCatchUpsIfNeeded` (successful or not); `run` clears it.
+    @ObservationIgnored private var catchUpsAttempted = false
     /// Counts `noteProblem` calls, so a round can tell whether it went through.
     @ObservationIgnored private(set) var problemCount = 0
     /// Hashes of the projection handed to the transport, by record name, until its send result arrives.
@@ -117,6 +119,8 @@ public final class SyncCoordinator {
     }
 
     var context: ModelContext { store.context }
+    /// The projector the sync paths use: it knows which device row is this device's own (the only one sent).
+    var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
 
     /// Sync is off and the iCloud copy was kept ("Keep the iCloud Copy"): transcripts and voices synced earlier are
     /// still in iCloud and on the other devices.
@@ -409,9 +413,14 @@ public final class SyncCoordinator {
     private func run(hash: String, joining: Bool) async {
         defer { audio?.pump() }
         account.pausedReason = nil
-        // With no engine state the transport fetches every record type from the start, dictation words included.
-        if account.engineState == nil { account.dictationWordsReplayed = true }
+        // With no engine state the transport fetches every record type from the start, dictation words and devices
+        // included, so no catch-up is needed.
+        if account.engineState == nil {
+            account.dictationWordsReplayed = true
+            account.catchUpsDone = Self.catchUps
+        }
         replayAttempted = false
+        catchUpsAttempted = false
         try? context.save()
         ignoreStateUpdates = false
         deletedZoneItself = false
@@ -443,6 +452,7 @@ public final class SyncCoordinator {
             return
         }
         await replayDictationWordsIfNeeded()
+        await runCatchUpsIfNeeded()
     }
 
     /// Dictation word records an older build skipped. A build without them (0.4.1 and earlier) moved both change
@@ -469,6 +479,49 @@ public final class SyncCoordinator {
         account.dictationWordsReplayed = true
         try? context.save()
         log.notice("Fetched the dictation words an older build skipped")
+    }
+
+    // MARK: Catch-ups (V8)
+
+    /// The one-off catch-ups, in the order they run. Each name is kept in `SyncAccountState.catchUpsDone` once it went
+    /// through. `"devices"`: every `Device` record, which a build before V8 (0.4.3) dropped while its change tokens moved
+    /// past them (`summaries.md` "Device replay").
+    static let catchUps = [CatchUp.devices]
+
+    public enum CatchUp {
+        public static let devices = "devices"
+    }
+
+    /// Runs the catch-ups not done yet, in order, once per run, after a fetch that went through, with the gates of
+    /// `replayDictationWordsIfNeeded` (sync on, past the environment and account checks, not paused). Each one is a
+    /// read-only refetch (`SyncTransport.refetchAll`) applied through `handleFetched` like any fetch; it never touches
+    /// the engine state, the engine's pending changes or either change token. A catch-up's marker is set only after it
+    /// went through; a failure stops the rest, and the next run (a relaunch, or sync starting again) tries again. A
+    /// fresh join (no engine state) fetches everything itself, so `run` marks them all done.
+    func runCatchUpsIfNeeded() async {
+        guard !catchUpsAttempted, running, !crashed, !status.isPaused else { return }
+        let missing = Self.catchUps.filter { !(account.catchUpsDone ?? []).contains($0) }
+        guard !missing.isEmpty else { return }
+        catchUpsAttempted = true
+        for name in missing {
+            do {
+                try await runCatchUp(name)
+            } catch {
+                log.error("Catch-up \(name, privacy: .public) failed: \(String(describing: error), privacy: .public). Trying again at the next start")
+                return
+            }
+            guard running, !crashed, !status.isPaused else { return }
+            account.catchUpsDone = (account.catchUpsDone ?? []) + [name]
+            try? context.save()
+            log.notice("Catch-up \(name, privacy: .public) done")
+        }
+    }
+
+    private func runCatchUp(_ name: String) async throws {
+        switch name {
+        case CatchUp.devices: try await transport.refetchAll(.device)
+        default: break
+        }
     }
 
     /// A full scan; queues its result. False when the breaker tripped (sync is then paused).
@@ -533,7 +586,7 @@ public final class SyncCoordinator {
         let rows = (try? context.fetch(FetchDescriptor<SyncRecordState>(predicate: #Predicate {
             $0.pendingRaw == save || $0.pendingRaw == delete
         }))) ?? []
-        let projector = RecordProjector(context: context)
+        let projector = self.projector
         var holdSpeakers: Bool?
         return rows.filter { row in
             guard let id = row.recordID else { return false }
@@ -676,7 +729,7 @@ public final class SyncCoordinator {
             return audio?.markerRecord(for: id.entityID)
         }
         guard running, !crashed, let row = try? detector.stateRow(named: id.recordName), row.pending == .save,
-              let e = RecordProjector(context: context).entity(id), e.isSyncable else { return nil }
+              let e = projector.entity(id), e.isSyncable else { return nil }
         var record = RecordProjector.record(e, unresolved: row.unresolvedLinks, systemFields: row.systemFields)
         let hashes = SyncSchema.hashes(record)
         if !metServer.contains(id.recordName), Self.forcesCreate(type: id.type, row: row, sending: hashes) {
@@ -835,7 +888,7 @@ public final class SyncCoordinator {
                                             failures: allFailures.filter { $0.recordID.type == .audio })
         }
         var effects = RemoteApplier.Effects()
-        let projector = RecordProjector(context: context)
+        let projector = self.projector
         let names = saved.map(\.id.recordName) + deleted.map(\.recordName) + failures.map(\.recordID.recordName)
         let rows = (try? detector.stateRows(named: names)) ?? [:]
         var zoneGone = audioEffects.zoneGone && !deletedZoneItself, quotaFull = audioEffects.quotaFull

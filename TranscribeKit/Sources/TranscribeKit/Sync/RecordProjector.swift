@@ -7,6 +7,8 @@ import TranscribeCore
 enum SyncEntity {
     case recording(Recording), speaker(RecordingSpeaker), profile(VoiceProfile), sample(VoiceSample)
     case negative(VoiceNegative), folder(Folder), groupLabel(VoiceGroupLabel), dictationWord(DictationWord)
+    /// A device of the library (V8). `isLocal`: it is this device's own row (`RecordProjector.localDeviceID`).
+    case device(LibraryDevice, isLocal: Bool)
 
     var recordID: SyncRecordID {
         switch self {
@@ -18,6 +20,7 @@ enum SyncEntity {
         case .folder(let f): SyncRecordID(type: .folder, entityID: f.id)
         case .groupLabel(let l): SyncRecordID(type: .groupLabel, entityID: l.id)
         case .dictationWord(let w): SyncRecordID(type: .dictationWord, entityID: w.id)
+        case .device(let d, _): SyncRecordID(type: .device, entityID: d.id)
         }
     }
 
@@ -31,6 +34,7 @@ enum SyncEntity {
         case .folder(let m): m
         case .groupLabel(let m): m
         case .dictationWord(let m): m
+        case .device(let m, _): m
         }
     }
 
@@ -43,12 +47,15 @@ enum SyncEntity {
         }
     }
 
-    /// Syncable rule (§8.2): a recording only at `.ready`, a speaker only when its recording is. Every profile, sample,
-    /// negative, folder, group label and dictation word is syncable. Rows that are not syncable are frozen: nothing is sent for them.
+    /// Syncable rule (§8.2): a recording only at `.ready`, a speaker only when its recording is, a device only when it is
+    /// this device's own row (V8: another device's row arrives by fetch and is never sent, so a full scan after
+    /// `clearSyncState` never uploads a stale copy over that device's live record). Every profile, sample, negative,
+    /// folder, group label and dictation word is syncable. Rows that are not syncable are frozen: nothing is sent for them.
     var isSyncable: Bool {
         switch self {
         case .recording(let r): r.stage == .ready
         case .speaker(let s): s.recording?.stage == .ready
+        case .device(_, let isLocal): isLocal
         default: true
         }
     }
@@ -64,6 +71,16 @@ enum SyncEntity {
 @MainActor
 struct RecordProjector {
     let context: ModelContext
+    /// This device's `LibraryDevice` id (`LibraryStore.deviceRecordID`): the one device row that syncs from here. nil
+    /// (no install id, or a projector that only reads) makes every device row not syncable.
+    var localDeviceID: UUID?
+
+    init(context: ModelContext, localDeviceID: UUID? = nil) {
+        self.context = context
+        self.localDeviceID = localDeviceID
+    }
+
+    private func device(_ d: LibraryDevice) -> SyncEntity { .device(d, isLocal: localDeviceID != nil && d.id == localDeviceID) }
 
     // MARK: Lookup
 
@@ -86,6 +103,8 @@ struct RecordProjector {
             return first(FetchDescriptor<VoiceGroupLabel>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.groupLabel)
         case .dictationWord:
             return first(FetchDescriptor<DictationWord>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.dictationWord)
+        case .device:
+            return first(FetchDescriptor<LibraryDevice>(predicate: #Predicate { $0.id == uuid })).map(device)
         case .audio:
             return nil   // an audio marker has no entity (AudioSync keeps its own rows)
         }
@@ -108,6 +127,7 @@ struct RecordProjector {
         case .folder: try context.fetch(FetchDescriptor<Folder>()).map(SyncEntity.folder)
         case .groupLabel: try context.fetch(FetchDescriptor<VoiceGroupLabel>()).map(SyncEntity.groupLabel)
         case .dictationWord: try context.fetch(FetchDescriptor<DictationWord>()).map(SyncEntity.dictationWord)
+        case .device: try context.fetch(FetchDescriptor<LibraryDevice>()).map(device)
         case .audio: []
         }
     }
@@ -123,11 +143,14 @@ struct RecordProjector {
         case .folder: Set(try context.fetch(FetchDescriptor<Folder>()).map(\.id))
         case .groupLabel: Set(try context.fetch(FetchDescriptor<VoiceGroupLabel>()).map(\.id))
         case .dictationWord: Set(try context.fetch(FetchDescriptor<DictationWord>()).map(\.id))
+        case .device: Set(try context.fetch(FetchDescriptor<LibraryDevice>()).map(\.id))
         case .audio: []
         }
     }
 
-    /// Maps a saved model to its entity, for the `didSave` fast path. Sync bookkeeping models map to nil.
+    /// Maps a saved model to its entity, for the `didSave` fast path. Sync bookkeeping models map to nil. Only the
+    /// entity's record id is read (the flush looks the entity up again with the projector), so a device row is mapped
+    /// as not local here.
     static func entity(for model: any PersistentModel) -> SyncEntity? {
         switch model {
         case let r as Recording: .recording(r)
@@ -138,6 +161,7 @@ struct RecordProjector {
         case let f as Folder: .folder(f)
         case let l as VoiceGroupLabel: .groupLabel(l)
         case let w as DictationWord: .dictationWord(w)
+        case let d as LibraryDevice: .device(d, isLocal: false)
         default: nil
         }
     }
@@ -153,6 +177,7 @@ struct RecordProjector {
         case "Folder": .folder
         case "VoiceGroupLabel": .groupLabel
         case "DictationWord": .dictationWord
+        case "LibraryDevice": .device
         default: nil
         }
     }
@@ -240,6 +265,9 @@ struct RecordProjector {
             f = ["key": .string(w.key), "text": .string(w.text), "createdAt": .date(w.createdAt), "editedAt": .date(w.editedAt),
                  "aliases": .strings(aliases.map(\.text)),
                  "aliasLearnedAt": .doubles(aliases.map { Double(SyncValue.millis($0.learnedAt)) })]
+        case .device(let d, _):
+            f = ["kind": .string(d.kind), "appVersion": .string(d.appVersion), "summarizer": .string(d.summarizerRaw),
+                 "summaryModel": .string(d.summaryModel), "activeAt": .date(d.activeAt), "createdAt": .date(d.createdAt)]
         }
         f[SyncSchema.versionField] = .int(SyncSchema.version)
         return f
