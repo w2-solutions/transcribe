@@ -23,6 +23,9 @@ public final class FakeChatSession: ChatSessioning {
         case hold
         /// Streams this text in growing snapshots, then never ends until the consumer stops (M15).
         case holdAfter(String)
+        /// Streams the first `snapshots` snapshots of this text, then fails with `error` (M15 review: a
+        /// `contextExceeded` part way through an answer).
+        case failAfter(String, snapshots: Int, error: LanguageError)
     }
 
     /// A tool call the session makes before answering (M15).
@@ -46,6 +49,10 @@ public final class FakeChatSession: ChatSessioning {
     public let snapshotDelay: Duration
     public let toolCalls: [ToolCall]
     public let enforcesContext: Bool
+    /// Replies that take the place of `reply` for the next answers, one each (shared by a provider's sessions).
+    public let replies: FakeChatReplies?
+    /// Holds every token count while closed (shared by a provider's sessions).
+    public let countGate: FakeCountGate?
 
     private struct State {
         var questions: [String] = []
@@ -61,10 +68,12 @@ public final class FakeChatSession: ChatSessioning {
                                                             supportsGuidedGeneration: true),
                 instructions: String, toolbox: (any ChatToolbox)? = nil, history: [ChatExchange] = [],
                 reply: Reply = .answer(FakeChatSession.answer), snapshotCount: Int = 4,
-                snapshotDelay: Duration = .zero, toolCalls: [ToolCall] = [], enforcesContext: Bool = false) {
+                snapshotDelay: Duration = .zero, toolCalls: [ToolCall] = [], enforcesContext: Bool = false,
+                replies: FakeChatReplies? = nil, countGate: FakeCountGate? = nil) {
         self.info = info; self.instructions = instructions; self.toolbox = toolbox; self.history = history
         self.reply = reply; self.snapshotCount = max(1, snapshotCount); self.snapshotDelay = snapshotDelay
         self.toolCalls = toolCalls; self.enforcesContext = enforcesContext
+        self.replies = replies; self.countGate = countGate
     }
 
     /// Questions asked, in order (answered or not).
@@ -81,9 +90,17 @@ public final class FakeChatSession: ChatSessioning {
 
     public func prewarm() { state.withLock { $0.prewarmCount += 1 } }
 
-    public func countTokens(_ text: String) async throws -> Int { Self.tokens(in: text) }
+    public func countTokens(_ text: String) async throws -> Int {
+        await countGate?.wait()
+        return Self.tokens(in: text)
+    }
 
     public func transcriptTokens() async throws -> Int {
+        await countGate?.wait()
+        return heldTokens()
+    }
+
+    private func heldTokens() -> Int {
         let (exchanges, outputs) = state.withLock { ($0.exchanges, $0.toolOutputs) }
         let carried = (history + exchanges).reduce(0) { $0 + Self.tokens(in: $1.question) + Self.tokens(in: $1.answer) }
         return Self.tokens(in: instructions) + carried + outputs.reduce(0) { $0 + Self.tokens(in: $1) }
@@ -94,11 +111,12 @@ public final class FakeChatSession: ChatSessioning {
     /// last snapshot: a stopped answer is never in `exchanges` or `transcriptTokens()`.
     public func respond(to question: String, maxResponseTokens: Int?) -> AsyncThrowingStream<String, any Error> {
         state.withLock { $0.questions.append(question); $0.maxResponseTokens.append(maxResponseTokens) }
-        let reply = reply
+        let reply = replies?.next() ?? reply
         let delay = snapshotDelay
         let snapshots: [String]
         switch reply {
         case .answer(let text), .holdAfter(let text): snapshots = Self.snapshots(of: text, count: snapshotCount)
+        case .failAfter(let text, let n, _): snapshots = Array(Self.snapshots(of: text, count: snapshotCount).prefix(n))
         case .fail, .loop, .hold: snapshots = []
         }
         let progress = ChatProgress()
@@ -129,6 +147,11 @@ public final class FakeChatSession: ChatSessioning {
                     try Task.checkCancellation()
                     if let (next, _) = progress.take(from: snapshots) { return next }
                     while true { try await Task.sleep(for: .seconds(3_600)) }
+                case .failAfter(_, _, let error):
+                    if delay > .zero { try await Task.sleep(for: delay) }
+                    try Task.checkCancellation()
+                    if let (next, _) = progress.take(from: snapshots) { return next }
+                    throw error
                 }
             } catch {
                 throw LanguageError(error)
@@ -139,7 +162,7 @@ public final class FakeChatSession: ChatSessioning {
     /// The turn's tool calls, each output held by the session; then, with `enforcesContext`, the turn's whole size
     /// checked against the context.
     private func runTools(question: String, maxResponseTokens: Int?) async throws {
-        let held = try await transcriptTokens()
+        let held = heldTokens()
         var outputs: [String] = []
         if let toolbox {
             for call in toolCalls {
@@ -199,6 +222,59 @@ private final class ChatProgress: Sendable {
         state.withLock { s in
             s.text += (s.text.isEmpty ? "" : " ") + sentence
             return s.text
+        }
+    }
+}
+
+/// Replies a test queues for a provider's next chat answers, one per answer, in place of the provider's own reply
+/// (M15 review: an answer that finishes, then one that loops, then one that finishes).
+public final class FakeChatReplies: Sendable {
+    private let queue = Mutex<[FakeChatSession.Reply]>([])
+
+    public init() {}
+
+    public func enqueue(_ replies: FakeChatSession.Reply...) { queue.withLock { $0 += replies } }
+
+    /// The next queued reply, or nil when none is left.
+    func next() -> FakeChatSession.Reply? {
+        queue.withLock { $0.isEmpty ? nil : $0.removeFirst() }
+    }
+}
+
+/// Holds every token count of a provider's chat sessions while closed (M15 review: a turn stopped, or the chat reset,
+/// while it measures). Open until closed.
+public final class FakeCountGate: Sendable {
+    private struct State {
+        var open = true
+        var waiters: [CheckedContinuation<Void, Never>] = []
+    }
+    private let state = Mutex(State())
+
+    public init() {}
+
+    /// Counts made from now on wait until `open()`.
+    public func close() { state.withLock { $0.open = false } }
+
+    /// Lets every waiting count go on, and every later one through.
+    public func open() {
+        let waiting = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            s.open = true
+            defer { s.waiters = [] }
+            return s.waiters
+        }
+        for c in waiting { c.resume() }
+    }
+
+    /// How many counts wait now.
+    public var waiting: Int { state.withLock { $0.waiters.count } }
+
+    func wait() async {
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let open = state.withLock { s -> Bool in
+                if !s.open { s.waiters.append(c) }
+                return s.open
+            }
+            if open { c.resume() }
         }
     }
 }

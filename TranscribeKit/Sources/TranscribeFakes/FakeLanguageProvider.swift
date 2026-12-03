@@ -25,6 +25,10 @@ public final class FakeLanguageProvider: LanguageProviding {
     public let chatToolCalls: [FakeChatSession.ToolCall]
     /// Chat sessions fail a turn that does not fit their context (`FakeChatSession.enforcesContext`).
     public let chatEnforcesContext: Bool
+    /// Replies queued for the next chat answers, over every session this provider makes (M15 review).
+    public let chatReplies = FakeChatReplies()
+    /// Holds the token counts of every chat session this provider makes while closed (M15 review).
+    public let chatCountGate = FakeCountGate()
 
     private struct State {
         var availability: LanguageAvailability
@@ -125,7 +129,8 @@ public final class FakeLanguageProvider: LanguageProviding {
             if case .unavailable(let reason) = s.availability { throw LanguageError.unavailable(reason) }
             let session = FakeChatSession(info: textGenerator.info, instructions: instructions, toolbox: toolbox,
                                           history: history, reply: chatReply, snapshotDelay: chatSnapshotDelay,
-                                          toolCalls: chatToolCalls, enforcesContext: chatEnforcesContext)
+                                          toolCalls: chatToolCalls, enforcesContext: chatEnforcesContext,
+                                          replies: chatReplies, countGate: chatCountGate)
             s.chatSessions.append(session)
             return session
         }

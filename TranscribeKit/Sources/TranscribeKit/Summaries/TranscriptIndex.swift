@@ -6,7 +6,7 @@ import TranscribeCore
 // over it, and the two tools a chat over a long transcript gets. No embeddings: none is reliable on iOS 27 without a
 // download, so retrieval is word counts (tf × idf) over passages of about 120 words.
 
-/// The transcript a chat reads: one line per turn with its start time, named as the summary inputs name it
+/// The transcript a chat reads: one line per turn with its start and end times, named as the summary inputs name it
 /// (`SummaryInputs`: a named or auto-labelled speaker's name, else "Speaker N"; filler words removed). Made from a
 /// recording here, or by sharing from a shared copy, so chat never needs a `Recording`.
 ///
@@ -15,11 +15,13 @@ public struct ChatTranscript: Sendable, Equatable {
     public struct Line: Sendable, Equatable {
         /// Seconds from the start of the recording.
         public var start: TimeInterval
+        /// When the turn ends (never before `start`; `start` when not known).
+        public var end: TimeInterval
         public var speaker: String
         /// The turn's text on one line, filler words removed.
         public var text: String
-        public init(start: TimeInterval, speaker: String, text: String) {
-            self.start = start; self.speaker = speaker; self.text = text
+        public init(start: TimeInterval, end: TimeInterval? = nil, speaker: String, text: String) {
+            self.start = start; self.end = max(start, end ?? start); self.speaker = speaker; self.text = text
         }
     }
 
@@ -39,10 +41,18 @@ public struct ChatTranscript: Sendable, Equatable {
 
     /// Lines from turns: each text has filler words removed and is put on one line; turns with no text left go.
     public static func lines(turns: [(start: TimeInterval, speaker: String, text: String)]) -> [Line] {
+        lines(turns: turns.map { turn -> (start: TimeInterval, end: TimeInterval?, speaker: String, text: String) in
+            (start: turn.start, end: nil, speaker: turn.speaker, text: turn.text)
+        })
+    }
+
+    /// Lines from turns with their end times.
+    public static func lines(turns: [(start: TimeInterval, end: TimeInterval?, speaker: String, text: String)])
+        -> [Line] {
         turns.compactMap { turn in
             let text = FillerWordFilter.filter(turn.text)
                 .split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-            return text.isEmpty ? nil : Line(start: turn.start, speaker: turn.speaker, text: text)
+            return text.isEmpty ? nil : Line(start: turn.start, end: turn.end, speaker: turn.speaker, text: text)
         }
     }
 
@@ -50,7 +60,7 @@ public struct ChatTranscript: Sendable, Equatable {
     @MainActor public static func make(_ r: Recording) -> ChatTranscript {
         let names = SummaryInputs.names(r)
         let turns = (r.transcript?.turns ?? []).map { turn in
-            (start: turn.range.start,
+            (start: turn.range.start, end: Optional(turn.range.end),
              speaker: turn.effectiveSpeakerKey.flatMap { names[$0] } ?? SummaryInputs.unknownSpeakerName,
              text: turn.text)
         }
@@ -95,14 +105,15 @@ public struct ChatTranscript: Sendable, Equatable {
 /// Our own keyword search over a chat transcript (`summaries-ui.md` "TranscriptIndex"): passages of about 120 words,
 /// each one speaker's (consecutive turns of one speaker joined, a longer turn split at sentence ends, else at words),
 /// folded as the Library search folds (`SearchFold`), with a short English stop list. A passage's score is the sum of
-/// tf × idf over the query's words, doubled when the query names its speaker; the top 5 come back in time order.
+/// tf × idf over the query's words; when the query names a speaker, that name's words are not scored (a person
+/// seldom says their own name) and that speaker's passages score (sum + 1) × 2. The top 5 come back in time order.
 public struct TranscriptIndex: Sendable {
     public static let passageWords = 120
     public static let topCount = 5
 
     public struct Passage: Sendable, Equatable {
         public var start: TimeInterval
-        /// The start of the passage's last line (lines have no end time).
+        /// The end of the passage's last line.
         public var end: TimeInterval
         public var speaker: String
         public var lines: [ChatTranscript.Line]
@@ -139,8 +150,9 @@ public struct TranscriptIndex: Sendable {
 
     /// Every passage's score for a query (tests).
     func scores(_ query: String) -> [Double] {
-        let queryTerms = Set(Self.terms(query))
         let folded = Self.words(query)
+        let named = Set(transcript.speakers.filter { Self.names($0, in: folded) })
+        let queryTerms = Set(Self.terms(query)).subtracting(named.flatMap(Self.words))
         let n = Double(passages.count)
         return passages.indices.map { i in
             var score = 0.0
@@ -148,16 +160,17 @@ public struct TranscriptIndex: Sendable {
                 guard let tf = terms[i][term], let df = documentFrequency[term] else { continue }
                 score += Double(tf) * log(1 + n / Double(df))
             }
-            return Self.names(passages[i].speaker, in: folded) ? score * 2 : score
+            return named.contains(passages[i].speaker) ? (score + 1) * 2 : score
         }
     }
 
     /// A passage rendered as the chat reads it: one `[m:ss] Name: text` line per turn.
     public func render(_ passage: Passage) -> String { transcript.render(passage.lines) }
 
-    /// The lines that start between two times (inclusive).
+    /// The lines said between two times (inclusive): every line that overlaps them, so a turn that began earlier
+    /// and is still going is read too.
     public func lines(from: TimeInterval, to: TimeInterval) -> [ChatTranscript.Line] {
-        transcript.lines.filter { $0.start >= from && $0.start <= to }
+        transcript.lines.filter { $0.start <= to && $0.end >= from }
     }
 
     // MARK: Words
@@ -201,17 +214,17 @@ public struct TranscriptIndex: Sendable {
             let words = wordCount(line.text)
             if var last = result.last, last.speaker == line.speaker, last.wordCount + words <= passageWords {
                 last.lines.append(line)
-                last.end = line.start
+                last.end = line.end
                 result[result.count - 1] = last
             } else {
-                result.append(Passage(start: line.start, end: line.start, speaker: line.speaker, lines: [line]))
+                result.append(Passage(start: line.start, end: line.end, speaker: line.speaker, lines: [line]))
             }
         }
         return result
     }
 
     /// A line of more than `passageWords` words in pieces of at most that many, cut at sentence ends where one falls
-    /// in the second half of a piece, else at words. Every piece keeps the line's start time.
+    /// in the second half of a piece, else at words. Every piece keeps the line's start and end times.
     static func split(_ line: ChatTranscript.Line) -> [ChatTranscript.Line] {
         let words = line.text.split(whereSeparator: \.isWhitespace)
         guard words.count > passageWords else { return [line] }
@@ -222,7 +235,7 @@ public struct TranscriptIndex: Sendable {
             if end < words.count, let cut = (i + passageWords / 2..<end).last(where: { endsSentence(words[$0]) }) {
                 end = cut + 1
             }
-            pieces.append(ChatTranscript.Line(start: line.start, speaker: line.speaker,
+            pieces.append(ChatTranscript.Line(start: line.start, end: line.end, speaker: line.speaker,
                                               text: words[i..<end].joined(separator: " ")))
             i = end
         }

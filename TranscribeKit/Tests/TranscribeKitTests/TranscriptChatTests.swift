@@ -154,7 +154,11 @@ import TranscribeCore
     @Test func stopKeepsPartial() async throws {
         let partial = "Karan said the supplier quote comes on Friday."
         let provider = Self.provider(reply: .holdAfter(partial))
+        // The first question finishes; the rest hold after the partial text.
+        provider.chatReplies.enqueue(.answer(FakeChatSession.answer))
         let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: provider, jobs: nil)
+        await Self.ask(chat, "Who sends the drawings?")
+        #expect(chat.messages.last?.status == .done)
         chat.send("When does the quote come?")
         #expect(await wp3WaitFor(.seconds(600)) { chat.messages.last?.text == partial })
         #expect(chat.isResponding)
@@ -164,10 +168,14 @@ import TranscribeCore
         // Nothing late overwrites it, and the next question gets a session without the stopped exchange.
         try await Task.sleep(for: .milliseconds(50))
         #expect(chat.messages.last?.status == .stopped)
-        #expect(chat.engine.exchanges.isEmpty)
+        let finished = [ChatExchange(question: "Who sends the drawings?", answer: FakeChatSession.answer)]
+        #expect(chat.engine.exchanges == finished)
         chat.send("Anything else?")
         #expect(await wp3WaitFor(.seconds(600)) { chat.messages.last?.text == partial })
-        #expect(provider.chatSessions.count == 2 && provider.chatSessions[1].history.isEmpty)
+        // Rebuilt from the finished exchange only: the stopped one is left out, the earlier one kept.
+        #expect(provider.chatSessions.count == 2)
+        #expect(provider.chatSessions[1].history == finished)
+        #expect(provider.chatSessions[1].questions == ["Anything else?"])
         chat.reset()
         #expect(chat.messages.isEmpty && !chat.isResponding)
     }
@@ -186,6 +194,105 @@ import TranscribeCore
                                      provider: Self.provider(reply: .fail(.timeout)), jobs: nil)
         await Self.ask(failing, "Why?")
         #expect(failing.messages.last?.status == .failed(.error))
+    }
+
+    /// A cut loop leaves its exchange in the session the chat dropped, so the next question rebuilds the session from
+    /// the finished exchanges (M15 review).
+    @Test func aCutLoopMakesTheNextQuestionRebuild() async throws {
+        let provider = Self.provider()
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: provider, jobs: nil)
+        await Self.ask(chat, "Who sends the drawings?")
+        provider.chatReplies.enqueue(.loop)
+        await Self.ask(chat, "Why?")
+        #expect(chat.messages.last?.status == .failed(.cutShort))
+        await Self.ask(chat, "When does the quote come?")
+        #expect(chat.messages.last?.status == .done)
+        #expect(provider.chatSessions.count == 2, "the looped session was used again")
+        let rebuilt = try #require(provider.chatSessions.last)
+        #expect(rebuilt.history == [ChatExchange(question: "Who sends the drawings?", answer: FakeChatSession.answer)])
+        #expect(rebuilt.questions == ["When does the quote come?"])
+    }
+
+    /// `contextExceeded` (`summaries-ui.md` "Budget, per turn"): one rebuild with no history and one retry, the failed
+    /// attempt's text cleared; a second `contextExceeded` fails the answer with no third try (M15 review).
+    @Test func contextExceededRebuildsWithoutHistoryAndRetriesOnce() async throws {
+        let provider = Self.provider()
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: provider, jobs: nil)
+        await Self.ask(chat, "Who sends the drawings?")
+        await Self.ask(chat, "When does the quote come?")
+        #expect(provider.chatSessions.count == 1)
+        let over = LanguageError.contextExceeded(limit: 4_096, used: 5_000)
+        provider.chatReplies.enqueue(.failAfter(FakeChatSession.answer, snapshots: 2, error: over))
+        var texts: [String] = []
+        chat.onUpdate = { texts.append($0.text) }
+        await Self.ask(chat, "What was agreed?")
+        let answer = try #require(chat.messages.last)
+        #expect(answer.status == .done && answer.text == FakeChatSession.answer)
+        let snapshots = FakeChatSession.snapshots(of: FakeChatSession.answer, count: 4)
+        #expect(texts == Array(snapshots.prefix(2)) + [""] + snapshots + [FakeChatSession.answer],
+                "the failed attempt's text is cleared before the retry")
+        #expect(provider.chatSessions.count == 2, "exactly one rebuild")
+        let rebuilt = provider.chatSessions[1]
+        #expect(rebuilt.history.isEmpty)
+        #expect(rebuilt.questions == ["What was agreed?"])
+        #expect(provider.chatSessions[0].questions.last == "What was agreed?")
+
+        // Twice in a row: the answer fails, after one rebuild and one retry only.
+        provider.chatReplies.enqueue(.fail(over), .fail(over))
+        await Self.ask(chat, "Anything else?")
+        #expect(chat.messages.last?.status == .failed(.error))
+        #expect(provider.chatSessions.count == 3)
+        #expect(provider.chatSessions[2].history.isEmpty)
+        #expect(provider.chatSessions.flatMap(\.questions).filter { $0 == "Anything else?" }.count == 2)
+    }
+
+    /// Stop, then New Chat, while turns are inside the engine measuring tokens: the stopped and reset turns change
+    /// nothing once they resume, and the new chat's question runs alone on a session with no history (M15 review).
+    @Test func aStoppedOrResetTurnNeverTouchesTheNextOne() async throws {
+        let provider = Self.provider()
+        let gate = provider.chatCountGate
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: provider, jobs: nil)
+        await Self.ask(chat, "Who sends the drawings?")
+        gate.close()
+        // Held while the turn measures the session; stopped there.
+        chat.send("When does the quote come?")
+        #expect(await wp3WaitFor(.seconds(600)) { gate.waiting >= 1 })
+        chat.stop()
+        // The next question would rebuild with the first exchange; New Chat comes while that is pending.
+        chat.send("Anything else?")
+        try await Task.sleep(for: .milliseconds(50))
+        chat.reset()
+        chat.send("What was agreed?")
+        try await Task.sleep(for: .milliseconds(100))
+        gate.open()
+        #expect(await wp3WaitFor(.seconds(600)) { !chat.isResponding })
+        #expect(chat.messages.map(\.text) == ["What was agreed?", FakeChatSession.answer])
+        #expect(chat.messages.last?.status == .done)
+        #expect(chat.engine.exchanges.map(\.question) == ["What was agreed?"])
+        let asked = provider.chatSessions.flatMap(\.questions)
+        #expect(!asked.contains("When does the quote come?") && !asked.contains("Anything else?"))
+        let answering = provider.chatSessions.filter { $0.questions.contains("What was agreed?") }
+        #expect(answering.count == 1)
+        #expect(answering.first?.history.isEmpty == true, "the new chat's session carried the old chat")
+        #expect(answering.first === provider.chatSessions.last)
+    }
+
+    /// A question asked while `prepare()` still builds the first session waits for it: one first build (M15 review).
+    @Test func aQuestionDuringPrepareWaitsForIt() async throws {
+        let provider = Self.provider()
+        let gate = provider.chatCountGate
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: provider, jobs: nil)
+        gate.close()
+        let preparing = Task { await chat.prepare() }
+        #expect(await wp3WaitFor(.seconds(600)) { gate.waiting == 1 })
+        chat.send("When does the quote come?")
+        try await Task.sleep(for: .milliseconds(100))
+        gate.open()
+        await preparing.value
+        #expect(await wp3WaitFor(.seconds(600)) { !chat.isResponding })
+        #expect(chat.messages.last?.status == .done)
+        #expect(provider.chatSessions.count == 1, "two first builds ran at once")
+        #expect(provider.chatSessions.first?.questions == ["When does the quote come?"])
     }
 
     @Test func unavailableNoTextAndLanguage() async throws {

@@ -54,6 +54,9 @@ public final class TranscriptChat {
     @ObservationIgnored let engine: ChatEngine
     @ObservationIgnored private weak var jobs: SummaryJobs?
     @ObservationIgnored private var answerTask: Task<Void, Never>?
+    /// The last engine operation (`prepare` or an answer), which the next one waits for: one turn at a time, so a
+    /// stopped or reset turn ends before the next one touches the engine.
+    @ObservationIgnored private var engineTask: Task<Void, Never>?
     @ObservationIgnored private var holding = false
     @ObservationIgnored private var nextID = 0
     @ObservationIgnored private let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "chat")
@@ -73,6 +76,7 @@ public final class TranscriptChat {
 
     isolated deinit {
         answerTask?.cancel()
+        engineTask?.cancel()
         releaseHold()
     }
 
@@ -87,10 +91,18 @@ public final class TranscriptChat {
         availability = Self.availability(of: engine)
     }
 
-    /// Builds the session and loads the model ahead of the first question. Safe to call more than once.
+    /// Builds the session and loads the model ahead of the first question. Safe to call more than once; a question
+    /// asked meanwhile waits for it.
     public func prepare() async {
         guard availability == .available else { return }
-        do { try await engine.prepare() } catch { noteUnavailable(error) }
+        let previous = engineTask
+        let engine = engine
+        let task = Task { [weak self] in
+            await previous?.value
+            do { try await engine.prepare() } catch { self?.noteUnavailable(error) }
+        }
+        engineTask = task
+        await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     /// Asks a question. Ignored while an answer is being made, when chat is unavailable, or for empty text.
@@ -104,7 +116,10 @@ public final class TranscriptChat {
         holding = true
         jobs?.chatStarted()
         let engine = engine
-        answerTask = Task { [weak self] in
+        let previous = engineTask
+        let task = Task { [weak self] in
+            // A stopped answer's task may still be inside the engine: this turn starts once it has ended.
+            await previous?.value
             let result: Result<ChatEngine.Outcome, LanguageError>
             do {
                 let outcome = try await engine.answer(question) { [weak self] text in
@@ -116,6 +131,8 @@ public final class TranscriptChat {
             }
             self?.finish(answerID, result)
         }
+        answerTask = task
+        engineTask = task
     }
 
     /// Stops the answer being made; its text so far stays, marked stopped.
@@ -222,8 +239,8 @@ final class ChatEngine {
     private(set) var toolbox: TranscriptToolbox?
     /// The finished exchanges, as asked (never with injected passages): what a rebuilt session carries.
     private(set) var exchanges: [ChatExchange] = []
-    /// The next turn rebuilds the session from `exchanges` (after a stopped or failed answer, whose session holds
-    /// an exchange the chat did not keep).
+    /// The next turn rebuilds the session from `exchanges` (after a stopped, failed or cut answer, whose session
+    /// holds an exchange the chat did not keep).
     var needsRebuild = false
     private var instructions = ""
 
@@ -242,26 +259,29 @@ final class ChatEngine {
 
     /// Chooses the mode (once) and builds the session, prewarmed.
     func prepare() async throws {
+        try Task.checkCancellation()
         if session == nil { try await build(history: []) }
     }
 
     /// One turn: the session made ready for the question within the budget, the answer streamed through `update`,
-    /// a loop cut, and one rebuild with no history after `contextExceeded`.
+    /// a loop cut, and one rebuild with no history after `contextExceeded`. Only a finished answer lets the next
+    /// turn keep the session. The chat runs one turn at a time; a turn that was stopped or reset (its task
+    /// cancelled) checks after every wait and changes nothing more.
     func answer(_ question: String, update: @MainActor (String) -> Void) async throws -> Outcome {
+        try Task.checkCancellation()
         if session == nil { try await build(history: []) } else if needsRebuild { try await build(history: exchanges) }
         needsRebuild = true
         try await fitTurn(question)
+        let outcome: Outcome
         do {
-            let outcome = try await stream(question, update: update)
-            needsRebuild = false
-            return outcome
+            outcome = try await stream(question, update: update)
         } catch LanguageError.contextExceeded(_, _) {
             try await build(history: [])
             update("")
-            let outcome = try await stream(question, update: update)
-            needsRebuild = false
-            return outcome
+            outcome = try await stream(question, update: update)
         }
+        if case .done = outcome { needsRebuild = false }
+        return outcome
     }
 
     // MARK: Building
@@ -271,13 +291,16 @@ final class ChatEngine {
     private func build(history: [ChatExchange]) async throws {
         if let budget, let mode {
             let carried = await budget.trimmedHistory(history, count: counter())
+            try Task.checkCancellation()
             session = try makeSession(mode: mode, history: carried)
         } else {
             let whole = ChatPrompts.wholeInstructions(transcript)
             let candidate = try provider.chatSession(instructions: whole, toolbox: nil, history: [])
+            let held = try await candidate.transcriptTokens()
+            try Task.checkCancellation()
             let plan = ChatBudget.plan(contextSize: candidate.info.contextSize)
             budget = plan
-            if plan.fitsWholeTranscript(instructionTokens: try await candidate.transcriptTokens()) {
+            if plan.fitsWholeTranscript(instructionTokens: held) {
                 mode = .whole
                 instructions = whole
                 session = candidate
@@ -319,6 +342,7 @@ final class ChatEngine {
             guard let session else { return false }
             let held = try await session.transcriptTokens()
             let asked = try await session.countTokens(ChatPrompts.question(question, passages: nil))
+            try Task.checkCancellation()
             return budget.fitsTurn(sessionTokens: held, questionTokens: asked, retrieves: retrieves)
         }
         if try await fits() { return }
@@ -330,6 +354,7 @@ final class ChatEngine {
     // MARK: Answering
 
     private func stream(_ question: String, update: @MainActor (String) -> Void) async throws -> Outcome {
+        try Task.checkCancellation()
         guard let session, let budget else { throw LanguageError.unavailable(.notSetUp) }
         var passages: String?
         if mode == .retrieval, let toolbox {
@@ -337,6 +362,7 @@ final class ChatEngine {
             let found = index.search(question)
             if !found.isEmpty {
                 let fitted = await toolbox.fit(found.map(index.render).joined(separator: "\n\n"))
+                try Task.checkCancellation()
                 if fitted != TranscriptToolbox.noRoom { passages = fitted }
             }
         }

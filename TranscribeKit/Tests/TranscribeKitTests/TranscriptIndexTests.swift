@@ -93,11 +93,46 @@ enum ChatFixtures {
         let plain = index.scores("venue deposit")
         #expect(plain[0] == plain[1] && plain[1] == plain[2])
         let karan = index.scores("What did Karan say about the venue deposit?")
-        #expect(karan[0] == plain[0] * 2 && karan[1] == plain[1])
+        #expect(karan[0] == (plain[0] + 1) * 2 && karan[1] == plain[1])
         let speaker = index.scores("What did speaker 2 say about the venue deposit?")
-        #expect(speaker[2] == plain[2] * 2 && speaker[0] == plain[0])
+        #expect(speaker[2] == (plain[2] + 1) * 2 && speaker[0] == plain[0])
         // "Speaker" alone does not name Speaker 2.
         #expect(index.scores("speaker venue deposit")[2] == plain[2])
+    }
+
+    /// A question that is mostly a name finds that speaker's own passages, which seldom hold the name, not the
+    /// passages where others address them (M15 review).
+    @Test func aNameOnlyQuestionFindsThatSpeakersOwnPassages() {
+        let index = TranscriptIndex(ChatFixtures.transcript([
+            (0, "Liam", "Karan, what do you think of the venue?"),
+            (10, "Karan", "It is too small for the launch."),
+            (20, "Ana", "Thanks Karan, that helps."),
+            (30, "Karan", "We should look at the Harbourside Hall instead."),
+            (40, "Speaker 2", "I can call them tomorrow."),
+            (50, "Liam", "Speaker two, sorry, I did not catch your name."),
+        ]))
+        #expect(index.search("What did Karan say?").map(\.start) == [10, 30])
+        #expect(index.search("What did Speaker 2 say?").map(\.start) == [40])
+        // With other words, the named speaker's matching passage comes first.
+        #expect(index.search("What did Karan say about the hall?", limit: 1).map(\.start) == [30])
+    }
+
+    /// A range inside one long turn reads that turn, and a range that starts during a turn includes it (M15 review).
+    @Test func aRangeInsideALongTurnReadsIt() async {
+        let t = ChatTranscript(id: "long-turn", title: "Planning", date: ChatFixtures.date, duration: 900, lines: [
+            ChatTranscript.Line(start: 600, end: 630, speaker: "Liam", text: "Over to you."),
+            ChatTranscript.Line(start: 630, end: 840, speaker: "Karan", text: "The venue plan, in full."),
+            ChatTranscript.Line(start: 850, end: 860, speaker: "Liam", text: "Thanks."),
+        ], language: nil)
+        let index = TranscriptIndex(t)
+        #expect(index.lines(from: 720, to: 780).map(\.speaker) == ["Karan"])
+        #expect(index.lines(from: 700, to: 855).map(\.start) == [630, 850])
+        #expect(index.lines(from: 841, to: 849).isEmpty)
+        #expect(index.passages.map(\.end) == [630, 840, 860])
+        let toolbox = TranscriptToolbox(index: index)
+        toolbox.startTurn(budget: 300)
+        #expect(await toolbox.readTranscript(from: "12:00", to: "13:00") == "[10:30] Karan: The venue plan, in full.")
+        #expect(await toolbox.readTranscript(from: "14:01", to: "14:09").hasPrefix("Nothing was said between"))
     }
 
     @Test func topFiveInTimeOrder() {
@@ -138,6 +173,7 @@ enum ChatFixtures {
         #expect(t.lines.map(\.speaker) == inputs.lines.map(\.speaker))
         #expect(t.lines.map(\.text) == inputs.lines.map(\.text))
         #expect(t.lines.map(\.start) == r.transcript?.turns.map(\.range.start))
+        #expect(t.lines.map(\.end) == r.transcript?.turns.map(\.range.end))
         #expect(t.speakers == ["Liam", "Speaker 2"])
         #expect(t.title == r.displayTitle && t.id == id.uuidString && t.duration == r.duration)
         #expect(!t.lines[0].text.contains("Um,"))

@@ -203,6 +203,62 @@ struct SummaryJobsTests {
         #expect(s.jobs.jobsRun == 1, "the job carried on; it was never restarted")
     }
 
+    /// Automatic jobs hold while a chat answers (`chatStarted`) and go on when the last answer ends, with no other
+    /// trigger (M15 review).
+    @Test(.timeLimit(.minutes(10))) func aChatAnsweringHoldsAutomaticJobsUntilTheLastEnds() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        s.jobs.chatStarted()
+        s.jobs.chatStarted()
+        let id = try s.record()
+        s.jobs.pump()
+        // No `drain()`: a job that started anyway would wait inside it until the test's limit.
+        #expect(await wp3WaitFor(.seconds(60)) { (try? s.jobs.status(of: s.recording(id))) == .held(.busy) },
+                "\(s.diagnostics())")
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(s.jobs.current == nil, "no job starts while a chat answers")
+        #expect(await s.generator.requests.isEmpty, "no call while a chat answers")
+        // One of two chats ends: still held.
+        s.jobs.chatEnded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(s.jobs.current == nil)
+        #expect(s.jobs.status(of: try s.recording(id)) == .held(.busy))
+        #expect(await s.generator.requests.isEmpty, "the other chat still answers")
+        // The last one ends: the job runs with no pump, drain or other trigger.
+        s.jobs.chatEnded()
+        #expect(await wp3WaitFor(.seconds(600)) { (try? s.recording(id).summaryData) != nil }, "\(s.diagnostics())")
+        #expect(s.jobs.failures.isEmpty)
+    }
+
+    /// A chat that starts while a job is between calls holds the job's next call until the chat ends (M15 review).
+    @Test(.timeLimit(.minutes(10))) func aChatStartingBetweenCallsHoldsTheNextCall() async throws {
+        let busy = JobFlag()
+        let s = try SummaryApp(provider: FakeLanguageProvider(generator: ScriptedTextGenerator(
+            contextSize: 8192, responder: { request in
+                if request.purpose == .notes { busy.set(true) }   // something else holds the job after its notes
+                return ScriptedTextGenerator.defaultReply(request)
+            })))
+        defer { s.cleanUp() }
+        await s.launch()
+        let isBusy = s.jobs.isBusy
+        s.jobs.isBusy = { busy.isOn || isBusy() }
+        let id = try s.record()
+        s.jobs.pump()
+        #expect(await wp3WaitFor(.seconds(600)) { s.jobs.heldNow == .busy }, "the next call waits")
+        // A chat starts while the job waits; the other hold ends.
+        s.jobs.chatStarted()
+        busy.set(false)
+        s.jobs.pump()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(await s.generator.requests.count == 1, "no call while a chat answers")
+        #expect(s.jobs.heldNow == .busy)
+        s.jobs.chatEnded()
+        #expect(await wp3WaitFor(.seconds(600)) { (try? s.recording(id).summaryData) != nil }, "\(s.diagnostics())")
+        #expect(s.jobs.failures.isEmpty)
+        #expect(s.jobs.jobsRun == 1, "the job carried on; it was never restarted")
+    }
+
     @Test func neverTakesTheExclusiveEngine() async throws {
         let s = try SummaryApp()
         defer { s.cleanUp() }
