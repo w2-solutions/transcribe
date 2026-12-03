@@ -160,6 +160,130 @@ extension SyncSuites {
             #expect(t.b.pending == 0)
         }
 
+        /// The server's list may lack the server's own folder: 0.3.8 moved the recording after a V6 device wrote the list,
+        /// and leaves the list alone. A fetch adds the primary tag to such a list (`RemoteApplier.reconcileTags`), so the
+        /// backfill does too, and the list then goes out like the fetch's would.
+        @Test func theBackfillKeepsThePrimaryTagInTheList() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let ids = try tags(["Work", "Home"], on: t.a)
+            let moved = try t.a.store.createTag(name: "Clients")
+            try t.a.store.setTags(recordingID: t.r1, tagIDs: Set(ids))
+            await t.a.sync.syncNow()
+            await fetchAsAnOlderBuild(t)
+            let record = try await server(t, t.r1)
+            var fields = record.fields
+            fields.removeValue(forKey: "tagIDs")
+            fields["folderID"] = .string(moved.uuidString)
+            await t.cloud.injectUpdate(account: Self.account, SyncRecord(id: record.id, fields: fields))   // 0.3.8's move
+            await fetchAsAnOlderBuild(t)
+            #expect(t.b.recording(t.r1)?.folder?.id == moved)
+            #expect(t.b.recording(t.r1)?.tagIDs == nil)
+            let listed = try #require(try await server(t, t.r1).fields["tagIDs"]?.stringsValue)
+            #expect(Set(listed) == Set(ids.map(\.uuidString)))   // the server's list lacks its own folder
+
+            try await upgradeB(t)
+            await t.b.sync.start()
+            let r = try #require(t.b.recording(t.r1))
+            #expect(r.tagIDs.map(Set.init) == Set(ids + [moved]))
+            #expect(r.folder?.id == moved)
+            let sent = try #require(try await server(t, t.r1).fields["tagIDs"]?.stringsValue)
+            #expect(Set(sent) == Set((ids + [moved]).map(\.uuidString)))
+            #expect(t.b.pending == 0)
+            await t.settleBoth()
+            #expect(t.a.recording(t.r1)?.tagIDSet == Set(ids + [moved]))
+            expectConverged(t.devices)
+        }
+
+        /// A folder change made here that has not gone yet (the device holds another primary tag than the server's)
+        /// leaves the tags unknown: the server's list belongs to the server's folder, not to this device's.
+        @Test func theBackfillLeavesTheTagsToAFolderChangeWaitingToGo() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let ids = try tags(["Work", "Home"], on: t.a)
+            let other = try t.a.store.createTag(name: "Clients")
+            try t.a.store.setTags(recordingID: t.r1, tagIDs: Set(ids))
+            await t.a.sync.syncNow()
+            await fetchAsAnOlderBuild(t)
+            try await upgradeB(t)
+            try t.b.store.move(recordingID: t.r1, toFolder: other)   // tags never written here: only the folder moves
+            #expect(t.b.recording(t.r1)?.tagIDs == nil)
+            let backfill = RecordingFieldsBackfill(store: t.b.store, detector: t.b.sync.detector, clock: t.b.clock.appClock)
+            var partial = try await server(t, t.r1)
+            partial.systemFields = nil
+            partial.fields = partial.fields.filter { RecordingFieldsBackfill.keys.contains($0.key) }
+            #expect(SyncSchema.hashes(partial.fields, type: .recording)[G.folder] == t.b.stateRow(recID(t.r1))?.baseHashes[G.folder])
+            #expect(try await backfill.apply([partial]) == RecordingFieldsBackfill.Outcome())
+            #expect(t.b.recording(t.r1)?.tagIDs == nil)
+            #expect(t.b.recording(t.r1)?.folder?.id == other)
+            #expect(t.b.stateRow(recID(t.r1))?.baseHashes[G.tags] == nil)
+
+            await t.b.sync.start()
+            #expect(t.b.recording(t.r1)?.folder?.id == other)
+            await t.settleBoth()
+            #expect(t.b.recording(t.r1)?.folder?.id == other)
+            expectConverged(t.devices)
+        }
+
+        /// Only `.ready` recordings with system fields and no pending or parked delete are read, and the same rule holds
+        /// again when the read is applied.
+        @Test func theBackfillSkipsRowsSyncIsNotToTouch() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try Self.summarise(t.r1, on: t.a, title: "Zebra review")
+            await t.a.sync.syncNow()
+            await fetchAsAnOlderBuild(t)
+            let backfill = RecordingFieldsBackfill(store: t.b.store, detector: t.b.sync.detector, clock: t.b.clock.appClock)
+            func candidates() throws -> Set<UUID> { Set(try backfill.candidates().map(\.entityID)) }
+            #expect(try candidates() == [t.r1, t.r2])
+            let row1 = try #require(t.b.stateRow(recID(t.r1))), row2 = try #require(t.b.stateRow(recID(t.r2)))
+            let r2 = try #require(t.b.recording(t.r2))
+
+            row1.pending = .delete
+            #expect(try candidates() == [t.r2])
+            var partial = try await server(t, t.r1)
+            partial.systemFields = nil
+            partial.fields = partial.fields.filter { RecordingFieldsBackfill.keys.contains($0.key) }
+            #expect(try await backfill.apply([partial]) == RecordingFieldsBackfill.Outcome())   // checked again at apply
+            #expect(t.b.recording(t.r1)?.summaryData == nil && row1.baseHashes[G.summary] == nil)
+            row1.pending = .parkedDelete
+            #expect(try candidates() == [t.r2])
+            row1.pending = .none
+
+            r2.stage = .matching
+            #expect(try candidates() == [t.r1])
+            r2.stage = .ready
+            let fields = row2.systemFields
+            row2.systemFields = nil
+            #expect(try candidates() == [t.r1])
+            row2.systemFields = fields
+            #expect(try candidates() == [t.r1, t.r2])
+            #expect(try await backfill.apply([partial]) == RecordingFieldsBackfill.Outcome(summaries: 1, tagLists: 0))
+        }
+
+        /// More recordings than one read batch (200) and one apply chunk (100): every one is read once and written.
+        @Test func theBackfillCrossesBatchAndChunkBoundaries() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            var made: [UUID: Data] = [:]
+            for i in 0..<203 {
+                let id = try t.a.record([])
+                made[id] = try Self.summarise(id, on: t.a, title: "Batch \(i)")
+            }
+            await t.a.sync.syncNow()
+            await fetchAsAnOlderBuild(t)
+            #expect(made.keys.allSatisfy { t.b.recording($0)?.summaryData == nil })
+            try await upgradeB(t)
+            let sequence = await t.cloud.sequence(account: Self.account)
+            await t.b.sync.start()
+            #expect(await t.b.transport.fetchFieldsAsked == [205])   // r1, r2 and the 203
+            #expect(await t.b.transport.fetchFieldsBatches == [200, 5])
+            for (id, data) in made { #expect(t.b.recording(id)?.summaryData == data, "\(id)") }
+            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            #expect(t.b.pending == 0)
+            #expect(await t.cloud.sequence(account: Self.account) == sequence)
+        }
+
         @Test func theBackfillQueuesNothingWhenTheServerHasNoSummary() async throws {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }
@@ -285,6 +409,53 @@ extension SyncSuites {
         }
 
         // MARK: Races and gaps
+
+        /// Sync turned off while the read is out: nothing the read brought is written, and the marker stays unset, so the
+        /// next start reads again.
+        @Test func aBackfillWhoseSyncStoppedWritesNothing() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let data = try Self.summarise(t.r1, on: t.a, title: "Zebra review")
+            await t.a.sync.syncNow()
+            await fetchAsAnOlderBuild(t)
+            try await upgradeB(t)
+            let b = t.b
+            await b.transport.setFetchFieldsHook { try? await b.sync.disable(removeCloudCopy: false) }
+            let bases = b.stateRows().reduce(into: [String: [String: String]]()) { $0[$1.recordName] = $1.baseHashes }
+            await b.sync.start()
+            #expect(await b.transport.fetchFieldsCount == 1)
+            #expect(b.recording(t.r1)?.summaryData == nil)
+            #expect(b.stateRows().reduce(into: [String: [String: String]]()) { $0[$1.recordName] = $1.baseHashes } == bases)
+            #expect(!(b.sync.account.catchUpsDone ?? []).contains(SyncCoordinator.CatchUp.recordingFields))
+
+            await b.sync.enable()
+            #expect(await b.transport.fetchFieldsCount == 2)
+            #expect(b.recording(t.r1)?.summaryData == data)
+            #expect(b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+        }
+
+        /// Sync stopped and started again while the read was out (here Remove iCloud Copy and sync on again; an account
+        /// merge is the same): what the old run read never lands in the new run's rows. Applied there it would show A's
+        /// summary with a base that agrees, so it would never be sent to the new zone.
+        @Test func aBackfillReadInARunThatEndedWritesNothingIntoTheNext() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            try Self.summarise(t.r1, on: t.a, title: "Zebra review")
+            await t.a.sync.syncNow()
+            await fetchAsAnOlderBuild(t)
+            try await upgradeB(t)
+            let b = t.b
+            await b.transport.setFetchFieldsHook {
+                try? await b.sync.disable(removeCloudCopy: true)
+                await b.sync.enable()
+            }
+            await b.sync.start()
+            #expect(await b.transport.fetchFieldsCount == 1)
+            #expect(b.stateRow(recID(t.r1))?.systemFields != nil)   // the new run sent r1 to the new zone
+            #expect(b.recording(t.r1)?.summaryData == nil)
+            #expect(b.stateRow(recID(t.r1))?.baseHashes[G.summary] == nil)
+            #expect(try await server(t, t.r1).fields["summary"] == nil)
+        }
 
         /// A full fetch lands between the backfill's read (the server's S1) and its apply, bringing S2, a summary made
         /// again on A meanwhile. The apply sees the summary known and leaves it: S2 everywhere.

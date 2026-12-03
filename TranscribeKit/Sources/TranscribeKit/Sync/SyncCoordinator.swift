@@ -68,6 +68,9 @@ public final class SyncCoordinator {
     @ObservationIgnored private var replayAttempted = false
     /// This run has tried `runCatchUpsIfNeeded` (successful or not); `run` clears it.
     @ObservationIgnored private var catchUpsAttempted = false
+    /// Bumped whenever a run starts or stops and when the sync state is cleared, so work that awaited across a stop and
+    /// a start (sync off and on, an account merge, a removed zone) can tell that its run is gone (`isCurrent`).
+    @ObservationIgnored private(set) var runGeneration = 0
     /// Counts `noteProblem` calls, so a round can tell whether it went through.
     @ObservationIgnored private(set) var problemCount = 0
     /// Hashes of the projection handed to the transport, by record name, until its send result arrives.
@@ -412,6 +415,7 @@ public final class SyncCoordinator {
 
     private func run(hash: String, joining: Bool) async {
         defer { audio?.pump() }
+        runGeneration += 1
         account.pausedReason = nil
         // With no engine state the transport fetches every record type from the start, dictation words and devices
         // included, so no catch-up is needed.
@@ -469,13 +473,14 @@ public final class SyncCoordinator {
     func replayDictationWordsIfNeeded() async {
         guard account.dictationWordsReplayed != true, !replayAttempted, running, !crashed, !status.isPaused else { return }
         replayAttempted = true
+        let generation = runGeneration
         do {
             try await transport.refetchAll(.dictationWord)
         } catch {
             log.error("Fetching the dictation words an older build skipped failed: \(String(describing: error), privacy: .public). Trying again at the next start")
             return
         }
-        guard running, !crashed, !status.isPaused else { return }
+        guard isCurrent(generation) else { return }
         account.dictationWordsReplayed = true
         try? context.save()
         log.notice("Fetched the dictation words an older build skipped")
@@ -506,39 +511,47 @@ public final class SyncCoordinator {
         let missing = Self.catchUps.filter { !(account.catchUpsDone ?? []).contains($0) }
         guard !missing.isEmpty else { return }
         catchUpsAttempted = true
+        let generation = runGeneration
         for name in missing {
             do {
-                try await runCatchUp(name)
+                try await runCatchUp(name, generation: generation)
             } catch {
                 log.error("Catch-up \(name, privacy: .public) failed: \(String(describing: error), privacy: .public). Trying again at the next start")
                 return
             }
-            guard running, !crashed, !status.isPaused else { return }
+            guard isCurrent(generation) else { return }
             account.catchUpsDone = (account.catchUpsDone ?? []) + [name]
             try? context.save()
             log.notice("Catch-up \(name, privacy: .public) done")
         }
     }
 
-    private func runCatchUp(_ name: String) async throws {
+    /// The run that started at `generation` is still the one running, on, not crashed and not paused. False after any
+    /// stop, even when sync started again meanwhile (possibly on another account, or into a re-made zone).
+    func isCurrent(_ generation: Int) -> Bool {
+        generation == runGeneration && running && !crashed && !status.isPaused
+    }
+
+    private func runCatchUp(_ name: String, generation: Int) async throws {
         switch name {
         case CatchUp.devices: try await transport.refetchAll(.device)
-        case CatchUp.recordingFields: try await backfillRecordingFields()
+        case CatchUp.recordingFields: try await backfillRecordingFields(generation: generation)
         default: break
         }
     }
 
     /// The late-upgrade backfill (`RecordingFieldsBackfill`): reads the candidates' `summary`, `tagIDs` and `folderID`
     /// by id and applies them, conditions checked again per record at apply time. Throws when the read or a save
-    /// failed, or when sync stopped meanwhile, so the marker stays unset for the next start.
-    private func backfillRecordingFields() async throws {
+    /// failed, or when the run it started in stopped meanwhile (checked after the read and before every chunk, so a
+    /// stop and a start during the read, even onto another account, never writes the old run's fields into the new
+    /// one), so the marker stays unset for the next start.
+    private func backfillRecordingFields(generation: Int) async throws {
         let backfill = RecordingFieldsBackfill(store: store, detector: detector, clock: clock)
         let ids = try backfill.candidates()
         guard !ids.isEmpty else { return }
         log.notice("Backfill: reading the summaries and tags of \(ids.count, privacy: .public) recordings")
         let partials = try await transport.fetchFields(ids, keys: RecordingFieldsBackfill.keys)
-        guard running, !crashed, !status.isPaused else { throw CancellationError() }
-        _ = try await backfill.apply(partials)
+        _ = try await backfill.apply(partials, stillCurrent: { [weak self] in self?.isCurrent(generation) ?? false })
     }
 
     /// A full scan; queues its result. False when the breaker tripped (sync is then paused).
@@ -627,6 +640,7 @@ public final class SyncCoordinator {
 
     private func stopRunning() {
         running = false
+        runGeneration += 1
         flushTask?.cancel()
         flushTask = nil
         // Only a follow-up still waiting is cancelled; one already syncing finishes (it checks `running`), as before.
@@ -649,6 +663,7 @@ public final class SyncCoordinator {
 
     /// Deletes every state row and forgets the engine state and account (local data is untouched).
     private func clearSyncState() {
+        runGeneration += 1
         for row in (try? context.fetch(FetchDescriptor<SyncRecordState>())) ?? [] { context.delete(row) }
         let a = account
         a.engineState = nil

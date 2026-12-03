@@ -50,4 +50,40 @@ struct CloudKitTransportTests {
         #expect(!CloudKitTransport.catchUpMissingZoneIsDeletion(hadToken: true,
                                                                   saveZonePending: CloudKitTransport.savesZone(pending, zoneID: library)))
     }
+
+    /// The whole decision `catchUp` makes on `zoneNotFound`, as it calls it.
+    @Test func theCatchUpsWholeZoneDecision() {
+        func decide(hadToken: Bool, pending: [CKSyncEngine.PendingDatabaseChange]?, wantsZone: Bool, reported: Bool = false) -> Bool {
+            CloudKitTransport.catchUpReportsDeletion(hadToken: hadToken, pendingDatabaseChanges: pending, wantsZone: wantsZone,
+                                                     alreadyReported: reported, zoneID: library)
+        }
+        // A token that came back expired and was cleared still counts: `hadToken` is what the catch-up began with.
+        #expect(decide(hadToken: true, pending: [], wantsZone: true))
+        // With an engine, its pending changes decide, never `wantsZone` (true on every run after `ensureZone`).
+        #expect(decide(hadToken: true, pending: [.saveZone(CKRecordZone(zoneID: shareZone))], wantsZone: true))
+        #expect(!decide(hadToken: true, pending: [.saveZone(CKRecordZone(zoneID: library))], wantsZone: false))
+        // With no engine, `wantsZone` stands in for a zone save waiting.
+        #expect(!decide(hadToken: true, pending: nil, wantsZone: true))
+        #expect(decide(hadToken: true, pending: nil, wantsZone: false))
+        #expect(!decide(hadToken: false, pending: nil, wantsZone: false))
+        // Already reported (by the engine or an earlier catch-up): no second report.
+        #expect(!decide(hadToken: true, pending: [], wantsZone: false, reported: true))
+    }
+
+    /// One report per start, shared by the engine's `fetchedDatabaseChanges` and the catch-up, whichever comes first.
+    @Test func aZoneDeletionIsReportedOncePerStart() {
+        var report = CloudKitTransport.ZoneDeletionReport()
+        func engine() -> Bool { report.engineReports() }
+        func catchUp(hadToken: Bool) -> Bool {
+            report.catchUpReports(hadToken: hadToken, pendingDatabaseChanges: [], wantsZone: false, zoneID: library)
+        }
+        let first = engine(), again = engine(), thenCatchUp = catchUp(hadToken: true)
+        #expect(first && !again && !thenCatchUp)
+
+        report.reset()   // `start`
+        let firstSync = catchUp(hadToken: false)
+        #expect(!firstSync && !report.reported)   // a first sync's missing zone is no report, so a later real one goes out
+        let real = catchUp(hadToken: true), engineAfter = engine(), catchUpAgain = catchUp(hadToken: true)
+        #expect(real && !engineAfter && !catchUpAgain)
+    }
 }

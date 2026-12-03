@@ -33,6 +33,8 @@ public actor FakeTransport: SyncTransport {
     public private(set) var fetchFieldsCount = 0
     /// How many ids each `fetchFields` call asked for, in order.
     public private(set) var fetchFieldsAsked: [Int] = []
+    /// How many ids each batch of every `fetchFields` call read, in order (batches of 200).
+    public private(set) var fetchFieldsBatches: [Int] = []
     private var fetchFieldsFails = false
     private var fetchFieldsHook: (@MainActor @Sendable () async -> Void)?
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
@@ -185,6 +187,7 @@ public actor FakeTransport: SyncTransport {
         var start = 0
         while start < ids.count {   // batches of 200, as `CloudKitTransport`
             let batch = ids[start..<min(start + 200, ids.count)]
+            fetchFieldsBatches.append(batch.count)
             for record in try await cloud.records(account: account, names: batch.map(\.recordName)) {
                 out.append(SyncRecord(id: record.id, fields: record.fields.filter { wanted.contains($0.key) }))
             }

@@ -16,15 +16,17 @@ import TranscribeCore
 /// - A partial record is never run through the merge. Each group is written alone, and only when the partial holds a
 ///   value: its base becomes the partial's hash of that group (`SyncSchema.hashes(partial)[group]`), and a missing value
 ///   leaves the base nil, so a server record with no summary queues nothing. `tags` is written only when the partial's
-///   `folderID` hashes to the row's `folder` base (the list and the primary tag this device holds belong together),
-///   and notes tags that have not arrived (`noteMissingTags`, through `remoteApply`).
+///   `folderID` hashes to the row's `folder` base and is the primary tag this device holds now (the list and the
+///   primary tag belong together; a folder change still waiting to go leaves the tags unknown), and notes tags that
+///   have not arrived (`noteMissingTags`, through `remoteApply`). As on a fetch (`RemoteApplier.reconcileTags`), a list
+///   without the primary tag gets it added; that list then differs from its base and is sent like a fetch's would be.
 /// - The conditions are checked again at apply time, so a full fetch that applied the record in between wins.
 /// - A summary written here also writes `autoTitle` and rebuilds the recording's search text, in the same save.
 /// - Nothing else moves: not the row's system fields (the change tag stays the one the fields it read were agreed
 ///   with), not its pending state, not the engine state or a change token. A recording's first summary still goes out
 ///   as a forced create (`SyncCoordinator.forcesCreate`), so an incomplete backfill can never replace the server's.
 ///
-/// Applied in chunks of 100 records, one save each.
+/// Applied in chunks of 100 records, one save each, each only while the run that read them is still the current one.
 @MainActor
 struct RecordingFieldsBackfill {
     /// The fields read: the two added fields and the primary tag the tag list must agree with.
@@ -79,12 +81,18 @@ struct RecordingFieldsBackfill {
         }.sorted { $0.recordName < $1.recordName }
     }
 
-    /// Writes what the partial records hold where this device still does not know it.
-    func apply(_ partials: [SyncRecord]) async throws -> Outcome {
+    /// Writes what the partial records hold where this device still does not know it. `stillCurrent` is asked before
+    /// every chunk (the first included, so after the read's await too); when it says no, nothing more is written and
+    /// this throws `CancellationError` (the chunks already saved were checked like any other).
+    func apply(_ partials: [SyncRecord], stillCurrent: () -> Bool = { true }) async throws -> Outcome {
         var outcome = Outcome()
         let records = partials.filter { $0.id.type == .recording }.sorted { $0.id.recordName < $1.id.recordName }
         var start = 0
         while start < records.count {
+            guard stillCurrent() else {
+                log.notice("Backfill stopped: sync stopped or started again during it")
+                throw CancellationError()
+            }
             let chunk = Array(records[start..<min(start + Self.chunkSize, records.count)])
             let rows = try detector.stateRows(named: chunk.map(\.id.recordName))
             for partial in chunk {
@@ -113,9 +121,16 @@ struct RecordingFieldsBackfill {
             base[G.summary] = hash
             wroteSummary = true
         }
-        if needs.tags, let hash = hashes[G.tags], hashes[G.folder] == base[G.folder] {
+        if needs.tags, let hash = hashes[G.tags], hashes[G.folder] == base[G.folder],
+           Self.primaryTag(of: r, unresolved: unresolved) == Self.folderID(of: partial) {
             store.remoteApply(group: G.tags, of: partial, to: e, unresolved: &unresolved)
             base[G.tags] = hash
+            // The primary tag stays inside the list, as `RemoteApplier.reconcileTags` keeps it on a fetch: a list an
+            // older build left without the folder it moved the recording to gets it back, and goes out again.
+            if let ids = r.tagIDs, let primary = Self.primaryTag(of: r, unresolved: unresolved), !ids.contains(primary) {
+                r.tagIDs = LibraryStore.sortedIDs(ids + [primary])
+                store.noteMissingTags(of: r, unresolved: &unresolved)
+            }
             wroteTags = true
         }
         guard wroteSummary || wroteTags else { return }
@@ -127,5 +142,15 @@ struct RecordingFieldsBackfill {
         row.baseHashes = base
         if unresolved != row.unresolvedLinks { row.unresolvedLinks = unresolved }
         row.updatedAt = clock.now
+    }
+
+    /// The primary tag this device holds now: the linked folder, or one that has not arrived yet.
+    static func primaryTag(of r: Recording, unresolved: [String: String]) -> UUID? {
+        r.folder?.id ?? unresolved["folderID"].flatMap(UUID.init(uuidString:))
+    }
+
+    /// The primary tag the partial record holds.
+    static func folderID(of partial: SyncRecord) -> UUID? {
+        partial.fields["folderID"]?.stringValue.flatMap(UUID.init(uuidString:))
     }
 }

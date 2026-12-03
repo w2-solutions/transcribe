@@ -54,9 +54,9 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
     /// The newest server modification date seen this session, by record name (fetched, saved or conflict copies).
     private var newestSeen: [String: Date] = [:]
     private var catchingUp = false
-    /// This engine's `Library` zone deletion was reported (by the engine or by the catch-up) since `start`, so the
-    /// other path does not report it again.
-    private var zoneDeletionReported = false
+    /// Whether this engine's `Library` zone deletion was reported (by the engine or by the catch-up) since `start`, so
+    /// the other path does not report it again.
+    private var zoneDeletion = ZoneDeletionReport()
     private var catchUpTokenKey: String { "sync.cloudkit.catchUpToken.\(identifier).\(codec.zoneID.zoneName)" }
 
     public init(containerIdentifier: String = CloudKitTransport.containerIdentifier, codec: CKRecordCodec = CKRecordCodec()) {
@@ -74,7 +74,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         // A fresh engine fetches everything again; so does the catch-up.
         if self.state == nil { saveCatchUpToken(nil) }
         newestSeen = [:]
-        zoneDeletionReported = false
+        zoneDeletion.reset()
         log.notice("Started (\(self.state == nil ? "fresh" : "saved state", privacy: .public))")
         if let database = container?.privateCloudDatabase {
             let zoneID = codec.zoneID
@@ -311,9 +311,8 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
                 // the catch-up does, but only for a zone known to have existed: one it has read before (a token), with
                 // no zone save waiting (a first sync, or sync on again after Remove iCloud Copy, fetches before the
                 // queued save goes out, and must not read as a deletion).
-                let saveZonePending = engine.flatMap { Self.savesZone($0.state.pendingDatabaseChanges, zoneID: codec.zoneID) } ?? wantsZone
-                if Self.catchUpMissingZoneIsDeletion(hadToken: hadToken, saveZonePending: saveZonePending), !zoneDeletionReported {
-                    zoneDeletionReported = true
+                if zoneDeletion.catchUpReports(hadToken: hadToken, pendingDatabaseChanges: engine?.state.pendingDatabaseChanges,
+                                               wantsZone: wantsZone, zoneID: codec.zoneID) {
                     log.notice("Catch-up: reporting the zone as deleted")
                     await deliver(.zoneDeleted(.deleted))
                 }
@@ -514,8 +513,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
 
         case .fetchedDatabaseChanges(let changes):
             log.notice("Engine fetched database changes: \(changes.modifications.count, privacy: .public) zones changed, \(changes.deletions.count, privacy: .public) deleted")
-            for deletion in changes.deletions where deletion.zoneID == codec.zoneID && !zoneDeletionReported {
-                zoneDeletionReported = true
+            for deletion in changes.deletions where deletion.zoneID == codec.zoneID && zoneDeletion.engineReports() {
                 let reason: ZoneDeletionReason
                 switch deletion.reason {
                 case .deleted: reason = .deleted
@@ -635,6 +633,42 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
     /// have existed (the catch-up read it before, so it had a token) and no zone save is waiting to make it.
     static func catchUpMissingZoneIsDeletion(hadToken: Bool, saveZonePending: Bool) -> Bool {
         hadToken && !saveZonePending
+    }
+
+    /// The whole catch-up decision for a `zoneNotFound`. `hadToken`: the catch-up held a token when it began (taken
+    /// before a `changeTokenExpired` retry clears it, so a known zone stays known). `pendingDatabaseChanges`: the
+    /// engine's, or nil with no engine, when `wantsZone` (a zone save was asked for) stands in for them.
+    /// `alreadyReported`: the engine or an earlier catch-up reported it since `start`.
+    static func catchUpReportsDeletion(hadToken: Bool, pendingDatabaseChanges: [CKSyncEngine.PendingDatabaseChange]?,
+                                       wantsZone: Bool, alreadyReported: Bool, zoneID: CKRecordZone.ID) -> Bool {
+        guard !alreadyReported else { return false }
+        let saveZonePending = pendingDatabaseChanges.map { savesZone($0, zoneID: zoneID) } ?? wantsZone
+        return catchUpMissingZoneIsDeletion(hadToken: hadToken, saveZonePending: saveZonePending)
+    }
+
+    /// The `Library` zone's deletion is reported once per `start`, by whichever path sees it first: the engine
+    /// (`fetchedDatabaseChanges`, with its reason) or the catch-up (`zoneNotFound`, as `.deleted`).
+    struct ZoneDeletionReport {
+        private(set) var reported = false
+
+        mutating func reset() { reported = false }
+
+        /// The engine saw the zone deleted: true (and now reported) unless it was reported already.
+        mutating func engineReports() -> Bool {
+            guard !reported else { return false }
+            reported = true
+            return true
+        }
+
+        /// The catch-up met `zoneNotFound`: true (and now reported) when `catchUpReportsDeletion` says so.
+        mutating func catchUpReports(hadToken: Bool, pendingDatabaseChanges: [CKSyncEngine.PendingDatabaseChange]?,
+                                     wantsZone: Bool, zoneID: CKRecordZone.ID) -> Bool {
+            guard CloudKitTransport.catchUpReportsDeletion(hadToken: hadToken, pendingDatabaseChanges: pendingDatabaseChanges,
+                                                           wantsZone: wantsZone, alreadyReported: reported, zoneID: zoneID)
+            else { return false }
+            reported = true
+            return true
+        }
     }
 
     /// Whether `changes` hold a save of the zone `zoneID`.
