@@ -7,11 +7,12 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// Opens the committed V6 library (`Fixtures/V6Library`, written by `V6FixtureWriter`; 0.4.0 and 0.4.1 run V6 on the
-/// iPhone and the Mac) under schema V7. Nothing may be lost, tags, capture sources and group labels included, the sync
-/// state must come through byte for byte so the upgrade sends nothing, the word list starts empty with the one-off fetch
-/// of word records still to run, and the one-time pre-V7 backup is taken exactly once. Older libraries reach V7 through
-/// `MigrationTests` and `MigrationV3Tests` to `MigrationV6Tests`.
-@Suite("Store migration to V7")
+/// iPhone and the Mac) under the current schema, through V7, which adds the dictation word list. Nothing may be lost,
+/// tags, capture sources and group labels included, the sync state must come through byte for byte so the upgrade
+/// sends nothing, the word list starts empty with the one-off fetch of word records still to run, and the one-time
+/// backup is taken exactly once. Older libraries reach it through `MigrationTests` and `MigrationV3Tests` to
+/// `MigrationV6Tests`; the current version's own checks (the marker, a fresh install) are in `MigrationV8Tests`.
+@Suite("Store migration through V7")
 @MainActor
 struct MigrationV7Tests {
     typealias Manifest = V6FixtureWriter.Manifest
@@ -30,7 +31,8 @@ struct MigrationV7Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The current schema's entity hashes.
+    /// The frozen V7 schema's entity hashes (the current schema's are `MigrationV8Tests.v8VersionHashes()`); the
+    /// committed V7 fixture is checked against these.
     static func v7VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV7.self))
     }
@@ -52,7 +54,7 @@ struct MigrationV7Tests {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             let context = container.mainContext
 
-            // Every manifest row round-trips through the current (V7) types: tags, sources, labels and sync rows included.
+            // Every manifest row round-trips through the current types: tags, sources, labels and sync rows included.
             let readBack = try Self.manifest(context)
             #expect(readBack == expected)
             #expect(expected.base.counts.syncRecords == 17 && expected.captureSources.count == 2 && expected.tagIDs.count == 2)
@@ -86,14 +88,14 @@ struct MigrationV7Tests {
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a V7 store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v7VersionHashes()))
+        // The store on disk is now a store of the current schema, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV8Tests.v8VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
 
-    /// V7 adds a new model and one field on the account row (which never syncs), so every record's projected hashes
-    /// still equal the base hashes the V6 build agreed with the server: the tag-written recordings (their `tags` group
+    /// V7 adds a new model and one field on the account row (which never syncs), and V8 only optional fields and a new
+    /// model, so every record's projected hashes still equal the base hashes the V6 build agreed with the server: the tag-written recordings (their `tags` group
     /// included), speakers with a capture source and labels. A full scan right after the upgrade queues only what was
     /// already pending.
     @Test func upgradeQueuesNothingToSync() async throws {
@@ -127,9 +129,10 @@ struct MigrationV7Tests {
         let (root, storeURL, _) = try copyV6Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        let hashes = try MigrationTests.versionHashes(at: storeURL)
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV8Tests.v8VersionHashes()))
+        // The frozen V7 schema against the frozen V6 schema.
+        let hashes = try Self.v7VersionHashes()
         let v6 = try V6FixtureWriter.v6VersionHashes()
-        #expect(hashes == (try Self.v7VersionHashes()))
         #expect(Set(hashes.keys) == Set(v6.keys).union(["DictationWord"]))
         // Every V6 entity is exactly as it was, except the account row, which gains one optional field.
         for (entity, hash) in v6 where entity != "SyncAccountState" { #expect(hashes[entity] == hash, "\(entity)") }
@@ -145,7 +148,8 @@ struct MigrationV7Tests {
 
     // MARK: Backup and marker
 
-    @Test func backupOnceAndMarkerV7() throws {
+    /// A V6 store (a device that never ran a V7 build) is backed up once, as the current version's backup.
+    @Test func v6BackupIsTakenOnceBeforeTheFirstOpen() throws {
         let (root, storeURL, _) = try copyV6Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         let fm = FileManager.default
@@ -163,8 +167,9 @@ struct MigrationV7Tests {
 
         let backup = ModelContainerFactory.backupURL(storeURL: storeURL)
         let marker = ModelContainerFactory.markerURL(storeURL: storeURL)
-        #expect(backup.lastPathComponent == "Library.pre-v7-backup.store" && marker.lastPathComponent == "Library.schema-v7")
-        #expect(ModelContainerFactory.currentVersion == 7)
+        let current = ModelContainerFactory.currentVersion
+        #expect(backup.lastPathComponent == "Library.pre-v\(current)-backup.store" && marker.lastPathComponent == "Library.schema-v\(current)")
+        #expect(!fm.fileExists(atPath: root.appendingPathComponent("Library.schema-v7").path))
         #expect(!fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: marker.path))
 
         do {
@@ -176,10 +181,10 @@ struct MigrationV7Tests {
         #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
         // The backup is the V6 store as it was, still openable by a V6 build (0.4.0 or 0.4.1).
         #expect(try MigrationTests.versionHashes(at: backup) == (try V6FixtureWriter.v6VersionHashes()))
-        #expect(try String(contentsOf: marker, encoding: .utf8) == "7.0.0\n")
+        #expect(try String(contentsOf: marker, encoding: .utf8) == "\(current).0.0\n")
         let backupAfterFirst = try Data(contentsOf: backup)
 
-        // Opening again (now a V7 store) takes no new backup.
+        // Opening again (now a store of the current schema) takes no new backup.
         do {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
@@ -187,19 +192,6 @@ struct MigrationV7Tests {
         #expect(try Data(contentsOf: backup) == backupAfterFirst)
         #expect(fm.fileExists(atPath: marker.path))
         for (name, bytes) in leftAlone { #expect(try Data(contentsOf: root.appendingPathComponent(name)) == bytes, "\(name)") }
-    }
-
-    @Test func freshInstallTakesNoBackup() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("v7-fresh-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        let paths = AppPaths(root: root)
-        try paths.prepare()
-        do { _ = try ModelContainerFactory.make(inMemory: false, url: paths.storeURL) }
-        #expect(try String(contentsOf: ModelContainerFactory.markerURL(storeURL: paths.storeURL), encoding: .utf8) == "7.0.0\n")
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL).path))
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL, suffix: "-wal").path))
-        #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v7VersionHashes()))
     }
 
     // MARK: The new model

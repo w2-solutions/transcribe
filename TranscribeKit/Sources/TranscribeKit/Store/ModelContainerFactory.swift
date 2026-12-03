@@ -5,25 +5,25 @@ import SwiftData
 public enum ModelContainerFactory {
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "store")
 
-    /// The schema version this build opens the store with (`TranscribeSchemaV7`).
-    static let currentVersion = 7
-    /// Marker written next to the store once it has been opened by the current schema: `Library.schema-v7`.
+    /// The schema version this build opens the store with (`TranscribeSchemaV8`).
+    static let currentVersion = 8
+    /// Marker written next to the store once it has been opened by the current schema: `Library.schema-v8`.
     static let markerName = "Library.schema-v\(currentVersion)"
-    /// One-time copy of the store taken before the first open by the current schema: `Library.pre-v7-backup.store`
+    /// One-time copy of the store taken before the first open by the current schema: `Library.pre-v8-backup.store`
     /// (never deleted by this build). Markers and backups of earlier versions (`Library.schema-v2` to
-    /// `Library.schema-v6`, `Library.pre-v2-backup.store` to `Library.pre-v6-backup.store`) are left on disk untouched.
+    /// `Library.schema-v7`, `Library.pre-v2-backup.store` to `Library.pre-v7-backup.store`) are left on disk untouched.
     static let backupBaseName = "Library.pre-v\(currentVersion)-backup.store"
 
     /// inMemory for -uiTesting and tests; otherwise AppPaths.storeURL.
     ///
     /// On disk, a store that has not been opened by the current schema yet is copied to
-    /// `Library.pre-v7-backup.store` (with its `-wal` and `-shm`) before the container opens it. The lightweight
+    /// `Library.pre-v8-backup.store` (with its `-wal` and `-shm`) before the container opens it. The lightweight
     /// migrations are transactional, so a failed copy is logged and does not stop the launch.
     ///
     /// Both configurations pass `cloudKitDatabase: .none` explicitly: the store is never mirrored by SwiftData's
     /// CloudKit integration, even once the app gains an iCloud entitlement (sync, if any, runs over CKSyncEngine).
     @MainActor public static func make(inMemory: Bool, url: URL?) throws -> ModelContainer {
-        let schema = Schema(versionedSchema: TranscribeSchemaV7.self)
+        let schema = Schema(versionedSchema: TranscribeSchemaV8.self)
         if !inMemory, let url { backUpBeforeFirstOpen(storeURL: url) }
         let config = inMemory
             ? ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)

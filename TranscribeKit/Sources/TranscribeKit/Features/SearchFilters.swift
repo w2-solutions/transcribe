@@ -28,7 +28,7 @@ public enum SearchFold {
     }
 }
 
-public extension TranscribeSchemaV7.RecordingSpeaker {
+public extension TranscribeSchemaV8.RecordingSpeaker {
     /// Named by the user or recognised automatically, with a saved person: what the Person filter counts (never a
     /// suggestion).
     var isNamedPerson: Bool { (label == .named || label == .autoLabelled) && profile != nil }

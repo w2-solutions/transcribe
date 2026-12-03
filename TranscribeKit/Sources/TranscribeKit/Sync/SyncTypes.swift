@@ -181,7 +181,7 @@ public enum ZoneDeletionReason: String, Sendable, Codable {
 
 // MARK: - Typed accessors on the sync models (current schema)
 
-public extension TranscribeSchemaV7.SyncRecordState {
+public extension TranscribeSchemaV8.SyncRecordState {
     var pending: SyncPending {
         get { SyncPending(rawValue: pendingRaw) ?? .none }
         set { pendingRaw = newValue.rawValue }
@@ -232,7 +232,7 @@ public extension TranscribeSchemaV7.SyncRecordState {
     }
 }
 
-public extension TranscribeSchemaV7.SyncAccountState {
+public extension TranscribeSchemaV8.SyncAccountState {
     var pausedReason: SyncPauseReason? {
         get { pausedReasonRaw.flatMap(SyncPauseReason.init(rawValue:)) }
         set { pausedReasonRaw = newValue?.rawValue }

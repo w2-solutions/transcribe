@@ -10,7 +10,7 @@ import TranscribeCore
 /// iPhone and the Mac), the V2 library and the V1 library under the current schema, through V4. Nothing may be lost,
 /// the sync state must come through byte for byte so the upgrade sends nothing, there are no group labels yet, and
 /// the one-time backup is taken exactly once. The current version's own checks (the marker, a fresh install) are in
-/// `MigrationV7Tests`.
+/// `MigrationV8Tests`.
 @Suite("Store migration through V4")
 @MainActor
 struct MigrationV4Tests {
@@ -80,14 +80,14 @@ struct MigrationV4Tests {
         }
 
         // The store on disk is now a store of the current schema, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV8Tests.v8VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         let again = try Self.manifest(reopened.mainContext)
         #expect(again.syncRecords == expected.syncRecords && again.samples == expected.samples)
         #expect(again.recordings == expected.recordings && again.speakers == expected.speakers)
     }
 
-    /// Trap T1: V4 to V7 add no synced value a V3 record holds, so every record's projected hashes still equal the
+    /// Trap T1: V4 to V8 add no synced value a V3 record holds, so every record's projected hashes still equal the
     /// base hashes the V3 build agreed with the server. A full scan right after the upgrade queues only what was already pending.
     @Test func upgradeQueuesNothingToSync() async throws {
         let (root, storeURL, _) = try copyV3Fixture()
@@ -135,7 +135,7 @@ struct MigrationV4Tests {
         let (root, storeURL, _) = try copyV3Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV8Tests.v8VersionHashes()))
         // The frozen V4 schema against the frozen V3 schema.
         let hashes = try Self.v4VersionHashes()
         let v3 = try V3FixtureWriter.v3VersionHashes()
@@ -160,7 +160,7 @@ struct MigrationV4Tests {
             #expect(try context.fetch(FetchDescriptor<VoiceProfile>()).allSatisfy { $0.groupLabels.isEmpty })
             #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 0)
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV8Tests.v8VersionHashes()))
     }
 
     @Test func v1ToV4() throws {
@@ -175,7 +175,7 @@ struct MigrationV4Tests {
             #expect(try context.fetchCount(FetchDescriptor<VoiceGroupLabel>()) == 0)
             #expect(try context.fetch(FetchDescriptor<VoiceProfile>()).allSatisfy { $0.groupLabels.isEmpty })
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV7Tests.v7VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV8Tests.v8VersionHashes()))
     }
 
     // MARK: Backup and marker
