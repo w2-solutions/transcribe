@@ -75,10 +75,59 @@ import TranscribeFakes
 
     @Test func aHeldCallEndsOnlyWhenCancelled() async throws {
         let g = ScriptedTextGenerator(responder: { _ in .hold })
-        let task = Task { try await g.generate(Self.request(), guard: .standard) }
+        let finished = Flag()
+        let task = Task {
+            defer { finished.set() }
+            return try await g.generate(Self.request(), guard: .standard)
+        }
+        // The call has taken its reply (no call delay, so recording the request and taking the reply happen in one
+        // step on the actor) and is still running.
+        try await Self.waitUntil { await g.requests.count == 1 }
         try await Task.sleep(for: .milliseconds(50))
+        #expect(!finished.value)
         task.cancel()
         await #expect(throws: LanguageError.cancelled) { try await task.value }
+    }
+
+    /// Two calls both in their delay are both in flight, even when one is cancelled there and never takes a reply.
+    @Test func callsWaitingInTheirDelayCountAsInFlight() async throws {
+        let g = ScriptedTextGenerator(callDelay: .milliseconds(300))
+        let first = Task { try await g.generate(Self.request(), guard: .standard) }
+        let second = Task { try await g.generate(Self.request(), guard: .standard) }
+        try await Self.waitUntil { await g.requests.count == 2 }
+        first.cancel()
+        await #expect(throws: LanguageError.cancelled) { try await first.value }
+        _ = try await second.value
+        #expect(await g.maxInFlight == 2)
+    }
+
+    /// A call in its delay while another streams is in flight with it, even when it is cancelled there.
+    @Test func aCallInItsDelayWhileAnotherStreamsCountsAsInFlight() async throws {
+        let g = ScriptedTextGenerator(callDelay: .milliseconds(300), snapshotDelay: .milliseconds(100))
+        let long = (1...20).map { (1...$0).map { "w\($0)" }.joined(separator: " ") }
+        await g.enqueue(.snapshots(long))
+        let streaming = Task { try await g.generate(Self.request(), guard: .off) }
+        try await Self.waitUntil { await g.requests.count == 1 }
+        try await Task.sleep(for: .milliseconds(400))   // past its delay, about 1.9 s of snapshots left
+        let waiting = Task { try await g.generate(Self.request(), guard: .off) }
+        try await Self.waitUntil { await g.requests.count == 2 }
+        waiting.cancel()
+        await #expect(throws: LanguageError.cancelled) { try await waiting.value }
+        #expect(try await streaming.value.text == long.last)
+        #expect(await g.maxInFlight == 2)
+    }
+
+    @Test func aCallThatThrowsLeavesTheInFlightCount() async throws {
+        let g = ScriptedTextGenerator(contextSize: 1_000, callDelay: .milliseconds(100))
+        let cancelled = Task { try await g.generate(Self.request(), guard: .standard) }
+        try await Self.waitUntil { await g.requests.count == 1 }
+        cancelled.cancel()
+        await #expect(throws: LanguageError.cancelled) { try await cancelled.value }
+        await #expect(throws: LanguageError.contextExceeded(limit: 1_000, used: 1_303)) {
+            try await g.generate(Self.request(prompt: String(repeating: "x", count: 4_000)), guard: .standard)
+        }
+        _ = try await g.generate(Self.request(), guard: .standard)
+        #expect(await g.maxInFlight == 1)
     }
 
     @Test func theProviderReportsAvailabilityChangesOnce() throws {
@@ -100,28 +149,84 @@ import TranscribeFakes
     @Test(arguments: FakeLanguageProvider.Behaviour.allCases)
     func behavioursMatchTheLaunchHook(_ behaviour: FakeLanguageProvider.Behaviour) async throws {
         let p = FakeLanguageProvider(behaviour: behaviour)
+        #expect(FakeLanguageProvider.Behaviour(rawValue: behaviour.rawValue) == behaviour)
+        // Only `.slow` is slow: 1 s per call and per snapshot, chat included.
+        let delay: Duration = behaviour == .slow ? .seconds(1) : .zero
+        #expect(p.textGenerator.callDelay == delay)
+        #expect(p.textGenerator.snapshotDelay == delay)
+        #expect(p.chatSnapshotDelay == delay)
+
+        let unavailable: LanguageUnavailableReason? = switch behaviour {
+        case .ineligible: .deviceNotEligible
+        case .notEnabled: .appleIntelligenceOff
+        case .notReady: .modelNotReady
+        case .available, .refuse, .loop, .slow, .fail, .hold: nil
+        }
+        if let unavailable {
+            #expect(p.availability() == .unavailable(unavailable))
+            #expect(throws: LanguageError.unavailable(unavailable)) { _ = try p.generator() }
+            #expect(throws: LanguageError.unavailable(unavailable)) {
+                _ = try p.chatSession(instructions: "", toolbox: nil)
+            }
+            return
+        }
+        #expect(p.availability() == .available)
+        let g = try p.generator()
+        let chat = try p.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
+
         switch behaviour {
-        case .ineligible: #expect(p.availability() == .unavailable(.deviceNotEligible))
-        case .notEnabled: #expect(p.availability() == .unavailable(.appleIntelligenceOff))
-        case .notReady: #expect(p.availability() == .unavailable(.modelNotReady))
         case .available, .slow:
-            #expect(p.availability() == .available)
+            #expect(p.chatReply == .answer(FakeChatSession.answer))
+            guard behaviour == .available else { break }   // `.slow` takes seconds per call; its delays are above
+            let result = try await g.generate(Self.request(), guard: .standard)
+            #expect(result.repetition == nil && !result.text.isEmpty)
+            #expect(!(try await g.generateDraft(Self.request(.draft))).isEmpty)
+            #expect(try await Self.lastSnapshot(chat.respond(to: "Q", maxResponseTokens: nil)) == FakeChatSession.answer)
         case .refuse:
+            await #expect(throws: LanguageError.refusal) { try await g.generate(Self.request(), guard: .standard) }
+            await #expect(throws: LanguageError.refusal) { try await g.generateDraft(Self.request(.draft)) }
             await #expect(throws: LanguageError.refusal) {
-                try await p.generator().generate(Self.request(), guard: .standard)
+                _ = try await Self.lastSnapshot(chat.respond(to: "Q", maxResponseTokens: nil))
             }
         case .fail:
+            await #expect(throws: FakeLanguageProvider.failure) { try await g.generate(Self.request(), guard: .standard) }
+            await #expect(throws: FakeLanguageProvider.failure) { try await g.generateDraft(Self.request(.draft)) }
             await #expect(throws: FakeLanguageProvider.failure) {
-                try await p.generator().generateDraft(Self.request(.draft))
+                _ = try await Self.lastSnapshot(chat.respond(to: "Q", maxResponseTokens: nil))
             }
         case .loop:
-            let result = try await p.generator().generate(Self.request(), guard: .standard)
+            let result = try await g.generate(Self.request(), guard: .standard)
             #expect(result.repetition == .sentence)
-            await #expect(throws: LanguageError.repetition) { try await p.generator().generateDraft(Self.request(.draft)) }
+            await #expect(throws: LanguageError.repetition) { try await g.generateDraft(Self.request(.draft)) }
+            #expect(p.chatReply == .loop)
+            var seen = 0
+            for try await snapshot in chat.respond(to: "Q", maxResponseTokens: nil) {
+                seen += 1
+                if RepetitionGuard.standard.check(snapshot) != nil || seen > 10 { break }
+            }
+            #expect(seen == 3)
         case .hold:
-            #expect(p.availability() == .available)
+            #expect(p.chatReply == .hold)
+            let scripted = try #require(g as? ScriptedTextGenerator)
+            let finished = Flag()
+            let call = Task {
+                defer { finished.set() }
+                return try await g.generate(Self.request(), guard: .standard)
+            }
+            try await Self.waitUntil { await scripted.requests.count == 1 }
+            let answer = Task {
+                defer { finished.set() }
+                return try await Self.lastSnapshot(chat.respond(to: "Q", maxResponseTokens: nil))
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(!finished.value)
+            call.cancel()
+            answer.cancel()
+            await #expect(throws: LanguageError.cancelled) { try await call.value }
+            await #expect(throws: LanguageError.cancelled) { try await answer.value }
+        case .ineligible, .notEnabled, .notReady:
+            Issue.record("handled above")
         }
-        #expect(FakeLanguageProvider.Behaviour(rawValue: behaviour.rawValue) == behaviour)
     }
 
     @Test func chatStreamsTheFixedAnswerInFourSnapshots() async throws {
@@ -156,6 +261,48 @@ import TranscribeFakes
         #expect(seen == 3)
         #expect(looping.exchanges.isEmpty)
     }
+
+    @Test func aStoppedAnswerIsNotAFinishedExchange() async throws {
+        let session = FakeChatSession(instructions: "Answer from the transcript.")
+        let before = try await session.transcriptTokens()
+        var seen: [String] = []
+        for try await snapshot in session.respond(to: "What was decided?", maxResponseTokens: nil) {
+            seen.append(snapshot)
+            break
+        }
+        #expect(seen.count == 1 && seen[0] != FakeChatSession.answer)
+        #expect(session.exchanges.isEmpty)
+        #expect(try await session.transcriptTokens() == before)
+        #expect(session.questions == ["What was decided?"])
+        // Read to the end, the same answer is a finished exchange.
+        #expect(try await Self.lastSnapshot(session.respond(to: "Again?", maxResponseTokens: nil))
+                == FakeChatSession.answer)
+        #expect(session.exchanges == [ChatExchange(question: "Again?", answer: FakeChatSession.answer)])
+        #expect(try await session.transcriptTokens() > before)
+    }
+
+    // MARK: Helpers
+
+    static func lastSnapshot(_ stream: AsyncThrowingStream<String, any Error>) async throws -> String? {
+        var last: String?
+        for try await snapshot in stream { last = snapshot }
+        return last
+    }
+
+    /// Polls `condition` every 10 ms for up to 5 s.
+    static func waitUntil(_ condition: @Sendable () async -> Bool) async throws {
+        for _ in 0..<500 {
+            if await condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        Issue.record("condition never held")
+    }
+}
+
+private final class Flag: Sendable {
+    private let state = Mutex(false)
+    func set() { state.withLock { $0 = true } }
+    var value: Bool { state.withLock { $0 } }
 }
 
 private final class ChangeCount: Sendable {

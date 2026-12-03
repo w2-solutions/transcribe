@@ -21,10 +21,12 @@ public struct TranscriptChunk: Sendable, Equatable {
 /// - after the first count of a pack estimated at half the budget or more, the ratio becomes the measured one × 1.05
 ///   and the rest is packed again with it (that pack, when counted over the budget, is packed again too, rather
 ///   than split); a smaller pack (a short first turn before a long one) would measure mostly the prompt's fixed part;
-/// - a turn longer than the budget is split at sentence ends, else at words, and every part keeps the speaker.
+/// - a turn longer than the budget is split at sentence ends, else at words, and every part keeps the speaker; a
+///   word longer than the room (a URL, a pasted blob) is cut into pieces of characters.
 ///
 /// It never crosses a turn: every line ends up whole in exactly one chunk, or split into parts that follow each other,
-/// in order. Throws `LanguageError.contextExceeded` when one word alone does not fit, and whatever the counter throws.
+/// in order. Throws `LanguageError.contextExceeded` only when a part of one word is still counted over the budget
+/// (the counter disagrees with every estimate, or the speaker's name alone fills it), and whatever the counter throws.
 public struct TranscriptChunker: Sendable {
     public static let startRatio = 0.30
     /// The measured ratio is raised by this much, so the next estimates err on the large side.

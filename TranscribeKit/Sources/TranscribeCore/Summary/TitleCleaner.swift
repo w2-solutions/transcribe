@@ -1,18 +1,21 @@
 import Foundation
 
-/// Tidies a title a model wrote (`summaries-engine.md` "Summarising"): the first non-empty line only, a leading
-/// "Title:" label, Markdown markers and a bullet removed, surrounding quotes removed (straight, curly, guillemets,
-/// backticks; also when unbalanced), trailing punctuation removed, whitespace collapsed. A trailing `?` stays: a
-/// question can be a fair title. Returns nil when nothing is left. Length limits are `RecordingSummary.limited()`'s.
+/// Tidies a title a model wrote (`summaries-engine.md` "Summarising"): the first non-empty line only (the next one
+/// when the first is only a "Title" label), a leading "Title:" label, Markdown markers and a bullet removed,
+/// surrounding quotes removed (straight, curly, guillemets, backticks; also when unbalanced), trailing punctuation
+/// removed, whitespace collapsed. A trailing `?` stays: a question can be a fair title. Returns nil when nothing is
+/// left. Length limits are `RecordingSummary.limited()`'s.
 public enum TitleCleaner {
     private static let quotes: Set<Character> = ["\"", "'", "`", "“", "”", "‘", "’", "«", "»", "„", "‚", "‹", "›", "「", "」"]
     private static let trailing: Set<Character> = [".", ",", ";", ":", "!", "…", "-", "–", "—", "。", "、"]
     private static let markers: Set<Character> = ["*", "_", "#"]
 
     public static func clean(_ raw: String) -> String? {
-        let line = raw.split(whereSeparator: \.isNewline)
+        let lines = raw.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first(where: { !stripMarkers($0).isEmpty }) ?? ""
+            .filter { !stripMarkers($0).isEmpty }
+        // A label on its own line ("**Title**", "## Title", "Title:") puts the title on the next line.
+        let line = (lines.first.map(isLabelOnly) == true ? lines.dropFirst().first : lines.first) ?? ""
         var s = stripMarkers(line)
         s = stripLabel(s)
         s = stripBullet(s)
@@ -34,6 +37,15 @@ public enum TitleCleaner {
         while let first = t.first, markers.contains(first) || first.isWhitespace { t.removeFirst() }
         while let last = t.last, markers.contains(last) || last.isWhitespace { t.removeLast() }
         return String(t)
+    }
+
+    /// "Title", "**Title:**", "## Title", "Title -": the label alone, with nothing after it.
+    private static func isLabelOnly(_ line: String) -> Bool {
+        var t = Substring(stripMarkers(line).lowercased())
+        while let last = t.last, [":", "-", "–", "—"].contains(last) || markers.contains(last) || last.isWhitespace {
+            t.removeLast()
+        }
+        return t == "title"
     }
 
     /// "Title: x", "TITLE - x" → "x".

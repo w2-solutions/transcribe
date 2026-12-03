@@ -125,11 +125,37 @@ import Testing
         #expect(chunker.ratio > 0.5)
     }
 
-    @Test func aWordThatCannotFitThrows() async {
+    /// A word longer than the room (a URL, a pasted blob) is cut into pieces of characters, so a summary of a
+    /// transcript holding one is not refused.
+    @Test func aWordLongerThanTheBudgetIsCutIntoPieces() async throws {
+        let blob = String((0..<5_000).map { i in Character(UnicodeScalar(UInt8(97 + i % 26))) })
+        let lines = [Line(speaker: "Liam", text: "Here is the link."), Line(speaker: "Karan", text: blob),
+                     Line(speaker: "Liam", text: "Thanks.")]
+        let budget = 400
+        let counter = PromptCounter()
+        var chunker = TranscriptChunker()
+        let chunks = try await chunker.chunk(lines, budget: budget, count: counter.count)
+
+        let all = chunks.flatMap(\.lines)
+        #expect(all.first == lines[0])
+        #expect(all.last == lines[2])
+        let pieces = Array(all.dropFirst().dropLast())
+        #expect(pieces.count >= 4)
+        #expect(pieces.allSatisfy { $0.speaker == "Karan" })
+        #expect(pieces.map(\.text).joined() == blob)
+        for chunk in chunks {
+            #expect(chunk.tokens <= budget)
+            #expect(chunk.tokens == PromptCounter.tokens(chunk.text))
+        }
+    }
+
+    /// Throws only when a piece of one word is still counted over the budget: the counter disagrees with every
+    /// estimate, or the speaker's name alone fills the budget.
+    @Test func aPieceThatCannotFitThrowsContextExceeded() async {
         var chunker = TranscriptChunker()
         let line = Line(speaker: "Karan", text: String(repeating: "x", count: 50))
-        await #expect(throws: LanguageError.self) {
-            // The counter says every prompt is far over: halving runs out at one word.
+        await #expect(throws: LanguageError.contextExceeded(limit: 10, used: 1_000)) {
+            // The counter says every prompt is far over: cutting runs out at one character.
             _ = try await chunker.chunk([line], budget: 10, count: { _ in 1_000 })
         }
     }

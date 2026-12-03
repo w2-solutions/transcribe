@@ -124,14 +124,36 @@ public enum SummaryTextParser {
         "none identified", "not applicable",
     ]
 
-    /// "None.", "N/A", "No decisions were made", "No action items."
+    /// Words that may stand between "no" and the list's noun ("No key points", "No further action items").
+    private static let noneQualifiers: Set<String> = [
+        "key", "main", "major", "further", "specific", "clear", "formal", "firm", "other", "new", "concrete",
+    ]
+    /// The nouns of an empty list, as whole words.
+    private static let noneNouns: Set<String> = ["decision", "decisions", "action", "actions", "point", "points",
+                                                 "item", "items", "step", "steps"]
+    /// The only words that may follow the noun in an empty-list line ("were made in this meeting").
+    private static let noneFiller: Set<String> = [
+        "was", "were", "have", "has", "had", "been", "made", "agreed", "reached", "noted", "recorded", "identified",
+        "mentioned", "discussed", "taken", "assigned", "raised", "given", "set", "specified", "upon", "on", "in",
+        "at", "during", "this", "the", "conversation", "meeting", "call", "discussion", "yet", "so", "far",
+    ]
+
+    /// "None.", "N/A", "No decisions were made", "No action items.", "No next steps": "no", qualifiers, the list's
+    /// noun as whole words, and nothing after it but filler. "No appointments before 9 am" and "No change to the
+    /// action plan" are real items and stay.
     private static func isNone(_ item: String) -> Bool {
         let t = stripMarkers(Substring(item)).lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!;:-–— ").union(.whitespaces))
         if noneWords.contains(t) || t.isEmpty { return true }
-        let words = t.split(whereSeparator: { $0.isWhitespace })
-        guard words.first == "no", words.count <= 6 else { return false }
-        return ["decision", "action", "point", "item"].contains { t.contains($0) }
+        let words = t.split(whereSeparator: { !$0.isLetter && $0 != "'" }).map(String.init)
+        guard words.first == "no" else { return false }
+        var rest = words.dropFirst().drop(while: { noneQualifiers.contains($0) })
+        if rest.first == "next", rest.dropFirst().first.map({ $0 == "step" || $0 == "steps" }) == true {
+            rest = rest.dropFirst()
+        }
+        let nouns = rest.prefix(while: { noneNouns.contains($0) })
+        guard !nouns.isEmpty, nouns.count <= 2 else { return false }
+        return rest.dropFirst(nouns.count).allSatisfy { noneFiller.contains($0) }
     }
 
     private static func stripMarkers(_ s: Substring) -> String {

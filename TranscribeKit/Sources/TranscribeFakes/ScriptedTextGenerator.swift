@@ -31,8 +31,10 @@ public actor ScriptedTextGenerator: TextGenerating {
     /// model's would.
     public nonisolated let enforcesContext: Bool
     private let responder: Responder
-    private let callDelay: Duration
-    private let snapshotDelay: Duration
+    /// How long each call waits before it takes its reply (it counts as in flight while it waits).
+    public nonisolated let callDelay: Duration
+    /// How long each snapshot takes to arrive.
+    public nonisolated let snapshotDelay: Duration
     private let wordsPerSnapshot: Int
     private var queue: [ScriptedReply] = []
 
@@ -44,7 +46,8 @@ public actor ScriptedTextGenerator: TextGenerating {
     public private(set) var countedInstructions: [String] = []
     /// Per plain-text call that streamed, how many snapshots the guard read before it returned.
     public private(set) var snapshotsDelivered: [Int] = []
-    /// Peak number of calls running at once.
+    /// Peak number of calls running at once, counted from the moment a call starts (its call delay included) until
+    /// it returns or throws.
     public private(set) var maxInFlight = 0
     private var inFlight = 0
 
@@ -83,9 +86,10 @@ public actor ScriptedTextGenerator: TextGenerating {
 
     public func generate(_ request: GenerationRequest,
                          guard repetitionGuard: RepetitionGuard) async throws -> GenerationResult {
+        enter()
+        defer { inFlight -= 1 }
         do {
             let reply = try await begin(request, guided: false)
-            defer { inFlight -= 1 }
             let snapshots: [String]
             switch reply {
             case .text(let text): snapshots = Self.snapshots(of: text, wordsPerSnapshot: wordsPerSnapshot)
@@ -110,9 +114,10 @@ public actor ScriptedTextGenerator: TextGenerating {
     }
 
     public func generateDraft(_ request: GenerationRequest) async throws -> SummaryDraftValue {
+        enter()
+        defer { inFlight -= 1 }
         do {
             let reply = try await begin(request, guided: true)
-            defer { inFlight -= 1 }
             switch reply {
             case .draft(let draft): return draft
             case .fail(let error): throw error
@@ -126,8 +131,13 @@ public actor ScriptedTextGenerator: TextGenerating {
 
     // MARK: Calls
 
+    /// Counts a call as in flight; the caller's `defer` ends it, whatever the call throws.
+    private func enter() {
+        inFlight += 1
+        maxInFlight = max(maxInFlight, inFlight)
+    }
+
     /// Records the request, waits the call delay, checks the context and guided support, then takes the reply.
-    /// On success the call counts as in flight until the caller's `defer`.
     private func begin(_ request: GenerationRequest, guided: Bool) async throws -> ScriptedReply {
         requests.append(request)
         if callDelay > .zero { try await Task.sleep(for: callDelay) }
@@ -137,10 +147,7 @@ public actor ScriptedTextGenerator: TextGenerating {
             let used = tokens(in: request.instructions) + tokens(in: request.prompt) + (request.maxResponseTokens ?? 0)
             if used > info.contextSize { throw LanguageError.contextExceeded(limit: info.contextSize, used: used) }
         }
-        let reply = queue.isEmpty ? responder(request) : queue.removeFirst()
-        inFlight += 1
-        maxInFlight = max(maxInFlight, inFlight)
-        return reply
+        return queue.isEmpty ? responder(request) : queue.removeFirst()
     }
 
     private static func holdUntilCancelled() async throws -> Never {

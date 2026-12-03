@@ -114,12 +114,33 @@ import Testing
         - N/A
         - No action items were agreed.
         - No one objected, so Liam books the room
+        - No further actions.
+        - **No next steps were identified in this meeting.**
         POINTS: No decisions were made
         """
         let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
         #expect(draft.decisions.isEmpty)
         #expect(draft.keyPoints.isEmpty)
         #expect(draft.actionItems == [.init(text: "No one objected, so Liam books the room")])
+    }
+
+    /// Short items that start with "No" and hold a list noun inside another word, or beside other words, are real.
+    @Test func realItemsThatStartWithNoAreKept() throws {
+        let text = """
+        OVERVIEW: Talk.
+        DECISIONS:
+        - No appointments before 9 am
+        - No transactions over $5,000 without approval
+        - No change to the action plan
+        - No items over $50 without a receipt
+        POINTS:
+        - No appointment needed for the visit
+        - No action plan yet for the site
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.decisions == ["No appointments before 9 am", "No transactions over $5,000 without approval",
+                                    "No change to the action plan", "No items over $50 without a receipt"])
+        #expect(draft.keyPoints == ["No appointment needed for the visit", "No action plan yet for the site"])
     }
 
     @Test func textOnTheLabelLineOrAfterIt() throws {

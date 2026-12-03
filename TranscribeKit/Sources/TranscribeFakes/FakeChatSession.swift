@@ -5,7 +5,7 @@ import TranscribeCore
 /// The scripted `ChatSessioning` (`summaries-engine.md` "Targets"; `summaries-ui.md` "Seeds and hooks"). Its answer
 /// is fixed and streams in `snapshotCount` growing snapshots; `Reply` scripts a refusal, a loop, a failure or an
 /// answer that never ends. Tokens are 1 per 4 characters, rounded up. It records the questions asked and every
-/// finished exchange; nothing is saved.
+/// finished exchange (one whose last snapshot the consumer took); nothing is saved.
 public final class FakeChatSession: ChatSessioning {
     public enum Reply: Sendable, Equatable {
         case answer(String)
@@ -62,42 +62,40 @@ public final class FakeChatSession: ChatSessioning {
         return Self.tokens(in: instructions) + carried
     }
 
+    /// Snapshots are made on demand, one per read (nothing is buffered ahead of the consumer), so a slow reader or
+    /// an endless `.loop` never piles up text. The exchange is recorded only when the consumer takes the answer's
+    /// last snapshot: a stopped answer is never in `exchanges` or `transcriptTokens()`.
     public func respond(to question: String, maxResponseTokens: Int?) -> AsyncThrowingStream<String, any Error> {
         state.withLock { $0.questions.append(question) }
         let reply = reply
-        let count = snapshotCount
         let delay = snapshotDelay
-        return AsyncThrowingStream { continuation in
-            let task = Task { [weak self] in
-                do {
-                    switch reply {
-                    case .answer(let text):
-                        for snapshot in Self.snapshots(of: text, count: count) {
-                            if delay > .zero { try await Task.sleep(for: delay) }
-                            try Task.checkCancellation()
-                            continuation.yield(snapshot)
-                        }
-                        self?.state.withLock { $0.exchanges.append(ChatExchange(question: question, answer: text)) }
-                        continuation.finish()
-                    case .fail(let error):
-                        continuation.finish(throwing: error)
-                    case .loop:
-                        var text = ""
-                        while true {
-                            if delay > .zero { try await Task.sleep(for: delay) } else { await Task.yield() }
-                            try Task.checkCancellation()
-                            text += (text.isEmpty ? "" : " ") + Self.loopSentence
-                            continuation.yield(text)
-                        }
-                    case .hold:
-                        while true { try await Task.sleep(for: .seconds(3_600)) }
+        let snapshots: [String]
+        if case .answer(let text) = reply { snapshots = Self.snapshots(of: text, count: snapshotCount) } else { snapshots = [] }
+        let progress = ChatProgress()
+        return AsyncThrowingStream(unfolding: { [self] in
+            do {
+                switch reply {
+                case .answer(let text):
+                    if delay > .zero { try await Task.sleep(for: delay) }
+                    try Task.checkCancellation()
+                    guard let (next, isLast) = progress.take(from: snapshots) else { return nil }
+                    if isLast {
+                        state.withLock { $0.exchanges.append(ChatExchange(question: question, answer: text)) }
                     }
-                } catch {
-                    continuation.finish(throwing: LanguageError(error))
+                    return next
+                case .fail(let error):
+                    throw error
+                case .loop:
+                    if delay > .zero { try await Task.sleep(for: delay) }
+                    try Task.checkCancellation()
+                    return progress.append(Self.loopSentence)
+                case .hold:
+                    while true { try await Task.sleep(for: .seconds(3_600)) }
                 }
+            } catch {
+                throw LanguageError(error)
             }
-            continuation.onTermination = { _ in task.cancel() }
-        }
+        })
     }
 
     /// `text` in `count` growing snapshots, split on words; the last is `text` itself.
@@ -110,4 +108,26 @@ public final class FakeChatSession: ChatSessioning {
     }
 
     static func tokens(in text: String) -> Int { (text.count + 3) / 4 }
+}
+
+/// How far one answer has been read: the snapshots taken, or the loop's text so far.
+private final class ChatProgress: Sendable {
+    private let state = Mutex((taken: 0, text: ""))
+
+    /// The next snapshot and whether it is the last, or nil when all were taken.
+    func take(from snapshots: [String]) -> (String, Bool)? {
+        state.withLock { s in
+            guard s.taken < snapshots.count else { return nil }
+            s.taken += 1
+            return (snapshots[s.taken - 1], s.taken == snapshots.count)
+        }
+    }
+
+    /// The text with one more sentence.
+    func append(_ sentence: String) -> String {
+        state.withLock { s in
+            s.text += (s.text.isEmpty ? "" : " ") + sentence
+            return s.text
+        }
+    }
 }
