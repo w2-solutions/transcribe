@@ -132,11 +132,13 @@ extension SyncSuites {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }
             heartbeat(t.a).noteLaunch()
-            heartbeat(t.b).noteLaunch()
+            heartbeat(t.b).setSummarizer(.ready, model: "apple.core3")   // B, the Mac, makes summaries
             await t.settleBoth()
             let (a, b) = (try name(t.a), try name(t.b))
             let tags = (await tag(t.cloud, a), await tag(t.cloud, b))
             #expect(tags.0 != nil && tags.1 != nil)
+            let makingB = SummaryWait.making(DeviceInfo(id: try id(t.b), platform: .mac,
+                                                        activeAt: try #require(row(t.b, try id(t.b))).activeAt))
 
             // A fresh join: C (a second Mac) has its own row before sync is on.
             let c = try FakeDevice("C", cloud: t.cloud, channel: CaptureChannel.mac, clock: t.a.clock)
@@ -148,6 +150,7 @@ extension SyncSuites {
             #expect(await tag(t.cloud, a) == tags.0)
             #expect(await tag(t.cloud, b) == tags.1)
             expectDevicesConverged([t.a, t.b, c])
+            #expect(try c.store.summaryWait(here: .unsupported, syncOn: true) == makingB)
 
             // C's copies of A and B go stale (as they do when those devices write while C is asleep).
             for other in [t.a, t.b] { try #require(row(c, try id(other))).appVersion = "stale" }
@@ -162,6 +165,10 @@ extension SyncSuites {
             #expect(c.pending == 0)
             #expect(await tag(t.cloud, a) == tags.0)
             #expect(await tag(t.cloud, b) == tags.1)
+            // C still holds B's row, but B is not a device of account-2: nobody there makes the summary.
+            #expect(row(c, try id(t.b)) != nil)
+            #expect(try c.store.summaryWait(here: .unsupported, syncOn: true) == .noDevice)
+            #expect(try c.store.summaryWait(here: .unsupported, syncOn: false) == .needsSync)
 
             // Remove iCloud Copy, then on again: A's zone starts empty and gets only A's own record back.
             #expect(try t.b.store.deviceRow(try id(t.a)) != nil)
@@ -178,6 +185,9 @@ extension SyncSuites {
             await t.a.sync.syncNow()
             #expect(t.a.sync.status == .paused(.zoneRemoved))
             #expect(t.a.stateRows().isEmpty)
+            // B's row from before the removal is not waited for until B's record is in the zone again.
+            #expect(row(t.a, try id(t.b)) != nil)
+            #expect(try t.a.store.summaryWait(here: .unsupported, syncOn: true) == .noDevice)
             var stale = try #require(deviceRows(t.a)[a])
             stale["appVersion"] = .string("0.4.9")
             stale[SyncSchema.versionField] = .int(1)
@@ -189,6 +199,7 @@ extension SyncSuites {
             #expect(row(t.a, try id(t.a))?.appVersion == "0.5.0")
             #expect(row(t.b, try id(t.a))?.appVersion == "0.5.0")   // B's stale copy took the server's
             expectDevicesConverged(t.devices)
+            #expect(try t.a.store.summaryWait(here: .unsupported, syncOn: true) == makingB)
         }
 
         // MARK: Cadence
@@ -215,7 +226,9 @@ extension SyncSuites {
 
             d.clock.advance(59 * 60)
             #expect(!beat.tick())
-            d.clock.advance(61)
+            d.clock.advance(60)                              // exactly an hour: not over
+            #expect(!beat.tick())
+            d.clock.advance(1)
             #expect(beat.tick())                             // over an hour
             #expect(activeAt() == d.clock.date)
 
@@ -237,6 +250,41 @@ extension SyncSuites {
             #expect(row(d, id)?.kind == CaptureChannel.ipad)
             #expect(row(d, id)?.createdAt == created)
             #expect(d.count(LibraryDevice.self) == 1)
+        }
+
+        /// Two Macs cloned with Migration Assistant share an install id and so one record. A fetch replaces each one's
+        /// row with the other's values; that alone never makes a heartbeat write again, so with both running and
+        /// ticking every 60 s the record is written on the age rules (about hourly), not at every tick.
+        @Test func clonedMacsWriteTheirSharedRecordOnTheCadence() async throws {
+            let cloud = FakeCloud()
+            let old = try FakeDevice("Clone", cloud: cloud, channel: CaptureChannel.mac)
+            let new = try FakeDevice("Clone", cloud: cloud, channel: CaptureChannel.mac, clock: old.clock)
+            defer { old.cleanup(); new.cleanup() }
+            #expect(old.store.deviceRecordID == new.store.deviceRecordID && old.store.deviceRecordID != nil)
+            let onOld = heartbeat(old, version: "0.5.0"), onNew = heartbeat(new, version: "0.5.1")
+            await old.sync.enable()
+            await new.sync.enable()
+            #expect(onOld.noteLaunch())
+            await settle([old, new])
+            #expect(onNew.noteLaunch())                      // the row from the other Mac differs: written at launch
+            await settle([old, new])
+            #expect(old.store.deviceRecordID.flatMap { row(old, $0) }?.appVersion == "0.5.1")   // took the server's
+
+            let start = await cloud.sequence(account: Self.account)
+            var writes = (old: 0, new: 0)
+            for _ in 0..<120 {                               // two hours of 60 s ticks on both Macs
+                old.clock.advance(60)
+                if onOld.tick() { writes.old += 1 }
+                if onNew.tick() { writes.new += 1 }
+                await settle([old, new])
+            }
+            #expect(writes.old <= 2 && writes.new <= 2, "\(writes)")
+            #expect(writes.old + writes.new >= 1)            // still written at least hourly
+            #expect(await cloud.sequence(account: Self.account) - start <= 8)
+
+            // A change of what one Mac can do is still written at once.
+            #expect(onOld.setSummarizer(.ready, model: "apple.core3"))
+            #expect(!onOld.setSummarizer(.ready, model: "apple.core3"))
         }
 
         @Test func noInstallIDNoRecord() async throws {

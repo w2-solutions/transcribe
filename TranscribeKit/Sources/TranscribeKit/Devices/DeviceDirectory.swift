@@ -118,8 +118,20 @@ public extension LibraryStore {
     }
 
     /// Who the user waits for on this device (`DeviceDirectory.summaryWait`), from the stored rows.
+    ///
+    /// While sync is on, another device's row counts only when its record came from the current account's zone since
+    /// sync last joined: its `dv.<id>` state row holds the server's system fields. A row left from a previous account
+    /// (an account merge) or from before Remove iCloud Copy stays in the store (rows are never deleted) but is not a
+    /// device of this library now, so it is not waited for. It counts again once the record arrives in the zone.
     func summaryWait(here: SummarizerState, syncOn: Bool) throws -> SummaryWait {
-        DeviceDirectory.summaryWait(here: here, syncOn: syncOn, devices: try libraryDevices(), selfID: deviceRecordID,
-                                    now: clock.now)
+        var devices = try libraryDevices()
+        if syncOn {
+            let raw = SyncRecordType.device.rawValue
+            let synced = Set(try context.fetch(FetchDescriptor<SyncRecordState>(predicate: #Predicate { $0.typeRaw == raw }))
+                .filter { $0.systemFields != nil }.map(\.entityID))
+            devices = devices.filter { $0.id == deviceRecordID || synced.contains($0.id) }
+        }
+        return DeviceDirectory.summaryWait(here: here, syncOn: syncOn, devices: devices, selfID: deviceRecordID,
+                                           now: clock.now)
     }
 }

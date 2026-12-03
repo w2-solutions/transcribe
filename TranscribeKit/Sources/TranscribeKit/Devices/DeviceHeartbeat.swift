@@ -6,7 +6,8 @@ import TranscribeCore
 /// Keeps this device's own `LibraryDevice` row (the `Device` record) current, on a cadence (`summaries.md` "Cadence"):
 ///
 /// - at once when no row exists, or when its `kind`, `appVersion`, `summarizer` or `summaryModel` differ from this
-///   device's (any call, `setSummarizer` included);
+///   device's (any call, `setSummarizer` included; after this heartbeat's first write, compared with what it last
+///   wrote, so a row a fetch overwrote, as with two cloned Macs, waits for the age rules);
 /// - at launch and on coming to the front when its `activeAt` is over 15 minutes old;
 /// - at a Mac poll tick when it is over 1 hour old.
 ///
@@ -58,21 +59,46 @@ public final class DeviceHeartbeat {
         return beat(ifOlderThan: nil)
     }
 
+    /// The values this heartbeat last wrote, kept in memory.
+    private struct Values: Equatable {
+        var kind: String, appVersion: String, summarizerRaw: String, summaryModel: String?
+    }
+    private var current: Values {
+        Values(kind: kind, appVersion: appVersion, summarizerRaw: summarizer.rawValue, summaryModel: summaryModel)
+    }
+    private var lastWritten: Values?
+
     /// Writes the row when it is missing or differs, or when its `activeAt` is older than `age` (nil: never for age
     /// alone). Returns whether it wrote.
+    ///
+    /// Once this heartbeat has written, "differs" means this device's values changed since that write, not that the
+    /// stored row differs: two Macs cloned with Migration Assistant share one record, and a fetch replaces this Mac's
+    /// row with the other Mac's values. Comparing with the row would then write again at every 60 s tick on both, so
+    /// the record (and a silent push to every device) would change about once a minute. A row a fetch overwrote is
+    /// written again only on the age rules. Before the first write of this run the row is compared, so an update (a new
+    /// app version) is written at launch.
     private func beat(ifOlderThan age: TimeInterval?) -> Bool {
         guard let id = store.deviceRecordID else { return false }
         let now = store.clock.now
         let row = try? store.deviceRow(id)
-        let differs = row.map {
-            $0.kind != kind || $0.appVersion != appVersion || $0.summarizerRaw != summarizer.rawValue
-                || $0.summaryModel != summaryModel
-        } ?? true
+        let values = current
+        let differs: Bool
+        if row == nil {
+            differs = true
+        } else if let lastWritten {
+            differs = lastWritten != values
+        } else {
+            differs = row.map {
+                Values(kind: $0.kind, appVersion: $0.appVersion, summarizerRaw: $0.summarizerRaw,
+                       summaryModel: $0.summaryModel) != values
+            } ?? true
+        }
         let old = age.map { a in row.map { now.timeIntervalSince($0.activeAt) > a } ?? true } ?? false
         guard differs || old else { return false }
         do {
             try store.writeDeviceRow(id: id, kind: kind, appVersion: appVersion, summarizer: summarizer,
                                      summaryModel: summaryModel, now: now)
+            lastWritten = values
             log.notice("Device record written (\(self.summarizer.rawValue, privacy: .public))")
             return true
         } catch {
