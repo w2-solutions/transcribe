@@ -8,12 +8,13 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV6() {
+    @Test func migrationPlanListsV1ToV7() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 6)
+        #expect(schemas.count == 7)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
-                && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self)
-        #expect(TranscribeMigrationPlan.stages.count == 5)
+                && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self
+                && schemas[6] == TranscribeSchemaV7.self)
+        #expect(TranscribeMigrationPlan.stages.count == 6)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -34,12 +35,17 @@ struct SchemaTests {
         #expect(TranscribeSchemaV6.versionIdentifier == Schema.Version(6, 0, 0))
         #expect(TranscribeSchemaV6.models.count == 9)
         #expect(Set(TranscribeSchemaV6.models.map { String(describing: $0) }) == v4Names)
+        // V7 adds the dictation word list.
+        #expect(TranscribeSchemaV7.versionIdentifier == Schema.Version(7, 0, 0))
+        #expect(TranscribeSchemaV7.models.count == 10)
+        #expect(Set(TranscribeSchemaV7.models.map { String(describing: $0) }) == v4Names.union(["DictationWord"]))
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV6.Recording.self && VoiceNegative.self == TranscribeSchemaV6.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV6.SyncRecordState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV6.RecordingSpeaker.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV6.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV6.VoiceGroupLabel.self)
-        #expect(Folder.self == TranscribeSchemaV6.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV6.Folder.self)
+        #expect(Recording.self == TranscribeSchemaV7.Recording.self && VoiceNegative.self == TranscribeSchemaV7.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV7.SyncRecordState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV7.RecordingSpeaker.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV7.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV7.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV7.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV7.Folder.self)
+        #expect(DictationWord.self == TranscribeSchemaV7.DictationWord.self)
     }
 
     /// Samples added at the same moment (a seed, a merge) keep one order on every draw: by id.

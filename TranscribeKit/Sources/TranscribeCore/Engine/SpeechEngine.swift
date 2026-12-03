@@ -160,6 +160,11 @@ public protocol SpeechEngine: Sendable {
     // Post-processing, always one after the other
     func transcribe(_ audio: URL, language: LanguageHint,
                     progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord]
+    /// Dictation's transcription: the same, rescored towards `vocabulary` when this engine can (the Mac's real engine
+    /// once its keyword model has loaded). An empty vocabulary is the plain transcription. The default ignores the
+    /// vocabulary.
+    func transcribe(_ audio: URL, language: LanguageHint, vocabulary: [VocabularyTerm],
+                    progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord]
     func separateSpeakers(_ audio: URL,
                           progress: @escaping @Sendable (Double) -> Void) async throws -> SpeakerSeparation
     /// One normalised vector per span, same order. Spans must be inside the file.
@@ -173,6 +178,12 @@ public extension SpeechEngine {
     /// Engines without always-on (test doubles).
     func startAlwaysOn(_ request: AlwaysOnRequest) async throws -> any AlwaysOnCapture {
         throw EngineError.sourceUnavailable
+    }
+
+    /// Engines without word boosting (test doubles): the plain transcription.
+    func transcribe(_ audio: URL, language: LanguageHint, vocabulary: [VocabularyTerm],
+                    progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
+        try await transcribe(audio, language: language, progress: progress)
     }
 
     /// Engines without stage reporting (test doubles): the plain prepare, no events.

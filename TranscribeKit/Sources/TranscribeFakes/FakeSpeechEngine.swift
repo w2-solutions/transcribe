@@ -253,6 +253,15 @@ public actor FakeSpeechEngine: SpeechEngine {
         return script.behaviour == .noSpeech ? [] : script.words
     }
 
+    /// Dictation with a word list: for a dictation file, every word that is one of a term's aliases becomes the term
+    /// (`FakeScript.boosted`); any other file is the plain transcription. One "transcribe" call either way.
+    public func transcribe(_ audio: URL, language: LanguageHint, vocabulary: [VocabularyTerm],
+                           progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
+        let words = try await transcribe(audio, language: language, progress: progress)
+        guard audio.lastPathComponent.hasPrefix(DictationFiles.prefix) else { return words }
+        return FakeScript.boosted(words, towards: vocabulary)
+    }
+
     public func separateSpeakers(_ audio: URL,
                                  progress: @escaping @Sendable (Double) -> Void) async throws -> SpeakerSeparation {
         enter("separateSpeakers"); defer { leave() }

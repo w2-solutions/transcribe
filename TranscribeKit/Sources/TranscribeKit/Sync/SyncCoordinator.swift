@@ -64,6 +64,8 @@ public final class SyncCoordinator {
     @ObservationIgnored private var starting = false
     /// A fetch succeeded since the last `clearSyncState()` (or launch): the server-truth orphan sweep needs one.
     @ObservationIgnored private(set) var fetchSucceededSinceReset = false
+    /// This run has tried `replayDictationWordsIfNeeded` (successful or not); `run` clears it.
+    @ObservationIgnored private var replayAttempted = false
     /// Counts `noteProblem` calls, so a round can tell whether it went through.
     @ObservationIgnored private var problemCount = 0
     /// Hashes of the projection handed to the transport, by record name, until its send result arrives.
@@ -405,6 +407,9 @@ public final class SyncCoordinator {
     private func run(hash: String, joining: Bool) async {
         defer { audio?.pump() }
         account.pausedReason = nil
+        // With no engine state the transport fetches every record type from the start, dictation words included.
+        if account.engineState == nil { account.dictationWordsReplayed = true }
+        replayAttempted = false
         try? context.save()
         ignoreStateUpdates = false
         deletedZoneItself = false
@@ -433,7 +438,35 @@ public final class SyncCoordinator {
         } catch {
             log.error("Fetch failed: \(String(describing: error), privacy: .public)")
             noteProblem("Couldn't check iCloud for changes: \(error.localizedDescription)")
+            return
         }
+        await replayDictationWordsIfNeeded()
+    }
+
+    /// Dictation word records an older build skipped. A build without them (0.4.1 and earlier) moved both change
+    /// tokens past the records it could not read, so after the update they would never arrive. So once per run, after
+    /// a fetch that went through, while `dictationWordsReplayed` is not set (a row upgraded from V6 whose engine state
+    /// came with it), every word record is fetched from the start of the zone (`SyncTransport.refetchAll`) and goes
+    /// through `handleFetched` and `RemoteApplier` like any fetch.
+    ///
+    /// It reads the account row's marker and the zone's word records. It writes only what applying them writes (the
+    /// words, their own `dw.` state rows, and a merged word queued to go back) and then, after every page was
+    /// applied, the marker. It never touches the engine state, the engine's pending changes, either change token or
+    /// any other state row. A failure leaves the marker unset, so the next run (a relaunch, or sync starting again)
+    /// tries again. It runs only while sync runs: on, past the environment check and the account check, not paused.
+    func replayDictationWordsIfNeeded() async {
+        guard account.dictationWordsReplayed != true, !replayAttempted, running, !crashed, !status.isPaused else { return }
+        replayAttempted = true
+        do {
+            try await transport.refetchAll(.dictationWord)
+        } catch {
+            log.error("Fetching the dictation words an older build skipped failed: \(String(describing: error), privacy: .public). Trying again at the next start")
+            return
+        }
+        guard running, !crashed, !status.isPaused else { return }
+        account.dictationWordsReplayed = true
+        try? context.save()
+        log.notice("Fetched the dictation words an older build skipped")
     }
 
     /// A full scan; queues its result. False when the breaker tripped (sync is then paused).
@@ -856,17 +889,17 @@ public final class SyncCoordinator {
                 applier.merge(server: server, state: rows[id.recordName], effects: &effects)
                 let again = rows[id.recordName]?.pending == .save
                 if again { merged += 1 }
-                log.notice("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) changed on the server: merged\(again ? ", sending again" : "", privacy: .public)")
+                log.notice("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) changed on the server: merged\(again ? ", sending again" : "", privacy: .public)")
             case .unknownItem:
                 // The server no longer has it: delete wins.
                 inFlight.removeValue(forKey: id.recordName)
                 applier.applyDeletion(id, state: rows[id.recordName], effects: &effects)
-                log.notice("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) is gone from the server: deleted here")
+                log.notice("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) is gone from the server: deleted here")
             case .zoneNotFound:
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public): zone not found\(self.deletedZoneItself ? " (deleted here)" : "", privacy: .public)")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public): zone not found\(self.deletedZoneItself ? " (deleted here)" : "", privacy: .public)")
                 if !deletedZoneItself { zoneGone = true }
             case .quotaExceeded:
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public): iCloud quota exceeded")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public): iCloud quota exceeded")
                 quotaFull = true
             case .retryable:
                 // Queued again here: the engine is not relied on to keep it, and the follow-up sends it.
@@ -879,11 +912,11 @@ public final class SyncCoordinator {
                     case .none, .parkedDelete: break
                     }
                 }
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public): not saved, will retry")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public): not saved, will retry")
             case .permanent(_, let message):
                 inFlight.removeValue(forKey: id.recordName)
                 refused.append(message)
-                log.error("\(id.type.rawValue, privacy: .public) \(id.recordName, privacy: .public) was refused: \(message, privacy: .public)")
+                log.error("\(id.type.rawValue, privacy: .public) \(id.logName, privacy: .public) was refused: \(message, privacy: .public)")
                 if let row = rows[id.recordName], row.pending == .save { row.pending = .none }
             }
         }
@@ -932,9 +965,10 @@ public final class SyncCoordinator {
     }
 
     /// Record names for the log, capped so a large batch stays one readable line. Record names hold only a type and
-    /// a UUID, never a name or text.
+    /// a UUID, never a name or text; a dictation word's UUID is derived from the word, so it is redacted
+    /// (`SyncRecordID.logName`).
     static func names(_ ids: [SyncRecordID], limit: Int = 40) -> String {
-        let shown = ids.prefix(limit).map(\.recordName).joined(separator: " ")
+        let shown = ids.prefix(limit).map(\.logName).joined(separator: " ")
         return ids.count > limit ? shown + " … (+\(ids.count - limit))" : shown
     }
 

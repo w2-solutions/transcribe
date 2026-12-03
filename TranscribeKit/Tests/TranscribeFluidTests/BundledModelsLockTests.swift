@@ -38,8 +38,8 @@ struct BundledModelsLockTests {
         func row(_ localPath: String) -> Row? { rows.first { $0.localPath == localPath } }
     }
 
-    static func loadLock() throws -> Lock {
-        let text = try String(contentsOf: lockURL, encoding: .utf8)
+    static func loadLock(at url: URL = lockURL) throws -> Lock {
+        let text = try String(contentsOf: url, encoding: .utf8)
         var lock = Lock()
         for line in text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init) {
             if line.hasPrefix("#") || line.trimmingCharacters(in: .whitespaces).isEmpty { continue }

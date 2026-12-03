@@ -91,10 +91,11 @@ jobs:
           path: BundledModels
           key: models-${{ hashFiles('scripts/models.lock') }}
 
+      # Speech only: the keyword model (scripts/keyword-models.lock) ships in the Mac app alone.
       - name: Fetch the speech models
         run: |
           LOCAL="$HOME/Library/Caches/transcribe-test-models"
-          if [ -d "$LOCAL" ]; then make models FROM="$LOCAL"; else make models; fi
+          if [ -d "$LOCAL" ]; then ./scripts/fetch-models.sh --only speech --from "$LOCAL"; else ./scripts/fetch-models.sh --only speech; fi
 
       - name: Write the API key file
         env:

@@ -430,6 +430,26 @@ enum AX {
         static let privacy = "settings.shortcuts.privacy"
     }
 
+    /// The dictation word list (Mac only): the correction panel behind Edit → Copy Last Dictation…, its consent, and
+    /// the list in Settings → Shortcuts (rows by position in the list).
+    enum DictationWords {
+        static let panel = "dictationWords.panel"
+        static let panelText = "dictationWords.panel.text"
+        static let panelHint = "dictationWords.panel.hint"
+        static let panelCopy = "dictationWords.panel.copy"
+        static let panelCancel = "dictationWords.panel.cancel"
+        static let consent = "dictationWords.consent"
+        static let consentLearn = "dictationWords.consent.learn"
+        static let consentNotNow = "dictationWords.consent.notNow"
+        static let learnToggle = "settings.dictationWords.learn"
+        static func word(_ i: Int) -> String { "settings.dictationWords.word.\(i)" }
+        static func delete(_ i: Int) -> String { "settings.dictationWords.word.\(i).delete" }
+        static let addField = "settings.dictationWords.addField"
+        static let addButton = "settings.dictationWords.add"
+        static let problem = "settings.dictationWords.problem"
+        static let footer = "settings.dictationWords.footer"
+    }
+
     /// The dictation HUD (Mac only).
     enum Dictation {
         static let hud = "dictation.hud"

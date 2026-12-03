@@ -61,12 +61,34 @@ public enum Attributions {
             url: "https://github.com/FluidInference/FluidAudio",
             notes: "On-device speech recognition and speaker separation library by FluidInference (version 0.18.4).",
             licenceText: apache20Text),
+        // Code adapted into TranscribeKit (Dictation/DictationFixes.swift), which both apps link, so both credit it.
+        Attribution(
+            id: "openwhispr",
+            name: "OpenWhispr",
+            licence: "MIT",
+            url: "https://github.com/OpenWhispr/openwhispr",
+            notes: "Dictation app by the OpenWhispr Team. How Transcribe for Mac learns a word from your fix to a "
+                + "dictation is adapted, with changes, from its correction learner.",
+            licenceText: openWhisprLicenceText),
     ]
 
     #if os(macOS)
-    /// The Mac app's updater (Sparkle.framework, embedded in Transcribe.app). The version matches the revision pinned
-    /// in project.yml.
+    /// The keyword model for dictation's word list (BundledKeywordModels/parakeet-ctc-110m-coreml, from the commit in
+    /// scripts/keyword-models.lock), then the updater (Sparkle.framework, embedded in Transcribe.app; the version
+    /// matches the revision pinned in project.yml). The model's card on Hugging Face gives cc-by-4.0, as NVIDIA's
+    /// original does; its README's "Apache 2.0, same as the original NVIDIA model" contradicts both, so it is
+    /// credited under CC-BY-4.0.
     private static let macOnly: [Attribution] = [
+        Attribution(
+            id: "parakeet-ctc-110m",
+            name: "NVIDIA Parakeet TDT-CTC 110M",
+            licence: "CC-BY-4.0",
+            url: "https://huggingface.co/nvidia/parakeet-tdt_ctc-110m",
+            notes: "Speech recognition model by NVIDIA; dictation uses its CTC output to recognise the words in your word "
+                + "list. Converted to Core ML by FluidInference, from "
+                + "https://huggingface.co/FluidInference/parakeet-ctc-110m-coreml; used unmodified otherwise. "
+                + "Licensed under Creative Commons Attribution 4.0 International.",
+            licenceText: nil),
         Attribution(
             id: "sparkle",
             name: "Sparkle",
@@ -82,9 +104,9 @@ public enum Attributions {
 
     /// Ids that must be present (tested).
     public static let requiredIDs: Set<String> = {
-        var ids: Set<String> = ["parakeet", "community-1", "nemotron-3-diarization", "fluidaudio"]
+        var ids: Set<String> = ["parakeet", "community-1", "nemotron-3-diarization", "fluidaudio", "openwhispr"]
         #if os(macOS)
-        ids.insert("sparkle")
+        ids.formUnion(["parakeet-ctc-110m", "sparkle"])
         #endif
         return ids
     }()
@@ -95,8 +117,9 @@ public enum Attributions {
     public static let apache20URL = "https://www.apache.org/licenses/LICENSE-2.0"
     /// OpenMDW License Agreement 1.1 (Linux Foundation).
     public static let openMDW11URL = "https://openmdw.ai/license/1-1/"
-    /// Sparkle's licence at the pinned version (the only MIT-licensed entry).
-    public static let sparkleLicenceURL = "https://github.com/sparkle-project/Sparkle/blob/2.10.1/LICENSE"
+    /// The MIT licence on opensource.org. Several entries are MIT, so the link is the licence itself; each entry's own
+    /// notice, with its copyright lines, is its licence text.
+    public static let mitURL = "https://opensource.org/license/mit"
 
     /// Licences whose full text must ship with the app (Apache-2.0 §4(a); OpenMDW-1.1 "retain a copy of this agreement";
     /// MIT "this permission notice shall be included").
@@ -108,7 +131,7 @@ public enum Attributions {
         case "CC-BY-4.0": ccBy40URL
         case "Apache-2.0": apache20URL
         case "OpenMDW-1.1": openMDW11URL
-        case "MIT": sparkleLicenceURL
+        case "MIT": mitURL
         default: nil
         }
     }
@@ -339,6 +362,31 @@ IN NO EVENT SHALL THE PROVIDERS OF THE MODEL MATERIALS BE LIABLE FOR ANY CLAIM, 
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+"""#
+
+    /// OpenWhispr's LICENSE, verbatim (https://github.com/OpenWhispr/openwhispr/blob/main/LICENSE).
+    public static let openWhisprLicenceText: String = #"""
+MIT License
+
+Copyright (c) 2024 OpenWhispr Team
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 """#
 
     #if os(macOS)

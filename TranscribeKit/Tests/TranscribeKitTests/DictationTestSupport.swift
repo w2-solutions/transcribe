@@ -130,6 +130,7 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
     let transcribeGate: AsyncGate?
     let failPrepare: Bool
     private let started = Mutex<[SpyLiveRecording]>([])
+    private let receivedVocabularies = Mutex<[[VocabularyTerm]]>([])
 
     init(base: FakeSpeechEngine, startGate: AsyncGate? = nil, prepareGate: AsyncGate? = nil,
          transcribeGate: AsyncGate? = nil, failPrepare: Bool = false) {
@@ -138,6 +139,8 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
     }
 
     var sessions: [SpyLiveRecording] { started.withLock { $0 } }
+    /// The word list of every vocabulary transcription, in order.
+    var vocabularies: [[VocabularyTerm]] { receivedVocabularies.withLock { $0 } }
 
     var info: EngineInfo { base.info }
     func modelStatus() async -> ModelStatus { await base.modelStatus() }
@@ -159,6 +162,12 @@ final class DictationSpyEngine: SpeechEngine, Sendable {
                     progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
         await transcribeGate?.wait()
         return try await base.transcribe(audio, language: language, progress: progress)
+    }
+    func transcribe(_ audio: URL, language: LanguageHint, vocabulary: [VocabularyTerm],
+                    progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
+        receivedVocabularies.withLock { $0.append(vocabulary) }
+        await transcribeGate?.wait()
+        return try await base.transcribe(audio, language: language, vocabulary: vocabulary, progress: progress)
     }
     func separateSpeakers(_ audio: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> SpeakerSeparation {
         try await base.separateSpeakers(audio, progress: progress)
@@ -196,6 +205,14 @@ final class SpyOutput: DictationOutput {
 @MainActor
 final class MeetingFlag { var active = false }
 
+/// The word list a test hands the controller; it can change it mid-dictation. `provider`, when set, answers instead
+/// of `terms` (a `DictationWordList`'s `vocabulary`, as the Mac app wires it).
+@MainActor
+final class WordList {
+    var terms: [VocabularyTerm] = []
+    var provider: (@MainActor () -> [VocabularyTerm])?
+}
+
 /// A dictation controller over a real coordinator and in-memory store, the spy engine (instant fake speed), a spy
 /// output and a manual clock.
 @MainActor
@@ -210,11 +227,13 @@ final class DictationRig {
     let output = SpyOutput()
     let clock = ManualClock()
     let meeting = MeetingFlag()
+    let words = WordList()
     let controller: DictationController
 
+    /// `wordList`: hand the controller `words` as its vocabulary provider; otherwise it keeps its default (none).
     init(script: FakeScriptName = .newVoices, modelsReady: Bool = true, mic: MicPermission = .granted,
          startGate: AsyncGate? = nil, prepareGate: AsyncGate? = nil, transcribeGate: AsyncGate? = nil,
-         failPrepare: Bool = false) async throws {
+         failPrepare: Bool = false, wordList: Bool = false) async throws {
         h = try WP3Harness()
         let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting],
                                   environment: [LaunchConfig.envMic: mic.rawValue, LaunchConfig.envSpeed: FakeSpeed.instant.rawValue])
@@ -227,11 +246,19 @@ final class DictationRig {
         self.coordinator = coordinator
         models = ModelManager(engine: engine, onReady: { Task { await coordinator.modelsBecameReady() } })
         if modelsReady { await models.prepareIfInstalled() }
-        let clock = self.clock, meeting = self.meeting
-        controller = DictationController(engine: engine, coordinator: coordinator, models: models, settings: settings,
-                                         paths: h.paths, gate: gate, output: output,
-                                         isMeetingActive: { meeting.active },
-                                         now: { clock.now }, sleep: { try await clock.sleep($0) })
+        let clock = self.clock, meeting = self.meeting, words = self.words
+        if wordList {
+            controller = DictationController(engine: engine, coordinator: coordinator, models: models, settings: settings,
+                                             paths: h.paths, gate: gate, output: output,
+                                             isMeetingActive: { meeting.active },
+                                             vocabulary: { words.provider?() ?? words.terms },
+                                             now: { clock.now }, sleep: { try await clock.sleep($0) })
+        } else {
+            controller = DictationController(engine: engine, coordinator: coordinator, models: models, settings: settings,
+                                             paths: h.paths, gate: gate, output: output,
+                                             isMeetingActive: { meeting.active },
+                                             now: { clock.now }, sleep: { try await clock.sleep($0) })
+        }
     }
 
     var session: SpyLiveRecording? { engine.sessions.last }

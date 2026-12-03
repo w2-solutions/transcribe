@@ -10,6 +10,8 @@ TranscribeKit/Tests/TranscribeFluidTests/Fixtures/*.wav
 TranscribeKit/Tests/TranscribeFluidTests/Fixtures/*.turns.json
 BundledModels/*
 !BundledModels/README.md
+BundledKeywordModels/*
+!BundledKeywordModels/README.md
 Apps/Mac/Info.plist
 Apps/iPhoneAssetDownloader/Info.plist
 dist/

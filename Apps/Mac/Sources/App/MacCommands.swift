@@ -16,8 +16,8 @@ extension FocusedValues {
 /// - Transcribe: Check for Updates… or Update Available… (after About), Shortcuts… (after Settings, at the Shortcuts
 ///   tab).
 /// - File: New Recording ⌘N, Record From ▸, Stop Recording ⌘., Import Audio… ⌘O, Tags… ⌘T, Export Transcript… ⇧⌘E.
-/// - Edit: Copy Transcript ⇧⌘C (always with speakers and times), Copy Transcript as Text ⌥⇧⌘C, Copy Last Dictation,
-///   Find ⌘F (the transcript's find bar while it has focus, else the list's search field).
+/// - Edit: Copy Transcript ⇧⌘C (always with speakers and times), Copy Transcript as Text ⌥⇧⌘C, Copy Last Dictation…
+///   (opens `LastDictationPanel`), Find ⌘F (the transcript's find bar while it has focus, else the list's search field).
 ///
 /// Copy, Export and Find go through `TranscriptCommands`, the path the transcript's own Copy control uses, so the text,
 /// the glyph, the toast and what VoiceOver hears are the same however the user asked.
@@ -96,8 +96,8 @@ struct MacCommands: Commands {
                 .keyboardShortcut("c", modifiers: [.command, .option, .shift])
                 .disabled(readyRecording == nil)
             // The last dictation's text, kept in memory for 10 minutes: a paste into an app that ignored ⌘V, or a
-            // clipboard replaced since, can be recovered.
-            Button(ShortcutCopy.copyLastDictation) { shortcuts.copyLastDictation() }
+            // clipboard replaced since, can be recovered, and a misheard word fixed first (LastDictationPanel).
+            Button(ShortcutCopy.copyLastDictation) { openWindow(id: LastDictationPanel.windowID) }
                 .disabled(shortcuts.dictation.lastText == nil)
         }
         CommandGroup(after: .textEditing) {
