@@ -16,7 +16,15 @@ struct LaunchRouteTests {
 
     @Test func settingsPageNamesAreTheSpecsRawValues() {
         #expect(SettingsPage.allCases.map(\.rawValue)
-                == ["icloud", "alwaysOn", "troubleshooting", "general", "recording", "shortcuts", "claude", "updates", "about"])
+                == ["icloud", "alwaysOn", "troubleshooting", "general", "recording", "shortcuts", "claude", "updates", "about",
+                   "summaries"])
+    }
+
+    /// Settings → Summaries (M14): the iPhone's root (the section is on it), the Mac's Summaries tab.
+    @Test func settingsSummariesOpensTheSummariesPage() {
+        #expect(LaunchRoute("settings:summaries") == .settingsPage(.summaries))
+        let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "settings:summaries"])
+        #expect(config.route == .settingsPage(.summaries))
     }
 
     @Test(arguments: ["settings:nowhere", "settings:iCloud", "settings:alwayson", "settings:icloud:extra"])

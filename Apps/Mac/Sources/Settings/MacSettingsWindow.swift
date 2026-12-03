@@ -27,6 +27,7 @@ struct MacSettingsWindow: View {
         TabView(selection: $navigator.tab) {
             pane(.general) { general }
             pane(.recording) { recording }
+            pane(.summaries) { SummariesSettingsSection().settingsSectionHeaderHidden() }
             // A tab that is one section, or opens with the section of its own name, does not repeat that name as
             // a header under the tab.
             pane(.icloud) { SyncSettingsSection().settingsSectionHeaderHidden() }

@@ -4,6 +4,7 @@
 #   ./scripts/sim.sh <seed> [route] [script] [speed]      one screenshot
 #   ./scripts/sim.sh --mockups                            the nine mockup screens, then the redesign shots
 #   ./scripts/sim.sh --redesign                           the redesign shots only (10 to 13)
+#   ./scripts/sim.sh --summaries                          the summary shots only (14 to 16)
 #
 # Mockup 5 types "Karan" into the focused name field and presses Return (needs axe), as in the mockup.
 # The redesign shots (chip bar, group by tag, tag picker, live strip) tap controls by accessibility identifier
@@ -67,14 +68,21 @@ screen_for_route() {
   esac
 }
 
-# shoot <seed> [route] [script] [speed] [out] [typed] [taps]: `taps` is a comma-separated list of accessibility
-# identifiers tapped in order once the screen is up.
+# shoot <seed> [route] [script] [speed] [out] [typed] [taps] [extra]: `taps` is a comma-separated list of accessibility
+# identifiers tapped in order once the screen is up; `extra` a comma-separated list of TRANSCRIBE_* settings for this
+# launch only ("TRANSCRIBE_LLM=ineligible,TRANSCRIBE_SYNC=fake:summaryWaitingForMac").
 shoot() {
   local seed="$1" route="${2:--}" script="${3:--}" speed="${4:-instant}" out="${5:-}" typed="${6:-}" taps="${7:-}"
+  local extra="${8:-}"
   local env=(SIMCTL_CHILD_TRANSCRIBE_SEED="$seed" SIMCTL_CHILD_TRANSCRIBE_SPEED="$speed"
              SIMCTL_CHILD_TRANSCRIBE_NOW="2026-11-18T14:31:00+11:00")
   [ "$route" != - ] && env+=(SIMCTL_CHILD_TRANSCRIBE_ROUTE="$route")
   [ "$script" != - ] && env+=(SIMCTL_CHILD_TRANSCRIBE_SCRIPT="$script")
+  if [ -n "$extra" ]; then
+    local pair
+    IFS=',' read -ra pairs <<< "$extra"
+    for pair in "${pairs[@]}"; do env+=("SIMCTL_CHILD_$pair"); done
+  fi
   env "${env[@]}" xcrun simctl launch --terminate-running-process "$UDID" "$BUNDLE" \
     -useFakeEngine -uiTesting -AppleLocale en_AU -AppleLanguages '(en)' >/dev/null
   wait_for "$(screen_for_route "$route")"
@@ -103,7 +111,7 @@ shoot() {
   echo "$SHOTS/$name.png"
 }
 
-[ $# -ge 1 ] || { echo "usage: $0 <seed> [route] [script] [speed] | --mockups | --redesign" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 <seed> [route] [script] [speed] | --mockups | --redesign | --summaries" >&2; exit 2; }
 
 # The redesign's own shots (spec section 9, F0), numbered after the nine mockups.
 redesign_shots() {
@@ -112,6 +120,16 @@ redesign_shots() {
   shoot library -            - instant "${P}11-grouped"    "" library.groupToggle
   shoot library transcript:0 - instant "${P}12-tag-picker" "" transcript.addTag
   shoot library recording    - frozen  "${P}13-live-strip" "" recording.minimiseButton
+}
+
+# The Summary section (`summaries-ui.md` "Screenshots"), with the `summaries` seed (Library order E, D, A, B, C): A's
+# summary collapsed, then expanded, and B waiting for the Mac on an iPhone that can't make summaries.
+summary_shots() {
+  local P="${PREFIX:-}"
+  shoot summaries transcript:2 - instant "${P}14-summary-collapsed"
+  shoot summaries transcript:2 - instant "${P}15-summary-expanded" "" transcript.summary.toggle
+  shoot summaries transcript:3 - instant "${P}16-summary-waiting-for-mac" "" "" \
+    "TRANSCRIBE_LLM=ineligible,TRANSCRIBE_SYNC=fake:summaryWaitingForMac"
 }
 
 xcrun simctl boot "$UDID" 2>/dev/null || true
@@ -132,8 +150,11 @@ if [ "$1" = "--mockups" ]; then
   shoot library                voice:Karan       -                instant "${P}8-voice-detail"
   shoot library                settings          -                instant "${P}9-settings"
   redesign_shots
+  summary_shots
 elif [ "$1" = "--redesign" ]; then
   redesign_shots
+elif [ "$1" = "--summaries" ]; then
+  summary_shots
 else
   shoot "$@"
 fi

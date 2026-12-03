@@ -159,7 +159,8 @@ private struct CopyFeedbackToast: ViewModifier {
 }
 
 /// The Copy control at the top right of a transcript (redesign §4.11): a click or tap copies with speakers and times;
-/// a long press (iPhone) or the menu arrow (Mac) offers Copy text only, Share… and (Mac) Export….
+/// a long press (iPhone) or the menu arrow (Mac) offers Copy text only, Copy summary (with a ready summary), Share…
+/// and (Mac) Export….
 struct CopyControl: View {
     enum Layout { case ready, processing }
 
@@ -171,6 +172,8 @@ struct CopyControl: View {
     let share: TranscriptExport?
     /// Export… (Mac only).
     let onExport: (() -> Void)?
+    /// Copy summary: nil hides it (no ready summary).
+    var onCopySummary: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -180,6 +183,10 @@ struct CopyControl: View {
                 .accessibilityIdentifier(AX.Transcript.CopyMenu.withSpeakers)
             Button(Self.title("Copy text only", mac: "Copy Text Only"), systemImage: "text.alignleft") { onCopy(.textOnly) }
                 .accessibilityIdentifier(AX.Transcript.CopyMenu.textOnly)
+            if let onCopySummary {
+                Button(SummaryCopy().copySummary, systemImage: "text.append", action: onCopySummary)
+                    .accessibilityIdentifier(AX.Transcript.CopyMenu.summary)
+            }
             if share != nil || onExport != nil {
                 Divider()
             }

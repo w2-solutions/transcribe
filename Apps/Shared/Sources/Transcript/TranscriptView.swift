@@ -157,8 +157,9 @@ struct TranscriptView: View {
         .onAppear {
             loadAudio(recording)
             markSeenIfNeeded(recording)
-            // Opening a transcript puts its audio first in line (on the automatic network rules).
+            // Opening a transcript puts its audio first in line (on the automatic network rules), and its summary.
             env.sync?.audio?.transcriptOpened(recordingID)
+            env.summaries?.transcriptOpened(recordingID)
         }
         .onChange(of: audio.canPlay) { _, canPlay in
             // The download landed while this screen is open. Never cut off another recording that is playing: the
@@ -438,6 +439,7 @@ struct TranscriptView: View {
                 onRename: { isEditingTitle = true },
                 onTags: { showsTagSheet = true },
                 onNameSpeakers: { nameSpeakers(state) },
+                summaryRecording: processing ? nil : recording,
                 canDelete: recording.stage != .capturing,
                 onDelete: { isConfirmingDelete = true })
             .tint(DS.Colour.ink)
@@ -449,7 +451,10 @@ struct TranscriptView: View {
                                 TranscriptCommands.copy(recording, style: style, hideFillers: env.settings.removeFillers)
                             },
                             share: Self.sharesInCopyMenu ? share : nil,
-                            onExport: processing ? nil : { startExport(recording) })
+                            onExport: processing ? nil : { startExport(recording) },
+                            onCopySummary: processing || readySummary(recording) == nil ? nil : {
+                                copySummary(recording)
+                            })
                     .tint(DS.Colour.ink)
             }
         }
@@ -495,6 +500,8 @@ struct TranscriptView: View {
                     .transition(.opacity)
             }
             tagsLine(recording)
+            // The Summary section (ready layout only; the processing layout and its completing hold have none).
+            SummarySection(recording: recording)
             switch state.banner {
             case .failed(let message):
                 FailedCard(message: message) {
@@ -743,6 +750,23 @@ struct TranscriptView: View {
             guard copyGeneration == generation else { return }
             withAnimation(reduceMotion ? nil : .snappy) { didCopy = false }
         }
+    }
+
+    // MARK: Summary
+
+    /// The stored summary when it is a ready one this build reads (Copy summary is offered only then).
+    private func readySummary(_ recording: Recording) -> RecordingSummary? {
+        if case .ready(let summary) = recording.storedSummary { return summary }
+        return nil
+    }
+
+    /// Copy summary: the title as shown, then the summary as plain text (`SummaryCopy.plainText`); toast "Summary
+    /// copied", which VoiceOver hears too.
+    private func copySummary(_ recording: Recording) {
+        guard let summary = readySummary(recording),
+              let text = SummaryCopy.plainText(summary, title: recording.effectiveTitle) else { return }
+        Pasteboard.copy(text)
+        showToast(SummaryCopy.summaryCopied, announce: true)
     }
 
     private func startExport(_ recording: Recording) {

@@ -1,14 +1,16 @@
 import Observation
 import TranscribeCore
+import TranscribeKit
 
 /// The tabs of the Mac Settings window (redesign §3.7), in toolbar order.
 enum MacSettingsTab: String, CaseIterable, Hashable {
-    case general, recording, icloud, shortcuts, claude, updates, about
+    case general, recording, summaries, icloud, shortcuts, claude, updates, about
 
     var title: String {
         switch self {
         case .general: "General"
         case .recording: "Recording"
+        case .summaries: SummaryCopy.settingsTitle
         case .icloud: "iCloud"
         case .shortcuts: "Shortcuts"
         case .claude: "Claude"
@@ -21,6 +23,7 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
         switch self {
         case .general: "gearshape"
         case .recording: "record.circle"
+        case .summaries: "text.append"
         case .icloud: "icloud"
         case .shortcuts: "keyboard"
         case .claude: "sparkle"
@@ -39,6 +42,7 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
         case .shortcuts: self = .shortcuts
         case .claude: self = .claude
         case .updates: self = .updates
+        case .summaries: self = .summaries
         }
     }
 }

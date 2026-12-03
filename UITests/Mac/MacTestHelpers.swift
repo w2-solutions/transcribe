@@ -30,8 +30,8 @@ extension XCUIApplication {
     /// Clicks the tab by `settings.tab.<name>`, falling back to its title, because a `TabView` tab item's identifier
     /// may not reach XCUITest. Waits for that tab's `settings.screen`.
     @MainActor func openSettings(tab name: String, file: StaticString = #filePath, line: UInt = #line) {
-        let titles = ["general": "General", "recording": "Recording", "icloud": "iCloud", "shortcuts": "Shortcuts",
-                      "claude": "Claude", "updates": "Updates", "about": "About"]
+        let titles = ["general": "General", "recording": "Recording", "summaries": "Summaries", "icloud": "iCloud",
+                      "shortcuts": "Shortcuts", "claude": "Claude", "updates": "Updates", "about": "About"]
         typeKey(",", modifierFlags: .command)
         let byID = element(AX.Settings.tab(name))
         if byID.waitForExistence(timeout: 3) {

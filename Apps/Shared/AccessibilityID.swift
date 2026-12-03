@@ -188,6 +188,25 @@ enum AX {
             static let withSpeakers = "transcript.copy.withSpeakers"
             static let textOnly = "transcript.copy.textOnly"
             static let export = "transcript.copy.export"
+            /// "Copy summary" (only while a ready summary exists).
+            static let summary = "transcript.copy.summary"
+        }
+        /// The Summary section (`summaries-ui.md`), on the ready layout after the tags line. The section's value is its
+        /// slug ("ready", "updating", "stale", "summarising", "declined", "off", "waiting", …).
+        enum Summary {
+            static let section = "transcript.summary"
+            /// The header button (only when the summary can expand); value "Collapsed" or "Expanded".
+            static let toggle = "transcript.summary.toggle"
+            static let overview = "transcript.summary.overview"
+            /// The status line, or the header's status: label = its text, value = its slug.
+            static let status = "transcript.summary.status"
+            /// Try Again or Summarise.
+            static let action = "transcript.summary.action"
+            static let madeOn = "transcript.summary.madeOn"
+            static let partial = "transcript.summary.partial"
+            static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
+            static func decision(_ i: Int) -> String { "transcript.summary.decision.\(i)" }
+            static func actionItem(_ i: Int) -> String { "transcript.summary.actionItem.\(i)" }
         }
         enum TurnMenu {
             static func play(_ i: Int) -> String { "transcript.turn.\(i).menu.play" }
@@ -207,6 +226,8 @@ enum AX {
             // Redesign (F0).
             static let tags = "transcript.menu.tags"
             static let hideFillers = "transcript.menu.hideFillers"
+            /// ⋯ Summarise again (this device can make the summary, and it is not being made now).
+            static let summariseAgain = "transcript.menu.summariseAgain"
         }
     }
 
@@ -312,8 +333,25 @@ enum AX {
         static let syncRow = "settings.syncRow"
         static let alwaysOnRow = "settings.alwaysOnRow"
         static let troubleshootingRow = "settings.troubleshootingRow"
-        /// A Mac Settings tab: general | recording | icloud | shortcuts | claude | updates | about.
+        /// A Mac Settings tab: general | recording | summaries | icloud | shortcuts | claude | updates | about.
         static func tab(_ name: String) -> String { "settings.tab.\(name)" }
+    }
+
+    /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).
+    enum Summaries {
+        static let section = "settings.summaries.section"
+        /// "Summarise recordings automatically".
+        static let auto = "settings.summaries.auto"
+        /// The Model row: label holds its value ("Apple Intelligence", "Not available on this iPhone", …).
+        static let model = "settings.summaries.model"
+        static let footnote = "settings.summaries.footnote"
+        // The Mac's hidden provider picker (`-showModelProviders`) and the stub fields.
+        static let provider = "settings.summaries.provider"
+        static func providerOption(_ raw: String) -> String { "settings.summaries.providerOption.\(raw)" }
+        static let serverAddress = "settings.summaries.serverAddress"
+        static let modelName = "settings.summaries.modelName"
+        static let apiKey = "settings.summaries.apiKey"
+        static let stubStatus = "settings.summaries.stubStatus"
     }
 
     /// Settings → Recording (Mac only): what New Recording captures.

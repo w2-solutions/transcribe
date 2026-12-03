@@ -1,0 +1,257 @@
+import XCTest
+
+/// The transcript's Summary section (`summaries-ui.md`), with the `summaries` seed (Library order, newest first: E a
+/// summary from a newer build, D declined, A ready with lists, B none, C a typed title and a stale summary; every
+/// summary made on the Mac) and the fake language model (`TRANSCRIBE_LLM`; by default it is available and makes
+/// "Conversation summary"). UI-test stores are in memory, so each launch starts from the seed.
+final class SummaryFlowTests: FlowTestCase {
+    /// Library indexes of the `summaries` seed (`transcript:<n>` routes, newest first).
+    enum Card {
+        static let e = 0, d = 1, a = 2, b = 3, c = 4
+    }
+
+    static let aTitle = "Testing the transcription app"
+    static let aOverview = "Liam and Karan checked whether the app remembers who is speaking."
+    /// The fake model's title (`ScriptedTextGenerator.defaultReply`).
+    static let fakeTitle = "Conversation summary"
+
+    @MainActor private func launch(card: Int, llm: String? = nil, summaries: String? = nil, seed: String = "summaries",
+                                   sync: String? = nil) -> XCUIApplication {
+        var environment: [String: String] = [:]
+        if let llm { environment["TRANSCRIBE_LLM"] = llm }
+        if let summaries { environment["TRANSCRIBE_SUMMARIES"] = summaries }
+        let app = UITestApp.launch(seed: seed, route: "transcript:\(card)", sync: sync, extraEnvironment: environment)
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        return app
+    }
+
+    @MainActor private func section(_ app: XCUIApplication, file: StaticString = #filePath,
+                                    line: UInt = #line) -> XCUIElement {
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15, file: file, line: line)
+    }
+
+    /// A ready summary opens collapsed (the overview only); its header expands it to the lists, the owner and where it
+    /// was made, and collapses it again.
+    @MainActor func testSummaryCollapsedThenExpanded() {
+        let app = launch(card: Card.a)
+        Wait.value(section(app), equals: "ready")
+        Wait.label(app.waitFor(AX.Transcript.Summary.overview), equals: Self.aOverview)
+        let toggle = app.waitFor(AX.Transcript.Summary.toggle)
+        Wait.value(toggle, equals: "Collapsed")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.point(0)).exists, "Collapsed: no key points")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.madeOn).exists, "Collapsed: no provenance")
+        // The section sits after the tags line, above the turns.
+        XCTAssertGreaterThan(toggle.frame.minY, app.element(AX.Transcript.tags).frame.minY)
+        XCTAssertLessThan(toggle.frame.minY, app.element(AX.Transcript.turn(0)).frame.minY)
+
+        toggle.press()
+        Wait.value(toggle, equals: "Expanded")
+        Wait.label(app.waitFor(AX.Transcript.Summary.point(0)), contains: "The app labelled both voices by itself.")
+        app.waitFor(AX.Transcript.Summary.point(2))
+        XCTAssertFalse(app.element(AX.Transcript.Summary.point(3)).exists, "Three key points")
+        Wait.label(app.waitFor(AX.Transcript.Summary.decision(0)), contains: "Keep testing with longer conversations.")
+        let owned = app.waitFor(AX.Transcript.Summary.actionItem(0))
+        Wait.label(owned, contains: "Try a longer recording — Karan")
+        Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(1)), contains: "Check the speaker labels")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.actionItem(1)).label.contains("—"), "No owner, no dash")
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
+                   equals: "Made on your Mac. Check important details in the transcript.")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.partial).exists, "A whole summary has no partial note")
+
+        app.scrollTo(AX.Transcript.Summary.toggle, up: false).press()
+        Wait.value(toggle, equals: "Collapsed")
+        app.waitForGone(AX.Transcript.Summary.point(0))
+    }
+
+    /// A recording without a summary is summarised while its transcript is open: "Summarising…", then the summary,
+    /// whose automatic title the bar shows.
+    @MainActor func testSummarisingThenReady() {
+        let app = launch(card: Card.b, llm: "slow")
+        let status = app.waitFor(AX.Transcript.Summary.status, timeout: 15)
+        Wait.value(status, equals: "summarising", timeout: 30)
+        Wait.label(status, contains: "Summarising…")
+        Wait.value(section(app), equals: "ready", timeout: 60)
+        app.waitFor(AX.Transcript.Summary.overview)
+        XCTAssertFalse(app.element(AX.Transcript.Summary.status).exists, "No status once it is ready")
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle)
+    }
+
+    /// No Summary section while the recording processes, nor during the completing hold, even with automatic summaries
+    /// off (whose line every ready recording shows): the processing panel is the one status place.
+    @MainActor func testNoSectionWhileProcessing() {
+        // Held at separating: the panel shows, the section does not.
+        let held = UITestApp.launch(seed: "processingHeld", script: "holdAtSeparating", route: "transcript:latest",
+                                    extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        held.waitFor(AX.Transcript.screen, timeout: 20)
+        held.waitFor(AX.Processing.panel)
+        XCTAssertFalse(held.element(AX.Transcript.Summary.section).waitForExistence(timeout: 3),
+                       "No Summary section while processing")
+        held.terminate()
+
+        // A new recording: no section while the panel shows (the completing hold included), then the off line.
+        let app = UITestApp.launch(seed: "empty", script: "newVoices", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        app.waitFor(AX.Library.recordButton, timeout: 20).press()
+        app.waitFor(AX.Recording.screen)
+        Wait.label(app.element(AX.Recording.liveTranscript), contains: "Karan", timeout: 5)
+        app.element(AX.Recording.stopButton).press()
+        app.waitFor(AX.Transcript.screen)
+        let panel = app.element(AX.Processing.panel)
+        let section = app.element(AX.Transcript.Summary.section)
+        if panel.waitForExistence(timeout: 5) {
+            let deadline = Date().addingTimeInterval(30)
+            while panel.exists, Date() < deadline {
+                XCTAssertFalse(section.exists, "No Summary section while the processing panel shows")
+            }
+        }
+        app.waitFor(AX.Transcript.speakers, timeout: 15)
+        Wait.value(self.section(app), equals: "off")
+        let status = app.waitFor(AX.Transcript.Summary.status)
+        Wait.label(status, equals: "Automatic summaries are off.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.action), equals: "Summarise")
+    }
+
+    /// An iPhone that can't run Apple's model, with sync on and the Mac's device record known: a recording without a
+    /// summary waits for the Mac, saying when it was last active, from the first frame.
+    @MainActor func testWaitingForMacOnAnIneligiblePhone() {
+        let app = launch(card: Card.b, llm: "ineligible", sync: "summaryWaitingForMac")
+        Wait.value(section(app), equals: "waiting")
+        let status = app.waitFor(AX.Transcript.Summary.status)
+        Wait.value(status, equals: "waiting")
+        Wait.label(status, equals: "Waiting for your Mac to make the summary. It does when Transcribe is open there; last active 2 hours ago.")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "Nothing to press: the Mac makes it")
+        app.waitFor(AX.Transcript.moreButton).press()
+        app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
+        XCTAssertFalse(app.element(AX.Transcript.Menu.summariseAgain).exists, "This iPhone can't summarise")
+    }
+
+    /// A summary the Mac made arrives with the library: B shows it and its title; A, still without one, says the Mac
+    /// (active 5 minutes ago) will make it soon.
+    @MainActor func testSummaryArrivesFromMac() {
+        let app = UITestApp.launch(seed: "empty", sync: "summaryFromMac", extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
+        app.waitFor(AX.Library.card(2), timeout: 30)
+        Wait.label(app.waitFor(AX.Library.cardStatus(1)), contains: "Trying out the transcription app")
+        app.openCard(1)
+        app.waitFor(AX.Transcript.screen)
+        Wait.value(section(app), equals: "ready")
+        Wait.label(app.waitFor(AX.Transcript.Summary.overview),
+                   equals: "Liam checked with Karan that the transcription app works.")
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Trying out the transcription app")
+
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.openCard(0)
+        app.waitFor(AX.Transcript.screen)
+        let status = app.waitFor(AX.Transcript.Summary.status, timeout: 15)
+        Wait.value(status, equals: "making")
+        Wait.label(status, equals: "Transcribe is open on your Mac, so it will make the summary soon.")
+    }
+
+    /// The model refuses: the declined line, with Try again (this iPhone can run the model), which tries again.
+    @MainActor func testRefusedOffersTryAgain() {
+        let app = launch(card: Card.b, llm: "refuse")
+        Wait.value(section(app), equals: "declined", timeout: 20)
+        let status = app.waitFor(AX.Transcript.Summary.status)
+        Wait.label(status, equals: "The on-device model wouldn't summarise this conversation.")
+        let tryAgain = app.waitFor(AX.Transcript.Summary.action)
+        Wait.label(tryAgain, equals: "Try again")
+        tryAgain.press()
+        // It refuses again: the same line and button come back.
+        Wait.value(section(app), equals: "declined", timeout: 20)
+        Wait.label(app.waitFor(AX.Transcript.Summary.action), equals: "Try again")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.overview).exists, "A declined summary has no text")
+        // Copy summary needs a ready summary.
+        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        app.waitFor(AX.Transcript.CopyMenu.textOnly, timeout: 5)
+        XCTAssertFalse(app.element(AX.Transcript.CopyMenu.summary).exists, "No Copy summary without a summary")
+    }
+
+    /// Automatic summaries off: the line says so and Summarise makes this one.
+    @MainActor func testOffOffersSummarise() {
+        let app = launch(card: Card.b, summaries: "off")
+        Wait.value(section(app), equals: "off")
+        Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Automatic summaries are off.")
+        let summarise = app.waitFor(AX.Transcript.Summary.action)
+        Wait.label(summarise, equals: "Summarise")
+        summarise.press()
+        Wait.value(section(app), equals: "ready", timeout: 30)
+        app.waitFor(AX.Transcript.Summary.overview)
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle)
+    }
+
+    /// ⋯ Summarise again remakes a ready summary on this iPhone: "Updating…" in the header while the old one stays, then
+    /// the new summary and its automatic title. While it is being made the menu does not offer it. (A model that never
+    /// answers would hold the remake open, but its endless spinner keeps XCUITest waiting for the app to settle, so
+    /// the slow model is used and the menu is checked against the section's state at that moment.)
+    @MainActor func testSummariseAgainFromTheMenu() {
+        let app = launch(card: Card.a, llm: "slow")
+        let section = self.section(app)
+        Wait.value(section, equals: "ready")
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.aTitle)
+        app.waitFor(AX.Transcript.moreButton).press()
+        let again = app.waitFor(AX.Transcript.Menu.summariseAgain, timeout: 5)
+        Wait.label(again, equals: "Summarise again")
+        again.press()
+        Wait.value(section, equals: "updating", timeout: 15)
+        Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Updating…")
+        XCTAssertTrue(app.element(AX.Transcript.Summary.overview).exists, "The summary stays while it updates")
+
+        // Not offered while it is being made: offered again only once the remake has ended.
+        app.waitFor(AX.Transcript.moreButton).press()
+        app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
+        if app.element(AX.Transcript.Menu.summariseAgain).exists {
+            XCTAssertNotEqual(section.value as? String, "updating", "Not offered while it is being made")
+        }
+        // Closes the menu: Rename… then Return on the empty field changes nothing (the title stays automatic).
+        app.element(AX.Transcript.Menu.rename).press()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The title field took the focus")
+        app.typeText("\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "The edit ended")
+
+        Wait.value(section, equals: "ready", timeout: 60)
+        Wait.check(app.waitFor(AX.Transcript.Summary.overview), "the overview is the new one") {
+            $0.label != Self.aOverview
+        }
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle, timeout: 10)
+    }
+
+    /// A summary declined on another device, which this iPhone can't retry, and one from a newer version.
+    @MainActor func testDeclinedAndNewerFromAnotherDevice() {
+        let app = launch(card: Card.d, llm: "ineligible")
+        Wait.value(section(app), equals: "declined")
+        Wait.label(app.waitFor(AX.Transcript.Summary.status),
+                   equals: "The on-device model wouldn't summarise this conversation.")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "This iPhone can't try again")
+
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.openCard(Card.e)
+        app.waitFor(AX.Transcript.screen)
+        Wait.value(section(app), equals: "newer")
+        Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Update Transcribe to read this summary.")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.overview).exists)
+        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        app.waitFor(AX.Transcript.CopyMenu.textOnly, timeout: 5)
+        XCTAssertFalse(app.element(AX.Transcript.CopyMenu.summary).exists, "A summary this build can't read isn't copied")
+    }
+
+    /// The Copy menu's Copy summary: the toast, and the title then the summary on the clipboard (read by pasting into
+    /// the Library's search field).
+    @MainActor func testCopySummaryFromTheCopyMenu() {
+        let app = launch(card: Card.a)
+        Wait.value(section(app), equals: "ready")
+        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        let copy = app.waitFor(AX.Transcript.CopyMenu.summary, timeout: 5)
+        Wait.label(copy, equals: "Copy summary")
+        copy.press()
+        // The toast shows for 2 s: read it without first waiting for it on its own.
+        Wait.label(app.element(AX.Transcript.copiedToast), equals: "Summary copied", timeout: 5)
+
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.waitFor(AX.Library.searchButton).press()
+        let pasted = app.pastedText(into: app.searchFields.firstMatch)
+        // A search field holds one line: the blocks run together, title first.
+        XCTAssertTrue(pasted.hasPrefix(Self.aTitle), "The title comes first: \(pasted)")
+        XCTAssertTrue(pasted.contains("Liam and Karan checked"), "Then the overview: \(pasted)")
+    }
+}

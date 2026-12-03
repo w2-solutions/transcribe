@@ -86,8 +86,8 @@ enum ResolvedRoute: Equatable {
     }
 
     #if os(iOS)
-    /// iPhone: iCloud, Always-on and Troubleshooting push their page over the Settings root; the Mac-only names open
-    /// the root (redesign §5.11).
+    /// iPhone: iCloud, Always-on and Troubleshooting push their page over the Settings root; the Mac-only names and
+    /// Summaries (a section of the root) open the root (redesign §5.11).
     static func apply(page: SettingsPage, router: Router) {
         router.path = SettingsPageView.title(page) == nil ? [.settings] : [.settings, .settingsPage(page)]
     }

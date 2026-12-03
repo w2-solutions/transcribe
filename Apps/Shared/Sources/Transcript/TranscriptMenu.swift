@@ -4,8 +4,8 @@ import TranscribeDesign
 import TranscribeKit
 
 /// The ⋯ menu of a transcript (redesign §2.3.1, §2.3.4). Ready and failed: Find in transcript, Rename… (starts the
-/// title's in-place edit), Tags…, Name speakers… (while a voice has no name), Hide filler words, Share audio… (with
-/// local audio) and Delete recording. Processing: Rename…, Tags… and Delete recording. Copy and Share live in the Copy
+/// title's in-place edit), Tags…, Name speakers… (while a voice has no name), Hide filler words, Summarise again (while
+/// this device can make the summary), Share audio… (with local audio) and Delete recording. Processing: Rename…, Tags… and Delete recording. Copy and Share live in the Copy
 /// control beside it.
 struct TranscriptMoreMenu: View {
     enum Layout { case ready, processing }
@@ -21,10 +21,16 @@ struct TranscriptMoreMenu: View {
     let onRename: () -> Void
     let onTags: () -> Void
     var onNameSpeakers: () -> Void = {}
+    /// The ready recording whose ⋯ Summarise again this menu may offer: shown only while this device can make its
+    /// summary and is not making it now (`SummarySectionModel.offersSummariseAgain`, read here, in the menu's own body,
+    /// so it follows the summary jobs as they start and end). Nil: never.
+    var summaryRecording: Recording? = nil
     /// False while the recording is still being captured: deleting it would pull the file from under the recorder
     /// (the recording screen's Discard is the way to throw it away).
     var canDelete: Bool = true
     let onDelete: () -> Void
+
+    @Environment(AppEnvironment.self) private var env
 
     var body: some View {
         Menu {
@@ -46,6 +52,15 @@ struct TranscriptMoreMenu: View {
                         Label(title("Hide filler words", mac: "Hide Filler Words"), systemImage: "text.badge.minus")
                     }
                     .accessibilityIdentifier(AX.Transcript.Menu.hideFillers)
+                }
+                if let recording = summaryRecording, let jobs = env.summaries,
+                   SummarySectionModel.offersSummariseAgain(
+                       status: jobs.viewStatus(of: recording),
+                       available: jobs.providers.current.availability().isAvailable) {
+                    Button(SummaryCopy().summariseAgain, systemImage: "arrow.clockwise") {
+                        jobs.summariseNow(recording.id)
+                    }
+                    .accessibilityIdentifier(AX.Transcript.Menu.summariseAgain)
                 }
                 if let audioURL {
                     Divider()

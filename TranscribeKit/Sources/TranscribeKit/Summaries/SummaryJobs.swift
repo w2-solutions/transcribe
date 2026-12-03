@@ -264,6 +264,10 @@ public final class SummaryJobs {
 
     // MARK: Status
 
+    /// This device's id as a summary's `by.device` names it (`LibraryStore.deviceRecordID`): the Summary section's
+    /// "Made on this Mac" reads it. Nil while the install id is not known.
+    public var deviceID: UUID? { store.deviceRecordID }
+
     /// What the recording's summary section shows (`SummaryStatus.resolve`).
     public func status(of r: Recording) -> SummaryStatus {
         status(of: r, entry: hashes.entryNow(r))

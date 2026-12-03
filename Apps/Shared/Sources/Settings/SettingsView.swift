@@ -5,7 +5,7 @@ import TranscribeKit
 
 #if os(iOS)
 /// Settings (redesign §2.6). The iPhone root is short: iCloud and Always-on listening (each a page of its own), then
-/// Recording, Transcripts, General and About, and the footer. Settings keep defaults, privacy statements and one-time
+/// Recording, Transcripts, Summaries, General and About, and the footer. Settings keep defaults, privacy statements and one-time
 /// setup; choices for a recording or a transcript are offered where the user acts.
 ///
 /// The screen composes the section views in `Settings/Sections/` (and the feature sections beside them); the Mac's
@@ -57,6 +57,9 @@ struct SettingsView: View {
 
         // TRANSCRIPTS: Copy when a recording finishes, Hide filler words and the copy footnote.
         TranscriptsSettingsSection()
+
+        // SUMMARIES: Summarise recordings automatically, the Model row and the footnote (no page).
+        SummariesSettingsSection()
 
         // GENERAL: Appearance.
         AppearanceSettingsSection()

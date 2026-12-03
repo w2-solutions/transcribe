@@ -2,8 +2,8 @@ import XCTest
 
 /// Round 2 (D1): the transcript's title is renamed in place. One tap on the title (the navigation bar's centre) turns
 /// it into a focused field with all its text selected, so typing replaces it; Return saves; an empty field clears the
-/// title, so the recording shows its date again; ⋯ Rename… starts the same edit. The `library` seed's A, B and C are
-/// untitled, so they show their date (also the empty field's placeholder).
+/// title, so the recording shows its date again (or its automatic title, from its summary); ⋯ Rename… starts the same
+/// edit. The `library` seed's A, B and C are untitled, so they show their date (also the empty field's placeholder).
 final class TranscriptTitleFlowTests: FlowTestCase {
     /// Opens card `i` and returns the title field once the transcript shows.
     @MainActor private func openTranscript(_ app: XCUIApplication, card i: Int,
@@ -98,6 +98,106 @@ final class TranscriptTitleFlowTests: FlowTestCase {
         field.typeText("Roadmap\n")
         waitForEnded(app)
         Wait.value(field, equals: "Roadmap")
+    }
+
+    // MARK: Automatic titles (`summaries` seed: A untitled with the automatic title "Testing the transcription app",
+    // C typed "Planning the week" over the automatic "Weekly list review"; Library order E, D, A, B, C)
+
+    static let autoTitle = "Testing the transcription app"
+    static let cardA = 2, cardC = 4
+
+    /// The title container says "Automatic title" while the automatic title shows (no mark is drawn).
+    @MainActor private func isAuto(_ app: XCUIApplication) -> Bool {
+        (app.element(AX.Transcript.title).value as? String) == "Automatic title"
+    }
+
+    /// An automatic title shows in the bar and the Library row, as plain text, with the date under it.
+    @MainActor func testAutoTitleShowsInTheBarAndTheRow() {
+        let app = UITestApp.launch(seed: "summaries")
+        Wait.label(app.waitFor(AX.Library.cardStatus(Self.cardA), timeout: 20), contains: Self.autoTitle)
+        let field = openTranscript(app, card: Self.cardA)
+        Wait.value(field, equals: Self.autoTitle)
+        Wait.check(app.element(AX.Transcript.title), "the title is marked automatic") {
+            ($0.value as? String) == "Automatic title"
+        }
+        let subtitle = app.element(AX.Transcript.title).staticTexts
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Wed 18 Nov")).firstMatch
+        XCTAssertTrue(subtitle.waitForExistence(timeout: 5), "The date shows under an automatic title")
+    }
+
+    /// A typed title wins over the automatic one, in the bar and the row.
+    @MainActor func testTypedTitleWins() {
+        let app = UITestApp.launch(seed: "summaries")
+        Wait.label(app.waitFor(AX.Library.cardStatus(Self.cardC), timeout: 20), contains: "Planning the week")
+        let typed = openTranscript(app, card: Self.cardC)
+        Wait.value(typed, equals: "Planning the week")
+        XCTAssertFalse(isAuto(app), "A typed title is not automatic")
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+
+        let field = openTranscript(app, card: Self.cardA)
+        Wait.value(field, equals: Self.autoTitle)
+        field.press()
+        waitForEditing(app)
+        field.typeText("Supplier call\n")
+        waitForEnded(app)
+        Wait.value(field, equals: "Supplier call")
+        Wait.check(app.element(AX.Transcript.title), "the typed title is not automatic") {
+            ($0.value as? String) != "Automatic title"
+        }
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        Wait.label(app.waitFor(AX.Library.cardStatus(Self.cardA)), contains: "Supplier call")
+        XCTAssertFalse(app.element(AX.Library.cardStatus(Self.cardA)).label.contains(Self.autoTitle))
+    }
+
+    /// Emptying a typed title brings the automatic title back (not the date), in the bar and the row.
+    @MainActor func testClearingTheTitleBringsBackTheAutoTitle() {
+        let app = UITestApp.launch(seed: "summaries")
+        app.waitFor(AX.Library.card(Self.cardC), timeout: 20)
+        let field = openTranscript(app, card: Self.cardA)
+        field.press()
+        waitForEditing(app)
+        field.typeText("Budget review\n")
+        waitForEnded(app)
+        Wait.value(field, equals: "Budget review")
+
+        field.press()
+        waitForEditing(app)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        field.typeText("\n")
+        waitForEnded(app)
+        Wait.value(field, equals: Self.autoTitle)
+        Wait.check(app.element(AX.Transcript.title), "the title is automatic again") {
+            ($0.value as? String) == "Automatic title"
+        }
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        Wait.label(app.waitFor(AX.Library.cardStatus(Self.cardA)), contains: Self.autoTitle)
+    }
+
+    /// Return on the empty field of an untitled recording keeps the title automatic: it is not saved as a typed title,
+    /// so a new summary's title still replaces it (checked after leaving and reopening, in the same launch).
+    @MainActor func testReturnOnAnEmptyFieldKeepsItAuto() {
+        let app = UITestApp.launch(seed: "summaries")
+        app.waitFor(AX.Library.card(Self.cardC), timeout: 20)
+        var field = openTranscript(app, card: Self.cardA)
+        field.press()
+        waitForEditing(app)
+        field.typeText("\n")
+        waitForEnded(app)
+        Wait.value(field, equals: Self.autoTitle)
+
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        field = openTranscript(app, card: Self.cardA)
+        Wait.value(field, equals: Self.autoTitle)
+        XCTAssertTrue(isAuto(app), "Still automatic")
+        // Made again, the summary brings its own title: there is no typed title in the way.
+        app.waitFor(AX.Transcript.moreButton).press()
+        app.waitFor(AX.Transcript.Menu.summariseAgain, timeout: 5).press()
+        Wait.value(field, equals: "Conversation summary", timeout: 30)
+        XCTAssertTrue(isAuto(app), "The new title is automatic too")
     }
 
     /// The Library row's Rename… opens the transcript with its title already a field, all selected (no alert).

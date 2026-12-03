@@ -1,0 +1,226 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// The transcript's Summary section (`summaries-ui.md` "Decisions: the Summary section"), in the header after the tags
+/// line on the ready layout. No card: a "Summary" header row, the content on the plain ground, one hairline under it.
+/// What it shows is `SummarySectionModel.make` over `SummaryJobs.viewStatus(of:)` (which never hashes a transcript on
+/// the main actor); nil from either means no section. Collapsed each time a transcript opens (the overview in three
+/// lines); a summary with a list, or a long overview, expands from its header. Without a summary the content is one
+/// quiet secondary line and at most one text button in ink (Try Again, Summarise); never amber.
+struct SummarySection: View {
+    let recording: Recording
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Not remembered: the transcript view is made again for every recording (and every opening).
+    @State private var expanded = false
+
+    private let copy = SummaryCopy()
+
+    var body: some View {
+        if let jobs = env.summaries, let status = jobs.viewStatus(of: recording),
+           let model = SummarySectionModel.make(status: status, copy: env.copy, selfDeviceID: jobs.deviceID,
+                                                now: env.clock.now, askedDeclined: jobs.askedDeclined[recording.id]) {
+            content(model)
+                .padding(.top, 8)
+                .transition(.opacity)
+        }
+    }
+
+    // MARK: Layout
+
+    private func content(_ model: SummarySectionModel) -> some View {
+        let isExpanded = expanded && model.canExpand
+        return VStack(alignment: .leading, spacing: 8) {
+            header(model, isExpanded: isExpanded)
+            if let summary = model.summary {
+                summaryBody(summary, model: model, isExpanded: isExpanded)
+                if let status = model.status, !status.inHeader {
+                    statusLine(status)
+                }
+            } else if let status = model.status {
+                statusLine(status)
+            }
+            Rectangle()
+                .fill(DS.Colour.divider)
+                .frame(height: 1)
+                .padding(.top, 6)
+                .accessibilityHidden(true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(SummaryCopy.sectionTitle)
+        .accessibilityValue(model.slug)
+        .accessibilityIdentifier(AX.Transcript.Summary.section)
+    }
+
+    /// "Summary", the header's status ("Updating…", "Will update") and, when it can expand, the chevron: then the
+    /// whole row is a button.
+    @ViewBuilder
+    private func header(_ model: SummarySectionModel, isExpanded: Bool) -> some View {
+        let row = HStack(spacing: 8) {
+            Text(SummaryCopy.sectionTitle)
+                .font(DS.Typo.subheadline.weight(.semibold))
+                .foregroundStyle(DS.Colour.ink)
+            if model.canExpand {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 8)
+            if let status = model.status, status.inHeader {
+                headerStatus(status)
+            }
+        }
+        if model.canExpand {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
+            } label: {
+                row
+                    .frame(minHeight: 28)
+                    .phoneHitHeight(drawn: 28)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(SummaryCopy.sectionTitle)
+            .accessibilityValue(isExpanded ? SummaryCopy.expanded : SummaryCopy.collapsed)
+            .accessibilityIdentifier(AX.Transcript.Summary.toggle)
+        } else {
+            row
+                .frame(minHeight: 28)
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private func headerStatus(_ status: SummarySectionModel.Status) -> some View {
+        HStack(spacing: 6) {
+            if status.progress {
+                ProgressView().controlSize(.mini)
+            }
+            Text(status.text)
+                .font(DS.Typo.meta)
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(1)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.text)
+        .accessibilityValue(status.slug)
+        .accessibilityIdentifier(AX.Transcript.Summary.status)
+    }
+
+    // MARK: The summary
+
+    @ViewBuilder
+    private func summaryBody(_ summary: RecordingSummary, model: SummarySectionModel, isExpanded: Bool) -> some View {
+        let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !overview.isEmpty {
+            Text(overview)
+                .font(DS.Typo.cardBody)
+                .lineSpacing(3)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(isExpanded ? nil : 3)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .accessibilityIdentifier(AX.Transcript.Summary.overview)
+        }
+        if isExpanded {
+            list(SummaryCopy.keyPoints, items: summary.keyPoints.map { AttributedString($0) }, id: AX.Transcript.Summary.point)
+            list(SummaryCopy.decisions, items: summary.decisions.map { AttributedString($0) },
+                 id: AX.Transcript.Summary.decision)
+            list(SummaryCopy.actionItems, items: summary.actionItems.map(Self.actionItem), id: AX.Transcript.Summary.actionItem)
+            if model.showsPartialNote {
+                meta(SummaryCopy.partialNote, id: AX.Transcript.Summary.partial)
+            }
+            if let madeOn = model.madeOn {
+                meta(madeOn, id: AX.Transcript.Summary.madeOn)
+            }
+        }
+    }
+
+    /// An action item's text, then " — Karan" in secondary when it has an owner.
+    private static func actionItem(_ item: RecordingSummary.ActionItem) -> AttributedString {
+        var text = AttributedString(item.text)
+        let owner = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !owner.isEmpty {
+            var who = AttributedString(SummaryCopy.owner(owner))
+            who.foregroundColor = DS.Colour.secondary
+            text += who
+        }
+        return text
+    }
+
+    /// A heading ("Key points") and its items, each a bullet line; nothing when the list is empty.
+    @ViewBuilder
+    private func list(_ heading: String, items: [AttributedString], id: @escaping (Int) -> String) -> some View {
+        let shown = items.filter { !String($0.characters).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        if !shown.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(heading)
+                    .font(DS.Typo.meta.weight(.semibold))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                ForEach(Array(shown.enumerated()), id: \.offset) { i, item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(verbatim: "•")
+                            .foregroundStyle(DS.Colour.secondary)
+                            .accessibilityHidden(true)
+                        Text(item)
+                            .foregroundStyle(DS.Colour.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .font(DS.Typo.cardBody)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(id(i))
+                }
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    private func meta(_ text: String, id: String) -> some View {
+        Text(text)
+            .font(DS.Typo.meta)
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(id)
+    }
+
+    // MARK: Status without a summary
+
+    /// One quiet secondary line (a small spinner when it is being made) and at most one text button in ink.
+    private func statusLine(_ status: SummarySectionModel.Status) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if status.progress {
+                    ProgressView().controlSize(.mini)
+                }
+                Text(status.text)
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(status.text)
+            .accessibilityValue(status.slug)
+            .accessibilityIdentifier(AX.Transcript.Summary.status)
+            if let action = status.action {
+                Button {
+                    env.summaries?.summariseNow(recording.id)
+                } label: {
+                    Text(action.title(copy))
+                        .font(DS.Typo.meta.weight(.semibold))
+                        .foregroundStyle(DS.Colour.ink)
+                        .padding(.horizontal, 4)
+                        .phoneHitHeight(drawn: 20)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AX.Transcript.Summary.action)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}

@@ -252,4 +252,27 @@ import TranscribeCore
         #expect(SummarySectionModel.overview(.unreadable) == nil)
         #expect(SummarySectionModel.overview(.none) == nil)
     }
+
+    /// ⋯ Summarise Again (M14): only while this device's provider is available, for an eligible recording whose
+    /// summary is not being made now and is not from a newer build; an unknown status offers nothing.
+    @Test func summariseAgainOnlyWhenThisDeviceCanMakeIt() {
+        let s = Self.summary()
+        let declined = RecordingSummary.declined(.refused, method: .structured, by: s.by)
+        let offered: [SummaryStatus] = [
+            .ready(s, update: nil), .ready(s, update: .willUpdate), .declined(declined, canRetry: true), .unreadable,
+            .held(.lowPower), .failed(.model, canRetry: true), .elsewhere(.needsSync), .notHere(.modelNotReady),
+            .off(canSummarise: true),
+        ]
+        for status in offered {
+            #expect(SummarySectionModel.offersSummariseAgain(status: status, available: true), "\(status)")
+            #expect(!SummarySectionModel.offersSummariseAgain(status: status, available: false), "\(status)")
+        }
+        let never: [SummaryStatus?] = [
+            nil, SummaryStatus.none, .tooShort, .newer, .making(.preparing),
+            .ready(s, update: .updating(.reading(part: 1, of: 2))),
+        ]
+        for status in never {
+            #expect(!SummarySectionModel.offersSummariseAgain(status: status, available: true), "\(String(describing: status))")
+        }
+    }
 }

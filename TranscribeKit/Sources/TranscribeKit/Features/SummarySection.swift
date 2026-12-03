@@ -125,6 +125,18 @@ public struct SummarySectionModel: Equatable, Sendable {
             || summary.overview.trimmingCharacters(in: .whitespacesAndNewlines).count > collapsedOverviewLimit
     }
 
+    /// Whether ⋯ "Summarise Again" shows (M14): this device's provider is available, the recording is eligible (it has
+    /// a section and is not too short), nothing is making its summary now, and the summary is not from a newer build
+    /// (this build never replaces one). `status` nil (the view does not know the recording's status yet) offers nothing.
+    public static func offersSummariseAgain(status: SummaryStatus?, available: Bool) -> Bool {
+        guard available, let status else { return false }
+        switch status {
+        case .none, .tooShort, .newer, .making: return false
+        case .ready(_, .updating): return false
+        case .ready, .declined, .unreadable, .held, .failed, .elsewhere, .notHere, .off: return true
+        }
+    }
+
     /// A wait's slug.
     public static func slug(_ wait: SummaryWait) -> String {
         switch wait {

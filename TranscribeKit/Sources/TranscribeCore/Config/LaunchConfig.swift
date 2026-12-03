@@ -76,10 +76,11 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
 }
 
 /// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn` and
-/// `troubleshooting` and opens the Settings root for the Mac-only names; the Mac selects the matching tab
-/// (`icloud` → iCloud, `alwaysOn` → Recording, `troubleshooting` → About).
+/// `troubleshooting` and opens the Settings root for the Mac-only names and `summaries` (a section of the iPhone's
+/// root, not a page); the Mac selects the matching tab (`icloud` → iCloud, `alwaysOn` → Recording, `troubleshooting` →
+/// About, `summaries` → Summaries).
 public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
-    case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about
+    case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about, summaries
 }
 
 public enum LaunchRoute: Sendable, Equatable {

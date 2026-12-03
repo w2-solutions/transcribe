@@ -1,0 +1,86 @@
+import AppKit
+import XCTest
+
+/// The Summary section on the Mac (`summaries-ui.md`; written and compiled in M14, never run without Liam's OK): the
+/// shared section in the detail column, Copy Summary in the Copy control's menu, and ⋯ Summarise Again. The
+/// `summaries` seed in Library order E, D, A, B, C (`transcript:2` is A: a ready summary made on the Mac, so "Made on
+/// your Mac" does not apply here: the seed's Mac is another Mac, "your other Mac").
+final class MacSummaryTests: FlowTestCase {
+    private var savedPasteboard: String?
+
+    override func setUp() {
+        super.setUp()
+        savedPasteboard = MainActor.assumeIsolated { NSPasteboard.general.string(forType: .string) }
+    }
+
+    override func tearDown() {
+        let saved = savedPasteboard
+        MainActor.assumeIsolated {
+            NSPasteboard.general.clearContents()
+            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+        }
+        super.tearDown()
+    }
+
+    @MainActor private func launch(card: Int, llm: String? = nil) -> XCUIApplication {
+        var environment: [String: String] = [:]
+        if let llm { environment["TRANSCRIBE_LLM"] = llm }
+        let app = UITestApp.launch(seed: "summaries", route: "transcript:\(card)", extraEnvironment: environment)
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        return app
+    }
+
+    /// Collapsed, then expanded from the header: the lists, the owner and where it was made.
+    @MainActor func testSummaryExpandsFromItsHeader() {
+        let app = launch(card: 2)
+        let section = app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        Wait.value(section, equals: "ready")
+        let toggle = app.waitFor(AX.Transcript.Summary.toggle)
+        Wait.value(toggle, equals: "Collapsed")
+        toggle.click()
+        Wait.value(toggle, equals: "Expanded")
+        app.waitFor(AX.Transcript.Summary.point(2))
+        Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(0)), contains: "Try a longer recording — Karan")
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
+                   equals: "Made on your other Mac. Check important details in the transcript.")
+    }
+
+    /// Copy Summary in the Copy control's menu: the title as shown, then the summary as plain text.
+    @MainActor func testCopySummaryPutsTheTitleAndTheSummaryOnTheClipboard() {
+        let app = launch(card: 2)
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        let marker = "MacSummaryTests \(UUID().uuidString)"
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(marker, forType: .string)
+        app.chooseFromMenu(AX.Transcript.copyButton, item: "Copy Summary", id: AX.Transcript.CopyMenu.summary)
+        Wait.label(app.element(AX.Transcript.copiedToast), equals: "Summary copied", timeout: 5)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            MainActor.assumeIsolated { (NSPasteboard.general.string(forType: .string) ?? marker) != marker }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed, "Nothing was copied")
+        let text = NSPasteboard.general.string(forType: .string) ?? ""
+        XCTAssertTrue(text.hasPrefix("Testing the transcription app\n\nLiam and Karan checked"), text)
+        XCTAssertTrue(text.contains("Key points\n- The app labelled both voices by itself."), text)
+        XCTAssertTrue(text.contains("Action items\n- Try a longer recording — Karan\n- Check the speaker labels"), text)
+    }
+
+    /// ⋯ Summarise Again remakes the summary here; the automatic title follows.
+    @MainActor func testSummariseAgainFromTheMoreMenu() {
+        let app = launch(card: 2)
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
+        Wait.value(app.element(AX.Transcript.Summary.section), equals: "ready", timeout: 30)
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
+    }
+
+    /// A summary from a newer version: the line, and neither Copy Summary nor Summarise Again.
+    @MainActor func testANewerSummaryIsNotShownOrReplaced() {
+        let app = launch(card: 0)
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "newer")
+        Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Update Transcribe to read this summary.")
+        app.waitFor(AX.Transcript.moreButton).click()
+        app.menuItems.firstMatch.waitForExistence(timeout: 5)
+        XCTAssertFalse(app.menuItems["Summarise Again"].exists, "A newer summary is never replaced")
+        app.typeKey(.escape, modifierFlags: [])
+    }
+}

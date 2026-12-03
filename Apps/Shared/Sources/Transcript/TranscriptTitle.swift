@@ -68,8 +68,15 @@ struct TranscriptTitle: View {
             if isFocused { begin() } else { end() }
         }
         .accessibilityElement(children: .contain)
+        // "Automatic title" while the title shown is the summary's (no mark is drawn; UI tests read it here).
+        .accessibilityValue(isAuto ? Self.automaticTitle : "")
         .accessibilityIdentifier(AX.Transcript.title)
     }
+
+    /// The title shown is the automatic one: no typed title, and the summary gave one.
+    private var isAuto: Bool { title == nil && autoTitle != nil }
+
+    static let automaticTitle = "Automatic title"
 
     private var showsSubtitle: Bool {
         #if os(macOS)
@@ -104,9 +111,17 @@ struct TranscriptTitle: View {
                 }
             }
             .accessibilityLabel(focused ? "Title" : shown)
-            .accessibilityHint(focused ? (autoTitle == nil ? "Leave it empty to show the date"
-                                                        : "Leave it empty to use the automatic title")
-                                       : "Renames the recording")
+            .accessibilityHint(hint)
+    }
+
+    /// VoiceOver's hint: while editing, what an empty field leaves ("Automatic title. Leave it empty to use the
+    /// automatic title" when there is one); otherwise that a tap renames (saying first when the title is automatic).
+    private var hint: String {
+        if focused {
+            return autoTitle == nil ? "Leave it empty to show the date"
+                : "\(Self.automaticTitle). Leave it empty to use the automatic title"
+        }
+        return isAuto ? "\(Self.automaticTitle). Renames the recording" : "Renames the recording"
     }
 
     // MARK: Editing
@@ -128,13 +143,15 @@ struct TranscriptTitle: View {
             cancelled = false
         }
         guard !cancelled else { text = shown; return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let new: String? = trimmed.isEmpty ? nil : trimmed
-        guard new != original else {
+        // `TitleEdit`: an empty field on an untitled recording changes nothing (the automatic title stays automatic);
+        // typing the automatic title makes it the user's own.
+        let outcome = TitleEdit.outcome(original: original, typed: text)
+        guard outcome != .unchanged else {
             // Nothing typed: show the title as it is now (a rename from another device may have arrived meanwhile).
             text = shown
             return
         }
+        let new = outcome.newTitle
         // Until the store's change arrives, show what was typed (or, for an empty field, the automatic title or the date).
         text = new ?? placeholder
         onCommit(new)

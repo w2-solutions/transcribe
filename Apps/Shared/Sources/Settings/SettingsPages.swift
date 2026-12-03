@@ -62,7 +62,8 @@ struct SettingsPageView: View {
         case .icloud: "iCloud"
         case .alwaysOn: "Always-on"
         case .troubleshooting: "Troubleshooting"
-        case .general, .recording, .shortcuts, .claude, .updates, .about: nil
+        // Summaries is a section of the root, not a page.
+        case .general, .recording, .shortcuts, .claude, .updates, .about, .summaries: nil
         }
     }
 }
