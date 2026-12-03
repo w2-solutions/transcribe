@@ -2,8 +2,9 @@
 import AppKit
 import SwiftUI
 
-/// The Mac toolbar's record control label: the record key drawn small and still (a 20 pt key: 18 pt icon-ground core,
-/// 1.5 pt record-red ring, prism bars for a 9 pt tallest bar), followed by the current source's SF Symbol at 13 pt in
+/// The Mac toolbar's record control label: the record key drawn small and still (a 20 pt key: 18 pt core in the
+/// icon's light or dark ground, 1.5 pt record-red ring, prism bars for a 9 pt tallest bar), followed by the current
+/// source's SF Symbol at 13 pt in
 /// `secondary`, 4 pt after it. Rendered once with `ImageRenderer` and cached per (symbol, scale, colour scheme): a
 /// toolbar menu label must never hold a live `Canvas` or `TimelineView`.
 public enum RecordKeyGlyph {
@@ -62,7 +63,7 @@ struct GlyphView: View {
     }
 }
 
-/// The record key at rest as a live (static) SwiftUI view, for the Mac toolbar's record control: the icon's dark core,
+/// The record key at rest as a live (static) SwiftUI view, for the Mac toolbar's record control: the icon's ground as its core,
 /// its seven prism bars and the record-red ring, at `diameter` (vector shapes scaled from the 20 pt glyph). Drawn by
 /// SwiftUI in a custom toolbar view, never as a toolbar image, so it keeps its colours while the window is inactive.
 public struct RecordKeyMark: View {
@@ -78,15 +79,17 @@ public struct RecordKeyMark: View {
     }
 }
 
-/// The 20 pt key: core, ring and resting prism bars.
+/// The 20 pt key: core, ring and resting prism bars. The core is the key's lens ground for the colour scheme, opaque
+/// here (a rendered image has no glass under it).
 struct RecordKeyGlyphKey: View {
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
         let m = RecordKeyGeometry.glyph
         let half = m.restingTallest / 2 / m.core
         ZStack {
             Circle()
-                .fill(RadialGradient(colors: [Color(hex: 0x1B212B), Color(hex: 0x0B0E13)],
-                                     center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: m.core * 0.62))
+                .fill(RecordKeyLens.ground(dark: colorScheme == .dark, diameter: m.core))
                 .frame(width: m.core, height: m.core)
             BarsShape(heights: BarHeights(m.restingHeights), layout: m.layout, scale: 0)
                 .fill(LinearGradient(gradient: RecordKeyGeometry.prismGradient,

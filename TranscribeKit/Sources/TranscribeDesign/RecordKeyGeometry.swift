@@ -124,9 +124,8 @@ public enum RecordKeyGeometry {
         public let ring: CGFloat
         public let ringWidth: CGFloat
         public let ringWidthIncreasedContrast: CGFloat
-        /// The core: a circle of this diameter when idle, a rounded square of this side while recording.
+        /// The lens: a circle of this diameter in every state.
         public let core: CGFloat
-        public let squareRadius: CGFloat
         public let barWidth: CGFloat
         public let barGap: CGFloat
         /// The tallest bar at rest (the icon's 640).
@@ -137,6 +136,16 @@ public enum RecordKeyGeometry {
 
         public var layout: BarLayout { RecordKeyGeometry.barLayout(width: barWidth, gap: barGap) }
         public var restingHeights: [CGFloat] { RecordKeyGeometry.restingHeights(tallest: restingTallest) }
+
+        /// Every length times `factor`: a smaller key drawn at its real size. A key must never be shrunk with
+        /// `scaleEffect`: its glass is drawn by the glass container, which does not follow the transform, so the
+        /// glass stays full size and off centre behind the key.
+        public func scaled(by factor: CGFloat) -> Metrics {
+            Metrics(hit: hit * factor, ring: ring * factor, ringWidth: ringWidth * factor,
+                    ringWidthIncreasedContrast: ringWidthIncreasedContrast * factor, core: core * factor,
+                    barWidth: barWidth * factor, barGap: barGap * factor, restingTallest: restingTallest * factor,
+                    liveMin: liveMin * factor, liveMax: liveMax * factor)
+        }
     }
 
     /// A bar width and gap in the icon's proportion for a tallest bar (62 and 42 for 640), so the seven bars keep
@@ -148,23 +157,25 @@ public enum RecordKeyGeometry {
     /// The bars rest at the icon's shape with the tallest at the live meter's ceiling (34 hero, 26 window), so the
     /// loudest live bar is exactly as tall as the idle key's tallest bar.
     public static let hero = Metrics(hit: 84, ring: 76, ringWidth: 3, ringWidthIncreasedContrast: 4, core: 66,
-                                     squareRadius: 20, barWidth: iconBarWidthAndGap(tallest: 34).width,
+                                     barWidth: iconBarWidthAndGap(tallest: 34).width,
                                      barGap: iconBarWidthAndGap(tallest: 34).gap, restingTallest: 34,
                                      liveMin: 3, liveMax: 34)
     public static let window = Metrics(hit: 64, ring: 58, ringWidth: 2.5, ringWidthIncreasedContrast: 3.5, core: 50,
-                                       squareRadius: 15, barWidth: iconBarWidthAndGap(tallest: 26).width,
+                                       barWidth: iconBarWidthAndGap(tallest: 26).width,
                                        barGap: iconBarWidthAndGap(tallest: 26).gap, restingTallest: 26,
                                        liveMin: 2, liveMax: 26)
+    /// The Mac main window's floating key: the window key at nine tenths (57.6 pt hit, a ring of about 52 pt).
+    public static let compact = window.scaled(by: 0.9)
     /// The Mac toolbar's static glyph (`RecordKeyGlyph`): a 20 pt key, 18 pt core, 1.5 pt ring, 9 pt tallest bar.
     public static let glyph = Metrics(hit: 20, ring: 20, ringWidth: 1.5, ringWidthIncreasedContrast: 1.5, core: 18,
-                                      squareRadius: 5, barWidth: 1.2, barGap: 0.8, restingTallest: 9,
+                                      barWidth: 1.2, barGap: 0.8, restingTallest: 9,
                                       liveMin: 1, liveMax: 9)
 
     /// The live strip's bars: white, in a 40 pt square on the iPhone dock strip, 30 pt tall on the Mac toolbar strip.
     static let dockStripBars = Metrics(hit: 40, ring: 0, ringWidth: 0, ringWidthIncreasedContrast: 0, core: 40,
-                                       squareRadius: 0, barWidth: 3, barGap: 2.2, restingTallest: 24,
+                                       barWidth: 3, barGap: 2.2, restingTallest: 24,
                                        liveMin: 3, liveMax: 26)
     static let toolbarStripBars = Metrics(hit: 30, ring: 0, ringWidth: 0, ringWidthIncreasedContrast: 0, core: 30,
-                                          squareRadius: 0, barWidth: 2.2, barGap: 1.6, restingTallest: 16,
+                                          barWidth: 2.2, barGap: 1.6, restingTallest: 16,
                                           liveMin: 2, liveMax: 18)
 }

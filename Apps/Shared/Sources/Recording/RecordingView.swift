@@ -5,7 +5,7 @@ import TranscribeKit
 
 /// The recording screen (redesign §2.2, §3.6): a `fullScreenCover` over the Library on iPhone, its own Recording
 /// window on the Mac. Minimise (Hide on the Mac) dismisses it while the recording carries on; the record key, now a
-/// red square whose bars are the live meter, stops and saves it and shows its transcript. The words fill the screen:
+/// red glass disc whose bars are the live meter, stops and saves it and shows its transcript. The words fill the screen:
 /// no title, no date and no separate meter. ⋯ offers this recording's Language and Tags, and Discard.
 struct RecordingView: View {
     @Environment(AppEnvironment.self) private var env
