@@ -54,8 +54,16 @@ public actor LibraryReader: MCPLibrary {
         let offset = max(0, q.offset), limit = max(0, q.limit)
         let pageItems = offset < matches.count ? Array(matches[offset..<min(matches.count, offset + limit)]) : []
         let items = pageItems.map { r in
-            var summary = Self.summary(r, profiles: profiles, tags: tags)
-            if !q.terms.isEmpty, let doc = r.transcript {
+            // Decoded at most once, and only when needed: for a ready summary's inputs, or for a match line.
+            var decoded: TranscriptDocument??
+            let document = { () -> TranscriptDocument? in
+                if let decoded { return decoded }
+                let d = r.transcript
+                decoded = .some(d)
+                return d
+            }
+            var summary = Self.summary(r, profiles: profiles, tags: tags, document: document)
+            if !q.terms.isEmpty, let doc = document() {
                 let byKey = Dictionary(summary.speakers.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
                 summary.snippet = Snippet.first(in: doc, terms: q.terms, speakers: byKey)
             }
@@ -72,7 +80,7 @@ public actor LibraryReader: MCPLibrary {
         let decoded = r.transcript
         let document = decoded ?? TranscriptDocument(words: [], turns: [], asrModelID: r.asrModelID ?? "")
         return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: try tagIndex(context),
-                                                   spokenKeys: Self.spokenKeys(decoded)),
+                                                   document: { decoded }),
                              document: document)
     }
 
@@ -120,32 +128,41 @@ public actor LibraryReader: MCPLibrary {
         return kept.sorted(by: Tag.displayOrder).map(\.name)
     }
 
-    /// `spokenKeys`: the speaker keys with a line in the summary inputs, when the transcript was decoded (get_transcript);
-    /// nil in the list, which decodes no transcript.
+    /// `document` gives the decoded transcript (nil when there is none or it does not decode); it is asked only for a
+    /// recording with a ready summary.
     private static func summary(_ r: Recording, profiles: [UUID: (name: String, isMe: Bool)],
-                                tags: [UUID: Tag], spokenKeys: Set<SpeakerKey>? = nil) -> MCPRecordingSummary {
+                                tags: [UUID: Tag], document: () -> TranscriptDocument?) -> MCPRecordingSummary {
         MCPRecordingSummary(id: r.id, title: r.displayTitle, titleIsAuto: r.isTitleAuto, createdAt: r.createdAt,
                             duration: r.duration, tags: names(r.tags(resolvingIn: tags)), language: r.languageRaw,
                             device: DevicePlatform(channel: r.captureChannel)?.noun,
                             speakers: r.sortedSpeakers.map { speaker($0, profiles: profiles) },
-                            generated: generated(r, spokenKeys: spokenKeys))
+                            generated: generated(r, document: document))
     }
 
     /// The recording's ready summary as Claude reads it; nil for none, a declined summary, one from a newer build
     /// and one that does not decode (`StoredSummary`).
-    static func generated(_ r: Recording, spokenKeys: Set<SpeakerKey>?) -> MCPGeneratedSummary? {
+    ///
+    /// The recording's current summary inputs are rebuilt from `document` exactly as the app builds them
+    /// (`SummaryInputs`), so that `outOfDate` follows the app's own rule (`SummaryPlanner.isStale`, with no input
+    /// change seen: a summary from another input rendering is never marked) and `autoNames` holds only the
+    /// auto-labelled speakers with a line in those inputs.
+    static func generated(_ r: Recording, document: () -> TranscriptDocument?) -> MCPGeneratedSummary? {
         guard case .ready(let s) = r.storedSummary else { return nil }
+        let transcript = document()
+        let inputs = SummaryInputs.make(transcript, language: r.languageRaw, names: SummaryInputs.names(r))
+        let spoken = spokenKeys(transcript)
         // The speaker that names each key, as in the summary's inputs (`Recording.speaker(_:)`: the smallest id).
         var autoNames: [String] = []
         for key in r.sortedSpeakers.map(\.key) {
-            guard let named = r.speaker(key), named.label == .autoLabelled,
-                  spokenKeys.map({ $0.contains(key) }) ?? true,
+            guard spoken.contains(key), let named = r.speaker(key), named.label == .autoLabelled,
                   !autoNames.contains(named.displayName) else { continue }
             autoNames.append(named.displayName)
         }
         return MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints, decisions: s.decisions,
                                    actionItems: s.actionItems.map { MCPActionItem(text: $0.text, owner: $0.owner) },
-                                   madeOn: DevicePlatform(channel: s.by.channel)?.noun, autoNames: autoNames)
+                                   madeOn: DevicePlatform(channel: s.by.channel)?.noun, autoNames: autoNames,
+                                   outOfDate: SummaryPlanner.isStale(s, currentHash: inputs.hash, changeSeen: false),
+                                   partial: s.partial ?? false)
     }
 
     /// The keys of the turns that keep a line in the summary inputs (`SummaryInput.make`: filler words removed, empty

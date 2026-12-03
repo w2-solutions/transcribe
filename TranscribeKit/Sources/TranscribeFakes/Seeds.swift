@@ -543,8 +543,7 @@ struct SeedBuilder {
         let d = try contentOfB(id: Seeds.ID.recordingD, createdAt: Seeds.Dates.d)
         try setSummary(d, .declined(.refused, method: .structured, by: by(d, madeAt: Seeds.Dates.d.addingTimeInterval(60))))
         let e = try contentOfB(id: Seeds.ID.recordingE, createdAt: Seeds.Dates.g)
-        e.summaryData = Data(#"{"by":{"channel":"mac","device":"E0000000-0000-4000-8000-000000000001","how":"auto","inputs":"h2:0","inputsVersion":2,"madeAt":1795000000000,"model":"apple.next","promptVersion":2,"provider":"apple"},"method":"outline","status":"ready","title":"From a newer version","v":2}"#.utf8)
-        e.autoTitle = nil
+        e.storeSummaryData(Data(#"{"by":{"channel":"mac","device":"E0000000-0000-4000-8000-000000000001","how":"auto","inputs":"h2:0","inputsVersion":2,"madeAt":1795000000000,"model":"apple.next","promptVersion":2,"provider":"apple"},"method":"outline","status":"ready","title":"From a newer version","v":2}"#.utf8))
         finish(e)
         macDevice(activeAt: now.addingTimeInterval(-2 * 3600))
     }
@@ -574,8 +573,7 @@ struct SeedBuilder {
 
     /// Stores a summary as `writeSummary` does: the limited JSON, its automatic title, and the search text again.
     func setSummary(_ r: Recording, _ summary: RecordingSummary) throws {
-        r.summaryData = try summary.encode()
-        r.autoTitle = r.storedSummary.autoTitle
+        r.storeSummaryData(try summary.encode())
         finish(r)
     }
 

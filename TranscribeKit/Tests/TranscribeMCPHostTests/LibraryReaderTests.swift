@@ -442,16 +442,32 @@ struct LibraryReaderTests {
         let c = try #require(try await reader.transcript(id: Seeds.ID.recordingC))
         #expect(c.summary.title == "Planning the week" && !c.summary.titleIsAuto)
         #expect(c.summary.generated?.overview == "Liam went through last week's list.")
+        // C's summary was made from other inputs: it reads, marked out of date, in the list too. A's is current.
+        #expect(c.summary.generated?.outOfDate == true && a.summary.generated?.outOfDate == false)
+        #expect(items.first { $0.id == Seeds.ID.recordingC }?.generated?.outOfDate == true)
 
-        // Only auto-labelled speakers are named, and in get_transcript only those with a line in the summary inputs.
+        // Only auto-labelled speakers are named. Confirming a name changes no input (the same name is printed), so
+        // the summary is still current.
         let context = container.mainContext
         let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
         try #require(recording.speaker("S1")).label = .named
         recording.title = "Typed"
         try context.save()
         let renamed = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
-        #expect(renamed.summary.generated?.autoNames == ["Karan"])
+        #expect(renamed.summary.generated?.autoNames == ["Karan"] && renamed.summary.generated?.outOfDate == false)
         #expect(renamed.summary.title == "Typed" && !renamed.summary.titleIsAuto)
+
+        // Correcting the auto-labelled Karan to Priya after the summary was written: the summary still says Karan,
+        // so it is out of date, in get_transcript and in the list, and no automatic name is left.
+        let s2 = try #require(recording.speaker("S2"))
+        s2.profile = nil
+        s2.nameSnapshot = "Priya"
+        s2.label = .named
+        try context.save()
+        let corrected = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(corrected.summary.generated?.outOfDate == true && corrected.summary.generated?.autoNames == [])
+        #expect(corrected.summary.generated?.overview == expected.overview)
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.outOfDate == true)
         let doc = TranscriptDocument(words: [], turns: [
             turn(0, "S1", "We should test it."), turn(1, "S2", "um uh"), turn(2, nil, "Nobody"), turn(3, "S3", " "),
         ], asrModelID: "test")
@@ -470,13 +486,87 @@ struct LibraryReaderTests {
         }
         let context = container.mainContext
         let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
-        a.summaryData = Data("{not json".utf8)
-        a.autoTitle = nil
+        #expect(a.autoTitle == "Testing the transcription app")
+        // Unreadable bytes stored the way every writer stores them (`storeSummaryData`, as sync and the jobs do):
+        // the automatic title A had goes with them.
+        a.storeSummaryData(Data("{not json".utf8))
         try context.save()
         let t = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
         #expect(t.summary.generated == nil && !t.summary.titleIsAuto)
+        #expect(t.summary.title != "Testing the transcription app")
         let items = try await all().items
         #expect(items.filter { $0.generated != nil }.map(\.id) == [Seeds.ID.recordingC])
+    }
+
+    /// get_transcript and the list name an auto-labelled speaker only when it has a line in the summary inputs: one
+    /// who said only filler words is left out of the names line.
+    @Test func autoNamesNeedALineInTheInputs() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        let turns = [turn(0, "S1", "We should test it."), turn(1, "S2", "um uh"), turn(2, "S1", "Right."),
+                     turn(3, "S2", "  ")]
+        a.transcriptData = try TranscriptDocument(words: turns.flatMap(\.words), turns: turns, asrModelID: "test").encoded()
+        try context.save()
+        #expect(a.speaker("S2")?.label == .autoLabelled)
+        let t = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(t.summary.generated?.autoNames == ["Liam"])
+        // The speakers line still lists Karan; only the summary's names line leaves him out.
+        #expect(t.summary.speakers.map(\.name) == ["Liam", "Karan"])
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.autoNames == ["Liam"])
+        // With the speech back, both are named again.
+        a.transcriptData = try TranscriptDocument(words: [], turns: [turn(0, "S1", "Hello."), turn(1, "S2", "Hi there.")],
+                                                  asrModelID: "test").encoded()
+        try context.save()
+        #expect(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated?.autoNames == ["Liam", "Karan"])
+    }
+
+    /// When two speakers share a key, the one with the smallest id names it, as in the summary inputs: the names
+    /// line and the out-of-date check follow that speaker, never the other one.
+    @Test func autoNamesFollowTheSpeakerWithTheSmallestID() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        func addS2(id: String, label: SpeakerLabelState) throws -> RecordingSpeaker {
+            let s = RecordingSpeaker(id: try #require(UUID(uuidString: id)), key: "S2", ordinal: 2, colourSlot: 1)
+            context.insert(s)
+            s.recording = a
+            s.nameSnapshot = "Priya"
+            s.label = label
+            try context.save()
+            return s
+        }
+        // A named Priya with a smaller id than Karan names S2: no automatic name for S2, and the inputs now print
+        // Priya, so the summary (made with Karan) is out of date.
+        let smaller = try addS2(id: "00000000-0000-4000-8000-000000000001", label: .named)
+        var g = try #require(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated)
+        #expect(g.autoNames == ["Liam"] && g.outOfDate)
+        context.delete(smaller)
+        try context.save()
+        // An auto-labelled Priya with a larger id is not the one that names S2: Karan is, and the inputs are the
+        // ones the summary was made from.
+        _ = try addS2(id: "FFFFFFFF-FFFF-4FFF-BFFF-FFFFFFFFFFFF", label: .autoLabelled)
+        g = try #require(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated)
+        #expect(g.autoNames == ["Liam", "Karan"] && !g.outOfDate)
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.autoNames == ["Liam", "Karan"])
+    }
+
+    /// A summary that left part of the conversation out reaches Claude marked partial.
+    @Test func aPartialSummaryIsMarked() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        #expect(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated?.partial == false)
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        guard case .ready(var s) = a.storedSummary else { Issue.record("A has no ready summary"); return }
+        s.partial = true
+        a.storeSummaryData(try s.encode())
+        try context.save()
+        let g = try #require(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated)
+        #expect(g.partial && !g.outOfDate)
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.partial == true)
     }
 
     private func turn(_ index: Int, _ key: SpeakerKey?, _ text: String) -> Turn {

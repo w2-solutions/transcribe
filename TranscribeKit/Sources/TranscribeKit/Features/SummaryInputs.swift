@@ -21,22 +21,34 @@ import TranscribeCore
         public var names: [String: String]
     }
 
-    /// The cheap part, on the main actor: reads stored values and the speakers, decodes nothing.
-    public static func source(_ r: Recording) -> Source {
+    /// The cheap part: reads stored values and the speakers, decodes nothing. Nonisolated so that a reader with its
+    /// own context (Claude access's `LibraryReader`) can read a recording's inputs as the app does.
+    public nonisolated static func source(_ r: Recording) -> Source {
+        Source(transcriptData: r.transcriptData, language: r.languageRaw, names: names(r))
+    }
+
+    /// The printed name of each speaker key, the speaker with the smallest id naming a key several share.
+    public nonisolated static func names(_ r: Recording) -> [String: String] {
         var names: [String: String] = [:]
         for s in r.speakersByID where names[s.key] == nil {
             names[s.key] = name(s)
         }
-        return Source(transcriptData: r.transcriptData, language: r.languageRaw, names: names)
+        return names
     }
 
     /// The expensive part (the transcript's JSON decoded, every turn rendered), callable off the main actor.
     public nonisolated static func make(_ source: Source) -> SummaryInput {
-        let transcript = source.transcriptData.flatMap { try? TranscriptDocument.decode($0) }
+        make(source.transcriptData.flatMap { try? TranscriptDocument.decode($0) }, language: source.language,
+             names: source.names)
+    }
+
+    /// The inputs from a transcript that is already decoded (nil reads as no turns), the same lines as `make(_:)`.
+    public nonisolated static func make(_ transcript: TranscriptDocument?, language: String?,
+                                        names: [String: String]) -> SummaryInput {
         let turns = (transcript?.turns ?? []).map { turn -> (speaker: String, text: String) in
-            (speaker: turn.effectiveSpeakerKey.flatMap { source.names[$0] } ?? unknownSpeakerName, text: turn.text)
+            (speaker: turn.effectiveSpeakerKey.flatMap { names[$0] } ?? unknownSpeakerName, text: turn.text)
         }
-        return SummaryInput.make(turns: turns, language: source.language)
+        return SummaryInput.make(turns: turns, language: language)
     }
 
     public static func make(_ r: Recording) -> SummaryInput {
@@ -49,7 +61,7 @@ import TranscribeCore
     }
 
     /// A named or auto-labelled speaker's display name; anyone else is "Speaker N", never localised.
-    static func name(_ s: RecordingSpeaker) -> String {
+    nonisolated static func name(_ s: RecordingSpeaker) -> String {
         switch s.label {
         case .named, .autoLabelled: s.displayName
         case .unnamed, .suggested: "Speaker \(s.ordinal)"

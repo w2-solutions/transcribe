@@ -130,6 +130,12 @@ struct RecordingListFormatterTests {
         let matched = RecordingListFormatter.text(MCPRecordingPage(items: [r], total: 1), args: try args(["query": "budget"]),
                                                   timeZone: tz)
         #expect(matched.contains("\n   summary: Liam and Karan planned the budget review.\n   match: [0:03] Liam: \"budget\""))
+        // An out-of-date summary says so on its line.
+        var stale = r
+        stale.snippet = nil
+        stale.generated?.outOfDate = true
+        #expect(RecordingListFormatter.text(MCPRecordingPage(items: [stale], total: 1), args: try args(), timeZone: tz)
+                .hasSuffix("\n   summary (out of date): Liam and Karan planned the budget review."))
         // A long overview is cut to 240 characters.
         r.generated = MCPGeneratedSummary(overview: String(repeating: "word ", count: 200))
         let long = RecordingListFormatter.text(MCPRecordingPage(items: [r], total: 1), args: try args(), timeZone: tz)

@@ -41,9 +41,7 @@ public extension LibraryStore {
         } else {
             guard SummaryInputs.make(r).hash == inputsHash else { return false }
         }
-        let data = try summary.encode()
-        r.summaryData = data
-        r.autoTitle = RecordingSummary.read(data).autoTitle
+        r.storeSummaryData(try summary.encode())
         r.summaryDeclinedHere = nil
         rebuildSearchText(r)
         try context.save()
@@ -67,5 +65,16 @@ public extension LibraryStore {
                                            sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
         d.includePendingChanges = true
         return try context.fetch(d)
+    }
+}
+
+public extension Recording {
+    /// Stores summary bytes and the automatic title they give (`StoredSummary.autoTitle`: a ready summary's title
+    /// only, so a declined, newer or unreadable value leaves none), writing only what changed. Every writer of
+    /// `summaryData` goes through this, so the automatic title always matches the stored bytes.
+    func storeSummaryData(_ data: Data?) {
+        if summaryData != data { summaryData = data }
+        let title = RecordingSummary.read(data).autoTitle
+        if autoTitle != title { autoTitle = title }
     }
 }

@@ -47,14 +47,19 @@ public struct MCPGeneratedSummary: Sendable, Equatable {
     /// The kind of device that made it ("Mac", "iPhone", "iPad"), from the summary's own provenance; nil when this
     /// build does not know the channel.
     public var madeOn: String?
-    /// Names of auto-labelled speakers that the summary may repeat, in speaker order. `get_transcript`'s read gives
-    /// only those with a line in the summary's inputs; `list_recordings` (which decodes no transcript) gives every
-    /// auto-labelled speaker's name. Each name once.
+    /// Names of the auto-labelled speakers that have a line in the recording's current summary inputs, in speaker
+    /// order, each once: the names the summary may repeat. Worked out from the speakers as they are now, so for an
+    /// out-of-date summary they may not be the names it used (`outOfDate` says so).
     public var autoNames: [String]
+    /// The transcript or a speaker name changed after the summary was written (its inputs hash is not the current
+    /// one), so it may say things, and name people, differently from the transcript.
+    public var outOfDate: Bool
+    /// Part of the conversation was left out of the summary (`RecordingSummary.partial`).
+    public var partial: Bool
     public init(overview: String, keyPoints: [String] = [], decisions: [String] = [], actionItems: [MCPActionItem] = [],
-                madeOn: String? = nil, autoNames: [String] = []) {
+                madeOn: String? = nil, autoNames: [String] = [], outOfDate: Bool = false, partial: Bool = false) {
         self.overview = overview; self.keyPoints = keyPoints; self.decisions = decisions; self.actionItems = actionItems
-        self.madeOn = madeOn; self.autoNames = autoNames
+        self.madeOn = madeOn; self.autoNames = autoNames; self.outOfDate = outOfDate; self.partial = partial
     }
 }
 

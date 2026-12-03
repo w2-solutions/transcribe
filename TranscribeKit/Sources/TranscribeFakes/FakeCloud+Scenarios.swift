@@ -166,8 +166,7 @@ public extension FakeCloud {
             keyPoints: ["Karan confirmed he was testing the app too."],
             actionItems: [RecordingSummary.ActionItem(text: "Send the test results", owner: "Liam")],
             method: .structured, by: by)
-        r.summaryData = try summary.encode()
-        r.autoTitle = r.storedSummary.autoTitle
+        r.storeSummaryData(try summary.encode())
         try context.save()
     }
 

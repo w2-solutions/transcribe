@@ -34,7 +34,9 @@ enum RecordingListFormatter {
             if !r.speakers.isEmpty {
                 lines.append("   speakers: " + r.speakers.map(SpeakerLabelText.bracket).joined(separator: " · "))
             }
-            if let line = summaryLine(r.generated) { lines.append("   summary: " + line) }
+            if let line = summaryLine(r.generated) {
+                lines.append("   summary" + (r.generated?.outOfDate == true ? " (out of date)" : "") + ": " + line)
+            }
             if !args.terms.isEmpty, let s = r.snippet {
                 let who = s.speaker.map { "\($0): " } ?? ""
                 lines.append("   match: [\(MCPTime.stamp(s.start, longForm: r.duration >= 3600))] \(who)\"\(s.text)\"")
