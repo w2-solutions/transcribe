@@ -484,6 +484,19 @@ if [ "$(uname -s)" = Darwin ]; then
   expect_rc "  and leaves nothing" 0 test ! -e "$T/prev-bad/Transcribe-0.3.1.dmg"
   expect_rc "with a key that is not project.yml's it is refused" 1 env BASE_URL="http://127.0.0.1:$PPORT/ok" \
     PROJECT="$(project 0.2.0 0.3.1 "$PUB2")" ./scripts/fetch-published-mac.sh "$T/prev-key"
+  # PUBLISHED_CACHE: "cached" serves latest.json and no DMG, so only the kept copy can satisfy it.
+  mkdir -p "$PUBSITE/cached/transcribe" "$T/kept" "$T/kept-bad"
+  cp "$R31" "$PUBSITE/cached/transcribe/latest.json"
+  cp "$T/dmg/Transcribe-0.3.1-TEST.dmg" "$T/kept/Transcribe-0.3.1.dmg"
+  cp "$T/tampered.dmg" "$T/kept-bad/Transcribe-0.3.1.dmg"
+  expect_rc "a kept DMG is used without a download" 0 env PUBLISHED_CACHE="$T/kept" BASE_URL="http://127.0.0.1:$PPORT/cached" \
+    PROJECT="$P31PUB" ./scripts/fetch-published-mac.sh "$T/prev-kept"
+  expect_rc "  byte for byte" 0 cmp "$T/prev-kept/Transcribe-0.3.1.dmg" "$T/dmg/Transcribe-0.3.1-TEST.dmg"
+  expect_rc "a kept DMG still needs project.yml's key" 1 env PUBLISHED_CACHE="$T/kept" BASE_URL="http://127.0.0.1:$PPORT/cached" \
+    PROJECT="$(project 0.2.0 0.3.1 "$PUB2")" ./scripts/fetch-published-mac.sh "$T/prev-kept-key"
+  expect_rc "a kept DMG that does not match is downloaded instead" 0 env PUBLISHED_CACHE="$T/kept-bad" \
+    BASE_URL="http://127.0.0.1:$PPORT/ok" PROJECT="$P31PUB" ./scripts/fetch-published-mac.sh "$T/prev-kept-bad"
+  expect_rc "  byte for byte" 0 cmp "$T/prev-kept-bad/Transcribe-0.3.1.dmg" "$T/dmg/Transcribe-0.3.1-TEST.dmg"
   expect_rc "nothing published: exit 0" 0 fetch none "$T/prev-none"
   expect_rc "  and nothing written" 0 test ! -e "$T/prev-none/latest.json"
   kill "$PSERVER" 2>/dev/null

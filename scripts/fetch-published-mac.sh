@@ -7,7 +7,9 @@
 #
 # Writes <out-dir>/latest.json and <out-dir>/Transcribe-<version>.dmg. When nothing is published (latest.json
 # answers 404) it writes nothing and exits 0.
-# Environment: BASE_URL (default https://w2solutions.ai), PROJECT (tests only: the project.yml to read).
+# Environment: BASE_URL (default https://w2solutions.ai), PROJECT (tests only: the project.yml to read), PUBLISHED_CACHE
+# (a folder that may hold the published DMG, kept by mac-release.yml after it published it: used instead of the
+# download when it has latest.json's size and sha256, and its signature is checked like a download's).
 # Exit: 0 fetched (or nothing published); 1 failed (nothing left in <out-dir>); 2 usage.
 # Runs on macOS /bin/bash 3.2; needs Xcode (xcrun swift), curl and jq.
 set -euo pipefail
@@ -20,7 +22,7 @@ BASE_URL="${BASE_URL%/}"
 PROJECT="${PROJECT:-$ROOT/project.yml}"
 
 usage() {
-  sed -n '2,12s/^# \{0,1\}//p' "$SELF" >&2
+  sed -n '2,14s/^# \{0,1\}//p' "$SELF" >&2
   exit 2
 }
 [ $# -eq 1 ] || usage
@@ -61,8 +63,17 @@ jq -e '
 FILE="$(jq -r .file "$WORK/latest.json")"
 echo "    $(jq -r '"\(.version) (build \(.build)), \(.bytes) bytes"' "$WORK/latest.json")"
 
-step "Download $FILE"
-curl --retry 3 -fsS -o "$WORK/$FILE" "$BASE_URL/transcribe/download/$FILE" || fail "could not download $FILE"
+# The copy is checked, never the cached file, so nothing can change it in between.
+CACHED="${PUBLISHED_CACHE:+$PUBLISHED_CACHE/$FILE}"
+if [ -n "$CACHED" ] && [ -f "$CACHED" ] && [ ! -L "$CACHED" ] && cp -c "$CACHED" "$WORK/$FILE" 2>/dev/null &&
+  [ "$(stat -f %z "$WORK/$FILE")" = "$(jq -r .bytes "$WORK/latest.json")" ] &&
+  [ "$(shasum -a 256 "$WORK/$FILE" | cut -d ' ' -f 1)" = "$(jq -r .sha256 "$WORK/latest.json")" ]; then
+  step "Use the kept $FILE (no download)"
+else
+  rm -f "$WORK/$FILE"
+  step "Download $FILE"
+  curl --retry 3 -fsS -o "$WORK/$FILE" "$BASE_URL/transcribe/download/$FILE" || fail "could not download $FILE"
+fi
 [ "$(stat -f %z "$WORK/$FILE")" = "$(jq -r .bytes "$WORK/latest.json")" ] || fail "$FILE is not the size in latest.json"
 [ "$(shasum -a 256 "$WORK/$FILE" | cut -d ' ' -f 1)" = "$(jq -r .sha256 "$WORK/latest.json")" ] ||
   fail "$FILE does not have the sha256 in latest.json"
