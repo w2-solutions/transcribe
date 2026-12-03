@@ -41,10 +41,26 @@ public final class SyncCoordinator {
     /// the Developer ID Mac app). `AppEnvironment` sets it from the Info.plist when the transport is real CloudKit;
     /// nil with a fake iCloud (tests, UI tests, the fake engine), where there is no environment to change.
     @ObservationIgnored public var cloudEnvironment: String?
-    /// While the app is in front: how often it checks iCloud, as a safety net for a push that is late or lost
-    /// (Liam, 2026-11-24: every 60 s in front, never in the background). Pushes remain the fast path.
+    /// How often the app checks iCloud, as a safety net for a push that is late or lost (Liam, 2026-11-24: every 60 s
+    /// in front; 2026-12-03: on the Mac, whenever Transcribe runs). Pushes remain the fast path.
     @ObservationIgnored public var foregroundPollInterval: Duration = .seconds(60)
+    /// The Mac (Liam, 2026-12-03): the 60 s check runs whenever sync runs, with or without a window and behind other
+    /// apps; `setForeground(false)` then changes only audio's foreground state. False (the iPhone): the check runs
+    /// only while the app is in front. Set by `Composition` before sync starts; records only (audio keeps its rules).
+    @ObservationIgnored public var pollsWhileRunning = false {
+        didSet { updatePoll() }
+    }
+    /// Called at every tick of the 60 s check, before its refresh (the device heartbeat's `tick`).
+    @ObservationIgnored public var onPollTick: (@MainActor () -> Void)?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    /// The app is in front (`setForeground`). Only the iPhone's check reads it.
+    @ObservationIgnored private var inFront = false
+    /// Called at the end of every sync round (`addRoundObserver`).
+    @ObservationIgnored private var roundObservers: [@MainActor (SyncRoundOutcome) -> Void] = []
+    /// Fetches this coordinator started (`fetch()`, with its catch-ups) that have not ended.
+    @ObservationIgnored private var fetchDepth = 0
+    /// Remote applies in progress (`isApplyingRemote`).
+    @ObservationIgnored private var applyingRemoteDepth = 0
     /// Coming to the front again within this long after the last refresh does not fetch again.
     @ObservationIgnored public var minRefreshGap: Duration = .seconds(10)
 
@@ -300,23 +316,43 @@ public final class SyncCoordinator {
         await sync(fullScan: false)
     }
 
-    // MARK: In front
+    // MARK: In front, and the 60 s check
 
     /// The app came to the front (true) or left it (false). Coming to the front syncs once, to catch up on anything
-    /// that changed meanwhile, and then checks every `foregroundPollInterval` while the app stays in front. Leaving the
-    /// front stops the checks: nothing syncs on a timer in the background. Each check runs in its own task, so
-    /// leaving the front never cancels a sync half-way.
+    /// that changed meanwhile, and starts the check every `foregroundPollInterval` if none runs. On the iPhone
+    /// (`pollsWhileRunning` false) leaving the front stops the checks: nothing syncs on a timer in the background. On
+    /// the Mac the check runs whenever sync runs, so leaving the front changes only audio's foreground state. Each
+    /// check runs in its own task, so stopping the checks never cancels a sync half-way.
     public func setForeground(_ active: Bool) {
-        pollTask?.cancel()
-        pollTask = nil
+        inFront = active
         audio?.setForeground(active)
-        guard active else { return }
-        Task { await self.refresh(fullScan: true) }
+        if active { Task { await self.refresh(fullScan: true) } }
+        updatePoll()
+    }
+
+    /// The 60 s check runs: sync on, running, not crashed, not paused, and on the iPhone only in front.
+    private var shouldPoll: Bool {
+        settings.syncEnabled && running && !crashed && !status.isPaused && (pollsWhileRunning || inFront)
+    }
+
+    /// The check is running now (tests).
+    var isPolling: Bool { pollTask != nil }
+
+    /// Starts the check when it should run and none runs, and stops it when it should not. Called when the front
+    /// changes, when sync starts running, at every round end (a pause that ended), and when sync stops or pauses.
+    private func updatePoll() {
+        guard shouldPoll else {
+            pollTask?.cancel()
+            pollTask = nil
+            return
+        }
+        guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let interval = self?.foregroundPollInterval else { return }
                 try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
+                self.onPollTick?()
                 Task { await self.refresh(fullScan: false) }
             }
         }
@@ -387,7 +423,8 @@ public final class SyncCoordinator {
     // MARK: Running
 
     func sync(fullScan: Bool) async {
-        defer { audio?.pump() }
+        var fetched = false, sent = false
+        defer { roundEnded(fetched: fetched, sent: sent) }
         guard settings.syncEnabled, !crashed else { return }
         if case .paused(let reason) = status {
             switch reason {
@@ -402,19 +439,20 @@ public final class SyncCoordinator {
         guard running else { await start(); return }
         let mark = problemCount
         await flushAndEnqueue()
-        await fetch()
+        fetched = await fetch()
         guard running, !status.isPaused else { return }
         if fullScan {
             guard await scanAndEnqueue() else { return }
         } else {
             await flushAndEnqueue()
         }
-        await sendAll()
+        sent = await sendAll()
         roundWentThrough(since: mark)
     }
 
     private func run(hash: String, joining: Bool) async {
-        defer { audio?.pump() }
+        var fetched = false, sent = false
+        defer { roundEnded(fetched: fetched, sent: sent) }
         runGeneration += 1
         account.pausedReason = nil
         // With no engine state the transport fetches every record type from the start, dictation words and devices
@@ -434,7 +472,8 @@ public final class SyncCoordinator {
         running = true
         detector.startObserving()
         status = .idle(lastSync: account.lastSendAt)
-        await fetch()
+        updatePoll()   // the Mac's check starts here, with or without a window
+        fetched = await fetch()
         guard running, !status.isPaused else { return }
         guard await scanAndEnqueue() else { return }
         account.accountHash = hash
@@ -443,20 +482,84 @@ public final class SyncCoordinator {
             let n = pendingCount()
             if n > 0 { status = .joining(SyncStatus.joiningMessage(n)) }
         }
-        await sendAll()
+        sent = await sendAll()
     }
 
-    private func fetch() async {
+    /// Fetches, then runs the replays and catch-ups. True when the fetch went through. A fetch counts as in flight
+    /// (`isSettled`) until its catch-ups have ended too.
+    @discardableResult
+    private func fetch() async -> Bool {
+        fetchDepth += 1
+        defer { fetchDepth -= 1 }
         do {
             try await transport.fetchChanges()
             fetchSucceededSinceReset = true
         } catch {
             log.error("Fetch failed: \(String(describing: error), privacy: .public)")
             noteProblem("Couldn't check iCloud for changes: \(error.localizedDescription)")
-            return
+            return false
         }
         await replayDictationWordsIfNeeded()
         await runCatchUpsIfNeeded()
+        return true
+    }
+
+    // MARK: Round ends, remote applies and settled recordings
+
+    /// Adds an observer called at the end of every sync round: a sync (`syncNow`, a refresh, a push, a follow-up), a
+    /// start, a send of local changes, a send result and a finished fetch (the engine's own included). Rounds can nest
+    /// (a send result arrives inside a sync's send), so an observer may see several in a row. Observers are never
+    /// removed; they must hold what they need weakly. Summaries and sharing use them; audio keeps its own pump.
+    public func addRoundObserver(_ observer: @escaping @MainActor (SyncRoundOutcome) -> Void) {
+        roundObservers.append(observer)
+    }
+
+    /// The end of a round: audio's pump (as before), the 60 s check started again after a pause that ended, then the
+    /// round observers.
+    private func roundEnded(fetched: Bool, sent: Bool) {
+        audio?.pump()
+        updatePoll()
+        guard !roundObservers.isEmpty else { return }
+        let outcome = SyncRoundOutcome(fetched: fetched, sent: sent, settled: roundSettled)
+        for observer in roundObservers { observer(outcome) }
+    }
+
+    /// Sync runs (on, not crashed, not paused), no fetch is in flight and nothing is waiting to be sent.
+    private var roundSettled: Bool {
+        settings.syncEnabled && running && !crashed && !status.isPaused && fetchDepth == 0 && pendingCount() == 0
+    }
+
+    /// True while this coordinator applies what came from iCloud: a fetch (the engine's or a replay), a send result,
+    /// the finished fetch's link resolution and `InvariantRepair`, and the late-upgrade backfill. A `didSave` observer
+    /// reads it to tell a remote change from a local one (`summaries-engine.md`). An apply may await, so a local save
+    /// that lands in such a gap reads as remote too.
+    public var isApplyingRemote: Bool { applyingRemoteDepth > 0 }
+
+    private func beginApplyingRemote() { applyingRemoteDepth += 1 }
+    private func endApplyingRemote() { applyingRemoteDepth = max(0, applyingRemoteDepth - 1) }
+
+    /// The recording is settled with iCloud: true when sync is off or not running. While it runs: its `rec.` row has
+    /// system fields and nothing pending; every `spk.` row of its speakers has nothing pending and no unresolved
+    /// links; the `vp.` rows of the profiles those speakers are linked to have nothing pending; and no fetch is in
+    /// flight. A recording with no `rec.` row (not ready, or not seen by sync yet) is not settled.
+    public func isSettled(recordingID: UUID) -> Bool {
+        guard settings.syncEnabled, running, !crashed else { return true }
+        guard fetchDepth == 0 else { return false }
+        guard let rec = try? detector.stateRow(named: SyncRecordID(type: .recording, entityID: recordingID).recordName),
+              rec.systemFields != nil, rec.pending == .none else { return false }
+        guard let recording = try? store.recording(recordingID) else { return false }
+        let speakers = recording.speakers.map { SyncRecordID(type: .speaker, entityID: $0.id).recordName }
+        let profiles = Set(recording.speakers.compactMap { $0.profile?.id })
+            .map { SyncRecordID(type: .profile, entityID: $0).recordName }
+        guard let rows = try? detector.stateRows(named: speakers + profiles) else { return false }
+        for name in speakers {
+            guard let row = rows[name] else { continue }
+            if row.pending != .none || !row.unresolvedLinks.isEmpty { return false }
+        }
+        for name in profiles {
+            if let row = rows[name], row.pending != .none { return false }
+        }
+        return true
     }
 
     /// Dictation word records an older build skipped. A build without them (0.4.1 and earlier) moved both change
@@ -551,6 +654,8 @@ public final class SyncCoordinator {
         guard !ids.isEmpty else { return }
         log.notice("Backfill: reading the summaries and tags of \(ids.count, privacy: .public) recordings")
         let partials = try await transport.fetchFields(ids, keys: RecordingFieldsBackfill.keys)
+        beginApplyingRemote()
+        defer { endApplyingRemote() }
         _ = try await backfill.apply(partials, stillCurrent: { [weak self] in self?.isCurrent(generation) ?? false })
     }
 
@@ -574,7 +679,10 @@ public final class SyncCoordinator {
         }
     }
 
-    private func sendAll() async {
+    /// Sends until nothing is left (at most 8 sends). True when a send went through.
+    @discardableResult
+    private func sendAll() async -> Bool {
+        var sentAny = false
         var previous = Int.max
         for _ in 0..<8 {
             guard running, !crashed, !status.isPaused else { break }
@@ -584,6 +692,7 @@ public final class SyncCoordinator {
             if case .joining = status {} else { status = .syncing(pending: pending) }
             do {
                 try await transport.sendChanges()
+                sentAny = true
             } catch is CancellationError {
                 // The engine started its own send of the same changes first; it reports that one itself.
                 log.notice("Send overtaken by the engine's own send")
@@ -598,16 +707,17 @@ public final class SyncCoordinator {
             if after >= pending && after >= previous { break }   // only failures the engine retries later
             previous = after
         }
-        guard running, !crashed, !status.isPaused else { return }
+        guard running, !crashed, !status.isPaused else { return sentAny }
         let left = pendingCount()
         guard left == 0 else {
             // Not drained (offline, or only retries left): "joining" stays until the first send drains.
             if case .joining = status {} else { status = .syncing(pending: left) }
-            return
+            return sentAny
         }
         account.lastSendAt = clock.now
         try? context.save()
         status = .idle(lastSync: clock.now)
+        return sentAny
     }
 
     /// Rows waiting for a save or a delete that can go now (frozen rows and held speaker deletes do not count).
@@ -641,6 +751,7 @@ public final class SyncCoordinator {
     private func stopRunning() {
         running = false
         runGeneration += 1
+        updatePoll()
         flushTask?.cancel()
         flushTask = nil
         // Only a follow-up still waiting is cancelled; one already syncing finishes (it checks `running`), as before.
@@ -659,6 +770,7 @@ public final class SyncCoordinator {
         status = .paused(reason)
         account.pausedReason = reason
         try? context.save()
+        updatePoll()
     }
 
     /// Deletes every state row and forgets the engine state and account (local data is untouched).
@@ -720,11 +832,12 @@ public final class SyncCoordinator {
     /// Sends what a local change just queued, now. `CKSyncEngine` schedules its own send, but on the iPhone that can
     /// wait minutes (2026-11-24: a new recording reached iCloud only after Sync Now), so the app does not wait for it.
     private func sendLocalChanges() async {
-        defer { audio?.pump() }
+        var sent = false
+        defer { roundEnded(fetched: false, sent: sent) }
         guard running, !crashed, !status.isPaused, pendingCount() > 0 else { return }
         log.notice("Sending local changes")
         let mark = problemCount
-        await sendAll()
+        sent = await sendAll()
         roundWentThrough(since: mark)
     }
 
@@ -875,6 +988,8 @@ public final class SyncCoordinator {
             return
         }
         var effects = RemoteApplier.Effects()
+        beginApplyingRemote()
+        defer { endApplyingRemote() }
         do {
             try await applier.applyFetched(modifications: modifications, deletions: deletions, effects: &effects)
         } catch is SyncCrash {
@@ -889,14 +1004,18 @@ public final class SyncCoordinator {
     }
 
     private func handleFetchFinished() async {
-        defer { audio?.pump() }
+        var fetched = false
+        defer { roundEnded(fetched: fetched, sent: false) }
+        beginApplyingRemote()
         do {
+            defer { endApplyingRemote() }
             let linked = try applier.finishFetch(touchedProfiles: fetchTouchedProfiles)
             // Chunks already rebuilt the search text of what they touched; links resolved now name new speakers.
             let repair = try InvariantRepair.run(store, touchedRecordings: linked)
             duplicateNames = repair.duplicateNames
             account.lastFetchAt = clock.now
             try context.save()
+            fetched = true
             log.notice("Fetch finished")
         } catch {
             log.error("Finishing a fetch failed: \(error.localizedDescription, privacy: .public)")
@@ -907,8 +1026,10 @@ public final class SyncCoordinator {
 
     private func handleSent(_ allSaved: [SyncRecord], _ allDeleted: [SyncRecordID], _ allFailures: [SendFailure]) async {
         log.notice("Sent \(allSaved.count, privacy: .public) saves and \(allDeleted.count, privacy: .public) deletes, \(allFailures.count, privacy: .public) failed. Saved: \(Self.names(allSaved.map(\.id) + allDeleted), privacy: .public)")
-        defer { audio?.pump() }
+        defer { roundEnded(fetched: false, sent: true) }
         await flushAndEnqueue()
+        beginApplyingRemote()
+        defer { endApplyingRemote() }
         // Audio markers are split out before any generic lookup (their rows share the markers' record names).
         let saved = allSaved.filter { $0.id.type != .audio }
         let deleted = allDeleted.filter { $0.type != .audio }

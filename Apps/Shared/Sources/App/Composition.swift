@@ -50,7 +50,11 @@ import TranscribeFakes
                                       syncAudioDefault: Self.syncAudioDefault(config: config), activity: activity,
                                       activityPhase: PlatformServices.activityPhase,
                                       alwaysOnInThisBuild: Self.alwaysOnInThisBuild(config: config),
-                                      alwaysOnSeeder: alwaysOnSeeder)
+                                      alwaysOnSeeder: alwaysOnSeeder,
+                                      appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")
+        // The Mac checks iCloud every 60 s whenever Transcribe runs, with or without a window (Liam, 2026-12-03); the
+        // iPhone only while in front. UI tests never run the check (they never call `setForeground` either).
+        env.sync?.pollsWhileRunning = PlatformServices.platform == .mac && !config.uiTesting
         // The iPhone's always-on notices (none on the Mac or in UI tests).
         env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.

@@ -37,6 +37,11 @@ public final class AppEnvironment {
     public let alwaysOn: AlwaysOnController
     /// iCloud sync (§8.4); nil when the app was built without a transport.
     public let sync: SyncCoordinator?
+    /// This device's own `Device` record (`summaries.md` "Cadence"): written at launch, on coming to the front and at
+    /// a tick of the 60 s check, each on its age rule.
+    public let heartbeat: DeviceHeartbeat
+    /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
+    @ObservationIgnored private var pushRegistration: PushRegistration?
     /// The launch's sync start (fetch, scan, send). It runs beside the rest of the launch, so a slow network never
     /// delays the library or the models.
     public private(set) var syncLaunch: Task<Void, Never>?
@@ -71,7 +76,8 @@ public final class AppEnvironment {
                 audio: AudioSyncDependencies? = nil, syncAudioDefault: Bool = true,
                 activity: AppActivity = AppActivity(), activityPhase: (@MainActor () -> AppPhase)? = nil,
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
-                alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil) throws {
+                alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
+                appVersion: String = "0") throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
@@ -164,6 +170,10 @@ public final class AppEnvironment {
             SyncCoordinator(store: store, transport: $0, settings: settings, clock: config.clock, modelKey: modelKey,
                             audio: audio)
         }
+        let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
+        self.heartbeat = heartbeat
+        // The 60 s check's tick (the Mac's, whenever it runs) writes the device record when it is over an hour old.
+        sync?.onPollTick = { [weak heartbeat] in heartbeat?.tick() }
         // Real iCloud only: UI tests and fake-engine runs use a fake iCloud, which has no environment to change.
         if !config.uiTesting && !config.useFakeEngine {
             sync?.cloudEnvironment = Bundle.main.object(forInfoDictionaryKey: "TranscribeICloudEnvironment") as? String
@@ -202,7 +212,7 @@ public final class AppEnvironment {
     /// store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
     /// sync.audio.prepareOnLaunch (audio sync's scratch folders, the first sweep date) → models.refresh →
     /// coordinator.recoverOnLaunch → alwaysOn.launched (arms: the Mac at every launch, the iPhone in front only) →
-    /// sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
+    /// heartbeat.noteLaunch (the device record, before sync's first scan) → sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
     /// it waits for the front when the app launched in the background) → isLaunched = true. Runs once: a second caller
     /// (the Mac app's DEBUG Claude session start, beside the window's task) waits for the same run instead of starting
     /// another.
@@ -260,6 +270,7 @@ public final class AppEnvironment {
         // `onPhase(.active)` leaves always-on alone until `isLaunched`: tell it now, so it arms and drops the
         // "Always-on is off" notice of a background launch.
         if launchedInBackground, !activity.inBackground { alwaysOn.appPhase(.active) }
+        heartbeat.noteLaunch()
         if settings.syncEnabled, let sync { syncLaunch = Task { await sync.start() } }
         let models = self.models
         Task { await models.prepareIfInstalled() }
@@ -283,6 +294,7 @@ public final class AppEnvironment {
             if !config.uiTesting { sync?.setForeground(true) }
             if activityPhase != nil { await models.appBecameActive() }
             guard isLaunched else { return }
+            heartbeat.noteForeground()
             alwaysOn.appPhase(.active)
             await models.prepareIfInstalled()
             await recorder.appWillEnterForeground()
@@ -303,10 +315,51 @@ public final class AppEnvironment {
         }
     }
 
-    /// The Mac app became (true) or resigned (false) active: sync fetches in front only.
+    /// The Mac app became (true) or resigned (false) active. Becoming active fetches at once (and writes the device
+    /// record when it is over 15 minutes old); the 60 s check runs whenever sync runs (`pollsWhileRunning`), so
+    /// resigning changes only audio's foreground state.
     public func syncForeground(_ active: Bool) {
+        if active, isLaunched { heartbeat.noteForeground() }
         guard !config.uiTesting else { return }
         sync?.setForeground(active)
+    }
+
+    /// Registers for iCloud pushes whenever "Sync with iCloud" is on: now when it is on, and each time it is turned
+    /// on later, whichever windows are open (the Mac's main window may never appear). Nothing registers while it is
+    /// off, without a sync coordinator, or in UI tests. Called once, by the Mac app, after launch has begun.
+    public func followSyncSwitchForPushes(register: @escaping @MainActor () -> Void) {
+        guard pushRegistration == nil, sync != nil, !config.uiTesting else { return }
+        let registration = PushRegistration(settings: settings, register: register)
+        pushRegistration = registration
+        registration.start()
+    }
+}
+
+/// Calls `register` whenever `settings.syncEnabled` is on: at `start` if on, then at every change to on. It follows
+/// the setting with `withObservationTracking`, so it needs no view or window.
+@MainActor final class PushRegistration {
+    private let settings: AppSettings
+    private let register: @MainActor () -> Void
+    private var wasOn = false
+    private var started = false
+
+    init(settings: AppSettings, register: @escaping @MainActor () -> Void) {
+        self.settings = settings
+        self.register = register
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        follow()
+    }
+
+    private func follow() {
+        let on = withObservationTracking { settings.syncEnabled } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+        if on, !wasOn { register() }
+        wasOn = on
     }
 }
 

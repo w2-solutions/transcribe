@@ -101,7 +101,12 @@ import TranscribeMCPHost
         _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
         let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() })
         _callDetection = State(initialValue: callDetection)
+        // iCloud pushes sync whichever windows are open (a background launch may open none).
+        PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
         Task { @MainActor in
+            // Registration follows "Sync with iCloud" from here, not from a window: on now registers, and so does
+            // turning it on later; nothing registers while it is off. The app delegate exists by now.
+            env.followSyncSwitchForPushes { PlatformServices.registerForRemoteNotifications() }
             // After Relaunch Transcribe (the Accessibility setup): wait for the old copy to quit first, so this one
             // registers shortcuts and binds Claude's ports without meeting it.
             await AppRelauncher.waitForPreviousCopy()
@@ -133,10 +138,6 @@ import TranscribeMCPHost
                     if ProcessInfo.processInfo.arguments.contains("-seedCloudSchema") { await CloudSchemaSeeder.seed() }
                 }
                 #endif
-                .onChange(of: env.settings.syncEnabled, initial: true) { _, on in
-                    PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
-                    if on, env.sync != nil, !env.config.uiTesting { PlatformServices.registerForRemoteNotifications() }
-                }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     PlatformServices.syncOnActivation(env, active: true)
                     updater.startIfNeeded()

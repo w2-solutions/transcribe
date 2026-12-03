@@ -29,16 +29,18 @@ import TranscribeKit
     /// when the windows close, and the app keeps running).
     static var activityPhase: (@MainActor () -> AppPhase)? { nil }
 
-    /// While sync is on, iCloud pushes tell `CKSyncEngine` to fetch (§8.4 item 9). The engine handles the pushes itself;
-    /// the app only registers.
+    /// While sync is on, iCloud pushes tell `CKSyncEngine` to fetch (§8.4 item 9), and the app syncs on each one
+    /// (`PushDelegate.onPush`). Called by `AppEnvironment.followSyncSwitchForPushes`, from `App.init`'s task, not from a
+    /// window: at launch when sync is on and whenever it is turned on.
     static func registerForRemoteNotifications() {
         pushLog.notice("Registering for remote notifications")
         NSApplication.shared.registerForRemoteNotifications()
     }
 
-    /// The Mac syncs each time the app becomes active and every 60 s while it stays active, never behind other apps
-    /// (§8.4 item 9; `SyncCoordinator.setForeground`), so a missed push only delays a change. A launch's own sync start
-    /// is never doubled: the coordinator skips a refresh while it starts.
+    /// The Mac syncs each time the app becomes active, and checks every 60 s whenever Transcribe runs, behind other
+    /// apps and with no window too (Liam, 2026-12-03; `SyncCoordinator.pollsWhileRunning`, set in `Composition`), so a
+    /// missed push only delays a change. Resigning active changes only audio's foreground state. A launch's own sync
+    /// start is never doubled: the coordinator skips a refresh while it starts.
     static func syncOnActivation(_ env: AppEnvironment, active: Bool) {
         env.syncForeground(active)
     }
