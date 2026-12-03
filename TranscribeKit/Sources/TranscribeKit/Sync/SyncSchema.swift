@@ -31,6 +31,9 @@ public enum SyncSchema {
         public static let meta = "meta", title = "title", fav = "fav", folder = "folder", result = "result"
         /// V6: the recording's tags (`tagIDs`); `folder` (the legacy `folderID`) is kept as its primary tag.
         public static let tags = "tags"
+        /// V8: the recording's summary (`summaryData`: the JSON of the summary, its title and its provenance as one
+        /// value, so one device's title never pairs with another's summary).
+        public static let summary = "summary"
         // Speaker
         public static let ident = "ident", stats = "stats", label = "label", rejected = "rejected"
         // VoiceProfile (meta is shared)
@@ -50,6 +53,8 @@ public enum SyncSchema {
              // V6 (2026-11-30): a group of its own, so tagging merges apart from the primary tag that older builds
              // read and write as the recording's folder.
              Group.tags: ["tagIDs"],
+             // V8 (2026-12-03): one field, one merge unit; the first summary to reach iCloud is kept (`MergePolicy`).
+             Group.summary: ["summary"],
              Group.result: ["duration", "noSpeech", "marks", "peaks", "asrModelID", "embeddingModelKey", "transcript"]]
         case .speaker:
             [Group.ident: ["recordingID", "key", "ordinal", "colourSlot", "cleanSeconds", "vector", "embeddingModelKey",
@@ -98,7 +103,7 @@ public enum SyncSchema {
     /// Fields added to an existing group after its hashes were agreed (see the type's doc): omitted while null.
     public static func addedFields(_ type: SyncRecordType) -> Set<String> {
         switch type {
-        case .recording: ["tagIDs"]        // V6 (2026-11-30)
+        case .recording: ["tagIDs", "summary"]   // V6 (2026-11-30), V8 (2026-12-03)
         case .speaker: ["captureSource"]   // V5 (2026-11-26)
         default: []
         }

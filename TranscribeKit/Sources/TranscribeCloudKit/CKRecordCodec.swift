@@ -57,7 +57,8 @@ public struct CKRecordCodec: Sendable {
                  "language": .string, "title": .string, "isFavourite": .int, "folderID": .string, "duration": .double,
                  "noSpeech": .int, "marks": .doubles, "peaks": .bytes, "asrModelID": .string,
                  "embeddingModelKey": .string, "transcript": .asset,
-                 "tagIDs": .strings]   // V6 (2026-11-30): the recording's tag (Folder) ids
+                 "tagIDs": .strings,   // V6 (2026-11-30): the recording's tag (Folder) ids
+                 "summary": .bytes]    // V8 (2026-12-03): the summary's JSON, a few KB, encrypted inline
         case .speaker:
             k = ["recordingID": .string, "key": .string, "ordinal": .int, "colourSlot": .int, "cleanSeconds": .double,
                  "vector": .bytes, "embeddingModelKey": .string, "vectorCoherence": .double, "turnCount": .int,
@@ -121,8 +122,9 @@ public struct CKRecordCodec: Sendable {
             case .asset(let data):
                 ck[name] = try writeAsset(data, recordName: record.id.recordName)
             case .null where added.contains(name):
-                // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`) is never sent as a
-                // clear while null (unknown; a recording with no tags sends `SyncSchema.noTagsMarker` instead):
+                // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`, V8 `summary`) is
+                // never sent as a clear while null (unknown; a recording with no tags sends `SyncSchema.noTagsMarker`
+                // instead, and nothing clears a summary: a remake replaces it):
                 // setting nil puts the key in `changedKeys()` and the save would delete the server's value. A device
                 // upgraded from a build without the field holds nil for records it fetched back then, so sending
                 // nil would wipe the source another device recorded. Nothing legitimately clears such a field.

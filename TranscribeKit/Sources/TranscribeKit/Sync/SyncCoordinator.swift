@@ -695,11 +695,18 @@ public final class SyncCoordinator {
     /// save would go through and drop their tags everywhere. The merge unites the lists instead (the base has no
     /// `tags` group, so both sides count as changed). It costs one round trip on each recording's first tag edit.
     ///
+    /// A recording's first summary (V8) goes out the same way, for the same reason: the device may have fetched the
+    /// record before it knew the field (0.4.3, or before the late-upgrade backfill), so a plain save could replace a
+    /// summary another device made first. Meeting the server's copy, the merge keeps the server's (the first to reach
+    /// iCloud), unless it is a declined one of the same inputs (`RemoteApplier.keepsLocalSummary`). Unconditional, like
+    /// the tags rule; one extra round trip per recording's first summary.
+    ///
     /// A create that goes through means the server had no such record: it was deleted elsewhere, and `handleSent`
     /// lets the delete win, as for `unknownItem`.
     static func forcesCreate(type: SyncRecordType, row: SyncRecordState, sending hashes: [String: String]) -> Bool {
-        type == .recording && row.systemFields != nil && row.baseHashes[SyncSchema.Group.tags] == nil
-            && hashes[SyncSchema.Group.tags] != nil
+        guard type == .recording, row.systemFields != nil else { return false }
+        func first(_ group: String) -> Bool { row.baseHashes[group] == nil && hashes[group] != nil }
+        return first(SyncSchema.Group.tags) || first(SyncSchema.Group.summary)
     }
 
     // MARK: Events

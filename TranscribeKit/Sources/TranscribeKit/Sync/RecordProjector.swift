@@ -191,6 +191,9 @@ struct RecordProjector {
                  "tagIDs": r.tagIDs.map {
                      SyncValue.tagList($0, primary: r.folder?.id ?? unresolved["folderID"].flatMap(UUID.init(uuidString:)))
                  } ?? .null,
+                 // V8. The stored JSON exactly as written or received, so applying and projecting again gives the
+                 // same hash. nil (no summary, or one this device never fetched) hashes as missing and is never sent.
+                 "summary": .bytes(r.summaryData),
                  "duration": .double(r.duration), "noSpeech": .bool(r.noSpeech), "marks": .doubles(r.marks),
                  "peaks": .floats(r.peaks), "asrModelID": .string(r.asrModelID),
                  "embeddingModelKey": .string(r.embeddingModelKey),

@@ -53,6 +53,39 @@ struct SchemaTests {
         #expect(DictationWord.self == TranscribeSchemaV8.DictationWord.self && LibraryDevice.self == TranscribeSchemaV8.LibraryDevice.self)
     }
 
+    /// V8's `summary` is a group of its own made only of an added field, so every recording without a summary (all of
+    /// them right after the upgrade, and any record an older build wrote) has exactly the hash map a V7 build agreed:
+    /// no `summary` entry, every other group unchanged. A summary adds the group and changes nothing else.
+    @Test func aRecordingWithoutASummaryHashesAsBefore() throws {
+        typealias G = SyncSchema.Group
+        #expect(SyncSchema.groups(.recording)[G.summary] == ["summary"])
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary"])
+        #expect(SyncSchema.groupNames(.recording) == ["fav", "folder", "meta", "result", "summary", "tags", "title"])
+
+        let v7: [String: SyncValue] = ["title": .string("Standup"), "isFavourite": .int(0), "folderID": .null,
+                                       "tagIDs": .strings(["none"]), "sv": .int(1)]
+        let before = SyncSchema.hashes(v7, type: .recording)
+        #expect(before[G.summary] == nil)
+        #expect(Set(before.keys) == ["meta", "title", "fav", "folder", "result", "tags"])
+        #expect(SyncSchema.hashes(v7.merging(["summary": .null]) { $1 }, type: .recording) == before)
+
+        let summary = SyncValue.bytes(Data(#"{"status":"ready","v":1}"#.utf8))
+        let with = SyncSchema.hashes(v7.merging(["summary": summary]) { $1 }, type: .recording)
+        #expect(with[G.summary] != nil)
+        #expect(with.filter { $0.key != G.summary } == before)
+
+        // A real recording with no summary projects `summary: .null` and so hashes without the group.
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        let id = try h.readyRecording(turns: SeedContent.conversationB, drafts: [])
+        let r = try h.recording(id)
+        #expect(RecordProjector.fields(.recording(r))["summary"] == .null)
+        #expect(RecordProjector.hashes(.recording(r))[G.summary] == nil)
+        r.summaryData = Data(#"{"status":"ready","v":1}"#.utf8)
+        #expect(RecordProjector.fields(.recording(r))["summary"]?.bytesValue == r.summaryData)
+        #expect(RecordProjector.hashes(.recording(r))[G.summary] == with[G.summary])
+    }
+
     /// Samples added at the same moment (a seed, a merge) keep one order on every draw: by id.
     @Test func sortedSamplesBreaksTiesByID() throws {
         let container = try ModelContainerFactory.make(inMemory: true, url: nil)

@@ -114,6 +114,14 @@ final class RemoteApplier {
             for g in SyncSchema.groupNames(id.type) {
                 switch actions[g] ?? .same {
                 case .takeServer:
+                    // V8: a summary the server lacks (a record an older build created) is unknown, never a clear, and
+                    // a ready summary beats a declined one for the same inputs. Either way the local summary is kept,
+                    // and leaving the group's base at the server's hash sends it back.
+                    if g == SyncSchema.Group.summary, case .recording(let r) = e,
+                       Self.keepsLocalSummary(local: r.summaryData, server: server.fields["summary"]?.bytesValue) {
+                        touch(e, effects: &effects)
+                        continue
+                    }
                     store.remoteApply(group: g, of: server, to: e, unresolved: &unresolved)
                     // A speaker source the server lacks (a record an older build created) is kept here, not
                     // cleared; leaving the group's base at the server's hash sends it back to the server.
@@ -201,6 +209,27 @@ final class RemoteApplier {
         row.pending = .none
         row.updatedAt = clock.now
         touch(e, effects: &effects)
+    }
+
+    // MARK: Summary (V8)
+
+    /// Whether a recording keeps its own summary where the merge would otherwise take the server's (`summaries.md`
+    /// "Decisions: sync"):
+    ///
+    /// - the server's copy has no summary: a missing field is unknown (a record an older build created), never a clear;
+    ///   nothing legitimately clears a summary, a remake replaces it;
+    /// - the local summary is ready and the server's is declined, both made from the same inputs (`by.inputs`): a refusal
+    ///   by one model never replaces a summary another model made of the same text. The declined side then meets the
+    ///   ready copy on the server and takes it, so the devices converge.
+    ///
+    /// In every other case the server's copy wins (the first to reach iCloud is kept); with different inputs too, since
+    /// the declined one may be the remake of newer inputs.
+    static func keepsLocalSummary(local: Data?, server: Data?) -> Bool {
+        guard let local else { return false }
+        guard let server else { return true }
+        guard case .ready(let mine) = RecordingSummary.read(local),
+              case .declined(let theirs) = RecordingSummary.read(server) else { return false }
+        return mine.by.inputs == theirs.by.inputs
     }
 
     // MARK: Tags (V6)

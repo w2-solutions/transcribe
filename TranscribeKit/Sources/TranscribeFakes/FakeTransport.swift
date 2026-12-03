@@ -26,6 +26,9 @@ public actor FakeTransport: SyncTransport {
     /// Record types a fetch skips, records and deletions alike, while its token moves past them: a build that does
     /// not know them (its codec decodes them as nothing).
     private var droppedTypes: Set<SyncRecordType> = []
+    /// Fields a fetch leaves out of every record it delivers (a fetched modification or a conflict's server copy): a
+    /// build that does not know them (its codec decodes only the fields it knows), such as 0.4.3 and the V8 `summary`.
+    private var droppedFields: Set<String> = []
     private var refetchFails = false
     /// How often one `sendChanges` tries a record. 3 by default; 1 behaves like `CKSyncEngine`, which does not send a
     /// record queued again after a merged conflict until a later send.
@@ -51,6 +54,8 @@ public actor FakeTransport: SyncTransport {
     public func setMaxAttemptsPerSend(_ n: Int) { maxAttemptsPerSend = max(1, n) }
     /// Fetches behave like an older build that does not know `types` (see `droppedTypes`).
     public func dropRecordTypes(_ types: Set<SyncRecordType>) { droppedTypes = types }
+    /// Fetches and conflicts deliver records without `fields` (see `droppedFields`); an empty set stops it.
+    public func dropFields(_ fields: Set<String>) { droppedFields = fields }
     /// The next `refetchAll` fails before it reads anything.
     public func failNextRefetch() { refetchFails = true }
 
@@ -117,7 +122,7 @@ public actor FakeTransport: SyncTransport {
             pendingDeletes = []
             await deliver(.zoneDeleted(reason))
         case .changes(let allMods, let allDels, let newToken):
-            let mods = allMods.filter { !droppedTypes.contains($0.id.type) }
+            let mods = allMods.filter { !droppedTypes.contains($0.id.type) }.map(stripped)
             let dels = allDels.filter { !droppedTypes.contains($0.type) }
             var start = 0
             while start < mods.count {
@@ -144,7 +149,7 @@ public actor FakeTransport: SyncTransport {
         }
         // From no token the fake lists what the zone holds now; it reports a deleted zone only against a token.
         guard case .changes(let all, _, _) = try await cloud.fetch(account: account, token: nil) else { return }
-        let mods = all.filter { $0.id.type == type }
+        let mods = all.filter { $0.id.type == type }.map(stripped)
         var start = 0
         while start < mods.count {
             await deliver(.fetched(modifications: Array(mods[start..<min(start + fetchPageSize, mods.count)]), deletions: []))
@@ -180,7 +185,13 @@ public actor FakeTransport: SyncTransport {
             }
             for id in deletes { attempts[id, default: 0] += 1 }
             guard !saves.isEmpty || !deletes.isEmpty else { continue }
-            let result = try await cloud.modify(account: account, saves: saves, deletes: deletes)
+            var result = try await cloud.modify(account: account, saves: saves, deletes: deletes)
+            if !droppedFields.isEmpty {
+                result.failures = result.failures.map { failure in
+                    if case .serverRecordChanged(let server) = failure { return .serverRecordChanged(stripped(server)) }
+                    return failure
+                }
+            }
             let sentSaves = Set(saves.map(\.id)), sentDeletes = Set(deletes)
             var keep: Set<SyncRecordID> = []
             for failure in result.failures {
@@ -204,6 +215,14 @@ public actor FakeTransport: SyncTransport {
     public func eventHandled() async {
         guard !ackWaiters.isEmpty else { return }
         ackWaiters.removeFirst()?.resume()
+    }
+
+    /// A record as a build that does not know `droppedFields` decodes it.
+    private func stripped(_ record: SyncRecord) -> SyncRecord {
+        guard !droppedFields.isEmpty else { return record }
+        var out = record
+        for name in droppedFields { out.fields.removeValue(forKey: name) }
+        return out
     }
 
     // MARK: Delivery

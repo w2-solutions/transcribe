@@ -16,6 +16,10 @@ import TranscribeCore
 ///   lost to a local recount.
 /// - A dictation word, changed on both sides, is merged whole (`DictationWordRules.merged`): the aliases of both
 ///   sides, and the spelling of the newer edit. A word both devices added independently counts as changed on both.
+/// - The recording's `summary` group (V8), changed on both sides with a summary on the server, takes the server's
+///   copy: the first summary to reach iCloud is kept, so a summary made on two devices settles on one without a clock.
+///   A ready summary still beats a declined one for the same inputs, but that compares values, so it lives in
+///   `RemoteApplier.merge` (`keepsLocalSummary`), beside the rule that a server copy without the field never clears it.
 ///
 /// No clocks decide which side wins a group, so the result never depends on clock skew; only a dictation word's
 /// spelling compares its two edit times, and its aliases keep the oldest learned first.
@@ -65,6 +69,8 @@ enum MergePolicy {
                 out[g] = .union
             } else if g == SyncSchema.Group.stats, type == .speaker, s != b {
                 out[g] = .keepLocalJoinSource
+            } else if g == SyncSchema.Group.summary, type == .recording, s != b, s != nil {
+                out[g] = .takeServer
             } else if type == .dictationWord, s != b {
                 out[g] = .mergeWord
             } else {

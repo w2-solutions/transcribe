@@ -107,6 +107,15 @@ extension LibraryStore {
             let ids = Self.sortedIDs(list.compactMap(UUID.init(uuidString:)))
             if r.tagIDs != ids { r.tagIDs = ids }
             noteMissingTags(of: r, unresolved: &unresolved)
+        case (.recording(let r), G.summary):
+            // V8. A missing summary is unknown, never a clear (`RemoteApplier.merge` keeps a local one and sends it
+            // back). The bytes are stored exactly as received, so projecting again gives the server's hash and nothing
+            // echoes back; the automatic title is read from them in the same save. The applier rebuilds the search
+            // text once per touched recording after every group is applied, so an arriving title is searchable at once.
+            guard let data = v["summary"]?.bytesValue else { break }
+            if r.summaryData != data { r.summaryData = data }
+            let title = RecordingSummary.read(data).autoTitle
+            if r.autoTitle != title { r.autoTitle = title }
         case (.recording(let r), G.result):
             r.duration = v["duration"]?.doubleValue ?? 0
             r.noSpeech = v["noSpeech"]?.boolValue ?? false

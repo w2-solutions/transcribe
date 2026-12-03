@@ -30,6 +30,7 @@ struct CKRecordCodecTests {
         recording.folder = folder
         recording.marks = []                                   // an empty list of doubles
         recording.peaks = [0, 0.333_333_34, 1, -0.0]
+        recording.summaryData = Data(#"{"by":{"inputs":"h1:ab"},"status":"ready","title":"Plan ✓","v":1}"#.utf8)   // V8
         let negative = VoiceNegative(vector: try #require(VoiceVector(raw: [0.1, -0.2, 0.3])), embeddingModelKey: "k",
                                      addedAt: Date(timeIntervalSince1970: 1_763_500_001.000_9), speechSeconds: 6.5)
         negative.profile = profile
@@ -256,7 +257,7 @@ struct CKRecordCodecTests {
     @Test func tagIDsRoundTrip() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         #expect(CKRecordCodec.kinds(.recording)["tagIDs"] == .strings)
-        #expect(SyncSchema.addedFields(.recording) == ["tagIDs"])
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary"])
         let id = SyncRecordID(type: .recording, entityID: UUID())
         let tags = [UUID(), UUID()].map(\.uuidString).sorted()
         let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("Standup"), "tagIDs": .strings(tags),
@@ -322,6 +323,55 @@ struct CKRecordCodecTests {
     @Test func theSchemaSeedFillsTagIDs() {
         let recording = CloudSchemaSeeder.records().first { $0.id.type == .recording }
         #expect(recording?.fields["tagIDs"] == .strings(["seed"]))
+    }
+
+    // MARK: V8 summary
+
+    /// `summary` (V8) is the summary's JSON as encrypted bytes in the recording record, never an asset, and round-trips
+    /// byte for byte, so the receiving device stores exactly what was sent and hashes it alike.
+    @Test func summaryRoundTripsAsEncryptedBytes() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        #expect(CKRecordCodec.kinds(.recording)["summary"] == .bytes)
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let json = Data(#"{"overview":"They agreed.","status":"ready","title":"Plan","v":1}"#.utf8)
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("Standup"), "summary": .bytes(json),
+                                                                 "sv": .int(1)]))
+        #expect(saved.encryptedValues.object(forKey: "summary") as? Data == json)
+        #expect(saved["summary"] == nil)   // never a plain value or an asset
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields["summary"] == .bytes(json))
+        #expect(SyncSchema.hashes(back)[SyncSchema.Group.summary] == SyncSchema.hashes(["summary": .bytes(json)], type: .recording)[SyncSchema.Group.summary])
+        // A record without it reads back as null: missing, so no `summary` group.
+        let absent = try #require(try codec.decode(try overTheWire(try codec.encode(SyncRecord(id: id, fields: ["sv": .int(1)])))))
+        #expect(absent.fields["summary"] == .null)
+        #expect(SyncSchema.hashes(absent)[SyncSchema.Group.summary] == nil)
+    }
+
+    /// An update from 0.4.3 (before summaries) rebuilds the record from its system fields and sets only the fields it
+    /// knows: `summary` is neither sent nor cleared, so CloudKit keeps the server's. A V8 device that never fetched
+    /// the summary (nil) sends no clear either.
+    @Test func anOlderBuildsUpdateNeverTouchesSummary() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let fields: [String: SyncValue] = ["title": .string("A"), "summary": .bytes(Data(#"{"v":1}"#.utf8)), "sv": .int(1)]
+        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
+        var older = fields
+        older.removeValue(forKey: "summary")
+        older["title"] = .string("B")
+        let update = try codec.encode(SyncRecord(id: id, fields: older, systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("summary"))
+        #expect(update.changedKeys().contains("title"))
+        var stale = fields
+        stale["summary"] = .null
+        let staleUpdate = try codec.encode(SyncRecord(id: id, fields: stale, systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!staleUpdate.changedKeys().contains("summary"))
+    }
+
+    @Test func theSchemaSeedFillsSummary() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
+        #expect(recording.fields["summary"]?.bytesValue?.isEmpty == false)
+        #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
     }
 
     /// Seeding Development defines the `DictationWord` type with every field (an empty list would leave its field out).
