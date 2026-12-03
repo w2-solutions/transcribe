@@ -36,7 +36,7 @@ let package = Package(
         .target(name: "TranscribeMCP", dependencies: ["TranscribeCore"], linkerSettings: [.linkedFramework("Network")]),
         // The Mac app's side: reads the SwiftData library into TranscribeMCP's DTOs and owns the switch, key and port.
         .target(name: "TranscribeMCPHost", dependencies: ["TranscribeKit", "TranscribeMCP"]),
-        .testTarget(name: "TranscribeCoreTests", dependencies: ["TranscribeCore"]),
+        .testTarget(name: "TranscribeCoreTests", dependencies: ["TranscribeCore", "TranscribeFakes"]),
         .testTarget(name: "TranscribeDesignTests", dependencies: ["TranscribeDesign"]),
         .testTarget(name: "TranscribeKitTests", dependencies: ["TranscribeKit", "TranscribeFakes"], resources: [.copy("Fixtures")]),
         .testTarget(name: "TranscribeCloudKitTests", dependencies: ["TranscribeCloudKit", "TranscribeKit", "TranscribeFakes"]),

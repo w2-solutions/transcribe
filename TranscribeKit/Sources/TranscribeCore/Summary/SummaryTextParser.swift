@@ -55,17 +55,28 @@ public enum SummaryTextParser {
             .map { bulletContent(Substring($0)).map(String.init) ?? $0 }
             .joined(separator: " ")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        let names = speakerNames.map { ($0, fold($0)) }.filter { !$0.1.isEmpty }
-        let actions = items(lines[.actions] ?? []).map { item -> RecordingSummary.ActionItem in
-            guard let colon = item.firstIndex(of: ":") else { return .init(text: item) }
-            let head = fold(stripMarkers(item[..<colon]))
-            let rest = stripMarkers(item[item.index(after: colon)...])
-            guard !rest.isEmpty, let name = names.first(where: { $0.1 == head })?.0 else { return .init(text: item) }
-            return .init(text: rest, owner: name)
-        }
+        let actions = items(lines[.actions] ?? []).map { actionItem($0, speakerNames: speakerNames) }
         let draft = SummaryDraftValue(title: title, overview: overview, keyPoints: items(lines[.points] ?? []),
                                       decisions: items(lines[.decisions] ?? []), actionItems: actions)
         return draft.isEmpty ? nil : draft
+    }
+
+    /// An action line: "Karan: send the quote" gets owner Karan when the prefix is a speaker name; else the whole
+    /// line is the text with no owner.
+    static func actionItem(_ item: String, speakerNames: [String]) -> RecordingSummary.ActionItem {
+        guard let colon = item.firstIndex(of: ":") else { return .init(text: item) }
+        let rest = stripMarkers(item[item.index(after: colon)...])
+        guard !rest.isEmpty, let name = speakerName(String(item[..<colon]), in: speakerNames) else {
+            return .init(text: item)
+        }
+        return .init(text: rest, owner: name)
+    }
+
+    /// The speaker name `text` names (case, accents, Markdown and spacing ignored), written as the list writes it.
+    static func speakerName(_ text: String, in speakerNames: [String]) -> String? {
+        let key = fold(stripMarkers(Substring(text)))
+        guard !key.isEmpty else { return nil }
+        return speakerNames.first { fold($0) == key }
     }
 
     /// The text after a list bullet ("- x", "• x", "1. x", "2) x"), or nil when the line has no bullet. A bullet
@@ -141,7 +152,7 @@ public enum SummaryTextParser {
     /// "None.", "N/A", "No decisions were made", "No action items.", "No next steps": "no", qualifiers, the list's
     /// noun as whole words, and nothing after it but filler. "No appointments before 9 am" and "No change to the
     /// action plan" are real items and stay.
-    private static func isNone(_ item: String) -> Bool {
+    static func isNone(_ item: String) -> Bool {
         let t = stripMarkers(Substring(item)).lowercased()
             .trimmingCharacters(in: CharacterSet(charactersIn: ".!;:-–— ").union(.whitespaces))
         if noneWords.contains(t) || t.isEmpty { return true }
@@ -163,7 +174,7 @@ public enum SummaryTextParser {
         return String(t)
     }
 
-    private static func fold(_ s: String) -> String {
+    static func fold(_ s: String) -> String {
         s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
