@@ -183,6 +183,45 @@ struct LaunchConfigTests {
         }
     }
 
+    /// The summaries hooks (M09): `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` read only with the fake engine or
+    /// `-uiTesting`; `-showModelProviders` too, in DEBUG builds.
+    @Test func languageModelHooks() {
+        let defaults = LaunchConfig(arguments: [], environment: [:])
+        #expect(defaults.llm == nil && defaults.llmContext == nil && !defaults.showModelProviders)
+        #expect(LaunchConfig.envLLM == "TRANSCRIBE_LLM" && LaunchConfig.envLLMContext == "TRANSCRIBE_LLM_CONTEXT")
+        let env = ["TRANSCRIBE_LLM": "ineligible", "TRANSCRIBE_LLM_CONTEXT": "8192"]
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(real.llm == nil && real.llmContext == nil, "the real model ignores the hooks")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.llm == .ineligible && c.llmContext == 8_192, "\(args)")
+        }
+        for behaviour in FakeLanguageBehaviour.allCases {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM": " \(behaviour.rawValue) "]).llm
+                    == behaviour)
+        }
+        #expect(FakeLanguageBehaviour.allCases.map(\.rawValue)
+                == ["available", "ineligible", "notEnabled", "notReady", "refuse", "loop", "slow", "fail", "hold"])
+        for bad in ["", "on", "Slow", "unavailable"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM": bad]).llm == nil, "\(bad)")
+        }
+        for (raw, expected) in [("1024", 1_024), ("65536", 65_536), (" 4096 ", 4_096)] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM_CONTEXT": raw]).llmContext == expected)
+        }
+        for bad in ["0", "1023", "65537", "-4096", "4k", ""] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM_CONTEXT": bad]).llmContext == nil,
+                    "\(bad)")
+        }
+        #expect(!LaunchConfig(arguments: ["-showModelProviders"], environment: [:]).showModelProviders,
+                "never with the real engine")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            #expect(LaunchConfig(arguments: args + ["-showModelProviders"], environment: [:]).showModelProviders,
+                    "a DEBUG test run: \(args)")
+            #expect(!LaunchConfig(arguments: args, environment: [:]).showModelProviders)
+        }
+        #expect(LaunchConfig.argShowModelProviders == "-showModelProviders")
+    }
+
     @Test func mcpTestPortValidated() {
         func config(port: String? = nil) -> LaunchConfig {
             var env: [String: String] = [:]

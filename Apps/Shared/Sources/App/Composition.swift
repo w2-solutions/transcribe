@@ -3,6 +3,7 @@ import SwiftUI
 import TranscribeCore
 import TranscribeKit
 import TranscribeFluid
+import TranscribeAppleModel
 import TranscribeCloudKit
 #if DEBUG
 import TranscribeFakes
@@ -53,7 +54,9 @@ import TranscribeFakes
                                       alwaysOnSeeder: alwaysOnSeeder,
                                       appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
                                       // The Mac's 60 s check runs whenever Transcribe runs (`syncPollsWhileRunning`).
-                                      platform: PlatformServices.platform)
+                                      platform: PlatformServices.platform,
+                                      languageProvider: Self.languageProvider(config: config),
+                                      autoSummariesDefault: Self.autoSummariesDefault(config: config))
         // The iPhone's always-on notices (none on the Mac or in UI tests).
         env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.
@@ -135,11 +138,34 @@ import TranscribeFakes
         #endif
     }
 
+    /// The on-device language model (`summaries-engine.md` "Choosing a provider"): Apple's model, or, in DEBUG
+    /// fake-engine and UI-test runs, the scripted fake as `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` say (a Release
+    /// build has the real model even with `-useFakeEngine`, as it has the real engine). The two stub providers are
+    /// made by `LanguageProviders` and used only on the Mac with `-showModelProviders`.
+    static func languageProvider(config: LaunchConfig) -> any LanguageProviding {
+        #if DEBUG
+        if config.useFakeEngine || config.uiTesting {
+            return FakeLanguageProvider(behaviour: config.llm ?? .available, contextSize: config.llmContext ?? 4_096)
+        }
+        #endif
+        return AppleLanguageProvider()
+    }
+
+    /// "Summarise recordings automatically" is on by default, except in a Debug build running the real engine outside
+    /// UI tests (`AppSettings.autoSummariesDefault`), which on the Mac shares the installed app's container.
+    static func autoSummariesDefault(config: LaunchConfig) -> Bool {
+        #if DEBUG
+        AppSettings.autoSummariesDefault(config: config, debugBuild: true)
+        #else
+        AppSettings.autoSummariesDefault(config: config, debugBuild: false)
+        #endif
+    }
+
     /// Always-on is off in a Debug build unless launched with `-alwaysOnDebug` (design §12), as Sync audio's default
     /// is decided: a team-signed Debug Mac build shares its container and defaults with /Applications/Transcribe.app,
     /// whose buffer and Keep going it must never touch. UI tests have it: their settings are a defaults suite of their
     /// own and their buffer is in their own root. A plain fake-engine run keeps its buffer in `Transcribe-Fake/` and its
-    /// always-on keys under "fake." (`AppSettings.fakeAlwaysOnKeyPrefix`), so its switch and Keep going never change
+    /// always-on keys under "fake." (`AppSettings.fakeKeyPrefix`, with the summary keys), so its switch and Keep going never change
     /// the installed app's; it still needs `-alwaysOnDebug`, like every Debug run. Release builds always have it.
     static func alwaysOnInThisBuild(config: LaunchConfig) -> Bool {
         #if DEBUG

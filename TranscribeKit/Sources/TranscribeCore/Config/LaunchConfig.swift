@@ -31,6 +31,28 @@ public enum FakeSpeed: String, Sendable, CaseIterable { case instant, demo, froz
 /// (`unavailable`, as on an iPhone).
 public enum FakeMacAudio: String, Sendable, CaseIterable { case granted, silent, muted, lost, unavailable }
 public enum FakeModelState: String, Sendable, CaseIterable { case installed, missing }
+/// How the fake language model behaves (`TRANSCRIBE_LLM`, fake engine and UI tests only; `FakeLanguageProvider` in
+/// TranscribeFakes plays it out).
+public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
+    /// Available, default scripted replies.
+    case available
+    /// Apple's model cannot run on this device (an iPhone 15).
+    case ineligible
+    /// Apple Intelligence is turned off.
+    case notEnabled
+    /// The model is still downloading or getting ready.
+    case notReady
+    /// Every call refuses.
+    case refuse
+    /// Every plain-text call loops (the guard cuts it); every draft fails with `.repetition`; chat loops.
+    case loop
+    /// 1 s per call and per snapshot.
+    case slow
+    /// Every call fails with a transient error.
+    case fail
+    /// No call ever finishes.
+    case hold
+}
 
 /// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn` and
 /// `troubleshooting` and opens the Settings root for the Mac-only names; the Mac selects the matching tab
@@ -91,6 +113,14 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envShortcuts = "TRANSCRIBE_SHORTCUTS"        // sim (fake engine and UI tests only)
     public static let envAlwaysOn = "TRANSCRIBE_ALWAYS_ON"         // on,consent,buffer:<1-120> (fake engine and UI tests only)
     public static let envAlwaysOnFact = "TRANSCRIBE_ALWAYS_ON_FACT" // one of `alwaysOnFacts` (fake engine and UI tests only)
+    public static let envLLM = "TRANSCRIBE_LLM"                    // a `FakeLanguageBehaviour` (fake engine and UI tests only)
+    public static let envLLMContext = "TRANSCRIBE_LLM_CONTEXT"     // the fake model's context in tokens, 1024–65536
+                                                                   // (fake engine and UI tests only)
+    /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
+    /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
+    public static let argShowModelProviders = "-showModelProviders"
+    /// The fake model's context sizes `TRANSCRIBE_LLM_CONTEXT` accepts.
+    public static let llmContextRange = 1_024...65_536
     /// DEBUG only: honour the always-on setting in a Debug build running the real engine.
     public static let argAlwaysOnDebug = "-alwaysOnDebug"
     /// DEBUG only: `-alwaysOnSessionMode measurement|default` forces the iPhone's always-on session mode.
@@ -167,6 +197,16 @@ public struct LaunchConfig: Sendable, Equatable {
     /// `-alwaysOnSessionMode measurement|default`: the iPhone's always-on session tries only that mode. Read only in
     /// DEBUG builds; Release ignores it.
     public var alwaysOnSessionMode: String?
+    /// How the fake language model behaves (`TRANSCRIBE_LLM`); nil = available. Read only with the fake engine or
+    /// `-uiTesting`, like `channel`; the real model ignores it.
+    public var llm: FakeLanguageBehaviour?
+    /// The fake language model's context in tokens (`TRANSCRIBE_LLM_CONTEXT`, `llmContextRange`); nil = 4,096. Read
+    /// only with the fake engine or `-uiTesting`.
+    public var llmContext: Int?
+    /// `-showModelProviders`: the Mac shows the hidden model picker and honours the saved provider (Liam,
+    /// 2026-12-03: the stubs stay hidden until they work, reachable for testing only). Read only with the fake engine
+    /// or `-uiTesting`, in DEBUG builds; Release ignores it, so a stray saved choice can never stop summaries there.
+    public var showModelProviders: Bool
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -199,18 +239,24 @@ public struct LaunchConfig: Sendable, Equatable {
         alwaysOnOn = uiTesting && alwaysOn.on
         alwaysOnConsent = alwaysOn.consent
         alwaysOnBuffer = alwaysOn.buffer
+        llm = testRun ? Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:)) : nil
+        llmContext = testRun ? Self.trimmed(environment[Self.envLLMContext]).flatMap { Int($0) }.flatMap {
+            Self.llmContextRange.contains($0) ? $0 : nil
+        } : nil
         #if DEBUG
         alwaysOnFact = testRun ? Self.trimmed(environment[Self.envAlwaysOnFact]).flatMap {
             Self.alwaysOnFacts.contains($0) ? $0 : nil
         } : nil
         alwaysOnDebug = arguments.contains(Self.argAlwaysOnDebug)
         alwaysOnSessionMode = Self.parseSessionMode(arguments)
+        showModelProviders = testRun && arguments.contains(Self.argShowModelProviders)
         #else
         // A Release build has the real engine even with `-useFakeEngine`, so a condition fact or `otherCopy` would
         // only blind real always-on listening to Low Power Mode, heat or storage.
         alwaysOnFact = nil
         alwaysOnDebug = false
         alwaysOnSessionMode = nil
+        showModelProviders = false
         #endif
     }
 

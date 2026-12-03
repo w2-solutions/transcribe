@@ -103,7 +103,7 @@ struct AlwaysOnEnvironmentTests {
         #expect(!on.app.settings.alwaysOn && !on.app.settings.alwaysOnConsentShown)
         // A setting a fake run saved earlier (under its own keys) is still read.
         let consent = try await AlwaysOnApp(alwaysOn: "consent", uiTesting: false) { _, defaults in
-            let fake = AppSettings(defaults: defaults, alwaysOnKeyPrefix: AppSettings.fakeAlwaysOnKeyPrefix)
+            let fake = AppSettings(defaults: defaults, fakeKeyPrefix: AppSettings.fakeKeyPrefix)
             fake.alwaysOn = true
             fake.alwaysOnConsentShown = true
         }

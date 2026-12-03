@@ -57,6 +57,8 @@ targets:
       - package: TranscribeKit
         product: TranscribeFluid
       - package: TranscribeKit
+        product: TranscribeAppleModel
+      - package: TranscribeKit
         product: TranscribeFakes
       - package: TranscribeKit
         product: TranscribeCloudKit
@@ -203,6 +205,8 @@ targets:
         product: TranscribeDesign
       - package: TranscribeKit
         product: TranscribeFluid
+      - package: TranscribeKit
+        product: TranscribeAppleModel
       - package: TranscribeKit
         product: TranscribeFakes
       - package: TranscribeKit

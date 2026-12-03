@@ -40,19 +40,25 @@ public final class AppSettings {
         static let alwaysOnConsentShown = "alwaysOn.consentShown"
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
         static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
+        static let autoSummaries = "settings.autoSummaries"
+        static let languageProvider = "settings.languageProvider"   // a LanguageProviderKind raw value
+        static let localModelURL = "settings.localModelURL"
+        static let localModelName = "settings.localModelName"
+        static let remoteModelURL = "settings.remoteModelURL"
+        static let remoteModelName = "settings.remoteModelName"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Put before the four always-on keys: "fake." in plain fake-engine runs (not UI tests, which have a suite of their
-    /// own), so a fake run's switch, consent and Keep going
+    /// Put before the four always-on keys and the six summary keys: "fake." (`fakeKeyPrefix`) in plain fake-engine
+    /// runs (not UI tests, which have a suite of their own), so a fake run's switches, choices, consent and Keep going
     /// never change the installed app's (a Debug Mac build shares this Mac's defaults with /Applications/Transcribe.app,
     /// while its buffer is in `Transcribe-Fake/`). Empty otherwise.
-    @ObservationIgnored private let alwaysOnKeyPrefix: String
-    public static let fakeAlwaysOnKeyPrefix = "fake."
-    private var alwaysOnKey: String { alwaysOnKeyPrefix + Key.alwaysOn }
-    private var alwaysOnConsentShownKey: String { alwaysOnKeyPrefix + Key.alwaysOnConsentShown }
-    private var alwaysOnKeepFromKey: String { alwaysOnKeyPrefix + Key.alwaysOnKeepFrom }
-    private var alwaysOnOffNoticeSentKey: String { alwaysOnKeyPrefix + Key.alwaysOnOffNoticeSent }
+    @ObservationIgnored private let fakeKeyPrefix: String
+    public static let fakeKeyPrefix = "fake."
+    private var alwaysOnKey: String { fakeKeyPrefix + Key.alwaysOn }
+    private var alwaysOnConsentShownKey: String { fakeKeyPrefix + Key.alwaysOnConsentShown }
+    private var alwaysOnKeepFromKey: String { fakeKeyPrefix + Key.alwaysOnKeepFrom }
+    private var alwaysOnOffNoticeSentKey: String { fakeKeyPrefix + Key.alwaysOnOffNoticeSent }
 
     /// The store these settings live in (the UI-test suite under `-uiTesting`), for per-Mac state kept outside
     /// AppSettings, such as `ShortcutSettings`.
@@ -102,6 +108,32 @@ public final class AppSettings {
     /// "Always-on listening" on this device (Settings → Always-on). Per device, never synced: the iPhone and the Mac
     /// each have their own. Off by default.
     public var alwaysOn: Bool { didSet { defaults.set(alwaysOn, forKey: alwaysOnKey) } }                        // default false
+
+    /// "Summarise recordings automatically" on this device (Settings → Summaries). Per device, never synced. Its
+    /// default (`autoSummariesDefault`) is on, except in Debug builds with the real engine; the key is written only
+    /// when the switch flips, so an absent key keeps reading the default. Turning it off never deletes a summary.
+    public var autoSummaries: Bool { didSet { defaults.set(autoSummaries, forKey: fakeKeyPrefix + Key.autoSummaries) } }
+    /// The model the Mac makes summaries with when launched with `-showModelProviders` (`LanguageProviders`; without
+    /// the argument, and always on the iPhone, Apple's model is used whatever this says). Default `.apple`; a stored
+    /// value this build does not know, or `fake`, reads as `.apple`.
+    public var languageProvider: LanguageProviderKind {
+        didSet { defaults.set(languageProvider.rawValue, forKey: fakeKeyPrefix + Key.languageProvider) }
+    }
+    /// The local model server's address and model name (stub provider: shown, never connected to).
+    public var localModelURL: String { didSet { defaults.set(localModelURL, forKey: fakeKeyPrefix + Key.localModelURL) } }
+    public var localModelName: String { didSet { defaults.set(localModelName, forKey: fakeKeyPrefix + Key.localModelName) } }
+    /// The hosted model's address and model name (stub provider: shown, never connected to). Its API key is never
+    /// stored: `LanguageProviders.remoteAPIKey` holds it in memory until Transcribe quits.
+    public var remoteModelURL: String { didSet { defaults.set(remoteModelURL, forKey: fakeKeyPrefix + Key.remoteModelURL) } }
+    public var remoteModelName: String { didSet { defaults.set(remoteModelName, forKey: fakeKeyPrefix + Key.remoteModelName) } }
+
+    /// What "Summarise recordings automatically" reads while its key is absent: on, except in a Debug build running
+    /// the real engine outside UI tests (as Sync audio's default is decided: a Debug Mac build shares its container
+    /// and defaults with /Applications/Transcribe.app, whose library it must not start summarising). `debugBuild` is
+    /// the app's DEBUG flag.
+    public static func autoSummariesDefault(config: LaunchConfig, debugBuild: Bool) -> Bool {
+        !debugBuild || config.useFakeEngine || config.uiTesting
+    }
 
     /// Reads `alwaysOn` again from the defaults, which another copy of Transcribe on this Mac shares and may have
     /// changed since this copy read it (`AlwaysOnController.otherCopyMayHaveQuit`).
@@ -153,10 +185,12 @@ public final class AppSettings {
     }
 
     /// `syncAudioDefault`: what "Sync audio" reads while its key is absent (false in Debug real-engine runs).
-    /// `alwaysOnKeyPrefix`: see the property ("fake." in plain fake-engine runs).
-    public init(defaults: UserDefaults, syncAudioDefault: Bool = true, alwaysOnKeyPrefix: String = "") {
+    /// `autoSummariesDefault`: the same for "Summarise recordings automatically" (`autoSummariesDefault(config:…)`).
+    /// `fakeKeyPrefix`: see the property ("fake." in plain fake-engine runs).
+    public init(defaults: UserDefaults, syncAudioDefault: Bool = true, autoSummariesDefault: Bool = true,
+                fakeKeyPrefix: String = "") {
         self.defaults = defaults
-        self.alwaysOnKeyPrefix = alwaysOnKeyPrefix
+        self.fakeKeyPrefix = fakeKeyPrefix
         identifySpeakers = defaults.object(forKey: Key.identifySpeakers) as? Bool ?? true
         recogniseVoices = defaults.object(forKey: Key.recogniseVoices) as? Bool ?? true
         language = Self.decode(defaults.string(forKey: Key.language))
@@ -171,7 +205,14 @@ public final class AppSettings {
         libraryGroupByTag = defaults.object(forKey: Key.libraryGroupByTag) as? Bool ?? false
         unnamedVoicesExpanded = defaults.object(forKey: Key.unnamedVoicesExpanded) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
-        alwaysOn = defaults.object(forKey: alwaysOnKeyPrefix + Key.alwaysOn) as? Bool ?? false
+        alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
+        autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
+        let provider = defaults.string(forKey: fakeKeyPrefix + Key.languageProvider).flatMap(LanguageProviderKind.init(rawValue:))
+        languageProvider = provider == .fake ? .apple : provider ?? .apple
+        localModelURL = defaults.string(forKey: fakeKeyPrefix + Key.localModelURL) ?? ""
+        localModelName = defaults.string(forKey: fakeKeyPrefix + Key.localModelName) ?? ""
+        remoteModelURL = defaults.string(forKey: fakeKeyPrefix + Key.remoteModelURL) ?? ""
+        remoteModelName = defaults.string(forKey: fakeKeyPrefix + Key.remoteModelName) ?? ""
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

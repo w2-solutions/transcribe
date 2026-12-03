@@ -7,26 +7,11 @@ import TranscribeCore
 /// hands out the one `ScriptedTextGenerator` it holds (so a test reads every request from it), and `chatSession`
 /// makes a `FakeChatSession` with the provider's chat reply and remembers it.
 ///
-/// `Behaviour` is what the launch hook `TRANSCRIBE_LLM` names (read by `LaunchConfig` from M09): the raw values are
-/// the hook's values.
+/// `Behaviour` (`FakeLanguageBehaviour`, in TranscribeCore) is what the launch hook `TRANSCRIBE_LLM` names
+/// (`LaunchConfig.llm`).
 public final class FakeLanguageProvider: LanguageProviding {
-    public enum Behaviour: String, Sendable, CaseIterable {
-        /// Available, default scripted replies.
-        case available
-        case ineligible
-        case notEnabled
-        case notReady
-        /// Every call refuses.
-        case refuse
-        /// Every plain-text call loops (the guard cuts it); every draft fails with `.repetition`; chat loops.
-        case loop
-        /// 1 s per call and per snapshot.
-        case slow
-        /// Every call fails with a transient error.
-        case fail
-        /// No call ever finishes.
-        case hold
-    }
+    /// What `TRANSCRIBE_LLM` names (`LaunchConfig.llm`): the hook's values are the cases.
+    public typealias Behaviour = FakeLanguageBehaviour
 
     /// The error `.fail` scripts: transient, by code only.
     public static let failure = LanguageError.other(code: -1)

@@ -40,6 +40,9 @@ public final class AppEnvironment {
     /// This device's own `Device` record (`summaries.md` "Cadence"): written at launch, on coming to the front and at
     /// a tick of the 60 s check, each on its age rule.
     public let heartbeat: DeviceHeartbeat
+    /// The language-model providers (`summaries-engine.md` "Choosing a provider"); nil when the app was built without
+    /// an on-device provider (tests that do not summarise).
+    public let providers: LanguageProviders?
     /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
     @ObservationIgnored private var pushRegistration: PushRegistration?
     /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
@@ -79,7 +82,8 @@ public final class AppEnvironment {
                 activity: AppActivity = AppActivity(), activityPhase: (@MainActor () -> AppPhase)? = nil,
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
-                appVersion: String = "0", platform: DevicePlatform = .iPhone) throws {
+                appVersion: String = "0", platform: DevicePlatform = .iPhone,
+                languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true) throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
@@ -100,12 +104,13 @@ public final class AppEnvironment {
         let defaults = defaults ?? (config.uiTesting
             ? (UserDefaults(suiteName: "uitest-\(ProcessInfo.processInfo.processIdentifier)") ?? .standard)
             : .standard)
-        // A plain fake-engine run keeps its always-on keys apart ("fake."): it shares this Mac's defaults with the
-        // installed app but has a buffer of its own, so its switch, consent and Keep going must never change the
-        // installed app's. UI tests have a suite of their own.
+        // A plain fake-engine run keeps its always-on and summary keys apart ("fake."): it shares this Mac's defaults
+        // with the installed app but has a buffer and a library of its own, so its switches, choices, consent and
+        // Keep going must never change the installed app's. UI tests have a suite of their own.
         let fakeKeys = config.useFakeEngine && !config.uiTesting
         let settings = AppSettings(defaults: defaults, syncAudioDefault: syncAudioDefault,
-                                   alwaysOnKeyPrefix: fakeKeys ? AppSettings.fakeAlwaysOnKeyPrefix : "")
+                                   autoSummariesDefault: autoSummariesDefault,
+                                   fakeKeyPrefix: fakeKeys ? AppSettings.fakeKeyPrefix : "")
         // Always-on test hooks (§16), in UI tests only, whose settings are a fresh suite of their own: `on` starts with
         // the switch on and the consent seen, `consent` with both off. A plain fake-engine run never changes them.
         if config.uiTesting, config.alwaysOnOn || config.alwaysOnConsent {
@@ -174,6 +179,10 @@ public final class AppEnvironment {
         }
         let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
         self.heartbeat = heartbeat
+        // The Mac honours the saved provider only with `-showModelProviders` (DEBUG test runs); the iPhone never.
+        self.providers = languageProvider.map {
+            LanguageProviders(onDevice: $0, settings: settings, platform: platform, showsChoice: config.showModelProviders)
+        }
         // The 60 s check's tick (the Mac's, whenever it runs) writes the device record when it is over an hour old.
         sync?.onPollTick = { [weak heartbeat] in heartbeat?.tick() }
         // The Mac checks iCloud every 60 s whenever Transcribe runs, with or without a window (Liam, 2026-12-03); the
