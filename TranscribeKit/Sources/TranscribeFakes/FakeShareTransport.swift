@@ -198,6 +198,16 @@ public actor FakeShareTransport: ShareTransport {
         return download
     }
 
+    public func fetchSharedAudioScalars(_ zone: SharedZoneID, recordingIDs: [UUID]) async throws
+        -> [UUID: ShareFetchedRecord] {
+        let me = try reach()
+        fetches.append(FetchLog(op: .fetchAudioScalars, keys: ShareFetchKeys.recipient))
+        return try await call(.fetchAudioScalars, zone.zoneName) {
+            try await $0.sharedAudioScalars(account: me, zone: zone, recordingIDs: recordingIDs,
+                                            keys: ShareFetchKeys.recipient)
+        }
+    }
+
     public func leaveShare(_ zone: SharedZoneID) async throws {
         let me = try reach()
         try await call(.leave, zone.zoneName) { try await $0.sharedLeave(account: me, zone: zone) }

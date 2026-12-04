@@ -184,7 +184,9 @@ extension SharedWithMeCoordinator {
                     return false
                 }
                 token = page.token
-                if !page.moreComing { return true }
+                if !page.moreComing {
+                    return fromNil ? true : await lookUpAudio(zone, scope: scope, ids: run.audioNotSeen)
+                }
             }
         }
     }
@@ -195,6 +197,10 @@ extension SharedWithMeCoordinator {
         var listed: Set<UUID> = []
         /// `xa.` records that came before their `xr.` (a page orders by change, not by type).
         var pendingAudio: [UUID: ShareFetchedRecord] = [:]
+        /// Copies an `xr.` of this (incremental) fetch left at the audio level with no `xa.` seen. An `xa.` that stayed
+        /// in the zone while the copy was below audio (a held deletion) is not in the feed again when the level is
+        /// raised back, so these are read by id at the end (`lookUpAudio`).
+        var audioNotSeen: Set<UUID> = []
     }
 
     /// Applies one page in one `Sharing.store` save, after the recipient's own summaries its removals orphan were
@@ -277,10 +283,19 @@ extension SharedWithMeCoordinator {
                 if let file = try sharingStore.releaseAudio(copyKey: key) { freed.append(file) }
             }
             if last { next.pendingAudio = [:] }   // an `xa.` whose `xr.` never came (or never raised it) is ignored
+            if !fromNil {
+                for r in page.records { if case .recording(let id)? = r.name { next.audioNotSeen.insert(id) } }
+                next.audioNotSeen = next.audioNotSeen.filter { id in
+                    let key = SharingStore.copyKey(scope, ownerKey: ownerKey, zoneName: zoneName, recordingID: id)
+                    guard let c = try? sharingStore.copy(key: key) else { return false }
+                    return c.level?.includesAudio == true && !c.audioInCloud && !c.newerFormat
+                }
+            }
             try sharingStore.commit(removal)
             // The token: never in a from-nil fetch before its last page, never past a record that did not match, and
-            // not while an `xa.` waits for its `xr.` (an interruption then reads those pages again).
-            if mismatched == 0, !fromNil || last, next.pendingAudio.isEmpty {
+            // not while an `xa.` waits for its `xr.` or, before the last page, while a copy waits for its `xa.` to be
+            // read by id (an interruption then reads those pages again).
+            if mismatched == 0, !fromNil || last, next.pendingAudio.isEmpty, last || next.audioNotSeen.isEmpty {
                 try sharingStore.updateSender(scope, ownerKey: ownerKey, zoneName: zoneName) { s in
                     if s.token != page.token.data { s.token = page.token.data }
                 }
@@ -298,6 +313,57 @@ extension SharedWithMeCoordinator {
         }
         revision += 1
         return mismatched == 0
+    }
+
+    /// After the last page of an incremental fetch: the `xa.` of each copy `ids` names (audio level, no audio in iCloud
+    /// here), read by id with its scalars. One the owner has not uploaded yet is simply not there. A failed look-up
+    /// (or an `xa.` that does not match its hash) forgets the zone's token, so the next fetch reads the zone from nil,
+    /// which lists every `xa.`. Returns whether it went through.
+    func lookUpAudio(_ zone: SharedZoneID, scope: SharingScope, ids: Set<UUID>) async -> Bool {
+        guard !ids.isEmpty else { return true }
+        let found: [UUID: ShareFetchedRecord]
+        do {
+            found = try await transport.fetchSharedAudioScalars(zone, recordingIDs: ids.sorted { $0.uuidString < $1.uuidString })
+        } catch {
+            noteFailure(error, what: "\(zone.logName) audio look-up")
+            forgetToken(zone, scope: scope)
+            return false
+        }
+        var freed: [String] = []
+        var mismatched = 0
+        do {
+            try sharingStore.inOneSave {
+                for (id, r) in found {
+                    switch try applyAudio(r, id: id, zone: zone, scope: scope) {
+                    case .applied(let file): if let file { freed.append(file) }
+                    case .mismatch: mismatched += 1
+                    case .noCopy, .belowAudio: break
+                    }
+                }
+            }
+        } catch {
+            log.error("shared \(zone.logName, privacy: .public): audio look-up not applied")
+            forgetToken(zone, scope: scope)
+            return false
+        }
+        deleteFiles(freed)
+        log.notice("shared \(zone.logName, privacy: .public): audio looked up for \(ids.count, privacy: .public) copies, \(found.count, privacy: .public) in iCloud")
+        revision += 1
+        guard mismatched == 0 else {
+            log.error("shared \(zone.logName, privacy: .public): \(mismatched, privacy: .public) audio records did not match their hash")
+            forgetToken(zone, scope: scope)
+            return false
+        }
+        return true
+    }
+
+    /// The zone is read from nil next time (its sender row's token cleared).
+    func forgetToken(_ zone: SharedZoneID, scope: SharingScope) {
+        try? sharingStore.inOneSave {
+            if let s = try sharingStore.sender(scope, ownerKey: zone.ownerKey, zoneName: zone.zoneName), s.token != nil {
+                s.token = nil
+            }
+        }
     }
 
     enum Applied {

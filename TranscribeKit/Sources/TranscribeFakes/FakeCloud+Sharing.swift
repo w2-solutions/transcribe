@@ -15,7 +15,7 @@ extension FakeCloud {
     public enum ShareOp: String, Sendable, CaseIterable {
         case ensureZone, ensureShare, shareStatus, setReadOnly, systemHandle, fetchOwned, write, uploadAudio
         case deleteZone, listZones, personExists, invitation, accept, fetchSharedDatabase, fetchSharedZone, probe
-        case downloadAudio, leave, subscribe
+        case downloadAudio, fetchAudioScalars, leave, subscribe
     }
 
     /// One participant of a fake share (the owner is implied).
@@ -505,6 +505,25 @@ extension FakeCloud {
             data[i] ^= 0xFF
         }
         return (data, record.fields)
+    }
+
+    /// The `xa.` records of `recordingIDs` with `keys` only (never `audio`); ids with no `xa.` are left out.
+    func sharedAudioScalars(account: String, zone id: SharedZoneID, recordingIDs: [UUID], keys: [String]) throws
+        -> [UUID: ShareFetchedRecord] {
+        try shareGate(.fetchAudioScalars)
+        guard let zone = readableZone(account: account, id) else { throw ShareTransportError.zoneMissing }
+        var found: [UUID: ShareFetchedRecord] = [:]
+        for recordingID in recordingIDs {
+            let name = ShareRecordName.audio(recordingID).name
+            guard let stored = zone.records[name] else { continue }
+            var fields: [String: ShareValue] = [:]
+            for key in keys where key != ShareKey.audio && (ShareRecordType(rawValue: stored.type)?.allKeys.contains(key) ?? false) {
+                fields[key] = stored.fields[key] ?? .null
+            }
+            found[recordingID] = ShareFetchedRecord(recordName: name, recordType: stored.type, fields: fields,
+                                                    created: stored.created)
+        }
+        return found
     }
 
     func sharedLeave(account: String, zone id: SharedZoneID) throws {

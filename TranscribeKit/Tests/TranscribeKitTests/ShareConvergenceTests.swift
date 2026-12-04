@@ -39,6 +39,10 @@ struct ShareConvergenceRun {
     var ownKept: Set<UUID> = []
     /// The most copies a recipient device showed after a step (the run is not vacuous).
     var mostCopies = 0
+    /// The copies both recipient devices held just before quiescence, and how many own summaries `ownKept` followed
+    /// into it (the no-over-deletion check is not vacuous; quiescence may still remove a copy legitimately).
+    var commonBeforeQuiesce = 0
+    var ownTracked = 0
 
     init(seed: UInt64, operations: Int) async throws {
         self.seed = seed
@@ -71,7 +75,33 @@ struct ShareConvergenceRun {
             }
             f.o.clock.advance(Double(Int.random(in: 1...120, using: &rng)))
         }
+        // A last own summary on a copy every recipient device holds, so the no-over-deletion check always has one to
+        // follow through quiescence (a revoke or a leave may have emptied `ownKept` late in the run).
+        await f.fetch()
+        await settle(f.devices, account: Self.recipient)   // acknowledges pending own-summary deletes
+        let common = f.devices.map { Set($0.shared.copies().map(\.recordingID)) }.reduce(nil as Set<UUID>?) { all, held in
+            all.map { $0.intersection(held) } ?? held
+        } ?? []
+        // A write is refused while a delete of the same id is pending: then the next copy is tried.
+        for id in common.sorted(by: { $0.uuidString < $1.uuidString }) {
+            for d in f.devices where !f.hasOwnSummary(d, id) { writeOwnSummary(on: d, id, step: operations) }
+            if f.devices.allSatisfy({ f.hasOwnSummary($0, id) }) {
+                ownKept.insert(id)
+                break
+            }
+        }
+        commonBeforeQuiesce = common.count
+        ownTracked = ownKept.count
         try await quiesce()
+    }
+
+    func writeOwnSummary(on d: FakeDevice, _ id: UUID, step: Int) {
+        let by = RecordingSummary.Provenance(device: d.store.deviceRecordID ?? UUID(), channel: d.store.localChannel,
+                                             provider: "fake", model: "fake", inputs: "h", promptVersion: 1,
+                                             madeAt: d.clock.date, how: .asked)
+        let expected = try? d.store.receivedSummary(ownerKey: f.ownerKey, recordingID: id)?.summaryData
+        _ = try? d.store.writeReceivedSummary(.ready(title: "Own \(step)", overview: "Notes.", method: .structured, by: by),
+                                              ownerKey: f.ownerKey, recordingID: id, expected: expected)
     }
 
     mutating func operate(_ step: Int) async throws {
@@ -121,12 +151,7 @@ struct ShareConvergenceRun {
             let d = pick(f.devices)
             guard let copy = d.shared.copies().randomElement(using: &rng) else { return }
             log.append("\(step) \(d.name) own summary")
-            let by = RecordingSummary.Provenance(device: d.store.deviceRecordID ?? UUID(), channel: d.store.localChannel,
-                                                 provider: "fake", model: "fake", inputs: "h", promptVersion: 1,
-                                                 madeAt: d.clock.date, how: .asked)
-            let expected = try? d.store.receivedSummary(ownerKey: f.ownerKey, recordingID: copy.recordingID)?.summaryData
-            _ = try? d.store.writeReceivedSummary(.ready(title: "Own \(step)", overview: "Notes.", method: .structured, by: by),
-                                                  ownerKey: f.ownerKey, recordingID: copy.recordingID, expected: expected)
+            writeOwnSummary(on: d, copy.recordingID, step: step)
             if f.hasOwnSummary(d, copy.recordingID) { ownKept.insert(copy.recordingID) }
             if Bool.random(using: &rng) { await d.sync.syncNow() }
         case 11:
@@ -305,6 +330,10 @@ extension SyncSuites {
             // The run was not vacuous: both zones exist, and the recipients held copies during the run.
             #expect(await run.cloud.shareZoneNames(owner: ShareConvergenceRun.owner).count == 2)
             #expect(run.mostCopies > 0)
+            // And the no-over-deletion check followed at least one own summary into quiescence whenever the
+            // recipient devices held a copy in common then.
+            #expect(run.ownTracked > 0 || run.commonBeforeQuiesce == 0, "no own summary followed (seed \(seed))")
+            #expect(run.commonBeforeQuiesce > 0 || run.mostCopies > 0)
         }
     }
 }

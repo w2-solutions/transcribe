@@ -67,7 +67,8 @@ public actor CloudKitShareTransport: ShareTransport {
         case ownedZone
         /// The recipient's zone pages.
         case sharedZone
-        /// The scalars of an `xa.` already there (a create-only upload that met one).
+        /// The scalars of an `xa.` already there (a create-only upload that met one, or the recipient's look-up after
+        /// an `xr.` raised a copy back to audio).
         case audioScalars
         /// The recipient's audio download by id.
         case audioDownload
@@ -569,6 +570,35 @@ public actor CloudKitShareTransport: ShareTransport {
             case .failure(let error)?: throw error
             case nil: throw outcome.operationError ?? ShareTransportError.retryable(retryAfter: nil)
             }
+        }
+    }
+
+    public func fetchSharedAudioScalars(_ zone: SharedZoneID, recordingIDs: [UUID]) async throws
+        -> [UUID: ShareFetchedRecord] {
+        guard !recordingIDs.isEmpty else { return [:] }
+        let database = try openContainer().sharedCloudDatabase
+        let zoneID = CKShareCodec.sharedZoneID(zone)
+        let ids = Dictionary(uniqueKeysWithValues: recordingIDs.map {
+            (CKRecord.ID(recordName: ShareRecordName.audio($0).name, zoneID: zoneID), $0)
+        })
+        let codec = self.codec
+        return try await run("shared audio scalars \(zone.logName)", group: "shared-audio-scalars") {
+            let outcome = await CloudKitAudioTransfer.fetch(
+                Array(ids.keys), desiredKeys: Self.desiredKeys(for: .audioScalars), in: database,
+                configuration: Self.configuration(nil), group: Self.group("shared-audio-scalars")
+            ) { try codec.decode($0, keys: Self.desiredKeys(for: .audioScalars)) }
+            var found: [UUID: ShareFetchedRecord] = [:]
+            for (recordID, recordingID) in ids {
+                switch outcome.results[recordID] {
+                case .success(let record)?: found[recordingID] = record
+                case .failure(let error)?:
+                    // No `xa.` for this copy (the owner has no audio there yet): left out.
+                    guard CKShareCodec.transportError(error) == .notFound else { throw error }
+                case nil: throw outcome.operationError ?? ShareTransportError.retryable(retryAfter: nil)
+                }
+            }
+            Self.log.notice("shared audio scalars \(zone.logName, privacy: .public): \(found.count, privacy: .public) of \(ids.count, privacy: .public)")
+            return found
         }
     }
 

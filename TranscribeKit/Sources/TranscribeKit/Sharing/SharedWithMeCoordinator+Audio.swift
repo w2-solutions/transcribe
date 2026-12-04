@@ -5,7 +5,9 @@ import TranscribeCore
 /// Shared audio downloads (`sharing.md` "Audio download"): one at a time, of copies at the audio level whose `xa.` is
 /// in iCloud and not here. Automatic downloads follow `AudioPolicy` (the Mac everything, the iPhone the last 30 days;
 /// Wi-Fi or Ethernet only, not in Low Power Mode, room on the disk; not while recording or processing; the iPhone in
-/// front only), and back off per copy with `AudioPolicy.backoff`. Download Now runs on any network. Each file is fetched
+/// front only), and back off per copy with `AudioPolicy.backoff`. Download Now runs on any network. On the iPhone no
+/// download starts out of the front, Download Now included (as audio sync's `mayStartLoop`): one in flight when the app
+/// leaves holds a short background task, and an asked one waits, still asked, for the front. Each file is fetched
 /// by id with its scalars into `SharedIncoming/`, checked against `sha256` and size by the transport, then moved to
 /// `SharedAudio/<derived>.m4a` and saved on the copy; one that ends between the move and the save is deleted at the next
 /// launch (`SharingStore.launchCleanUp`).
@@ -88,8 +90,15 @@ extension SharedWithMeCoordinator {
     }
 
     /// The next copy to download: Download Now first, then (only while automatic downloads may run) the visible
-    /// pair's copies newest first, within the platform's window and past their backoff.
+    /// pair's copies newest first, within the platform's window and past their backoff. None on the iPhone out of the
+    /// front: nothing would hold background time for it (Download Now stays asked for the front).
     func nextDownload(excluding tried: Set<String>) -> (String, Bool)? {
+        if platform != .mac, !isInFront() {
+            if !askedDownloads.isEmpty || copies().contains(where: needsAudio) {
+                log.notice("shared audio waits: not in front")
+            }
+            return nil
+        }
         for key in askedDownloads where !tried.contains(key) {
             if let c = copy(key: key), needsAudio(c) { return (key, true) }
             askedDownloads.removeAll { $0 == key }

@@ -355,6 +355,10 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// `sha256` and `bytes` (`.corrupt` otherwise, with nothing left at `destination`).
     func downloadSharedAudio(_ zone: SharedZoneID, recordingID: UUID, to destination: URL, options: AudioTransferOptions,
                              progress: @escaping @Sendable (Double) -> Void) async throws -> SharedAudioDownload
+    /// The `xa.` records of `recordingIDs`, fetched by id with their scalars only (never `audio`); an id with no `xa.`
+    /// is left out. Used when an `xr.` raised a copy back to the audio level and no `xa.` came in that fetch: an `xa.`
+    /// that stayed in the zone through the drop is not in the feed again.
+    func fetchSharedAudioScalars(_ zone: SharedZoneID, recordingIDs: [UUID]) async throws -> [UUID: ShareFetchedRecord]
     /// Leaves the share: deletes `cloudkit.zoneshare` from the shared database. Already gone counts as done.
     func leaveShare(_ zone: SharedZoneID) async throws
     /// Saves this app's subscription to the shared database (`shared-changes.<bundle id>`); failures are logged.
