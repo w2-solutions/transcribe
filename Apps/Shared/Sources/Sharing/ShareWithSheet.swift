@@ -12,9 +12,10 @@ struct ShareRequest: Identifiable, Equatable {
 
 extension View {
     /// The share sheet for `request` (`sharing-ui.md` "Share sheet"): an iPhone sheet with detents, a 420 × 480 Mac
-    /// sheet.
-    func shareWithSheet(_ request: Binding<ShareRequest?>) -> some View {
-        sheet(item: request) { ShareWithSheet(request: $0) }
+    /// sheet. `onOpenICloud` replaces the sheet's own Open iCloud Settings route when the presenter is itself a sheet
+    /// (the tag picker): it closes itself first, so the iCloud page is not pushed under it.
+    func shareWithSheet(_ request: Binding<ShareRequest?>, onOpenICloud: (() -> Void)? = nil) -> some View {
+        sheet(item: request) { ShareWithSheet(request: $0, onOpenICloud: onOpenICloud) }
     }
 }
 
@@ -24,9 +25,12 @@ extension View {
 /// nothing away applies at once; one that does asks first (`ShareLevelPrompt`, from the person's effective levels, read
 /// when the level is picked); one whose effect cannot be read is refused. A person added here gets "Transcript and
 /// summary" for this target, then the invitation; nothing is sent before an invite. With sync off the menus, Invite
-/// and Add Person… are disabled under the sync-needed line and Open iCloud Settings.
+/// and Add Person… are disabled under the sync-needed line and Open iCloud Settings (the entries that open the sheet
+/// stay enabled, so it says why and still shows who has what: `sharing-ui-status.md`).
 struct ShareWithSheet: View {
     let request: ShareRequest
+    /// Open iCloud Settings when the presenter routes it (a sheet itself); nil: this sheet closes and pushes the page.
+    var onOpenICloud: (() -> Void)? = nil
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -137,7 +141,7 @@ struct ShareWithSheet: View {
             if env.sync != nil {
                 Button {
                     dismiss()
-                    router.path.append(.settingsPage(.icloud))
+                    if let onOpenICloud { onOpenICloud() } else { router.path.append(.settingsPage(.icloud)) }
                 } label: {
                     Text(SharingCopy.openICloudSettings).font(DS.Typo.meta.weight(.semibold))
                 }
@@ -214,7 +218,7 @@ struct ShareWithSheet: View {
         Menu {
             ForEach([ShareLevel?.none] + ShareLevel.allCases.reversed().map { Optional($0) }, id: \.self) { option in
                 Button {
-                    choose(owner, person: person, from: rule, to: option)
+                    choose(owner, person: person, shown: rule, to: option)
                 } label: {
                     if option == rule {
                         Label(SharingCopy.level(option), systemImage: "checkmark")
@@ -264,17 +268,14 @@ struct ShareWithSheet: View {
     // MARK: Actions
 
     /// A change that takes nothing away from the person applies at once; one that does asks first, saying what they
-    /// really lose (read now: another rule may keep what this one gave); one whose effect cannot be read changes
-    /// nothing.
-    private func choose(_ owner: ShareOwnerCoordinator, person: SharingIndex.Person, from: ShareLevel?,
+    /// really lose; one whose effect cannot be read changes nothing. Decided from the rule as the store holds it now,
+    /// not the level the menu showed (`shown`): a rule added or raised on another device or in another window since
+    /// the menu was drawn is lowered only after asking.
+    private func choose(_ owner: ShareOwnerCoordinator, person: SharingIndex.Person, shown: ShareLevel?,
                         to: ShareLevel?) {
-        guard to != from else { return }
-        guard let from else {
-            apply(owner, personID: person.id, level: to)
-            return
-        }
-        switch ShareLevelPrompt.decide(index: owner.index(), personID: person.id, name: person.label,
-                                       target: request.target, title: request.title, from: from, to: to) {
+        guard to != shown else { return }
+        switch ShareLevelPrompt.decide(index: owner.freshIndex(), personID: person.id, name: person.label,
+                                       target: request.target, title: request.title, to: to) {
         case .apply: apply(owner, personID: person.id, level: to)
         case .ask(let prompt): lowering = Lowering(personID: person.id, to: to, prompt: prompt)
         case .refuse: errorText = SharingCopy.couldntChangeLevel

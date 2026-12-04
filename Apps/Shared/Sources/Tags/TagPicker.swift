@@ -27,6 +27,7 @@ struct TagPicker: View {
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @Environment(Router.self) private var router
     @Query private var allTags: [Tag]
     @Query private var recordings: [Recording]
 
@@ -179,7 +180,12 @@ struct TagPicker: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.Tags.sheet)
-            .shareWithSheet($shareRequest)
+            // Open iCloud Settings from the tag's share sheet: the picker (itself a sheet) closes too, so the page is
+            // not pushed under it.
+            .shareWithSheet($shareRequest, onOpenICloud: {
+                dismiss()
+                router.path.append(.settingsPage(.icloud))
+            })
             .untagQuestion($untagging) { q in
                 do {
                     try env.store.removeTag(q.tagID, fromRecording: q.recordingID)
@@ -542,7 +548,8 @@ struct TagPicker: View {
                     Button { share(option) } label: {
                         Label(SharingCopy.tagShare, systemImage: "person.2")
                     }
-                    .tint(DS.Colour.accent)
+                    // Accent is only for playing, selected, links and the unseen dot (`ui-redesign.md`).
+                    .tint(DS.Colour.secondary)
                     .accessibilityIdentifier(AX.Tags.optionShare(i))
                 }
             }
@@ -751,9 +758,17 @@ struct TagPicker: View {
     private func toggle(_ id: UUID) {
         guard let recordingID, let recording else { return }
         // Taking off a tag that shares the recording with someone asks first (`sharing-ui.md`).
-        if isApplied(id), let question = UntagQuestion.make(env: env, tagID: id, recording: recording) {
-            untagging = question
-            return
+        if isApplied(id) {
+            switch UntagQuestion.make(env: env, tagID: id, recording: recording) {
+            case .remove: break
+            case .ask(let question):
+                untagging = question
+                return
+            case .refuse:
+                // Who would lose a copy cannot be read: the tag stays (a removal never applies without asking).
+                errorMessage = SharingCopy.couldntChangeLevel
+                return
+            }
         }
         do {
             if isApplied(id) {

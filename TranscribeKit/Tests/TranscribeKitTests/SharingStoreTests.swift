@@ -65,6 +65,43 @@ struct SharingStoreTests {
         #expect(try store.context.fetchCount(FetchDescriptor<SharedCopy>()) == 3)
     }
 
+    /// The owner's keyed copy check (`hasLiveOwnedCopy`, the share sheet's and the sharing line's per-copy state)
+    /// and the count of changes to the set of live copies (`liveCopiesGeneration`, what a pass compares instead of
+    /// reading every zone): it moves when a copy comes or goes, never for a content change or a tombstone seen again.
+    @Test func liveCopiesAreCheckedByKeyAndTheirChangesCounted() throws {
+        let store = try makeStore()
+        func live(_ name: String, _ scope: SharingScope = Self.dev) throws -> Bool {
+            try store.hasLiveOwnedCopy(scope, zoneName: Self.zone, recordName: name)
+        }
+        var g = store.liveCopiesGeneration
+        func moved() -> Bool { defer { g = store.liveCopiesGeneration }; return store.liveCopiesGeneration != g }
+        #expect(try !live("xr.a"))
+        try store.recordOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.a", contentHash: "h1", writer: "w", pv: 1)
+        #expect(try live("xr.a") && !live("xr.a", Self.prod) && !live("xa.a"))
+        #expect(moved(), "a new copy")
+        try store.recordOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.a", contentHash: "h2", writer: "w", pv: 1)
+        #expect(!moved(), "a content change of a live copy")
+        try store.tombstoneOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.a")
+        #expect(try !live("xr.a"))
+        #expect(moved(), "a copy deleted")
+        try store.tombstoneOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.a")
+        try store.tombstoneOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.gone")
+        #expect(!moved(), "a tombstone seen again, or of a copy never seen")
+        try store.recordOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.a", contentHash: "h3", writer: "w", pv: 1)
+        #expect(try live("xr.a"))
+        #expect(moved(), "a tombstone cleared")
+        try store.dropOwnedCopies(Self.dev, zoneName: Self.zone, keeping: ["xr.a"])
+        #expect(!moved(), "nothing dropped")
+        try store.dropOwnedCopies(Self.dev, zoneName: Self.zone, keeping: [])
+        #expect(try !live("xr.a"))
+        #expect(moved(), "dropped by a full fetch")
+        try store.recordOwnedCopy(Self.dev, zoneName: Self.zone, recordName: "xr.b", contentHash: "h", writer: "w", pv: 1)
+        _ = moved()
+        try store.deleteOwnedZone(Self.dev, zoneName: Self.zone)
+        #expect(try !live("xr.b"))
+        #expect(moved(), "the zone's copies deleted")
+    }
+
     /// Plans and commits a sender removal, as a coordinator does (the received summaries would go in between).
     func removeSender(_ store: SharingStore, _ scope: SharingScope, zone: String = zone) throws -> SharedRemoval {
         let removal = try store.planSenderRemoval(scope, ownerKey: Self.owner, zoneName: zone)

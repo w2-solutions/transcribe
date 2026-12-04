@@ -94,11 +94,12 @@ struct SyncSettingsSection: View {
                             downloadAudioFirstButton(sync)
                             Button("Cancel", role: .cancel) {}
                         } message: {
-                            // Removing the iCloud copy deletes the share zones too: the people shared with lose
-                            // what they were sent (`sharing-ui.md` "Removals that ask").
+                            // Removing the iCloud copy deletes the share zones too: the people invited lose what
+                            // they were sent (`sharing-ui.md` "Removals that ask"); someone never invited loses nothing.
                             Text(SyncCopy.removeMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
                                                         availability: downloadAvailability(sync),
-                                                        sharingPeople: sync.sharing?.peopleSharedWithCount ?? 0))
+                                                        sharingPeople: isConfirmingRemove
+                                                            ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
                         }
                     }
                 }
@@ -117,8 +118,10 @@ struct SyncSettingsSection: View {
             } message: {
                 Text(SyncCopy.leaveMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
                                            availability: downloadAvailability(sync),
-                                           // Only "Also Remove from iCloud" takes the copies away.
-                                           sharingPeople: canRemove ? sync.sharing?.peopleSharedWithCount ?? 0 : 0))
+                                           // Only "Also Remove from iCloud" takes the copies away, and only from
+                                           // the people invited.
+                                           sharingPeople: canRemove && isLeaving
+                                               ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
             }
             Text(SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current))
                 .font(DS.Typo.meta)

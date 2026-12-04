@@ -235,6 +235,69 @@ struct SharingIndexTests {
         #expect(decide(nil, .tag(ID.tagWork), from: .audio, to: .summary) == .refuse)
     }
 
+    /// A level pick is decided from the rule as the index holds it now, not from what the menu showed: a menu still
+    /// showing "Not shared" after another device added Sam's rule at the audio level asks before a lower pick
+    /// (M23 review). No rule: applies. No index: only the highest level applies.
+    @Test func aPickIsDecidedFromTheRuleAsItIsNow() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        func decide(_ index: SharingIndex?, _ target: ShareTarget, to: ShareLevel?) -> ShareLevelPrompt.Decision {
+            ShareLevelPrompt.decide(index: index, personID: sam, name: "Sam", target: target, title: "Weekly sync", to: to)
+        }
+        let none = try SharingIndex.read(h.store)
+        #expect(none.ruleLevel(personID: sam, target: .recording(ID.recordingC)) == nil)
+        #expect(decide(none, .recording(ID.recordingC), to: .summary) == .apply, "a new rule never lowers")
+        #expect(decide(none, .recording(ID.recordingC), to: nil) == .apply)
+
+        // Another device shares C with Sam at the audio level; the menu here still shows "Not shared".
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingC), level: .audio)
+        let now = try SharingIndex.read(h.store)
+        #expect(now.ruleLevel(personID: sam, target: .recording(ID.recordingC)) == .audio)
+        let less = try #require(ShareLevelPrompt.make(index: now, personID: sam, name: "Sam",
+                                                      target: .recording(ID.recordingC), title: "Weekly sync", to: .summary))
+        #expect(decide(now, .recording(ID.recordingC), to: .summary) == .ask(less))
+        #expect(less.title == "Share less with Sam?" && less.message == "Sam's copy loses the transcript and audio.")
+        #expect(decide(now, .recording(ID.recordingC), to: .audio) == .apply)
+        guard case .ask(let off) = decide(now, .recording(ID.recordingC), to: nil) else {
+            Issue.record("Not shared on an audio rule asks"); return
+        }
+        #expect(off.removesCopies)
+
+        // A tag's rule too (the highest of duplicates counts).
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .transcript)
+        let tagged = try SharingIndex.read(h.store)
+        #expect(tagged.ruleLevel(personID: sam, target: .tag(ID.tagWork)) == .transcript)
+        guard case .ask = decide(tagged, .tag(ID.tagWork), to: .summary) else {
+            Issue.record("lowering the tag's rule asks"); return
+        }
+
+        // Unreadable: only the highest level can be applied, since nothing can be lowered by it.
+        #expect(decide(nil, .recording(ID.recordingC), to: .audio) == .apply)
+        #expect(decide(nil, .recording(ID.recordingC), to: .transcript) == .refuse)
+        #expect(decide(nil, .recording(ID.recordingC), to: nil) == .refuse)
+    }
+
+    /// Taking a tag off a recording: no transport or a recording that is not ready takes it off; an unreadable index
+    /// refuses (never removes someone's copy unasked: M23 review); otherwise the untag prompt decides.
+    @Test func untagRefusesWhenTheIndexCannotBeRead() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .transcript)
+        let index = try SharingIndex.read(h.store)
+        func decide(sharing: Bool = true, _ index: SharingIndex?, _ recording: UUID, ready: Bool = true) -> UntagDecision {
+            UntagDecision.make(sharing: sharing, index: index, tagID: ID.tagWork, recordingID: recording, isReady: ready,
+                               title: "Weekly sync")
+        }
+        let prompt = try #require(index.untagPrompt(tagID: ID.tagWork, recordingID: ID.recordingA, title: "Weekly sync"))
+        #expect(decide(index, ID.recordingA) == .ask(prompt))
+        #expect(decide(nil, ID.recordingA) == .refuse, "an unreadable index never lets a copy go unasked")
+        #expect(decide(sharing: false, nil, ID.recordingA) == .remove, "no share transport: nothing is shared")
+        #expect(decide(nil, ID.recordingA, ready: false) == .remove, "only ready recordings are shared")
+        #expect(decide(index, ID.recordingC) == .remove, "C is shared with nobody")
+    }
+
     /// The person rows' status: not invited without a share or a participant, invited while pending, accepted, and
     /// paused with sync off or a share changed outside Transcribe.
     @Test func personStatus() {

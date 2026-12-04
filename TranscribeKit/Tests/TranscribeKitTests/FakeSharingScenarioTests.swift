@@ -83,34 +83,107 @@ struct FakeSharingScenarioTests {
     }
 
     /// The share sheet's status lines and the transcript's sharing line (M23) read each copy's state from the zone
-    /// caches: after the first pass Sam's B is sent; Alex has not accepted; C is shared with nobody. A pass that wrote
-    /// copies bumps `revision`, so those views redraw; a quiet one does not.
+    /// caches: after the first passes Sam's A (audio level: its `xa.` too) and B are sent; Alex has not accepted; C is
+    /// shared with nobody. A copy shared later reads "Sending" until a pass writes it; that pass bumps `revision`
+    /// (measured after the participants were read, so nothing else bumps it), so those views redraw; a quiet one does
+    /// not.
     @Test func theSheetReadsEachCopysState() async throws {
         let run = try launch(.owner)
         defer { run.cleanup() }
-        let owner = try #require(run.app.sync?.sharing)
+        let owner = try await startOwner(run)
         let sam = FakeCloud.samPersonID, alex = FakeCloud.alexPersonID
-        let before = owner.revision
-        let sync = try #require(run.app.sync)
-        await sync.enable()
-        await owner.drain()
-        #expect(owner.revision > before)
+        // A pass: shared audio never goes beside an audio sync transfer, so the library's audio sync ends first.
+        func pass() async {
+            await run.app.sync?.audio?.drain()
+            owner.pump()
+            await owner.drain()
+        }
+        // Once the passes have nothing left to send (A's audio may go in a later pass), a quiet pass leaves
+        // `revision` alone: a pass that bumped it every time would never settle here.
+        var settled = owner.revision, quiet = false
+        for _ in 0..<4 {
+            let passes = owner.passCount
+            await pass()
+            #expect(owner.passCount > passes, "a pass ran")
+            if owner.revision == settled { quiet = true; break }
+            settled = owner.revision
+        }
+        #expect(quiet, "a pass with nothing to write does not redraw the views")
+        #expect(owner.copyState(recordingID: ID.recordingA, personID: sam, level: .audio) == .sent, "A and its audio")
         #expect(owner.copyState(recordingID: ID.recordingB, personID: sam, level: .transcript) == .sent)
         #expect(owner.copyState(recordingID: ID.recordingB, personID: alex, level: .summary) == .awaitingAccept)
         #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: nil) == nil)
         let index = try #require(owner.index())
         #expect(index.sharedNames(recordingID: ID.recordingB) == ["Sam", "Alex"])
         #expect(index.sharedNames(recordingID: ID.recordingC).isEmpty)
-        // Once the passes have nothing left to send (A's audio may go in a later pass), a quiet pass leaves
-        // `revision` alone: a pass that bumped it every time would never settle here.
-        var settled = owner.revision, quiet = false
-        for _ in 0..<4 {
-            owner.pump()
-            await owner.drain()
-            if owner.revision == settled { quiet = true; break }
-            settled = owner.revision
-        }
-        #expect(quiet, "a pass with nothing to write does not redraw the views")
+
+        // C shared with Sam at the audio level while shared audio waits (a recording runs): no `xr.` in the zone yet,
+        // so "Sending"; the pass writes the copy but not its audio ("Audio waits"), and redraws the views; once the
+        // audio goes, "Sent".
+        owner.isBusy = { true }
+        try owner.setShare(personID: sam, target: .recording(ID.recordingC), level: .audio)
+        #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: .audio) == .sending)
+        let r = owner.revision, passes = owner.passCount
+        await pass()
+        #expect(owner.passCount > passes, "a pass ran")
+        #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: .audio) == .audioWaiting)
+        #expect(owner.revision > r, "the pass that wrote C's copy redraws the sheet and the sharing line")
+        owner.isBusy = { false }
+        let r2 = owner.revision
+        await pass()
+        #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: .audio) == .sent)
+        #expect(owner.revision > r2, "the pass that sent C's audio redraws them too")
+    }
+
+    /// Remove iCloud Copy names only the people it takes something from (M23 review): Sam (accepted) and Alex
+    /// (invited) have zones; Priya, added with a rule but never invited, has nothing in iCloud. With sync off it is
+    /// the same (the dialog is offered then).
+    @Test func removeICloudCopyCountsOnlyThePeopleInvited() async throws {
+        let run = try launch(.owner)
+        defer { run.cleanup() }
+        let owner = try await startOwner(run)
+        #expect(owner.peopleWithCopiesCount() == 2)
+        let priya = try owner.createPerson(label: "Priya", senderName: "Liam")
+        try owner.setShare(personID: priya, target: .recording(ID.recordingC), level: .transcript)
+        #expect(owner.peopleSharedWithCount == 3, "the privacy count counts every rule")
+        #expect(owner.peopleWithCopiesCount() == 2, "Priya was never invited")
+        try await #require(run.app.sync).disable(removeCloudCopy: false)
+        #expect(owner.personStatus(personID: FakeCloud.samPersonID) == .paused)
+        #expect(owner.peopleWithCopiesCount() == 2)
+    }
+
+    /// The lists draw from `index()`, which reads the store only after something changed (M23 review: it ran
+    /// `SharingIndex.read` on every redraw): a library save (here, from another device or window too), the owner's
+    /// own changes, or unsaved changes; else it returns the last read. `freshIndex()` always reads.
+    @Test func theListsReadTheIndexOnlyAfterAChange() async throws {
+        let run = try launch(.owner)
+        defer { run.cleanup() }
+        let owner = try await startOwner(run)
+        _ = owner.index()
+        let reads = owner.indexReads
+        #expect(owner.index()?.sharedNames(recordingID: ID.recordingB) == ["Sam", "Alex"])
+        _ = owner.index()
+        #expect(owner.indexReads == reads, "a redraw with nothing changed reads nothing")
+
+        // A library save (B loses 💼 Work, through which Sam got it): read again.
+        try run.app.store.removeTag(ID.tagWork, fromRecording: ID.recordingB)
+        #expect(owner.index()?.sharedNames(recordingID: ID.recordingB) == ["Alex"])
+        #expect(owner.indexReads == reads + 1)
+        _ = owner.index()
+        #expect(owner.indexReads == reads + 1)
+
+        // An unsaved change is read too.
+        let c = try #require(try run.app.container.mainContext.fetch(FetchDescriptor<Recording>()).first { $0.id == ID.recordingC })
+        c.tagIDs = (c.tagIDs ?? []) + [ID.tagWork]
+        #expect(owner.index()?.sharedNames(recordingID: ID.recordingC) == ["Sam"])
+        try run.app.container.mainContext.save()
+
+        // The owner's own change.
+        try owner.setShare(personID: FakeCloud.alexPersonID, target: .recording(ID.recordingA), level: .summary)
+        #expect(owner.index()?.sharedNames(recordingID: ID.recordingA) == ["Sam", "Alex"])
+        let after = owner.indexReads
+        _ = owner.freshIndex()
+        #expect(owner.indexReads == after + 1, "the prompts' read always reads")
     }
 
     /// Add Person's "Your name": the `library` seed marks Liam's voice as the user, so it is not asked (the UI test

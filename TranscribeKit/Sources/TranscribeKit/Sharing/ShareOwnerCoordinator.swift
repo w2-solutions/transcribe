@@ -103,6 +103,12 @@ public final class ShareOwnerCoordinator {
     /// The index as `refreshShareCounts` last read it: a different one bumps `revision`, so the views redraw after a
     /// person, rule, tag or ready recording changed here, on another device or in another window.
     @ObservationIgnored var lastIndex: SharingIndex?
+    /// The index the lists draw from (`index()`), with the `revision` it was read at; read again after `revision`
+    /// moves or the library saved (`librarySaved`), so a redraw with nothing changed reads nothing.
+    @ObservationIgnored var cachedIndex: (revision: Int, index: SharingIndex?)?
+    @ObservationIgnored let librarySaved: ContextSaveFlag
+    /// Full index reads (tests: a redraw with nothing changed reads none).
+    @ObservationIgnored var indexReads = 0
 
     init(store: LibraryStore, settings: AppSettings, clock: AppClock, dependencies: ShareDependencies,
          sync: SyncCoordinator) {
@@ -113,6 +119,7 @@ public final class ShareOwnerCoordinator {
         self.sync = sync
         let identity = store.deviceIdentity
         self.installID = { identity.installID() }
+        self.librarySaved = ContextSaveFlag(context: store.context)
         refreshShareCounts()
     }
 
@@ -387,14 +394,42 @@ public final class ShareOwnerCoordinator {
 
     // MARK: People and rules for views (the library store is not part of `LibraryStoring`)
 
-    /// Who and what is shared (`SharingIndex`), read now. With no person at all it is empty without reading the
-    /// recordings (the Library lists read it on every redraw for their markers).
+    /// Who and what is shared (`SharingIndex`), for drawing: the Library lists, the Mac sidebar, the tag picker, the
+    /// share sheet and the sharing line call it on every redraw. It is read again only when `revision` moved, the
+    /// library saved since the last read (here, from another device or another window), or the library holds unsaved
+    /// changes; otherwise the last read is returned. The prompts that decide a removal use `freshIndex()`.
     public func index() -> SharingIndex? {
+        let r = revision
+        let saved = librarySaved.take()
+        if !saved, !store.context.hasChanges, let cached = cachedIndex, cached.revision == r { return cached.index }
+        let next = freshIndex()
+        cachedIndex = (r, next)
+        return next
+    }
+
+    /// The index read now, for what decides a removal (the level prompts, the untag question, the delete, tag delete
+    /// and merge wording). With no person at all it is empty without reading the recordings. Nil when the read failed.
+    public func freshIndex() -> SharingIndex? {
         _ = revision
+        indexReads += 1
         var any = FetchDescriptor<SharePerson>()
         any.fetchLimit = 1
         if (try? store.context.fetchCount(any)) == 0 { return SharingIndex(people: [], rules: [], recordings: [], tags: []) }
         return try? SharingIndex.read(store)
+    }
+
+    /// How many people Remove iCloud Copy takes something from: those who get a ready recording and were invited (a
+    /// zone with a share and someone in it besides the owner, whatever sync is doing now). A person never invited has
+    /// nothing in iCloud to lose. Read now, for the dialog.
+    public func peopleWithCopiesCount() -> Int {
+        guard let index = freshIndex() else { return 0 }
+        let shared = Set(index.make().values.flatMap { $0.map(\.personID) })
+        return shared.filter { id in
+            let zone = ownedZone(personID: id)
+            return SharePersonStatus.make(shareExists: zone?.shareExists ?? false,
+                                          participants: OwnedShareParticipants.read(zone?.participantsData),
+                                          changedOutside: zone?.problem == .changedOutside, syncOn: true) != .notInvited
+        }.count
     }
 
     /// Where the person's copy of a recording stands (the share sheet's status line, the transcript's sharing line):
@@ -403,12 +438,13 @@ public final class ShareOwnerCoordinator {
     public func copyState(recordingID: UUID, personID: UUID, level: ShareLevel?) -> ShareCopyState? {
         guard level != nil else { return nil }
         let zone = ShareZoneName.zoneName(personID: personID)
-        let live: Set<String> = scope.map { scope in
-            Set(((try? sharingStore.ownedCopies(scope, zoneName: zone)) ?? []).filter { $0.deletedAt == nil }.map(\.recordName))
-        } ?? []
+        // Two keyed lookups (`xr.` and `xa.`), never the zone's rows: the sheet and the line ask on every redraw.
+        func has(_ name: ShareRecordName) -> Bool {
+            guard let scope else { return false }
+            return (try? sharingStore.hasLiveOwnedCopy(scope, zoneName: zone, recordName: name.name)) ?? false
+        }
         return ShareCopyState.make(status: personStatus(personID: personID), quotaPaused: isQuotaPaused(personID: personID),
-                                   level: level, hasCopy: live.contains(ShareRecordName.recording(recordingID).name),
-                                   hasAudio: live.contains(ShareRecordName.audio(recordingID).name))
+                                   level: level, hasCopy: has(.recording(recordingID)), hasAudio: has(.audio(recordingID)))
     }
 
     /// Every person, oldest first.
@@ -500,5 +536,31 @@ public final class ShareOwnerCoordinator {
             $0.problemRaw = summary.changedOutside ? OwnedZoneProblem.changedOutside.rawValue : nil
         }
         revision += 1
+    }
+}
+
+/// Whether a `ModelContext` saved since the flag was last taken (`ModelContext.didSave`), for a cache read from it.
+/// Starts set, so the first read reads.
+final class ContextSaveFlag: Sendable {
+    private let flag = OSAllocatedUnfairLock(initialState: true)
+    nonisolated(unsafe) private var token: (any NSObjectProtocol)?
+
+    @MainActor init(context: ModelContext) {
+        let flag = flag
+        token = NotificationCenter.default.addObserver(forName: ModelContext.didSave, object: context, queue: nil) { _ in
+            flag.withLock { $0 = true }
+        }
+    }
+
+    deinit {
+        if let token { NotificationCenter.default.removeObserver(token) }
+    }
+
+    /// Whether it saved since the last call; clears the flag.
+    func take() -> Bool {
+        flag.withLock { saved in
+            defer { saved = false }
+            return saved
+        }
     }
 }

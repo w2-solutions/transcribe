@@ -3,10 +3,10 @@ import TranscribeCore
 import TranscribeKit
 
 /// The owner's sharing words that other screens add to their own prompts (`sharing-ui.md` "Removals that ask"), read
-/// from the index as it is now (`ShareOwnerCoordinator.index()`). Each is empty when nothing is shared, or when no
+/// from the index read now (`ShareOwnerCoordinator.freshIndex()`). Each is empty when nothing is shared, or when no
 /// share transport exists (UI-test and fake-engine runs without a sharing scenario).
 @MainActor enum SharingAsks {
-    private static func index(_ env: AppEnvironment) -> SharingIndex? { env.sync?.sharing?.index() }
+    private static func index(_ env: AppEnvironment) -> SharingIndex? { env.sync?.sharing?.freshIndex() }
 
     /// The people a recording is shared with (the row marker).
     static func sharedNames(_ index: SharingIndex?, recordingID: UUID) -> [String] {
@@ -38,12 +38,25 @@ struct UntagQuestion: Identifiable, Equatable {
     let prompt: SharingRemovalPrompt
     var id: String { tagID.uuidString + recordingID.uuidString }
 
-    /// The question for taking `tagID` off `recording`, or nil when nobody loses anything.
-    @MainActor static func make(env: AppEnvironment, tagID: UUID, recording: Recording) -> UntagQuestion? {
-        guard recording.stage == .ready, let index = env.sync?.sharing?.index(),
-              let prompt = index.untagPrompt(tagID: tagID, recordingID: recording.id, title: recording.displayTitle)
-        else { return nil }
-        return UntagQuestion(tagID: tagID, recordingID: recording.id, prompt: prompt)
+    /// What taking `tagID` off `recording` does (`UntagDecision`, from the index read now).
+    enum Outcome {
+        /// Nobody loses anything: the tag comes off.
+        case remove
+        case ask(UntagQuestion)
+        /// The index could not be read: the tag stays, and the caller says `SharingCopy.couldntChangeLevel` (a
+        /// removal never applies without asking).
+        case refuse
+    }
+
+    @MainActor static func make(env: AppEnvironment, tagID: UUID, recording: Recording) -> Outcome {
+        let sharing = env.sync?.sharing, ready = recording.stage == .ready
+        // Read only for a ready recording (any other is shared with nobody, so the tag comes off).
+        switch UntagDecision.make(sharing: sharing != nil, index: ready ? sharing?.freshIndex() : nil, tagID: tagID,
+                                  recordingID: recording.id, isReady: ready, title: recording.displayTitle) {
+        case .remove: return .remove
+        case .refuse: return .refuse
+        case .ask(let prompt): return .ask(UntagQuestion(tagID: tagID, recordingID: recording.id, prompt: prompt))
+        }
     }
 
     /// Shows a question asked from a context menu a beat later, so it does not race the menu's closing (the tag

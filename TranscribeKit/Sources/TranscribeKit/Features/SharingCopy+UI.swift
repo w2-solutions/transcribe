@@ -392,6 +392,17 @@ public struct ShareLevelPrompt: Equatable, Sendable {
         case refuse
     }
 
+    /// A pick in a level menu, decided from the person's rule on `target` as `index` holds it now, never from the
+    /// level the menu showed (it may be stale: another device or window may have added or raised a rule since the
+    /// menu was drawn). No rule there: applies at once (a new rule never lowers anything). With one: `decide(from:)`.
+    /// With no index: only the highest level applies (it can lower nothing); any other pick is refused.
+    public static func decide(index: SharingIndex?, personID: UUID, name: String, target: ShareTarget, title: String,
+                              to level: ShareLevel?) -> Decision {
+        guard let index else { return level == ShareLevel.allCases.max() ? .apply : .refuse }
+        guard let from = index.ruleLevel(personID: personID, target: target) else { return .apply }
+        return decide(index: index, personID: personID, name: name, target: target, title: title, from: from, to: level)
+    }
+
     /// A raise (or the same level) applies at once: it never takes anything away. A lowering or Not shared asks when
     /// the person loses something (`make`), applies at once when they lose nothing, and is refused when `index` is nil.
     public static func decide(index: SharingIndex?, personID: UUID, name: String, target: ShareTarget, title: String,

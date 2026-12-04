@@ -473,8 +473,9 @@ struct SharePersonDetailView: View {
     private func choose(_ owner: ShareOwnerCoordinator, target: ShareTarget, title: String, from: ShareLevel,
                         to: ShareLevel?, name: String) {
         guard to != from else { return }
-        switch ShareLevelPrompt.decide(index: owner.index(), personID: personID, name: name, target: target,
-                                       title: title, from: from, to: to) {
+        // From the rule as the store holds it now (`from` is what the menu showed, and may be stale).
+        switch ShareLevelPrompt.decide(index: owner.freshIndex(), personID: personID, name: name, target: target,
+                                       title: title, to: to) {
         case .apply: apply(owner, target: target, level: to)
         case .ask(let prompt): lowering = Lowering(target: target, to: to, prompt: prompt)
         case .refuse: errorText = SharingCopy.couldntChangeLevel

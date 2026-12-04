@@ -108,4 +108,29 @@ public extension SharingIndex {
     func tagIsShared(_ tagID: UUID) -> Bool {
         rules.contains { $0.target == .tag(tagID) }
     }
+
+    /// The level of the person's own rules on `target` (the highest, if there are several); nil when there is none.
+    func ruleLevel(personID: UUID, target: ShareTarget) -> ShareLevel? {
+        rules.filter { $0.personID == personID && $0.target == target }.map(\.level).max()
+    }
+}
+
+/// What taking a tag off a recording does (the tag picker's apply mode, the row menu's tag toggle, the transcript tag
+/// chip's Remove Tag): go ahead, ask first (`SharingIndex.untagPrompt`), or refuse when the index cannot be read (what
+/// someone would lose is unknown, and a removal never applies without asking; `sharing-ui.md`).
+public enum UntagDecision: Equatable, Sendable {
+    case remove
+    case ask(SharingRemovalPrompt)
+    case refuse
+
+    /// - Parameters:
+    ///   - sharing: a share transport exists (without one nothing is shared, so the tag comes off).
+    ///   - index: the index read now (`ShareOwnerCoordinator.freshIndex()`); nil when that read failed.
+    ///   - isReady: only ready recordings are shared.
+    public static func make(sharing: Bool, index: SharingIndex?, tagID: UUID, recordingID: UUID, isReady: Bool,
+                            title: String) -> UntagDecision {
+        guard sharing, isReady else { return .remove }
+        guard let index else { return .refuse }
+        return index.untagPrompt(tagID: tagID, recordingID: recordingID, title: title).map(UntagDecision.ask) ?? .remove
+    }
 }

@@ -385,6 +385,41 @@ final class SharingFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.sharedLine), contains: "Shared with Sam")
     }
 
+    /// With sync off the entries still open the sheet, which says why and still shows who has what: the level menus
+    /// and Add Person… are disabled under the sync-needed line. Its Open iCloud Settings shows the iCloud page, also
+    /// from a tag's sheet over Manage Tags (the tag picker closes too, so the page is not pushed under it).
+    @MainActor func testShareSheetWithSyncOffIsReadOnly() {
+        let app = UITestApp.launch(seed: "library",
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "ownerSyncOff", "TRANSCRIBE_SUMMARIES": "off"])
+        app.waitFor(AX.Library.card(2), timeout: 20)
+        rowMenu(app, card: 0, AX.Library.rowMenuShareWith, "Share with…")
+        app.waitFor(AX.Sharing.sheet)
+        Wait.label(app.waitFor(AX.Sharing.sheetSyncNeeded), contains: "Turn on Sync with iCloud to share recordings.")
+        let sam = app.waitFor(AX.Sharing.sheetPerson(0))
+        Wait.value(sam, equals: "Audio, transcript and summary")
+        Wait.enabled(sam, false)
+        Wait.enabled(app.element(AX.Sharing.sheetPerson(1)), false)
+        Wait.enabled(app.element(AX.Sharing.sheetAddPerson), false)
+        XCTAssertTrue(app.element(AX.Sharing.sheetOpenICloud).exists, "the way to turn sync on")
+        app.element(AX.Sharing.sheetDone).press()
+        app.waitForGone(AX.Sharing.sheet)
+
+        app.openLibraryTitleMenu()
+        let manage = app.element(AX.Library.TitleMenu.manageTags)
+        (manage.waitForExistence(timeout: 3) ? manage : app.buttons["Manage tags…"].firstMatch).press()
+        app.waitFor(AX.Tags.sheet)
+        let (work, i) = tagOption(app, "Work")
+        work.swipeLeft()
+        let shareByID = app.buttons.matching(identifier: AX.Tags.optionShare(i)).firstMatch
+        (shareByID.waitForExistence(timeout: 2) ? shareByID : app.buttons["Share…"].firstMatch).press()
+        app.waitFor(AX.Sharing.sheet)
+        app.waitFor(AX.Sharing.sheetOpenICloud).press()
+        app.waitForGone(AX.Sharing.sheet)
+        app.waitForGone(AX.Tags.sheet)
+        app.waitFor(AX.Sync.master)
+        XCTAssertTrue(app.navigationBars["iCloud"].exists, "the iCloud page is in front")
+    }
+
     /// Deleting B asks with the people who lose their copy; deleting C, shared with nobody, does not name anyone.
     @MainActor func testDeleteConfirmationNamesWhoLosesIt() {
         let app = launchOwnerLibrary()
@@ -408,11 +443,15 @@ final class SharingFlowTests: FlowTestCase {
         app.assertCount(1, of: AX.Library.card)
     }
 
-    /// Remove iCloud Copy names how many people lose what they were sent (Sam and Alex).
+    /// Remove iCloud Copy names how many people lose what they were sent (Sam and Alex: both invited, so both have
+    /// a zone; someone never invited would not count).
     @MainActor func testRemoveICloudCopyNamesThePeople() {
-        let app = UITestApp.launch(seed: "library", route: "settings:icloud",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "owner", "TRANSCRIBE_SUMMARIES": "off"])
-        // The count is read again once a sync round has settled (the scenario's people arrive with the store).
+        let app = launchSharing("owner")
+        // The count reads the people's zones, which the owner's first pass records.
+        Wait.value(app.waitFor(AX.Sharing.person(0)), equals: "Accepted", timeout: 30)
+        Wait.value(app.element(AX.Sharing.person(1)), equals: "Invited", timeout: 20)
+        app.goBack()
+        app.waitFor(AX.Settings.syncRow).press()
         Wait.label(app.waitFor(AX.Sync.status, timeout: 20), contains: "Up to date", timeout: 30)
         app.scrollTo(AX.Sync.removeCloud).press()
         let message = text(app, beginningWith: "Transcripts, summaries, audio and voices are deleted from iCloud")

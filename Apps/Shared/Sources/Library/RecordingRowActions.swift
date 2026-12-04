@@ -142,10 +142,18 @@ private struct RecordingRowMenu: ViewModifier {
 
     private func setTag(_ id: UUID, on: Bool) {
         guard !GoneModels.isGone(recording) else { return }
-        if !on, let question = UntagQuestion.make(env: env, tagID: id, recording: recording) {
-            // From the row's context menu: asked once the menu has gone.
-            if let untagAsker { UntagQuestion.ask(question, untagAsker) } else { UntagQuestion.ask(question) { untagging = $0 } }
-            return
+        if !on {
+            switch UntagQuestion.make(env: env, tagID: id, recording: recording) {
+            case .remove: break
+            case .ask(let question):
+                // From the row's context menu: asked once the menu has gone.
+                if let untagAsker { UntagQuestion.ask(question, untagAsker) } else { UntagQuestion.ask(question) { untagging = $0 } }
+                return
+            case .refuse:
+                // Who would lose a copy cannot be read: the tag stays (a removal never applies without asking).
+                report(StoreError.invariant(SharingCopy.couldntChangeLevel), title: TagCopy.updateFailed)
+                return
+            }
         }
         do {
             if on { try env.store.addTag(id, toRecording: recording.id) } else {

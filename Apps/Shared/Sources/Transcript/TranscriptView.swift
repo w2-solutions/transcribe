@@ -646,10 +646,14 @@ struct TranscriptView: View {
                            onShowTag: { router.showLibrary(tag: $0) },
                            onRemoveTag: { id in
                                // Asked first when it takes a copy from someone (`sharing-ui.md`).
-                               if let question = UntagQuestion.make(env: env, tagID: id, recording: recording) {
+                               switch UntagQuestion.make(env: env, tagID: id, recording: recording) {
+                               case .ask(let question):
                                    // From the chip's context menu: asked once the menu has gone.
                                    UntagQuestion.ask(question) { untagging = $0 }
-                               } else {
+                               case .refuse:
+                                   // Who would lose a copy cannot be read: the tag stays.
+                                   errorMessage = SharingCopy.couldntChangeLevel
+                               case .remove:
                                    perform { try env.store.removeTag(id, fromRecording: recordingID) }
                                }
                            },

@@ -74,6 +74,12 @@ public final class SharingStore {
     /// Open `inOneSave` calls: while above 0, methods leave their changes for the outermost call to save.
     private var batchDepth = 0
 
+    /// Goes up whenever the set of live owned copies (rows with no tombstone, in any pair) may have changed: a row
+    /// made, a tombstone set or cleared, a zone's rows deleted. A pass compares it before and after, so the views that
+    /// read the copies (`ShareOwnerCoordinator.copyState`) redraw only when a copy came or went, without reading every
+    /// zone's rows (a content change of a live copy leaves it alone). In memory only.
+    public private(set) var liveCopiesGeneration = 0
+
     private func saveIfChanged() throws {
         if batchDepth == 0, context.hasChanges { try context.save() }
     }
@@ -140,7 +146,10 @@ public final class SharingStore {
     /// The zone is gone from the server (deleted by this device, or `zoneNotFound`): its row and every copy row go.
     public func deleteOwnedZone(_ scope: SharingScope, zoneName: String) throws {
         if let zone = try ownedZone(scope, zoneName: zoneName) { context.delete(zone) }
-        for copy in try ownedCopies(scope, zoneName: zoneName) { context.delete(copy) }
+        for copy in try ownedCopies(scope, zoneName: zoneName) {
+            if !copy.isTombstone { liveCopiesGeneration += 1 }
+            context.delete(copy)
+        }
         try saveIfChanged()
     }
 
@@ -159,6 +168,14 @@ public final class SharingStore {
         return try context.fetch(FetchDescriptor<OwnedCopy>(predicate: #Predicate { $0.key == key })).first
     }
 
+    /// The zone holds the record as last seen (a row with no tombstone): one keyed count, no rows read.
+    public func hasLiveOwnedCopy(_ scope: SharingScope, zoneName: String, recordName: String) throws -> Bool {
+        let key = scope.key(zoneName, recordName)
+        var live = FetchDescriptor<OwnedCopy>(predicate: #Predicate { $0.key == key && $0.deletedAt == nil })
+        live.fetchLimit = 1
+        return try context.fetchCount(live) > 0
+    }
+
     /// A record is on the server as given (an owned fetch saw it, or this device wrote it): the row is made or
     /// updated, and a tombstone is cleared. The contested count is kept (it counts this launch's contested writes;
     /// `resetContested` clears it at launch).
@@ -168,8 +185,9 @@ public final class SharingStore {
             if row.contentHash != contentHash { row.contentHash = contentHash }
             if row.writer != writer { row.writer = writer }
             if row.pv != pv { row.pv = pv }
-            if row.deletedAt != nil { row.deletedAt = nil; row.deletedBy = nil }
+            if row.deletedAt != nil { row.deletedAt = nil; row.deletedBy = nil; liveCopiesGeneration += 1 }
         } else {
+            liveCopiesGeneration += 1
             context.insert(OwnedCopy(key: scope.key(zoneName, recordName), accountHash: scope.accountHash,
                                      environment: scope.environment, zoneName: zoneName, recordName: recordName,
                                      contentHash: contentHash, writer: writer, pv: pv))
@@ -184,6 +202,7 @@ public final class SharingStore {
             guard row.deletedAt == nil else { return }
             row.deletedBy = row.writer
             row.deletedAt = clock.now
+            liveCopiesGeneration += 1
         } else {
             let row = OwnedCopy(key: scope.key(zoneName, recordName), accountHash: scope.accountHash,
                                 environment: scope.environment, zoneName: zoneName, recordName: recordName,
@@ -202,6 +221,7 @@ public final class SharingStore {
         for row in try ownedCopies(scope, zoneName: zoneName) where !row.isTombstone && !listed.contains(row.recordName) {
             row.deletedBy = row.writer
             row.deletedAt = now
+            liveCopiesGeneration += 1
         }
         try saveIfChanged()
     }
@@ -217,6 +237,7 @@ public final class SharingStore {
                             environment: scope.environment, zoneName: zoneName, recordName: recordName,
                             contentHash: "", writer: "", pv: 0)
             context.insert(row)
+            liveCopiesGeneration += 1
         }
         row.contested += 1
         try saveIfChanged()
