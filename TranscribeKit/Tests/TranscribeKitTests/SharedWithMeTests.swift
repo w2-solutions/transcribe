@@ -466,6 +466,17 @@ extension SyncSuites {
             _ = f.r.shared.sections()
             _ = f.r.shared.hasUnseen
             #expect(f.r.shared.listBuilds == builds, "no change, no rebuild")
+            // Final review: a fetch that brings nothing (the 60 s check, a push, Sync Now) bumps `revision`, which the
+            // views follow, but builds nothing, so no shared transcript is decoded.
+            let revision = f.r.shared.revision
+            for _ in 0..<3 {
+                await f.r.shared.fetchNow()
+                await f.r.shared.drain()
+            }
+            #expect(f.r.shared.revision > revision)
+            _ = f.r.shared.sections()
+            _ = f.r.shared.hasUnseen
+            #expect(f.r.shared.listBuilds == builds, "a quiet fetch rebuilds nothing")
             let key = try #require(first.first?.items.first?.key)
             f.r.shared.markSeen(key: key)
             let after = f.r.shared.sections()

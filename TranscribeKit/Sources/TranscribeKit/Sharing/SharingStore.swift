@@ -80,8 +80,17 @@ public final class SharingStore {
     /// zone's rows (a content change of a live copy leaves it alone). In memory only.
     public private(set) var liveCopiesGeneration = 0
 
+    /// Counts the saves that changed a received copy or sender (what the recipient's lists show), so the lists are
+    /// built again only then (`SharedWithMeCoordinator.sections()`; final review: a fetch that brought nothing used to
+    /// rebuild them, decoding every shared transcript on the main actor).
+    public private(set) var receivedGeneration = 0
+
     private func saveIfChanged() throws {
-        if batchDepth == 0, context.hasChanges { try context.save() }
+        guard batchDepth == 0, context.hasChanges else { return }
+        let received = (context.insertedModelsArray + context.changedModelsArray + context.deletedModelsArray)
+            .contains { $0 is SharedCopy || $0 is SharedSender }
+        try context.save()
+        if received { receivedGeneration += 1 }
     }
 
     /// Runs `body` with every store call in it sharing one save, made at the end (`sharing.md`: each page applied and

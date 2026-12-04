@@ -137,7 +137,8 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored var gatedFetches = 0
     /// The lists as last built (`sections()`), and how many times they were built (tests).
     struct ListCache {
-        let revision: Int
+        /// `SharingStore.receivedGeneration` when built: the lists change only with a save of a copy or a sender.
+        let generation: Int
         let scope: SharingScope?
         let sections: [SharedSection]
     }
@@ -337,14 +338,16 @@ public final class SharedWithMeCoordinator {
     }
 
     /// The visible pair's lists (`SharedListModel.items`): a section per sender by name, items newest first. Built once
-    /// per `revision` (and pair) and kept: building one decodes every copy's transcript for its preview, and the
-    /// sidebar, the Library's entry row and the lists redraw for many reasons that change no copy.
+    /// per save that changed a copy or a sender (`SharingStore.receivedGeneration`), and per pair, and kept: building
+    /// one decodes every copy's transcript for its preview, and the sidebar, the Library's entry row and the lists
+    /// redraw for many reasons that change no copy, every fetch included (each bumps `revision`, which views follow).
     public func sections() -> [SharedSection] {
-        let current = revision
-        if let cache = listCache, cache.revision == current, cache.scope == scope { return cache.sections }
+        _ = revision
+        let current = sharingStore.receivedGeneration
+        if let cache = listCache, cache.generation == current, cache.scope == scope { return cache.sections }
         let built = SharedListModel.items(copies().map(SharedListModel.Copy.init),
                                           senders: senders().map(SharedSenderItem.init))
-        listCache = ListCache(revision: current, scope: scope, sections: built)
+        listCache = ListCache(generation: current, scope: scope, sections: built)
         listBuilds += 1
         return built
     }
