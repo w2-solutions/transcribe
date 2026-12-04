@@ -13,6 +13,8 @@ struct CKShareCodecTests {
     var codec: CKShareCodec { CKShareCodec(outgoingDirectory: outgoing) }
     let zoneID = CKShareCodec.ownedZoneID(ShareZoneName.zoneName(personID: UUID(uuidString: "A0000000-0000-4000-8000-00000000000A")!))
     static let recording = UUID(uuidString: "B0000000-0000-4000-8000-00000000000B")!
+    /// A new staging folder in the test zone, as each write of the transport makes one.
+    func newBatch() -> CKShareCodec.OutgoingBatch { CKShareCodec.OutgoingBatch(zoneName: zoneID.zoneName) }
 
     /// The schema the lead entered in Development by hand on 2026-12-04. A change here is a change the console needs.
     static let consoleSchema: [ShareRecordType: [String: CKShareCodec.Kind]] = [
@@ -48,7 +50,7 @@ struct CKShareCodecTests {
     func theLayoutEncryptsEveryFieldButSvAndAssets(type: ShareRecordType) throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         let record = try #require(CloudSchemaSeeder.shareRecords(audioFile: try audioFile()).first { $0.type == type })
-        let ck = try codec.encode(record, zoneID: zoneID)
+        let ck = try codec.encode(record, zoneID: zoneID, batch: newBatch())
         #expect(ck.recordType == type.rawValue)
         #expect(ck.recordID.zoneID == zoneID)
         #expect(ck.recordID.recordName == record.name.name)
@@ -69,7 +71,7 @@ struct CKShareCodecTests {
         let record = ShareCopyRecord.make(.recording(Self.recording), content: [
             ShareKey.level: .string("summary"), ShareKey.createdAt: .int(1_700_000_000_000), ShareKey.duration: .double(3),
         ], writer: "w")
-        let ck = try codec.encode(record, zoneID: zoneID)
+        let ck = try codec.encode(record, zoneID: zoneID, batch: newBatch())
         // Set to nil, and still changed: the save clears them on the server.
         #expect(Set(ck.changedKeys()) == Set(CKShareCodec.kinds(.recording).keys))
         #expect(ck["transcript"] == nil)
@@ -87,7 +89,8 @@ struct CKShareCodecTests {
             ShareKey.duration: .double(61.25), ShareKey.language: .string("en"), ShareKey.speakers: .string("[]"),
             ShareKey.summary: .bytes(Data("{\"a\":1}".utf8)), ShareKey.transcript: .asset(transcript),
         ], writer: "w-1")
-        let ck = try codec.encode(record, zoneID: zoneID)
+        let batch = newBatch()
+        let ck = try codec.encode(record, zoneID: zoneID, batch: batch)
         let asset = try #require(ck["transcript"] as? CKAsset)
         let file = try #require(asset.fileURL)
         #expect(file.path.hasPrefix(outgoing.appendingPathComponent(zoneID.zoneName).path))   // one folder per zone
@@ -100,7 +103,7 @@ struct CKShareCodecTests {
         let meta = try codec.decode(ck, keys: ShareFetchKeys.owner)
         #expect(Set(meta.fields.keys) == Set(ShareFetchKeys.owner))
         #expect(meta.contentHash == record.contentHash && meta.writer == "w-1" && meta.pv == 1 && meta.sv == 1)
-        codec.removeOutgoing(zoneName: zoneID.zoneName)
+        codec.removeOutgoing(batch)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
@@ -110,11 +113,16 @@ struct CKShareCodecTests {
             ShareKey.level: .string("transcript"), ShareKey.transcript: .asset(Data("words".utf8)),
         ], writer: "w")
         // Two writes to one zone in flight at once (the transport is an actor that suspends while CloudKit works).
-        let first = try #require(try codec.encode(record, zoneID: zoneID, batch: "one")["transcript"] as? CKAsset)
-        let second = try #require(try codec.encode(record, zoneID: zoneID, batch: "two")["transcript"] as? CKAsset)
+        // Every batch is a new folder: there is no default or shared batch a caller could fall back to.
+        let one = newBatch(), two = newBatch()
+        #expect(one != two && codec.outgoingFolder(one) != codec.outgoingFolder(two))
+        let first = try #require(try codec.encode(record, zoneID: zoneID, batch: one)["transcript"] as? CKAsset)
+        let second = try #require(try codec.encode(record, zoneID: zoneID, batch: two)["transcript"] as? CKAsset)
         let a = try #require(first.fileURL), b = try #require(second.fileURL)
         #expect(a != b)
-        codec.removeOutgoing(zoneName: zoneID.zoneName, batch: "one")
+        #expect(a.deletingLastPathComponent().path == codec.outgoingFolder(one).path)
+        #expect(b.deletingLastPathComponent().path == codec.outgoingFolder(two).path)
+        codec.removeOutgoing(one)
         #expect(!FileManager.default.fileExists(atPath: a.path))
         #expect(FileManager.default.fileExists(atPath: b.path))   // the other request's file is still there to upload
     }
@@ -191,7 +199,7 @@ struct CKShareCodecTests {
         #expect(records.map(\.type) == ShareRecordType.allCases)
         for record in records {
             #expect(record.fields.values.allSatisfy { !$0.isNull })
-            let ck = try codec.encode(record, zoneID: zoneID)
+            let ck = try codec.encode(record, zoneID: zoneID, batch: newBatch())
             for key in CKShareCodec.kinds(record.type).keys { #expect(ck[key] != nil || ck.encryptedValues[key] != nil, "\(record.type.rawValue).\(key)") }
         }
         #expect(ShareZoneName.isShareZone(CloudSchemaSeeder.shareSeedZone))

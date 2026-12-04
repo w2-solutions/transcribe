@@ -75,9 +75,22 @@ public struct CKShareCodec: Sendable {
 
     // MARK: Encode
 
+    /// One request's staging folder, `<outgoing>/<zone>/<UUID>/`. Each value is a new folder, and `encode` and
+    /// `removeOutgoing` take one with no default, so two requests to a zone never share (and never delete) each
+    /// other's staged files.
+    public struct OutgoingBatch: Sendable, Hashable {
+        public let zoneName: String
+        public let id: String
+        public init(zoneName: String) {
+            self.zoneName = zoneName
+            self.id = UUID().uuidString
+        }
+    }
+
     /// A new `CKRecord` with every key of the record's type set. Transcript bytes are compressed into
     /// `<outgoing>/<zone>/<batch>/<recordName>-<hash8>.lzfse`; the audio file goes as it is.
-    public func encode(_ record: ShareCopyRecord, zoneID: CKRecordZone.ID, batch: String = "default") throws -> CKRecord {
+    public func encode(_ record: ShareCopyRecord, zoneID: CKRecordZone.ID, batch: OutgoingBatch) throws -> CKRecord {
+        precondition(batch.zoneName == zoneID.zoneName, "a batch stages one zone's files")
         let type = record.type
         let ck = CKRecord(recordType: type.rawValue, recordID: CKRecord.ID(recordName: record.name.name, zoneID: zoneID))
         let kinds = Self.kinds(type)
@@ -90,7 +103,7 @@ public struct CKShareCodec: Sendable {
             if kinds[key] == .asset {
                 switch value {
                 case .asset(let data):
-                    ck[key] = try writeAsset(data, recordName: record.name.name, zoneName: zoneID.zoneName, batch: batch)
+                    ck[key] = try writeAsset(data, recordName: record.name.name, batch: batch)
                 case .file(let url): ck[key] = CKAsset(fileURL: url)
                 default: ck[key] = nil
                 }
@@ -101,8 +114,8 @@ public struct CKShareCodec: Sendable {
         return ck
     }
 
-    func writeAsset(_ data: Data, recordName: String, zoneName: String, batch: String) throws -> CKAsset {
-        let folder = outgoingFolder(zoneName: zoneName, batch: batch)
+    func writeAsset(_ data: Data, recordName: String, batch: OutgoingBatch) throws -> CKAsset {
+        let folder = outgoingFolder(batch)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let hash8 = SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
         let url = folder.appendingPathComponent("\(recordName)-\(hash8).lzfse")
@@ -112,13 +125,14 @@ public struct CKShareCodec: Sendable {
     }
 
     /// The folder one request's asset files are staged in.
-    public func outgoingFolder(zoneName: String, batch: String) -> URL {
-        outgoingDirectory.appendingPathComponent(zoneName, isDirectory: true).appendingPathComponent(batch, isDirectory: true)
+    public func outgoingFolder(_ batch: OutgoingBatch) -> URL {
+        outgoingDirectory.appendingPathComponent(batch.zoneName, isDirectory: true)
+            .appendingPathComponent(batch.id, isDirectory: true)
     }
 
     /// Removes one request's outgoing asset files (after its results arrived); other requests' files stay.
-    public func removeOutgoing(zoneName: String, batch: String = "default") {
-        try? FileManager.default.removeItem(at: outgoingFolder(zoneName: zoneName, batch: batch))
+    public func removeOutgoing(_ batch: OutgoingBatch) {
+        try? FileManager.default.removeItem(at: outgoingFolder(batch))
     }
 
     static func object(_ value: ShareValue) -> (any __CKRecordObjCValue)? {

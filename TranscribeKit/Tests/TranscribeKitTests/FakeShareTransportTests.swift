@@ -189,6 +189,9 @@ struct FakeShareTransportTests {
             if !p.moreComing { break }
         }
         #expect(!live.contains("xr.\(gone.uuidString)") && !live.contains("xr.\(more[0].uuidString)"))
+        // Every record live when the fetch began, and not deleted during it, arrives once across the pages.
+        #expect(Set(live) == ["cloudkit.zoneshare", "info", "xr.\(more[1].uuidString)"])
+        #expect(live.count == 3)
         #expect(deleted == ["xr.\(more[2].uuidString)"])
         // The shared database from nil: the zones the account can read now, never a deletion.
         await cloud.revoke(owner: Self.owner, zoneName: zone, participant: Self.sam)
@@ -478,6 +481,33 @@ struct FakeShareTransportTests {
         // A probe that cannot reach the server is unknown, never gone.
         await cloud.setNetworkDown(true)
         #expect(await samDevice.probeSharedZone(samZone) == .unknown)
+    }
+
+    /// What the recipient coordinator builds on (`sharing.md` "A fetch"): a zone revoked while the shared-database
+    /// token was stale is only left out of the from-nil fetch, never reported deleted, so the coordinator probes each
+    /// known sender the fetch did not list; the probe says `.gone`, and `.unknown` while the network is down.
+    @Test func aZoneWithdrawnWhileTheTokenWasStaleIsLeftOutAndProbesGone() async throws {
+        try await sharedWithSam()
+        let before = try await databaseChanges(samDevice)
+        #expect(before.changed == [samZone])
+        await cloud.expireSharedTokens(account: Self.sam)
+        await cloud.revoke(owner: Self.owner, zoneName: zone, participant: Self.sam)
+        #expect(try await samDevice.fetchSharedDatabase(since: before.token) == .tokenExpired)
+        let fromNil = try await databaseChanges(samDevice)
+        #expect(fromNil.changed.isEmpty && fromNil.deleted.isEmpty)   // no deletion: the absence is the only sign
+        // The zone token the device still holds is no help: the zone is unreadable, and only the probe confirms it.
+        #expect(try await samDevice.fetchSharedZone(samZone, since: nil) == .zoneMissing)
+        await cloud.setNetworkDown(true)
+        #expect(await samDevice.probeSharedZone(samZone) == .unknown)
+        await cloud.setNetworkDown(false)
+        #expect(await samDevice.probeSharedZone(samZone) == .gone)
+        // A sender still shared is listed by the from-nil fetch and probes present.
+        await cloud.invite(owner: Self.owner, zoneName: zone, participant: Self.sam)
+        await cloud.acceptShare(participant: Self.sam, owner: Self.owner, zoneName: zone)
+        await cloud.expireSharedTokens(account: Self.sam)
+        let listed = try await databaseChanges(samDevice)
+        #expect(listed.changed == [samZone] && listed.deleted.isEmpty)
+        #expect(await samDevice.probeSharedZone(samZone) == .present)
     }
 
     @Test func sharedZonePagesCarryTheTranscriptNeverAudioAndExpire() async throws {

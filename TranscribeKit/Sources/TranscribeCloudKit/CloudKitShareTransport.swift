@@ -226,8 +226,8 @@ public actor CloudKitShareTransport: ShareTransport {
         let zoneID = CKShareCodec.ownedZoneID(zoneName)
         let codec = self.codec
         // This request's own staging folder: another write to the zone may be in flight while this one waits.
-        let batch = UUID().uuidString
-        defer { codec.removeOutgoing(zoneName: zoneName, batch: batch) }
+        let batch = CKShareCodec.OutgoingBatch(zoneName: zoneName)
+        defer { codec.removeOutgoing(batch) }
         return try await run("share write \(zoneName)", group: "share-write") {
             let records = try saves.map { try codec.encode($0, zoneID: zoneID, batch: batch) }
             let deleteIDs = deletes.map { CKRecord.ID(recordName: $0.name, zoneID: zoneID) }
@@ -272,8 +272,11 @@ public actor CloudKitShareTransport: ShareTransport {
         let codec = self.codec
         let name = record.name.name
         let start = ContinuousClock.now
+        // An `xa.` stages nothing (its audio file goes as it is); the batch is removed anyway.
+        let batch = CKShareCodec.OutgoingBatch(zoneName: zoneName)
+        defer { codec.removeOutgoing(batch) }
         return try await run("share audio upload \(zoneName)/\(name)", group: "share-audio-upload") {
-            let ck = try codec.encode(record, zoneID: zoneID)
+            let ck = try codec.encode(record, zoneID: zoneID, batch: batch)
             let configuration = Self.configuration(options)
             let saved = try await CloudKitAudioTransfer.save(
                 ck, in: database, configuration: configuration,

@@ -119,7 +119,8 @@ public enum CloudSchemaSeeder {
             let file = folder.appendingPathComponent("seed.m4a")
             try Data([1, 2, 3, 4]).write(to: file)
             _ = try await database.save(CKRecordZone(zoneID: zoneID))
-            let records = try shareRecords(audioFile: file).map { try codec.encode($0, zoneID: zoneID) }
+            let batch = CKShareCodec.OutgoingBatch(zoneName: zoneID.zoneName)
+            let records = try shareRecords(audioFile: file).map { try codec.encode($0, zoneID: zoneID, batch: batch) }
             let result = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
             var ok = true
             for (id, outcome) in result.saveResults {
