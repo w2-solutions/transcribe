@@ -36,6 +36,10 @@ struct MacRecordingList: View {
     /// Return was pressed on this text: its suggestions stay hidden until the text changes.
     @State private var suggestionsDismissedFor: String?
     @State private var pendingDelete: UUID?
+    /// The row menu's Share With… (`sharing-ui.md` "Share sheet").
+    @State private var shareRequest: ShareRequest?
+    /// A row menu's tag toggle that takes a copy from someone, asked here beside the list's alerts.
+    @State private var rowUntag: UntagQuestion?
     @State private var renaming: Renaming?
     @State private var errorText: String?
     @State private var isDropTargeted = false
@@ -140,7 +144,8 @@ struct MacRecordingList: View {
                                     noResults
                                 }
                             } else {
-                                rows(sections, tagsByID: tagsByID, firstRows: firstRows(sections))
+                                rows(sections, tagsByID: tagsByID, firstRows: firstRows(sections),
+                                     shareIndex: env.sync?.sharing?.index())
                             }
                         }
                     }
@@ -212,8 +217,11 @@ struct MacRecordingList: View {
                 .accessibilityIdentifier(AX.Library.deleteConfirm)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(macCopy.deleteRecordingMessage)
+            // The people who lose their copy of it (`sharing-ui.md` "Removals that ask").
+            Text(macCopy.deleteRecordingMessage
+                 + (pendingDelete.map { SharingAsks.deleteSuffix(env, recordingIDs: [$0]) } ?? ""))
         }
+        .shareWithSheet($shareRequest)
         .alert("Rename recording", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
                 .accessibilityIdentifier(AX.Transcript.Menu.renameField)
@@ -228,6 +236,12 @@ struct MacRecordingList: View {
         } message: {
             Text(errorText ?? "")
         }
+        .untagQuestion($rowUntag) { q in
+            do { try env.store.removeTag(q.tagID, fromRecording: q.recordingID) } catch {
+                errorText = LibraryErrors.message(for: error)
+            }
+        }
+        .environment(\.untagAsker) { rowUntag = $0 }
         .onChange(of: recordings.map(\.id)) { _, ids in
             if let id = selection.recording, !ids.contains(id) { selection.recording = nil }
             // Deleted by sync while its Rename or Delete prompt or tag picker is open: close it.
@@ -418,29 +432,31 @@ struct MacRecordingList: View {
         return first
     }
 
-    @ViewBuilder private func rows(_ sections: [DisplaySection], tagsByID: [UUID: Tag], firstRows: [UUID: Int]) -> some View {
+    @ViewBuilder private func rows(_ sections: [DisplaySection], tagsByID: [UUID: Tag], firstRows: [UUID: Int],
+                                   shareIndex: SharingIndex?) -> some View {
         LazyVStack(alignment: .leading, spacing: 2, pinnedViews: isGrouped ? [.sectionHeaders] : []) {
             ForEach(Array(sections.enumerated()), id: \.element.id) { i, section in
                 if isGrouped {
                     Section {
                         if !section.isCollapsed {
-                            sectionRows(section, tagsByID: tagsByID, firstRows: firstRows)
+                            sectionRows(section, tagsByID: tagsByID, firstRows: firstRows, shareIndex: shareIndex)
                         }
                     } header: {
                         sectionHeader(section, index: i)
                     }
                 } else {
-                    sectionRows(section, tagsByID: tagsByID, firstRows: firstRows)
+                    sectionRows(section, tagsByID: tagsByID, firstRows: firstRows, shareIndex: shareIndex)
                 }
             }
         }
         .padding(.horizontal, 8)
     }
 
-    @ViewBuilder private func sectionRows(_ section: DisplaySection, tagsByID: [UUID: Tag], firstRows: [UUID: Int]) -> some View {
+    @ViewBuilder private func sectionRows(_ section: DisplaySection, tagsByID: [UUID: Tag], firstRows: [UUID: Int],
+                                          shareIndex: SharingIndex?) -> some View {
         ForEach(section.rows) { row in
             self.row(row.recording, index: row.index, tagsByID: tagsByID,
-                     anchorsPicker: firstRows[row.recording.id] == row.index)
+                     anchorsPicker: firstRows[row.recording.id] == row.index, shareIndex: shareIndex)
                 .id(row.id)
         }
     }
@@ -505,15 +521,17 @@ struct MacRecordingList: View {
 
     /// A recording deleted while the list still draws its old rows (its other section's row when grouped, a delete by
     /// sync) is drawn as nothing: every read of a deleted model traps.
-    @ViewBuilder private func row(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool) -> some View {
+    @ViewBuilder private func row(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool,
+                                  shareIndex: SharingIndex?) -> some View {
         if GoneModels.isGone(recording) {
             EmptyView()
         } else {
-            liveRow(recording, index: i, tagsByID: tagsByID, anchorsPicker: anchorsPicker)
+            liveRow(recording, index: i, tagsByID: tagsByID, anchorsPicker: anchorsPicker, shareIndex: shareIndex)
         }
     }
 
-    private func liveRow(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool) -> some View {
+    private func liveRow(_ recording: Recording, index i: Int, tagsByID: [UUID: Tag], anchorsPicker: Bool,
+                         shareIndex: SharingIndex?) -> some View {
         let rowTags = recording.tags(resolvingIn: tagsByID)
         let status = LibraryRowStatus.make(stage: recording.stage, queueReason: recording.queueReason,
                                            hasUnseenResult: recording.hasUnseenResult,
@@ -521,12 +539,17 @@ struct MacRecordingList: View {
                                            setupFailed: env.models.hasFailed)
         return RecordingRow(recording: recording, index: i, tags: rowTags, status: status, metrics: .mac,
                             isSelected: selection.recording == recording.id, keyword: rowKeyword,
+                            sharedWith: SharingAsks.sharedNames(shareIndex, recordingID: recording.id),
                             onTagTap: { selection.sidebar = .tag($0) },
                             onOpen: { open(recording) })
             .recordingRowActions(recording: recording, tags: rowTags, allTags: tags,
                                  onRename: { rename(recording) },
                                  onTagsPicker: { selection.tagPickerRequest = recording.id },
                                  onDelete: { pendingDelete = recording.id },
+                                 onShareWith: {
+                                     shareRequest = ShareRequest(target: .recording(recording.id),
+                                                                 title: recording.displayTitle)
+                                 },
                                  onError: { errorText = LibraryErrors.message(for: $0) })
             .popover(isPresented: Binding(get: { anchorsPicker && selection.tagPickerRequest == recording.id },
                                           set: { if !$0, selection.tagPickerRequest == recording.id { selection.tagPickerRequest = nil } }),

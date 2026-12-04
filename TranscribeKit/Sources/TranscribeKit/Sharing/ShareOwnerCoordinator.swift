@@ -387,10 +387,28 @@ public final class ShareOwnerCoordinator {
 
     // MARK: People and rules for views (the library store is not part of `LibraryStoring`)
 
-    /// Who and what is shared (`SharingIndex`), read now.
+    /// Who and what is shared (`SharingIndex`), read now. With no person at all it is empty without reading the
+    /// recordings (the Library lists read it on every redraw for their markers).
     public func index() -> SharingIndex? {
         _ = revision
+        var any = FetchDescriptor<SharePerson>()
+        any.fetchLimit = 1
+        if (try? store.context.fetchCount(any)) == 0 { return SharingIndex(people: [], rules: [], recordings: [], tags: []) }
         return try? SharingIndex.read(store)
+    }
+
+    /// Where the person's copy of a recording stands (the share sheet's status line, the transcript's sharing line):
+    /// from the person's status and their zone's records as this device last saw them. `level` is the person's
+    /// effective level of the recording (nil: not shared, no state).
+    public func copyState(recordingID: UUID, personID: UUID, level: ShareLevel?) -> ShareCopyState? {
+        guard level != nil else { return nil }
+        let zone = ShareZoneName.zoneName(personID: personID)
+        let live: Set<String> = scope.map { scope in
+            Set(((try? sharingStore.ownedCopies(scope, zoneName: zone)) ?? []).filter { $0.deletedAt == nil }.map(\.recordName))
+        } ?? []
+        return ShareCopyState.make(status: personStatus(personID: personID), quotaPaused: isQuotaPaused(personID: personID),
+                                   level: level, hasCopy: live.contains(ShareRecordName.recording(recordingID).name),
+                                   hasAudio: live.contains(ShareRecordName.audio(recordingID).name))
     }
 
     /// Every person, oldest first.

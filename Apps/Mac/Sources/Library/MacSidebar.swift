@@ -29,6 +29,8 @@ struct MacSidebar: View {
     @State private var emojiEditing: UUID?
     @State private var errorText: String?
     @State private var statusHovered = false
+    /// A tag's Share… (`sharing-ui.md` "Share sheet").
+    @State private var shareRequest: ShareRequest?
 
     /// Tags in display order (by name), the order of `mac.sidebar.tag.<i>`.
     private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
@@ -49,7 +51,10 @@ struct MacSidebar: View {
                 .accessibilityIdentifier(AX.Tags.mergeConfirm)
             Button(TagCopy.cancel, role: .cancel) {}
         } message: { merge in
-            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName))
+            // A merge moves the losing tag's shares (the core keeps the higher level): said when it has any.
+            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName)
+                 + SharingAsks.mergeSuffix(env, loser: merge.id, into: merge.intoID,
+                                           loserTitle: TagName.split(merge.fromName).title))
         }
         .confirmationDialog(pendingDelete.map { TagCopy.deleteTitle($0.name) } ?? "", isPresented: present($pendingDelete),
                             titleVisibility: .visible, presenting: pendingDelete) { request in
@@ -58,8 +63,10 @@ struct MacSidebar: View {
             Button(TagCopy.cancel, role: .cancel) {}
                 .accessibilityIdentifier(AX.Mac.tagDeleteCancel)
         } message: { request in
-            Text(TagCopy.deleteMessage(count: request.count, syncOn: env.copy.syncOn))
+            Text(TagCopy.deleteMessage(count: request.count, syncOn: env.copy.syncOn)
+                 + SharingAsks.deleteTagSuffix(env, tagID: request.id))
         }
+        .shareWithSheet($shareRequest)
         .alert(TagCopy.updateFailed, isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -114,15 +121,26 @@ struct MacSidebar: View {
     private var tagRows: some View {
         let sorted = tags
         let counts = LibraryQuery.tagCounts(recordings)
+        // The tags that share recordings with someone (the row's glyph and its value "Shared").
+        let shared: Set<UUID> = env.sync?.sharing?.index().map { index in
+            Set(index.tags.keys.filter { index.tagIsShared($0) })
+        } ?? []
         return ForEach(Array(sorted.enumerated()), id: \.element.id) { i, tag in
-            tagRow(tag, index: i, count: counts[tag.id] ?? 0)
+            tagRow(tag, index: i, count: counts[tag.id] ?? 0, isShared: shared.contains(tag.id))
         }
     }
 
-    private func tagRow(_ tag: Tag, index i: Int, count: Int) -> some View {
-        TagSidebarRow(tag: tag)
+    private func tagRow(_ tag: Tag, index i: Int, count: Int, isShared: Bool) -> some View {
+        TagSidebarRow(tag: tag, isShared: isShared)
             .tag(SidebarItem.tag(tag.id))
             .contextMenu {
+                if env.sync?.sharing != nil {
+                    Button(SharingCopy.tagShare) {
+                        shareRequest = ShareRequest(target: .tag(tag.id), title: tag.displayEmoji + " " + tag.title)
+                    }
+                    .accessibilityIdentifier(AX.Mac.sidebarTagShare(i))
+                    Divider()
+                }
                 Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.name, text: tag.title) }
                     .accessibilityIdentifier(AX.Mac.sidebarTagRename(i))
                 Button("Change Emoji…") { emojiEditing = tag.id }
@@ -142,6 +160,8 @@ struct MacSidebar: View {
                                onPick: { emojiEditing = nil })
             }
             .accessibilityIdentifier(AX.Mac.sidebarTag(i))
+            .accessibilityValue(isShared ? SharingCopy.sharedValue : "")
+            .macStateProbe(AX.Mac.sidebarTagShared(i), value: isShared ? SharingCopy.sharedValue : "")
     }
 
     // MARK: Tags header
@@ -351,11 +371,21 @@ struct MacSidebar: View {
 /// over it, the selected tag chip's ink fill (adding the tag on drop).
 private struct TagSidebarRow: View {
     let tag: Tag
+    /// The tag shares recordings with someone: a `person.2.fill` after its title (`sharing-ui.md` "Markers").
+    var isShared = false
     @State private var isTargeted = false
 
     var body: some View {
         Label {
-            Text(tag.title)
+            HStack(spacing: 5) {
+                Text(tag.title)
+                if isShared {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
         } icon: {
             Text(tag.displayEmoji)
                 .font(.system(size: 13))

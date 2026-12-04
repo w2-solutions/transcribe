@@ -111,11 +111,15 @@ extension ShareOwnerCoordinator {
         intentRecordings = []
         intentTags = []
         var finished = false
+        // The share sheet and the transcript's sharing line read the zone caches (`copyState`): they redraw when the
+        // pass changed which copies are on the server, and only then (a quiet pass leaves `revision` alone).
+        let copiesBefore = liveCopyNames(scope)
         defer {
             if !finished {
                 intentRecordings.formUnion(intent.0)
                 intentTags.formUnion(intent.1)
             }
+            if liveCopyNames(scope) != copiesBefore { revision += 1 }
         }
         guard await refreshForPass(epoch: e) else { return }
         passCount += 1
@@ -167,6 +171,15 @@ extension ShareOwnerCoordinator {
         await sweepIfDue(scope, people: Set(((try? store.people()) ?? []).map(\.id)), epoch: e)
         finished = true
         intentRecordings.formUnion(carried)
+    }
+
+    /// Every live record of every zone as last seen (`zone|name`), so a pass can tell whether it changed any.
+    func liveCopyNames(_ scope: SharingScope) -> Set<String> {
+        let zones = ((try? sharingStore.ownedZones(scope)) ?? []).map(\.zoneName)
+        return Set(zones.flatMap { zone in
+            ((try? sharingStore.ownedCopies(scope, zoneName: zone)) ?? []).filter { $0.deletedAt == nil }
+                .map { zone + "|" + $0.recordName }
+        })
     }
 
     /// The recordings whose removal or create over a tombstone in a shared zone this pass did not work on rests on

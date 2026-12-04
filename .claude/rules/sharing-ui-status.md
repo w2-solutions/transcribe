@@ -16,7 +16,7 @@ paths:
 
 # Sharing UI: what is built, its tests, and what is not yet verified
 
-The interface's design is in `.claude/rules/sharing-ui.md`; the core in `sharing.md`, `sharing-status.md` and `sharing-recipient.md`. This file records each UI milestone's build (M22 to M25), its tests and its open points. Made on 2026-12-04 (M22), so `sharing-ui.md` keeps the design only.
+The interface's design is in `.claude/rules/sharing-ui.md`; the core in `sharing.md`, `sharing-status.md` and `sharing-recipient.md`. This file records each UI milestone's build (M22 to M25), its tests and its open points. Made on 2026-12-04 (M22), so `sharing-ui.md` keeps the design only. M23 (the owner's share sheet, markers and removal prompts) follows M22's sections.
 
 ## Built (M22, 2026-12-04; fakes only, iPhone simulator UI tests run, Mac never launched)
 
@@ -57,3 +57,34 @@ The interface's design is in `.claude/rules/sharing-ui.md`; the core in `sharing
 - The real invitation: `SystemInvitePresenter` finds the key window's root view controller on the iPhone and gives the Mac no anchor (`NSSharingService` then uses a window of its own); neither has been shown.
 - VoiceOver on the person rows (a combined button with an explicit value) and on the level menus; accessibility text sizes.
 - The privacy count (`peopleSharedWithCount`) and the redraw after another device adds a person or a rule: recounted at the next settled round (pinned in `ShareOwnerViewStateTests`), not checked in an app.
+
+## Built (M23, 2026-12-04 and 12-05; fakes only, iPhone simulator UI tests run, Mac never launched)
+
+- Kit: `K/Features/SharingIndex+Prompts.swift`: `ShareCopyState` (`make` from the person's status, the quota pause, the level and whether the zone holds `xr.`/`xa.`; `line(name:copy:)`; `lineFlags` for the sharing line), `SharingRemovalPrompt`, and `SharingIndex.sharedNames`, `untagPrompt`, `deleteSuffix`, `deleteTagSuffix`, `mergeSuffix`, `tagIsShared`. `ShareOwnerCoordinator.copyState(recordingID:personID:level:)`; `index()` returns an empty index without reading recordings while there is no person (the lists read it on every redraw); a pass bumps `revision` when the set of live copies it saw changed (`liveCopyNames`), so the sheet's "Sent" and the sharing line redraw, and a quiet pass does not. `SyncCopy.removeMessage`/`leaveMessage` take `sharingPeople` (`SharingCopy.removeCloudPeople`); `LibraryRowText.accessibilitySummary` takes `sharedWith`; `SharingCopy.sharedValue` ("Shared").
+- `S/Sharing/ShareWithSheet.swift` (`ShareRequest`, `.shareWithSheet(_:)`): one row per person with a level menu (the person's rule on this target, "Not shared" without one), the `via` captions for a recording, the status line, Invite… for a person not invited yet (a small addition: the sheet is where a new share starts), Add Person… (the person gets "Transcript and summary" for the target; the invitation starts once the Add Person sheet has gone), Done; lowering asks through `ShareLevelPrompt.decide` (as the person detail); sync off disables the menus, Invite and Add Person… under the sync-needed line and Open iCloud Settings. `TranscriptSharingLine.swift` after the tags line (ready recordings). `SharingAsks.swift`: the delete, tag delete and merge suffixes, and `UntagQuestion` with `.untagQuestion(_:onRemove:)` (title the untag sentence, or "Share less with Sam?" when a copy only drops a level; message what drops; Remove Tag / Cancel).
+- Entries: the row menu's Share with… (ready recordings, both lists), the iPhone Copy menu's Share with…, the Mac toolbar's Share With… (before Share), the sharing line, the tag picker's manage-mode Share… (context menu and swipe), the Mac sidebar tag's Share….
+- Markers: an 11 pt `person.2.fill` after a row's title (both lists), after a shared tag's title in the tag picker and the Mac sidebar; chips stay unmarked.
+- Prompts: delete confirmations (iPhone row, transcript, the Mac list's dialog) end with " It's also removed from Sam's devices."; tag delete (picker, sidebar) " Sam stops seeing…"; merge (picker, sidebar) " What you share through “Work” moves to the merged tag."; untag asks in the picker's apply mode, the row menu's tag toggle and the transcript chip's Remove tag; Remove iCloud Copy names the people, and the leave dialog does too while "Also Remove from iCloud" is offered.
+
+## Settled while building (M23)
+
+- **The glyphs are decorative**: the row's and the picker row's glyph have no accessibility id (`library.card.<i>.shared` and `tags.option.<i>.shared` in `sharing-ui.md` were dropped): the row's title line is hidden from VoiceOver, whose summary element says ", shared with Sam", and a picker row's value says ", shared". The Mac sidebar row has the value "Shared" and a Debug probe `mac.sidebar.tag.<i>.shared`.
+- **The sheet's level is the rule on this target**, not the effective level: a recording shared only through a tag reads "Not shared" with "Still shared through 💼 Work."; with its own rule, "Also shared through 💼 Work: …". A pick from "Not shared" applies at once (it never lowers the effective level).
+- **A tag's status line** says only what holds for the person as a whole (not invited, waiting, paused, quota); each recording's copy has its own state.
+- **"Sent"** means the zone holds the copy as this device last saw it; an update on its way still reads "Sent".
+- **`ownerSending`** (a write held on a hook) is not built: no M23 test reads " · Sending…"; `ShareCopyState` and `lineFlags` are tested in the kit.
+- **The transcript chip's ask** is in `TranscriptView` (its `onRemoveTag`), not `TranscriptHeader`, which only calls back. It is a confirmation dialog, as the transcript's Delete is; the tag picker and the lists ask with an alert. A row's question is shown by its list (`EnvironmentValues.untagAsker`, beside the list's own alerts), and a question from a context menu comes 0.4 s later (`UntagQuestion.ask`), so it does not race the menu's closing.
+- **A person with nothing of this target** shows their own status line in the sheet (not invited, waiting, paused), so the sheet says who has not accepted yet.
+
+## Tests (M23)
+
+- Kit: `SyncCopyTests.removeMessageCountsPeople`, `leaveMessageCountsPeople`; `SharingIndexTests.removalPromptsNameWhoLosesACopy`, `copyStates`; `FakeSharingScenarioTests.theSheetReadsEachCopysState` (after the first pass Sam's B is "Sent" and Alex's "Waiting"; a pass that wrote copies bumps `revision`, a quiet one does not).
+- iPhone simulator (`SharingFlowTests`): `testShareATagFromManageTags`, `testUntaggingASharedRecordingAsks`, `testShareOneRecordingFromTheRowMenuAddingANewPerson`, `testTranscriptSharedLineOpensTheSheetAndLoweringAsks`, `testDeleteConfirmationNamesWhoLosesIt`, `testRemoveICloudCopyNamesThePeople`. `SharingFlowTests` 10 of 10 on 2026-12-05 (the four M22 cases with them).
+- Mac (`MacSharingTests`, compiled only, never run): the row menu's Share With… and a raise, the sidebar tag's Share… and its marker with Not shared asking, the toolbar's Share With… and the sharing line with lowering asking, and the list's delete dialog naming the people.
+- Builds: `make build-mac`, `make build`, the Mac UI test target `build-for-testing`. Full `swift test` green on 2026-12-05 (`TranscribeKitTests` 2,054 tests in 203 suites; the other targets as before, one known issue).
+
+## Not yet verified (M23)
+
+- The share sheet on the Mac (420 × 480, a sheet over the main window and over the sidebar), its level menus, the sidebar's glyph and probe, the toolbar's Share With…: compiled only; `MacSharingTests` waits for a run with Liam's OK.
+- The real invitation started from the share sheet: `CloudSharingPresenter` presents from the topmost view controller (the share sheet, or Add Person's), never shown on a device.
+- Whether the untag question nags (it asks whenever a copy goes or drops), and VoiceOver on the sheet's rows and on ", shared with Sam".

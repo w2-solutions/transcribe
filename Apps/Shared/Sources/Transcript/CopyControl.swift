@@ -174,6 +174,9 @@ struct CopyControl: View {
     let onExport: (() -> Void)?
     /// Copy summary: nil hides it (no ready summary).
     var onCopySummary: (() -> Void)? = nil
+    /// Share with… (iPhone; `sharing-ui.md`): the share sheet for this recording. nil hides it (the Mac has a toolbar
+    /// item of its own).
+    var onShareWith: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -187,7 +190,7 @@ struct CopyControl: View {
                 Button(SummaryCopy().copySummary, systemImage: "text.append", action: onCopySummary)
                     .accessibilityIdentifier(AX.Transcript.CopyMenu.summary)
             }
-            if share != nil || onExport != nil {
+            if share != nil || onExport != nil || onShareWith != nil {
                 Divider()
             }
             if let share {
@@ -195,6 +198,10 @@ struct CopyControl: View {
                     Label("Share…", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+            }
+            if let onShareWith {
+                Button(SharingCopy(platform: .current).shareWith, systemImage: "person.2", action: onShareWith)
+                    .accessibilityIdentifier(AX.Transcript.copyMenuShareWith)
             }
             #if os(macOS)
             if let onExport {

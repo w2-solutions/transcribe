@@ -249,4 +249,83 @@ struct SharingIndexTests {
         #expect(SharePersonStatus.make(shareExists: true, participants: accepted, changedOutside: true, syncOn: true) == .paused)
         #expect(SharePersonStatus.make(shareExists: true, participants: accepted, changedOutside: false, syncOn: false) == .paused)
     }
+    /// The words of the prompts that name who loses a copy (M23): untagging (a copy that goes, a level that drops,
+    /// nothing at all), deleting recordings and a tag, and merging tags; each empty or nil when nobody loses anything.
+    @Test func removalPromptsNameWhoLosesACopy() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let priya = try h.store.createPerson(label: "Priya", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .audio)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagIdeas), level: .transcript)
+        try h.store.setShare(personID: priya, target: .tag(ID.tagWork), level: .summary)
+        let index = try SharingIndex.read(h.store)
+        // Both were made at the same frozen time, so the store orders them by id: the words follow people order.
+        let both = SharingCopy.names(index.people.map(\.label))
+        #expect(both == "Sam and Priya" || both == "Priya and Sam")
+
+        // A (Work only): both lose it.
+        #expect(index.untagPrompt(tagID: ID.tagWork, recordingID: ID.recordingA, title: "Weekly sync")
+                == SharingRemovalPrompt(title: "Removing 💼 Work stops sharing “Weekly sync” with \(both).", message: ""))
+        // B (Work and Ideas): Priya loses it, Sam keeps the transcript through Ideas but loses the audio.
+        #expect(index.untagPrompt(tagID: ID.tagWork, recordingID: ID.recordingB, title: "B")
+                == SharingRemovalPrompt(title: "Removing 💼 Work stops sharing “B” with Priya.",
+                                        message: "Sam's copy loses the audio."))
+        // B without Ideas: Work outranks it for Sam, so nobody loses anything; C is untagged.
+        #expect(index.untagPrompt(tagID: ID.tagIdeas, recordingID: ID.recordingB, title: "B") == nil)
+        #expect(index.untagPrompt(tagID: ID.tagWork, recordingID: ID.recordingC, title: "C") == nil)
+
+        // Only a drop: "Share less with Sam?".
+        try h.store.setShare(personID: priya, target: .tag(ID.tagWork), level: nil)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .audio)
+        let lower = try SharingIndex.read(h.store)
+        #expect(lower.untagPrompt(tagID: ID.tagWork, recordingID: ID.recordingB, title: "B")
+                == SharingRemovalPrompt(title: "Share less with Sam?", message: "Sam's copy loses the audio."))
+
+        #expect(index.sharedNames(recordingID: ID.recordingA) == index.people.map(\.label))
+        #expect(index.sharedNames(recordingID: ID.recordingC).isEmpty)
+        #expect(index.deleteSuffix(recordingIDs: [ID.recordingA]) == " It's also removed from \(both)'s devices.")
+        #expect(index.deleteSuffix(recordingIDs: [ID.recordingC]) == "")
+        #expect(index.deleteTagSuffix(tagID: ID.tagWork) == " \(both) stop seeing the recordings shared through this tag.")
+        #expect(index.deleteTagSuffix(tagID: ID.tagIdeas) == "", "Work keeps B at the audio level for Sam")
+        #expect(index.deleteTagSuffix(tagID: ID.tagPersonal) == "")
+        #expect(index.mergeSuffix(loser: ID.tagIdeas, into: ID.tagPersonal, loserTitle: "Ideas")
+                == " What you share through “Ideas” moves to the merged tag.")
+        #expect(index.mergeSuffix(loser: ID.tagPersonal, into: ID.tagIdeas, loserTitle: "Personal") == "")
+        #expect(index.tagIsShared(ID.tagWork) && index.tagIsShared(ID.tagIdeas) && !index.tagIsShared(ID.tagPersonal))
+    }
+
+    /// The share sheet's status line per person and recording (`ShareCopyState`): the person's status first, then
+    /// whether the copy and, at the audio level, its audio are in the zone; nothing for a recording not shared.
+    @Test func copyStates() {
+        func make(_ status: SharePersonStatus, quota: Bool = false, _ level: ShareLevel? = .transcript,
+                  copy: Bool = false, audio: Bool = false) -> ShareCopyState? {
+            ShareCopyState.make(status: status, quotaPaused: quota, level: level, hasCopy: copy, hasAudio: audio)
+        }
+        #expect(make(.accepted, nil, copy: true) == nil)
+        #expect(make(.notInvited) == .notInvited)
+        #expect(make(.invited, copy: true) == .awaitingAccept)
+        #expect(make(.accepted) == .sending)
+        #expect(make(.accepted, .audio, copy: true) == .audioWaiting)
+        #expect(make(.accepted, .audio, copy: true, audio: true) == .sent)
+        #expect(make(.accepted, .summary, copy: true) == .sent)
+        #expect(make(.paused, copy: true) == .paused)
+        #expect(make(.accepted, quota: true, copy: true) == .quotaPaused)
+        let phone = SharingCopy(platform: .iPhone), mac = SharingCopy(platform: .mac)
+        #expect(ShareCopyState.notInvited.line(name: "Sam", copy: phone) == "Invite Sam to see what you share.")
+        #expect(ShareCopyState.awaitingAccept.line(name: "Sam", copy: phone) == "Waiting for Sam to accept.")
+        #expect(ShareCopyState.sending.line(name: "Sam", copy: phone) == "Sending to Sam…")
+        #expect(ShareCopyState.audioWaiting.line(name: "Sam", copy: phone) == "Audio waits for Wi-Fi.")
+        #expect(ShareCopyState.audioWaiting.line(name: "Sam", copy: mac) == "Audio waits for Wi-Fi or Ethernet.")
+        #expect(ShareCopyState.sent.line(name: "Sam", copy: phone) == "Sent")
+        #expect(ShareCopyState.paused.line(name: "Sam", copy: phone) == "Paused")
+        #expect(ShareCopyState.quotaPaused.line(name: "Sam", copy: phone) == "Sharing paused: iCloud storage is full.")
+        let sending = ShareCopyState.lineFlags([.sent, .sending])
+        #expect(sending.sending && !sending.paused)
+        #expect(ShareCopyState.lineFlags([.sent, .paused]).paused)
+        let quiet = ShareCopyState.lineFlags([.sent, .awaitingAccept])
+        #expect(!quiet.sending && !quiet.paused)
+        #expect(LibraryRowText.accessibilitySummary(title: "A", spokenDuration: "", speakers: "", tags: [], isNew: false,
+                                                    sharedWith: ["Sam", "Priya"]) == "A, shared with Sam and Priya.")
+    }
 }

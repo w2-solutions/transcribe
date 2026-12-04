@@ -47,6 +47,8 @@ public struct SharingCopy: Sendable, Equatable {
     public var shareWith: String { isMac ? "Share With…" : "Share with…" }
     /// A tag's own share item.
     public static let tagShare = "Share…"
+    /// A shared tag's row value (the Mac sidebar), and what the tag picker's row adds to its value (", shared").
+    public static let sharedValue = "Shared"
     public static let settingsTitle = "Sharing"
 
     /// The Settings root row's value: how many people this account shares with, else who shares with it, else "None".

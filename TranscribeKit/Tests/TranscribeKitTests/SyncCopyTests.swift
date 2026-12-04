@@ -126,4 +126,41 @@ import Testing
             }
         }
     }
+    /// Remove iCloud Copy deletes every share zone too, so its message names how many people lose what they were sent
+    /// (`SharingCopy.removeCloudPeople`), singular and plural, after the rest of the message; with nobody shared with
+    /// it says nothing about sharing.
+    @Test func removeMessageCountsPeople() {
+        for platform in DevicePlatform.allCases {
+            for availability in [AudioDownloadAvailability.available, .syncAudioOff, .syncPaused] {
+                let plain = SyncCopy.removeMessage(cloudOnly: 1, platform: platform, availability: availability)
+                #expect(SyncCopy.removeMessage(cloudOnly: 1, platform: platform, availability: availability,
+                                               sharingPeople: 0) == plain)
+                #expect(!plain.contains("sharing"))
+                #expect(SyncCopy.removeMessage(cloudOnly: 1, platform: platform, availability: availability,
+                                               sharingPeople: 1)
+                        == plain + " This also stops sharing with 1 person. They lose the recordings you shared.")
+                #expect(SyncCopy.removeMessage(cloudOnly: 1, platform: platform, availability: availability,
+                                               sharingPeople: 2)
+                        == plain + " This also stops sharing with 2 people. They lose the recordings you shared.")
+            }
+        }
+    }
+
+    /// The leave dialog's "Also Remove from iCloud" deletes the share zones as Remove iCloud Copy does, so the leave
+    /// message names the people too (the view passes 0 when that button is not offered).
+    @Test func leaveMessageCountsPeople() {
+        for platform in DevicePlatform.allCases {
+            for cloudOnly in [0, 3] {
+                let plain = SyncCopy.leaveMessage(cloudOnly: cloudOnly, platform: platform)
+                #expect(SyncCopy.leaveMessage(cloudOnly: cloudOnly, platform: platform, sharingPeople: 0) == plain)
+                #expect(SyncCopy.leaveMessage(cloudOnly: cloudOnly, platform: platform, sharingPeople: 1)
+                        == plain + " This also stops sharing with 1 person. They lose the recordings you shared.")
+                #expect(SyncCopy.leaveMessage(cloudOnly: cloudOnly, platform: platform, availability: .syncPaused,
+                                              sharingPeople: 3)
+                        .hasSuffix("unless you remove it. This also stops sharing with 3 people. They lose the recordings you shared."))
+                #expect(!SyncCopy.leaveMessage(cloudOnly: cloudOnly, platform: platform, sharingPeople: 2)
+                    .contains("end-to-end"))
+            }
+        }
+    }
 }

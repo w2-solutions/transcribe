@@ -82,6 +82,37 @@ struct FakeSharingScenarioTests {
         #expect(index.personSummaries()[0].recordingCount == 2 && index.personSummaries()[0].tagNames == ["💼 Work"])
     }
 
+    /// The share sheet's status lines and the transcript's sharing line (M23) read each copy's state from the zone
+    /// caches: after the first pass Sam's B is sent; Alex has not accepted; C is shared with nobody. A pass that wrote
+    /// copies bumps `revision`, so those views redraw; a quiet one does not.
+    @Test func theSheetReadsEachCopysState() async throws {
+        let run = try launch(.owner)
+        defer { run.cleanup() }
+        let owner = try #require(run.app.sync?.sharing)
+        let sam = FakeCloud.samPersonID, alex = FakeCloud.alexPersonID
+        let before = owner.revision
+        let sync = try #require(run.app.sync)
+        await sync.enable()
+        await owner.drain()
+        #expect(owner.revision > before)
+        #expect(owner.copyState(recordingID: ID.recordingB, personID: sam, level: .transcript) == .sent)
+        #expect(owner.copyState(recordingID: ID.recordingB, personID: alex, level: .summary) == .awaitingAccept)
+        #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: nil) == nil)
+        let index = try #require(owner.index())
+        #expect(index.sharedNames(recordingID: ID.recordingB) == ["Sam", "Alex"])
+        #expect(index.sharedNames(recordingID: ID.recordingC).isEmpty)
+        // Once the passes have nothing left to send (A's audio may go in a later pass), a quiet pass leaves
+        // `revision` alone: a pass that bumped it every time would never settle here.
+        var settled = owner.revision, quiet = false
+        for _ in 0..<4 {
+            owner.pump()
+            await owner.drain()
+            if owner.revision == settled { quiet = true; break }
+            settled = owner.revision
+        }
+        #expect(quiet, "a pass with nothing to write does not redraw the views")
+    }
+
     /// Add Person's "Your name": the `library` seed marks Liam's voice as the user, so it is not asked (the UI test
     /// asserts the field is absent); without a named voice marked as the user, or with a name over 40 characters, it
     /// is asked and required.

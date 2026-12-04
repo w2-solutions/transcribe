@@ -81,6 +81,8 @@ enum AX {
         static func cardUnseen(_ i: Int) -> String { "library.card.\(i).unseen" }
         /// The row's Tags swipe action.
         static func cardTags(_ i: Int) -> String { "library.card.\(i).tags" }
+        /// The row menu's "Share with…" (M23; ready recordings, while a share transport exists).
+        static let rowMenuShareWith = "library.rowMenu.shareWith"
         static let statusSlot = "library.statusSlot"
         static let importing = "library.importing"
         static let syncCapsule = "library.syncCapsule"
@@ -240,6 +242,11 @@ enum AX {
         }
         /// The Mac's toolbar item "Chat" (before Share): shows or hides the chat inspector.
         static let toolbarChat = "transcript.toolbar.chat"
+        /// M23: the iPhone Copy menu's "Share with…", the Mac toolbar's "Share With…", and the sharing line after the
+        /// tags line ("Shared with Sam · Sending…"; a tap opens the share sheet).
+        static let copyMenuShareWith = "transcript.copyMenu.shareWith"
+        static let toolbarShareWith = "transcript.toolbar.shareWith"
+        static let sharedLine = "transcript.sharedLine"
     }
 
     /// The chat panel (`summaries-ui.md` "Decisions: chat UI"): the iPhone's sheet, the Mac's inspector.
@@ -433,6 +440,27 @@ enum AX {
 
         /// Level options in a level menu.
         static func level(_ raw: String) -> String { "sharing.level.\(raw)" }
+
+        /// The share sheet (`ShareWithSheet`, M23): one row per person in people order. A row's level menu is
+        /// `sheet.person.<i>` (label the person's name, value the level's title: "Not shared" with no rule on this
+        /// target); `.state` is a Mac Debug probe with the same value (a Mac menu publishes none reliably).
+        static let sheet = "sharing.sheet"
+        static func sheetPerson(_ i: Int) -> String { "sharing.sheet.person.\(i)" }
+        static func sheetPersonState(_ i: Int) -> String { "sharing.sheet.person.\(i).state" }
+        /// "Also shared through 💼 Work: …" / "Still shared through 💼 Work."
+        static func sheetPersonVia(_ i: Int) -> String { "sharing.sheet.person.\(i).via" }
+        /// The copy's status line ("Sent", "Waiting for Sam to accept.").
+        static func sheetPersonStatus(_ i: Int) -> String { "sharing.sheet.person.\(i).status" }
+        static func sheetPersonInvite(_ i: Int) -> String { "sharing.sheet.person.\(i).invite" }
+        static let sheetAddPerson = "sharing.sheet.addPerson"
+        static let sheetDone = "sharing.sheet.done"
+        static let sheetSyncNeeded = "sharing.sheet.syncNeeded"
+        static let sheetOpenICloud = "sharing.sheet.openICloud"
+        static let sheetError = "sharing.sheet.error"
+        /// The confirm button of a level change that takes something away ("Stop Sharing" / "Share Less").
+        static let unshareConfirm = "sharing.sheet.unshareConfirm"
+        /// "Remove Tag" in the untag question (the tag picker, the row menu, the transcript's tag chip).
+        static let untagConfirm = "sharing.untagConfirm"
 
         /// Held removals (`.sharingPrompts()`).
         static let heldConfirm = "sharing.heldRemovals.confirm"
@@ -730,6 +758,10 @@ enum AX {
         /// A sidebar tag's Change Emoji… (round 2): `TagEmojiPicker` in a popover.
         static func sidebarTagEmoji(_ i: Int) -> String { "mac.sidebar.tag.\(i).emoji" }
         static func sidebarTagDelete(_ i: Int) -> String { "mac.sidebar.tag.\(i).delete" }
+        /// A sidebar tag's "Share…" (M23); a shared tag's row has the value "Shared" and `.shared`, a Debug probe with
+        /// the same value.
+        static func sidebarTagShare(_ i: Int) -> String { "mac.sidebar.tag.\(i).share" }
+        static func sidebarTagShared(_ i: Int) -> String { "mac.sidebar.tag.\(i).shared" }
         static let tagDeleteConfirm = "mac.sidebar.tagDelete.confirm"
         static let tagDeleteCancel = "mac.sidebar.tagDelete.cancel"
         /// "Mac audio needs a one-time OK", after a background start fell back to the microphone.
@@ -746,6 +778,8 @@ enum AX {
         static func option(_ i: Int) -> String { "tags.option.\(i)" }
         static func optionRename(_ i: Int) -> String { "tags.option.\(i).rename" }
         static func optionDelete(_ i: Int) -> String { "tags.option.\(i).delete" }
+        /// Manage mode's "Share…" (context menu and swipe; M23). A shared tag's row reads ", shared" in its value.
+        static func optionShare(_ i: Int) -> String { "tags.option.\(i).share" }
         static let done = "tags.done"
         static let emptyState = "tags.emptyState"
         static let renameField = "tags.renameField"

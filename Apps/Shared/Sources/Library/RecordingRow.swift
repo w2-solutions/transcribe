@@ -37,6 +37,9 @@ struct RecordingRow: View {
     /// The search's keyword (round 3): marked in the title, and the transcript's matching excerpt in place of the
     /// preview. Empty when not searching.
     let keyword: String
+    /// The people the recording is shared with, by label (`SharingIndex.sharedNames`): an 11 pt `person.2.fill` after
+    /// the title, and ", shared with Sam" in the row's VoiceOver summary. Empty when it is shared with nobody.
+    let sharedWith: [String]
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -54,12 +57,13 @@ struct RecordingRow: View {
     ///   - onOpen: the row's tap and VoiceOver's default action (open the transcript; the Mac selects). nil when the
     ///     caller handles taps itself.
     ///   - keyword: the search's keyword, trimmed; empty when not searching.
+    ///   - sharedWith: the people it is shared with (the shared marker); empty for none.
     init(recording: Recording, index: Int, tags: [Tag], status: LibraryRowStatus, metrics: Metrics,
-         isSelected: Bool = false, keyword: String = "", onTagTap: @escaping (UUID) -> Void,
+         isSelected: Bool = false, keyword: String = "", sharedWith: [String] = [], onTagTap: @escaping (UUID) -> Void,
          onOpen: (() -> Void)? = nil) {
         self.recording = recording; self.index = index; self.tags = tags; self.status = status
-        self.metrics = metrics; self.isSelected = isSelected; self.keyword = keyword; self.onTagTap = onTagTap
-        self.onOpen = onOpen
+        self.metrics = metrics; self.isSelected = isSelected; self.keyword = keyword; self.sharedWith = sharedWith
+        self.onTagTap = onTagTap; self.onOpen = onOpen
     }
 
     /// The most tag chips a row shows; the rest are "+N".
@@ -112,8 +116,15 @@ struct RecordingRow: View {
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(isLarge ? 2 : 1)
                 .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
                 .overlay(alignment: .topLeading) { if isUnseen { unseenDot } }
+            // Shared with someone (`sharing-ui.md` "Markers"): the summary element says so to VoiceOver.
+            if !sharedWith.isEmpty {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.Colour.secondary)
+            }
+            Spacer(minLength: 0)
             if recording.stage != .capturing {
                 Text(DisplayFormat.duration(recording.duration))
                     .font(DS.Typo.mono)
@@ -342,7 +353,7 @@ struct RecordingRow: View {
         return LibraryRowText.accessibilitySummary(title: recording.displayTitle, spokenDuration: duration,
                                                    speakers: middle,
                                                    tags: tags.map { $0.title.isEmpty ? $0.displayEmoji : $0.title },
-                                                   isNew: false)
+                                                   isNew: false, sharedWith: sharedWith)
     }
 }
 

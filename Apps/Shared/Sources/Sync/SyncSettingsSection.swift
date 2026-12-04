@@ -94,8 +94,11 @@ struct SyncSettingsSection: View {
                             downloadAudioFirstButton(sync)
                             Button("Cancel", role: .cancel) {}
                         } message: {
+                            // Removing the iCloud copy deletes the share zones too: the people shared with lose
+                            // what they were sent (`sharing-ui.md` "Removals that ask").
                             Text(SyncCopy.removeMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
-                                                        availability: downloadAvailability(sync)))
+                                                        availability: downloadAvailability(sync),
+                                                        sharingPeople: sync.sharing?.peopleSharedWithCount ?? 0))
                         }
                     }
                 }
@@ -113,7 +116,9 @@ struct SyncSettingsSection: View {
                     .accessibilityIdentifier(AX.Sync.Leave.cancel)
             } message: {
                 Text(SyncCopy.leaveMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
-                                           availability: downloadAvailability(sync)))
+                                           availability: downloadAvailability(sync),
+                                           // Only "Also Remove from iCloud" takes the copies away.
+                                           sharingPeople: canRemove ? sync.sharing?.peopleSharedWithCount ?? 0 : 0))
             }
             Text(SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current))
                 .font(DS.Typo.meta)

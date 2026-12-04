@@ -53,6 +53,10 @@ struct TranscriptView: View {
     @State private var isConfirmingDelete = false
     @State private var showsTagSheet = false
     @State private var showsTagPopover = false
+    /// Share with… (`sharing-ui.md` "Share sheet"): the Copy menu (iPhone), the toolbar (Mac) and the sharing line.
+    @State private var shareRequest: ShareRequest?
+    /// A tag chip's Remove Tag that takes a copy from someone, asked first.
+    @State private var untagging: UntagQuestion?
     @State private var isExporting = false
     @State private var exportItem: TranscriptExport?
     // Playback: tap to play, follow, Back to now
@@ -171,9 +175,16 @@ struct TranscriptView: View {
                 .accessibilityIdentifier(AX.Transcript.Menu.deleteConfirm)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(env.copy.deleteTranscriptMessage)
+            // The people who lose their copy of it (`sharing-ui.md` "Removals that ask").
+            Text(env.copy.deleteTranscriptMessage
+                 + (isConfirmingDelete ? SharingAsks.deleteSuffix(env, recordingIDs: [recordingID]) : ""))
         }
         .sheet(isPresented: $showsTagSheet) { TagPicker(mode: .apply(recordingID: recordingID)) }
+        .shareWithSheet($shareRequest)
+        // A tag chip's Remove tag that takes a copy from someone: a dialog, as Delete's.
+        .untagQuestion($untagging, dialog: true) { q in
+            perform { try env.store.removeTag(q.tagID, fromRecording: q.recordingID) }
+        }
         .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
                                    detent: $chatDetent, ready: !isProcessingLayout,
                                    citations: ChatCitationContext(
@@ -491,6 +502,19 @@ struct TranscriptView: View {
                 .accessibilityIdentifier(AX.Transcript.toolbarChat)
             }
         }
+        // Share With… (before Share): the share sheet for this recording, ready recordings only.
+        if !processing, recording.stage == .ready, env.sync?.sharing != nil {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    openShareSheet(recording)
+                } label: {
+                    Label(SharingCopy(platform: .mac).shareWith, systemImage: "person.2")
+                }
+                .help(SharingCopy(platform: .mac).shareWith)
+                .accessibilityLabel(SharingCopy(platform: .mac).shareWith)
+                .accessibilityIdentifier(AX.Transcript.toolbarShareWith)
+            }
+        }
         if let share, !state.turns.isEmpty {
             ToolbarItem(placement: .primaryAction) {
                 ShareLink(item: share, preview: SharePreview(share.fileName)) {
@@ -531,7 +555,10 @@ struct TranscriptView: View {
                             onExport: processing ? nil : { afterClosingChat { startExport(recording) } },
                             onCopySummary: processing || readySummary(recording) == nil ? nil : {
                                 copySummary(recording)
-                            })
+                            },
+                            // iPhone: Share with… is in the Copy menu (the Mac has its own toolbar item).
+                            onShareWith: Self.sharesInCopyMenu && !processing && recording.stage == .ready
+                                && env.sync?.sharing != nil ? { openShareSheet(recording) } : nil)
                     .tint(DS.Colour.ink)
             }
         }
@@ -580,6 +607,10 @@ struct TranscriptView: View {
                     .transition(.opacity)
             }
             tagsLine(recording)
+            // Shared with someone: "Shared with Sam · Sending…"; a tap opens the share sheet.
+            if recording.stage == .ready {
+                TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
+            }
             // The Summary section (ready layout only; the processing layout and its completing hold have none).
             SummarySection(recording: recording, onChat: sectionChat(recording, state))
             switch state.banner {
@@ -613,7 +644,15 @@ struct TranscriptView: View {
                                #endif
                            },
                            onShowTag: { router.showLibrary(tag: $0) },
-                           onRemoveTag: { id in perform { try env.store.removeTag(id, fromRecording: recordingID) } },
+                           onRemoveTag: { id in
+                               // Asked first when it takes a copy from someone (`sharing-ui.md`).
+                               if let question = UntagQuestion.make(env: env, tagID: id, recording: recording) {
+                                   // From the chip's context menu: asked once the menu has gone.
+                                   UntagQuestion.ask(question) { untagging = $0 }
+                               } else {
+                                   perform { try env.store.removeTag(id, fromRecording: recordingID) }
+                               }
+                           },
                            addTagPopover: $showsTagPopover,
                            recordingID: recordingID)
     }
@@ -974,6 +1013,12 @@ struct TranscriptView: View {
                         subtitle: subtitle(recording), isEditing: $isEditingTitle, onCommit: { title in
             perform { try env.store.rename(id: recordingID, title: title) }
         }, onKeyboardEnd: titleKeyboardEnd)
+    }
+
+    /// The share sheet for this recording (the chat closes first: one sheet at a time).
+    private func openShareSheet(_ recording: Recording) {
+        let request = ShareRequest(target: .recording(recordingID), title: recording.displayTitle)
+        afterClosingChat { shareRequest = request }
     }
 
     private func delete(_ recording: Recording) {
