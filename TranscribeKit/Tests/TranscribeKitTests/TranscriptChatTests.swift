@@ -449,12 +449,11 @@ import TranscribeCore
         await preparing.value
         #expect(jobs.chatsResponding == 0)
         #expect(chat.engine.session != nil)
-        // Prepared already: no hold, no second session.
-        gate.close()
-        let again = Task { await chat.prepare() }
-        #expect(jobs.chatsResponding == 0)
-        await again.value
-        gate.open()
+        // Prepared already: no hold, no second session. Holds are counted, not sampled: a hold taken and released
+        // inside this prepare would leave `chatsResponding` at 0 on both sides of it.
+        let startsBefore = jobs.chatStarts
+        await chat.prepare()
+        #expect(jobs.chatStarts == startsBefore, "a chat already prepared takes no hold")
         #expect(jobs.chatsResponding == 0)
         #expect(app.provider.chatSessions.count == 1)
 

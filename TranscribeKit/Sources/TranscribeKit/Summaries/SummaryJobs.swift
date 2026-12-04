@@ -40,8 +40,16 @@ public final class SummaryJobs {
         didSet { if chatsResponding < oldValue { pump() } }
     }
 
-    /// A chat began making an answer (`TranscriptChat.send`): automatic jobs hold until it ends.
-    public func chatStarted() { chatsResponding += 1 }
+    /// Every `chatStarted()` so far (tests only): a hold taken and released between two looks at `chatsResponding`
+    /// still counts here.
+    @ObservationIgnored private(set) var chatStarts = 0
+
+    /// A chat began making an answer (`TranscriptChat.send`) or preparing (`TranscriptChat.prepare`): automatic jobs
+    /// hold until it ends.
+    public func chatStarted() {
+        chatStarts += 1
+        chatsResponding += 1
+    }
 
     /// A chat's answer ended (finished, failed, stopped or the chat was dropped); the jobs go on after the last.
     public func chatEnded() { chatsResponding = max(0, chatsResponding - 1) }
