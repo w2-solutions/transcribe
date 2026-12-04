@@ -30,6 +30,7 @@ public actor FakeTransport: SyncTransport {
     /// build that does not know them (its codec decodes only the fields it knows), such as 0.4.3 and the V8 `summary`.
     private var droppedFields: Set<String> = []
     private var refetchFails = false
+    private var refetchFailsFor: SyncRecordType?
     public private(set) var fetchFieldsCount = 0
     /// How many ids each `fetchFields` call asked for, in order.
     public private(set) var fetchFieldsAsked: [Int] = []
@@ -69,6 +70,8 @@ public actor FakeTransport: SyncTransport {
     public func dropFields(_ fields: Set<String>) { droppedFields = fields }
     /// The next `refetchAll` fails before it reads anything.
     public func failNextRefetch() { refetchFails = true }
+    /// The next `refetchAll` of `type` fails before it reads anything; refetches of other types go through.
+    public func failNextRefetch(of type: SyncRecordType) { refetchFailsFor = type }
     /// The next `fetchFields` fails before it reads anything.
     public func failNextFetchFields() { fetchFieldsFails = true }
     /// Runs once, inside the next `fetchFields`, after it read the server and before it returns.
@@ -183,8 +186,8 @@ public actor FakeTransport: SyncTransport {
         guard started else { throw SyncTransportError.notStarted }
         guard let account else { throw SyncTransportError.noAccount }
         refetchCount += 1
-        if refetchFails {
-            refetchFails = false
+        if refetchFails || refetchFailsFor == type {
+            if refetchFails { refetchFails = false } else { refetchFailsFor = nil }
             throw SyncTransportError.networkUnavailable
         }
         // From no token the fake lists what the zone holds now; it reports a deleted zone only against a token.

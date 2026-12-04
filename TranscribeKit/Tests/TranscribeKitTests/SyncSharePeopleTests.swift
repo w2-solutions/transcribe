@@ -224,6 +224,48 @@ extension SyncSuites {
             #expect(await t.b.transport.refetchCount == 0)
         }
 
+        /// The partial case: people arrive, then the rules (or the received summaries) fail to refetch. The marker is
+        /// not set (B's tokens moved past those records while it ran the older build, so nothing else would bring them),
+        /// the run does not try again, and the next start refetches all three, applies what was missing and sends
+        /// nothing (review 2026-12-04).
+        @Test(arguments: [SyncRecordType.shareRule, .receivedSummary])
+        func aCatchUpThatFailsAfterPeopleArrivedRunsWholeAtTheNextStart(failing: SyncRecordType) async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let tag = try await sharedTag(t)
+            await t.b.transport.dropRecordTypes(Self.sharingTypes)
+            let sam = try t.a.store.createPerson(label: "Sam", senderName: "Liam")
+            try t.a.store.setShare(personID: sam, target: .tag(tag), level: .summary)
+            let owner = String(repeating: "ab", count: 32), shared = UUID()
+            #expect(try t.a.store.writeReceivedSummary(try summary(t.a, "Theirs"), ownerKey: owner, recordingID: shared,
+                                                       expected: nil))
+            await t.settleBoth()
+
+            try await updateB(t)
+            await t.b.transport.failNextRefetch(of: failing)
+            await t.b.sync.start()
+            let tried = try #require(SyncCoordinator.sharingTypes.firstIndex(of: failing)) + 1
+            #expect(await t.b.transport.refetchCount == tried)
+            #expect(t.b.sync.account.catchUpsDone?.contains(SyncCoordinator.CatchUp.sharing) == false)
+            #expect(try t.b.store.people().map(\.id) == [sam], "people were refetched before the failure")
+            #expect(t.b.count(ReceivedSummary.self) == 0)
+            if failing == .shareRule { #expect(t.b.count(ShareRule.self) == 0) }
+            await t.b.sync.syncNow()
+            #expect(await t.b.transport.refetchCount == tried, "not tried again in the same run")
+
+            await t.b.relaunch()
+            let sequence = await t.cloud.sequence(account: Self.account)
+            await t.b.sync.start()
+            #expect(await t.b.transport.refetchCount == SyncCoordinator.sharingTypes.count)
+            #expect(try t.b.store.people().map(\.id) == [sam])
+            #expect(try t.b.store.effectiveShares(recordingID: t.r1) == [sam: .summary])
+            #expect(try t.b.store.receivedSummary(ownerKey: owner, recordingID: shared) != nil)
+            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            #expect(t.b.pending == 0)
+            #expect(await t.cloud.sequence(account: Self.account) == sequence)
+            expectConverged(t.devices)
+        }
+
         // MARK: Tag merges
 
         /// Two tags with the same name meet (made on two devices); the same-name repair merges the newer into the older
@@ -291,6 +333,39 @@ extension SyncSuites {
             #expect(await t.cloud.sequence(account: Self.account) == sequence)
         }
 
+        /// A rule left behind when its tag was deleted (here on B, before the rule reached B, so B's delete found no
+        /// rule; the delete arriving on A deletes none, by design) stays inactive when a tag of the same name is made
+        /// weeks later: the name-key fallback only finds a merge survivor, which is older than the rule, so the new
+        /// tag's recordings are shared with nobody, on either device, and the rule is never rewritten (review
+        /// 2026-12-04).
+        @Test func aNewTagWithALeftOverRulesNameSharesNothing() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let tag = try await sharedTag(t)
+            let sam = try t.a.store.createPerson(label: "Sam", senderName: "Liam")
+            try t.a.store.setShare(personID: sam, target: .tag(tag), level: .audio)
+            try t.b.store.deleteTag(id: tag)
+            await t.b.sync.syncNow()
+            await t.settleBoth()
+            for d in t.devices {
+                #expect(try rules(d).count == 1, "\(d.name)")
+                #expect(try d.store.activeShareRules().isEmpty, "\(d.name)")
+            }
+            let ruleRecords = await cloudRecords(t.cloud, .shareRule)
+
+            t.a.clock.advance(14 * 86_400)
+            let fresh = try t.a.store.createTag(name: "Clients", emoji: nil)
+            try t.a.store.addTag(fresh, toRecording: t.r2)
+            await t.settleBoth()
+            for d in t.devices {
+                #expect(try d.store.activeShareRules().isEmpty, "\(d.name)")
+                #expect(try d.store.effectiveShares(recordingID: t.r2) == [:], "\(d.name)")
+                #expect(try rules(d).map(\.targetID) == [tag], "\(d.name)")
+            }
+            #expect(await cloudRecords(t.cloud, .shareRule) == ruleRecords)
+            expectConverged(t.devices)
+        }
+
         // MARK: Received summaries
 
         /// The recipient's own summary syncs to their other device; when both change it before either has seen the
@@ -316,6 +391,124 @@ extension SyncSuites {
                 let s = try #require(try d.store.receivedSummary(ownerKey: owner, recordingID: shared))
                 #expect(RecordingSummary.read(s.summaryData) == .ready(fromA), "\(d.name)")
             }
+            expectConverged(t.devices)
+        }
+
+        // MARK: Received summaries: derived ids
+
+        func receivedID(_ owner: String, _ recording: UUID) -> SyncRecordID {
+            SyncRecordID(type: .receivedSummary, entityID: ReceivedSummaryID.id(ownerKey: owner, recordingID: recording))
+        }
+
+        /// A received summary the server acknowledged sends its delete when it is removed, and it leaves every device.
+        @Test func removingAnAcknowledgedReceivedSummaryDeletesItEverywhere() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let owner = String(repeating: "ab", count: 32), shared = UUID()
+            #expect(try t.a.store.writeReceivedSummary(try summary(t.a, "Mine"), ownerKey: owner, recordingID: shared,
+                                                       expected: nil))
+            await t.settleBoth()
+            #expect(try t.b.store.receivedSummary(ownerKey: owner, recordingID: shared) != nil)
+            try t.b.store.deleteReceivedSummary(ownerKey: owner, recordingID: shared)
+            await t.settleBoth()
+            for d in t.devices {
+                #expect(try d.store.receivedSummary(ownerKey: owner, recordingID: shared) == nil, "\(d.name)")
+                #expect(d.stateRow(receivedID(owner, shared)) == nil, "\(d.name)")
+            }
+            #expect(await cloudRecords(t.cloud, .receivedSummary).isEmpty)
+        }
+
+        /// A received summary the server never acknowledged from this device only loses its state row when it is
+        /// removed (`ChangeDetector.markMissing`): its derived name may be another device's record, which a delete would
+        /// remove. B's summary of (owner, R) is in iCloud; C, which has not fetched it, makes its own and removes it
+        /// before sending. Nothing is sent and B keeps its summary (review 2026-12-04).
+        @Test func removingAReceivedSummaryTheServerNeverAcknowledgedSendsNothing() async throws {
+            let (t, c) = try await TwoDevices.makeWithSecondMac()
+            defer { t.cleanup(); c.cleanup() }
+            let owner = String(repeating: "ab", count: 32), shared = UUID()
+            let theirs = try summary(t.b, "B's")
+            #expect(try t.b.store.writeReceivedSummary(theirs, ownerKey: owner, recordingID: shared, expected: nil))
+            await t.b.sync.syncNow()
+            let id = receivedID(owner, shared)
+
+            #expect(try c.store.writeReceivedSummary(try summary(c, "C's"), ownerKey: owner, recordingID: shared,
+                                                     expected: nil))
+            await c.sync.flushAndEnqueue()
+            #expect(await c.transport.pendingCount == 1)
+            try c.store.deleteReceivedSummary(ownerKey: owner, recordingID: shared)
+            await c.sync.flushAndEnqueue()
+            #expect(c.stateRow(id) == nil)
+            #expect(await c.transport.pendingCount == 1, "the save queued before the removal is still listed")
+            #expect(c.sync.provide(id) == nil)
+
+            let sequence = await t.cloud.sequence(account: Self.account)
+            try await c.transport.sendChanges()
+            #expect(await c.transport.pendingCount == 0)
+            #expect(await t.cloud.sequence(account: Self.account) == sequence, "nothing was sent")
+            #expect(await cloudRecords(t.cloud, .receivedSummary).count == 1)
+            await settle([t.a, t.b, c])
+            let kept = try #require(try t.b.store.receivedSummary(ownerKey: owner, recordingID: shared))
+            #expect(RecordingSummary.read(kept.summaryData) == .ready(theirs))
+            expectConverged([t.a, t.b, c])
+        }
+
+        /// The share is withdrawn and both devices remove the summary; B's delete goes through, A's is still pending (A
+        /// was suspended). The recording is shared again and B makes a new summary under the same derived id. When A
+        /// comes back it fetches B's summary first: the record is not the one A deleted (it differs from what A last
+        /// agreed with), so A drops its delete and keeps B's summary, here and in iCloud (review 2026-12-04).
+        @Test func aPendingDeleteNeverRemovesASummaryRemadeOnTheOtherDevice() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let owner = String(repeating: "ab", count: 32), shared = UUID()
+            #expect(try t.a.store.writeReceivedSummary(try summary(t.a, "Old"), ownerKey: owner, recordingID: shared,
+                                                       expected: nil))
+            await t.settleBoth()
+
+            try t.b.store.deleteReceivedSummary(ownerKey: owner, recordingID: shared)
+            await t.b.sync.syncNow()
+            #expect(await cloudRecords(t.cloud, .receivedSummary).isEmpty)
+            try t.a.store.deleteReceivedSummary(ownerKey: owner, recordingID: shared)
+            await t.a.sync.flushAndEnqueue()
+            #expect(t.a.stateRow(receivedID(owner, shared))?.pending == .delete)
+
+            let remade = try summary(t.b, "Remade")
+            #expect(try t.b.store.writeReceivedSummary(remade, ownerKey: owner, recordingID: shared, expected: nil))
+            await t.b.sync.syncNow()
+            #expect(await cloudRecords(t.cloud, .receivedSummary).count == 1)
+
+            await t.settleBoth()
+            for d in t.devices {
+                let s = try #require(try d.store.receivedSummary(ownerKey: owner, recordingID: shared), "\(d.name)")
+                #expect(RecordingSummary.read(s.summaryData) == .ready(remade), "\(d.name)")
+            }
+            #expect(await cloudRecords(t.cloud, .receivedSummary).count == 1)
+            expectConverged(t.devices)
+        }
+
+        /// The other order: B was away and never fetched A's summary; A removed it with the withdrawal and its delete
+        /// went through. After the new share, B makes its own summary and then fetches A's older delete under the same
+        /// derived name. B's summary was never acknowledged by the server, so the delete was not about it: B keeps it
+        /// and sends it as new (`RemoteApplier.applyDeletion`, review 2026-12-04).
+        @Test func aLateDeleteNeverRemovesASummaryMadeHereAndNotYetSent() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let owner = String(repeating: "ab", count: 32), shared = UUID()
+            #expect(try t.a.store.writeReceivedSummary(try summary(t.a, "Old"), ownerKey: owner, recordingID: shared,
+                                                       expected: nil))
+            await t.a.sync.syncNow()
+            try t.a.store.deleteReceivedSummary(ownerKey: owner, recordingID: shared)
+            await t.a.sync.syncNow()
+            #expect(await cloudRecords(t.cloud, .receivedSummary).isEmpty)
+
+            let mine = try summary(t.b, "Mine")
+            #expect(try t.b.store.writeReceivedSummary(mine, ownerKey: owner, recordingID: shared, expected: nil))
+            await t.b.sync.syncNow()   // its row has no system fields when the delete arrives
+            await t.settleBoth()
+            for d in t.devices {
+                let s = try #require(try d.store.receivedSummary(ownerKey: owner, recordingID: shared), "\(d.name)")
+                #expect(RecordingSummary.read(s.summaryData) == .ready(mine), "\(d.name)")
+            }
+            #expect(await cloudRecords(t.cloud, .receivedSummary).count == 1)
             expectConverged(t.devices)
         }
     }

@@ -29,9 +29,10 @@ struct LibraryStoreSharingTests {
     /// A rule written as another device (or an older or newer build) would leave it, straight into the store.
     @discardableResult
     func insertRule(_ h: WP3Harness, person: UUID, kind: String = ShareTarget.Kind.tag.rawValue, target: UUID,
-                    key: String? = nil, level: String = ShareLevel.transcript.rawValue) throws -> ShareRule {
+                    key: String? = nil, level: String = ShareLevel.transcript.rawValue,
+                    createdAt: Date = Seeds.Dates.d) throws -> ShareRule {
         let r = ShareRule(personID: person, targetKindRaw: kind, targetID: target, tagNameKey: key, levelRaw: level,
-                          createdAt: Seeds.Dates.d)
+                          createdAt: createdAt)
         h.context.insert(r)
         try h.context.save()
         return r
@@ -162,6 +163,31 @@ struct LibraryStoreSharingTests {
         #expect(try !h.store.repairShareRules())   // nothing left to repair
     }
 
+    /// The name-key fallback finds only a merge survivor, which is older than the rule: a tag made after the rule,
+    /// with the name the rule's deleted tag had, never brings a rule left behind back to life (review 2026-12-04). The
+    /// rule stays inactive, the repair leaves it alone, and deleting the new tag leaves it too.
+    @Test func aTagMadeAfterTheRuleNeverRevivesIt() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let early = Seeds.Dates.tagWork.addingTimeInterval(-60)   // before every seed tag
+        let clients = try insertRule(h, person: sam, target: UUID(), key: Folder.nameKey("Clients"),
+                                     level: ShareLevel.audio.rawValue, createdAt: early)
+        let ideas = try insertRule(h, person: sam, target: UUID(), key: Self.ideasKey, createdAt: early)
+        let tag = try h.store.createTag(name: "Clients", emoji: nil)   // made now, after both rules
+        try h.store.addTag(tag, toRecording: ID.recordingC)
+        let before = [clients.targetID, ideas.targetID]
+
+        #expect(try h.store.activeShareRules().isEmpty)
+        for r in [ID.recordingA, ID.recordingB, ID.recordingC] {
+            #expect(try h.store.effectiveShares(recordingID: r) == [:])
+        }
+        #expect(try !h.store.repairShareRules())
+        #expect([clients.targetID, ideas.targetID] == before)
+        try h.store.deleteTag(id: tag)
+        #expect(try count(h, ShareRule.self) == 2)
+    }
+
     // MARK: Explicit deletes
 
     @Test func deletingAPersonDeletesTheirRules() throws {
@@ -285,5 +311,39 @@ struct LibraryStoreSharingTests {
         row.pending = .none
         #expect(!h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
         #expect(try h.store.writeReceivedSummary(summary, ownerKey: owner, recordingID: rec, expected: nil))
+    }
+
+    /// A delete the change detector has not marked yet (it flushes a second after the save, and never while sync is
+    /// not running; the mass-delete breaker marks nothing either) still refuses a new summary: the row knows the
+    /// server and the summary is gone. A row that never knew the server (made here, removed before it was sent) does
+    /// not: nothing on the server is this device's copy (review 2026-12-04).
+    @Test func anUnmarkedDeleteStillRefusesANewSummary() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let owner = String(repeating: "ab", count: 32), rec = UUID()
+        let by = RecordingSummary.Provenance(device: try #require(h.store.deviceRecordID), channel: CaptureChannel.iphone,
+                                             provider: "apple", model: "apple.core3", inputs: "h1:1", promptVersion: 1,
+                                             madeAt: Seeds.Dates.d, how: .asked)
+        let first = RecordingSummary.ready(title: "First", overview: "One.", method: .structured, by: by)
+        let again = RecordingSummary.ready(title: "Again", overview: "Two.", method: .structured, by: by)
+        #expect(try h.store.writeReceivedSummary(first, ownerKey: owner, recordingID: rec, expected: nil))
+        let id = SyncRecordID(type: .receivedSummary, entityID: ReceivedSummaryID.id(ownerKey: owner, recordingID: rec))
+        let row = SyncRecordState(recordName: id.recordName, type: .receivedSummary, entityID: id.entityID, now: Seeds.Dates.d)
+        row.systemFields = Data([1])   // acknowledged by the server
+        h.context.insert(row)
+        try h.context.save()
+        #expect(!h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec), "the summary is still here")
+
+        try h.store.deleteReceivedSummary(ownerKey: owner, recordingID: rec)
+        #expect(row.pending == .none)
+        #expect(h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
+        #expect(try !h.store.writeReceivedSummary(again, ownerKey: owner, recordingID: rec, expected: nil))
+        #expect(try count(h, ReceivedSummary.self) == 0)
+
+        // A row that never knew the server is no delete.
+        row.systemFields = nil
+        row.baseHashes = [:]
+        #expect(!h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
+        #expect(try h.store.writeReceivedSummary(again, ownerKey: owner, recordingID: rec, expected: nil))
     }
 }
