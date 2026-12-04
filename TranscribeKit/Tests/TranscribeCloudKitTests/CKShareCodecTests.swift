@@ -104,6 +104,44 @@ struct CKShareCodecTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
+    @Test func eachRequestStagesItsOwnFilesAndRemovesOnlyThose() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let record = ShareCopyRecord.make(.recording(Self.recording), content: [
+            ShareKey.level: .string("transcript"), ShareKey.transcript: .asset(Data("words".utf8)),
+        ], writer: "w")
+        // Two writes to one zone in flight at once (the transport is an actor that suspends while CloudKit works).
+        let first = try #require(try codec.encode(record, zoneID: zoneID, batch: "one")["transcript"] as? CKAsset)
+        let second = try #require(try codec.encode(record, zoneID: zoneID, batch: "two")["transcript"] as? CKAsset)
+        let a = try #require(first.fileURL), b = try #require(second.fileURL)
+        #expect(a != b)
+        codec.removeOutgoing(zoneName: zoneID.zoneName, batch: "one")
+        #expect(!FileManager.default.fileExists(atPath: a.path))
+        #expect(FileManager.default.fileExists(atPath: b.path))   // the other request's file is still there to upload
+    }
+
+    @Test func aNewerFormatNeverFailsTheFetch() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        try FileManager.default.createDirectory(at: outgoing, withIntermediateDirectories: true)
+        let garbage = outgoing.appendingPathComponent("newer.bin")
+        try Data("not lzfse at all".utf8).write(to: garbage)
+        let id = CKRecord.ID(recordName: "xr.\(Self.recording.uuidString)", zoneID: zoneID)
+        // A later build's `xr.` (sv 2) with a transcript this build cannot read: decoded, without the transcript.
+        let newer = CKRecord(recordType: "SharedRecording", recordID: id)
+        newer["sv"] = NSNumber(value: 2)
+        newer["transcript"] = CKAsset(fileURL: garbage)
+        newer.encryptedValues["level"] = "transcript" as NSString
+        newer.encryptedValues["contentHash"] = "h2" as NSString
+        let decoded = try codec.decode(newer, keys: ShareFetchKeys.recipient)
+        #expect(decoded.sv == 2)
+        #expect(decoded.fields["transcript"] == nil)   // left out, not cleared
+        #expect(decoded.fields["level"] == .string("transcript") && decoded.contentHash == "h2")
+        // The same bytes on a record of this build's format still fail: a partial page never looks complete.
+        let known = CKRecord(recordType: "SharedRecording", recordID: id)
+        known["sv"] = NSNumber(value: 1)
+        known["transcript"] = CKAsset(fileURL: garbage)
+        #expect(throws: ShareTransportError.self) { try codec.decode(known, keys: ShareFetchKeys.recipient) }
+    }
+
     @Test func theSystemShareRecordAndAMissingSvDecode() throws {
         let share = CKShare(recordZoneID: zoneID)
         #expect(share.recordID.recordName == "cloudkit.zoneshare")
@@ -128,6 +166,22 @@ struct CKShareCodecTests {
         // No owner key is an asset.
         for type in ShareRecordType.allCases {
             for key in ShareFetchKeys.owner { #expect(CKShareCodec.kinds(type)[key] != .asset) }
+        }
+    }
+
+    /// Every fetch of the real transport takes its keys from `desiredKeys(for:)`: only an audio download asks for
+    /// `audio`, and the owner's diff asks for no asset at all.
+    @Test func theRealTransportsFetchesAskForAudioOnlyInADownload() {
+        typealias T = CloudKitShareTransport
+        #expect(T.desiredKeys(for: .ownedZone) == ShareFetchKeys.owner)
+        #expect(T.desiredKeys(for: .sharedZone) == ShareFetchKeys.recipient)
+        #expect(T.desiredKeys(for: .audioScalars) == ShareFetchKeys.recipient)
+        #expect(T.desiredKeys(for: .audioDownload) == ShareFetchKeys.audioDownload)
+        for kind in T.FetchKind.allCases {
+            #expect(T.desiredKeys(for: kind).contains("audio") == (kind == .audioDownload), "\(kind)")
+        }
+        for type in ShareRecordType.allCases {
+            for key in T.desiredKeys(for: .ownedZone) { #expect(CKShareCodec.kinds(type)[key] != .asset) }
         }
     }
 

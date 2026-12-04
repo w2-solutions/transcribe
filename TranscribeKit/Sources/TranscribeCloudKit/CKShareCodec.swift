@@ -18,7 +18,10 @@ public struct CKShareCodec: Sendable {
         case string, int, double, bytes, asset
     }
 
-    /// Where outgoing transcript asset files are written, one folder per zone; deleted after their send result.
+    /// Where outgoing transcript asset files are written: one folder per zone, and in it one folder per request
+    /// (`batch`), deleted after that request's results, so two writes to one zone in flight at once never delete each
+    /// other's files. The app passes `AppPaths.shareOutgoingDirectory` (file protection on the iPhone, emptied at
+    /// launch); the default is for tests.
     public let outgoingDirectory: URL
 
     public init(outgoingDirectory: URL = FileManager.default.temporaryDirectory
@@ -73,8 +76,8 @@ public struct CKShareCodec: Sendable {
     // MARK: Encode
 
     /// A new `CKRecord` with every key of the record's type set. Transcript bytes are compressed into
-    /// `<outgoing>/<zone>/<recordName>-<hash8>.lzfse`; the audio file goes as it is.
-    public func encode(_ record: ShareCopyRecord, zoneID: CKRecordZone.ID) throws -> CKRecord {
+    /// `<outgoing>/<zone>/<batch>/<recordName>-<hash8>.lzfse`; the audio file goes as it is.
+    public func encode(_ record: ShareCopyRecord, zoneID: CKRecordZone.ID, batch: String = "default") throws -> CKRecord {
         let type = record.type
         let ck = CKRecord(recordType: type.rawValue, recordID: CKRecord.ID(recordName: record.name.name, zoneID: zoneID))
         let kinds = Self.kinds(type)
@@ -86,7 +89,8 @@ public struct CKShareCodec: Sendable {
             }
             if kinds[key] == .asset {
                 switch value {
-                case .asset(let data): ck[key] = try writeAsset(data, recordName: record.name.name, zoneName: zoneID.zoneName)
+                case .asset(let data):
+                    ck[key] = try writeAsset(data, recordName: record.name.name, zoneName: zoneID.zoneName, batch: batch)
                 case .file(let url): ck[key] = CKAsset(fileURL: url)
                 default: ck[key] = nil
                 }
@@ -97,8 +101,8 @@ public struct CKShareCodec: Sendable {
         return ck
     }
 
-    func writeAsset(_ data: Data, recordName: String, zoneName: String) throws -> CKAsset {
-        let folder = outgoingDirectory.appendingPathComponent(zoneName, isDirectory: true)
+    func writeAsset(_ data: Data, recordName: String, zoneName: String, batch: String) throws -> CKAsset {
+        let folder = outgoingFolder(zoneName: zoneName, batch: batch)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let hash8 = SHA256.hash(data: data).prefix(4).map { String(format: "%02x", $0) }.joined()
         let url = folder.appendingPathComponent("\(recordName)-\(hash8).lzfse")
@@ -107,9 +111,14 @@ public struct CKShareCodec: Sendable {
         return CKAsset(fileURL: url)
     }
 
-    /// Removes a zone's outgoing asset files (after a write's results arrived).
-    public func removeOutgoing(zoneName: String) {
-        try? FileManager.default.removeItem(at: outgoingDirectory.appendingPathComponent(zoneName, isDirectory: true))
+    /// The folder one request's asset files are staged in.
+    public func outgoingFolder(zoneName: String, batch: String) -> URL {
+        outgoingDirectory.appendingPathComponent(zoneName, isDirectory: true).appendingPathComponent(batch, isDirectory: true)
+    }
+
+    /// Removes one request's outgoing asset files (after its results arrived); other requests' files stay.
+    public func removeOutgoing(zoneName: String, batch: String = "default") {
+        try? FileManager.default.removeItem(at: outgoingFolder(zoneName: zoneName, batch: batch))
     }
 
     static func object(_ value: ShareValue) -> (any __CKRecordObjCValue)? {
@@ -128,16 +137,23 @@ public struct CKShareCodec: Sendable {
     /// absent reads 1). The transcript asset is read and decompressed (inside the fetch's lifetime of the staged
     /// file); the audio asset is never read here (`downloadSharedAudio` moves it). The system share record and
     /// unknown types come through with no fields.
+    ///
+    /// `sv` is read first. A record of a newer format (`sv` above `ShareCopyRecord.schemaVersion`) never has its
+    /// assets read: its transcript key is left out (not `.null`), so a later encoding can never fail the page, and
+    /// the recipient keeps its old copy and marks it `newerFormat` (`sharing.md` "Applying a page"). Only an asset of
+    /// a format this build knows that cannot be read throws.
     public func decode(_ ck: CKRecord, keys: [String]) throws -> ShareFetchedRecord {
         var fields: [String: ShareValue] = [:]
         if let type = ShareRecordType(rawValue: ck.recordType) {
             let kinds = Self.kinds(type)
+            let sv = (ck[ShareKey.sv] as? NSNumber)?.int64Value ?? 1
+            let newer = sv > ShareCopyRecord.schemaVersion
             for key in keys {
                 guard let kind = kinds[key] else { continue }
                 if key == ShareKey.sv {
-                    fields[key] = .int((ck[key] as? NSNumber)?.int64Value ?? 1)
+                    fields[key] = .int(sv)
                 } else if kind == .asset {
-                    if key == ShareKey.audio { continue }
+                    if key == ShareKey.audio || newer { continue }
                     fields[key] = try Self.transcriptValue(ck[key] as? CKAsset)
                 } else {
                     fields[key] = Self.value(ck.encryptedValues[key], kind: kind) ?? .null
@@ -212,6 +228,7 @@ public struct CKShareCodec: Sendable {
     public static func transportError(_ error: any Error) -> ShareTransportError {
         if let mine = error as? ShareTransportError { return mine }
         if error is CancellationError { return .cancelled }
+        if let audio = error as? AudioTransferError { return audioTransportError(audio) }
         guard let ck = error as? CKError else {
             let ns = error as NSError
             return ns.domain == NSCocoaErrorDomain && ns.code == NSUserCancelledError ? .cancelled : .other(code: ns.code)
@@ -234,6 +251,24 @@ public struct CKShareCodec: Sendable {
         case .notAuthenticated, .accountTemporarilyUnavailable: return .noAccount
         case .operationCancelled: return .cancelled
         default: return .other(code: ck.code.rawValue)
+        }
+    }
+
+    /// An error of the audio helpers the share transport reuses (`CloudKitAudioTransfer.save`, `adopt`): a transfer
+    /// that ended with no result, or a staged file that vanished, is retryable, not a hard failure.
+    static func audioTransportError(_ error: AudioTransferError) -> ShareTransportError {
+        switch error {
+        case .noAccount: .noAccount
+        case .networkUnavailable: .networkUnavailable
+        case .quotaExceeded: .quotaExceeded
+        case .notFound: .notFound
+        case .tooLarge: .tooLarge
+        case .cancelled: .cancelled
+        case .zoneMissing: .zoneMissing
+        case .sourceChanged: .retryable(retryAfter: nil)
+        case .retryable(let after): .retryable(retryAfter: after)
+        case .indexMissing: .other(code: 0)
+        case .other(let code): .other(code: code)
         }
     }
 

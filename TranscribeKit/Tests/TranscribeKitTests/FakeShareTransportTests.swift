@@ -150,6 +150,91 @@ struct FakeShareTransportTests {
         #expect(fresh.complete && fresh.records.isEmpty)
     }
 
+    @Test func aFromNilFetchListsOnlyLiveRecordsAndNoDeletions() async throws {
+        try await sharedWithSam()
+        let gone = UUID(), kept = UUID()
+        let info = ShareCopyRecord.make(.info, content: [ShareKey.senderName: .string("Liam")], writer: "w-owner-A")
+        let copies = [gone, kept].map { ShareCopyRecord.make(.recording($0), content: [ShareKey.level: .string("summary")], writer: "w") }
+        _ = try await ownerDevice.write(zone, saves: [info] + copies, deletes: [])
+        _ = try await ownerDevice.write(zone, saves: [], deletes: [.recording(gone)])
+        // CloudKit reports no deletions to a fetch with no token: only the live records, and the caller tombstones
+        // what is not listed (a device that joins after a delete must not get a tombstone the real server never sends).
+        let fresh = try await ownedChanges()
+        #expect(fresh.complete && fresh.deletions.isEmpty)
+        #expect(Set(fresh.records.map(\.recordName)) == ["cloudkit.zoneshare", "info", "xr.\(kept.uuidString)"])
+        // Restarted from nil after an expired token: the same.
+        _ = try await ownerDevice.write(zone, saves: [], deletes: [.recording(kept)])
+        await cloud.expireSharedTokens(account: Self.owner)
+        let restarted = try await ownedChanges(since: fresh.token)
+        #expect(restarted.complete && restarted.deletions.isEmpty)
+        #expect(Set(restarted.records.map(\.recordName)) == ["cloudkit.zoneshare", "info"])
+        // The recipient's zone pages from nil: no deletion made before the fetch began, on any page; a delete made
+        // while the pages are still coming is reported.
+        let more = (0..<3).map { _ in UUID() }
+        _ = try await ownerDevice.write(zone, saves: more.map {
+            ShareCopyRecord.make(.recording($0), content: [ShareKey.level: .string("summary")], writer: "w")
+        }, deletes: [])
+        _ = try await ownerDevice.write(zone, saves: [], deletes: [.recording(more[0])])
+        await cloud.setSharedPageSize(1)
+        var token: ShareChangeToken?, live: [String] = [], deleted: [String] = [], first = true
+        while true {
+            let p = try await page(samDevice, since: token)
+            live += p.records.map(\.recordName)
+            deleted += p.deletions.map(\.recordName)
+            token = p.token
+            if first {
+                first = false
+                _ = try await ownerDevice.write(zone, saves: [], deletes: [.recording(more[2])])
+            }
+            if !p.moreComing { break }
+        }
+        #expect(!live.contains("xr.\(gone.uuidString)") && !live.contains("xr.\(more[0].uuidString)"))
+        #expect(deleted == ["xr.\(more[2].uuidString)"])
+        // The shared database from nil: the zones the account can read now, never a deletion.
+        await cloud.revoke(owner: Self.owner, zoneName: zone, participant: Self.sam)
+        let afterRevoke = try await databaseChanges(samSecondDevice)
+        #expect(afterRevoke.changed.isEmpty && afterRevoke.deleted.isEmpty)
+        await cloud.invite(owner: Self.owner, zoneName: zone, participant: Self.sam)
+        await cloud.acceptShare(participant: Self.sam, owner: Self.owner, zoneName: zone)
+        let other = ShareZoneName.zoneName(personID: UUID())
+        try await ownerDevice.ensureZone(other)
+        _ = try await ownerDevice.ensureZoneShare(other)
+        await cloud.invite(owner: Self.owner, zoneName: other, participant: Self.sam)
+        await cloud.acceptShare(participant: Self.sam, owner: Self.owner, zoneName: other)
+        await cloud.deleteShareZone(owner: Self.owner, zoneName: other)
+        let again = try await databaseChanges(samSecondDevice)
+        #expect(again.changed == [samZone] && again.deleted.isEmpty)
+    }
+
+    @Test func aWriteCanFailSomeRecordsAndSaveTheRest() async throws {
+        try await sharedWithSam()
+        let ids = (0..<4).map { _ in UUID() }
+        let copies = ids.map { ShareCopyRecord.make(.recording($0), content: [ShareKey.level: .string("summary")], writer: "w") }
+        _ = try await ownerDevice.write(zone, saves: [copies[3]], deletes: [])
+        let before = await cloud.shareZoneSequence(owner: Self.owner, zoneName: zone)
+        await cloud.failNextShareRecord("xr.\(ids[0].uuidString)", with: .retryable(retryAfter: nil))
+        await cloud.failNextShareRecord("xr.\(ids[1].uuidString)", with: .tooLarge)
+        await cloud.failNextShareRecord("xr.\(ids[3].uuidString)", with: .permissionFailure)
+        let results = try await ownerDevice.write(zone, saves: Array(copies[0...2]), deletes: [.recording(ids[3])])
+        #expect(results == [.recording(ids[0]): .failed(.retryable(retryAfter: nil)), .recording(ids[1]): .failed(.tooLarge),
+                            .recording(ids[2]): .saved, .recording(ids[3]): .failed(.permissionFailure)])
+        let stored = try #require(await cloud.shareRecords(owner: Self.owner, zoneName: zone))
+        #expect(stored["xr.\(ids[0].uuidString)"] == nil && stored["xr.\(ids[1].uuidString)"] == nil)
+        #expect(stored["xr.\(ids[2].uuidString)"] != nil && stored["xr.\(ids[3].uuidString)"] != nil)
+        #expect(await ownerDevice.recordsWritten == 2)
+        #expect(await ownerDevice.recordsDeleted == 0)
+        #expect(await cloud.shareZoneSequence(owner: Self.owner, zoneName: zone) == before + 1)
+        // Each failure is taken once: the same write again goes through.
+        #expect(try await ownerDevice.write(zone, saves: [copies[0]], deletes: []) == [.recording(ids[0]): .saved])
+        // A gone zone on one item fails the whole request, and nothing lands.
+        await cloud.failNextShareRecord("xr.\(ids[1].uuidString)", with: .zoneMissing)
+        let seq = await cloud.shareZoneSequence(owner: Self.owner, zoneName: zone)
+        await #expect(throws: ShareTransportError.zoneMissing) {
+            try await ownerDevice.write(zone, saves: [copies[1], copies[2]], deletes: [])
+        }
+        #expect(await cloud.shareZoneSequence(owner: Self.owner, zoneName: zone) == seq)
+    }
+
     @Test func writesNeedTheZoneStayUnderTheLimitAndTakeInjectedFailures() async throws {
         // No zone: the whole request fails.
         await #expect(throws: ShareTransportError.zoneMissing) {
@@ -198,9 +283,36 @@ struct FakeShareTransportTests {
         let readOnly = try await ownerDevice.setParticipantsReadOnly(zone)
         #expect(!readOnly.needsReadOnly)
         // A public permission removes pending participants (and is never repaired: it reads as changed outside).
+        // (Removed participants are covered by `aRemovedParticipantNeverCounts`.)
         await cloud.setPublicPermission(owner: Self.owner, zoneName: zone, .readOnly)
         let public_ = try #require(try await ownerDevice.shareStatus(zone))
         #expect(public_.isChangedOutside && public_.others.isEmpty)
+    }
+
+    @Test func aRemovedParticipantNeverCounts() async throws {
+        let owner = ShareParticipantInfo(role: .owner, acceptance: .accepted, permission: .readWrite)
+        let removed = ShareParticipantInfo(role: .privateUser, acceptance: .removed, permission: .readWrite)
+        let pending = ShareParticipantInfo(role: .privateUser, acceptance: .pending, permission: .readOnly)
+        let both = ShareStatus(url: nil, publicPermission: .none, participants: [owner, removed, pending])
+        #expect(both.others == [pending])
+        #expect(both.hasOthers && !both.isChangedOutside && !both.needsReadOnly && !both.anyAccepted)
+        let onlyRemoved = ShareStatus(url: nil, publicPermission: .none, participants: [owner, removed])
+        #expect(onlyRemoved.others.isEmpty && !onlyRemoved.hasOthers && !onlyRemoved.isChangedOutside)
+        // The fake can list a participant as removed, as CloudKit can: the owner still sees the entry, `others`
+        // does not, and the account that had accepted sees the zone deleted and can no longer read it.
+        try await sharedWithSam()
+        let a1 = try await databaseChanges(samDevice)
+        await cloud.invite(owner: Self.owner, zoneName: zone, participant: Self.priya)
+        await cloud.markParticipantRemoved(owner: Self.owner, zoneName: zone, participant: Self.sam)
+        let status = try #require(try await ownerDevice.shareStatus(zone))
+        #expect(status.participants.count == 3)
+        #expect(status.others.count == 1 && status.hasOthers && !status.isChangedOutside)
+        let a2 = try await databaseChanges(samDevice, since: a1.token)
+        #expect(a2.deleted == [SharedZoneDeletion(zone: samZone, reason: .deleted)])
+        #expect(try await samDevice.fetchSharedZone(samZone, since: nil) == .zoneMissing)
+        await #expect(throws: ShareAcceptError.unavailable) {
+            try await samDevice.accept(.fake(ownerAccount: Self.owner, zoneName: zone))
+        }
     }
 
     @Test func listingAndThePersonCheckReadTheRightZones() async throws {
@@ -232,6 +344,18 @@ struct FakeShareTransportTests {
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let audio = SharedAudioFile(url: file, bytes: 1_000, sha256: sha, format: "aac16kMono", duration: 61.5)
         let record = ShareProjector.audioRecord(recordingID: Self.recording, audio: audio, writer: "w-owner-A")
+        // The quota counts the audio file itself (sent as a file), so an upload past it is refused.
+        await cloud.setShareQuota(bytes: 500)
+        await #expect(throws: ShareTransportError.quotaExceeded) {
+            try await ownerDevice.uploadAudio(zone, record: record, options: Self.asked) { _ in }
+        }
+        await cloud.setShareQuota(bytes: nil)
+        // A failure injected for the record fails that upload only.
+        await cloud.failNextShareRecord(record.name.name, with: .retryable(retryAfter: 15))
+        await #expect(throws: ShareTransportError.retryable(retryAfter: 15)) {
+            try await ownerDevice.uploadAudio(zone, record: record, options: Self.asked) { _ in }
+        }
+        #expect(await cloud.shareRecords(owner: Self.owner, zoneName: zone)?[record.name.name] == nil)
         #expect(try await ownerDevice.uploadAudio(zone, record: record, options: Self.asked) { _ in } == .uploaded)
         // A second upload (another owner device) is adopted, never overwritten; its answer has no audio.
         let other = ShareProjector.audioRecord(recordingID: Self.recording, audio: audio, writer: "w-owner-B")
@@ -295,6 +419,15 @@ struct FakeShareTransportTests {
             == "https://www.icloud.com/share/0abcDEF#Transcribe_recordings")
         #expect(ShareInvitation.link(in: "Open <https://www.icloud.com/share/0x1> please")?.absoluteString
             == "https://www.icloud.com/share/0x1")
+        // Sentence punctuation, brackets and quotes around the link are not part of it.
+        let bare = "https://www.icloud.com/share/0abcDEF"
+        for text in ["Here it is: \(bare).", "(\(bare))", "[\(bare)]", "\(bare), thanks", "\u{201C}\(bare)\u{201D}",
+                     "'\(bare)'", "Is it \(bare)?", "\(bare)!"] {
+            #expect(ShareInvitation.link(in: text)?.absoluteString == bare, "\(text)")
+        }
+        #expect(ShareInvitation.link(in: "See \(bare)#Transcribe_recordings.")?.absoluteString
+            == "\(bare)#Transcribe_recordings")
+        #expect(ShareInvitation.link(in: "https://www.icloud.com/share/.") == nil)
         #expect(ShareInvitation.link(in: "https://www.icloud.com/share/") == nil)
         #expect(ShareInvitation.link(in: "https://www.icloud.com/photos/0abc") == nil)
         #expect(ShareInvitation.link(in: "http://www.icloud.com/share/0abc") == nil)
@@ -333,9 +466,15 @@ struct FakeShareTransportTests {
         // A pending participant's feed never lists the zone.
         let priyaDevice = FakeShareTransport(cloud: cloud, account: Self.priya)
         #expect(try await databaseChanges(priyaDevice).changed.isEmpty)
+        // A deletion reason this build does not know is reported as unknown, which never removes by itself.
+        await cloud.reportSharedZoneDeleted(account: Self.sam, owner: Self.owner, zoneName: zone, reason: .unknown)
+        let b5 = try await databaseChanges(samSecondDevice, since: b4.token)
+        #expect(b5.deleted == [SharedZoneDeletion(zone: samZone, reason: .unknown)])
+        #expect(!SharedZoneDeletionReason.unknown.removes && !SharedZoneDeletionReason.encryptedDataReset.removes)
+        #expect(SharedZoneDeletionReason.deleted.removes && SharedZoneDeletionReason.purged.removes)
         // Expired tokens say so.
         await cloud.expireSharedTokens(account: Self.sam)
-        #expect(try await samSecondDevice.fetchSharedDatabase(since: b4.token) == .tokenExpired)
+        #expect(try await samSecondDevice.fetchSharedDatabase(since: b5.token) == .tokenExpired)
         // A probe that cannot reach the server is unknown, never gone.
         await cloud.setNetworkDown(true)
         #expect(await samDevice.probeSharedZone(samZone) == .unknown)
@@ -374,6 +513,14 @@ struct FakeShareTransportTests {
         #expect(await !samDevice.allFetchedKeys.contains(ShareKey.audio))
         await cloud.expireSharedTokens(account: Self.sam)
         #expect(try await samDevice.fetchSharedZone(samZone, since: p.token) == .tokenExpired)
+    }
+
+    /// With CloudKit a zone's owner key equals its owner's account hash; the fakes' account hash is the raw account
+    /// string (as `FakeTransport`'s), so the owner key is SHA-256 of it (`FakeShareTransport`'s doc).
+    @Test func theFakesOwnerKeyIsTheHashOfTheAccount() async throws {
+        #expect(await ownerDevice.accountHash() == Self.owner)
+        #expect(samZone.ownerKey == SharedZoneID.ownerKey(ownerName: Self.owner))
+        #expect(samZone.ownerKey != Self.owner)
     }
 
     @Test func theHookRunsAfterTheCloudHandledARequestAndSubscriptionsAreCounted() async throws {

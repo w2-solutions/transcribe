@@ -43,12 +43,45 @@ public actor CloudKitShareTransport: ShareTransport {
 
     // MARK: Account
 
+    /// nil unless the account is available and its user record id can be read now. There is no fallback to a hash
+    /// cached earlier (the `Library` transport's is written only while sync runs, and receiving needs no sync switch):
+    /// a cached hash can belong to an account signed out since, and sharing state is scoped by it. nil reads as
+    /// signed out, which fetches nothing and removes nothing; the next fetch asks again.
     public func accountHash() async -> String? {
         guard let container = try? openContainer() else { return nil }
-        guard (try? await container.accountStatus()) == .available else { return nil }
-        let key = "sync.cloudkit.accountHash.\(identifier)"
-        if let id = try? await container.userRecordID() { return AccountObserver.hash(id) }
-        return UserDefaults.standard.string(forKey: key)
+        let available = (try? await container.accountStatus()) == .available
+        let id = available ? try? await container.userRecordID() : nil
+        return Self.accountHash(available: available, userRecordID: id)
+    }
+
+    static func accountHash(available: Bool, userRecordID: CKRecord.ID?) -> String? {
+        guard available, let userRecordID else { return nil }
+        return AccountObserver.hash(userRecordID)
+    }
+
+    // MARK: Desired keys
+
+    /// The kinds of request that fetch share-zone records.
+    enum FetchKind: CaseIterable {
+        /// The owner's diff of their own zone.
+        case ownedZone
+        /// The recipient's zone pages.
+        case sharedZone
+        /// The scalars of an `xa.` already there (a create-only upload that met one).
+        case audioScalars
+        /// The recipient's audio download by id.
+        case audioDownload
+    }
+
+    /// The `desiredKeys` of every request of `kind`: every fetch here takes its keys from this function, so no fetch
+    /// but an audio download asks for `audio` (`sharing.md`, the written exception to "no asset in a custom zone").
+    static func desiredKeys(for kind: FetchKind) -> [String] {
+        switch kind {
+        case .ownedZone: ShareFetchKeys.owner
+        case .sharedZone: ShareFetchKeys.recipient
+        case .audioScalars: ShareFetchKeys.recipient
+        case .audioDownload: ShareFetchKeys.audioDownload
+        }
     }
 
     // MARK: Owner
@@ -151,7 +184,7 @@ public actor CloudKitShareTransport: ShareTransport {
                 do {
                     page = try await database.configuredWith(configuration: Self.configuration(nil),
                                                              group: Self.group("share-owned-fetch")) { db in
-                        try await db.recordZoneChanges(inZoneWith: zoneID, since: from, desiredKeys: ShareFetchKeys.owner)
+                        try await db.recordZoneChanges(inZoneWith: zoneID, since: from, desiredKeys: Self.desiredKeys(for: .ownedZone))
                     }
                 } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
                     return .zoneMissing
@@ -166,7 +199,7 @@ public actor CloudKitShareTransport: ShareTransport {
                 }
                 for (_, result) in page.modificationResultsByID {
                     let record = try result.get().record
-                    records[record.recordID.recordName] = try codec.decode(record, keys: ShareFetchKeys.owner)
+                    records[record.recordID.recordName] = try codec.decode(record, keys: Self.desiredKeys(for: .ownedZone))
                     deletions.removeValue(forKey: record.recordID.recordName)
                 }
                 for deletion in page.deletions {
@@ -192,9 +225,11 @@ public actor CloudKitShareTransport: ShareTransport {
         guard !saves.isEmpty || !deletes.isEmpty else { return [:] }
         let zoneID = CKShareCodec.ownedZoneID(zoneName)
         let codec = self.codec
-        defer { codec.removeOutgoing(zoneName: zoneName) }
+        // This request's own staging folder: another write to the zone may be in flight while this one waits.
+        let batch = UUID().uuidString
+        defer { codec.removeOutgoing(zoneName: zoneName, batch: batch) }
         return try await run("share write \(zoneName)", group: "share-write") {
-            let records = try saves.map { try codec.encode($0, zoneID: zoneID) }
+            let records = try saves.map { try codec.encode($0, zoneID: zoneID, batch: batch) }
             let deleteIDs = deletes.map { CKRecord.ID(recordName: $0.name, zoneID: zoneID) }
             let result = try await database.configuredWith(configuration: Self.configuration(nil),
                                                            group: Self.group("share-write", quantity: saves.count + deletes.count)) { db in
@@ -252,12 +287,12 @@ public actor CloudKitShareTransport: ShareTransport {
                 return .uploaded
             case .failure(let error) where (error as? CKError)?.code == .serverRecordChanged:
                 if let server = (error as? CKError)?.serverRecord {
-                    return .alreadyThere(try codec.decode(server, keys: ShareFetchKeys.recipient))
+                    return .alreadyThere(try codec.decode(server, keys: Self.desiredKeys(for: .audioScalars)))
                 }
                 let outcome = await CloudKitAudioTransfer.fetch(
-                    [ck.recordID], desiredKeys: ShareFetchKeys.recipient, in: database,
+                    [ck.recordID], desiredKeys: Self.desiredKeys(for: .audioScalars), in: database,
                     configuration: Self.configuration(nil), group: Self.group("share-audio-upload")
-                ) { try codec.decode($0, keys: ShareFetchKeys.recipient) }
+                ) { try codec.decode($0, keys: Self.desiredKeys(for: .audioScalars)) }
                 guard case .success(let existing)? = outcome.results[ck.recordID] else {
                     throw ShareTransportError.retryable(retryAfter: nil)
                 }
@@ -413,12 +448,7 @@ public actor CloudKitShareTransport: ShareTransport {
                     let id = SharedZoneID(zoneName: d.zoneID.zoneName, ownerName: d.zoneID.ownerName)
                     guard ShareZoneName.isShareZone(id.zoneName) else { continue }
                     changed.removeValue(forKey: id)
-                    let reason: SharedZoneDeletionReason = switch d.reason {
-                    case .purged: .purged
-                    case .encryptedDataReset: .encryptedDataReset
-                    default: .deleted
-                    }
-                    deleted[id] = SharedZoneDeletion(zone: id, reason: reason)
+                    deleted[id] = SharedZoneDeletion(zone: id, reason: Self.deletionReason(d.reason))
                 }
                 since = page.changeToken
                 if !page.moreComing { break }
@@ -429,6 +459,17 @@ public actor CloudKitShareTransport: ShareTransport {
             return .changes(SharedDatabaseChanges(changed: changed.sorted { $0.value < $1.value }.map(\.key),
                                                   deleted: deleted.values.sorted { $0.zone.logName < $1.zone.logName },
                                                   token: ShareChangeToken(data: data)))
+        }
+    }
+
+    /// Only CloudKit's own `.deleted` and `.purged` are removals; a reason a later SDK adds is `.unknown`, which never
+    /// removes anything by itself.
+    static func deletionReason(_ reason: CKDatabase.DatabaseChange.Deletion.Reason) -> SharedZoneDeletionReason {
+        switch reason {
+        case .deleted: .deleted
+        case .purged: .purged
+        case .encryptedDataReset: .encryptedDataReset
+        @unknown default: .unknown
         }
     }
 
@@ -443,7 +484,7 @@ public actor CloudKitShareTransport: ShareTransport {
                 page = try await database.configuredWith(configuration: Self.configuration(nil),
                                                          group: Self.group("shared-zone")) { db in
                     try await db.recordZoneChanges(inZoneWith: zoneID, since: token.flatMap(Self.unarchive),
-                                                   desiredKeys: ShareFetchKeys.recipient)
+                                                   desiredKeys: Self.desiredKeys(for: .sharedZone))
                 }
             } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
                 return .zoneMissing
@@ -452,7 +493,7 @@ public actor CloudKitShareTransport: ShareTransport {
             }
             // Any record that cannot be read fails the page: a partial page must never look complete.
             let records = try page.modificationResultsByID.values.map { result in
-                try codec.decode(result.get().record, keys: ShareFetchKeys.recipient)
+                try codec.decode(result.get().record, keys: Self.desiredKeys(for: .sharedZone))
             }.sorted { $0.recordName < $1.recordName }
             let deletions = page.deletions.map {
                 ShareFetchedDeletion(recordName: $0.recordID.recordName, recordType: $0.recordType)
@@ -501,23 +542,19 @@ public actor CloudKitShareTransport: ShareTransport {
         return try await run("shared audio download \(zone.logName)/\(recordID.recordName)", group: "shared-audio") {
             let configuration = Self.configuration(options)
             let outcome = await CloudKitAudioTransfer.fetch(
-                [recordID], desiredKeys: ShareFetchKeys.audioDownload, in: database, configuration: configuration,
+                [recordID], desiredKeys: Self.desiredKeys(for: .audioDownload), in: database, configuration: configuration,
                 group: Self.group("shared-audio", receive: CKAudioCodec.transferSize(options.expectedBytes),
                                   configuration: configuration),
                 progress: progress
             ) { record -> SharedAudioDownload in
                 // Inside the per-record block: the staged asset file may be gone once the operation ends.
-                let fields = try codec.decode(record, keys: ShareFetchKeys.audioDownload).fields
+                let fields = try codec.decode(record, keys: Self.desiredKeys(for: .audioDownload)).fields
                 let download = SharedAudioDownload(
                     bytes: fields[ShareKey.bytes]?.int ?? -1, sha256: fields[ShareKey.sha256]?.string ?? "",
                     format: fields[ShareKey.format]?.string ?? "",
                     duration: { if case .double(let d)? = fields[ShareKey.duration] { d } else { 0 } }())
-                do {
-                    try CloudKitAudioTransfer.adopt(asset: record[ShareKey.audio] as? CKAsset, to: destination)
-                } catch let error as AudioTransferError {
-                    throw error == .retryable(retryAfter: nil) ? ShareTransportError.retryable(retryAfter: nil)
-                        : ShareTransportError.other(code: 0)
-                }
+                // Its `AudioTransferError`s are mapped by `CKShareCodec.transportError` (a vanished file retries).
+                try CloudKitAudioTransfer.adopt(asset: record[ShareKey.audio] as? CKAsset, to: destination)
                 try Self.verify(destination, against: download)
                 return download
             }
@@ -647,8 +684,22 @@ public actor CloudKitShareTransport: ShareTransport {
         try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: token.data)
     }
 
+    /// A CloudKit error's code, and for a partial failure each item's code, named only when the item is a record or
+    /// zone id. Share metadata and accept operations key their items by share URL or `CKShare.Metadata`, which must
+    /// never reach the log (`sharing.md` "Logging"): such an item is written as `item`.
     static func detail(_ error: any Error) -> String {
-        error is CKError ? " (\(CloudKitTransport.describe(error)))" : ""
+        guard let ck = error as? CKError else { return "" }
+        var text = "CKError \(ck.code.rawValue) \(CloudKitTransport.codeName(ck.code))"
+        if let after = ck.retryAfterSeconds { text += " retryAfter=\(after)s" }
+        if let partial = ck.partialErrorsByItemID, !partial.isEmpty {
+            let items = partial.prefix(20).map { key, value -> String in
+                let name = (key as? CKRecord.ID)?.recordName ?? (key as? CKRecordZone.ID)?.zoneName ?? "item"
+                let code = (value as? CKError).map { "\($0.code.rawValue) \(CloudKitTransport.codeName($0.code))" } ?? "?"
+                return "\(name)=\(code)"
+            }
+            text += " partial[\(partial.count)]: " + items.sorted().joined(separator: ", ")
+        }
+        return " (\(text))"
     }
 }
 

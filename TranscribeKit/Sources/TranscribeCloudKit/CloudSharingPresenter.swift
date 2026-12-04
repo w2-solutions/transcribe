@@ -34,28 +34,59 @@ import AppKit
         return failed ? .failed : .cancelled
     }
 
+    /// Whether a controller whose view just disappeared has left for good (so the wait ends): it is being dismissed,
+    /// it was moved out of a parent, or it is no longer what its presenter presents (its presenter, or one further
+    /// up, was dismissed with it). Not when a sheet it presented (Messages, Mail) covers it: it is still presented.
+    nonisolated static func isGone(isBeingDismissed: Bool, isMovingFromParent: Bool, hasPresenter: Bool,
+                                   isPresenterPresentingIt: Bool) -> Bool {
+        isBeingDismissed || isMovingFromParent || !hasPresenter || !isPresenterPresentingIt
+    }
+
+    /// The view controller to present from: the topmost one presented above `start` (`next` gives what each
+    /// presents), so a sheet already up never makes UIKit refuse the presentation.
+    nonisolated static func topmost<T: AnyObject>(from start: T, next: (T) -> T?) -> T {
+        var top = start
+        while let above = next(top), above !== top { top = above }
+        return top
+    }
+
     private func container() -> CKContainer? {
         guard AccountObserver.hasContainerEntitlement(containerIdentifier) else { return nil }
         return CKContainer(identifier: containerIdentifier)
     }
 
     #if os(iOS)
-    /// Presents the system UI from `presenter` and returns when it is dismissed.
+    /// Presents the system UI from the topmost view controller above `presenter` (a sheet may be up) and returns when
+    /// it is dismissed. Always returns: `.failed` when the presenter is not in a window or UIKit did not present the
+    /// controller, and `.cancelled` (the controller dismissed) when the awaiting task is cancelled.
     public func present(_ handle: SystemShareHandle, from presenter: UIViewController) async -> InviteOutcome {
         guard let share = handle.platformHandle as? CKShare, let container = container() else { return .failed }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<InviteOutcome, Never>) in
-            let delegate = PhoneDelegate()
-            let key = ObjectIdentifier(delegate)
-            delegate.finish = { [weak self] outcome in
-                self?.open[key] = nil
-                continuation.resume(returning: outcome)
+        let top = Self.topmost(from: presenter) { $0.presentedViewController.flatMap { $0.isBeingDismissed ? nil : $0 } }
+        guard top.viewIfLoaded?.window != nil else { return .failed }
+        let delegate = PhoneDelegate()
+        let key = ObjectIdentifier(delegate)
+        let controller = ObservedSharingController(share: share, container: container)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<InviteOutcome, Never>) in
+                delegate.finish = { [weak self] outcome in
+                    self?.open[key] = nil
+                    continuation.resume(returning: outcome)
+                }
+                open[key] = delegate
+                controller.availablePermissions = [.allowPrivate, .allowReadOnly]
+                controller.delegate = delegate
+                controller.onGone = { [weak delegate] in delegate?.done() }
+                if Task.isCancelled { delegate.done(); return }
+                top.present(controller, animated: true) { [weak controller, weak delegate] in
+                    // UIKit refuses quietly (already presenting, no window): nothing would ever dismiss it.
+                    if controller?.presentingViewController == nil { delegate?.failed = true; delegate?.done() }
+                }
             }
-            open[key] = delegate
-            let controller = ObservedSharingController(share: share, container: container)
-            controller.availablePermissions = [.allowPrivate, .allowReadOnly]
-            controller.delegate = delegate
-            controller.onGone = { [weak delegate] in delegate?.done() }
-            presenter.present(controller, animated: true)
+        } onCancel: {
+            Task { @MainActor in
+                if controller.presentingViewController != nil { controller.dismiss(animated: true) }
+                delegate.done()
+            }
         }
     }
 
@@ -78,12 +109,17 @@ import AppKit
         }
     }
 
-    /// Says when it is dismissed (not when the Messages or Mail sheet covers it).
+    /// Says when it is gone for good (`isGone`), not when the Messages or Mail sheet covers it.
     final class ObservedSharingController: UICloudSharingController {
         var onGone: (() -> Void)?
         override func viewDidDisappear(_ animated: Bool) {
             super.viewDidDisappear(animated)
-            if isBeingDismissed || presentingViewController == nil { onGone?() }
+            let presenter = presentingViewController
+            if CloudSharingPresenter.isGone(isBeingDismissed: isBeingDismissed, isMovingFromParent: isMovingFromParent,
+                                            hasPresenter: presenter != nil,
+                                            isPresenterPresentingIt: presenter?.presentedViewController === self) {
+                onGone?()
+            }
         }
     }
     #elseif os(macOS)

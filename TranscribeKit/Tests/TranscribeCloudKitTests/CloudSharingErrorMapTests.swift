@@ -47,6 +47,56 @@ struct CloudSharingErrorMapTests {
         #expect(!ShareTransportError.zoneMissing.isTransient && !ShareTransportError.permissionFailure.isTransient)
     }
 
+    /// The audio helpers the share transport reuses throw `AudioTransferError`: an operation that ended with no
+    /// result, or a staged file that vanished, retries; nothing of it becomes a hard `.other`.
+    @Test func audioHelperErrorsKeepTheirMeaning() {
+        let map = CKShareCodec.transportError
+        #expect(map(AudioTransferError.retryable(retryAfter: nil)) == .retryable(retryAfter: nil))
+        #expect(map(AudioTransferError.retryable(retryAfter: 5)) == .retryable(retryAfter: 5))
+        #expect(map(AudioTransferError.retryable(retryAfter: nil)).isTransient)
+        #expect(map(AudioTransferError.sourceChanged) == .retryable(retryAfter: nil))
+        #expect(map(AudioTransferError.networkUnavailable) == .networkUnavailable)
+        #expect(map(AudioTransferError.quotaExceeded) == .quotaExceeded)
+        #expect(map(AudioTransferError.zoneMissing) == .zoneMissing)
+        #expect(map(AudioTransferError.notFound) == .notFound)
+        #expect(map(AudioTransferError.tooLarge) == .tooLarge)
+        #expect(map(AudioTransferError.cancelled) == .cancelled)
+        #expect(map(AudioTransferError.noAccount) == .noAccount)
+        #expect(map(AudioTransferError.other(code: 7)) == .other(code: 7))
+    }
+
+    @Test func onlyDeletedAndPurgedZonesAreRemovals() {
+        #expect(CloudKitShareTransport.deletionReason(.deleted) == .deleted)
+        #expect(CloudKitShareTransport.deletionReason(.purged) == .purged)
+        #expect(CloudKitShareTransport.deletionReason(.encryptedDataReset) == .encryptedDataReset)
+        #expect(!CloudKitShareTransport.deletionReason(.encryptedDataReset).removes)
+    }
+
+    /// Share metadata and accept operations key their partial errors by share URL or metadata: the log detail names
+    /// only record and zone ids, never the link.
+    @Test func errorDetailsNeverCarryALink() {
+        let url = URL(string: "https://www.icloud.com/share/0secretLINK")!
+        let partial = CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: [
+            url as NSURL: Self.ck(.unknownItem),
+            CKRecord.ID(recordName: "xr.B0000000-0000-4000-8000-00000000000B"): Self.ck(.zoneBusy),
+        ] as [AnyHashable: Any]])
+        let detail = CloudKitShareTransport.detail(partial)
+        #expect(!detail.contains("0secretLINK") && !detail.contains("icloud.com"))
+        #expect(detail.contains("item=11 unknownItem"))
+        #expect(detail.contains("xr.B0000000-0000-4000-8000-00000000000B=23 zoneBusy"))
+        #expect(CloudKitShareTransport.detail(URLError(.notConnectedToInternet)).isEmpty)
+    }
+
+    /// No readable user record id means no account: never a hash cached earlier, which may be another account's.
+    @Test func anUnreadableAccountIsNoAccount() {
+        let id = CKRecord.ID(recordName: "_abc123")
+        #expect(CloudKitShareTransport.accountHash(available: true, userRecordID: id) == AccountObserver.hash(id))
+        #expect(CloudKitShareTransport.accountHash(available: true, userRecordID: id)
+            == SharedZoneID.ownerKey(ownerName: "_abc123"))   // the owner key recipients derive
+        #expect(CloudKitShareTransport.accountHash(available: true, userRecordID: nil) == nil)
+        #expect(CloudKitShareTransport.accountHash(available: false, userRecordID: id) == nil)
+    }
+
     @Test func acceptErrorsUseTheSheetsWords() {
         let map = CKShareCodec.acceptError
         #expect(map(Self.ck(.notAuthenticated)) == .notSignedIn)
@@ -82,6 +132,21 @@ struct CloudSharingErrorMapTests {
         #expect(outcome(true, false, true) == .saved)
         #expect(outcome(false, false, true) == .failed)
         #expect(outcome(false, false, false) == .cancelled)
+    }
+
+    /// The iOS controller's wait ends whenever it has left for good, never while a sheet it presented covers it.
+    @Test func theSharingControllerIsGoneOnlyWhenNoLongerPresented() {
+        let gone = CloudSharingPresenter.isGone
+        #expect(!gone(false, false, true, true))   // covered by Messages or Mail: still presented
+        #expect(gone(true, false, true, true))     // dismissed
+        #expect(gone(false, true, true, true))     // moved out of a parent
+        #expect(gone(false, false, false, false))  // its presenter is gone
+        #expect(gone(false, false, true, false))   // its presenter was dismissed with it
+        // It is presented from the topmost controller, so a sheet already up never makes UIKit refuse.
+        final class Node { var above: Node?; init(_ above: Node? = nil) { self.above = above } }
+        let sheet = Node(), root = Node(Node(sheet))
+        #expect(CloudSharingPresenter.topmost(from: root) { $0.above } === sheet)
+        #expect(CloudSharingPresenter.topmost(from: sheet) { $0.above } === sheet)
     }
 
     @Test func withoutAnEntitlementNothingTouchesCloudKit() async throws {

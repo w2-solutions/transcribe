@@ -4,8 +4,15 @@ import TranscribeKit
 
 /// One device's sharing connection to a `FakeCloud` (`FakeCloud+Sharing.swift`), behaving as `CloudKitShareTransport`
 /// does: the owner's zones in its account's private database, other people's zones through its account's shared
-/// database. It counts what it writes, deletes, uploads and downloads, and records every fetch's `desiredKeys`, so
-/// tests can prove that no fetch outside an audio download asks for `audio`.
+/// database. It counts what it writes, deletes, uploads and downloads, and logs the `desiredKeys` it sends the fake
+/// cloud for each fetch (`ShareFetchKeys`; the cloud returns only those keys). That log shows which kinds of fetch a
+/// coordinator made (no audio outside an audio download); what the real transport asks is pinned separately
+/// (`CloudKitShareTransport.desiredKeys(for:)` and its test).
+///
+/// Its account hash is the raw account string, as `FakeTransport`'s is, so a device's two fake transports agree. With
+/// CloudKit the hash is SHA-256 of the user record name, which equals `SharedZoneID.ownerKey` of that account's zones;
+/// here a zone's `ownerKey` is SHA-256 of the account string instead. A test that compares an owner key with an
+/// account hash must use `SharedZoneID.ownerKey(ownerName:)` of the account, never `accountHash()` itself.
 public actor FakeShareTransport: ShareTransport {
     /// The most saves and deletes one write may carry (the owner writes at most 200 per request; more is
     /// `.tooLarge`, as CloudKit's `limitExceeded`).

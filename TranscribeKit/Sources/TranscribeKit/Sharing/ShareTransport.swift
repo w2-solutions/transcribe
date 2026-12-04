@@ -17,7 +17,9 @@ public struct SharedZoneID: Hashable, Sendable, Codable {
     public init(zoneName: String, ownerName: String) { self.zoneName = zoneName; self.ownerName = ownerName }
 
     /// SHA-256 (hex) of the owner's user record name: the owner key `SharedSender` and `ReceivedSummary` are keyed by,
-    /// equal to the owner's own account hash.
+    /// equal to the owner's own account hash with `CloudKitShareTransport`. Not with the fakes: their account hash is
+    /// the raw account string (as `FakeTransport`'s), so a fake owner key is SHA-256 of the owner's account hash.
+    /// Code that compares the two must say so in its tests (`FakeShareTransport`).
     public var ownerKey: String { Self.ownerKey(ownerName: ownerName) }
 
     public static func ownerKey(ownerName: String) -> String {
@@ -161,6 +163,13 @@ public struct OwnedShareZone: Sendable, Equatable {
 /// Why a zone left the participant's shared database.
 public enum SharedZoneDeletionReason: String, Sendable, Equatable {
     case deleted, purged, encryptedDataReset
+    /// A reason this build does not know (a later OS's): never removes anything by itself. Handled as
+    /// `encryptedDataReset` (refetch the zone; a probe or a complete from-nil fetch decides).
+    case unknown
+
+    /// Whether this signal alone removes the sender and their copies (`sharing.md` "Only explicit server signals
+    /// remove").
+    public var removes: Bool { self == .deleted || self == .purged }
 }
 
 public struct SharedZoneDeletion: Sendable, Equatable {
@@ -372,8 +381,11 @@ public struct SystemShareHandle: Sendable {
     }
 }
 
-/// The keys each kind of share-zone fetch asks for (`desiredKeys`), the same for the real transport and the fake, so a
-/// test of the fake proves what the real one asks.
+/// The keys each kind of share-zone fetch asks for (`desiredKeys`). `CloudKitShareTransport.desiredKeys(for:)` picks
+/// one of these sets for every request it makes, and `CKShareCodecTests` pins that function; the fake transport sends
+/// the same sets to the fake cloud. A test of the fake therefore shows which kind of fetch a coordinator asked for
+/// (never an audio download outside one), not what the real transport sends: that is pinned only by the real
+/// transport's own function and its test.
 public enum ShareFetchKeys {
     /// The owner's diff (`sharing.md` "Per person P", step 3): never an asset.
     public static let owner: [String] = [ShareKey.contentHash, ShareKey.level, ShareKey.pv, ShareKey.sv, ShareKey.writer]

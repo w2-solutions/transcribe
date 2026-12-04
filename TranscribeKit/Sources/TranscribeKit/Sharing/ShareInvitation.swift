@@ -39,17 +39,22 @@ public struct ShareInvitation: Sendable {
     public static let linkPrefix = "https://www.icloud.com/share/"
 
     /// The share link in pasted text: the first `https://www.icloud.com/share/…` URL, surrounding spaces and line
-    /// breaks ignored, nothing after the link's own characters; nil when there is none (the paste sheet then says
-    /// "That isn't a Transcribe invitation link."). Whether it is a Transcribe share is only known once its metadata
-    /// is fetched.
+    /// breaks ignored, nothing after the link's own characters (a sentence's closing `.`, `,`, `)` or quote is not
+    /// part of it); nil when there is none (the paste sheet then says "That isn't a Transcribe invitation link.").
+    /// Whether it is a Transcribe share is only known once its metadata is fetched.
     public static func link(in text: String) -> URL? {
         guard let start = text.range(of: linkPrefix, options: .caseInsensitive) else { return nil }
         let rest = text[start.lowerBound...]
         let end = rest.firstIndex { $0.isWhitespace || $0 == "<" || $0 == ">" || $0 == "\"" } ?? rest.endIndex
-        let candidate = String(rest[..<end])
+        var candidate = String(rest[..<end])
+        while let last = candidate.last, trailingPunctuation.contains(last) { candidate.removeLast() }
         guard candidate.count > linkPrefix.count, let url = URL(string: candidate), url.scheme == "https",
               url.host?.lowercased() == "www.icloud.com", url.path.lowercased().hasPrefix("/share/"),
               url.path.count > "/share/".count else { return nil }
         return url
     }
+
+    /// Characters a pasted share link never ends with: sentence punctuation, closing brackets and quotes.
+    static let trailingPunctuation: Set<Character> = [".", ",", ";", ":", "!", "?", ")", "]", "}", "'", "\u{2019}",
+                                                      "\u{201D}", "\u{00BB}"]
 }

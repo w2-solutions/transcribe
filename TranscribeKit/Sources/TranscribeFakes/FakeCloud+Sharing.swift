@@ -86,6 +86,21 @@ extension FakeCloud {
         markShared(owner: owner, zoneName: zoneName, accounts: [account])
     }
 
+    /// The participant stays on the share listed as removed (CloudKit's `.removed` acceptance), as CloudKit can
+    /// report someone who left or was removed, instead of dropping the entry: the owner's `ShareStatus` lists them,
+    /// `others` leaves them out, and an account that had accepted sees the zone deleted.
+    public func markParticipantRemoved(owner: String, zoneName: String, participant account: String) {
+        guard var zone = sharing.zones[owner]?[zoneName], var share = zone.share,
+              let p = share.participants[account], p.acceptance != .removed else { return }
+        share.participants[account]?.acceptance = .removed
+        zone.share = share
+        touchShareRecord(&zone)
+        sharing.zones[owner]?[zoneName] = zone
+        if p.acceptance == .accepted {
+            markSharedDeleted(owner: owner, zoneName: zoneName, accounts: [account], reason: .deleted)
+        }
+    }
+
     /// The participant leaves (deletes the share from their shared database): every device of `account` sees the
     /// zone deleted.
     public func leaveShare(participant account: String, owner: String, zoneName: String) {
@@ -131,17 +146,33 @@ extension FakeCloud {
         markSharedDeleted(owner: owner, zoneName: zoneName, accounts: removed, reason: .deleted)
     }
 
+    /// `account`'s shared database reports `owner`'s zone deleted with `reason` (a later OS's reason, a purge, an
+    /// encrypted data reset), without changing the zone or the share.
+    public func reportSharedZoneDeleted(account: String, owner: String, zoneName: String, reason: SharedZoneDeletionReason) {
+        markSharedDeleted(owner: owner, zoneName: zoneName, accounts: [account], reason: reason)
+    }
+
     /// Every change token `account` holds (its shared database's and its zones', the owner's own included) expires:
     /// the next fetch with one answers `changeTokenExpired`.
     public func expireSharedTokens(account: String) { sharing.epochs[account, default: 0] += 1 }
 
     /// Saves (records and audio) that would take an owner's share zones past `bytes` fail `.quotaExceeded`. nil = no
-    /// limit. (`setQuotaFull(true)` refuses every share save too.)
+    /// limit; assets, byte fields and audio files count, a file by its size. (`setQuotaFull(true)` refuses every
+    /// share save too.)
     public func setShareQuota(bytes: Int64?) { sharing.quota = bytes }
 
     /// The next `op` throws `error` (the whole request).
     public func failNextShare(_ op: ShareOp, with error: ShareTransportError) {
         sharing.failures[op, default: []].append(error)
+    }
+
+    /// The next write or audio upload that carries the record `name` (`xr.<id>`, `xa.<id>`, `info`) fails for that
+    /// record only, as one item of CloudKit's per-record results: a write reports `.failed(error)` for it and still
+    /// saves or deletes the others; an upload throws `error`. `.zoneMissing` fails the whole write, as
+    /// `CloudKitShareTransport.write` reports it. (`.notFound` on a delete is not injectable: the real transport
+    /// reports a record already gone as `.deleted`.)
+    public func failNextShareRecord(_ name: String, with error: ShareTransportError) {
+        sharing.recordFailures[name, default: []].append(error)
     }
 
     /// The next download of `recordingID`'s audio delivers the file with one byte flipped.
@@ -271,7 +302,8 @@ extension FakeCloud {
     }
 
     /// Every page since `token`, only `keys`. An expired token (another incarnation of the zone, or the account's
-    /// tokens expired) starts again from nil, which makes the result complete.
+    /// tokens expired) starts again from nil, which makes the result complete. A fetch from nil lists only the live
+    /// records and reports no deletions, as CloudKit does: the caller turns what it left out into tombstones.
     func ownedFetch(owner: String, zoneName: String, token: ShareChangeToken?, keys: [String]) throws -> OwnedFetchResult {
         try shareGate(.fetchOwned)
         guard let zone = sharing.zones[owner]?[zoneName] else { return .zoneMissing }
@@ -283,7 +315,8 @@ extension FakeCloud {
             since = decoded.seq
             complete = false
         }
-        let (records, deletions) = zone.changes(since: since, keys: keys)
+        // From nil (or restarted from nil) no deletion is reported.
+        let (records, deletions) = zone.changes(since: since, keys: keys, deletionsAfter: complete ? zone.seq : 0)
         let next = FakeShareToken(kind: .zone, epoch: epoch, incarnation: zone.incarnation, seq: zone.seq).encoded
         return .changes(OwnedZoneChanges(records: records, deletions: deletions, token: next, complete: complete))
     }
@@ -294,8 +327,18 @@ extension FakeCloud {
         try shareGate(.write)
         guard saves.count + deletes.count <= FakeShareTransport.requestLimit else { throw ShareTransportError.tooLarge }
         guard var zone = sharing.zones[owner]?[zoneName] else { throw ShareTransportError.zoneMissing }
+        // Per-record failures are taken first, so a `.zoneMissing` among them fails the request before anything lands.
+        var injected: [String: ShareTransportError] = [:]
+        for name in saves.map(\.name) + deletes {
+            if let error = takeRecordFailure(name) { injected[name] = error }
+        }
+        if injected.values.contains(.zoneMissing) { throw ShareTransportError.zoneMissing }
         var results: [String: ShareWriteResult] = [:]
         for save in saves {
+            if let error = injected[save.name] {
+                results[save.name] = .failed(error)
+                continue
+            }
             if quotaFull || exceedsShareQuota(owner: owner, adding: Self.size(save.fields)) {
                 results[save.name] = .failed(.quotaExceeded)
                 continue
@@ -305,6 +348,10 @@ extension FakeCloud {
             results[save.name] = .saved
         }
         for name in deletes {
+            if let error = injected[name] {
+                results[name] = .failed(error)
+                continue
+            }
             if zone.records.removeValue(forKey: name) != nil { zone.bump(name) }
             results[name] = .deleted
         }
@@ -318,6 +365,7 @@ extension FakeCloud {
         -> ShareAudioUploadOutcome {
         try shareGate(.uploadAudio)
         guard var zone = sharing.zones[owner]?[zoneName] else { throw ShareTransportError.zoneMissing }
+        if let error = takeRecordFailure(name) { throw error }
         if let existing = zone.records[name] {
             var scalars = existing.fields
             scalars.removeValue(forKey: ShareKey.audio)
@@ -389,8 +437,13 @@ extension FakeCloud {
             since = decoded.seq
         }
         var changed: [SharedZoneID] = [], deleted: [SharedZoneDeletion] = []
-        for (zone, entry) in feed.zones.sorted(by: { $0.value.seq < $1.value.seq }) where entry.seq > since {
-            if let reason = entry.deleted { deleted.append(SharedZoneDeletion(zone: zone, reason: reason)) } else { changed.append(zone) }
+        if token == nil {
+            // From nil, as CloudKit: the zones the account can read now, and no deletions.
+            changed = sharedZones(account: account).sorted { (feed.zones[$0]?.seq ?? 0) < (feed.zones[$1]?.seq ?? 0) }
+        } else {
+            for (zone, entry) in feed.zones.sorted(by: { $0.value.seq < $1.value.seq }) where entry.seq > since {
+                if let reason = entry.deleted { deleted.append(SharedZoneDeletion(zone: zone, reason: reason)) } else { changed.append(zone) }
+            }
         }
         let next = FakeShareToken(kind: .database, epoch: epoch, incarnation: 0, seq: feed.seq).encoded
         return .changes(SharedDatabaseChanges(changed: changed, deleted: deleted, token: next))
@@ -402,18 +455,24 @@ extension FakeCloud {
         guard let zone = readableZone(account: account, id) else { return .zoneMissing }
         let epoch = sharing.epochs[account] ?? 0
         var since = 0
+        // A fetch that started from nil reports no deletion made before it started, on any of its pages.
+        var deletionsAfter = zone.seq
         if let token {
             guard let decoded = FakeShareToken.decode(token), decoded.kind == .zone, decoded.epoch == epoch,
                   decoded.incarnation == zone.incarnation else { return .tokenExpired }
             since = decoded.seq
+            deletionsAfter = decoded.deletionsAfter ?? 0
         }
-        let names = zone.changed.filter { $0.value > since }.sorted { $0.value < $1.value }
+        let names = zone.changed.filter { $0.value > since && (zone.records[$0.key] != nil || $0.value > deletionsAfter) }
+            .sorted { $0.value < $1.value }
         let page = names.prefix(sharing.pageSize)
         let lastSeq = page.last?.value ?? max(since, zone.seq)
-        let (records, deletions) = zone.changes(since: since, keys: keys, only: Set(page.map(\.key)))
+        let (records, deletions) = zone.changes(since: since, keys: keys, deletionsAfter: deletionsAfter,
+                                                only: Set(page.map(\.key)))
+        let more = names.count > page.count
         let next = FakeShareToken(kind: .zone, epoch: epoch, incarnation: zone.incarnation,
-                                  seq: names.count > page.count ? lastSeq : zone.seq).encoded
-        return .page(SharedZonePage(records: records, deletions: deletions, token: next, moreComing: names.count > page.count))
+                                  seq: more ? lastSeq : zone.seq, deletionsAfter: more ? deletionsAfter : nil).encoded
+        return .page(SharedZonePage(records: records, deletions: deletions, token: next, moreComing: more))
     }
 
     func sharedProbe(account: String, zone id: SharedZoneID) -> SharedZoneProbe {
@@ -500,11 +559,22 @@ extension FakeCloud {
         return used + bytes > quota
     }
 
-    /// The bytes a record's assets and byte fields hold (what the fake's quota counts).
+    private func takeRecordFailure(_ name: String) -> ShareTransportError? {
+        guard var queue = sharing.recordFailures[name], !queue.isEmpty else { return nil }
+        let error = queue.removeFirst()
+        sharing.recordFailures[name] = queue.isEmpty ? nil : queue
+        sharing.failuresTaken += 1
+        return error
+    }
+
+    /// The bytes a record's assets, byte fields and files hold (what the fake's quota counts; a file by its size,
+    /// since an upload sends the audio as a file).
     static func size(_ fields: [String: ShareValue]) -> Int64 {
         fields.values.reduce(Int64(0)) { total, value in
             switch value {
             case .asset(let d), .bytes(let d): total + Int64(d.count)
+            case .file(let url):
+                total + ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0)
             default: total
             }
         }
@@ -517,6 +587,7 @@ struct FakeSharingState {
     var feeds: [String: SharedFeed] = [:]
     var epochs: [String: Int] = [:]
     var failures: [FakeCloud.ShareOp: [ShareTransportError]] = [:]
+    var recordFailures: [String: [ShareTransportError]] = [:]
     var failuresTaken = 0
     var corruptDownloads: Set<UUID> = []
     var hook: (@Sendable (FakeCloud.ShareOp, String) async -> Void)?
@@ -567,9 +638,13 @@ struct FakeShareZone {
 
     /// Records changed since `since` (latest state, only `keys`; an asked key that is not set reads `.null`, except
     /// on the system share record, which has none of ours) and deletions, in change order; `only` limits the names.
-    func changes(since: Int, keys: [String], only: Set<String>? = nil) -> ([ShareFetchedRecord], [ShareFetchedDeletion]) {
+    /// Only deletions after `deletionsAfter` are reported: a fetch that starts from nil passes the zone's sequence
+    /// then, so it lists only live records and no deletions, as CloudKit does for a fetch with no token.
+    func changes(since: Int, keys: [String], deletionsAfter: Int = 0,
+                 only: Set<String>? = nil) -> ([ShareFetchedRecord], [ShareFetchedDeletion]) {
         var records: [ShareFetchedRecord] = [], deletions: [ShareFetchedDeletion] = []
         for (name, seq) in changed.sorted(by: { $0.value < $1.value }) where seq > since && (only?.contains(name) ?? true) {
+            if self.records[name] == nil && seq <= deletionsAfter { continue }
             if let stored = self.records[name] {
                 var fields: [String: ShareValue] = [:]
                 if stored.type != FakeCloud.zoneShareType {
@@ -600,6 +675,9 @@ struct FakeShareToken: Codable, Equatable {
     var epoch: Int
     var incarnation: Int
     var seq: Int
+    /// Set on the pages after the first of a fetch that started from nil: deletions up to this sequence happened
+    /// before the fetch started and are not reported.
+    var deletionsAfter: Int? = nil
 
     var encoded: ShareChangeToken { ShareChangeToken(data: (try? JSONEncoder().encode(self)) ?? Data()) }
     static func decode(_ token: ShareChangeToken) -> FakeShareToken? { try? JSONDecoder().decode(Self.self, from: token.data) }
