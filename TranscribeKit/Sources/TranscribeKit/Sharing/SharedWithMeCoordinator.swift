@@ -108,6 +108,12 @@ public final class SharedWithMeCoordinator {
     /// so a failed fetch right after an accept, with sync off and no sender yet, is tried again rather than gated
     /// until the next accept (M24 review). Cleared by a fetch that went through.
     @ObservationIgnored var acceptedUnfetched = false
+    /// Zones accepted in this run that have no sender row yet, with the fetches left to try them (final review): each
+    /// fetch reads them by id even when the shared database's listing leaves them out (a feed that lags right after
+    /// the accept), and a fetch that ends with one still missing its sender is not settled, so it is tried again with
+    /// the backoff. A zone missing or gone then removes nothing (there is nothing to remove). Forgotten at relaunch.
+    @ObservationIgnored var acceptedZones: [SharedZoneID: Int] = [:]
+    static let acceptedZoneTries = 6
     /// A leave is under way: no fetch starts (one that started first is awaited before the leave).
     @ObservationIgnored var leaving = false
     /// The pairs whose shared-database subscription was saved this launch (a failed save is tried again).
@@ -268,6 +274,7 @@ public final class SharedWithMeCoordinator {
         defer { acceptsPending -= 1 }
         let accepted = try await transport.accept(invitation)
         acceptedUnfetched = true
+        acceptedZones[accepted.zone] = Self.acceptedZoneTries
         log.notice("shared \(accepted.zone.logName, privacy: .public): accepted")
         await fetchNow()
         return accepted
@@ -308,6 +315,7 @@ public final class SharedWithMeCoordinator {
         guard self.scope == scope else { throw ShareTransportError.noAccount }
         guard try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName) != nil else { return false }
         try await transport.leaveShare(zone)
+        acceptedZones[zone] = nil
         log.notice("shared \(zone.logName, privacy: .public): left")
         // The user's own leave is no server signal: no `recentRemoval`, so no "Sam stopped sharing" notice (the views
         // say "You stopped receiving recordings from Sam." themselves; `sharing-ui.md` "Withdrawn").

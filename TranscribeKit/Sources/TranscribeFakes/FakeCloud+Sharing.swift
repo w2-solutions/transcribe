@@ -187,6 +187,12 @@ extension FakeCloud {
         sharing.missingOnce.insert(SharedZoneID(zoneName: zoneName, ownerName: owner))
     }
 
+    /// The next `count` shared-database listings leave `owner`'s zone out (as a feed that lags right after an accept),
+    /// while the zone stays readable by id and the listing's token moves on.
+    public func hideFromSharedListings(owner: String, zoneName: String, count: Int = 1) {
+        sharing.hiddenListings[SharedZoneID(zoneName: zoneName, ownerName: owner)] = max(0, count)
+    }
+
     /// The next download of `recordingID`'s audio delivers the file with one byte flipped.
     public func corruptNextShareDownload(_ recordingID: UUID) { sharing.corruptDownloads.insert(recordingID) }
 
@@ -458,6 +464,10 @@ extension FakeCloud {
                 if let reason = entry.deleted { deleted.append(SharedZoneDeletion(zone: zone, reason: reason)) } else { changed.append(zone) }
             }
         }
+        for (zone, left) in sharing.hiddenListings where left > 0 {
+            changed.removeAll { $0 == zone }
+            sharing.hiddenListings[zone] = left - 1
+        }
         let next = FakeShareToken(kind: .database, epoch: epoch, incarnation: 0, seq: feed.seq).encoded
         return .changes(SharedDatabaseChanges(changed: changed, deleted: deleted, token: next))
     }
@@ -631,6 +641,7 @@ struct FakeSharingState {
     var pageSize = 400
     var subscriptions: [String: Int] = [:]
     var missingOnce: Set<SharedZoneID> = []
+    var hiddenListings: [SharedZoneID: Int] = [:]
 }
 
 /// One account's shared-database feed: each zone's last change (or deletion) by sequence.

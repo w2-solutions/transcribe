@@ -1235,6 +1235,29 @@ extension SyncSuites {
             await waitUntil("the short task ended") { bridge.ended == 1 }
         }
 
+        /// Final review: with sync off and no sender, an accepted zone the shared database's listing leaves out (a feed
+        /// that lags right after the accept) is still read by id, so its copies arrive; one whose first read says it
+        /// is missing removes nothing, keeps the fetch unsettled, and the next try (the backoff's) brings it.
+        @Test func anAcceptedZoneTheListingLeavesOutStillArrives() async throws {
+            let f = try await F.make(accept: false)
+            defer { f.cleanup() }
+            #expect(!f.r.settings.syncEnabled)
+            await f.o.cloud.hideFromSharedListings(owner: OwnerFixture.account, zoneName: f.o.zone, count: 3)
+            try await f.accept(on: f.r)
+            #expect(f.ids(f.r) == [f.o.r1, f.o.r2])
+            #expect(f.r.shared.hasSenders && f.r.shared.acceptedZones.isEmpty)
+
+            await f.o.cloud.hideFromSharedListings(owner: OwnerFixture.account, zoneName: f.o.zone, count: 3)
+            await f.o.cloud.reportNextSharedZoneMissing(owner: OwnerFixture.account, zoneName: f.o.zone)
+            try await f.accept(on: f.s)
+            #expect(f.ids(f.s).isEmpty)
+            #expect(f.s.shared.acceptedUnfetched, "not settled: later fetches still run with sync off and no sender")
+            await f.s.shared.fetchNow()
+            await f.s.shared.drain()
+            #expect(f.ids(f.s) == [f.o.r1, f.o.r2])
+            #expect(f.s.shared.hasSenders && f.s.shared.acceptedZones.isEmpty)
+        }
+
         /// The environment registers for pushes with sync off once someone shares with this account, and routes a
         /// push by database: shared → the recipient's fetch only, library → the library sync only, unknown → both.
         @Test func pushesRegisterForSendersAndRouteByDatabase() async throws {

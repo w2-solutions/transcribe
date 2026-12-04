@@ -116,9 +116,27 @@ extension SharedWithMeCoordinator {
         for sender in (try? sharingStore.senders(scope)) ?? [] where sender.token == nil {
             if let zone = try? zoneID(of: sender) { want(zone) }
         }
+        // A zone accepted in this run with no sender yet is read by id, whether or not the listing named it.
+        let accepted = acceptedZones.keys.filter { !hasSender($0, scope: scope) }
+            .sorted { ($0.ownerName, $0.zoneName) < ($1.ownerName, $1.zoneName) }
+        for zone in accepted { want(zone) }
         for zone in toFetch {
             if !(await fetchZone(zone, scope: scope)) { settled = false }
             if accountChangedMidFetch { return false }
+        }
+        for zone in accepted {
+            if hasSender(zone, scope: scope) {
+                acceptedZones[zone] = nil
+                continue
+            }
+            let left = (acceptedZones[zone] ?? 1) - 1
+            acceptedZones[zone] = left > 0 ? left : nil
+            if left > 0 {
+                log.notice("shared \(zone.logName, privacy: .public): accepted, not readable yet; tried again")
+                settled = false
+            } else {
+                log.error("shared \(zone.logName, privacy: .public): accepted, never readable; no more tries this run")
+            }
         }
         if settled {
             try? sharingStore.setSharedDatabaseToken(scope, changes.token.data)
@@ -127,6 +145,11 @@ extension SharedWithMeCoordinator {
             scheduleRetry()
         }
         return settled
+    }
+
+    /// Whether the pair holds a sender row for `zone`.
+    func hasSender(_ zone: SharedZoneID, scope: SharingScope) -> Bool {
+        (try? sharingStore.sender(scope, ownerKey: zone.ownerKey, zoneName: zone.zoneName)) != nil
     }
 
     /// One zone, page by page from its token (or from nil). Each page and its token go in one `Sharing.store` save,
