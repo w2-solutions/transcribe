@@ -664,12 +664,24 @@ public final class SyncCoordinator {
     /// pending; every `spk.` row of its speakers has nothing pending and no unresolved links; the `vp.` rows of the
     /// profiles those speakers are linked to have nothing pending; and no fetch is in flight. A recording with no
     /// `rec.` row (not ready, or not seen by sync yet) is not settled.
+    ///
+    /// A recording iCloud has never acknowledged (its `rec.` row has no system fields) was made on this device and has
+    /// not gone yet, so no other device can have summarised it and nothing of it can arrive: once this run's first
+    /// fetch has ended, only its own unsent changes are pending, so they do not hold it back (only a fetch in flight
+    /// and a speaker's unresolved link do). Without this, a recording made offline would get no summary until the
+    /// network came back (final review). Its first summary goes out in the create, which meets any server copy.
     public func isSettled(recordingID: UUID) -> Bool {
         guard settings.syncEnabled, !crashed, !status.isPaused else { return true }
         guard running else { return false }
         guard fetchDepth == 0 else { return false }
-        guard let rec = try? detector.stateRow(named: SyncRecordID(type: .recording, entityID: recordingID).recordName),
-              rec.systemFields != nil, rec.pending == .none else { return false }
+        guard let rec = try? detector.stateRow(named: SyncRecordID(type: .recording, entityID: recordingID).recordName)
+        else { return false }
+        let unsent = rec.systemFields == nil
+        if unsent {
+            guard firstFetchEnded else { return false }
+        } else if rec.pending != .none {
+            return false
+        }
         guard let recording = try? store.recording(recordingID) else { return false }
         let speakers = recording.speakers.map { SyncRecordID(type: .speaker, entityID: $0.id).recordName }
         let profiles = Set(recording.speakers.compactMap { $0.profile?.id })
@@ -677,8 +689,10 @@ public final class SyncCoordinator {
         guard let rows = try? detector.stateRows(named: speakers + profiles) else { return false }
         for name in speakers {
             guard let row = rows[name] else { continue }
-            if row.pending != .none || !row.unresolvedLinks.isEmpty { return false }
+            if !row.unresolvedLinks.isEmpty { return false }
+            if !unsent, row.pending != .none { return false }
         }
+        guard !unsent else { return true }
         for name in profiles {
             if let row = rows[name], row.pending != .none { return false }
         }

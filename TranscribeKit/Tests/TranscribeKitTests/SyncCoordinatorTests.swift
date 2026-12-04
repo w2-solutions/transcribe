@@ -148,10 +148,20 @@ extension SyncSuites {
             row.unresolvedLinks = [:]
             #expect(a.sync.isSettled(recordingID: t.r1))
 
-            // A new recording sync has not sent yet: no system fields.
+            // A new recording sync has not sent yet (no system fields): only its own unsent changes are pending, so
+            // it is settled (final review: a recording made offline is summarised at once), but a speaker's
+            // unresolved link still holds it back, and so does a fetch in flight (below).
             let fresh = try a.record([SyncVoices.stranger(40)])
             await a.sync.flushAndEnqueue()
+            let freshRow = try #require(a.stateRow(SyncRecordID(type: .recording, entityID: fresh)))
+            #expect(freshRow.systemFields == nil && freshRow.pending == .save)
+            #expect(a.sync.isSettled(recordingID: fresh))
+            let freshSpeaker = try #require(a.recording(fresh)?.speakers.first?.id)
+            let freshSpeakerRow = try #require(a.stateRow(SyncRecordID(type: .speaker, entityID: freshSpeaker)))
+            #expect(freshSpeakerRow.pending == .save)
+            freshSpeakerRow.unresolvedLinks = ["profileID": UUID().uuidString]
             #expect(!a.sync.isSettled(recordingID: fresh))
+            freshSpeakerRow.unresolvedLinks = [:]
             await a.sync.syncNow()
             #expect(a.sync.isSettled(recordingID: fresh))
 

@@ -701,19 +701,59 @@ struct SummaryJobsTests {
         #expect(made.by.channel == CaptureChannel.mac)
     }
 
+    /// A recording whose speaker has an unresolved link waits (`.held(.namesChanging)`) until the link resolves.
     @Test func unsettledRecordingsWait() async throws {
         let cloud = FakeCloud()
         let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, platform: .mac)
         defer { mac.cleanup() }
         await mac.sync.enable()
         let jobs = summaryJobs(on: mac)
+        await jobs.drain()
+        jobs.isBusy = { true }   // nothing runs until the link is set
         let id = try mac.record([SyncVoices.karan(1), SyncVoices.liam(2)])
+        await mac.sync.flushAndEnqueue()
+        let speaker = try #require(mac.recording(id)?.speakers.first?.id)
+        let row = try #require(mac.stateRow(SyncRecordID(type: .speaker, entityID: speaker)))
+        row.unresolvedLinks = ["profileID": UUID().uuidString]
+        jobs.isBusy = { false }
         await jobs.drain()
         #expect(!(mac.sync.isSettled(recordingID: id)))
-        #expect(mac.recording(id)?.summaryData == nil, "the recording has not reached iCloud")
+        #expect(mac.recording(id)?.summaryData == nil, "a speaker's link has not resolved")
         #expect(jobs.status(of: try #require(mac.recording(id))) == .held(.namesChanging))
+        row.unresolvedLinks = [:]
         await mac.sync.syncNow()
         #expect(await wp3WaitFor(.seconds(600)) { mac.recording(id)?.summaryData != nil })
+    }
+
+    /// Final review: with sync on and no network, a recording made here is summarised at once (iCloud has never
+    /// seen it, so nothing can arrive and no other device can have summarised it), and once the network is back the
+    /// create carries the summary to the other devices.
+    @Test func anOfflineRecordingIsSummarisedAtOnceAndItsCreateCarriesTheSummary() async throws {
+        let cloud = FakeCloud()
+        let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, platform: .mac)
+        let other = try FakeDevice("other", cloud: cloud, channel: CaptureChannel.iphone)
+        defer { mac.cleanup(); other.cleanup() }
+        await mac.sync.enable()
+        await other.sync.enable()
+        let jobs = summaryJobs(on: mac)
+        await jobs.drain()
+        await cloud.setNetworkDown(true)
+        let id = try mac.record([SyncVoices.karan(1), SyncVoices.liam(2)])
+        await mac.sync.flushAndEnqueue()
+        await mac.sync.syncNow()   // every send and fetch fails
+        #expect(!mac.sync.status.isPaused, "no network is not a pause")
+        let row = try #require(mac.stateRow(SyncRecordID(type: .recording, entityID: id)))
+        #expect(row.systemFields == nil && row.pending != .none, "the recording has not reached iCloud")
+        await jobs.drain()
+        #expect(await wp3WaitFor(.seconds(600)) { mac.recording(id)?.summaryData != nil })
+        let summary = try #require(mac.recording(id)?.summaryData)
+        guard case .ready = try #require(mac.recording(id)).storedSummary else { Issue.record("no summary"); return }
+        #expect(jobs.status(of: try #require(mac.recording(id))) != .held(.namesChanging))
+        await cloud.setNetworkDown(false)
+        await mac.sync.syncNow()
+        await other.sync.syncNow()
+        #expect(other.recording(id)?.summaryData == summary)
+        #expect(mac.recording(id)?.summaryData == summary)
     }
 
     @Test func theWakeTaskEndsAWaitWithSyncOff() async throws {
