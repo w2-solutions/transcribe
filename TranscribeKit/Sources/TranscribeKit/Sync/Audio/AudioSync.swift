@@ -81,6 +81,8 @@ public final class AudioSync {
     @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }      // recording or processing
     @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
     @ObservationIgnored public var background: (any BackgroundTaskBridge)?
+    /// Called when a download put a recording's audio here (sharing's owner may now upload its shared copy).
+    @ObservationIgnored var onAudioLanded: (@MainActor (UUID) -> Void)?
 
     @ObservationIgnored let store: LibraryStore
     @ObservationIgnored let settings: AppSettings

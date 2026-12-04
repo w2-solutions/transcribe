@@ -1,0 +1,367 @@
+import Foundation
+import Observation
+import os
+import SwiftData
+import TranscribeCore
+
+/// The owner's side of sharing (`sharing.md` "Decisions: the owner"): keeps each person's share zone equal to the
+/// share projection, from every owner device at once, safely. Owned by `SyncCoordinator` as `sharing` (the `audio`
+/// pattern); it runs only while `Library` sync runs, since people and rules converge only through it.
+///
+/// One pass at a time (`pump()`), started by a settled sync round, an audio file landing, an invite's outcome, a
+/// confirmed removal, or Sync Now. A pass captures `epoch` and, after every `await`, goes on only while the epoch is
+/// unchanged and the gates hold (`alive`): sync running, not paused, both catch-ups done, a non-empty install id. It
+/// starts with `SyncCoordinator.refreshForSharing()` and goes on only if that fetch went through and sync is settled.
+///
+/// Its memory (local intent, removal timers, held and kept removals, backoff) is forgotten at relaunch; the zone caches
+/// (`OwnedZone`, `OwnedCopy`) live in `Sharing.store`.
+@MainActor @Observable
+public final class ShareOwnerCoordinator {
+    /// Bumps when something the owner's UI reads changes (held removals, a quota pause, a zone's participants).
+    public internal(set) var revision = 0
+    /// Removals waiting for the owner to confirm, by person: the recordings whose copies would go (`confirmRemovals`,
+    /// `keepRemovals`).
+    public internal(set) var heldRemovals: [UUID: Set<UUID>] = [:]
+
+    /// Set by `AppEnvironment` (defaults suit tests): a recording or processing runs (shared audio waits); the app is
+    /// in front (the iPhone uploads shared audio only then; the Mac always counts as in front).
+    @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }
+    @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
+    /// This install's id (the `writer` and the empty-install gate). Defaults to the library's device identity.
+    @ObservationIgnored public var installID: @MainActor () -> String
+    /// Waits before a pass after a retryable failure, one per failure in a row; the last repeats.
+    @ObservationIgnored public var retryDelays: [Duration] = [.seconds(3), .seconds(15), .seconds(60), .seconds(300)]
+
+    /// Participants are read again at most this often (and at once after an invite was saved, or when asked).
+    static let participantsInterval: TimeInterval = 600
+    /// A removal this device's user did not cause waits this long before it is checked again (then held).
+    static let remoteRemovalWait: TimeInterval = 600
+    /// The sweep runs at most this often, and never deletes a zone younger than `sweepMinimumAge`.
+    static let sweepInterval: TimeInterval = 86_400
+    static let sweepMinimumAge: TimeInterval = 86_400
+    /// Contested writes of one record per launch, after which it is left alone (`share copy contested`).
+    static let contestedCap = 2
+    /// Records per write request.
+    static let requestLimit = 200
+    /// The mass brake: more than this many recordings' copies removed in one pass, and over this share of the
+    /// zone's copies, are held for the owner.
+    static let brakeMinimum = 25
+    static let brakeFraction = 0.5
+
+    @ObservationIgnored let store: LibraryStore
+    @ObservationIgnored let settings: AppSettings
+    @ObservationIgnored let clock: AppClock
+    @ObservationIgnored let dependencies: ShareDependencies
+    @ObservationIgnored weak var sync: SyncCoordinator?
+    @ObservationIgnored let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "sharing")
+
+    var sharingStore: SharingStore { dependencies.store }
+    var transport: any ShareTransport { dependencies.transport }
+    var paths: AppPaths { store.paths }
+
+    // MARK: Memory (forgotten at relaunch)
+
+    @ObservationIgnored var epoch = 0
+    /// Remove iCloud Copy is under way: no pass starts.
+    @ObservationIgnored var removing = false
+    @ObservationIgnored var passTask: Task<Void, Never>?
+    @ObservationIgnored var rerun = false
+    /// The pass's own refreshes are in flight: the round ends they cause start no pass.
+    @ObservationIgnored var ownRefreshes = 0
+    /// Recordings and tags this device's user touched since the last pass (`noteLocalChanges`): their removals go at
+    /// once; every other removal waits and is then held.
+    @ObservationIgnored var intentRecordings: Set<UUID> = []
+    @ObservationIgnored var intentTags: Set<UUID> = []
+    /// Every rule's target as last seen, so a rule deleted here still names what it shared.
+    @ObservationIgnored var ruleTargets: [UUID: ShareTarget] = [:]
+    /// When a removal this device's user did not cause was first due, by `zone|record name`.
+    @ObservationIgnored var removalDueSince: [String: Date] = [:]
+    /// Removals held for the owner, confirmed, and kept, by person (record names).
+    @ObservationIgnored var held: [UUID: Set<ShareRecordName>] = [:] { didSet { publishHeld() } }
+    @ObservationIgnored var confirmed: [UUID: Set<ShareRecordName>] = [:]
+    @ObservationIgnored var kept: [UUID: Set<ShareRecordName>] = [:]
+    /// People whose participants are read at the next pass whatever their age.
+    @ObservationIgnored var participantsDue: Set<UUID> = []
+    /// Shared audio uploads that failed, in a row, and when the next try may run, by recording.
+    @ObservationIgnored var audioFailures: [UUID: Int] = [:]
+    @ObservationIgnored var audioRetryAt: [UUID: Date] = [:]
+    @ObservationIgnored var retryAttempt = 0
+    @ObservationIgnored var retryTask: Task<Void, Never>?
+    /// Passes that went past the refresh (tests).
+    @ObservationIgnored var passCount = 0
+
+    init(store: LibraryStore, settings: AppSettings, clock: AppClock, dependencies: ShareDependencies,
+         sync: SyncCoordinator) {
+        self.store = store
+        self.settings = settings
+        self.clock = clock
+        self.dependencies = dependencies
+        self.sync = sync
+        let identity = store.deviceIdentity
+        self.installID = { identity.installID() }
+    }
+
+    // MARK: Gates
+
+    /// The pass may run: sync on, running, not crashed or paused; both catch-ups done (no input is unknown); a
+    /// non-empty install id; no Remove iCloud Copy under way.
+    var gatesOpen: Bool {
+        guard !removing, let sync, sync.audioMayRun else { return false }
+        let done = SyncCoordinator.accountRow(store.context, create: false)?.catchUpsDone ?? []
+        guard done.contains(SyncCoordinator.CatchUp.recordingFields), done.contains(SyncCoordinator.CatchUp.sharing)
+        else { return false }
+        return !installID().isEmpty
+    }
+
+    /// The pass that started at `e` may go on.
+    func alive(_ e: Int) -> Bool { e == epoch && gatesOpen }
+
+    /// The (account, environment) every row of this pass belongs to: the account this library syncs with.
+    var scope: SharingScope? {
+        guard let hash = SyncCoordinator.accountRow(store.context, create: false)?.accountHash else { return nil }
+        return SharingScope(accountHash: hash, environment: sync?.cloudEnvironment)
+    }
+
+    // MARK: Triggers
+
+    /// A sync round ended settled.
+    func roundSettled() { pump() }
+
+    /// Starts a pass if one may run; while one runs, it runs once more after. Round ends caused by the pass's own
+    /// refresh start nothing (the pass reads what that refresh brought).
+    func pump() {
+        guard ownRefreshes == 0 else { return }
+        guard passTask == nil else { rerun = true; return }
+        guard gatesOpen else { return }
+        rerun = false
+        let e = epoch
+        passTask = Task { [weak self] in
+            await self?.runPasses(epoch: e)
+            self?.passTask = nil
+        }
+    }
+
+    private func runPasses(epoch e: Int) async {
+        repeat {
+            rerun = false
+            await pass(epoch: e)
+        } while rerun && alive(e)
+    }
+
+    /// Local changes the change detector found (`SyncCoordinator.flushAndEnqueue`): the recordings, tags and rule
+    /// targets this device's user touched. Remote changes never reach it.
+    func noteLocalChanges(saves: [SyncRecordID], deletes: [SyncRecordID]) {
+        let ids = saves + deletes
+        guard ids.contains(where: { [.recording, .folder, .shareRule].contains($0.type) }) else { return }
+        let current = currentRuleTargets()
+        for id in ids {
+            switch id.type {
+            case .recording: intentRecordings.insert(id.entityID)
+            case .folder: intentTags.insert(id.entityID)
+            case .shareRule:
+                switch current[id.entityID] ?? ruleTargets[id.entityID] {
+                case .recording(let r)?: intentRecordings.insert(r)
+                case .tag(let t)?: intentTags.insert(t)
+                case nil: break
+                }
+            default: break
+            }
+        }
+        ruleTargets.merge(current) { _, new in new }
+    }
+
+    func currentRuleTargets() -> [UUID: ShareTarget] {
+        var out: [UUID: ShareTarget] = [:]
+        for rule in (try? store.shareRules()) ?? [] { if let t = rule.target { out[rule.id] = t } }
+        return out
+    }
+
+    /// Sync Now: quota pauses and backoff end, and a pass runs.
+    func clearBackoff() {
+        audioFailures = [:]
+        audioRetryAt = [:]
+        retryAttempt = 0
+        retryTask?.cancel()
+        retryTask = nil
+        if let scope {
+            for zone in (try? sharingStore.ownedZones(scope)) ?? [] where zone.quotaBlockedUntil != nil {
+                try? sharingStore.updateOwnedZone(scope, zoneName: zone.zoneName) { $0.quotaBlockedUntil = nil }
+            }
+        }
+        revision += 1
+    }
+
+    /// A pass after a retryable failure, with backoff (3 s, 15 s, 60 s, then every 5 min).
+    func scheduleRetry() {
+        guard retryTask == nil, let last = retryDelays.last else { return }
+        let delay = retryAttempt < retryDelays.count ? retryDelays[retryAttempt] : last
+        retryAttempt += 1
+        log.notice("share pass again in \(delay.description, privacy: .public) (attempt \(self.retryAttempt, privacy: .public))")
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.retryTask = nil
+            self.pump()
+        }
+    }
+
+    // MARK: Lifecycle
+
+    /// Sync stopped (off, paused, crashed, an account change): the pass in flight ends at its next await.
+    func stop() {
+        epoch += 1
+        passTask?.cancel()
+        retryTask?.cancel()
+        retryTask = nil
+    }
+
+    /// `stop()`, then waits for the pass in flight to end.
+    func stopAndWait() async {
+        let running = passTask
+        stop()
+        await running?.value
+    }
+
+    /// The sync state was cleared (an environment change, an account merge, a removed zone): forget the memory.
+    func reset() {
+        stop()
+        intentRecordings = []
+        intentTags = []
+        removalDueSince = [:]
+        held = [:]
+        confirmed = [:]
+        kept = [:]
+        participantsDue = []
+        audioFailures = [:]
+        audioRetryAt = [:]
+        retryAttempt = 0
+        revision += 1
+    }
+
+    // MARK: The owner's actions
+
+    /// Invite (and Send Invite Again): the person's zone and its zone-wide share, created when missing, and what the
+    /// system sharing UI needs. Needs sync running on the account this library syncs with. A share the owner stopped
+    /// in the system UI is made again here, and only here.
+    public func prepareInvite(personID: UUID) async throws -> SystemShareHandle? {
+        guard let sync, sync.audioMayRun, let scope, await sync.currentAccountMatches() else {
+            throw ShareTransportError.noAccount
+        }
+        _ = try store.person(personID)
+        let zone = ShareZoneName.zoneName(personID: personID)
+        try await transport.ensureZone(zone)
+        let status = try await transport.ensureZoneShare(zone)
+        try recordParticipants(scope, zone: zone, status: status)
+        log.notice("share \(zone, privacy: .public): invitation prepared")
+        return try await transport.systemShareHandle(zone)
+    }
+
+    /// What the system sharing UI reported for the person's invitation.
+    public func inviteFinished(personID: UUID, outcome: InviteOutcome) {
+        let zone = ShareZoneName.zoneName(personID: personID)
+        log.notice("share \(zone, privacy: .public): invitation \(outcome.rawValue, privacy: .public)")
+        switch outcome {
+        case .saved:
+            // Read the participants at the next pass, also after a relaunch (a pass may not run before it).
+            participantsDue.insert(personID)
+            if let scope { try? sharingStore.updateOwnedZone(scope, zoneName: zone) { $0.participantsCheckedAt = nil } }
+            pump()
+        case .stoppedSharing:
+            guard let scope else { return }
+            try? sharingStore.updateOwnedZone(scope, zoneName: zone) {
+                $0.shareExists = false
+                $0.participantsData = nil
+                $0.problemRaw = nil
+                $0.participantsCheckedAt = clock.now
+            }
+            revision += 1
+        case .cancelled, .failed:
+            break
+        }
+    }
+
+    /// Reads the person's participants at the next pass, whatever their age, and runs one.
+    public func refreshParticipants(personID: UUID) {
+        participantsDue.insert(personID)
+        pump()
+    }
+
+    /// The owner confirmed the person's held removals: they go at the next pass.
+    public func confirmRemovals(personID: UUID) {
+        guard let names = held.removeValue(forKey: personID) else { return }
+        confirmed[personID, default: []].formUnion(names)
+        log.notice("share \(ShareZoneName.zoneName(personID: personID), privacy: .public): \(names.count, privacy: .public) held removals confirmed")
+        pump()
+    }
+
+    /// The owner kept the person's held removals: those copies stay for the rest of this launch.
+    public func keepRemovals(personID: UUID) {
+        guard let names = held.removeValue(forKey: personID) else { return }
+        kept[personID, default: []].formUnion(names)
+        log.notice("share \(ShareZoneName.zoneName(personID: personID), privacy: .public): \(names.count, privacy: .public) held removals kept")
+    }
+
+    /// Stop Sharing with a person: the person and their rules go (`deletePerson`). With sync on, their zone is
+    /// deleted by a pass once the person's delete reached iCloud; with sync off it is deleted at once through the
+    /// share transport (it needs no `Library` convergence).
+    public func stopSharing(personID: UUID) async throws {
+        try store.deletePerson(id: personID)
+        let zone = ShareZoneName.zoneName(personID: personID)
+        guard !settings.syncEnabled else {
+            pump()
+            return
+        }
+        try await transport.deleteShareZone(zone)
+        if let hash = await transport.accountHash() {
+            try? sharingStore.deleteOwnedZone(SharingScope(accountHash: hash, environment: sync?.cloudEnvironment),
+                                              zoneName: zone)
+        }
+        log.notice("share \(zone, privacy: .public): deleted with sync off")
+    }
+
+    // MARK: State for views
+
+    /// Some share zone is paused for a full iCloud.
+    public var isQuotaPaused: Bool {
+        _ = revision
+        guard let scope else { return false }
+        let now = clock.now
+        return ((try? sharingStore.ownedZones(scope)) ?? []).contains { ($0.quotaBlockedUntil ?? .distantPast) > now }
+    }
+
+    /// The person's zone as this device last saw it (nil before any pass or invitation here).
+    public func ownedZone(personID: UUID) -> OwnedZone? {
+        _ = revision
+        guard let scope else { return nil }
+        return try? sharingStore.ownedZone(scope, zoneName: ShareZoneName.zoneName(personID: personID))
+    }
+
+    private func publishHeld() {
+        var out: [UUID: Set<UUID>] = [:]
+        for (person, names) in held where !names.isEmpty {
+            out[person] = Set(names.compactMap(\.recordingID))
+        }
+        if heldRemovals != out { heldRemovals = out }
+    }
+
+    // MARK: Tests
+
+    /// Until no pass is left: starts one if it may run and waits until it (and any rerun) has ended.
+    func drain() async {
+        pump()
+        while let task = passTask { await task.value }
+    }
+
+    // MARK: Helpers
+
+    func recordParticipants(_ scope: SharingScope, zone: String, status: ShareStatus) throws {
+        let summary = OwnedShareParticipants(status)
+        try sharingStore.updateOwnedZone(scope, zoneName: zone) {
+            $0.shareExists = true
+            $0.participantsData = summary.encoded
+            $0.participantsCheckedAt = clock.now
+            $0.problemRaw = summary.changedOutside ? OwnedZoneProblem.changedOutside.rawValue : nil
+        }
+        revision += 1
+    }
+}

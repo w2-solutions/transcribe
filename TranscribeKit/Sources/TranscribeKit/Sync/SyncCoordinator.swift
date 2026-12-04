@@ -24,6 +24,9 @@ public final class SyncCoordinator {
     /// Audio sync (§3.5); nil without `AudioSyncDependencies`. A `var` set after phase-one initialisation (a `let`
     /// cannot take `self`); `AudioSync` holds the coordinator weakly, so there is no retain cycle.
     public private(set) var audio: AudioSync?
+    /// The owner's side of sharing (`sharing.md`); nil without `ShareDependencies`. Set after phase-one initialisation
+    /// like `audio`; it holds the coordinator weakly.
+    public private(set) var sharing: ShareOwnerCoordinator?
 
     @ObservationIgnored let store: LibraryStore
     @ObservationIgnored let transport: any SyncTransport
@@ -60,6 +63,10 @@ public final class SyncCoordinator {
     @ObservationIgnored private var roundObservers: [@MainActor (SyncRoundOutcome) -> Void] = []
     /// Fetches this coordinator started (`fetch()`, with its catch-ups) that have not ended.
     @ObservationIgnored private var fetchDepth = 0
+    /// `refreshForSharing` calls waiting for the round, refresh or fetch in flight to end.
+    @ObservationIgnored private var fetchIdleWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Sync rounds (`sync`) in progress.
+    @ObservationIgnored private var roundDepth = 0
     /// Remote applies in progress (`isApplyingRemote`).
     @ObservationIgnored private var applyingRemoteDepth = 0
     /// Rounds of the 60 s check started out of the front (the Mac behind other apps or with no window) that have not
@@ -131,8 +138,9 @@ public final class SyncCoordinator {
 
     /// `modelKey`: this build's embedding model key, used only to notice another device on a different build.
     /// `audio`: with dependencies, audio sync runs beside the record sync (`audio`); without, there is no `AudioSync`.
+    /// `sharing`: with dependencies, the owner's share coordinator runs beside it (`sharing`).
     public init(store: LibraryStore, transport: any SyncTransport, settings: AppSettings, clock: AppClock, modelKey: String?,
-                audio: AudioSyncDependencies? = nil) {
+                audio: AudioSyncDependencies? = nil, sharing: ShareDependencies? = nil) {
         self.store = store
         self.transport = transport
         self.settings = settings
@@ -150,6 +158,13 @@ public final class SyncCoordinator {
         detector.onCollected = { [weak self] in self?.scheduleFlush() }
         if let audio {
             self.audio = AudioSync(store: store, settings: settings, clock: clock, dependencies: audio, coordinator: self)
+        }
+        if let sharing {
+            let owner = ShareOwnerCoordinator(store: store, settings: settings, clock: clock, dependencies: sharing, sync: self)
+            self.sharing = owner
+            // A settled round, and audio landing here (its shared copy may upload now), start a pass.
+            addRoundObserver { [weak owner] outcome in if outcome.settled { owner?.roundSettled() } }
+            self.audio?.onAudioLanded = { [weak owner] _ in owner?.pump() }
         }
     }
 
@@ -238,8 +253,13 @@ public final class SyncCoordinator {
     /// if that fails, it throws and the zone, the sync state and the switch stay as they were, and this device
     /// uploads no audio until a removal succeeds or the app relaunches.
     public func disable(removeCloudCopy: Bool) async throws {
-        var removedAudio = false
+        var removedAudio = false, removedShares = false
         if removeCloudCopy, await ownsSignedInZone() {
+            // Every share zone first (`sharing.md` "Remove iCloud Copy"): a failure throws before anything else goes.
+            if let sharing {
+                try await sharing.beginRemoval()
+                removedShares = true
+            }
             if let audio {
                 audio.beginRemoval()
                 await audio.stopAndWait()
@@ -247,6 +267,7 @@ public final class SyncCoordinator {
                     try await audio.removeAllFromICloud()
                 } catch {
                     audio.endRemoval(failed: true)
+                    if removedShares { sharing?.endRemoval() }
                     throw error
                 }
                 removedAudio = true
@@ -257,11 +278,14 @@ public final class SyncCoordinator {
                 try await transport.deleteZone()
             } catch {
                 if removedAudio { audio?.endRemoval(failed: true) }
+                if removedShares { sharing?.endRemoval() }
                 throw error
             }
             // Another device's upload whose marker landed between the listing and the zone delete: with the zone
             // gone no marker can land any more, so one more listing closes that window (best effort).
             if removedAudio { await audio?.removeListedAfterZoneDelete() }
+            // The same for a share zone another device's pass made meanwhile.
+            if removedShares { await sharing?.removeListedAfterZoneDelete() }
         }
         stopRunning()
         await transport.stop()
@@ -271,6 +295,7 @@ public final class SyncCoordinator {
         try? context.save()
         status = .off
         if removedAudio { audio?.endRemoval(failed: false) }
+        if removedShares { sharing?.endRemoval() }
     }
 
     /// After `.paused(.accountChanged)`: merge adds this library to the new account's iCloud; otherwise sync stays
@@ -320,6 +345,7 @@ public final class SyncCoordinator {
     /// Fetch, scan everything, send. Also retries after a full quota or a missing account.
     public func syncNow() async {
         audio?.clearBackoff()
+        sharing?.clearBackoff()
         await sync(fullScan: true)
     }
 
@@ -400,9 +426,41 @@ public final class SyncCoordinator {
         if let lastRefresh, now - lastRefresh < minRefreshGap { return }
         lastRefresh = now
         refreshing = true
-        defer { refreshing = false }
+        defer {
+            refreshing = false
+            resumeFetchIdleWaiters()
+        }
         log.notice("Refresh (\(fullScan ? "in front" : "timer", privacy: .public))")
         await sync(fullScan: fullScan, backgroundCheck: backgroundCheck)
+    }
+
+    // MARK: Sharing
+
+    /// The share owner's refresh before each pass (`sharing.md` "Gates"): waits for a sync round, refresh or fetch in
+    /// flight, then fetches whatever `minRefreshGap` says, and sends what the fetch left to send. True when the fetch
+    /// went through; the caller then checks `isSettledForSharing`. Never while sync starts, is paused or is off.
+    func refreshForSharing() async -> Bool {
+        guard settings.syncEnabled, running, !crashed, !starting, !status.isPaused else { return false }
+        while refreshing || fetchDepth > 0 || roundDepth > 0 {
+            await withCheckedContinuation { fetchIdleWaiters.append($0) }
+        }
+        guard settings.syncEnabled, running, !crashed, !status.isPaused else { return false }
+        log.notice("Refresh (sharing)")
+        lastRefresh = ContinuousClock.now
+        let fetched = await fetch()
+        guard fetched, running, !crashed, !status.isPaused else { return false }
+        if pendingCount() > 0 { await sendAll() }
+        return true
+    }
+
+    /// Sync runs, no fetch is in flight and nothing waits to be sent (the share owner goes on only then).
+    var isSettledForSharing: Bool { roundSettled }
+
+    private func resumeFetchIdleWaiters() {
+        guard !refreshing, fetchDepth == 0, roundDepth == 0, !fetchIdleWaiters.isEmpty else { return }
+        let waiters = fetchIdleWaiters
+        fetchIdleWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     // MARK: Problems and follow-ups
@@ -446,9 +504,12 @@ public final class SyncCoordinator {
     func sync(fullScan: Bool, backgroundCheck: Bool = false) async {
         var fetched = false, sent = false
         if backgroundCheck { backgroundCheckDepth += 1 }
+        roundDepth += 1
         defer {
             if backgroundCheck { backgroundCheckDepth -= 1 }
+            roundDepth -= 1
             roundEnded(fetched: fetched, sent: sent, pumpsAudio: !backgroundCheck || inFront)
+            resumeFetchIdleWaiters()
         }
         guard settings.syncEnabled, !crashed else { return }
         if case .paused(let reason) = status {
@@ -519,6 +580,7 @@ public final class SyncCoordinator {
         defer {
             fetchDepth -= 1
             firstFetchEnded = true
+            resumeFetchIdleWaiters()
         }
         do {
             try await transport.fetchChanges()
@@ -842,6 +904,7 @@ public final class SyncCoordinator {
         forcedCreates = []
         metServer = []
         audio?.stop()
+        sharing?.stop()
     }
 
     private func pause(_ reason: SyncPauseReason) {
@@ -867,6 +930,7 @@ public final class SyncCoordinator {
         fetchSucceededSinceReset = false
         try? context.save()
         audio?.reset()   // its rows went with the rest
+        sharing?.reset()
     }
 
     // MARK: Audio
@@ -928,6 +992,8 @@ public final class SyncCoordinator {
         guard running, !crashed else { return }
         do {
             let outcome = try detector.flush()
+            // What this device's user changed: the share owner removes copies at once only for those.
+            sharing?.noteLocalChanges(saves: outcome.saves, deletes: outcome.deletes)
             await enqueue(outcome.saves, outcome.deletes)
         } catch {
             log.error("Change detection failed: \(error.localizedDescription, privacy: .public)")

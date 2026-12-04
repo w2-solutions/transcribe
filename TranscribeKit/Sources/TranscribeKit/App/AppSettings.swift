@@ -36,6 +36,7 @@ public final class AppSettings {
         static let syncAudio = "settings.syncAudio"
         static let syncAudioLastSweep = "sync.audio.lastSweep"
         static let syncAudioIntroShown = "sync.audio.introShown"
+        static let shareOwnerLastSweep = "sharing.owner.lastSweep"
         static let alwaysOn = "settings.alwaysOn"
         static let alwaysOnConsentShown = "alwaysOn.consentShown"
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
@@ -177,6 +178,12 @@ public final class AppSettings {
     public var syncAudioLastSweep: Date? {
         get { defaults.object(forKey: Key.syncAudioLastSweep) as? Date }
         set { defaults.set(newValue, forKey: Key.syncAudioLastSweep) }
+    }
+
+    /// When the owner's share-zone sweep last ran (`ShareOwnerCoordinator.sweepIfDue`, at most daily). Not a user setting.
+    public var shareOwnerLastSweep: Date? {
+        get { defaults.object(forKey: Key.shareOwnerLastSweep) as? Date }
+        set { defaults.set(newValue, forKey: Key.shareOwnerLastSweep) }
     }
 
     /// The one-time "Audio now syncs with iCloud" notice has been shown or is not needed (decision 24). Not a user
