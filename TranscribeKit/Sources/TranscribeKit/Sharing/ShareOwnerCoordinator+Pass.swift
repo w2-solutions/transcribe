@@ -362,13 +362,17 @@ extension ShareOwnerCoordinator {
         let zone = projection.zoneName
         let fits = { (record: ShareCopyRecord) in self.tooLarge[zone + "|" + record.name.name] != record.contentHash }
         var saves = plan.writes.filter(fits)
-        for record in plan.contestedWrites where fits(record) && admitContested(scope, zone: zone, name: record.name) {
+        for record in plan.contestedWrites
+        where fits(record) && admitContested(scope, zone: zone, name: record.name, target: record.contentHash) {
             saves.append(record)
         }
         saves.sort { ShareRecordName.writeOrder($0.name, $1.name) }
         let liveCopies = copies(scope, zone).filter { !$0.value.tombstone && $0.key.hasPrefix("xr.") }.count
         let removals = removalsToSend(plan.removals, personID: projection.personID, zone: zone, liveCopies: liveCopies)
-            .filter { removal in !removal.contested || admitContested(scope, zone: zone, name: removal.name) }
+            .filter { removal in
+                !removal.contested
+                    || admitContested(scope, zone: zone, name: removal.name, target: Self.contestedRemoval)
+            }
             .map(\.name)
         guard !saves.isEmpty || !removals.isEmpty else { return [] }
         let steps: [([ShareCopyRecord], [ShareRecordName])] = [
@@ -397,9 +401,16 @@ extension ShareOwnerCoordinator {
         var stopped = false
     }
 
-    /// A contested write or delete of `name` may go: fewer than `contestedCap` this launch (then counted). At the cap it
-    /// is left alone and logged.
-    func admitContested(_ scope: SharingScope, zone: String, name: ShareRecordName) -> Bool {
+    /// A contested write or delete of `name` toward `target` (the write's content hash, or `contestedRemoval`) may go:
+    /// fewer than `contestedCap` this launch toward the same target (then counted). A target other than the one
+    /// counted starts the count again, so only a record bouncing between two devices' targets reaches the cap, never
+    /// edits made in turn on two owner devices (final review). At the cap it is left alone and logged.
+    func admitContested(_ scope: SharingScope, zone: String, name: ShareRecordName, target: String) -> Bool {
+        let key = scope.key(zone, name.name)
+        if contestedTargets[key] != target {
+            contestedTargets[key] = target
+            try? sharingStore.clearContested(scope, zoneName: zone, recordName: name.name)
+        }
         let count = copies(scope, zone)[name.name]?.contested ?? 0
         guard count < Self.contestedCap else {
             log.notice("share copy contested: \(zone, privacy: .public)/\(name.name, privacy: .public) left alone")

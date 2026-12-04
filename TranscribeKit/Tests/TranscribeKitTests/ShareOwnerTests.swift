@@ -474,6 +474,47 @@ extension SyncSuites {
             #expect(try f.contested(f.a, f.xr(f.r1)) == 1)
         }
 
+        /// Final review: the cap counts bounces toward one target, not edits made in turn on two owner devices. Each
+        /// time the other device wrote the copy (the injected overwrite) and the owner then edits here, the new target
+        /// starts the count again; so after several such turns a level drop made here still goes, and Sam's copy
+        /// holds no transcript.
+        @Test func editsInTurnOnTwoOwnerDevicesNeverReachTheContestedCap() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            func overwrite(_ n: Int) async {
+                await f.cloud.injectShareRecord(owner: F.account, zoneName: f.zone, name: f.xr(f.r1), type: "SharedRecording",
+                                                fields: [ShareKey.contentHash: .string("other-\(n)"),
+                                                         ShareKey.writer: .string("fedcba9876543210"),
+                                                         ShareKey.transcript: .asset(Data("theirs".utf8))])
+            }
+            for n in 1...3 {
+                await overwrite(n)
+                try f.a.store.rename(id: f.r1, title: "Edit \(n)")
+                await f.a.sharing.drain()
+                let copy = await f.record(f.xr(f.r1))
+                #expect(copy?.fields[ShareKey.writer] != .string("fedcba9876543210"), "edit \(n) went")
+                #expect(copy?.fields[ShareKey.title] == .string("Edit \(n)"))
+                #expect(try f.contested(f.a, f.xr(f.r1)) == 1, "a new target starts the count again")
+            }
+            await overwrite(4)
+            try f.a.sharing.setShare(personID: f.sam, target: .tag(f.work), level: .summary)
+            await f.a.sharing.drain()
+            let copy = await f.record(f.xr(f.r1))
+            #expect(copy?.fields[ShareKey.level] == .string("summary"))
+            #expect(copy?.fields[ShareKey.transcript] == nil, "the level drop went")
+            #expect(copy?.fields[ShareKey.speakers] == nil)
+
+            // A bounce toward one target still reaches the cap.
+            for n in 5...6 {
+                await overwrite(n)
+                await f.a.sharing.drain()
+            }
+            await overwrite(7)
+            await f.a.sharing.drain()
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.contentHash] == .string("other-7"), "left alone")
+        }
+
         // MARK: Gates
 
         @Test func noPassBeforeBothCatchUps() async throws {

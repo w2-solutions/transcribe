@@ -41,7 +41,7 @@ extension ShareOwnerCoordinator {
                 }
                 guard let r = try? store.recording(id), r.stage == .ready, store.hasLocalAudio(r) else { continue }
                 // Removed (not by this device's user) and wanted again: contested, within the per-launch cap.
-                if existing?.tombstone == true, !isLocal(id), !admitContested(scope, zone: zone, name: .audio(id)) {
+                if existing?.tombstone == true, !isLocal(id), !admitContested(scope, zone: zone, name: .audio(id), target: "audio") {
                     continue
                 }
                 await uploadOne(r, projection: projection, scope: scope, epoch: e)

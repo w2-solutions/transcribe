@@ -47,7 +47,8 @@ public final class ShareOwnerCoordinator {
     /// The sweep runs at most this often, and never deletes a zone younger than `sweepMinimumAge`.
     static let sweepInterval: TimeInterval = 86_400
     static let sweepMinimumAge: TimeInterval = 86_400
-    /// Contested writes of one record per launch, after which it is left alone (`share copy contested`).
+    /// Contested writes of one record per launch toward one target, after which it is left alone (`share copy
+    /// contested`). A new target (an edit here) starts the count again (`contestedTargets`).
     static let contestedCap = 2
     /// Records per write request (a `var` so tests can split small zones).
     @ObservationIgnored var requestLimit = 200
@@ -98,6 +99,12 @@ public final class ShareOwnerCoordinator {
     /// Records left out of a write as too large even alone, by `zone|record name`, with the content hash that was too
     /// large: not sent again this launch until their content changes.
     @ObservationIgnored var tooLarge: [String: String] = [:]
+    /// The target each record's contested count was counted toward, by `account|environment|zone|record name`: the
+    /// content hash of a contested write, or `contestedRemoval`. The cap stops two devices bouncing one record
+    /// between two targets, not ordinary edits taking turns on two owner devices, so a new target (a level drop, a
+    /// rename, a new summary) starts the count again (final review).
+    @ObservationIgnored var contestedTargets: [String: String] = [:]
+    static let contestedRemoval = "removal"
     /// Passes that went past the refresh (tests).
     @ObservationIgnored var passCount = 0
     /// The index as `refreshShareCounts` last read it: a different one bumps `revision`, so the views redraw after a
@@ -272,6 +279,7 @@ public final class ShareOwnerCoordinator {
         audioRetryAt = [:]
         retryAttempt = 0
         tooLarge = [:]
+        contestedTargets = [:]
         revision += 1
     }
 

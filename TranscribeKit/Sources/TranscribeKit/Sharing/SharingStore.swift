@@ -244,6 +244,13 @@ public final class SharingStore {
         return row.contested
     }
 
+    /// Sets one record's contested count back to 0 (its target changed: `ShareOwnerCoordinator.admitContested`).
+    public func clearContested(_ scope: SharingScope, zoneName: String, recordName: String) throws {
+        guard let row = try ownedCopy(scope, zoneName: zoneName, recordName: recordName), row.contested != 0 else { return }
+        row.contested = 0
+        try saveIfChanged()
+    }
+
     /// Sets every row's contested count back to 0, in every pair (the cap counts per launch: `sharing.md` step 4).
     /// Called by `launchCleanUp`, before the first pass. Returns how many rows it reset.
     @discardableResult
