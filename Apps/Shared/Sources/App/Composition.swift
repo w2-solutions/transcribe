@@ -96,6 +96,11 @@ import TranscribeFakes
             // `TRANSCRIBE_SHARE_INVITE`: an invitation waiting at launch, as the scene or app delegate would leave
             // one (the accept sheet shows once launch has finished).
             if let invite = config.shareInvite { ShareInviteInbox.shared.receive(FakeCloud.fakeInvitation(invite)) }
+            // `TRANSCRIBE_SHARING_FETCH_FAILS`: the first shared-database fetch (an accept's) fails as offline.
+            if config.sharingFetchFails {
+                let cloud = fakeSharing.desk.cloud
+                Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
+            }
             if let seconds = config.sharingWithdraw {
                 Task { [weak env] in
                     try? await Task.sleep(for: .seconds(seconds))

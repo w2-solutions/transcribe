@@ -97,6 +97,10 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored var refetch = false
     /// Accepts under way on this device: fetches run for them whatever the switch and the senders.
     @ObservationIgnored var acceptsPending = 0
+    /// An accept went through and no fetch has gone through since: fetches (the backoff's, a push's) still run for it,
+    /// so a failed fetch right after an accept, with sync off and no sender yet, is tried again rather than gated
+    /// until the next accept (M24 review). Cleared by a fetch that went through.
+    @ObservationIgnored var acceptedUnfetched = false
     /// A leave is under way: no fetch starts (one that started first is awaited before the leave).
     @ObservationIgnored var leaving = false
     /// The pairs whose shared-database subscription was saved this launch (a failed save is tried again).
@@ -226,15 +230,17 @@ public final class SharedWithMeCoordinator {
 
     // MARK: Gates
 
-    /// A fetch may reach iCloud for `scope`: the switch is on, an accept is under way, or the pair has a sender.
+    /// A fetch may reach iCloud for `scope`: the switch is on, an accept is under way or not yet fetched, or the pair
+    /// has a sender.
     func mayFetch(_ scope: SharingScope) -> Bool {
-        settings.syncEnabled || acceptsPending > 0 || !((try? sharingStore.senders(scope)) ?? []).isEmpty
+        settings.syncEnabled || acceptsPending > 0 || acceptedUnfetched
+            || !((try? sharingStore.senders(scope)) ?? []).isEmpty
     }
 
     /// Whether any reason to reach iCloud could hold, before the account is read (a fetch with sync off, no accept and
     /// no sender in any pair asks iCloud nothing at all).
     var mightFetch: Bool {
-        if settings.syncEnabled || acceptsPending > 0 { return true }
+        if settings.syncEnabled || acceptsPending > 0 || acceptedUnfetched { return true }
         var d = FetchDescriptor<SharedSender>()
         d.fetchLimit = 1
         return ((try? sharingStore.context.fetchCount(d)) ?? 0) > 0
@@ -250,6 +256,7 @@ public final class SharedWithMeCoordinator {
         acceptsPending += 1
         defer { acceptsPending -= 1 }
         let accepted = try await transport.accept(invitation)
+        acceptedUnfetched = true
         log.notice("shared \(accepted.zone.logName, privacy: .public): accepted")
         await fetchNow()
         return accepted
@@ -268,9 +275,10 @@ public final class SharedWithMeCoordinator {
     /// Stop Receiving: leaves the sender's share (`leaveShare`), and on success removes the sender, their copies,
     /// their files and the recipient's own summaries no other copy keeps, as for a deleted zone; the recipient's other
     /// devices see the zone deleted. On failure nothing changes and the error is thrown.
-    /// Returns whether a leave was sent: false only when the sender has already gone (nothing to leave, so the views
-    /// say nothing). No visible pair (nothing fetched yet on this install) throws `ShareTransportError.noAccount`,
-    /// since nothing was left and the share stays accepted.
+    /// Returns whether a leave was sent: false only when the sender has already gone, before the call or in the fetch
+    /// it waited for (nothing to leave, so the views say nothing). No visible pair (nothing fetched yet on this
+    /// install), or another pair shown once that fetch ended (an account change), throws
+    /// `ShareTransportError.noAccount`, since nothing was left and the share stays accepted.
     @discardableResult
     public func leave(ownerKey: String, zoneName: String) async throws -> Bool {
         guard let scope else { throw ShareTransportError.noAccount }
@@ -282,6 +290,12 @@ public final class SharedWithMeCoordinator {
             requestFetch()
         }
         while let task = fetchTask { await task.value }
+        // The fetch waited for may have changed what the user chose from (M24 review): another account is now shown
+        // (a leave would go to that account's shared database, where the zone is not found and counts as gone, and
+        // the old pair's copies would then be removed with no server signal), or it applied the owner's withdrawal of
+        // this sender (nothing to leave; its own notice says so). Neither sends a leave.
+        guard self.scope == scope else { throw ShareTransportError.noAccount }
+        guard try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName) != nil else { return false }
         try await transport.leaveShare(zone)
         log.notice("shared \(zone.logName, privacy: .public): left")
         // The user's own leave is no server signal: no `recentRemoval`, so no "Sam stopped sharing" notice (the views

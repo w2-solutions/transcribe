@@ -47,6 +47,9 @@ public actor FakeShareTransport: ShareTransport {
     public var signedInAccount: String? { account }
     public func signIn(_ account: String) { self.account = account }
     public func signOut() { account = nil }
+    /// Runs inside `accountHash()` before the account is read, so a test can hold a fetch there (or switch account).
+    public private(set) var accountReadHook: (@Sendable () async -> Void)?
+    public func setAccountReadHook(_ hook: (@Sendable () async -> Void)?) { accountReadHook = hook }
     /// Every `desiredKeys` asked so far, all ops together.
     public var allFetchedKeys: Set<String> { Set(fetches.flatMap(\.keys)) }
 
@@ -54,6 +57,7 @@ public actor FakeShareTransport: ShareTransport {
 
     public func accountHash() async -> String? {
         accountReads += 1
+        if let accountReadHook { await accountReadHook() }
         return account
     }
 

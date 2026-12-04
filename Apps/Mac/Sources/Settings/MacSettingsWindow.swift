@@ -15,6 +15,9 @@ struct MacSettingsWindow: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
     @Environment(MacWindowOpener.self) private var opener
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var router = Router()
     @State private var toastText: String?
     @State private var toastIcon = "checkmark"
@@ -46,6 +49,9 @@ struct MacSettingsWindow: View {
         .alwaysOnToast(onOpen: openSavedRecording)
         .task { await env.models.refresh() }
         .onChange(of: router.path) { _, path in absorb(path) }
+        // Settings may be the only window this run (opened from the menu bar item after a launch that restored none):
+        // its actions let `showApp` open the main window, for a link pasted here (M24 review).
+        .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
     }
 
     // MARK: Tabs

@@ -39,6 +39,7 @@ extension SharedWithMeCoordinator {
         databaseFetches += 1
         if await fetchDatabase(scope) {
             retryAttempt = 0
+            acceptedUnfetched = false
         }
         refreshSenders()
         pumpDownloads()

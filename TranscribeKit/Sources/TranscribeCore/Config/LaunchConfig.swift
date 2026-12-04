@@ -190,6 +190,7 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (UI tests only)
     public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (UI tests only)
     public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (UI tests only)
+    public static let envSharingFetchFails = "TRANSCRIBE_SHARING_FETCH_FAILS" // 1 (UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -307,6 +308,9 @@ public struct LaunchConfig: Sendable, Equatable {
     /// Seconds after launch at which the fake sender withdraws what they share (`TRANSCRIBE_SHARING_WITHDRAW`, 1–600,
     /// else ignored). Read only with `-uiTesting`.
     public var sharingWithdraw: Int?
+    /// The first shared-database fetch fails as offline (`TRANSCRIBE_SHARING_FETCH_FAILS=1`), so an accept goes through
+    /// with no sender yet and the backoff's fetch brings the sender. Read only with `-uiTesting`.
+    public var sharingFetchFails = false
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -353,6 +357,7 @@ public struct LaunchConfig: Sendable, Equatable {
         sharingWithdraw = uiTesting ? Self.trimmed(environment[Self.envSharingWithdraw]).flatMap { Int($0) }.flatMap {
             (1...600).contains($0) ? $0 : nil
         } : nil
+        sharingFetchFails = uiTesting && Self.trimmed(environment[Self.envSharingFetchFails]) == "1"
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
             ?? summarizer?.languageBehaviour) : nil

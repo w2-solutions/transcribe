@@ -233,6 +233,14 @@ struct LaunchConfigTests {
         }
         let none = LaunchConfig(arguments: ["-uiTesting"], environment: [:])
         #expect(none.sharing == nil && none.shareInvite == nil && none.sharingWithdraw == nil)
+        // `TRANSCRIBE_SHARING_FETCH_FAILS=1` (M24 review): UI tests only.
+        let fails = [LaunchConfig.envSharingFetchFails: "1"]
+        #expect(LaunchConfig.envSharingFetchFails == "TRANSCRIBE_SHARING_FETCH_FAILS")
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: fails).sharingFetchFails)
+        #expect(!LaunchConfig(arguments: ["-useFakeEngine"], environment: fails).sharingFetchFails)
+        #expect(!LaunchConfig(arguments: [], environment: fails).sharingFetchFails)
+        #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingFetchFails: "yes"]).sharingFetchFails)
+        #expect(!none.sharingFetchFails)
         for scenario in FakeSharingScenario.allCases {
             #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING": " \(scenario.rawValue) "]).sharing
                     == scenario)

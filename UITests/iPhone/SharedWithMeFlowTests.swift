@@ -10,9 +10,10 @@ import XCTest
 /// M25 adds the shared transcript's own cases to this class.
 final class SharedWithMeFlowTests: FlowTestCase {
     @MainActor private func launch(_ scenario: String, invite: String? = nil, route: String? = nil,
-                                   seed: String = "empty") -> XCUIApplication {
+                                   seed: String = "empty", fetchFails: Bool = false) -> XCUIApplication {
         var environment = ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"]
         if let invite { environment["TRANSCRIBE_SHARE_INVITE"] = invite }
+        if fetchFails { environment["TRANSCRIBE_SHARING_FETCH_FAILS"] = "1" }
         return UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
     }
 
@@ -143,6 +144,25 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.assertCount(3, of: AX.SharedWithMe.card)
         app.goBack()
         Wait.label(app.waitFor(AX.SharedWithMe.entry), contains: "From Sam")
+    }
+
+    /// An accept whose fetch fails (offline once, `TRANSCRIBE_SHARING_FETCH_FAILS`) still says where the recordings
+    /// will be, but stays on the Library with no sender yet (no empty Shared with me pushed); the backoff's fetch
+    /// then brings Sam's entry row (M24 review).
+    @MainActor func testAnAcceptWithNoSenderYetStaysOnTheLibrary() {
+        let app = launch("recipientInvited", invite: "pending", fetchFails: true)
+        app.waitFor(AX.Sharing.acceptSheet, timeout: 30)
+        app.element(AX.Sharing.acceptButton).press()
+        app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
+        Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
+                   contains: "Recordings from Sam appear under Shared with me.")
+        XCTAssertFalse(app.element(AX.SharedWithMe.screen).exists, "no sender yet: the Library stays")
+        let entry = app.waitFor(AX.SharedWithMe.entry, timeout: 20)
+        Wait.label(entry, contains: "From Sam", timeout: 10)
+        XCTAssertFalse(app.element(AX.SharedWithMe.screen).exists, "the sender's arrival opens nothing by itself")
+        entry.press()
+        app.waitFor(AX.SharedWithMe.screen)
+        app.assertCount(3, of: AX.SharedWithMe.card)
     }
 
     /// The account's own share is refused in the sheet with its own words, and Not Now closes it with nothing

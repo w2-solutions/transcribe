@@ -382,6 +382,79 @@ extension SyncSuites {
             }
         }
 
+        /// An accept whose fetch fails, with sync off and no sender yet, is fetched again by the backoff (M24 review):
+        /// the retry is not gated as a fetch with nothing to fetch for, and a fetch that went through closes the gate.
+        @Test func aFailedFetchAfterAnAcceptIsTriedAgainWithSyncOff() async throws {
+            let f = try await F.make(accept: false)
+            defer { f.cleanup() }
+            #expect(!f.r.settings.syncEnabled)
+            f.r.shared.retryDelays = [.milliseconds(30)]
+            await f.o.cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable)
+            try await f.r.shared.accept(f.invitation())
+            #expect(f.r.shared.senders().isEmpty && !f.r.shared.hasSenders, "the fetch after the accept failed")
+            await waitUntil("the backoff's fetch brings Sam") { f.r.shared.hasSenders }
+            await f.r.shared.drain()
+            #expect(f.ids(f.r) == [f.o.r1, f.o.r2])
+            #expect(!f.r.shared.acceptedUnfetched, "a fetch went through")
+        }
+
+        /// Stop Receiving while a fetch runs that carries the owner's revoke (M24 review): the leave waits for it, sees
+        /// the sender gone, sends nothing and reports so; the withdrawal keeps its own notice.
+        @Test func aLeaveWaitingForAFetchThatWithdrawsTheSenderSendsNothing() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            let sender = try #require(f.r.shared.senders().first)
+            await f.o.cloud.revoke(owner: OwnerFixture.account, zoneName: f.o.zone, participant: F.recipient)
+            let gate = DownloadGate()
+            let leaves = OpCounter()
+            await f.o.cloud.setShareHook { op, _ in
+                if op == .fetchSharedDatabase { await gate.arriveAndWait() }
+                if op == .leave { leaves.bump() }
+            }
+            f.r.shared.requestFetch()
+            await waitUntil("the fetch in flight") { await gate.arrived > 0 }
+            let leave = Task { try await f.r.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName) }
+            await waitUntil("the leave waits for the fetch") { f.r.shared.leaving }
+            #expect(f.r.shared.senders().count == 1, "the sender was still here when Stop Receiving was chosen")
+            await gate.open()
+            #expect(try await !leave.value, "no leave was sent, so the views say nothing")
+            await f.r.shared.drain()
+            await f.o.cloud.setShareHook(nil)
+            #expect(leaves.value == 0)
+            #expect(f.r.shared.senders().isEmpty && f.r.shared.copies().isEmpty)
+            #expect(f.r.shared.recentRemoval?.wholeSender == true, "the owner's withdrawal keeps its notice")
+        }
+
+        /// Stop Receiving while a fetch runs that finds another account signed in (M24 review): the leave sends
+        /// nothing and throws, and the old pair's copies and own summaries stay, with the share still accepted (a leave
+        /// sent as the new account would count a missing zone as gone, and the old pair's copies would go with no
+        /// server signal).
+        @Test func aLeaveWaitingForAFetchThatSwitchesAccountLeavesNothing() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try f.ownSummary(on: f.r, f.o.r1)
+            let sender = try #require(f.r.shared.senders().first)
+            let transport = try #require(f.r.recipientTransport)
+            let gate = DownloadGate()
+            await transport.setAccountReadHook { await gate.arriveAndWait() }
+            let leaves = await f.counting(.leave)
+            f.r.shared.requestFetch()
+            await waitUntil("the fetch reads the account") { await gate.arrived > 0 }
+            let leave = Task { try await f.r.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName) }
+            await waitUntil("the leave waits for the fetch") { f.r.shared.leaving }
+            await transport.signIn("other-account")
+            await gate.open()
+            await #expect(throws: ShareTransportError.noAccount) { try await leave.value }
+            await f.r.shared.drain()
+            await transport.setAccountReadHook(nil)
+            await f.o.cloud.setShareHook(nil)
+            #expect(leaves.value == 0, "no leave went to either account")
+            await transport.signIn(F.recipient)
+            #expect(f.allCopies(f.r).count == 2 && f.hasOwnSummary(f.r, f.o.r1), "the old pair's copies are kept")
+            await f.fetch([f.r])
+            #expect(f.ids(f.r) == [f.o.r1, f.o.r2] && !f.r.shared.senders().isEmpty, "the share is still accepted")
+        }
+
         /// The lists are built once per change (M24 review): a redraw that changes no copy reads the kept lists, and
         /// any change (a seen mark, a fetch) builds them again.
         @Test func theListsAreBuiltOncePerChange() async throws {
