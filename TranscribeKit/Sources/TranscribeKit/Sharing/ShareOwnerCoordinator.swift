@@ -17,7 +17,8 @@ import TranscribeCore
 /// (`OwnedZone`, `OwnedCopy`) live in `Sharing.store`.
 @MainActor @Observable
 public final class ShareOwnerCoordinator {
-    /// Bumps when something the owner's UI reads changes (held removals, a quota pause, a zone's participants).
+    /// Bumps when something the owner's UI reads changes (held removals, a quota pause, a zone's participants, and
+    /// the people, rules, tags or ready recordings the index reads, wherever the change came from: `refreshShareCounts`).
     public internal(set) var revision = 0
     /// Removals waiting for the owner to confirm, by person: the recordings whose copies would go (`confirmRemovals`,
     /// `keepRemovals`).
@@ -26,6 +27,9 @@ public final class ShareOwnerCoordinator {
     /// (`DeviceCopy.sharingPeople`). Recounted after local changes, settled rounds and the owner's own actions
     /// (`refreshShareCounts`).
     public internal(set) var peopleSharedWithCount = 0
+    /// Someone gets a ready recording at the audio level (`SharingIndex.sharesAudio`), so its audio is uploaded even
+    /// with Sync audio off: the privacy wording says so (`DeviceCopy.sharesAudio`). Recounted with the people.
+    public internal(set) var sharesAudio = false
 
     /// Set by `AppEnvironment` (defaults suit tests): a recording or processing runs (shared audio waits); the app is
     /// in front (the iPhone uploads shared audio only then; the Mac always counts as in front).
@@ -96,6 +100,9 @@ public final class ShareOwnerCoordinator {
     @ObservationIgnored var tooLarge: [String: String] = [:]
     /// Passes that went past the refresh (tests).
     @ObservationIgnored var passCount = 0
+    /// The index as `refreshShareCounts` last read it: a different one bumps `revision`, so the views redraw after a
+    /// person, rule, tag or ready recording changed here, on another device or in another window.
+    @ObservationIgnored var lastIndex: SharingIndex?
 
     init(store: LibraryStore, settings: AppSettings, clock: AppClock, dependencies: ShareDependencies,
          sync: SyncCoordinator) {
@@ -351,13 +358,22 @@ public final class ShareOwnerCoordinator {
 
     // MARK: State for views
 
-    /// Counts the people shared with again (`peopleSharedWithCount`). Views call it after the owner's own changes
-    /// (a person added or removed, a level chosen), so the privacy wording follows at once.
+    /// Reads the index again (ids, stages and tags only: `SharingIndex.read`), counts the people shared with
+    /// (`peopleSharedWithCount`, the privacy wording) and bumps `revision` when the index changed, so Settings → Sharing
+    /// and the person detail redraw. Runs at init, after a settled round (changes from other devices), after local
+    /// changes of people, rules, recordings or tags (`noteLocalChanges`), and after the owner's own actions.
     public func refreshShareCounts() {
         var any = FetchDescriptor<SharePerson>()
         any.fetchLimit = 1
-        let n = ((try? store.context.fetchCount(any)) ?? 0) == 0 ? 0 : ((try? SharingIndex.read(store))?.peopleSharedWith ?? 0)
+        let next: SharingIndex? = ((try? store.context.fetchCount(any)) ?? 0) == 0 ? nil : try? SharingIndex.read(store)
+        let n = next?.peopleSharedWith ?? 0
         if n != peopleSharedWithCount { peopleSharedWithCount = n }
+        let audio = next?.sharesAudio ?? false
+        if audio != sharesAudio { sharesAudio = audio }
+        if next != lastIndex {
+            lastIndex = next
+            revision += 1
+        }
     }
 
     /// Where the share with a person stands for the person rows ("Not invited", "Invited", "Accepted", "Paused"), from
@@ -383,8 +399,11 @@ public final class ShareOwnerCoordinator {
         return (try? store.people()) ?? []
     }
 
-    /// The person, or nil when gone.
-    public func person(_ id: UUID) -> SharePerson? { try? store.person(id) }
+    /// The person, or nil when gone (also when deleted on another device: it reads `revision`).
+    public func person(_ id: UUID) -> SharePerson? {
+        _ = revision
+        return try? store.person(id)
+    }
 
     /// The owner's name a new person sees by default: the name of the voice marked as the user ("Me"), else nil (Add
     /// Person then asks for it).
@@ -405,6 +424,7 @@ public final class ShareOwnerCoordinator {
 
     public func setSenderName(personID: UUID, _ name: String) throws {
         try store.setSenderName(personID: personID, name)
+        refreshShareCounts()
         revision += 1
     }
 

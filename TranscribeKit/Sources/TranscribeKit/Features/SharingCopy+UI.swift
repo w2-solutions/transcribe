@@ -167,17 +167,39 @@ public struct SharingCopy: Sendable, Equatable {
     }
     public static func unshareTagMessage(count: Int, tag: String, _ name: String) -> String {
         let what = count == 1 ? "The 1 recording tagged \(tag) is" : "The \(count) recordings tagged \(tag) are"
-        return "\(what) removed from \(name)'s devices, unless you share them another way."
+        return "\(what) removed from \(name)'s devices, unless you share \(count == 1 ? "it" : "them") another way."
+    }
+    /// Not shared on a tag when other rules keep some of its recordings: "2 of the 5 recordings tagged 💼 Work are
+    /// removed from Sam's devices. The others are still shared another way."
+    public static func unshareTagSomeMessage(count: Int, of total: Int, tag: String, _ name: String) -> String {
+        let what = "\(count) of the \(total) recordings tagged \(tag) \(count == 1 ? "is" : "are")"
+        let rest = total - count == 1 ? "The other is" : "The others are"
+        return "\(what) removed from \(name)'s devices. \(rest) still shared another way."
     }
     public static func shareLessTitle(_ name: String) -> String { "Share less with \(name)?" }
-    /// What lowering a share takes away: the audio (to the transcript level), or the transcript and audio (to the
-    /// summary level). Nil when nothing is lost.
+    /// What lowering a share takes away: the audio (audio to transcript), the transcript (transcript to summary), or
+    /// the transcript and audio (audio to summary). Nil when nothing is lost.
     public static func shareLessMessage(_ name: String, from: ShareLevel, to: ShareLevel) -> String? {
         guard to < from else { return nil }
-        if to == .summary { return "\(name)'s copy loses the transcript and audio." }
-        return "\(name)'s copy loses the audio."
+        return shareLessMessage(name, losesAudio: from == .audio, losesTranscript: to == .summary)
+    }
+    /// The same over several recordings' drops (a tag's): what any of them loses.
+    public static func shareLessMessage(_ name: String, losses: [ShareLoss]) -> String? {
+        let lowered = losses.compactMap { l in l.to.map { (from: l.from, to: $0) } }.filter { $0.to < $0.from }
+        guard !lowered.isEmpty else { return nil }
+        return shareLessMessage(name, losesAudio: lowered.contains { $0.from == .audio },
+                                losesTranscript: lowered.contains { $0.to == .summary })
+    }
+    private static func shareLessMessage(_ name: String, losesAudio: Bool, losesTranscript: Bool) -> String {
+        switch (losesTranscript, losesAudio) {
+        case (true, true): "\(name)'s copy loses the transcript and audio."
+        case (true, false): "\(name)'s copy loses the transcript."
+        default: "\(name)'s copy loses the audio."
+        }
     }
     public static let shareLess = "Share Less"
+    /// A level change that could not be saved.
+    public static let couldntChangeLevel = "Couldn't change what you share. Try again."
 
     // MARK: Untag, merge, delete and remove
 
@@ -319,5 +341,60 @@ public struct SharingCopy: Sendable, Equatable {
     /// " · Paused".
     public static func sharedLine(_ people: [String], sending: Bool = false, paused: Bool = false) -> String {
         "Shared with \(names(people))" + (paused ? " · Paused" : sending ? " · Sending…" : "")
+    }
+}
+
+/// What a level menu asks before a change that takes something away from a person (`sharing-ui.md`: "anything that
+/// removes something asks first"; `SharingIndex` decides who is affected). Built from the person's effective levels
+/// before and after the change, so it states only what the person really loses: nothing (no prompt, the change applies
+/// at once), part of a copy ("Share less with Sam?"), or copies ("Stop sharing … with Sam?").
+public struct ShareLevelPrompt: Equatable, Sendable {
+    public var title: String
+    public var message: String
+    /// The confirm button: "Stop Sharing" when copies go, else "Share Less".
+    public var confirm: String
+    /// Copies are removed from the person's devices (with any summary they made of them).
+    public var removesCopies: Bool
+
+    public init(title: String, message: String, confirm: String, removesCopies: Bool) {
+        self.title = title; self.message = message; self.confirm = confirm; self.removesCopies = removesCopies
+    }
+
+    /// - Parameters:
+    ///   - title: the target as shown ("Weekly sync", "💼 Work").
+    ///   - level: the level chosen (nil: Not shared).
+    /// - Returns: nil when nothing the person has drops: the change applies at once.
+    public static func make(index: SharingIndex, personID: UUID, name: String, target: ShareTarget, title: String,
+                            to level: ShareLevel?) -> ShareLevelPrompt? {
+        let losses = index.affectedBy(setting: personID, target: target, to: level)
+        guard !losses.isEmpty else { return nil }
+        let removed = losses.filter { $0.to == nil }
+        switch target {
+        case .recording(let id):
+            if !removed.isEmpty {
+                return ShareLevelPrompt(title: SharingCopy.unshareTitle(title, name), message: SharingCopy.unshareMessage(name),
+                                        confirm: SharingCopy.stopSharing, removesCopies: true)
+            }
+            var message = SharingCopy.shareLessMessage(name, losses: losses) ?? ""
+            // Not shared on the recording, but a tag keeps it: say which.
+            if level == nil, let via = index.badges(recordingID: id).first(where: { $0.personID == personID })?
+                .via.max(by: { $0.level < $1.level }) {
+                message += " " + SharingCopy.stillThrough(via.tagName)
+            }
+            return ShareLevelPrompt(title: SharingCopy.shareLessTitle(name), message: message,
+                                    confirm: SharingCopy.shareLess, removesCopies: false)
+        case .tag(let tagID):
+            if !removed.isEmpty {
+                let total = index.readyCount(taggedWith: tagID)
+                let message = removed.count >= total
+                    ? SharingCopy.unshareTagMessage(count: removed.count, tag: title, name)
+                    : SharingCopy.unshareTagSomeMessage(count: removed.count, of: total, tag: title, name)
+                return ShareLevelPrompt(title: SharingCopy.unshareTitle(title, name), message: message,
+                                        confirm: SharingCopy.stopSharing, removesCopies: true)
+            }
+            return ShareLevelPrompt(title: SharingCopy.shareLessTitle(name),
+                                    message: SharingCopy.shareLessMessage(name, losses: losses) ?? "",
+                                    confirm: SharingCopy.shareLess, removesCopies: false)
+        }
     }
 }

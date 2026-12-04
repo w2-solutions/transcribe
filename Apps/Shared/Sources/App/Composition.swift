@@ -39,9 +39,9 @@ import TranscribeFakes
         let identity = PlatformServices.deviceIdentity(uiTesting: config.uiTesting)
         let background = PlatformServices.backgroundBridge(uiTesting: config.uiTesting)
         #if DEBUG
-        // A fake sharing scenario (`TRANSCRIBE_SHARING`) brings its own cloud and sync scenario, and a share transport on it.
-        let fakeSharing = (config.uiTesting || config.useFakeEngine)
-            ? config.sharing.map { FakeCloud.sharingScenario($0, clock: config.clock) } : nil
+        // A fake sharing scenario (`TRANSCRIBE_SHARING`, UI tests only: `LaunchConfig.sharing`) brings its own cloud and
+        // sync scenario, and a share transport on it.
+        let fakeSharing = config.uiTesting ? config.sharing.map { FakeCloud.sharingScenario($0, clock: config.clock) } : nil
         let fakeSync = fakeSharing?.sync
             ?? ((config.uiTesting || config.useFakeEngine) ? FakeCloud.scenario(config.sync, clock: config.clock) : nil)
         let shareTransport: (any ShareTransport)? = fakeSharing?.shareTransport ?? Self.shareTransport(config: config, paths: paths)

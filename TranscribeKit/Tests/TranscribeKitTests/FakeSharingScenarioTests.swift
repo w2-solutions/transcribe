@@ -66,8 +66,8 @@ struct FakeSharingScenarioTests {
         let owner = try await startOwner(run)
         #expect(owner.personStatus(personID: FakeCloud.samPersonID) == .accepted)
         #expect(owner.personStatus(personID: FakeCloud.alexPersonID) == .invited)
-        owner.refreshShareCounts()
-        #expect(owner.peopleSharedWithCount == 2)
+        // Counted by itself (init and the settled rounds), never by hand: the privacy wording reads it.
+        #expect(owner.peopleSharedWithCount == 2 && owner.sharesAudio, "Sam gets A at the audio level")
         let cloud = run.setup.desk.cloud, me = FakeCloud.uiTestAccount
         let sam = try #require(await cloud.shareRecords(owner: me, zoneName: ShareZoneName.zoneName(personID: FakeCloud.samPersonID)))
         #expect(sam["xr.\(ID.recordingA.uuidString)"]?.fields[ShareKey.level] == .string("audio"))
@@ -80,6 +80,39 @@ struct FakeSharingScenarioTests {
         let index = try #require(owner.index())
         #expect(index.personSummaries().map(\.label) == ["Sam", "Alex"])
         #expect(index.personSummaries()[0].recordingCount == 2 && index.personSummaries()[0].tagNames == ["💼 Work"])
+    }
+
+    /// Add Person's "Your name": the `library` seed marks Liam's voice as the user, so it is not asked (the UI test
+    /// asserts the field is absent); without a named voice marked as the user, or with a name over 40 characters, it
+    /// is asked and required.
+    @Test func yourNameIsAskedOnlyWithoutANamedVoiceMarkedAsTheUser() throws {
+        let run = try launch(.owner)
+        defer { run.cleanup() }
+        let owner = try #require(run.app.sync?.sharing)
+        #expect(owner.defaultSenderName() == "Liam")
+        #expect(!ShareNameInput.asksForSenderName(defaultSender: owner.defaultSenderName()))
+        #expect(ShareNameInput.addPersonProblem(name: "Priya", senderName: "", defaultSender: "Liam") == nil)
+        #expect(ShareNameInput.senderName(typed: "", defaultSender: "Liam") == "Liam")
+
+        let me = try #require(try run.app.container.mainContext.fetch(FetchDescriptor<VoiceProfile>()).first { $0.isMe })
+        me.name = String(repeating: "x", count: 41)
+        #expect(owner.defaultSenderName() == nil, "a name the store would refuse is no default")
+        me.name = "Liam"
+        me.isMe = false
+        #expect(owner.defaultSenderName() == nil)
+        #expect(ShareNameInput.asksForSenderName(defaultSender: nil))
+        // Then "Your name" is required, with the store's own rules.
+        #expect(ShareNameInput.addPersonProblem(name: "Priya", senderName: "", defaultSender: nil) == .empty)
+        #expect(ShareNameInput.addPersonProblem(name: "Priya", senderName: "   ", defaultSender: nil) == .empty)
+        #expect(ShareNameInput.addPersonProblem(name: "Priya", senderName: String(repeating: "y", count: 41),
+                                                defaultSender: nil) == .tooLong)
+        #expect(ShareNameInput.addPersonProblem(name: "", senderName: "Liam", defaultSender: nil) == .empty)
+        #expect(ShareNameInput.addPersonProblem(name: "Priya", senderName: " Liam  W ", defaultSender: nil) == nil)
+        #expect(ShareNameInput.problem(String(repeating: "z", count: 40)) == nil)
+        #expect(ShareNameInput.problem("a  " + String(repeating: "z", count: 38)) == nil, "spaces collapse as the store's")
+        // The form and the store agree: what the form lets through, the store takes.
+        let id = try owner.createPerson(label: "Priya", senderName: ShareNameInput.senderName(typed: " Liam  W ", defaultSender: nil))
+        #expect(owner.person(id)?.senderName == "Liam W")
     }
 
     /// The fake invitation sheet's desk: Send and Accept makes a person "Accepted" after the pass that follows; Send
@@ -156,13 +189,16 @@ struct FakeSharingScenarioTests {
         #expect(shared.recentRemoval?.wholeSender == true)
     }
 
-    /// The hooks are read only in test runs; the real app ignores them.
-    @Test func theHooksNeedATestRun() {
+    /// The hooks are read only in UI-test runs, the only runs `Composition` prepares a scenario's stores, invitation
+    /// desk and withdrawal for; the real app and a plain fake-engine run ignore them (no half-working sharing).
+    @Test func theHooksNeedAUITestRun() {
         let env = [LaunchConfig.envSharing: "owner", LaunchConfig.envShareInvite: "pending",
                    LaunchConfig.envSharingWithdraw: "5"]
-        let real = LaunchConfig(arguments: [], environment: env)
-        #expect(real.sharing == nil && real.shareInvite == nil && real.sharingWithdraw == nil)
-        for args in [[LaunchConfig.argUseFakeEngine], [LaunchConfig.argUITesting]] {
+        for args in [[], [LaunchConfig.argUseFakeEngine]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.sharing == nil && c.shareInvite == nil && c.sharingWithdraw == nil, "\(args)")
+        }
+        for args in [[LaunchConfig.argUITesting], [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting]] {
             let c = LaunchConfig(arguments: args, environment: env)
             #expect(c.sharing == .owner && c.shareInvite == .pending && c.sharingWithdraw == 5)
         }

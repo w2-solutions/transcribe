@@ -133,6 +133,68 @@ struct SharingIndexTests {
         #expect(index.affectedBy(merging: ID.tagPersonal, into: ID.tagIdeas).isEmpty)
     }
 
+    /// A level menu's change asks only when the person's effective level of some recording drops, and says what they
+    /// really lose (the `owner` scenario's rules: Sam has 💼 Work at the transcript level and A at the audio level).
+    @Test func levelPromptsSayWhatThePersonReallyLoses() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let priya = try h.store.createPerson(label: "Priya", senderName: "Liam")
+        let alex = try h.store.createPerson(label: "Alex", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .transcript)
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingA), level: .audio)
+        try h.store.setShare(personID: priya, target: .tag(ID.tagWork), level: .transcript)
+        try h.store.setShare(personID: priya, target: .recording(ID.recordingB), level: .summary)
+        try h.store.setShare(personID: priya, target: .recording(ID.recordingC), level: .transcript)
+        try h.store.setShare(personID: alex, target: .tag(ID.tagWork), level: .audio)
+        let index = try SharingIndex.read(h.store)
+        let work = try #require(index.tags[ID.tagWork]?.name)
+        func prompt(_ person: UUID, _ name: String, _ target: ShareTarget, _ title: String, _ level: ShareLevel?) -> ShareLevelPrompt? {
+            ShareLevelPrompt.make(index: index, personID: person, name: name, target: target, title: title, to: level)
+        }
+
+        // A to Not shared: 💼 Work keeps it at the transcript level, so only the audio goes; Sam's own summary stays.
+        let aOff = try #require(prompt(sam, "Sam", .recording(ID.recordingA), "A", nil))
+        #expect(aOff.title == "Share less with Sam?" && !aOff.removesCopies && aOff.confirm == "Share Less")
+        #expect(aOff.message == "Sam's copy loses the audio. Still shared through \(work).")
+        #expect(index.affectedBy(setting: sam, target: .recording(ID.recordingA), to: nil)
+                == [ShareLoss(personID: sam, name: "Sam", recordingID: ID.recordingA, from: .audio, to: .transcript)])
+        // A to Summary only: Work still gives the transcript, so again only the audio.
+        #expect(prompt(sam, "Sam", .recording(ID.recordingA), "A", .summary)?.message == "Sam's copy loses the audio.")
+        // A raised or kept: no prompt.
+        #expect(prompt(sam, "Sam", .recording(ID.recordingA), "A", .audio) == nil)
+
+        // Work to Not shared for Sam: A stays (its own rule), B goes. One of the two.
+        let workOff = try #require(prompt(sam, "Sam", .tag(ID.tagWork), work, nil))
+        #expect(workOff.removesCopies && workOff.title == "Stop sharing “\(work)” with Sam?" && workOff.confirm == "Stop Sharing")
+        #expect(workOff.message == "1 of the 2 recordings tagged \(work) is removed from Sam's devices. The other is still shared another way.")
+        // Work to Summary only for Sam: B loses its transcript; A keeps its audio.
+        let workLess = try #require(prompt(sam, "Sam", .tag(ID.tagWork), work, .summary))
+        #expect(!workLess.removesCopies && workLess.message == "Sam's copy loses the transcript.")
+        #expect(prompt(sam, "Sam", .tag(ID.tagWork), work, .audio) == nil, "a raise applies at once")
+
+        // Priya's B rule (Summary) under Work at Transcript: removing or changing it changes nothing she has.
+        #expect(prompt(priya, "Priya", .recording(ID.recordingB), "B", nil) == nil)
+        #expect(index.affectedBy(setting: priya, target: .recording(ID.recordingB), to: nil).isEmpty)
+        // Priya's C (her only rule on it): Not shared removes the copy.
+        let cOff = try #require(prompt(priya, "Priya", .recording(ID.recordingC), "C", nil))
+        #expect(cOff.removesCopies && cOff.title == "Stop sharing “C” with Priya?")
+        #expect(cOff.message == "It's removed from Priya's devices, with any summary Priya made of it.")
+        #expect(prompt(priya, "Priya", .recording(ID.recordingC), "C", .summary)?.message == "Priya's copy loses the transcript.")
+
+        // Alex has only Work, at the audio level: Not shared removes both; Summary only takes transcript and audio.
+        #expect(prompt(alex, "Alex", .tag(ID.tagWork), work, nil)?.message
+                == "The 2 recordings tagged \(work) are removed from Alex's devices, unless you share them another way.")
+        #expect(prompt(alex, "Alex", .tag(ID.tagWork), work, .summary)?.message == "Alex's copy loses the transcript and audio.")
+        #expect(prompt(alex, "Alex", .tag(ID.tagWork), work, .transcript)?.message == "Alex's copy loses the audio.")
+
+        // Someone gets a recording at the audio level: the privacy wording says audio goes too.
+        #expect(index.sharesAudio)
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingA), level: nil)
+        try h.store.setShare(personID: alex, target: .tag(ID.tagWork), level: .transcript)
+        #expect(!(try SharingIndex.read(h.store)).sharesAudio)
+    }
+
     /// The person rows' status: not invited without a share or a participant, invited while pending, accepted, and
     /// paused with sync off or a share changed outside Transcribe.
     @Test func personStatus() {

@@ -85,8 +85,9 @@ public struct SharedSummaryPresentation: Equatable, Sendable {
                 case .ready: break
                 }
             }
-            // Why Summarise is not offered, where the user could expect it (a transcript, no summary from anyone).
-            if line?.slug == "noSummary" || line?.slug == "senderDeclined", !canSummarise, !isMaking {
+            // Why Summarise is not offered, where the user could expect it (a transcript, no summary from anyone). A
+            // summary-only copy is never offered it, whatever this device can do, so its sender line stays.
+            if hasTranscript, line?.slug == "noSummary" || line?.slug == "senderDeclined", !canSummarise, !isMaking {
                 if eligibility == .tooShort || eligibility == .noSpeech {
                     line = notice(SharingCopy.tooShort, "tooShort")
                 } else if deletePending || local == .unavailable(.modelNotReady) {

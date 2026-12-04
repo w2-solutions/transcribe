@@ -129,18 +129,21 @@ public enum SharedListModel {
         return SharingCopy.from(sections.map(\.name))
     }
 
-    /// A row's second line: the overview, else the transcript start (cut at `previewLength`), else "Sam shared the
-    /// summary only." A transcript-level copy with neither says nothing more than its level does.
+    /// A row's second line: the overview, else the transcript start (cut at `previewLength`), else, for a summary-level
+    /// copy (or one of a level this build does not know), "Sam shared the summary only." A transcript- or audio-level
+    /// copy with neither (no speech, no summary yet, or a transcript this build cannot read) says nothing more than
+    /// its level does: an empty line.
     public static func preview(_ c: Copy, senderName: String) -> String {
         if let o = c.overview?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty { return o }
         if let t = c.transcriptStart?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
             return t.count > previewLength ? String(t.prefix(previewLength - 1)) + "…" : t
         }
+        if c.level?.includesTranscript == true { return "" }
         return SharingCopy.summaryOnlyNote(senderName)
     }
 
     /// Of two copies of one recording, the one shown: the higher level (a known level over an unknown one), then the
-    /// newer update, then the key.
+    /// key (copies carry no update time to compare).
     static func wins(_ a: Copy, over b: Copy) -> Bool {
         switch (a.level, b.level) {
         case let (x?, y?) where x != y: return x > y

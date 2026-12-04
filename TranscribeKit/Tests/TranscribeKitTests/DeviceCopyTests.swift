@@ -770,4 +770,25 @@ extension DeviceCopyTests {
         }
         func one(_ p: DevicePlatform) -> DeviceCopy { DeviceCopy(platform: p, syncOn: true, claudeOn: p == .mac, sharingPeople: 1) }
     }
+
+    /// With Sync audio off the base sentence says new audio stays on the device; a recording shared at the audio level
+    /// sends its audio anyway (the owner uploads it whatever Sync audio says), so the sharing sentence says so.
+    @Test func privacyWithAudioLevelSharesAndSyncAudioOff() {
+        let audioLine = " Recordings you share with their audio send it through your iCloud too, even with Sync audio off."
+        for platform in [DevicePlatform.iPhone, .mac] {
+            let off = DeviceCopy(platform: platform, syncOn: true, audioSyncOn: false, sharingPeople: 1, sharesAudio: true)
+            #expect(off.privacyDetail.contains("With Sync audio off, new audio stays on this \(platform.noun)"))
+            #expect(off.privacyDetail.contains(audioLine))
+            let share = off.privacyDetail.range(of: "You share some recordings")!, audio = off.privacyDetail.range(of: audioLine)!
+            #expect(share.lowerBound < audio.lowerBound, "right after the sharing sentence")
+            // Sync audio on already says audio syncs; no audio-level share; nobody shared with; sync off (paused).
+            #expect(!DeviceCopy(platform: platform, syncOn: true, audioSyncOn: true, sharingPeople: 1, sharesAudio: true)
+                .privacyDetail.contains(audioLine))
+            #expect(!DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1, sharesAudio: false).privacyDetail.contains(audioLine))
+            #expect(!DeviceCopy(platform: platform, syncOn: true, sharingPeople: 0, sharesAudio: true).privacyDetail.contains(audioLine))
+            #expect(DeviceCopy(platform: platform, syncOn: true, sharingPeople: 0, sharesAudio: true).sharesAudio == false)
+            #expect(!DeviceCopy(platform: platform, cloudCopyKept: true, sharingPeople: 1, sharesAudio: true)
+                .privacyDetail.contains(audioLine))
+        }
+    }
 }

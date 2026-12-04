@@ -30,13 +30,9 @@ final class SharingFlowTests: FlowTestCase {
         Wait.enabled(app.element(AX.Sharing.AddPerson.create), false)
         name.press()
         name.typeText("Priya")
-        let sender = app.element(AX.Sharing.AddPerson.senderName)
-        if sender.exists {
-            // No voice is marked as the user in this seed: "Your name" is asked, and required.
-            Wait.enabled(app.element(AX.Sharing.AddPerson.create), false)
-            sender.press()
-            sender.typeText("Liam")
-        }
+        // The `library` seed marks Liam's voice as the user, so "Your name" is not asked (the kit pins the rule both
+        // ways: `FakeSharingScenarioTests.yourNameIsAskedOnlyWithoutANamedVoiceMarkedAsTheUser`).
+        XCTAssertFalse(app.element(AX.Sharing.AddPerson.senderName).exists, "Your name comes from the voice marked as you")
         Wait.enabled(app.element(AX.Sharing.AddPerson.create), true)
         app.element(AX.Sharing.AddPerson.create).press()
 
@@ -82,6 +78,40 @@ final class SharingFlowTests: FlowTestCase {
         app.waitFor(AX.Sharing.section)
         Wait.label(app.waitFor(AX.Sharing.person(0)), contains: "Alex")
         app.waitForGone(AX.Sharing.person(1))
+    }
+
+    /// In Sam's detail a higher level applies at once, with no dialog; a lower one asks first, saying what Sam really
+    /// loses (A at the audio level, with 💼 Work keeping it at the transcript level: only the audio), and changes the
+    /// value only after Share Less.
+    @MainActor func testLoweringAsksAndRaisingAppliesAtOnce() {
+        let app = launchSharing("owner")
+        Wait.value(app.waitFor(AX.Sharing.person(0)), equals: "Accepted", timeout: 30)
+        app.element(AX.Sharing.person(0)).press()
+        app.waitFor(AX.Sharing.PersonDetail.screen)
+        let a = app.waitFor(AX.Sharing.PersonDetail.item(1))
+        Wait.value(a, equals: "Audio, transcript and summary")
+        func choose(_ raw: String, _ title: String) {
+            app.element(AX.Sharing.PersonDetail.item(1)).press()
+            let byID = app.element(AX.Sharing.level(raw))
+            let option = byID.waitForExistence(timeout: 3) ? byID : app.buttons[title].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5), "The level menu offers \(title)")
+            option.press()
+        }
+
+        // Lower: asks, naming only what goes.
+        choose("transcript", "Transcript and summary")
+        XCTAssertTrue(app.staticTexts["Share less with Sam?"].waitForExistence(timeout: 5), "lowering asks first")
+        XCTAssertTrue(app.staticTexts["Sam's copy loses the audio."].exists)
+        Wait.value(app.element(AX.Sharing.PersonDetail.item(1)), equals: "Audio, transcript and summary")
+        let confirm = app.element(AX.Sharing.PersonDetail.lowerConfirm)
+        (confirm.waitForExistence(timeout: 3) ? confirm : app.buttons["Share Less"].firstMatch).press()
+        Wait.value(app.element(AX.Sharing.PersonDetail.item(1)), equals: "Transcript and summary", timeout: 10)
+
+        // Raise: applies at once.
+        choose("audio", "Audio, transcript and summary")
+        Wait.value(app.element(AX.Sharing.PersonDetail.item(1)), equals: "Audio, transcript and summary", timeout: 10)
+        XCTAssertFalse(app.staticTexts["Share less with Sam?"].exists, "a raise never asks")
+        XCTAssertFalse(app.element(AX.Sharing.PersonDetail.lowerConfirm).exists)
     }
 
     /// With sync off: the sync-needed and paused lines, Open iCloud Settings, Add Person… disabled, the people

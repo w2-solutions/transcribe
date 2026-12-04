@@ -60,6 +60,22 @@ struct SharedSummaryPresentationTests {
                 == "Summaries aren't ready on this Mac yet. Try again later.")
     }
 
+    /// A summary-only copy is never offered Summarise, so the device's model state is no reason to give: the sender's
+    /// line stays, on every device.
+    @Test func aSummaryOnlyCopyKeepsTheSendersLine() {
+        let declined = StoredSummary.declined(Self.declined())
+        for local in [LanguageAvailability.available, .unavailable(.deviceNotEligible), .unavailable(.modelNotReady)] {
+            for level in [ShareLevel.summary, nil] {
+                let p = make(level: level, sender: declined, local: local)
+                #expect(p.notice?.slug == "senderDeclined", "\(local) \(String(describing: level))")
+                #expect(!p.canSummarise)
+                #expect(make(level: level, local: local).notice?.slug == "pending")
+                #expect(make(level: level, sender: declined, eligibility: .noSpeech, local: local).notice?.slug
+                        == "senderDeclined", "too short is no reason either")
+            }
+        }
+    }
+
     /// The presentation takes no automatic-summaries switch at all, and with the switch off the recipient's device
     /// makes the summary when asked: the offer and the core agree.
     @MainActor @Test func summariseWorksWithAutomaticSummariesOff() async throws {

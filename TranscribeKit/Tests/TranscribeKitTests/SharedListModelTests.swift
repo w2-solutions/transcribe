@@ -60,6 +60,29 @@ struct SharedListModelTests {
         #expect(cut.count == SharedListModel.previewLength && cut.hasSuffix("…"))
         #expect(SharedListModel.preview(copy("a", "z", Self.r1, .summary, day: 1), senderName: "Sam")
                 == "Sam shared the summary only.")
+        #expect(SharedListModel.preview(copy("a", "z", Self.r1, nil, day: 1), senderName: "Sam")
+                == "Sam shared the summary only.", "an unknown level reads as summary only")
+        // A transcript or audio copy with no text yet (no speech, nothing decoded) never claims to be summary only.
+        #expect(SharedListModel.preview(copy("a", "z", Self.r1, .transcript, day: 1), senderName: "Sam") == "")
+        #expect(SharedListModel.preview(copy("a", "z", Self.r1, .audio, day: 1, start: "  "), senderName: "Sam") == "")
+    }
+
+    /// Two zones of one owner share a recording: the higher level is shown whichever comes first, then the lower key.
+    @Test func theHigherLevelWinsInEitherOrderThenTheKey() {
+        let senders = [SharedSenderItem(ownerKey: "sam", zoneName: "Share-1", name: "Sam"),
+                       SharedSenderItem(ownerKey: "sam", zoneName: "Share-2", name: "Sam")]
+        let high = copy("sam", "Share-2", Self.r1, .audio, day: 1), low = copy("sam", "Share-1", Self.r1, .summary, day: 1)
+        for order in [[high, low], [low, high]] {
+            #expect(SharedListModel.items(order, senders: senders)[0].items.map(\.zoneName) == ["Share-2"])
+        }
+        let a = copy("sam", "Share-1", Self.r1, .transcript, day: 1), b = copy("sam", "Share-2", Self.r1, .transcript, day: 1)
+        for order in [[a, b], [b, a]] {
+            #expect(SharedListModel.items(order, senders: senders)[0].items.map(\.key) == [a.key], "a tie goes to the key")
+        }
+        let unknown = copy("sam", "Share-1", Self.r1, nil, day: 1), known = copy("sam", "Share-2", Self.r1, .summary, day: 1)
+        for order in [[unknown, known], [known, unknown]] {
+            #expect(SharedListModel.items(order, senders: senders)[0].items.map(\.level) == [.summary])
+        }
     }
 }
 

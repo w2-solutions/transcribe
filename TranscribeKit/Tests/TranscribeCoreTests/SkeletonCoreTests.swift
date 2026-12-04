@@ -224,7 +224,10 @@ struct LaunchConfigTests {
         let env = ["TRANSCRIBE_SHARING": "ownerSyncOff", "TRANSCRIBE_SHARE_INVITE": "ended", "TRANSCRIBE_SHARING_WITHDRAW": "30"]
         let real = LaunchConfig(arguments: [], environment: env)
         #expect(real.sharing == nil && real.shareInvite == nil && real.sharingWithdraw == nil, "the real app ignores the hooks")
-        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+        // A plain fake-engine run ignores them too: it never prepares a scenario's stores, so sharing would half work.
+        let fake = LaunchConfig(arguments: ["-useFakeEngine"], environment: env)
+        #expect(fake.sharing == nil && fake.shareInvite == nil && fake.sharingWithdraw == nil, "UI tests only")
+        for args in [["-uiTesting"], ["-useFakeEngine", "-uiTesting"]] {
             let c = LaunchConfig(arguments: args, environment: env)
             #expect(c.sharing == .ownerSyncOff && c.shareInvite == .ended && c.sharingWithdraw == 30, "\(args)")
         }

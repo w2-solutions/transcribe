@@ -63,13 +63,17 @@ public struct DeviceCopy: Sendable, Equatable {
     /// copy on their own devices, so no privacy line may say nothing is shared. Counted while sync is on or an iCloud
     /// copy was kept (sharing needs sync; shares stay while a copy is kept); 0 otherwise.
     public var sharingPeople: Int
+    /// Some recording is shared at the audio level (`ShareOwnerCoordinator.sharesAudio`): its audio goes through iCloud
+    /// to those people even with Sync audio off. Only counted with `sharingPeople`.
+    public var sharesAudio: Bool
     /// Someone shares recordings with this account (`SharedWithMeCoordinator.hasSenders`): the privacy wording says
     /// they are kept apart and download through iCloud.
     public var receivesShares: Bool
 
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
                 updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false,
-                modelsDownloaded: Bool = false, sharingPeople: Int = 0, receivesShares: Bool = false) {
+                modelsDownloaded: Bool = false, sharingPeople: Int = 0, sharesAudio: Bool = false,
+                receivesShares: Bool = false) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -80,6 +84,7 @@ public struct DeviceCopy: Sendable, Equatable {
         self.alwaysOn = alwaysOn
         self.modelsDownloaded = modelsDownloaded
         self.sharingPeople = syncOn || self.cloudCopyKept ? max(0, sharingPeople) : 0
+        self.sharesAudio = sharesAudio && self.sharingPeople > 0
         self.receivesShares = receivesShares
     }
 
@@ -373,8 +378,12 @@ public struct DeviceCopy: Sendable, Equatable {
         guard sharingPeople > 0 else { return "" }
         let people = sharingPeople == 1 ? "1 person" : "\(sharingPeople) people"
         let line = " You share some recordings with \(people): each gets a copy on their own devices through iCloud. Stopping removes those copies, but they may keep what they've already seen or copied."
-        return cloudCopyKept
-            ? line + " Recordings you shared earlier stay with those people until you stop sharing or remove the iCloud copy."
+        if cloudCopyKept {
+            return line + " Recordings you shared earlier stay with those people until you stop sharing or remove the iCloud copy."
+        }
+        // With Sync audio off the base sentence says new audio stays on this device: not for audio-level shares.
+        return sharesAudio && !audioSyncOn
+            ? line + " Recordings you share with their audio send it through your iCloud too, even with Sync audio off."
             : line
     }
 

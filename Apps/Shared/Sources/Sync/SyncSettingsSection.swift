@@ -12,7 +12,7 @@ extension AppEnvironment {
                    updatesAvailable: updatesAvailable, audioSyncOn: sync != nil && settings.syncEnabled && settings.syncAudio,
                    macAudio: engine.systemAudioAvailable, alwaysOn: settings.alwaysOn,
                    modelsDownloaded: modelsDownloaded, sharingPeople: sync?.sharing?.peopleSharedWithCount ?? 0,
-                   receivesShares: sharedWithMe?.hasSenders ?? false)
+                   sharesAudio: sync?.sharing?.sharesAudio ?? false, receivesShares: sharedWithMe?.hasSenders ?? false)
     }
 
     /// This engine can record Mac audio (the Mac with a capture that supports it; never the iPhone). While false no

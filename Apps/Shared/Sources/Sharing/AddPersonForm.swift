@@ -22,11 +22,11 @@ struct AddPersonForm: View {
 
     private func trimmed(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    private var isValid: Bool {
-        let n = trimmed(name), s = trimmed(senderName)
-        guard !n.isEmpty, n.count <= Self.limit else { return false }
-        return defaultSender != nil || (!s.isEmpty && s.count <= Self.limit)
+    /// The store's own name rules (`ShareNameInput`): "Your name" is required only when it is asked.
+    private var problem: ShareNameInput.Problem? {
+        ShareNameInput.addPersonProblem(name: name, senderName: senderName, defaultSender: defaultSender)
     }
+    private var isValid: Bool { problem == nil }
 
     var body: some View {
         NavigationStack {
@@ -43,7 +43,7 @@ struct AddPersonForm: View {
                 } footer: {
                     Text(SharingCopy.theirNameHelp)
                 }
-                if defaultSender == nil {
+                if ShareNameInput.asksForSenderName(defaultSender: defaultSender) {
                     Section {
                         TextField(SharingCopy.yourName, text: $senderName)
                             .inputCapitalization(.words)
@@ -85,12 +85,12 @@ struct AddPersonForm: View {
 
     private func create() {
         guard isValid else {
-            let n = trimmed(name), s = trimmed(senderName)
-            if n.count > Self.limit || s.count > Self.limit { errorText = SharingCopy.nameTooLong(Self.limit) }
+            if problem == .tooLong { errorText = SharingCopy.nameTooLong(Self.limit) }
             return
         }
         do {
-            let id = try owner.createPerson(label: name, senderName: defaultSender ?? senderName)
+            let id = try owner.createPerson(label: name,
+                                            senderName: ShareNameInput.senderName(typed: senderName, defaultSender: defaultSender))
             dismiss()
             onCreated(id)
         } catch {

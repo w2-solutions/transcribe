@@ -117,11 +117,15 @@ public struct SharingIndex: Sendable, Equatable {
     }
 
     /// The store's people (oldest first), active rules, recordings (ids, stage and tags only) and tags in display
-    /// order, read on the main actor.
+    /// order, read on the main actor. Recordings are read with `propertiesToFetch` (id, stage, tags and the folder
+    /// relationship), so transcripts, summaries and peaks are never pulled into memory for it.
     @MainActor public static func read(_ store: LibraryStore) throws -> SharingIndex {
         let people = try store.people().map { Person(id: $0.id, label: $0.label) }
         let rules = try store.activeShareRules()
-        let recordings = try store.context.fetch(FetchDescriptor<TranscribeKit.Recording>()).map {
+        var light = FetchDescriptor<TranscribeKit.Recording>()
+        light.propertiesToFetch = [\.id, \.stageRaw, \.tagIDs]
+        light.relationshipKeyPathsForPrefetching = [\.folder]
+        let recordings = try store.context.fetch(light).map {
             Recording(id: $0.id, isReady: $0.stage == .ready, tagIDs: $0.tagIDSet)
         }
         let tags = try store.context.fetch(FetchDescriptor<Folder>()).sorted(by: Folder.displayOrder).enumerated().map {
@@ -216,6 +220,12 @@ public struct SharingIndex: Sendable, Equatable {
         }
     }
 
+    /// Someone gets a ready recording at the audio level: its audio goes to iCloud and on to them even with Sync
+    /// audio off (the privacy wording says so).
+    public var sharesAudio: Bool {
+        make().values.contains { $0.contains { $0.level == .audio } }
+    }
+
     /// People who get at least one ready recording (the privacy wording's count).
     public var peopleSharedWith: Int {
         let shared = make()
@@ -247,6 +257,35 @@ public struct SharingIndex: Sendable, Equatable {
             return losses(recordingID: id, before: levels(recordingID: id, tagIDs: r.tagIDs),
                           after: levels(recordingID: id, tagIDs: r.tagIDs.subtracting([tagID])))
         }
+    }
+
+    /// Setting the person's rule on `target` to `level` (nil: Not shared), as a level menu does: each ready recording
+    /// whose effective level for that person drops, with the person's other rules (on the recording, or on its other
+    /// tags) kept. For a tag, every ready recording carrying it; for a recording, that one. Empty when nothing drops
+    /// (a raise, or a lower rule that another rule outranks), so the change applies at once.
+    public func affectedBy(setting personID: UUID, target: ShareTarget, to level: ShareLevel?) -> [ShareLoss] {
+        var next = self
+        next.rules = rules.filter { !($0.personID == personID && $0.target == target) }
+        if let level { next.rules.append(ActiveShareRule(id: UUID(), personID: personID, target: target, level: level)) }
+        let ids: [UUID]
+        switch target {
+        case .recording(let id): ids = [id]
+        case .tag(let tagID):
+            ids = recordings.values.filter { $0.tagIDs.contains(tagID) }.map(\.id).sorted { $0.uuidString < $1.uuidString }
+        }
+        return ids.compactMap { id -> ShareLoss? in
+            guard let r = recordings[id], r.isReady,
+                  let from = levels(recordingID: id, tagIDs: r.tagIDs)[personID] else { return nil }
+            let to = next.levels(recordingID: id, tagIDs: r.tagIDs)[personID]
+            guard to.map({ $0 < from }) ?? true else { return nil }
+            let name = people.first { $0.id == personID }?.label ?? ""
+            return ShareLoss(personID: personID, name: name, recordingID: id, from: from, to: to)
+        }
+    }
+
+    /// The ready recordings carrying `tagID`.
+    public func readyCount(taggedWith tagID: UUID) -> Int {
+        recordings.values.filter { $0.isReady && $0.tagIDs.contains(tagID) }.count
     }
 
     /// Deleting recordings: everyone who has a copy of one loses it.

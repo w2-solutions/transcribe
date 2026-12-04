@@ -209,12 +209,13 @@ struct SharePersonDetailView: View {
     @State private var confirmingStop = false
     @State private var lowering: Lowering?
     @State private var toast = SettingsToast()
+    @FocusState private var nameFocused: Bool
 
+    /// A level change that takes something away, waiting for the owner to confirm: what to apply and what to ask.
     struct Lowering: Identifiable {
         let target: ShareTarget
-        let title: String
-        let from: ShareLevel
         let to: ShareLevel?
+        let prompt: ShareLevelPrompt
         var id: String { "\(target.id)-\(to?.rawValue ?? "none")" }
     }
 
@@ -246,7 +247,10 @@ struct SharePersonDetailView: View {
                         TextField(SharingCopy.yourName, text: $senderName)
                             .multilineTextAlignment(.trailing)
                             .autocorrectionDisabled()
+                            .focused($nameFocused)
                             .onSubmit { saveSenderName(owner) }
+                            // Saved also when the field loses focus (Back, another tab, another field), not only on Return.
+                            .onChange(of: nameFocused) { _, focused in if !focused { saveSenderName(owner) } }
                             .accessibilityIdentifier(AX.Sharing.PersonDetail.senderName)
                     }
                     .padding(.horizontal, 16)
@@ -320,17 +324,18 @@ struct SharePersonDetailView: View {
         .inlineNavigationTitle()
         .screenBackground()
         .toast(toast.text, systemImage: toast.icon, id: AX.Sharing.toast)
-        .confirmationDialog(lowering.map { $0.to == nil ? SharingCopy.unshareTitle($0.title, name) : SharingCopy.shareLessTitle(name) } ?? "",
+        .confirmationDialog(lowering?.prompt.title ?? "",
                             isPresented: Binding(get: { lowering != nil }, set: { if !$0 { lowering = nil } }),
                             titleVisibility: .visible, presenting: lowering) { l in
-            Button(l.to == nil ? SharingCopy.stopSharing : SharingCopy.shareLess, role: .destructive) {
+            Button(l.prompt.confirm, role: .destructive) {
                 apply(owner, target: l.target, level: l.to)
             }
             .accessibilityIdentifier(AX.Sharing.PersonDetail.lowerConfirm)
             Button(SharingCopy.cancel, role: .cancel) {}
         } message: { l in
-            Text(lowerMessage(l, name: name, index: index))
+            Text(l.prompt.message)
         }
+        .onDisappear { saveSenderName(owner) }
         .onAppear {
             senderName = person.senderName
             if SharingNavigation.shared.inviteOnOpen == personID {
@@ -413,7 +418,7 @@ struct SharePersonDetailView: View {
             SectionHeader(SharingCopy.tagsHeader).padding(.top, 14).padding(.bottom, 6)
             SettingsCard {
                 ForEach(Array(rows.prefix(tagCount).enumerated()), id: \.offset) { i, row in
-                    levelRow(owner, i: i, target: row.target, title: row.title, level: row.level)
+                    levelRow(owner, i: i, target: row.target, title: row.title, level: row.level, name: name)
                 }
             }
         }
@@ -421,18 +426,18 @@ struct SharePersonDetailView: View {
             SectionHeader(SharingCopy.recordingsHeader).padding(.top, 14).padding(.bottom, 6)
             SettingsCard {
                 ForEach(Array(rows.dropFirst(tagCount).enumerated()), id: \.offset) { j, row in
-                    levelRow(owner, i: tagCount + j, target: row.target, title: row.title, level: row.level)
+                    levelRow(owner, i: tagCount + j, target: row.target, title: row.title, level: row.level, name: name)
                 }
             }
         }
     }
 
     private func levelRow(_ owner: ShareOwnerCoordinator, i: Int, target: ShareTarget, title: String,
-                          level: ShareLevel) -> some View {
+                          level: ShareLevel, name: String) -> some View {
         Menu {
             ForEach([ShareLevel?.none] + ShareLevel.allCases.reversed().map { Optional($0) }, id: \.self) { option in
                 Button {
-                    choose(owner, target: target, title: title, from: level, to: option)
+                    choose(owner, target: target, title: title, from: level, to: option, name: name)
                 } label: {
                     if option == level {
                         Label(SharingCopy.level(option), systemImage: "checkmark")
@@ -453,49 +458,63 @@ struct SharePersonDetailView: View {
         .accessibilityValue(SharingCopy.level(level))
     }
 
-    /// A higher level applies at once; a lower one, or Not shared, asks first (it deletes part or all of the person's
-    /// copy, with any summary they made of it).
+    /// A change that takes nothing away from the person applies at once; one that does asks first, saying what the
+    /// person really loses (`ShareLevelPrompt`, from their effective levels before and after, read now: another rule
+    /// may keep what this one gave).
     private func choose(_ owner: ShareOwnerCoordinator, target: ShareTarget, title: String, from: ShareLevel,
-                        to: ShareLevel?) {
+                        to: ShareLevel?, name: String) {
         guard to != from else { return }
-        if let to, to > from {
-            apply(owner, target: target, level: to)
+        if let index = owner.index(),
+           let prompt = ShareLevelPrompt.make(index: index, personID: personID, name: name, target: target,
+                                              title: title, to: to) {
+            lowering = Lowering(target: target, to: to, prompt: prompt)
         } else {
-            lowering = Lowering(target: target, title: title, from: from, to: to)
+            apply(owner, target: target, level: to)
         }
     }
 
     private func apply(_ owner: ShareOwnerCoordinator, target: ShareTarget, level: ShareLevel?) {
-        do { try owner.setShare(personID: personID, target: target, level: level) } catch { errorText = SharingCopy.inviteFailed }
-    }
-
-    private func lowerMessage(_ l: Lowering, name: String, index: SharingIndex?) -> String {
-        guard l.to == nil else { return SharingCopy.shareLessMessage(name, from: l.from, to: l.to!) ?? "" }
-        if case .tag(let id) = l.target {
-            let count = index?.recordings.values.filter { $0.isReady && $0.tagIDs.contains(id) }.count ?? 0
-            return SharingCopy.unshareTagMessage(count: count, tag: l.title, name)
+        do {
+            try owner.setShare(personID: personID, target: target, level: level)
+            errorText = nil
+        } catch {
+            errorText = SharingCopy.couldntChangeLevel
         }
-        return SharingCopy.unshareMessage(name)
     }
 
     /// The recordings a person's rules name: title and date.
     private func recordingRows(_ ids: [UUID]) -> [UUID: (title: String, date: Date)] {
         let wanted = Set(ids)
         guard !wanted.isEmpty else { return [:] }
-        let all = (try? env.container.mainContext.fetch(FetchDescriptor<Recording>())) ?? []
+        let list = Array(wanted)
+        let named = (try? env.container.mainContext.fetch(FetchDescriptor<Recording>(predicate: #Predicate {
+            list.contains($0.id)
+        }))) ?? []
         var out: [UUID: (title: String, date: Date)] = [:]
-        for r in all where wanted.contains(r.id) { out[r.id] = (r.displayTitle, r.createdAt) }
+        for r in named { out[r.id] = (r.displayTitle, r.createdAt) }
         return out
     }
 
     // MARK: Name and stopping
 
+    /// Saves "Your name as Sam sees it" when it changed: on Return, when the field loses focus and when the detail
+    /// closes. An emptied field goes back to the saved name (a sender name is never empty); one over 40 characters
+    /// says so and keeps the saved name.
     private func saveSenderName(_ owner: ShareOwnerCoordinator) {
-        do {
-            try owner.setSenderName(personID: personID, senderName)
+        guard let stored = owner.person(personID)?.senderName, senderName != stored else { return }
+        switch ShareNameInput.problem(senderName) {
+        case .empty?:
+            senderName = stored
             errorText = nil
-        } catch {
+        case .tooLong?:
             errorText = SharingCopy.nameTooLong(LibraryStore.maxShareNameLength)
+        case nil:
+            do {
+                try owner.setSenderName(personID: personID, senderName)
+                errorText = nil
+            } catch {
+                errorText = SharingCopy.couldntChangeLevel
+            }
         }
     }
 
