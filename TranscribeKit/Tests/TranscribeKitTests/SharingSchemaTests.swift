@@ -1,6 +1,8 @@
 import Foundation
 import SwiftData
 import Testing
+import TranscribeCore
+@testable import TranscribeFakes
 @testable import TranscribeKit
 
 /// `Sharing.store` (`SharingSchemaV1`, `sharing.md`): its own schema apart from the library's, on disk beside
@@ -73,6 +75,67 @@ struct SharingSchemaTests {
         for file in files { #expect(try excludedFromBackup(file), "\(file.lastPathComponent)") }
         // The library's store is a different file, untouched by this.
         #expect(!FileManager.default.fileExists(atPath: paths.storeURL.path))
+    }
+
+    /// Final review: a store that cannot be opened (junk bytes, as after a crash during a write with a full disk) is
+    /// moved aside, never deleted, and a fresh one opens; `make` alone still throws on it.
+    @Test func aDamagedStoreIsMovedAsideAndOpenedFresh() throws {
+        let paths = AppPaths(root: tempRoot())
+        try paths.prepare()
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        let url = paths.sharingStoreURL
+        let junk = Data(repeating: 0x5A, count: 8192)
+        try junk.write(to: url)
+        #expect(throws: (any Error).self) { _ = try SharingContainerFactory.make(inMemory: false, url: url) }
+        let container = try #require(SharingContainerFactory.openOrReplace(inMemory: false, url: url))
+        let store = SharingStore(container: container, clock: .system)
+        try store.updateSender(SharingScope(accountHash: "acct", environment: "Production"), ownerKey: "owner",
+                               zoneName: "Share-X") { $0.senderName = "Sam" }
+        #expect(try store.senders(SharingScope(accountHash: "acct", environment: "Production")).count == 1)
+        #expect(try Data(contentsOf: SharingContainerFactory.asideURL(url)) == junk, "moved aside, not deleted")
+        #expect(try excludedFromBackup(url))
+    }
+
+    /// Final review: when even a fresh store cannot open (its folder is a file here), the open gives nil and moves
+    /// nothing that is not a store file.
+    @Test func aStoreThatCannotOpenEvenFreshGivesNil() throws {
+        let root = tempRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let notAFolder = root.appendingPathComponent("file")
+        try Data("x".utf8).write(to: notAFolder)
+        #expect(SharingContainerFactory.openOrReplace(inMemory: false, url: notAFolder.appendingPathComponent("Sharing.store")) == nil)
+        #expect(FileManager.default.fileExists(atPath: notAFolder.path))
+    }
+
+    /// Final review: an app whose `Sharing.store` is damaged still opens, with sharing on a fresh store, and a launch
+    /// shows no error; the library is untouched.
+    @Test func anAppWithADamagedSharingStoreStillOpens() async throws {
+        let root = tempRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = "sharing-damaged-\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let paths = AppPaths(root: root)
+        try Data(repeating: 0x5A, count: 8192).write(to: paths.sharingStoreURL)
+        let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine], environment: [:])
+        let cloud = FakeCloud()
+        let library = FakeTransport(cloud: cloud, account: "account-1")
+        let audio = AudioSyncDependencies(transfer: FakeAudioTransfer(cloud: cloud, transport: library),
+                                          encoder: CopyAudioEncoder(), conditions: FakeDeviceConditions(),
+                                          platform: .mac)
+        let app = try AppEnvironment(config: config,
+                                     engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
+                                     background: NoopBackgroundTaskBridge(), deviceIdentity: FixedDeviceIdentity("damaged"),
+                                     seeder: nil, syncTransport: library, audio: audio, paths: paths,
+                                     defaults: UserDefaults(suiteName: suite)!,
+                                     shareTransport: FakeShareTransport(cloud: cloud, account: "account-1",
+                                                                        installID: "damaged"))
+        #expect(app.sharingStore != nil && app.sharedWithMe != nil && !app.sharingUnavailable)
+        #expect(FileManager.default.fileExists(atPath: SharingContainerFactory.asideURL(paths.sharingStoreURL).path))
+        #expect(try app.container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 0, "the library opened")
     }
 
     /// In memory (tests, UI tests): nothing is written, not even with a URL given.

@@ -32,6 +32,47 @@ public enum SharingContainerFactory {
         return container
     }
 
+    /// The app's open (final review): `make`, and when that throws (a damaged file after a crash with a full disk, a
+    /// store from a later build after going back to an older one), the store and its `-wal` and `-shm` are moved aside
+    /// (`<file>.aside`, replacing an older aside copy; never deleted) and a fresh store is opened once, since
+    /// everything in it can be fetched again (the next launch clean-up frees the shared audio no copy names, and both
+    /// coordinators fetch from nil). Nil when that fails too: sharing is then off for the run, and the library still
+    /// opens. Logs the error's type and code only (never a path).
+    @MainActor public static func openOrReplace(inMemory: Bool, url: URL?) -> ModelContainer? {
+        do {
+            return try make(inMemory: inMemory, url: url)
+        } catch {
+            log.error("Could not open the sharing store: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public)")
+        }
+        guard !inMemory, let url else { return nil }
+        moveAside(storeURL: url)
+        do {
+            let container = try make(inMemory: false, url: url)
+            log.notice("The sharing store was moved aside and opened fresh: its copies are fetched again")
+            return container
+        } catch {
+            log.error("Could not open a fresh sharing store either: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public). Sharing is off for this run")
+            return nil
+        }
+    }
+
+    /// Where a store file is moved aside.
+    static func asideURL(_ file: URL) -> URL { URL(fileURLWithPath: file.path + ".aside") }
+
+    /// Moves the store and its `-wal` and `-shm` aside, replacing older aside copies.
+    static func moveAside(storeURL: URL) {
+        let fm = FileManager.default
+        for file in storeFiles(storeURL: storeURL) {
+            let aside = asideURL(file)
+            try? fm.removeItem(at: aside)
+            do {
+                try fm.moveItem(at: file, to: aside)
+            } catch {
+                log.error("Could not move \(file.lastPathComponent, privacy: .public) aside: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public)")
+            }
+        }
+    }
+
     static func markerURL(storeURL: URL) -> URL {
         storeURL.deletingLastPathComponent().appendingPathComponent(markerName, isDirectory: false)
     }

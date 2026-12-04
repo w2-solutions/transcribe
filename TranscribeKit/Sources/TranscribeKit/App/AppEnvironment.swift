@@ -72,6 +72,8 @@ public final class AppEnvironment {
     @ObservationIgnored public var otherCopyRunning: @MainActor () -> Bool = { false }
     public private(set) var isLaunched = false
     public private(set) var launchError: String?
+    /// `Sharing.store` could not be opened, even fresh: sharing is off for this run (`launchError` says so).
+    public let sharingUnavailable: Bool
 
     /// Whether the app is in front, shared with the engine and `ModelManager` (§ background prepare). Only the iPhone
     /// app moves it (`activityPhase`); on the Mac it always reads as in front.
@@ -193,14 +195,23 @@ public final class AppEnvironment {
         // recipient's never replaces audio sync's). The owner runs inside sync; the recipient beside it.
         var sharingStore: SharingStore?
         var shareDependencies: ShareDependencies?
+        var sharingUnavailable = false
         if let shareTransport, let audio {
-            let sharingContainer = try SharingContainerFactory.make(inMemory: config.uiTesting, url: paths.sharingStoreURL)
-            let opened = SharingStore(container: sharingContainer, clock: clock)
-            sharingStore = opened
-            shareDependencies = ShareDependencies(transport: shareTransport, store: opened, encoder: audio.encoder,
-                                                  conditions: audio.conditions, platform: platform)
+            // A store that cannot be opened is moved aside and made fresh (everything in it can be fetched again); if
+            // even that fails, sharing is off for this run and the library still opens (final review: a `try` here
+            // ended every launch in `Composition`'s `try!`).
+            if let sharingContainer = SharingContainerFactory.openOrReplace(inMemory: config.uiTesting,
+                                                                            url: paths.sharingStoreURL) {
+                let opened = SharingStore(container: sharingContainer, clock: clock)
+                sharingStore = opened
+                shareDependencies = ShareDependencies(transport: shareTransport, store: opened, encoder: audio.encoder,
+                                                      conditions: audio.conditions, platform: platform)
+            } else {
+                sharingUnavailable = true
+            }
         }
         self.sharingStore = sharingStore
+        self.sharingUnavailable = sharingUnavailable
         self.sync = syncTransport.map {
             SyncCoordinator(store: store, transport: $0, settings: settings, clock: clock, modelKey: modelKey,
                             audio: audio, sharing: shareDependencies)
@@ -330,6 +341,7 @@ public final class AppEnvironment {
         do { try paths.prepare() } catch { launchError = "Couldn't prepare storage: \(error.localizedDescription)" }
         // Sharing's folders, then its launch clean-up (scratch emptied, shared audio no copy names, the contested
         // counts reset), before any pass, fetch or transfer.
+        if sharingUnavailable { launchError = "Couldn't open sharing's store. Sharing is off until Transcribe is opened again." }
         if let sharingStore {
             do { try paths.prepareSharing() } catch { launchError = "Couldn't prepare sharing's folders: \(error.localizedDescription)" }
             sharingStore.launchCleanUp(paths: paths)
