@@ -27,7 +27,9 @@ public actor FakeLiveRecording: LiveRecording {
     private let stems: CaptureStems
     private let macAudio: FakeMacAudio
     private var liveTextEnabled: Bool
-    private var elapsed: TimeInterval = 0
+    /// The session's own clock (the sum of its ticks). Readable by tests, which wait for the recorder to catch up
+    /// with it: the recorder handles the ticks a little later, on the main actor.
+    private(set) var elapsed: TimeInterval = 0
     private var tickIndex = 0
     private var isPaused = false
     private var isFinished = false
