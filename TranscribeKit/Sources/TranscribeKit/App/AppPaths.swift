@@ -22,6 +22,17 @@ public struct AppPaths: Sendable {
     /// going holds). Outside `Audio/`, so the orphan sweep never sees it; never backed up; never cleared wholesale at
     /// launch (`AlwaysOnController.prepareOnLaunch` repairs and prunes it). Not created by `prepare()`.
     public var alwaysOnDirectory: URL { root.appendingPathComponent("AlwaysOn", isDirectory: true) }
+    /// Sharing's own store (`SharingSchemaV1`, `sharing.md`): the owner's zone caches and the recipient's copies. Never
+    /// `Library.store`; excluded from backups (`SharingContainerFactory`).
+    public var sharingStoreURL: URL { root.appendingPathComponent("Sharing.store") }
+    /// The recipient's downloaded shared audio (`<recording id>.m4a`). Outside `Audio/`, so the library's orphan sweep
+    /// never sees it; a file goes only when no `SharedCopy` of any account names it, or on a server signal. Excluded
+    /// from backups (a restore must not bring back a withdrawn copy).
+    public var sharedAudioDirectory: URL { root.appendingPathComponent("SharedAudio", isDirectory: true) }
+    /// Shared audio downloads in progress. Scratch: emptied at launch, never backed up.
+    public var sharedIncomingDirectory: URL { root.appendingPathComponent("SharedIncoming", isDirectory: true) }
+    /// The owner's audio encoded for a share zone, waiting to upload. Scratch: emptied at launch, never backed up.
+    public var shareOutgoingDirectory: URL { root.appendingPathComponent("ShareOutgoing", isDirectory: true) }
 
     public init(config: LaunchConfig) {
         if config.uiTesting {
@@ -100,6 +111,38 @@ public struct AppPaths: Sendable {
         values.isExcludedFromBackup = true
         var url = alwaysOnDirectory
         try url.setResourceValues(values)
+    }
+
+    /// Creates `SharedAudio/`, `SharedIncoming/` and `ShareOutgoing/`, excludes all three from backups and, on iOS, gives
+    /// them protection `.completeUntilFirstUserAuthentication` (transfers run while the iPhone is locked).
+    public func prepareSharing() throws {
+        let fm = FileManager.default
+        for dir in [sharedAudioDirectory, sharedIncomingDirectory, shareOutgoingDirectory] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            #if os(iOS)
+            try fm.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                                 ofItemAtPath: dir.path)
+            #endif
+            var url = dir
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try url.setResourceValues(values)
+        }
+    }
+
+    /// `SharedAudio/<fileName>`.
+    public func sharedAudioURL(fileName: String) -> URL {
+        sharedAudioDirectory.appendingPathComponent(fileName, isDirectory: false)
+    }
+
+    /// Empties sharing's two scratch folders (best effort), and nothing else: never `SharedAudio/` or the store.
+    public func clearSharingScratch() {
+        let fm = FileManager.default
+        for dir in [sharedIncomingDirectory, shareOutgoingDirectory] {
+            for file in (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [] {
+                try? fm.removeItem(at: file)
+            }
+        }
     }
 
     /// Deletes `AlwaysOn/` and everything in it (best effort): always-on was turned off, or is not in this build.
