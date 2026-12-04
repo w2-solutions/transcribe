@@ -42,7 +42,7 @@ Every milestone was built on the branch `summaries-sharing` and tested with fake
 - M12: Claude reading summaries and automatic titles (`MCPGeneratedSummary`, the summary block on `get_transcript`'s first page, the list's `(auto title)` mark and `summary:` line, the new instructions; `claude-access.md`).
 - M13: the views' pure models and wording (`SummaryCopy`, `SummarySectionModel`, `TitleEdit`, the waits, provenance and privacy lines, `SummaryJobs.viewStatus(of:)`). M14: the views (the Summary section, the automatic title in the title field, Copy summary, ⋯ Summarise again, Settings → Summaries on both platforms). O1: the summary's overview in Library rows (`LibraryCardPreview.make(overview:)`, `SummaryPreviewCache`).
 - M15 (2026-12-03 and 2026-12-04): the chat engine, with the gated run on the build Mac's model. M16: the chat panel (the iPhone sheet, the Mac inspector, `chat:<ref>`). O2: chat times that play (`ChatCitations`, the iPhone header's play/pause). The views, chat and O1/O2 are in `summaries-ui.md`.
-- M16b (2026-12-04): the docs (`CLAUDE.md`, `sync.md`, these files) and the release point (`summaries.md` "Release point"). No code.
+- M16b (2026-12-04): the docs (`CLAUDE.md`, `sync.md`, these files) and the release point (`summaries.md` "Release point"). No code. Its review fixes (same day, docs only): the release point is the last commit before the first M17 commit, `sharing.md` "Release order" points to `summaries.md` for it, and the stale "still to update" and "Built so far" wording is gone.
 
 ## Testing
 
@@ -92,4 +92,4 @@ Logic in `swift test`; the real model only in a gated suite. Planned test names:
 - The 75-minute "running" window and the hourly cadence are guesses.
 - 0.4.3's handling of `Device` and the new field comes from reading its code (the `dw.` and `tagIDs` paths).
 - The rule files are brought up to date (M16b, 2026-12-04): `sync.md` (the Mac's polling in M06; the `Device` type, the scoped fetch, the catch-ups and the V8 deploy state in M16b), `schema-v6.md` (the tags gap closed by V8, M05), `claude-access.md` (the summary output, M12), and `CLAUDE.md` (status, product rules, Schema V8, the index row).
-- Release order: summaries (V8) can ship alone from the M16b commit (`summaries.md` "Release point"); the V8 delta must be in Production first. Sharing must not ship until a V8 release is out and every owner device runs it, since the `Library`-scoped fetch is what keeps share zones off older owner devices.
+- Release order: summaries (V8) can ship alone from the last commit before the first M17 commit (`summaries.md` "Release point"); the V8 delta must be in Production first. Sharing must not ship until a V8 release is out and every owner device runs it, since the `Library`-scoped fetch is what keeps share zones off older owner devices.
