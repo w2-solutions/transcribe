@@ -388,6 +388,7 @@ public final class SummaryJobs {
             own: r.captureChannel == nil || r.captureChannel == store.localChannel,
             createdAt: r.createdAt, duration: r.duration,
             otherReadyDeviceOfChannel: r.captureChannel.map(channels.contains) ?? false,
+            otherReadyDevice: !channels.isEmpty,
             platform: platform, opened: opened.contains(r.id), inputChange: hashes.change(r.id),
             launchedAt: launchedAt, retryAt: retryAt[r.id], now: now)
     }

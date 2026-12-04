@@ -73,6 +73,18 @@ struct SummaryPlannerTests {
                     $0.stored = ready(by(inputs: "h1:old"))
                     $0.inputChange = .init(origin: .remote, at: now.addingTimeInterval(-300))
                 }, expected: .wait(.remake, .remake(at: now.addingTimeInterval(300)))),
+            Row(name: "remote change with no other device that makes summaries waits 120 s",
+                facts: facts {
+                    $0.stored = ready(by(inputs: "h1:old"))
+                    $0.otherReadyDevice = false
+                    $0.inputChange = .init(origin: .remote, at: now.addingTimeInterval(-30))
+                }, expected: .wait(.remake, .remake(at: now.addingTimeInterval(90)))),
+            Row(name: "remote change with no other device that makes summaries, after 120 s",
+                facts: facts {
+                    $0.stored = ready(by(inputs: "h1:old"))
+                    $0.otherReadyDevice = false
+                    $0.inputChange = .init(origin: .remote, at: now.addingTimeInterval(-121))
+                }, expected: .run(.remake)),
             Row(name: "current declined, same model: nothing",
                 facts: facts { $0.stored = declined(by(provider: "fake", model: "fake.8192")) }, expected: .nothing),
             Row(name: "current declined, another model, not tried here: retry",

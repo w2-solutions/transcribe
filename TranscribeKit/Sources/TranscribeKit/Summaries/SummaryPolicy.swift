@@ -7,7 +7,7 @@ public enum SummaryPolicy {
     /// A remake runs this long after the last local input change (a rename typed letter by letter makes one run).
     public static let localRemakeDelay: TimeInterval = 120
     /// A remake runs this long after a remote input change: the device that made the change usually remakes first,
-    /// and its result arrives with a matching hash.
+    /// and its result arrives with a matching hash. With no other device that makes summaries, `localRemakeDelay`.
     public static let remoteRemakeDelay: TimeInterval = 600
     /// A summary found stale at launch is remade this long after launch.
     public static let launchRemakeDelay: TimeInterval = 120

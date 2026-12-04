@@ -628,14 +628,21 @@ struct SummaryJobsTests {
         let phone = try FakeDevice("phone", cloud: cloud, channel: CaptureChannel.iphone, clock: clock)
         let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, clock: clock, platform: .mac)
         defer { phone.cleanup(); mac.cleanup() }
+        // The phone makes summaries (its heartbeat says `ready`), so it usually remakes after its own rename first; it
+        // stays out of the front here, so its jobs never start (final review: without another device that makes
+        // summaries, a remote change waits only 120 s, `SyncSummaryJobsTests`).
+        phone.inFront = false
+        _ = phone.startSummaries()
         let id = try phone.record([SyncVoices.karan(1), SyncVoices.liam(2)])
         await phone.sync.enable()
         await mac.sync.enable()
         await settle([phone, mac])
         let jobs = summaryJobs(on: mac)
+        clock.advance(SummaryPolicy.handoffWait + 3600)   // past the hand-off wait for the phone's own recording
         await jobs.drain()
         #expect(mac.recording(id)?.summaryData != nil)
         await settle([phone, mac])
+        #expect(try mac.store.readySummarizerChannels(syncOn: true) == [CaptureChannel.iphone])
         let first = mac.recording(id)?.summaryData
 
         _ = try phone.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Liam"), remember: false)

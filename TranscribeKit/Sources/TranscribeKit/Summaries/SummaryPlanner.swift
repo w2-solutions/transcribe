@@ -14,7 +14,8 @@ import TranscribeCore
 ///   run's first late-upgrade backfill attempt must have ended; on the iPhone and iPad an unopened recording older
 ///   than 30 days waits for its transcript to be opened; a transient failure waits out its backoff; another device's
 ///   recording waits until 30 minutes after it ended when a device of its channel makes summaries; a remake waits 120 s
-///   after a local input change, 10 minutes after a remote one, or 120 s after launch when found stale then.
+///   after a local input change, 10 minutes after a remote one (120 s when no other device makes summaries), or 120 s
+///   after launch when found stale then.
 public enum SummaryPlanner {
     /// The job a recording gets.
     public enum Kind: Sendable, Equatable {
@@ -88,6 +89,9 @@ public enum SummaryPlanner {
         public var duration: TimeInterval
         /// Another device of the recording's channel makes summaries (`ready`, active in the last 30 days).
         public var otherReadyDeviceOfChannel: Bool
+        /// Another device makes summaries (`ready`, active in the last 30 days), of any channel. Without one, a remote
+        /// input change came from a device that cannot remake, so the remake waits only the local delay.
+        public var otherReadyDevice: Bool
         public var platform: DevicePlatform
         /// The transcript was opened in this run.
         public var opened: Bool
@@ -103,13 +107,14 @@ public enum SummaryPlanner {
                     currentHash: String, declinedHere: String? = nil, here: SummarizerState = .ready,
                     providerKind: String = LanguageProviderKind.apple.rawValue, modelID: String? = nil,
                     settled: Bool = true, awaitsBackfill: Bool = false, own: Bool = true, createdAt: Date,
-                    duration: TimeInterval = 60, otherReadyDeviceOfChannel: Bool = false,
+                    duration: TimeInterval = 60, otherReadyDeviceOfChannel: Bool = false, otherReadyDevice: Bool = true,
                     platform: DevicePlatform = .mac, opened: Bool = false, inputChange: InputChange? = nil,
                     launchedAt: Date, retryAt: Date? = nil, now: Date) {
             self.ready = ready; self.eligibility = eligibility; self.stored = stored; self.currentHash = currentHash
             self.declinedHere = declinedHere; self.here = here; self.providerKind = providerKind; self.modelID = modelID
             self.settled = settled; self.awaitsBackfill = awaitsBackfill; self.own = own; self.createdAt = createdAt
             self.duration = duration; self.otherReadyDeviceOfChannel = otherReadyDeviceOfChannel
+            self.otherReadyDevice = otherReadyDevice
             self.platform = platform; self.opened = opened; self.inputChange = inputChange
             self.launchedAt = launchedAt; self.retryAt = retryAt; self.now = now
         }
@@ -149,7 +154,7 @@ public enum SummaryPlanner {
                 if f.now < until { return .wait(kind, .handoff(until: until)) }
             }
         case .remake:
-            let at = remakeAt(change: f.inputChange, launchedAt: f.launchedAt)
+            let at = remakeAt(change: f.inputChange, launchedAt: f.launchedAt, otherReadyDevice: f.otherReadyDevice)
             if f.now < at { return .wait(kind, .remake(at: at)) }
         case .retryDeclined:
             break
@@ -175,12 +180,16 @@ public enum SummaryPlanner {
     }
 
     /// When a remake may run: 120 s after a local change, 10 minutes after a remote one, 120 s after launch when no
-    /// change was seen in this run (the summary was found stale at launch).
-    public static func remakeAt(change: InputChange?, launchedAt: Date) -> Date {
+    /// change was seen in this run (the summary was found stale at launch). The 10 minutes let the device that made the
+    /// change remake first; when no other device makes summaries (an iPhone 15 and this Mac), none can, so a remote
+    /// change waits 120 s too (final review).
+    public static func remakeAt(change: InputChange?, launchedAt: Date, otherReadyDevice: Bool = true) -> Date {
         guard let change else { return launchedAt.addingTimeInterval(SummaryPolicy.launchRemakeDelay) }
         switch change.origin {
         case .local: return change.at.addingTimeInterval(SummaryPolicy.localRemakeDelay)
-        case .remote: return change.at.addingTimeInterval(SummaryPolicy.remoteRemakeDelay)
+        case .remote:
+            return change.at.addingTimeInterval(otherReadyDevice ? SummaryPolicy.remoteRemakeDelay
+                                                                 : SummaryPolicy.localRemakeDelay)
         }
     }
 }

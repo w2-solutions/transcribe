@@ -106,6 +106,43 @@ extension SyncSuites {
             expectConverged(p.devices)
         }
 
+        /// Final review: a rename on a phone that cannot make summaries (an iPhone 15) is remade on the Mac 120 s after
+        /// it arrives, not 10 minutes: the 10 minutes wait for the device that made the change to remake first, and
+        /// this one never can.
+        @Test func aRenameOnAnIneligiblePhoneIsRemadeOnTheMacAfterTwoMinutes() async throws {
+            let p = try Pair()
+            defer { p.cleanup() }
+            _ = p.phone.startSummaries(FakeLanguageProvider(behaviour: .ineligible))
+            let macJobs = p.mac.startSummaries()
+            await p.join()
+            let id = try Self.record(on: p.phone)
+            await p.settleBoth()
+            await macJobs.drain()
+            await p.settleBoth()
+            let first = try #require(p.mac.recording(id)?.summaryData)
+            #expect(try p.mac.store.readySummarizerChannels(syncOn: true).isEmpty)
+
+            _ = try p.phone.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Liam Wynne"),
+                                              remember: false)
+            await p.settleBoth()
+            await macJobs.drain()
+            let changedAt = p.clock.date
+            #expect(macJobs.hashes.change(id) == .init(origin: .remote, at: changedAt))
+            #expect(macJobs.wakeAt == changedAt.addingTimeInterval(SummaryPolicy.localRemakeDelay))
+            p.clock.advance(SummaryPolicy.localRemakeDelay - 1)
+            await macJobs.drain()
+            #expect(p.mac.recording(id)?.summaryData == first)
+            p.clock.advance(2)
+            await macJobs.drain()
+            await p.settleBoth()
+            guard case .ready(let remade)? = p.phone.recording(id)?.storedSummary else {
+                Issue.record("no remake reached the phone")
+                return
+            }
+            #expect(remade.by.inputs == (try Self.hash(p.phone, id)))
+            #expect(remade.by.channel == CaptureChannel.mac)
+        }
+
         @Test func capablePhoneRecordingWaitsThirtyMinutesOnTheMac() async throws {
             let p = try Pair()
             defer { p.cleanup() }
