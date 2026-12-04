@@ -9,17 +9,23 @@ import TranscribeKit
 /// shows why and no input bar. While an answer is made, "Answering" shows before its first words and Send becomes
 /// Stop (on the Mac Esc stops too). Nothing here is saved: the `TranscriptChat` lives as long as the transcript's view.
 ///
-/// An answer's text goes through `answerText` on its way to the row, as an `AttributedString`: plain today, so times
-/// such as "[0:04]" read as text; citations that play (O2) only change what `answerText` returns and add the panel's
-/// `openURL` handling.
+/// An answer's text goes through `answerText` on its way to the row, as an `AttributedString`. The transcript hands in
+/// `ChatCitations.attributed` (O2): while its audio can play here, times such as "[0:04]" are links to
+/// `transcribe-time://<seconds>`, which this panel's `openURL` turns into `onPlayAt`; otherwise they read as text. On
+/// the iPhone, while the recording plays, the header has a play/pause control, since the player bar is under the sheet.
 struct ChatPanel: View {
     let chat: TranscriptChat
     /// The iPhone's Done (closes the sheet; the chat is kept). Nil on the Mac.
     var onDone: (() -> Void)? = nil
     /// The Mac's "Open Settings" when the chosen model is not set up. Nil: not offered.
     var onOpenSettings: (() -> Void)? = nil
-    /// What an answer's text shows as (O2 makes times links here).
+    /// What an answer's text shows as (O2: times that play are links).
     var answerText: (String) -> AttributedString = { AttributedString($0) }
+    /// A time in an answer was chosen (O2): play the recording from there, in seconds.
+    var onPlayAt: ((TimeInterval) -> Void)? = nil
+    /// iPhone (O2): the recording's audio, for the header's play/pause while it plays. Nil on the Mac, whose player bar
+    /// stays in view beside the inspector.
+    var playbackURL: URL? = nil
 
     @Environment(AppEnvironment.self) private var env
     @State private var draft = ""
@@ -74,6 +80,9 @@ struct ChatPanel: View {
                 .foregroundStyle(DS.Colour.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
+            if let playbackURL {
+                ChatPlayPause(url: playbackURL)
+            }
             Button {
                 draft = ""
                 chat.reset()
@@ -120,6 +129,12 @@ struct ChatPanel: View {
         }
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+        // A time in an answer (O2) plays the recording from there; any other link opens as usual.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let seconds = ChatCitations.seconds(from: url) else { return .systemAction }
+            onPlayAt?(seconds)
+            return .handled
+        })
     }
 
     /// The note and the two suggestions; a suggestion asks itself.
@@ -310,6 +325,8 @@ private struct ChatMessageRow: View, Equatable {
                     .font(DS.Typo.cardBody)
                     .lineSpacing(3)
                     .foregroundStyle(DS.Colour.ink)
+                    // Times that play (O2) are links, in the accent (links are one of its uses).
+                    .tint(DS.Colour.accent)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -320,7 +337,9 @@ private struct ChatMessageRow: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
+        // An answer with times that play keeps its text as a child, so its links can be reached (VoiceOver's Links
+        // rotor, tests' `app.links`); otherwise the row is one element.
+        .accessibilityElement(children: hasLinks ? .contain : .ignore)
         .accessibilityLabel(message.text.isEmpty ? (status ?? SummaryCopy.answering) : message.text)
         .accessibilityValue(Self.slug(message))
         .accessibilityHint(message.text.isEmpty ? "" : (status ?? ""))
@@ -331,6 +350,9 @@ private struct ChatMessageRow: View, Equatable {
             row
         }
     }
+
+    /// The answer shows at least one time that plays (O2).
+    private var hasLinks: Bool { content.runs.contains { $0.link != nil } }
 
     /// The line under an answer that did not finish: "Stopped", "The answer was cut short.", "Couldn't answer that.".
     static func statusLine(_ m: ChatMessage) -> String? {
@@ -352,6 +374,36 @@ private struct ChatMessageRow: View, Equatable {
         case .failed(.declined): return "declined"
         case .failed(.cutShort): return "cutShort"
         case .failed(.error): return "failed"
+        }
+    }
+}
+
+/// iPhone (O2): play/pause in the chat header while the transcript's recording plays or was paused part-way, since the
+/// player bar is under the sheet. Hidden before playback starts, while a voice sample clip plays and while recording.
+/// While playing it reads only `isPlaying`, so the playback clock never redraws it.
+private struct ChatPlayPause: View {
+    let url: URL
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        let player = env.player
+        let shown = !env.recorder.isActive && player.loadedURL == url && player.playingClipID == nil
+            && (player.isPlaying || player.currentTime > 0)
+        if shown {
+            Button { player.toggle() } label: {
+                Label(player.isPlaying ? SummaryCopy.pause : SummaryCopy.play,
+                      systemImage: player.isPlaying ? "pause.fill" : "play.fill")
+                    .labelStyle(.iconOnly)
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(DS.Colour.ink)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(player.isPlaying ? SummaryCopy.pause : SummaryCopy.play)
+            .accessibilityLabel(player.isPlaying ? SummaryCopy.pause : SummaryCopy.play)
+            .accessibilityIdentifier(AX.Chat.playPause)
         }
     }
 }

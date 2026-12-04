@@ -242,6 +242,72 @@ final class ChatFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Chat.panel).waitForExistence(timeout: 3), "No chat unasked")
     }
 
+    // MARK: Times that play (O2)
+
+    /// A time in an answer is a link (shown without its brackets) that plays the recording from there: the sheet comes
+    /// back to its medium height so the transcript shows, and while the recording plays the chat header has play/pause
+    /// (the player bar is under the sheet). Recording A is 0:20 long, so both of the answer's times link.
+    @MainActor func testAskAndATimePlays() {
+        let app = launchChat()
+        app.waitFor(AX.Chat.suggestion(0)).press()
+        Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+        XCTAssertFalse(app.element(AX.Chat.playPause).exists, "No play/pause before the recording plays")
+        XCTAssertTrue(app.links["0:04"].waitForExistence(timeout: 5), "The first time is a link")
+        let time = app.links["0:12"]
+        XCTAssertTrue(time.waitForExistence(timeout: 5), "The second time is a link")
+
+        // The sheet at its large height first: playing a time brings it down to medium.
+        let window = app.windows.firstMatch
+        let panel = app.element(AX.Chat.panel)
+        panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01))
+            .press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)))
+        XCTAssertTrue(poll(timeout: 5) { panel.frame.minY < window.frame.height * 0.3 }, "The chat at its large height")
+
+        time.press()
+        let playPause = app.waitFor(AX.Chat.playPause)
+        Wait.label(playPause, equals: "Pause")
+        XCTAssertTrue(poll(timeout: 5) { panel.frame.minY > window.frame.height * 0.35 },
+                      "The chat back at its medium height")
+        playPause.press()
+        Wait.label(playPause, equals: "Play")
+
+        // Closed, the player bar shows where it played from: 0:12 or a moment later.
+        app.waitFor(AX.Chat.done).press()
+        app.waitForGone(AX.Chat.panel)
+        Wait.until(app.waitFor(AX.Player.scrubber), "value MATCHES %@", "0:1[2-9] of 0:20", timeout: 5,
+                   "Playback started at the answer's 0:12")
+    }
+
+    /// The audio is on the other iPhone, not here (`remoteLibrary`): the times stay as written, nothing is a link and
+    /// nothing plays.
+    @MainActor func testACitationWithoutLocalAudioPlaysNothing() {
+        let app = UITestApp.launch(seed: "empty", sync: "remoteLibrary", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        app.waitFor(AX.Library.screen, timeout: 20)
+        app.openCard(0)
+        app.waitFor(AX.Transcript.screen)
+        app.waitFor(AX.Transcript.audioElsewhere)
+        openChatFromTheMenu(app)
+        app.waitFor(AX.Chat.suggestion(0)).press()
+        let answer = app.waitFor(AX.Chat.message(1))
+        Wait.value(answer, equals: "answer", timeout: 15)
+        Wait.label(answer, equals: Self.answer)
+        XCTAssertFalse(app.links["0:04"].exists, "No link without the audio here")
+        XCTAssertFalse(app.links["0:12"].exists, "No link without the audio here")
+        answer.press()
+        XCTAssertFalse(app.element(AX.Chat.playPause).waitForExistence(timeout: 2), "Nothing plays")
+        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
+    }
+
+    /// Checks `condition` every 0.2 s until it holds (true) or `timeout` passes (false).
+    @MainActor private func poll(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        return condition()
+    }
+
     @MainActor private func openChatFromTheMenu(_ app: XCUIApplication) {
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.chat, timeout: 5).press()

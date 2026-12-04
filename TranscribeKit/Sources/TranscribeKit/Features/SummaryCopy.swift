@@ -127,6 +127,10 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let stopped = "Stopped"
     public static let couldNotAnswer = "Couldn't answer that."
     public static let cutShort = "The answer was cut short."
+    /// O2: the iPhone chat header's play/pause while this recording plays (the player bar is under the sheet), as the
+    /// player bar's own labels.
+    public static let play = "Play"
+    public static let pause = "Pause"
 
     /// Why chat cannot run here (the panel shows it instead of the input bar).
     public func chatUnavailable(_ reason: LanguageUnavailableReason) -> String {

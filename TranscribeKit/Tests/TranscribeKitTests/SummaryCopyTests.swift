@@ -112,6 +112,7 @@ import TranscribeCore
         #expect(SummaryCopy.stopped == "Stopped")
         #expect(SummaryCopy.couldNotAnswer == "Couldn't answer that.")
         #expect(SummaryCopy.cutShort == "The answer was cut short.")
+        #expect(SummaryCopy.play == "Play" && SummaryCopy.pause == "Pause")
     }
 
     @Test func settingsStrings() {

@@ -68,7 +68,7 @@ struct TranscriptView: View {
     @State private var chat: TranscriptChat?
     /// iPhone: the chat sheet shows.
     @State private var showsChat = false
-    /// iPhone: the sheet's height; O2 sets it to medium when a time in an answer plays.
+    /// iPhone: the sheet's height; a time in an answer that plays sets it to medium (O2), so the playing turn shows.
     @State private var chatDetent: PresentationDetent = .medium
     /// iPhone: a presentation from the transcript waiting for the chat sheet to close (one sheet at a time).
     @State private var afterChat: (() -> Void)?
@@ -176,6 +176,12 @@ struct TranscriptView: View {
         .sheet(isPresented: $showsTagSheet) { TagPicker(mode: .apply(recordingID: recordingID)) }
         .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
                                    detent: $chatDetent, ready: !isProcessingLayout,
+                                   citations: ChatCitationContext(
+                                       duration: recording.duration,
+                                       // Times in answers play only with the audio here and no recording running.
+                                       linked: audio.canPlay && !env.recorder.isActive,
+                                       audioURL: audioURL(recording),
+                                       playAt: { t in playAt(t, recording: recording, state: state, audio: audio) }),
                                    onDismiss: {
                                        // A presentation that waited for the sheet to go (one sheet at a time).
                                        if let next = afterChat { afterChat = nil; next() }
@@ -714,6 +720,30 @@ struct TranscriptView: View {
         playbackStarted?()
     }
 
+    /// A time in a chat answer (O2): what `playFrom` does, from that time. While a recording runs nothing happens;
+    /// without the audio here the bottom slot pulses and VoiceOver reads where the audio is (the panel shows no links
+    /// then, so this is only a link drawn just before the audio went). The turn at that time comes on screen, and on the
+    /// iPhone the chat sheet goes to its medium height so the transcript shows above it.
+    private func playAt(_ time: TimeInterval, recording: Recording, state: TranscriptViewState,
+                        audio: RecordingAudioState) {
+        guard !env.recorder.isActive else { return }
+        guard audio.canPlay else {
+            slotPulse += 1
+            if let text = env.copy.audioBanner(audio)?.text { AccessibilityNotification.Announcement(text).post() }
+            return
+        }
+        let player = env.player
+        loadAudio(recording)
+        let start = Swift.min(Swift.max(0, time), recording.duration)
+        player.seek(to: start)
+        seeked(to: start, state)
+        player.play()
+        playbackStarted?()
+        #if os(iOS)
+        if showsChat, chatDetent != .medium { chatDetent = .medium }
+        #endif
+    }
+
     /// The 0.25 s pressed flash behind a tapped turn, with the selection haptic (iPhone).
     private func flash(_ i: Int) {
         flashTurn = i
@@ -1064,6 +1094,8 @@ private struct ChatPresentation: ViewModifier {
     let macPresented: Binding<Bool>?
     @Binding var detent: PresentationDetent
     let ready: Bool
+    /// Times in answers that play (O2).
+    let citations: ChatCitationContext
     let onDismiss: () -> Void
     let onOpenSettings: (() -> Void)?
     let ensureChat: () -> Void
@@ -1077,7 +1109,10 @@ private struct ChatPresentation: ViewModifier {
         content
             .inspector(isPresented: Binding(get: { shown }, set: { macPresented?.wrappedValue = $0 })) {
                 Group {
-                    if let chat { ChatPanel(chat: chat, onOpenSettings: onOpenSettings) }
+                    if let chat {
+                        ChatPanel(chat: chat, onOpenSettings: onOpenSettings, answerText: citations.answerText,
+                                  onPlayAt: citations.playAt)
+                    }
                 }
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
             }
@@ -1095,13 +1130,29 @@ private struct ChatPresentation: ViewModifier {
         content
             .sheet(isPresented: Binding(get: { showsChat && ready }, set: { showsChat = $0 }), onDismiss: onDismiss) {
                 Group {
-                    if let chat { ChatPanel(chat: chat, onDone: { showsChat = false }) }
+                    if let chat {
+                        ChatPanel(chat: chat, onDone: { showsChat = false }, answerText: citations.answerText,
+                                  onPlayAt: citations.playAt, playbackURL: citations.audioURL)
+                    }
                 }
                 .presentationDetents([.medium, .large], selection: $detent)
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
                 .presentationDragIndicator(.visible)
             }
         #endif
+    }
+}
+
+/// What the chat panel needs for times in answers that play (O2): the recording's length (a time past it stays text),
+/// whether its audio can play here now, its audio file (the iPhone header's play/pause) and what a chosen time does.
+struct ChatCitationContext {
+    let duration: TimeInterval
+    let linked: Bool
+    let audioURL: URL
+    let playAt: (TimeInterval) -> Void
+
+    var answerText: (String) -> AttributedString {
+        { [duration, linked] text in ChatCitations.attributed(text, duration: duration, linked: linked) }
     }
 }
 
