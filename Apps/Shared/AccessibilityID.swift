@@ -549,6 +549,9 @@ enum AX {
         /// The quiet line when there is no summary to read, or why Summarise is not offered (value: its slug,
         /// `SharedSummaryPresentation.Notice`: "pending", "noSummary", "syncPaused", …).
         static let summariseNote = "sharedTranscript.summariseNote"
+        /// UI-test runs only: whether the screen holds a chat and shows its panel (value `chat open`, `chat closed`,
+        /// `noChat closed`, …), so a test sees the chat dropped when the copy is lowered below the transcript.
+        static let chatProbe = "sharedTranscript.chatProbe"
         static let summarise = "sharedTranscript.summarise"
         static let summarising = "sharedTranscript.summarising"
         static let moreButton = "sharedTranscript.moreButton"

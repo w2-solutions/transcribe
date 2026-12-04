@@ -276,6 +276,20 @@ struct LaunchConfigTests {
         #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawOne: "yes"])
             .sharingWithdrawOne)
         #expect(none.sharingWithdrawWhen == nil && !none.sharingWithdrawOne)
+        // `chat` and `listed`, and `TRANSCRIBE_SHARING_LOWER_ONE` (M25 review): UI tests only.
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: "chat"])
+            .sharingWithdrawWhen == .chat)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: "listed"])
+            .sharingWithdrawWhen == .listed)
+        #expect(LaunchConfig.envSharingLowerOne == "TRANSCRIBE_SHARING_LOWER_ONE")
+        let lower = [LaunchConfig.envSharingLowerOne: "1"]
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: lower).sharingLowerOne)
+        for args in [[], ["-useFakeEngine"]] {
+            #expect(!LaunchConfig(arguments: args, environment: lower).sharingLowerOne, "\(args)")
+        }
+        #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingLowerOne: "yes"])
+            .sharingLowerOne)
+        #expect(!none.sharingLowerOne)
     }
 
     /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only

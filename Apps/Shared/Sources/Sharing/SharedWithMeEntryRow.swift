@@ -45,5 +45,10 @@ struct SharedWithMeEntryRow: View {
         .accessibilityValue(unseen ? "unseen" : "seen")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(AX.SharedWithMe.entry)
+        // UI tests' `listed`: the senders whose copies have arrived (the rows kept from before show first, with none).
+        .onChange(of: sections.filter { !$0.items.isEmpty }.count, initial: true) { _, n in
+            SharingTestStates.entrySenders = n
+        }
+        .onDisappear { SharingTestStates.entrySenders = 0 }
     }
 }

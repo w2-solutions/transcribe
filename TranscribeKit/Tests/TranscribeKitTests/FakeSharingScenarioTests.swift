@@ -342,6 +342,32 @@ struct FakeSharingScenarioTests {
         #expect(run.app.player.loadedURL == nil && !run.app.player.isPlaying, "the player let the deleted file go")
     }
 
+    /// `TRANSCRIBE_SHARING_LOWER_ONE` (M25 review): Sam lowers only A to the summary level, so one fetch keeps A with
+    /// Sam's summary and no transcript (chat is then no longer offered on it), announces no removal, and leaves the
+    /// other copies as they were.
+    @Test func recipientLowerOneKeepsAAtTheSummaryLevel() async throws {
+        let run = try launch(.recipient, seed: .empty)
+        defer { run.cleanup() }
+        let shared = try #require(run.app.sharedWithMe)
+        shared.retryDelays = [.seconds(3600)]
+        await shared.fetchNow()
+        await shared.drain()
+        let before = try #require(shared.copies().first { $0.recordingID == ID.recordingA })
+        #expect(before.level == .transcript && before.transcriptData != nil)
+        let others = shared.copies().filter { $0.recordingID != ID.recordingA }.map { ($0.key, $0.level) }
+
+        await run.setup.lowerOne(clock: AppClock.frozen(Seeds.Dates.d))
+        await shared.fetchNow()
+        await shared.drain()
+        let a = try #require(shared.copies().first { $0.recordingID == ID.recordingA })
+        #expect(a.key == before.key && a.level == .summary && a.transcriptData == nil)
+        #expect(a.summaryData != nil, "Sam's summary stays")
+        #expect(!SharedTranscriptModel.offersChat(level: a.level, hasTurns: false, provider: .apple))
+        #expect(shared.takeRemovals().isEmpty)
+        #expect(shared.copies().filter { $0.recordingID != ID.recordingA }.map { ($0.key, $0.level) }
+                .elementsEqual(others) { $0 == $1 })
+    }
+
     /// D's audio (M25): on Wi-Fi the iPhone downloads it by itself in front; on a mobile network it waits for Wi-Fi
     /// until Download Now, which takes it on any network; the player then has the file.
     @Test func recipientDownloadsDsAudioNowOnCellular() async throws {

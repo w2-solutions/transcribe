@@ -69,9 +69,10 @@ public enum FakeShareInvite: String, Sendable, CaseIterable {
     case pending, ownShare, ended
 }
 /// When the fake sender withdraws (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), instead of a fixed time after launch: a second
-/// after a shared transcript is on screen (`open`), or after playback has started (`playing`).
+/// after a shared transcript is on screen (`open`), after playback has started (`playing`), or after a shared copy's
+/// chat was opened (`chat`); or 8 s after the iPhone Library's Shared with me entry row shows a sender with copies (`listed`).
 public enum FakeSharingWithdrawWhen: String, Sendable, CaseIterable {
-    case open, playing
+    case open, playing, chat, listed
 }
 /// The network a fake-engine or UI-test run pretends to be on (`TRANSCRIBE_NETWORK`), for audio sync's network rules.
 public enum FakeNetwork: String, Sendable {
@@ -199,8 +200,9 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (UI tests only)
     public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (UI tests only)
     public static let envSharingFetchFails = "TRANSCRIBE_SHARING_FETCH_FAILS" // 1 (UI tests only)
-    public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing (UI tests only)
+    public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing | chat | listed (UI tests only)
     public static let envSharingWithdrawOne = "TRANSCRIBE_SHARING_WITHDRAW_ONE" // 1 (UI tests only)
+    public static let envSharingLowerOne = "TRANSCRIBE_SHARING_LOWER_ONE" // 1 (UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -327,6 +329,9 @@ public struct LaunchConfig: Sendable, Equatable {
     /// The withdrawal (`sharingWithdraw` or `sharingWithdrawWhen`) takes only Sam's D, not every sender
     /// (`TRANSCRIBE_SHARING_WITHDRAW_ONE=1`). Read only with `-uiTesting`.
     public var sharingWithdrawOne = false
+    /// In place of the withdrawal, Sam lowers only A to the summary level (`TRANSCRIBE_SHARING_LOWER_ONE=1`; with
+    /// `sharingWithdrawWhen=chat`, the chat of A is dropped while open). Read only with `-uiTesting`.
+    public var sharingLowerOne = false
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -377,6 +382,7 @@ public struct LaunchConfig: Sendable, Equatable {
         sharingWithdrawWhen = uiTesting
             ? Self.trimmed(environment[Self.envSharingWithdrawWhen]).flatMap(FakeSharingWithdrawWhen.init(rawValue:)) : nil
         sharingWithdrawOne = uiTesting && Self.trimmed(environment[Self.envSharingWithdrawOne]) == "1"
+        sharingLowerOne = uiTesting && Self.trimmed(environment[Self.envSharingLowerOne]) == "1"
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
             ?? summarizer?.languageBehaviour) : nil

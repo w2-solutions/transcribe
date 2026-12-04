@@ -310,9 +310,12 @@ extension XCUIApplication {
         let predicate = NSPredicate(format: format, argumentArray: args)
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
         let ok = XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+        // Read the element again only to explain a failure: once the wait has passed, the element may already be
+        // going (a withdrawal right after), and reading its label then fails the test.
+        guard !ok else { return true }
         let detail = element.exists ? "label “\(element.label)”, value “\(String(describing: element.value))”" : "element missing"
-        XCTAssertTrue(ok, "\(message()) — waited for \(format) \(args) on \(element.identifier); \(detail)", file: file, line: line)
-        return ok
+        XCTFail("\(message()) — waited for \(format) \(args) on \(element.identifier); \(detail)", file: file, line: line)
+        return false
     }
 
     // The `label` waits read the visible text: `label` on iOS, `textValue` on macOS (a Mac static text carries

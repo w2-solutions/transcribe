@@ -32,6 +32,8 @@ public actor FakeShareTransport: ShareTransport {
     public private(set) var recordsDeleted = 0
     public private(set) var uploads = 0
     public private(set) var downloads = 0
+    /// The recordings whose shared audio downloaded, in order.
+    public private(set) var downloadedRecordingIDs: [UUID] = []
     public private(set) var fetches: [FetchLog] = []
     /// How many times `accountHash()` was asked (with CloudKit it asks iCloud for the user record).
     public private(set) var accountReads = 0
@@ -198,6 +200,7 @@ public actor FakeShareTransport: ShareTransport {
             throw ShareTransportError.other(code: (error as NSError).code)
         }
         downloads += 1
+        downloadedRecordingIDs.append(recordingID)
         progress(1)
         return download
     }

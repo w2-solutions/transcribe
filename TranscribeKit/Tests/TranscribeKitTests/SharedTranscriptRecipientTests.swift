@@ -217,6 +217,34 @@ extension SyncSuites {
             #expect(f.copy(f.r, f.o.r2)?.audioFileName != nil)
         }
 
+        /// An opened copy downloads before the rest: the iPhone has a recent copy waiting too (newest first, within
+        /// its 30 days), and the old copy the user opened goes first once Wi-Fi is back.
+        @Test func anOpenedCopyDownloadsBeforeTheRest() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            f.o.clock.advance(40 * 86_400)
+            let recent = try f.o.a.record([SyncVoices.karan(40)])
+            try f.o.a.store.addTag(f.o.work, toRecordings: [recent])
+            await f.o.a.sync.syncNow()
+            await f.o.settleSharing()
+            f.r.conditions.network = .metered   // nothing goes by itself yet
+            try await f.accept(on: f.r)
+            await f.fetch([f.r])
+            #expect(f.copy(f.r, recent)?.audioInCloud == true && f.copy(f.r, recent)?.audioFileName == nil)
+            let old = try #require(f.copy(f.r, f.o.r1))
+            #expect(old.audioInCloud && old.audioFileName == nil)
+            f.r.shared.transcriptOpened(copyKey: old.key)
+            await f.r.shared.drain()
+            #expect(await f.r.recipientTransport!.downloadedRecordingIDs.isEmpty, "mobile data: the opened copy waits")
+
+            f.r.conditions.network = .unmetered
+            f.r.shared.pumpDownloads()
+            await f.r.shared.drain()
+            #expect(await f.r.recipientTransport!.downloadedRecordingIDs == [f.o.r1, recent],
+                    "the opened old copy first, then the recent one; the other old copy waits")
+            #expect(f.copy(f.r, f.o.r2)?.audioFileName == nil)
+        }
+
         /// The banner's wait: the network, Low Power Mode, then room on this device; the free space is asked
         /// only while the banner shows a wait, never once the audio is here.
         @Test func theWaitSaysLowPowerNetworkOrRoom() async throws {

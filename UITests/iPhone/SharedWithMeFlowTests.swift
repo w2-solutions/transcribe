@@ -390,9 +390,37 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.assertCount(4, of: AX.SharedWithMe.card)
     }
 
+    /// A open with its chat when Sam lowers it to the summary level (`TRANSCRIBE_SHARING_WITHDRAW_WHEN=chat` with
+    /// `TRANSCRIBE_SHARING_LOWER_ONE`: a second after the chat is made): the chat closes and is dropped with the
+    /// transcript lines it held (the probe reads `noChat closed`), A stays on screen with Sam's summary and the level
+    /// note, nothing is announced, and neither the summary nor ⋯ offers chat any more.
+    @MainActor func testChatGoesWhenTheCopyIsLoweredWhileOpen() {
+        let app = launch("recipient", route: "shared",
+                         extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "chat", "TRANSCRIBE_SHARING_LOWER_ONE": "1"])
+        open(app, card: 1)
+        app.waitFor(AX.Transcript.turn(0))
+        app.element(AX.SharedTranscript.moreButton).press()
+        app.waitFor(AX.SharedTranscript.Menu.chat).press()
+        app.waitFor(AX.Chat.panel, timeout: 15)
+        app.waitForGone(AX.Chat.panel, timeout: 30)
+        Wait.label(app.waitFor(AX.SharedTranscript.levelNote, timeout: 20), equals: "Sam shared the summary only.")
+        Wait.value(app.waitFor(AX.SharedTranscript.chatProbe), equals: "noChat closed")
+        XCTAssertTrue(app.element(AX.SharedTranscript.screen).exists, "A stays, at the summary level")
+        Wait.label(app.waitFor(AX.SharedTranscript.summarySender),
+                   equals: "Sam and Karan planned the site visit for next week.")
+        XCTAssertFalse(app.element(AX.Transcript.turn(0)).exists, "no transcript at the summary level")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.chat).exists, "no chat without a transcript")
+        XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).exists, "a lowered copy is no withdrawal")
+        app.element(AX.SharedTranscript.moreButton).press()
+        app.waitFor(AX.SharedTranscript.Menu.leave)
+        XCTAssertFalse(app.element(AX.SharedTranscript.Menu.chat).exists, "no chat at the summary level")
+    }
+
     /// A withdrawal of copies the user is not looking at (here from the Library) removes them quietly: no notice.
+    /// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` withdraws 8 s after the entry row shows a sender with copies, so the entry is
+    /// always there first, however slow the launch (a fixed time after launch raced the first fetch).
     @MainActor func testWithdrawalOffScreenSaysNothing() {
-        let app = launch("recipient", extra: ["TRANSCRIBE_SHARING_WITHDRAW": "8"])
+        let app = launch("recipient", extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "listed"])
         Wait.label(app.waitFor(AX.SharedWithMe.entry, timeout: 30), contains: "From Priya and Sam", timeout: 20)
         app.waitForGone(AX.SharedWithMe.entry, timeout: 40)
         XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).waitForExistence(timeout: 3),

@@ -120,16 +120,40 @@ final class MacSharedWithMeTests: FlowTestCase {
 
     /// Sam un-shares only D while it is open (`TRANSCRIBE_SHARING_WITHDRAW_ONE`): the detail column says so in place
     /// (the list deselects the gone copy in the same update), Sam stays in the sidebar, and no toast shows. Choosing
-    /// another copy ends the notice.
+    /// another copy ends the notice: back on Sam from another sidebar item, A (still chosen) shows, never the notice.
     @MainActor func testOneCopyWithdrawnWhileOpenSaysSoInPlace() {
+        let app = withdrawDInPlace()
+        app.waitFor(AX.SharedWithMe.card(1)).click()
+        app.waitFor(AX.SharedTranscript.screen)
+        app.waitForGone(AX.SharedTranscript.withdrawn)
+        app.element(AX.Mac.sidebarAll).click()
+        app.waitForGone(AX.SharedTranscript.screen)
+        app.waitFor(AX.SharedWithMe.macSender(1)).click()
+        app.waitFor(AX.SharedTranscript.screen)
+        XCTAssertFalse(app.element(AX.SharedTranscript.withdrawn).waitForExistence(timeout: 2), "the notice has ended")
+    }
+
+    /// The notice for D belongs to that moment on Sam: moving the sidebar to All Recordings and back to Sam, with no
+    /// copy chosen, shows an empty detail column, never the notice again (`WithdrawnNoticeReset`).
+    @MainActor func testWithdrawnNoticeEndsWhenTheSidebarMovesAway() {
+        let app = withdrawDInPlace()
+        app.element(AX.Mac.sidebarAll).click()
+        app.waitForGone(AX.SharedTranscript.withdrawn)
+        app.waitFor(AX.SharedWithMe.macSender(1)).click()
+        app.waitFor(AX.SharedWithMe.macList)
+        app.waitFor(AX.SharedWithMe.card(1))
+        XCTAssertFalse(app.element(AX.SharedTranscript.withdrawn).waitForExistence(timeout: 2), "the notice has ended")
+        XCTAssertFalse(app.element(AX.SharedTranscript.screen).exists, "no copy chosen")
+    }
+
+    /// D open on Sam, then withdrawn alone (`TRANSCRIBE_SHARING_WITHDRAW_WHEN=open`, `_ONE`): the in-place notice.
+    @MainActor private func withdrawDInPlace() -> XCUIApplication {
         let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "open", "TRANSCRIBE_SHARING_WITHDRAW_ONE": "1"])
         openSams(app, card: 4)
         Wait.label(app.waitFor(AX.SharedTranscript.withdrawn, timeout: 30), equals: "Sam stopped sharing this recording.")
         app.waitForGone(AX.SharedTranscript.screen)
         XCTAssertTrue(app.element(AX.SharedWithMe.macSender(1)).exists, "Sam still shares A, B and C")
         XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).exists, "said in place, not in a toast")
-        app.waitFor(AX.SharedWithMe.card(1)).click()
-        app.waitFor(AX.SharedTranscript.screen)
-        app.waitForGone(AX.SharedTranscript.withdrawn)
+        return app
     }
 }

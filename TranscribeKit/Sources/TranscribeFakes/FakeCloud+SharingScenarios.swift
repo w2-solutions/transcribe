@@ -36,6 +36,19 @@ public struct FakeSharingSetup: Sendable {
             await desk.cloud.injectShareDelete(owner: sam.ownerName, zoneName: sam.zoneName, name: name.name)
         }
     }
+
+    /// `TRANSCRIBE_SHARING_LOWER_ONE`: Sam lowers only A in `recipient` to the summary level (A's `xr.` projected
+    /// again from Sam's library with that rule, as the owner's pass would write it), so the next fetch keeps A with
+    /// Sam's summary and no transcript.
+    @MainActor public func lowerOne(clock: AppClock) async {
+        guard let sam = senders.first(where: { $0.ownerName == FakeCloud.samAccount }) else { return }
+        let name = ShareRecordName.recording(Seeds.ID.recordingA).name
+        guard let record = FakeCloud.samRecords(clock: clock, withAudio: true, summaryOfB: false,
+                                                lowered: [Seeds.ID.recordingA])
+            .first(where: { $0.name == name }) else { return }
+        await desk.cloud.injectShareRecord(owner: sam.ownerName, zoneName: sam.zoneName, name: name, type: record.type,
+                                           fields: record.fields)
+    }
 }
 
 /// What the fake invitation sheet does (DEBUG test runs): it invites a participant to the owner's zone, and may accept
@@ -222,10 +235,12 @@ public extension FakeCloud {
     /// with Sam's summary, B's at the transcript level with no summary (with `summaryOfB`, Sam's later one) and C's at
     /// the summary level (no summary yet), projected from Sam's own library (the `library` seed, with `askKaran`'s D)
     /// as the owner coordinator would; `withAudio`, also D at the audio level with its `xa.` (the seed's audio file).
-    @MainActor private static func samRecords(clock: AppClock, withAudio: Bool,
-                                              summaryOfB: Bool) -> [FakeZoneRecord] {
+    /// `lowered`: those recordings at the summary level instead (`FakeSharingSetup.lowerOne`).
+    @MainActor fileprivate static func samRecords(clock: AppClock, withAudio: Bool, summaryOfB: Bool,
+                                                  lowered: Set<UUID> = []) -> [FakeZoneRecord] {
         var shares: [(UUID, ShareLevel)] = [(Seeds.ID.recordingA, .transcript), (Seeds.ID.recordingB, .transcript),
                                             (Seeds.ID.recordingC, .summary)]
+        shares = shares.map { lowered.contains($0.0) ? ($0.0, .summary) : $0 }
         if withAudio { shares.append((Seeds.ID.recordingD, .audio)) }
         var summaries: [UUID: (String, String)] = [
             Seeds.ID.recordingA: (samSummaryTitle, "Sam and Karan planned the site visit for next week."),

@@ -101,10 +101,13 @@ import TranscribeFakes
                 let cloud = fakeSharing.desk.cloud
                 Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
             }
-            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`): a second after that state, instead of a fixed
-            // time after launch, so a test never races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D.
+            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 8 s
+            // after the Library's entry row shows a sender with copies), instead of a fixed time after launch, so a test never
+            // races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D; `TRANSCRIBE_SHARING_LOWER_ONE`:
+            // Sam lowers A to the summary level instead.
             if config.sharingWithdraw != nil || config.sharingWithdrawWhen != nil {
                 let seconds = config.sharingWithdraw, when = config.sharingWithdrawWhen, one = config.sharingWithdrawOne
+                let lower = config.sharingLowerOne, clock = config.clock
                 Task { [weak env] in
                     if let seconds { try? await Task.sleep(for: .seconds(seconds)) }
                     if let when {
@@ -113,13 +116,21 @@ import TranscribeFakes
                             let reached = switch when {
                             case .open: SharedTranscriptCommands.anyShown
                             case .playing: env.player.isPlaying
+                            case .chat: SharingTestStates.chatMade
+                            case .listed: SharingTestStates.entrySenders > 0
                             }
                             if reached { break }
                             try? await Task.sleep(for: .milliseconds(250))
                         }
-                        try? await Task.sleep(for: .seconds(1))
+                        try? await Task.sleep(for: .seconds(when == .listed ? 8 : 1))
                     }
-                    if one { await fakeSharing.withdrawOne() } else { await fakeSharing.withdraw() }
+                    if lower {
+                        await fakeSharing.lowerOne(clock: clock)
+                    } else if one {
+                        await fakeSharing.withdrawOne()
+                    } else {
+                        await fakeSharing.withdraw()
+                    }
                     env?.sharedWithMe?.requestFetch()
                 }
             }

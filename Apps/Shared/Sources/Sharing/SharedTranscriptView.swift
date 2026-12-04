@@ -109,6 +109,7 @@ struct SharedTranscriptView: View {
             .macWindowTitle(title, subtitle: SharingCopy.fromLine(sender, date: copy.createdAt))
             .inlineNavigationTitle()
             .toolbar { toolbar(copy, state, sender: sender, hasTranscript: hasTranscript, audio: audio, url: url) }
+            .overlay(alignment: .topLeading) { if env.config.uiTesting { chatProbe } }
             .transcriptExporter(isPresented: $isExporting, export: exportItem) { errorMessage = $0 }
             .confirmationDialog(SharingCopy(platform: .current).leaveMessage(sender), isPresented: $confirmingLeave,
                                 titleVisibility: .visible) {
@@ -144,6 +145,7 @@ struct SharedTranscriptView: View {
                 chat = nil
                 showsChat = false
             }
+            .onChange(of: chat != nil, initial: true) { _, made in SharingTestStates.chatMade = made }
             .onChange(of: audio.playableURL != nil) { _, canPlay in
                 // The download landed while this screen is open; never cut off another file that is playing.
                 if canPlay, !env.player.isPlaying { loadAudio(url) }
@@ -568,6 +570,18 @@ struct SharedTranscriptView: View {
                                          provider: env.providers?.chosenKind)
     }
 
+    /// UI-test runs only (`AX.SharedTranscript.chatProbe`): whether a chat is held and its panel asked for.
+    private var chatProbe: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Chat state")
+            .accessibilityValue((chat != nil ? "chat" : "noChat") + " "
+                                + (showsChat || macChatPresented?.wrappedValue == true ? "open" : "closed"))
+            .accessibilityIdentifier(AX.SharedTranscript.chatProbe)
+    }
+
     private func chatSource(_ copy: SharedCopy) -> ChatTranscript.Source {
         ChatTranscript.source(sharedCopyKey: copy.key, title: Self.title(copy), createdAt: copy.createdAt,
                               duration: copy.duration, transcriptData: copy.transcriptData, language: copy.language,
@@ -639,6 +653,15 @@ final class SharedExportCache {
         }
         return value
     }
+}
+
+/// What the fake sender's UI-test hooks wait for (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`): a shared copy's chat was made
+/// (`chat`), and how many senders with copies the iPhone Library's Shared with me entry row shows (`listed`). Read
+/// only there.
+@MainActor
+enum SharingTestStates {
+    static var chatMade = false
+    static var entrySenders = 0
 }
 
 /// The shared transcript's commands (`TranscriptCommands` for a copy): Copy, Copy as Text, Export and Find from the
