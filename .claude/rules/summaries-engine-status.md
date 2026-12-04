@@ -51,6 +51,8 @@ Logic in `swift test`; the real model only in a gated suite.
 - A recording whose record and speakers reach a device in two different fetches (sent in two batches, or fetched between them): `isSettled` covers speakers still in the same fetch (`speakersInASecondPageDelayTheFirstSummary`), not speakers that have not been sent yet, so the first summary may name them "Speaker"; it is remade 10 minutes after they arrive (a remote input change). Not seen against real CloudKit.
 - A Mac that quits right after a recording delays a capable iPhone's summary of the Mac's recording by 30 minutes at most.
 
+- Not done (final review, 2026-12-05): every summary pass reads every `.ready` recording's `storedSummary` on the main actor, which faults in `summaryData` and decodes it (twice for a recording that would run). On a Mac with a few thousand summarised recordings that is a few hundred milliseconds per pass, at least once a minute. Caching the planner's part of the decoded summary needs a cache that can never serve a summary older than the store (a stale entry would run a job on a recording that just got its summary), so it was left for a later change with its own tests.
+
 ## Open decisions (ask Liam; the design keeps the defaults until he answers)
 
 Both weaken "a missing summary is created automatically, as soon as possible", and neither was his decision:
