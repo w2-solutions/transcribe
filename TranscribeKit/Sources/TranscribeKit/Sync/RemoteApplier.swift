@@ -187,8 +187,11 @@ final class RemoteApplier {
             }
             return
         }
-        if let row = state, row.pending == .delete || row.pending == .parkedDelete || !row.isFresh,
-           !Self.remadeElsewhere(id, row: row, server: serverHashes) {
+        var remade = false
+        if let row = state, row.pending == .delete || row.pending == .parkedDelete || !row.isFresh {
+            remade = Self.remadeElsewhere(id, row: row, server: serverHashes)
+        }
+        if let row = state, row.pending == .delete || row.pending == .parkedDelete || !row.isFresh, !remade {
             // Deleted on this device after it last agreed with the server: delete wins. A delete already confirmed
             // here is queued again. One not yet confirmed (made while sync was not running, so no scan has counted
             // it) is left to the full scan that follows every fetch, so the mass-delete breaker counts it and can
@@ -213,6 +216,10 @@ final class RemoteApplier {
         row.systemFields = server.systemFields
         row.pending = .none
         row.updatedAt = clock.now
+        // A received summary made again elsewhere (`remadeElsewhere`): its delete may already be queued in the
+        // transport. Queuing a save takes that delete out (both transports drop a pending delete of a record queued
+        // to save), and the save itself is skipped, since nothing is pending (`provide` returns nil).
+        if remade { effects.saves.append(id) }
         touch(e, effects: &effects)
     }
 
@@ -227,6 +234,16 @@ final class RemoteApplier {
     /// apart, and delete wins as for every other type.
     static func remadeElsewhere(_ id: SyncRecordID, row: SyncRecordState, server: [String: String]) -> Bool {
         id.type == .receivedSummary && !row.baseHashes.isEmpty && server != row.baseHashes
+    }
+
+    /// A received summary written here since this device last agreed with the server (its hashes differ from a
+    /// non-empty base): a summary made again after a new share, over a delete that was never marked (sync was off,
+    /// paused, or the flush had not run). A delete that arrives for it, by fetch or as `unknownItem` when its save goes
+    /// out, was about the old summary: it stays and goes out as new. Every device of the recipient sees a withdrawal
+    /// itself, so a summary whose share is really gone is deleted by the device that holds it (rule 3's reasoning).
+    func changedHere(_ id: SyncRecordID, _ e: SyncEntity, row: SyncRecordState) -> Bool {
+        id.type == .receivedSummary && !row.baseHashes.isEmpty
+            && RecordProjector.hashes(e, unresolved: row.unresolvedLinks) != row.baseHashes
     }
 
     // MARK: Summary (V8)
@@ -358,7 +375,8 @@ final class RemoteApplier {
     /// delete of another device's copy names it too, such as a late delete of a withdrawn summary made again here
     /// after a new share, but that delete was never about this copy. The entity stays and goes out as new (its row,
     /// when there is one, is pending a save), so the record comes back. Other types keep delete wins: their ids are
-    /// random, so the delete is always of this entity.
+    /// random, so the delete is always of this entity. A received summary acknowledged before but written here since
+    /// (`changedHere`) stays too and goes out as new.
     func applyDeletion(_ id: SyncRecordID, state: SyncRecordState?, effects: inout Effects) {
         if let e = projector.entity(id) {
             if id.type == .dictationWord || id.type == .receivedSummary, state?.systemFields == nil {
@@ -369,6 +387,15 @@ final class RemoteApplier {
                     }
                     effects.saves.append(id)
                 }
+                return
+            }
+            if let state, changedHere(id, e, row: state) {
+                // Sent again as new: the server's record is gone, so the row forgets it.
+                state.systemFields = nil
+                state.baseHashes = [:]
+                state.pending = .save
+                state.updatedAt = clock.now
+                effects.saves.append(id)
                 return
             }
             if e.isProcessingLocally {

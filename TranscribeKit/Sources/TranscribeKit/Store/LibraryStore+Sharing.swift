@@ -2,9 +2,9 @@ import Foundation
 import SwiftData
 import TranscribeCore
 
-/// One share rule as it counts here: its person exists, its level and kind are known, and its target resolves (a
-/// recording that exists, or a live tag, found by id or else by `tagNameKey`). Rules that do not resolve are inactive:
-/// kept, synced as they are, never cleared on the server (`sharing.md` "Plain ids, never links").
+/// One share rule as it counts here: its person exists, its level and kind are known, and its target exists here (a
+/// recording or a live tag, by id). Rules that do not resolve are inactive: kept, synced as they are, never cleared on
+/// the server (`sharing.md` "Plain ids, never links").
 public struct ActiveShareRule: Hashable, Sendable {
     public let id: UUID
     public let personID: UUID
@@ -156,20 +156,23 @@ public extension LibraryStore {
         return try context.fetch(FetchDescriptor<ReceivedSummary>(predicate: #Predicate { $0.id == id })).first
     }
 
-    /// The received summary of (owner, recording) was removed and its delete has not been acknowledged by the server.
-    /// A new one must wait: the derived id would make it the deleted record, and "delete wins" would swallow it or send
-    /// the delete after it (`sharing.md`). That is the case while its `rsm.` state row is a pending or parked delete,
-    /// and also while the row still knows the server (system fields or a base) with no summary here: a delete the
-    /// change detector has not marked yet (it flushes a second after the save, and never while sync is not running),
-    /// or one the mass-delete breaker holds (it marks nothing). A row with neither (a summary made here and removed
-    /// before it was ever sent) is no delete: the server never had this device's copy.
+    /// The received summary of (owner, recording) was removed and a new one must wait (`sharing.md` rule 1): its `rsm.`
+    /// state row is a pending or parked delete (the delete is queued, and the derived id makes a new summary the
+    /// deleted record, so the delete would go after it), or sync is paused for the mass-delete breaker while the row
+    /// still knows the server (system fields or a base) with no summary here (the held delete is the user's to confirm
+    /// or restore, and a restore takes the server's copy over a new one; the pause shows in Settings).
+    ///
+    /// A delete not marked yet in any other state never refuses (review 2026-12-04): the change detector flushes a
+    /// second after the save while sync runs, and marks nothing while sync is off or paused for an account change,
+    /// which can last for good. A summary written over it is an edit of the old record (the row keeps its system
+    /// fields), and a late delete or an `unknownItem` never removes such a summary (`RemoteApplier.applyDeletion`).
     func receivedSummaryDeletePending(ownerKey: String, recordingID: UUID) -> Bool {
         let id = ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: recordingID)
         let name = SyncRecordID(type: .receivedSummary, entityID: id).recordName
         guard let row = try? context.fetch(FetchDescriptor<SyncRecordState>(predicate: #Predicate { $0.recordName == name })).first
         else { return false }
         if row.pending == .delete || row.pending == .parkedDelete { return true }
-        guard !row.isFresh else { return false }
+        guard !row.isFresh, SyncCoordinator.accountRow(context, create: false)?.pausedReason == .massDelete else { return false }
         var d = FetchDescriptor<ReceivedSummary>(predicate: #Predicate { $0.id == id })
         d.fetchLimit = 1
         return ((try? context.fetchCount(d)) ?? 0) == 0
@@ -177,7 +180,7 @@ public extension LibraryStore {
 
     /// Writes the recipient's own summary of (owner, recording), a compare-and-set as `writeSummary`: nothing is written
     /// and false is returned when the stored bytes are not `expected` (one arrived by sync while the model ran), or
-    /// while the delete of an earlier one is pending (`receivedSummaryDeletePending`). The bytes are the limited JSON
+    /// while an earlier one's delete must go first (`receivedSummaryDeletePending`). The bytes are the limited JSON
     /// (`RecordingSummary.encode`).
     @discardableResult
     func writeReceivedSummary(_ summary: RecordingSummary, ownerKey: String, recordingID: UUID, expected: Data?) throws -> Bool {
@@ -215,32 +218,44 @@ extension LibraryStore {
         return flat
     }
 
-    /// What `rule` shares, resolved against the tags here: a recording by id; a tag by id when it is here, else the
-    /// merge survivor its `tagNameKey` names (`mergeSurvivor`: a same-name merge done by a build that knows no rules
-    /// deleted the rule's tag); nil when neither resolves, or for a kind this build does not know. A recording is not
-    /// looked up here.
+    /// What `rule` shares: its target when the tag is here (by id), or a recording (not looked up here); nil for a tag
+    /// that is not here, or a kind this build does not know. There is no fallback by `tagNameKey` (review 2026-12-04):
+    /// a merge is settled when the loser's delete arrives (`settleShareRules(ofRemovedTag:)`), and a later match by
+    /// name would let a tag renamed or made with the name of a deleted tag share what the user never chose.
     func resolvedTarget(of rule: ShareRule, tags: [UUID: Folder]) -> ShareTarget? {
         guard let target = rule.target else { return nil }
         guard case .tag(let id) = target else { return target }
-        if tags[id] != nil { return target }
-        guard let tag = Self.mergeSurvivor(of: rule, in: tags) else { return nil }
-        return .tag(tag.id)
+        return tags[id] != nil ? target : nil
     }
 
-    /// The live tag a tag rule whose tag is gone falls back to: the oldest tag here whose `nameKey` is the rule's
-    /// `tagNameKey` (`Folder.olderFirst`, the order the same-name repair keeps), and only one made no later than the
-    /// rule (milliseconds, as `olderFirst` compares). A merge survivor is always older than the tag it absorbed, which
-    /// existed when the rule was made; a tag made after the rule never is one, so a rule left behind when its tag was
-    /// deleted (before the rule reached the deleting device, or by an older build) stays inactive when a new tag of
-    /// that name is made later, instead of sharing that tag's recordings.
-    nonisolated static func mergeSurvivor(of rule: ShareRule, in tags: [UUID: Folder]) -> Folder? {
-        guard let key = rule.tagNameKey else { return nil }
-        let made = SyncMillis.millis(rule.createdAt)
-        return tags.values.filter { Folder.nameKey($0.name) == key && SyncMillis.millis($0.createdAt) <= made }
+    /// A tag deleted on another device (`remoteDelete`, before the tag goes) whose rules are still here. That device
+    /// deleted no rule with it: it was a same-name merge by a build that knows no rules, or the rules had not reached
+    /// it. Decided now, while what was here when the delete arrived is known:
+    ///
+    /// - a live tag of the same name (`Folder.nameKey`), older than the deleted one, is the merge survivor (the
+    ///   same-name repair keeps the oldest, and in a fetch the survivor is applied before the delete): the rules move
+    ///   onto it, as `retag` does;
+    /// - otherwise the tag was really deleted, and its rules are deleted too, as `deleteTag` does. A tag renamed or
+    ///   made with that name later finds no rule to bring back. When this device has not received the survivor yet,
+    ///   the share stops (a share lost, never one made).
+    ///
+    /// Every device holding the rules makes the same decision from the same tags. Does not save.
+    func settleShareRules(ofRemovedTag tag: Folder) throws {
+        let kind = ShareTarget.Kind.tag.rawValue, id = tag.id
+        let rules = try shareRules().filter { $0.targetKindRaw == kind && $0.targetID == id }
+        guard !rules.isEmpty else { return }
+        let key = Folder.nameKey(tag.name)
+        let survivor = try tagIndex().values
+            .filter { $0.id != id && !$0.isDeleted && Folder.nameKey($0.name) == key && Folder.olderFirst($0, tag) }
             .sorted(by: Folder.olderFirst).first
+        if let survivor {
+            try moveShareRules(fromTag: id, to: survivor)
+        } else {
+            for r in rules { context.delete(r) }
+        }
     }
 
-    /// Deletes every rule whose target resolves to `target` (tag rules found by name key too). Does not save.
+    /// Deletes every rule whose target is `target` (by id). Does not save.
     func deleteShareRules(for target: ShareTarget) throws {
         let tags = try tagIndex()
         for r in try shareRules() where resolvedTarget(of: r, tags: tags) == target { context.delete(r) }
@@ -265,21 +280,16 @@ extension LibraryStore {
         }
     }
 
-    /// The repair after a fetch (`InvariantRepair`): a tag rule whose tag is gone but whose `tagNameKey` names a merge
-    /// survivor (`mergeSurvivor`) takes that tag's id (a merge done by a build that knows no rules); a tag rule whose
-    /// tag is here takes its current name key. Every device computes the same values. Returns whether anything
+    /// The repair after a fetch (`InvariantRepair`): a tag rule whose tag is here takes its current name key. A rule
+    /// whose tag is gone is left as it is (inactive). Every device computes the same values. Returns whether anything
     /// changed; does not save.
     func repairShareRules() throws -> Bool {
         let tags = try tagIndex()
         var changed = false
         for r in try shareRules() where r.targetKindRaw == ShareTarget.Kind.tag.rawValue {
-            if let tag = tags[r.targetID] {
-                let key = Folder.nameKey(tag.name)
-                if r.tagNameKey != key { r.tagNameKey = key; changed = true }
-            } else if let tag = Self.mergeSurvivor(of: r, in: tags) {
-                r.targetID = tag.id
-                changed = true
-            }
+            guard let tag = tags[r.targetID] else { continue }
+            let key = Folder.nameKey(tag.name)
+            if r.tagNameKey != key { r.tagNameKey = key; changed = true }
         }
         return changed
     }

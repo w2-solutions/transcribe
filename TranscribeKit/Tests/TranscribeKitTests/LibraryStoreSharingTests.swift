@@ -149,18 +149,78 @@ struct LibraryStoreSharingTests {
         #expect(throws: StoreError.self) { try h.store.setShare(personID: sam, target: .recording(UUID()), level: .summary) }
     }
 
-    /// A tag rule whose tag is gone resolves, by its name key, to the live tag of that name (a merge an older build
-    /// made); the repair after a fetch writes that tag's id back.
-    @Test func aRuleWhoseTagIsGoneResolvesByItsNameKey() throws {
+    /// A tag rule whose tag is gone never resolves by its name key, even to a tag older than the rule that has that
+    /// name now: such a tag may have been renamed onto the name of a deleted tag, and would then share what the user
+    /// never chose (review 2026-12-04). A merge is settled when the loser's delete arrives (below). The rule stays
+    /// inactive and the repair leaves it alone.
+    @Test func aRuleWhoseTagIsGoneNeverResolvesByItsNameKey() throws {
         let h = try seeded()
         defer { h.cleanup() }
         let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
-        let rule = try insertRule(h, person: sam, target: UUID(), key: Self.ideasKey, level: ShareLevel.summary.rawValue)
-        #expect(try h.store.activeShareRules().map(\.target) == [.tag(ID.tagIdeas)])
-        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [sam: .summary])
-        #expect(try h.store.repairShareRules())
-        #expect(rule.targetID == ID.tagIdeas && rule.tagNameKey == Self.ideasKey)
-        #expect(try !h.store.repairShareRules())   // nothing left to repair
+        let gone = UUID()
+        let rule = try insertRule(h, person: sam, target: gone, key: Folder.nameKey("Clients"),
+                                  level: ShareLevel.audio.rawValue, createdAt: Seeds.Dates.d)
+        // Ideas, made before the rule, is renamed to the deleted tag's name.
+        try h.store.setTagEmoji(id: ID.tagIdeas, emoji: nil)
+        try h.store.renameTag(id: ID.tagIdeas, name: "Clients")
+        #expect(try Folder.nameKey(h.store.folder(ID.tagIdeas).name) == rule.tagNameKey)
+        #expect(try h.store.activeShareRules().isEmpty)
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [:])
+        #expect(try !h.store.repairShareRules())
+        #expect(rule.targetID == gone)
+    }
+
+    /// A tag another device deleted while its rules are here, with an older live tag of the same name: a same-name
+    /// merge by a build that knows no rules. The rules move onto the survivor when the delete arrives, keeping their
+    /// levels, so nobody loses a share.
+    @Test func aTagDeletedElsewhereMovesItsRulesOntoAnOlderTagOfTheSameName() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let priya = try h.store.createPerson(label: "Priya", senderName: "Liam")
+        // A second "💡 ideas", newer than Ideas, as one arriving from another device would be.
+        let loser = Folder(name: "💡 ideas", createdAt: Seeds.Dates.d)
+        h.context.insert(loser)
+        try h.context.save()
+        try h.store.addTag(loser.id, toRecording: ID.recordingC)
+        try h.store.setShare(personID: sam, target: .tag(loser.id), level: .audio)
+        try h.store.setShare(personID: priya, target: .tag(loser.id), level: .summary)
+
+        h.store.remoteDelete(.folder(loser))
+        try h.context.save()
+        let rules = try h.store.shareRules()
+        #expect(rules.count == 2 && rules.allSatisfy { $0.targetID == ID.tagIdeas && $0.tagNameKey == Self.ideasKey })
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [sam: .audio, priya: .summary])
+    }
+
+    /// A tag another device deleted while its rules are here, with no older tag of that name: it was really deleted
+    /// (the rules had not reached that device). Its rules are deleted when the delete arrives, as `deleteTag` does, so
+    /// a tag renamed or made with that name later finds nothing to bring back (review 2026-12-04). A newer tag of the
+    /// name is no survivor either, and other rules stay.
+    @Test func aTagDeletedElsewhereWithNoSurvivorTakesItsRules() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let clients = try h.store.createTag(name: "Clients", emoji: nil)
+        try h.store.addTag(clients, toRecording: ID.recordingC)
+        try h.store.setShare(personID: sam, target: .tag(clients), level: .audio)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        // A newer "clients", as a device that made one after would send it.
+        let newer = Folder(name: "clients", createdAt: Seeds.Dates.d.addingTimeInterval(60))
+        h.context.insert(newer)
+        try h.context.save()
+
+        h.store.remoteDelete(.folder(try h.store.folder(clients)))
+        try h.context.save()
+        #expect(try h.store.shareRules().compactMap(\.target) == [.tag(ID.tagWork)])
+        #expect(try h.store.folder(newer.id).name == "clients", "a newer tag of the name is kept, and gets no rule")
+        // Ideas (older than everything here) renamed to the name later shares nothing.
+        try h.store.deleteTag(id: newer.id)
+        try h.store.setTagEmoji(id: ID.tagIdeas, emoji: nil)
+        try h.store.renameTag(id: ID.tagIdeas, name: "Clients")
+        #expect(try Folder.nameKey(h.store.folder(ID.tagIdeas).name) == Folder.nameKey("Clients"))
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [sam: .summary], "Work's rule only")
+        #expect(try h.store.activeShareRules().map(\.target) == [.tag(ID.tagWork)])
     }
 
     /// The name-key fallback finds only a merge survivor, which is older than the rule: a tag made after the rule,
@@ -216,17 +276,20 @@ struct LibraryStoreSharingTests {
         #expect(Set(try h.store.shareRules().compactMap(\.target)) == [.recording(ID.recordingC), .tag(ID.tagWork)])
     }
 
-    /// Deleting a tag deletes its rules, those found by name key included, and leaves the recordings' own rules.
+    /// Deleting a tag deletes its rules and leaves the recordings' own rules. A rule of another tag that has not
+    /// arrived here, with the same name key, is not this tag's and stays (inactive).
     @Test func deletingATagDeletesItsRules() throws {
         let h = try seeded()
         defer { h.cleanup() }
         let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
         try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
-        try insertRule(h, person: sam, target: UUID(), key: Self.workKey)   // a rule found through the name key
+        let notArrived = UUID()
+        try insertRule(h, person: sam, target: notArrived, key: Self.workKey)   // its tag is not here
         try h.store.setShare(personID: sam, target: .recording(ID.recordingB), level: .audio)
         try h.store.setShare(personID: sam, target: .tag(ID.tagIdeas), level: .summary)
         try h.store.deleteTag(id: ID.tagWork)
-        #expect(Set(try h.store.shareRules().compactMap(\.target)) == [.recording(ID.recordingB), .tag(ID.tagIdeas)])
+        #expect(Set(try h.store.shareRules().compactMap(\.target))
+                == [.recording(ID.recordingB), .tag(ID.tagIdeas), .tag(notArrived)])
     }
 
     // MARK: Tags renamed and merged
@@ -313,11 +376,12 @@ struct LibraryStoreSharingTests {
         #expect(try h.store.writeReceivedSummary(summary, ownerKey: owner, recordingID: rec, expected: nil))
     }
 
-    /// A delete the change detector has not marked yet (it flushes a second after the save, and never while sync is
-    /// not running; the mass-delete breaker marks nothing either) still refuses a new summary: the row knows the
-    /// server and the summary is gone. A row that never knew the server (made here, removed before it was sent) does
-    /// not: nothing on the server is this device's copy (review 2026-12-04).
-    @Test func anUnmarkedDeleteStillRefusesANewSummary() throws {
+    /// A delete the change detector has not marked (sync off, paused for an account change, or before the flush)
+    /// never refuses a new summary, which may last for good (review 2026-12-04): the row keeps its system fields, so
+    /// the new summary is an edit of the old record (`SyncSharePeopleTests` shows it reaching iCloud). Only while sync
+    /// is paused for the mass-delete breaker, whose hold the user confirms or restores, is it refused. A row that never
+    /// knew the server (made here, removed before it was sent) never refuses.
+    @Test func anUnmarkedDeleteRefusesANewSummaryOnlyDuringAMassDeleteHold() throws {
         let h = try seeded()
         defer { h.cleanup() }
         let owner = String(repeating: "ab", count: 32), rec = UUID()
@@ -336,14 +400,27 @@ struct LibraryStoreSharingTests {
 
         try h.store.deleteReceivedSummary(ownerKey: owner, recordingID: rec)
         #expect(row.pending == .none)
+        let account = try #require(SyncCoordinator.accountRow(h.context, create: true))
+        for reason in [nil, SyncPauseReason.accountChanged, .noAccount] {
+            account.pausedReason = reason
+            #expect(!h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec), "\(String(describing: reason))")
+        }
+
+        // Held by the mass-delete breaker: refused until the user confirms or restores.
+        account.pausedReason = .massDelete
         #expect(h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
         #expect(try !h.store.writeReceivedSummary(again, ownerKey: owner, recordingID: rec, expected: nil))
         #expect(try count(h, ReceivedSummary.self) == 0)
-
-        // A row that never knew the server is no delete.
+        // A row that never knew the server is no delete, held or not.
         row.systemFields = nil
         row.baseHashes = [:]
         #expect(!h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
+        row.systemFields = Data([1])
+
+        // Not paused: written over the unmarked delete, keeping the row's system fields (an edit of the old record).
+        account.pausedReason = nil
         #expect(try h.store.writeReceivedSummary(again, ownerKey: owner, recordingID: rec, expected: nil))
+        #expect(RecordingSummary.read(try h.store.receivedSummary(ownerKey: owner, recordingID: rec)?.summaryData) == .ready(again))
+        #expect(row.systemFields == Data([1]))
     }
 }

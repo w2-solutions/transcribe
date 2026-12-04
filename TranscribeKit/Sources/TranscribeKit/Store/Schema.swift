@@ -1892,8 +1892,9 @@ public enum TranscribeSchemaV9: VersionedSchema {
 
     /// One share (V9): person `personID` gets recording or tag `targetID` at `levelRaw`. Plain ids, never links: a rule
     /// whose person, tag or recording is missing is inactive here and never cleared on the server. Duplicates are
-    /// allowed; the highest level of a (person, target) wins. `tagNameKey` is the tag's `Folder.nameKey` when written,
-    /// so a rule survives a merge done by a build that knows no rules. Synced as record type `ShareRule`
+    /// allowed; the highest level of a (person, target) wins. `tagNameKey` is the tag's `Folder.nameKey`, kept current; a
+    /// rule never resolves by it (a merge by a build that knows no rules is settled when the loser's delete arrives,
+    /// `LibraryStore.settleShareRules(ofRemovedTag:)`). Synced as record type `ShareRule`
     /// (`shr.<UUID>`, a random id).
     @Model public final class ShareRule {
         @Attribute(.unique) public var id: UUID
