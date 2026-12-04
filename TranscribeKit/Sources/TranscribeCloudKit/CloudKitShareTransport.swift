@@ -603,8 +603,9 @@ public actor CloudKitShareTransport: ShareTransport {
         }
     }
 
-    public func ensureSharedSubscription() async {
-        guard let database = try? openContainer().sharedCloudDatabase else { return }
+    @discardableResult
+    public func ensureSharedSubscription() async -> Bool {
+        guard let database = try? openContainer().sharedCloudDatabase else { return false }
         let bundle = Bundle.main.bundleIdentifier ?? "app"
         let info = CKSubscription.NotificationInfo()
         info.shouldSendContentAvailable = true   // silent: the app only fetches
@@ -613,8 +614,10 @@ public actor CloudKitShareTransport: ShareTransport {
         do {
             _ = try await database.save(subscription)
             Self.log.notice("Saved this app's shared-database subscription \(subscription.subscriptionID, privacy: .public)")
+            return true
         } catch {
             Self.log.error("Could not save the shared-database subscription\(Self.detail(error), privacy: .public)")
+            return false
         }
     }
 

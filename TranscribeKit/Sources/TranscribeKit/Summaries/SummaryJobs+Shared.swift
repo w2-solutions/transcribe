@@ -150,6 +150,15 @@ extension SummaryJobs {
     func saveShared(_ summary: RecordingSummary, outcome: ChunkedSummariser.Outcome, job: Job,
                     source: SharedSummarySource) {
         let id = job.id
+        // Read the copy again, with no await before the write: a share withdrawn while the model ran left no
+        // `ReceivedSummary` to delete, and a summary written now would name a recording no copy holds, for good
+        // (`sharing.md` rule 3: removing a share deletes the summary made from it).
+        guard let now = sharedSource?(source.copyKey), now.receivedSummaryID == id,
+              now.level?.includesTranscript == true else {
+            log.notice("summary \(id, privacy: .public) (shared): the copy went while it was made; not written")
+            revision += 1
+            return
+        }
         do {
             if case .declined(let reason, _) = outcome,
                let own = try store.receivedSummary(ownerKey: source.ownerKey, recordingID: source.recordingID),

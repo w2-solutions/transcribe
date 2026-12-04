@@ -372,10 +372,12 @@ extension SyncSuites {
             await f.fetch([f.r])
             #expect(f.r.shared.signedOut)
             #expect(f.ids(f.r) == [f.o.r1, f.o.r2], "the last account's copies stay visible")
-            // After a relaunch, still signed out: the same copies show.
+            // After a relaunch, still signed out: the same copies show. The new transport is signed out before the
+            // launch's fetch can read the account.
             await f.r.relaunch()
-            try f.r.startSharedWithMe()
+            try f.r.startSharedWithMe(launch: false)
             await f.r.recipientTransport!.signOut()
+            f.r.shared.launched()
             await f.fetch([f.r])
             #expect(f.ids(f.r) == [f.o.r1, f.o.r2])
             // Signed in again: the deletion is applied.
@@ -418,13 +420,15 @@ extension SyncSuites {
             let f = try await F.make()
             defer { f.cleanup() }
             try f.ownSummary(on: f.r, f.o.r1)
+            let cursor = try #require(try f.r.recipientStore!.sharedDatabaseToken(f.scope))
             await f.o.cloud.expireSharedTokens(account: F.recipient)
             await f.o.cloud.revoke(owner: OwnerFixture.account, zoneName: f.o.zone, participant: F.recipient)
             let probes = await f.counting(.probe)
             await f.fetch([f.r])
             #expect(probes.value == 1, "the sender the from-nil listing left out is probed once")
             #expect(f.r.shared.copies().isEmpty && !f.hasOwnSummary(f.r, f.o.r1))
-            #expect(try f.r.recipientStore!.sharedDatabaseToken(f.scope) != nil, "every probe settled: the cursor is saved")
+            #expect(try f.r.recipientStore!.sharedDatabaseToken(f.scope).map { $0 != cursor } == true,
+                    "every probe settled: a new cursor is saved")
             await f.o.cloud.setShareHook(nil)
         }
 
@@ -521,6 +525,8 @@ extension SyncSuites {
             }
         }
 
+        /// `.zoneMissing` thrown here is a defensive case only: the real transport returns a missing zone as a result
+        /// (`SharedZoneFetchResult.zoneMissing`), covered by `aMissingZoneIsRemovedOnlyWhenTheProbeSaysGone`.
         @Test(arguments: [ShareTransportError.networkUnavailable, .permissionFailure, .noAccount,
                           .retryable(retryAfter: 30), .zoneMissing])
         func transientErrorsNeverRemove(_ error: ShareTransportError) async throws {
@@ -556,15 +562,20 @@ extension SyncSuites {
             let newer = try #require(f.copy(f.r, f.o.r1))
             #expect(newer.newerFormat && newer.title == oldTitle && newer.contentHash == oldHash)
             #expect(newer.transcriptData != nil)
+            let tokenBefore = try #require(f.r.shared.senders().first?.token)
             // Back to sv 1 with a hash that does not match: kept as it was, and read again at the next fetch.
             await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: f.o.xr(f.o.r1),
                                               type: ShareRecordType.recording.rawValue,
                                               fields: [ShareKey.sv: .int(1), ShareKey.contentHash: .string("nonsense")])
+            let zonePages = await f.counting(.fetchSharedZone)
             await f.fetch([f.r])
             #expect(f.copy(f.r, f.o.r1)?.title == oldTitle)
-            let token = f.r.shared.senders().first?.token
+            #expect(f.r.shared.senders().first?.token == tokenBefore, "a mismatched page's token is never saved")
+            #expect(zonePages.value == 1)
             await f.fetch([f.r])
-            #expect(f.r.shared.senders().first?.token == token, "the page is read again, its token never saved")
+            #expect(f.r.shared.senders().first?.token == tokenBefore, "the page is read again, its token never saved")
+            #expect(zonePages.value == 2, "the zone is fetched again from the token before the mismatched page")
+            await f.o.cloud.setShareHook(nil)
             // The owner writes it again properly: applied.
             try f.o.a.store.rename(id: f.o.r1, title: "Fixed")
             await f.o.a.sync.syncNow()
@@ -586,6 +597,10 @@ extension SyncSuites {
             f.r.shared.setForeground(false)
             #expect(fetches.value == 0 && subscribes.value == 0)
             #expect(f.r.shared.databaseFetches == 0 && f.r.shared.gatedFetches > 0)
+            for d in f.devices {
+                #expect(await d.recipientTransport!.accountReads == 0, "\(d.name): not even the account is read")
+                #expect(d.shared.scope == nil)
+            }
             // Sync on: fetches run (and find the shares this account accepted elsewhere, none here).
             await f.r.sync.enable()
             await f.fetch([f.r])
@@ -602,6 +617,373 @@ extension SyncSuites {
             await f.settleAll()
             #expect(f.copy(f.r, f.o.r1)?.title == "After sync off", "a sender keeps the fetches going with sync off")
             #expect(f.r.shared.hasSenders)
+        }
+
+        // MARK: Review fixes (M21)
+
+        /// Audio sync and the recipient share one `DeviceConditions`: the recipient's handler is added beside audio
+        /// sync's, never in its place, so a network change still starts a waiting audio upload.
+        @Test func audioSyncStillHearsNetworkChangesBesideTheRecipient() async throws {
+            let cloud = FakeCloud()
+            let clock = TestClock()
+            await cloud.setNow { clock.date }
+            let a = try FakeDevice("A", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, audio: true,
+                                   platform: .iPhone)
+            defer { a.cleanup() }
+            a.conditions.network = .metered
+            let id = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await a.startSharedWithMe().drain()
+            #expect(await a.transfer?.uploads == 0)
+            a.conditions.network = .unmetered
+            a.conditions.change()
+            await waitUntil("the upload") { Set(await cloud.audio(account: "account-1").keys) == [id] }
+        }
+
+        /// An `xa.` paged before the `xr.` that raises its copy to the audio level waits for it, as one before its copy
+        /// does, so the copy's audio shows.
+        @Test func anAudioRecordBeforeTheRecordThatRaisesItsLevelIsKeptForIt() async throws {
+            let f = try await F.make(level: .transcript)
+            defer { f.cleanup() }
+            f.r.conditions.network = .metered   // no download: only the metadata is checked
+            #expect(f.copy(f.r, f.o.r1)?.level == .transcript)
+            // The owner raises the level (`xr.` rewritten, then `xa.` uploaded), then renames r1, so r1's `xr.`
+            // changes after its `xa.`.
+            try f.o.a.store.setShare(personID: f.o.sam, target: .tag(f.o.work), level: .audio)
+            await f.o.a.sync.syncNow()
+            await f.o.settleSharing()
+            try f.o.a.store.rename(id: f.o.r1, title: "Renamed after its audio")
+            await f.o.a.sync.syncNow()
+            await f.o.settleSharing()
+            await f.o.cloud.setSharedPageSize(1)
+            await f.fetch([f.r])
+            let copy = try #require(f.copy(f.r, f.o.r1))
+            #expect(copy.level == .audio && copy.title == "Renamed after its audio")
+            #expect(copy.audioInCloud && copy.audioSHA256 != nil, "the early xa. was kept for the raising xr.")
+            #expect(f.copy(f.r, f.o.r2)?.audioInCloud == true)
+            #expect(f.r.shared.senders().first?.token != nil)
+        }
+
+        /// A failed save of the shared-database subscription is tried again at the next fetch.
+        @Test func aFailedSubscriptionIsTriedAgain() async throws {
+            let f = try await F.make(accept: false)
+            defer { f.cleanup() }
+            await f.o.cloud.failNextShare(.subscribe, with: .networkUnavailable)
+            try await f.accept(on: f.r)
+            #expect(await f.o.cloud.sharedSubscriptions(account: F.recipient) == 0)
+            await f.fetch([f.r])
+            #expect(await f.o.cloud.sharedSubscriptions(account: F.recipient) == 1)
+            await f.fetch([f.r])
+            #expect(await f.o.cloud.sharedSubscriptions(account: F.recipient) == 1, "once saved, once per launch")
+        }
+
+        /// The account changes mid-fetch, between the shared database's fetch and the probe: nothing of the previous
+        /// account is removed, and the next fetch reads the new account.
+        @Test func anAccountSwitchMidFetchRemovesNothing() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try f.ownSummary(on: f.r, f.o.r1)
+            await f.o.cloud.expireSharedTokens(account: F.recipient)
+            let transport = try #require(f.r.recipientTransport)
+            let switched = Mutex(false)
+            await f.o.cloud.setShareHook { op, _ in
+                guard op == .fetchSharedDatabase, !switched.withLock({ s in defer { s = true }; return s }) else { return }
+                await transport.signIn("other-account")
+            }
+            await f.fetch([f.r])
+            await f.o.cloud.setShareHook(nil)
+            #expect(f.allCopies(f.r).count == 2, "the previous account's copies are kept")
+            #expect(f.hasOwnSummary(f.r, f.o.r1))
+            #expect(f.r.shared.scope?.accountHash == "other-account", "the fetch after it read the new account")
+            await transport.signIn(F.recipient)
+            await f.fetch([f.r])
+            #expect(f.ids(f.r) == [f.o.r1, f.o.r2] && f.hasOwnSummary(f.r, f.o.r1))
+        }
+
+        enum MissingProbe: CaseIterable { case present, unknown }
+
+        /// A zone fetch that answers `.zoneMissing` (as a result, as the real transport does) removes nothing unless a
+        /// probe says `.gone`; the cursors stay where they were.
+        @Test(arguments: MissingProbe.allCases)
+        func aMissingZoneIsKeptUnlessTheProbeSaysGone(_ probe: MissingProbe) async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try f.ownSummary(on: f.r, f.o.r1)
+            try f.o.a.store.rename(id: f.o.r1, title: "Renamed")
+            await f.o.a.sync.syncNow()
+            await f.o.settleSharing()
+            let cursor = try f.r.recipientStore!.sharedDatabaseToken(f.scope)
+            let token = f.r.shared.senders().first?.token
+            await f.o.cloud.reportNextSharedZoneMissing(owner: OwnerFixture.account, zoneName: f.o.zone)
+            if probe == .unknown { await f.o.cloud.failNextShare(.probe, with: .networkUnavailable) }
+            await f.fetch([f.r])
+            #expect(f.ids(f.r) == [f.o.r1, f.o.r2] && f.hasOwnSummary(f.r, f.o.r1))
+            #expect(!f.r.shared.senders().isEmpty && f.r.shared.recentRemoval == nil)
+            #expect(try f.r.recipientStore!.sharedDatabaseToken(f.scope) == cursor, "the cursor is not saved")
+            #expect(f.r.shared.senders().first?.token == token)
+            #expect(f.copy(f.r, f.o.r1)?.title != "Renamed")
+            // The next fetch goes through.
+            await f.fetch([f.r])
+            #expect(f.copy(f.r, f.o.r1)?.title == "Renamed")
+        }
+
+        @Test func aMissingZoneIsRemovedOnlyWhenTheProbeSaysGone() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try f.ownSummary(on: f.r, f.o.r1)
+            try f.o.a.store.rename(id: f.o.r1, title: "Renamed")
+            await f.o.a.sync.syncNow()
+            await f.o.settleSharing()
+            // Sam is removed after R's shared-database fetch listed the zone as changed, so the zone fetch meets it
+            // missing, and the probe confirms it.
+            let cloud = f.o.cloud, zone = f.o.zone
+            let done = Mutex(false)
+            await cloud.setShareHook { op, _ in
+                guard op == .fetchSharedDatabase, !done.withLock({ d in defer { d = true }; return d }) else { return }
+                await cloud.revoke(owner: OwnerFixture.account, zoneName: zone, participant: F.recipient)
+            }
+            await f.fetch([f.r])
+            await cloud.setShareHook(nil)
+            #expect(f.r.shared.copies().isEmpty && f.r.shared.senders().isEmpty)
+            #expect(!f.hasOwnSummary(f.r, f.o.r1))
+            #expect(f.r.shared.recentRemoval?.wholeSender == true)
+        }
+
+        /// What the shared database's deletion reasons do: `deleted` and `purged` remove; an encrypted data reset and a
+        /// reason this build does not know remove nothing, and the zone is fetched again from nil.
+        @Test(arguments: [SharedZoneDeletionReason.deleted, .purged, .encryptedDataReset, .unknown])
+        func deletionReasons(_ reason: SharedZoneDeletionReason) async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try f.ownSummary(on: f.r, f.o.r1)
+            let store = try #require(f.r.recipientStore)
+            let scope = f.scope
+            let tokenAtZoneFetch = Mutex<[Bool]>([])
+            await f.o.cloud.setShareHook { op, _ in
+                guard op == .fetchSharedZone else { return }
+                let isNil = await MainActor.run { ((try? store.senders(scope))?.first?.token) == nil }
+                tokenAtZoneFetch.withLock { $0.append(isNil) }
+            }
+            await f.o.cloud.reportSharedZoneDeleted(account: F.recipient, owner: OwnerFixture.account,
+                                                    zoneName: f.o.zone, reason: reason)
+            await f.fetch([f.r])
+            await f.o.cloud.setShareHook(nil)
+            if reason == .deleted || reason == .purged {   // spelt out: never read from `removes` itself
+                #expect(f.r.shared.copies().isEmpty && f.r.shared.senders().isEmpty)
+                #expect(!f.hasOwnSummary(f.r, f.o.r1))
+            } else {
+                #expect(f.ids(f.r) == [f.o.r1, f.o.r2] && f.hasOwnSummary(f.r, f.o.r1))
+                #expect(tokenAtZoneFetch.withLock { $0 } == [true], "the zone is fetched again, from nil")
+                #expect(f.r.shared.senders().first?.token != nil, "and complete")
+                #expect(f.r.shared.recentRemoval == nil)
+            }
+        }
+
+        /// Automatic downloads wait while busy, in Low Power Mode and with too little room; Download Now does not wait
+        /// for the first two.
+        @Test func automaticDownloadsWaitDownloadNowDoesNot() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            f.s.conditions.network = .metered
+            try await f.accept(on: f.s)
+            #expect(f.s.shared.copies().count == 2 && f.s.shared.copies().allSatisfy { $0.audioFileName == nil })
+            f.s.conditions.network = .unmetered
+            func pump() async {
+                f.s.shared.pumpDownloads()
+                await f.s.shared.drain()
+            }
+            var busy = true
+            f.s.shared.isBusy = { busy }
+            await pump()
+            #expect(await f.s.recipientTransport!.downloads == 0, "not while recording or processing")
+            f.s.shared.downloadNow(copyKey: try #require(f.copy(f.s, f.o.r1)).key)
+            await f.s.shared.drain()
+            #expect(f.copy(f.s, f.o.r1)?.audioFileName != nil, "Download Now does not wait while busy")
+            busy = false
+            f.s.conditions.lowPowerMode = true
+            await pump()
+            #expect(f.copy(f.s, f.o.r2)?.audioFileName == nil, "not in Low Power Mode")
+            f.s.conditions.lowPowerMode = false
+            f.s.conditions.free = 1_000
+            await pump()
+            #expect(f.copy(f.s, f.o.r2)?.audioFileName == nil, "not without room")
+            f.s.conditions.free = nil
+            await pump()
+            #expect(f.copy(f.s, f.o.r2)?.audioFileName != nil)
+            #expect(await f.s.recipientTransport!.downloads == 2)
+        }
+
+        @Test func theIPhoneDownloadsByItselfOnlyInFront() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            var front = false
+            f.r.conditions.network = .metered
+            try await f.accept(on: f.r)
+            f.r.shared.isInFront = { front }
+            f.r.conditions.network = .unmetered
+            f.r.shared.pumpDownloads()
+            await f.r.shared.drain()
+            #expect(await f.r.recipientTransport!.downloads == 0, "not out of the front")
+            front = true
+            f.r.shared.pumpDownloads()
+            await f.r.shared.drain()
+            #expect(f.r.shared.copies().allSatisfy { $0.audioFileName != nil })
+        }
+
+        /// The copy's audio changed while its file came: the file is not kept.
+        @Test func aCopyChangedWhileDownloadingKeepsNoFile() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            f.s.conditions.network = .metered
+            try await f.accept(on: f.s)
+            let key = try #require(f.copy(f.s, f.o.r1)).key
+            let store = try #require(f.s.recipientStore)
+            await f.o.cloud.setShareHook { op, _ in
+                guard op == .downloadAudio else { return }
+                await MainActor.run {
+                    if let c = try? store.copy(key: key) { c.audioSHA256 = "changed meanwhile" }
+                }
+            }
+            f.s.shared.downloadNow(copyKey: key)
+            await f.s.shared.drain()
+            await f.o.cloud.setShareHook(nil)
+            #expect(f.copy(f.s, f.o.r1)?.audioFileName == nil, "not kept")
+            #expect(try FileManager.default.contentsOfDirectory(atPath: f.s.paths.sharedIncomingDirectory.path).isEmpty)
+            let audio = (try? FileManager.default.contentsOfDirectory(atPath: f.s.paths.sharedAudioDirectory.path)) ?? []
+            #expect(audio.isEmpty)
+        }
+
+        /// New audio for a copy (an `xa.` with another sha256): the old file is released and the new one downloads.
+        @Test func newAudioReleasesTheFileAndDownloadsAgain() async throws {
+            let f = try await F.make(level: .audio)
+            defer { f.cleanup() }
+            await f.settleAll()
+            let old = try #require(f.copy(f.s, f.o.r1)?.audioFileName)
+            let oldURL = f.s.paths.sharedAudioURL(fileName: old)
+            let oldData = try Data(contentsOf: oldURL)
+            let name = f.o.xa(f.o.r1)
+            let record = try #require(await f.o.cloud.shareRecords(owner: OwnerFixture.account, zoneName: f.o.zone)?[name])
+            let data = Data("new audio bytes".utf8)
+            var fields = record.fields
+            fields[ShareKey.audio] = .asset(data)
+            fields[ShareKey.sha256] = .string(FakeShareTransport.sha256(data))
+            fields[ShareKey.bytes] = .int(Int64(data.count))
+            fields[ShareKey.contentHash] = .string(SharedWithMeCoordinator.computedHash(
+                ShareFetchedRecord(recordName: name, recordType: record.type, fields: fields)))
+            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: name,
+                                              type: record.type, fields: fields)
+            await f.fetch([f.s])
+            let copy = try #require(f.copy(f.s, f.o.r1))
+            #expect(copy.audioSHA256 == FakeShareTransport.sha256(data))
+            let new = try #require(copy.audioFileName)
+            #expect(try Data(contentsOf: f.s.paths.sharedAudioURL(fileName: new)) == data)
+            #expect(data != oldData)
+            #expect(await f.s.recipientTransport!.downloads == 3)
+        }
+
+        /// iPhone: a download in flight when the app leaves the front holds a short background task; when that ends
+        /// it is cancelled with no failure counted, Download Now stays asked, and it runs again in front.
+        @Test func aDownloadCutByTheBackgroundTimeRunsAgainInFront() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            f.r.conditions.network = .metered
+            try await f.accept(on: f.r)
+            let bridge = ExpiringShortTasks()
+            f.r.shared.background = bridge
+            f.r.shared.setForeground(true)
+            await f.r.shared.drain()
+            let gate = DownloadGate()
+            await f.o.cloud.setShareHook { op, _ in if op == .downloadAudio { await gate.arriveAndWait() } }
+            let key = try #require(f.copy(f.r, f.o.r1)).key
+            f.r.shared.downloadNow(copyKey: key)
+            await waitUntil("the download in flight") { await gate.arrived > 0 }
+            f.r.shared.setForeground(false)
+            await waitUntil("the short task") { bridge.begun == 1 }
+            bridge.expire()
+            await waitUntil("cancelled") { f.r.shared.downloadStoppedForBackground }
+            await gate.open()
+            await f.r.shared.drain()
+            await f.o.cloud.setShareHook(nil)
+            #expect(f.copy(f.r, f.o.r1)?.audioFileName == nil)
+            #expect(f.r.shared.audioFailures[key] == nil && f.r.shared.audioRetryAt[key] == nil, "no failure counted")
+            #expect(f.r.shared.askedDownloads == [key], "Download Now stays asked")
+            f.r.shared.setForeground(true)
+            await f.r.shared.drain()
+            #expect(f.copy(f.r, f.o.r1)?.audioFileName != nil, "again in front")
+            f.r.shared.setForeground(false)
+
+            // Out of the front with a download that ends in time: the short task is ended.
+            let gate2 = DownloadGate()
+            await f.o.cloud.setShareHook { op, _ in if op == .downloadAudio { await gate2.arriveAndWait() } }
+            f.r.shared.downloadNow(copyKey: try #require(f.copy(f.r, f.o.r2)).key)
+            await waitUntil("the second download") { await gate2.arrived > 0 }
+            f.r.shared.setForeground(false)
+            await waitUntil("the second short task") { bridge.begun == 2 }
+            await gate2.open()
+            await f.r.shared.drain()
+            await f.o.cloud.setShareHook(nil)
+            #expect(f.copy(f.r, f.o.r2)?.audioFileName != nil)
+            await waitUntil("the short task ended") { bridge.ended == 1 }
+        }
+
+        /// The environment registers for pushes with sync off once someone shares with this account, and routes a
+        /// push by database: shared → the recipient's fetch only, library → the library sync only, unknown → both.
+        @Test func pushesRegisterForSendersAndRouteByDatabase() async throws {
+            let f = try await F.make(accept: false)
+            defer { f.cleanup() }
+            let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine], environment: [:])
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("push-env-\(UUID().uuidString)",
+                                                                                     isDirectory: true)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let suite = "push-env-\(UUID().uuidString)"
+            defer {
+                try? FileManager.default.removeItem(at: root)
+                UserDefaults().removePersistentDomain(forName: suite)
+            }
+            let library = FakeTransport(cloud: f.o.cloud, account: F.recipient)
+            let audio = AudioSyncDependencies(transfer: FakeAudioTransfer(cloud: f.o.cloud, transport: library),
+                                              encoder: CopyAudioEncoder(), conditions: FakeDeviceConditions(),
+                                              platform: .iPhone)
+            let app = try AppEnvironment(config: config,
+                                         engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
+                                         background: NoopBackgroundTaskBridge(), deviceIdentity: FixedDeviceIdentity("push"),
+                                         seeder: nil, syncTransport: library, audio: audio, paths: AppPaths(root: root),
+                                         defaults: UserDefaults(suiteName: suite)!,
+                                         shareTransport: FakeShareTransport(cloud: f.o.cloud, account: F.recipient,
+                                                                            installID: "push"))
+            let recipient = try #require(app.sharedWithMe)
+            recipient.retryDelays = [.seconds(3600)]
+            #expect(!app.settings.syncEnabled && !app.wantsPushes)
+            var registered = 0
+            app.followSyncSwitchForPushes { registered += 1 }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(registered == 0, "sync off and nobody shares: no registration")
+            try await recipient.accept(f.invitation())
+            await recipient.drain()
+            #expect(recipient.hasSenders && app.wantsPushes && !app.settings.syncEnabled)
+            try await eventually { registered == 1 }
+
+            await app.sync!.enable()
+            await recipient.drain()
+            let fetches = await library.fetchCount, shared = recipient.databaseFetches
+            await app.pushReceived(.shared)
+            await recipient.drain()
+            #expect(recipient.databaseFetches == shared + 1)
+            #expect(await library.fetchCount == fetches, "a shared-database push never syncs the library")
+            await app.pushReceived(.library)
+            await recipient.drain()
+            #expect(recipient.databaseFetches == shared + 1, "a library push never fetches what others share")
+            let afterLibrary = await library.fetchCount
+            #expect(afterLibrary > fetches)
+            await app.pushReceived(.unknown)
+            await recipient.drain()
+            #expect(recipient.databaseFetches == shared + 2)
+            #expect(await library.fetchCount > afterLibrary)
+            // Everything stops before the folder goes.
+            try await app.sync!.disable(removeCloudCopy: false)
+            recipient.stop()
+            await recipient.drain()
         }
 
         @Test func launchCleanupNeverDeletesHiddenPairsAudio() async throws {
@@ -621,5 +1003,40 @@ extension SyncSuites {
             await f.fetch([f.s])
             #expect(f.copy(f.s, f.o.r1)?.audioFileName == file)
         }
+    }
+}
+
+/// Short background tasks a test ends by hand (`expire()` calls the last one's expiry handler).
+final class ExpiringShortTasks: BackgroundTaskBridge, Sendable {
+    private let state = Mutex((begun: 0, ended: 0, onExpire: (@Sendable () -> Void)?.none))
+    var begun: Int { state.withLock { $0.begun } }
+    var ended: Int { state.withLock { $0.ended } }
+    func begin(recordingID: UUID, title: String, onExpire: @escaping @Sendable () -> Void) async -> BackgroundToken? { nil }
+    func update(_ token: BackgroundToken, fraction: Double, subtitle: String) async {}
+    func end(_ token: BackgroundToken, success: Bool) async { state.withLock { $0.ended += 1 } }
+    func beginShortTask(name: String, onExpire: @escaping @Sendable () -> Void) async -> BackgroundToken? {
+        state.withLock { $0.begun += 1; $0.onExpire = onExpire }
+        return BackgroundToken()
+    }
+    func expire() {
+        let handler = state.withLock { s -> (@Sendable () -> Void)? in defer { s.onExpire = nil }; return s.onExpire }
+        handler?()
+    }
+}
+
+/// Holds share downloads in the hook until `open()`.
+actor DownloadGate {
+    private(set) var arrived = 0
+    private var isOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    func arriveAndWait() async {
+        arrived += 1
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+    func open() {
+        isOpen = true
+        for w in waiters { w.resume() }
+        waiters = []
     }
 }

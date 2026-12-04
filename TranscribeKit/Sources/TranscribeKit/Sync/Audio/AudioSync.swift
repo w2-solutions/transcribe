@@ -154,7 +154,7 @@ public final class AudioSync {
         self.clock = clock
         self.dependencies = dependencies
         self.coordinator = coordinator
-        dependencies.conditions.setOnChange { [weak self] in
+        dependencies.conditions.addOnChange { [weak self] in
             Task { @MainActor in self?.conditionsChanged() }
         }
     }

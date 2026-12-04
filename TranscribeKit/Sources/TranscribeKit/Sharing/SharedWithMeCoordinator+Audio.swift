@@ -22,12 +22,46 @@ extension SharedWithMeCoordinator {
     public func pumpDownloads() {
         guard downloadTask == nil else { downloadAgain = true; return }
         downloadAgain = false
+        downloadStoppedForBackground = false
         downloadTask = Task { [weak self] in
             await self?.downloadLoop()
             guard let self else { return }
             self.downloadTask = nil
+            self.endBackgroundTime()
             if self.downloadAgain { self.pumpDownloads() }
         }
+    }
+
+    /// The iPhone left the front with a download in flight: it holds a short background task, and is cancelled when
+    /// that ends. The Mac always counts as in front.
+    func holdDownloadInBackground() {
+        guard platform != .mac, downloadTask != nil, let background, backgroundToken == nil else { return }
+        Task { [weak self] in
+            let granted = await background.beginShortTask(name: "Shared audio", onExpire: {
+                Task { @MainActor in self?.backgroundTimeEnded() }
+            })
+            guard let self else { return }
+            if self.downloadTask != nil, self.backgroundToken == nil {
+                self.backgroundToken = granted
+            } else if let granted {
+                await background.end(granted, success: true)
+            }
+        }
+    }
+
+    /// The short background time ended: the download in flight is cancelled (no failure; it runs again in front).
+    func backgroundTimeEnded() {
+        backgroundToken = nil
+        guard let task = downloadTask, !inFront else { return }
+        log.notice("shared audio: stopped, the background time ended")
+        downloadStoppedForBackground = true
+        task.cancel()
+    }
+
+    func endBackgroundTime() {
+        guard let token = backgroundToken, let background else { return }
+        backgroundToken = nil
+        Task { await background.end(token, success: true) }
     }
 
     /// The copy's audio is expected here and is not: audio level, in iCloud, a known sha256, no file.
@@ -98,8 +132,14 @@ extension SharedWithMeCoordinator {
                 progress: { [weak self] p in Task { @MainActor in self?.setDownloadProgress(p, key: key) } })
         } catch {
             downloadProgress[key] = nil
-            askedDownloads.removeAll { $0 == key }
             let e = (error as? ShareTransportError) ?? .other(code: (error as NSError).code)
+            // Cancelled (the background time ended, or a relaunch): no failure and no backoff; Download Now stays asked.
+            if downloadStoppedForBackground || e == .cancelled || Task.isCancelled {
+                log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): cancelled; again later")
+                revision += 1
+                return
+            }
+            askedDownloads.removeAll { $0 == key }
             log.error("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public) failed: \(String(describing: e), privacy: .public)")
             let failures = (audioFailures[key] ?? 0) + 1
             audioFailures[key] = failures

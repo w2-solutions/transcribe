@@ -72,6 +72,8 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }
     /// The app is in front (the iPhone downloads automatically only then; the Mac always counts as in front).
     @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
+    /// The short background time a download in flight holds when the iPhone app leaves the front (nil: none).
+    @ObservationIgnored public var background: (any BackgroundTaskBridge)?
     /// The iCloud environment this build talks to (`SyncCoordinator.cloudEnvironment`); nil with a fake iCloud.
     @ObservationIgnored public var environment: @MainActor () -> String? = { nil }
     /// Waits before a fetch after a transient failure, one per failure in a row; the last repeats.
@@ -97,7 +99,10 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored var acceptsPending = 0
     /// A leave is under way: no fetch starts (one that started first is awaited before the leave).
     @ObservationIgnored var leaving = false
+    /// The pairs whose shared-database subscription was saved this launch (a failed save is tried again).
     @ObservationIgnored var subscribed: Set<SharingScope> = []
+    /// The fetch running met another account than its own (`accountStill`): it ends with nothing removed or saved.
+    @ObservationIgnored var accountChangedMidFetch = false
     @ObservationIgnored var retryAttempt = 0
     @ObservationIgnored var retryTask: Task<Void, Never>?
     @ObservationIgnored var pollTask: Task<Void, Never>?
@@ -109,6 +114,10 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored var audioFailures: [String: Int] = [:]
     @ObservationIgnored var audioRetryAt: [String: Date] = [:]
     @ObservationIgnored var askedDownloads: [String] = []
+    /// The iPhone's short background time held for the download in flight, and whether that time ran out (the download
+    /// was then cancelled, which counts as no failure: it runs again in front).
+    @ObservationIgnored var backgroundToken: BackgroundToken?
+    @ObservationIgnored var downloadStoppedForBackground = false
     /// Tests: how many shared-database fetches started, and how many fetches the gates turned away.
     @ObservationIgnored var databaseFetches = 0
     @ObservationIgnored var gatedFetches = 0
@@ -124,7 +133,7 @@ public final class SharedWithMeCoordinator {
         self.platform = platform
         self.scope = settings.sharedWithMeLastScope.flatMap(Self.decodeScope)
         refreshSenders()
-        conditions.setOnChange { [weak self] in
+        conditions.addOnChange { [weak self] in
             Task { @MainActor in self?.pumpDownloads() }
         }
     }
@@ -139,11 +148,16 @@ public final class SharedWithMeCoordinator {
 
     /// The app came to the front (true) or left it. In front: a fetch now, then one every `pollInterval` while it
     /// stays in front (the Mac's background 60 s check covers records only, `sharing.md` "Fetch triggers").
+    /// Leaving it on the iPhone, a download in flight holds a short background task and is cancelled when that ends
+    /// (as audio sync's transfers, `audio-sync.md`), to run again next time in front.
     public func setForeground(_ active: Bool) {
         inFront = active
         pollTask?.cancel()
         pollTask = nil
-        guard active else { return }
+        guard active else {
+            holdDownloadInBackground()
+            return
+        }
         requestFetch()
         pumpDownloads()
         let interval = pollInterval

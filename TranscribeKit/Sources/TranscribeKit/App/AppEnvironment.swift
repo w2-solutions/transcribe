@@ -189,7 +189,8 @@ public final class AppEnvironment {
         }
         let modelKey = engine.info.embeddingModel.key
         // Sharing (`sharing.md`): `Sharing.store` and both coordinators, with a share transport and audio sync's
-        // encoder and conditions (shared audio rides them). The owner runs inside sync; the recipient beside it.
+        // encoder and conditions (shared audio rides them; `DeviceConditions` keeps every change handler added, so the
+        // recipient's never replaces audio sync's). The owner runs inside sync; the recipient beside it.
         var sharingStore: SharingStore?
         var shareDependencies: ShareDependencies?
         if let shareTransport, let audio {
@@ -269,6 +270,7 @@ public final class AppEnvironment {
                 (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
             }
             sharedWithMe.isInFront = { !activity.inBackground }
+            sharedWithMe.background = background
             sharedWithMe.environment = { [weak sync] in sync?.cloudEnvironment }
             // Sync Now also fetches what others share.
             sync?.onSyncNow = { [weak sharedWithMe] in sharedWithMe?.syncNow() }

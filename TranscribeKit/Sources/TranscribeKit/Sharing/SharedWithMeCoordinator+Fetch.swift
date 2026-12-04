@@ -7,10 +7,13 @@ import TranscribeCore
 ///
 /// Removals come only from a zone deleted (or purged) in the shared database's feed, a probe that says `.gone`, a
 /// record deleted in a zone's feed, or a complete from-nil zone fetch that no longer lists a copy. A failed or partial
-/// fetch, a network error, a sign-out, an account or an environment change removes nothing.
+/// fetch, a network error, a sign-out, an account or an environment change removes nothing. The account is read again
+/// after the shared database's fetch and before every removal: one that changed mid-fetch ends the fetch with nothing
+/// removed or saved, and another fetch follows (for the new account).
 extension SharedWithMeCoordinator {
     /// One fetch: the account, the gates, the subscription, the shared database and the zones it names.
     func fetchOnce() async {
+        accountChangedMidFetch = false
         guard mightFetch else {
             gatedFetches += 1
             return
@@ -29,9 +32,9 @@ extension SharedWithMeCoordinator {
             gatedFetches += 1
             return
         }
-        if !subscribed.contains(scope) {
+        // Saved once per launch and pair; a failed save is tried again at the next fetch.
+        if !subscribed.contains(scope), await transport.ensureSharedSubscription() {
             subscribed.insert(scope)
-            await transport.ensureSharedSubscription()
         }
         databaseFetches += 1
         if await fetchDatabase(scope) {
@@ -64,6 +67,8 @@ extension SharedWithMeCoordinator {
             noteFailure(ShareTransportError.retryable(retryAfter: nil), what: "shared database (expired twice)")
             return false
         }
+        // The changes are this account's only if it is still signed in: nothing below runs otherwise.
+        guard await accountStill(scope) else { return false }
         var settled = true
         var toFetch: [SharedZoneID] = []
         func want(_ zone: SharedZoneID) { if !toFetch.contains(zone) { toFetch.append(zone) } }
@@ -96,6 +101,7 @@ extension SharedWithMeCoordinator {
                 }
                 switch await transport.probeSharedZone(zone) {
                 case .gone:
+                    guard await accountStill(scope) else { return false }
                     do { try removeSender(scope, zone: zone, reason: "gone") } catch { settled = false }
                 case .present:
                     want(zone)
@@ -109,7 +115,10 @@ extension SharedWithMeCoordinator {
         for sender in (try? sharingStore.senders(scope)) ?? [] where sender.token == nil {
             if let zone = try? zoneID(of: sender) { want(zone) }
         }
-        for zone in toFetch where !(await fetchZone(zone, scope: scope)) { settled = false }
+        for zone in toFetch {
+            if !(await fetchZone(zone, scope: scope)) { settled = false }
+            if accountChangedMidFetch { return false }
+        }
         if settled {
             try? sharingStore.setSharedDatabaseToken(scope, changes.token.data)
         } else {
@@ -141,6 +150,7 @@ extension SharedWithMeCoordinator {
             case .zoneMissing:
                 switch await transport.probeSharedZone(zone) {
                 case .gone:
+                    guard await accountStill(scope) else { return false }
                     do {
                         try removeSender(scope, zone: zone, reason: "zone missing")
                         return true
@@ -163,6 +173,10 @@ extension SharedWithMeCoordinator {
                 fromNil = true
                 run = ZoneRun()
             case .page(let page):
+                // A page that removes something is applied only while the account is still `scope`'s.
+                if !page.deletions.isEmpty || (fromNil && !page.moreComing) {
+                    guard await accountStill(scope) else { return false }
+                }
                 do {
                     guard try applyPage(page, zone: zone, scope: scope, fromNil: fromNil, run: &run) else { return false }
                 } catch {
@@ -237,11 +251,14 @@ extension SharedWithMeCoordinator {
                 case .applied(let file):
                     if let file { freed.append(file) }
                     if let audio = next.pendingAudio.removeValue(forKey: id) {
-                        if case .applied(let file) = try applyAudio(audio, id: id, zone: zone, scope: scope) {
-                            if let file { freed.append(file) }
-                        } else { mismatched += 1 }
+                        switch try applyAudio(audio, id: id, zone: zone, scope: scope) {
+                        case .applied(let file): if let file { freed.append(file) }
+                        case .mismatch: mismatched += 1
+                        // Still below audio: it waits on (a later `xr.` of this fetch may raise it), else goes at the end.
+                        case .noCopy, .belowAudio: next.pendingAudio[id] = audio
+                        }
                     }
-                case .noCopy: break
+                case .noCopy, .belowAudio: break
                 }
             }
             for r in page.records {
@@ -249,7 +266,9 @@ extension SharedWithMeCoordinator {
                 switch try applyAudio(r, id: id, zone: zone, scope: scope) {
                 case .applied(let file): if let file { freed.append(file) }
                 case .mismatch: mismatched += 1
-                case .noCopy: next.pendingAudio[id] = r
+                // No copy yet, or one still below the audio level: its `xr.` (making it, or raising its level) may
+                // come on a later page of this fetch.
+                case .noCopy, .belowAudio: next.pendingAudio[id] = r
                 }
             }
             for id in audioDeleted {
@@ -257,7 +276,7 @@ extension SharedWithMeCoordinator {
                 let key = SharingStore.copyKey(scope, ownerKey: ownerKey, zoneName: zoneName, recordingID: id)
                 if let file = try sharingStore.releaseAudio(copyKey: key) { freed.append(file) }
             }
-            if last { next.pendingAudio = [:] }   // an `xa.` whose `xr.` never came is not a copy
+            if last { next.pendingAudio = [:] }   // an `xa.` whose `xr.` never came (or never raised it) is ignored
             try sharingStore.commit(removal)
             // The token: never in a from-nil fetch before its last page, never past a record that did not match, and
             // not while an `xa.` waits for its `xr.` (an interruption then reads those pages again).
@@ -287,6 +306,8 @@ extension SharedWithMeCoordinator {
         case mismatch
         /// An `xa.` whose copy is not here (yet).
         case noCopy
+        /// An `xa.` whose copy is here below the audio level (its raising `xr.` may come later in the fetch).
+        case belowAudio
     }
 
     /// An `xr.` record: a newer `sv` keeps the old content and marks `newerFormat`; otherwise its hash is checked and
@@ -343,7 +364,7 @@ extension SharedWithMeCoordinator {
         guard r.contentHash == Self.computedHash(r) else { return .mismatch }
         let key = SharingStore.copyKey(scope, ownerKey: zone.ownerKey, zoneName: zone.zoneName, recordingID: id)
         guard let copy = try sharingStore.copy(key: key) else { return .noCopy }
-        guard copy.level?.includesAudio == true else { return .applied(nil) }
+        guard copy.level?.includesAudio == true else { return .belowAudio }
         let sha = r.fields[ShareKey.sha256]?.string
         let bytes = r.fields[ShareKey.bytes]?.int ?? 0
         let format = r.fields[ShareKey.format]?.string
@@ -366,6 +387,16 @@ extension SharedWithMeCoordinator {
         fields[ShareKey.sv] = r.fields[ShareKey.sv] ?? .int(1)
         fields[ShareKey.pv] = r.fields[ShareKey.pv] ?? .null
         return ShareCopyRecord.hash(fields)
+    }
+
+    /// Whether the signed-in account is still the one `scope` names. When it is not, the fetch ends with nothing
+    /// removed or saved, and another fetch runs after it (for the account signed in now).
+    func accountStill(_ scope: SharingScope) async -> Bool {
+        if !accountChangedMidFetch, await transport.accountHash() == scope.accountHash { return true }
+        if !accountChangedMidFetch { log.notice("shared fetch: the account changed mid-fetch; nothing removed or saved") }
+        accountChangedMidFetch = true
+        refetch = true
+        return false
     }
 
     /// Logs a failure (error case names only) and schedules a fetch again after a transient one. Nothing is removed.

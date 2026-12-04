@@ -3,19 +3,19 @@ import Synchronization
 import TranscribeKit
 
 /// Device conditions a test sets by hand. Changing a value does not notify; `change()` does, as a network or power
-/// change would.
+/// change would, running every handler added (as `LiveDeviceConditions` does).
 public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
     private struct State {
         var network: NetworkKind
         var lowPowerMode: Bool
         var free: Int64?
-        var onChange: (@Sendable () -> Void)?
+        var onChange: [@Sendable () -> Void] = []
     }
 
     private let state: Mutex<State>
 
     public init(network: NetworkKind = .unmetered, lowPowerMode: Bool = false, free: Int64? = nil) {
-        state = Mutex(State(network: network, lowPowerMode: lowPowerMode, free: free, onChange: nil))
+        state = Mutex(State(network: network, lowPowerMode: lowPowerMode, free: free))
     }
 
     public var network: NetworkKind {
@@ -36,13 +36,13 @@ public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
 
     public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? { free }
 
-    public func setOnChange(_ handler: @escaping @Sendable () -> Void) {
-        state.withLock { $0.onChange = handler }
+    public func addOnChange(_ handler: @escaping @Sendable () -> Void) {
+        state.withLock { $0.onChange.append(handler) }
     }
 
-    /// Fires the change handler.
+    /// Fires every change handler.
     public func change() {
-        let handler = state.withLock { $0.onChange }
-        handler?()
+        let handlers = state.withLock { $0.onChange }
+        for handler in handlers { handler() }
     }
 }

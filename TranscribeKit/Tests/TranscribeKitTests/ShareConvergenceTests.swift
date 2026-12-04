@@ -10,13 +10,17 @@ import TranscribeCore
 /// Each step is one of: a share set, raised, lowered or removed (a tag or a recording, Sam or Priya); a recording
 /// tagged or untagged, renamed, made or deleted; a sync round and the owner's passes on one owner device; a fetch on one
 /// recipient device; the recipient's own summary written; a relaunch of any device; one failed share request; one
-/// failed `Library` sync with the network down. Then everything settles with no failures (held removals confirmed, the
-/// remote-removal wait run out), and at quiescence:
+/// failed `Library` sync with the network down; on the recipient's side, Sam revoked and invited again (one device
+/// fetching in between, then accepting), a device leaving and accepting again, every token expired (a from-nil listing
+/// and probes), the zone reported deleted for a reason that never removes, and an account switch on one device and back.
+/// Then everything settles with no failures (held removals confirmed, the remote-removal wait run out), and at
+/// quiescence:
 /// - each person's zone holds exactly what both owners project (`info` and every `xr.`, by content hash; an `xa.` for
 ///   every recording shared at the audio level);
 /// - each recipient device's copies equal Sam's zone (the same recordings and content hashes, audio in iCloud exactly
 ///   where there is an `xa.`);
-/// - a recipient's own summary is only of a recording it has a copy of;
+/// - a recipient's own summary is only of a recording it has a copy of, and every own summary written whose recording
+///   both devices kept a copy of ever since is still there (no over-deletion);
 /// - a few more rounds write nothing, on the server or in any copy.
 @MainActor
 struct ShareConvergenceRun {
@@ -30,6 +34,11 @@ struct ShareConvergenceRun {
     let priya: UUID
     var recordings: [UUID]
     var log: [String] = []
+    /// Own summaries written (case 10) whose recording every recipient device has held a copy of since: they must
+    /// still be there at the end.
+    var ownKept: Set<UUID> = []
+    /// The most copies a recipient device showed after a step (the run is not vacuous).
+    var mostCopies = 0
 
     init(seed: UInt64, operations: Int) async throws {
         self.seed = seed
@@ -54,6 +63,12 @@ struct ShareConvergenceRun {
     mutating func run() async throws {
         for step in 0..<operations {
             try await operate(step)
+            // An own summary goes legitimately once a device held no copy of its recording: stop tracking it then.
+            for d in f.devices {
+                let held = Set(d.shared.copies().map(\.recordingID))
+                mostCopies = max(mostCopies, held.count)
+                ownKept.formIntersection(held)
+            }
             f.o.clock.advance(Double(Int.random(in: 1...120, using: &rng)))
         }
         try await quiesce()
@@ -61,7 +76,7 @@ struct ShareConvergenceRun {
 
     mutating func operate(_ step: Int) async throws {
         let o = f.o
-        switch Int.random(in: 0..<14, using: &rng) {
+        switch Int.random(in: 0..<19, using: &rng) {
         case 0, 1:
             let d = pick(owners), person = pick(people)
             let target: ShareTarget = Bool.random(using: &rng) ? .tag(o.work) : .recording(pick(recordings))
@@ -112,6 +127,7 @@ struct ShareConvergenceRun {
             let expected = try? d.store.receivedSummary(ownerKey: f.ownerKey, recordingID: copy.recordingID)?.summaryData
             _ = try? d.store.writeReceivedSummary(.ready(title: "Own \(step)", overview: "Notes.", method: .structured, by: by),
                                                   ownerKey: f.ownerKey, recordingID: copy.recordingID, expected: expected)
+            if f.hasOwnSummary(d, copy.recordingID) { ownKept.insert(copy.recordingID) }
             if Bool.random(using: &rng) { await d.sync.syncNow() }
         case 11:
             let d = pick(owners + f.devices)
@@ -125,6 +141,41 @@ struct ShareConvergenceRun {
                            .uploadAudio, .probe])
             log.append("\(step) fail \(op)")
             await cloud.failNextShare(op, with: .networkUnavailable)
+        case 14:
+            // The owner removes Sam in the system UI; one device sees it, then Sam is invited again and accepts there.
+            let d = pick(f.devices)
+            log.append("\(step) revoke, \(d.name) fetches and accepts again")
+            await cloud.revoke(owner: Self.owner, zoneName: o.zone, participant: Self.recipient)
+            await d.shared.fetchNow()
+            await d.shared.drain()
+            ownKept = []
+            await cloud.invite(owner: Self.owner, zoneName: o.zone, participant: Self.recipient)
+            try? await f.accept(on: d)
+        case 15:
+            let d = pick(f.devices)
+            guard let sender = d.shared.senders().first(where: { $0.zoneName == o.zone }) else { return }
+            log.append("\(step) \(d.name) leaves and accepts again")
+            try? await d.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName)
+            await d.shared.drain()
+            ownKept = []
+            await cloud.invite(owner: Self.owner, zoneName: o.zone, participant: Self.recipient)
+            try? await f.accept(on: d)
+        case 16:
+            log.append("\(step) Sam's tokens expire")
+            await cloud.expireSharedTokens(account: Self.recipient)
+        case 17:
+            let reason = pick([SharedZoneDeletionReason.encryptedDataReset, .unknown])
+            log.append("\(step) zone reported deleted (\(reason.rawValue))")
+            await cloud.reportSharedZoneDeleted(account: Self.recipient, owner: Self.owner, zoneName: o.zone, reason: reason)
+        case 18:
+            let d = pick(f.devices)
+            log.append("\(step) \(d.name) switches account and back")
+            await d.recipientTransport?.signIn("other-account")
+            await d.shared.fetchNow()
+            await d.shared.drain()
+            await d.recipientTransport?.signIn(Self.recipient)
+            await d.shared.fetchNow()
+            await d.shared.drain()
         default:
             let d = pick(owners + f.devices)
             log.append("\(step) \(d.name) offline round")
@@ -216,6 +267,11 @@ struct ShareConvergenceRun {
                 #expect(held.contains(summary.recordingID), "\(d.name): an own summary with no copy (seed \(seed))",
                         sourceLocation: sourceLocation)
             }
+            // The other direction: an own summary whose recording kept a copy throughout is never deleted.
+            for id in ownKept where held.contains(id) {
+                #expect(f.hasOwnSummary(d, id), "\(d.name): an own summary of a held copy went (seed \(seed)) \(log)",
+                        sourceLocation: sourceLocation)
+            }
         }
     }
 
@@ -239,15 +295,16 @@ extension SyncSuites {
     @Suite("Sync: share convergence")
     @MainActor
     struct ShareConvergenceTests {
-        @Test(arguments: Array(UInt64(1)...UInt64(6)))
+        @Test(arguments: Array(UInt64(1)...UInt64(10)))
         func randomRunsConverge(seed: UInt64) async throws {
-            var run = try await ShareConvergenceRun(seed: seed, operations: 40)
+            var run = try await ShareConvergenceRun(seed: seed, operations: 60)
             defer { run.f.cleanup() }
             try await run.run()
             await run.expectConvergedSharing()
             await run.expectQuiet()
-            // The run was not vacuous: Sam's zone holds copies and the recipients hold them.
+            // The run was not vacuous: both zones exist, and the recipients held copies during the run.
             #expect(await run.cloud.shareZoneNames(owner: ShareConvergenceRun.owner).count == 2)
+            #expect(run.mostCopies > 0)
         }
     }
 }

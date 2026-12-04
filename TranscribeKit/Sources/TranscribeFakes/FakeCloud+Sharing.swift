@@ -181,6 +181,12 @@ extension FakeCloud {
         if on { sharing.tooLarge.insert(name) } else { sharing.tooLarge.remove(name) }
     }
 
+    /// The next fetch of `owner`'s zone through a shared database answers `.zoneMissing` (as CloudKit's
+    /// `zoneNotFound`, returned as a result, not thrown) while the zone stays readable: a probe then says `.present`.
+    public func reportNextSharedZoneMissing(owner: String, zoneName: String) {
+        sharing.missingOnce.insert(SharedZoneID(zoneName: zoneName, ownerName: owner))
+    }
+
     /// The next download of `recordingID`'s audio delivers the file with one byte flipped.
     public func corruptNextShareDownload(_ recordingID: UUID) { sharing.corruptDownloads.insert(recordingID) }
 
@@ -459,6 +465,7 @@ extension FakeCloud {
     func sharedZonePage(account: String, zone id: SharedZoneID, token: ShareChangeToken?, keys: [String]) throws
         -> SharedZoneFetchResult {
         try shareGate(.fetchSharedZone)
+        if sharing.missingOnce.remove(id) != nil { return .zoneMissing }
         guard let zone = readableZone(account: account, id) else { return .zoneMissing }
         let epoch = sharing.epochs[account] ?? 0
         var since = 0
@@ -604,6 +611,7 @@ struct FakeSharingState {
     var incarnation = 0
     var pageSize = 400
     var subscriptions: [String: Int] = [:]
+    var missingOnce: Set<SharedZoneID> = []
 }
 
 /// One account's shared-database feed: each zone's last change (or deletion) by sequence.

@@ -33,6 +33,8 @@ public actor FakeShareTransport: ShareTransport {
     public private(set) var uploads = 0
     public private(set) var downloads = 0
     public private(set) var fetches: [FetchLog] = []
+    /// How many times `accountHash()` was asked (with CloudKit it asks iCloud for the user record).
+    public private(set) var accountReads = 0
 
     public init(cloud: FakeCloud, account: String? = "account-1", installID: String = "install-1") {
         self.cloud = cloud
@@ -50,7 +52,10 @@ public actor FakeShareTransport: ShareTransport {
 
     // MARK: ShareTransport
 
-    public func accountHash() async -> String? { account }
+    public func accountHash() async -> String? {
+        accountReads += 1
+        return account
+    }
 
     public func ensureZone(_ zoneName: String) async throws {
         let owner = try reach()
@@ -198,9 +203,10 @@ public actor FakeShareTransport: ShareTransport {
         try await call(.leave, zone.zoneName) { try await $0.sharedLeave(account: me, zone: zone) }
     }
 
-    public func ensureSharedSubscription() async {
-        guard let me = account else { return }
-        try? await call(.subscribe, "") { try await $0.sharedSubscribe(account: me) }
+    @discardableResult
+    public func ensureSharedSubscription() async -> Bool {
+        guard let me = account else { return false }
+        return (try? await call(.subscribe, "") { try await $0.sharedSubscribe(account: me) }) != nil
     }
 
     // MARK: Helpers

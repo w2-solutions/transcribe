@@ -218,6 +218,35 @@ extension SyncSuites {
             #expect(await !f.s.generator.requests.isEmpty)
         }
 
+        /// The share is withdrawn while the model runs (no own summary yet, so the removal has nothing to delete): the
+        /// finished summary is not written, so no `ReceivedSummary` is left without a copy.
+        @Test func aShareWithdrawnWhileItIsMadeLeavesNoSummary() async throws {
+            let f = try await F.make(recipientSync: true)
+            defer { f.cleanup() }
+            f.r.startSummaries()
+            // `.critical` heat holds a job asked for by hand at its first model call, after the start's checks.
+            let conditions = try #require(f.r.jobs.conditions as? FakeAlwaysOnConditions)
+            conditions.thermal = .critical
+            let key = try #require(f.copy(f.r, f.o.r1)).key
+            #expect(f.r.jobs.makeOwnSummary(copyKey: key) == nil)
+            await waitUntil("the job is held") { f.r.jobs.heldNow == .hot }
+            #expect(await f.r.generator.requests.isEmpty)
+
+            try f.o.a.store.removeTag(f.o.work, fromRecordings: [f.o.r1])
+            await f.o.a.sync.syncNow()
+            await f.o.settleSharing()
+            await f.fetch([f.r])
+            #expect(f.copy(f.r, f.o.r1) == nil)
+
+            conditions.thermal = .nominal
+            f.r.jobs.pump()
+            await f.r.jobs.drain()
+            #expect(await !f.r.generator.requests.isEmpty, "the model ran to its end")
+            #expect(!f.hasOwnSummary(f.r, f.o.r1), "nothing written for a copy that went")
+            await settle(f.devices, account: F.recipient)
+            #expect(!f.hasOwnSummary(f.s, f.o.r1))
+        }
+
         @Test func aRemadeSummaryWaitsForItsDeleteToBeAcknowledged() async throws {
             let f = try await F.make(recipientSync: true)
             defer { f.cleanup() }

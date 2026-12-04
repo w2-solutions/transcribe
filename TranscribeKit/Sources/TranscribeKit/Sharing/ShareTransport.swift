@@ -358,7 +358,9 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// Leaves the share: deletes `cloudkit.zoneshare` from the shared database. Already gone counts as done.
     func leaveShare(_ zone: SharedZoneID) async throws
     /// Saves this app's subscription to the shared database (`shared-changes.<bundle id>`); failures are logged.
-    func ensureSharedSubscription() async
+    /// Returns whether it was saved (false with no account or on any failure, so the caller tries again later).
+    @discardableResult
+    func ensureSharedSubscription() async -> Bool
 }
 
 public extension ShareTransport {
