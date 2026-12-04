@@ -722,3 +722,52 @@ extension DeviceCopyTests {
         #expect(mac.summaryMadeOn(device: me, channel: "mac", selfDeviceID: nil) == "Made on your other Mac." + check)
     }
 }
+
+/// Sharing in the privacy wording (`sharing-ui.md` "Wording", M22): with people shared with, who gets a copy and that
+/// nothing else is shared; with the iCloud copy kept, that earlier shares stay; with senders, that their recordings are
+/// kept apart; and none of it while nobody is shared with (sharing needs sync on).
+extension DeviceCopyTests {
+    @Test func privacyWithSharingPeopleAndReceivedShares() {
+        let shareLine = "You share some recordings with"
+        for platform in [DevicePlatform.iPhone, .mac] {
+            let none = DeviceCopy(platform: platform, syncOn: true, sharingPeople: 0)
+            #expect(!none.privacyDetail.contains(shareLine))
+            #expect(none.privacyValue == "Audio on this \(platform.noun) only")
+            let one = DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1)
+            #expect(one.privacyDetail.contains(" You share some recordings with 1 person: each gets a copy on their own devices through iCloud. Stopping removes those copies, but they may keep what they've already seen or copied."))
+            #expect(one.privacyValue == "This \(platform.noun), your iCloud and people you share with")
+            let two = DeviceCopy(platform: platform, syncOn: true, audioSyncOn: true, sharingPeople: 2)
+            #expect(two.privacyDetail.contains("You share some recordings with 2 people:"))
+            #expect(!two.privacyDetail.contains("Nothing is shared with anyone else."))
+            // The sentence sits after the always-on one and before the summaries one.
+            let on = DeviceCopy(platform: platform, syncOn: true, alwaysOn: true, sharingPeople: 2)
+            let detail = on.privacyDetail
+            let always = detail.range(of: "With always-on")!, share = detail.range(of: shareLine)!
+            let summaries = detail.range(of: " Summaries, automatic titles")!
+            #expect(always.lowerBound < share.lowerBound && share.lowerBound < summaries.lowerBound)
+        }
+        // The Mac without Claude ends "Nothing else is shared." while people are shared with.
+        #expect(DeviceCopy(platform: .mac, syncOn: true, sharingPeople: 1).privacyDetail.hasSuffix(" Nothing else is shared."))
+        #expect(DeviceCopy(platform: .mac, syncOn: true).privacyDetail.hasSuffix(" Nothing is shared with anyone else."))
+        // Sync off with the copy kept: earlier shares stay with those people.
+        let kept = DeviceCopy(platform: .iPhone, syncOn: false, cloudCopyKept: true, sharingPeople: 2)
+        #expect(kept.privacyDetail.contains("You share some recordings with 2 people")
+                && kept.privacyDetail.contains(" Recordings you shared earlier stay with those people until you stop sharing or remove the iCloud copy."))
+        // Sync off with nothing kept: sharing cannot run, so nobody is counted.
+        let off = DeviceCopy(platform: .iPhone, sharingPeople: 3)
+        #expect(off.sharingPeople == 0 && !off.privacyDetail.contains(shareLine))
+        #expect(off.privacyValue == "On this iPhone only")
+        // Received shares, with or without sync.
+        let receives = " Recordings others share with you are kept apart from your own and never read by Claude; they download through iCloud."
+        for c in [DeviceCopy(platform: .iPhone, receivesShares: true), DeviceCopy(platform: .mac, syncOn: true, receivesShares: true),
+                  DeviceCopy(platform: .mac, claudeOn: true, receivesShares: true),
+                  DeviceCopy(platform: .iPhone, cloudCopyKept: true, receivesShares: true)] {
+            #expect(c.privacyDetail.contains(receives), "\(c)")
+        }
+        #expect(!DeviceCopy(platform: .iPhone).privacyDetail.contains("others share with you"))
+        for c in [one(.iPhone), one(.mac), kept] {
+            #expect(!c.privacyDetail.lowercased().contains("end-to-end"))
+        }
+        func one(_ p: DevicePlatform) -> DeviceCopy { DeviceCopy(platform: p, syncOn: true, claudeOn: p == .mac, sharingPeople: 1) }
+    }
+}

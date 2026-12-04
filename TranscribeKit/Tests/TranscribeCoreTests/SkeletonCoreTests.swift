@@ -215,6 +215,39 @@ struct LaunchConfigTests {
         }
     }
 
+    /// The sharing hooks of the UI scenarios (M22): `TRANSCRIBE_SHARING`, `TRANSCRIBE_SHARE_INVITE` and
+    /// `TRANSCRIBE_SHARING_WITHDRAW`, read only with the fake engine or `-uiTesting`; unknown values and a withdrawal
+    /// outside 1–600 s are none.
+    @Test func sharingHooks() {
+        #expect(LaunchConfig.envSharing == "TRANSCRIBE_SHARING" && LaunchConfig.envShareInvite == "TRANSCRIBE_SHARE_INVITE"
+                && LaunchConfig.envSharingWithdraw == "TRANSCRIBE_SHARING_WITHDRAW")
+        let env = ["TRANSCRIBE_SHARING": "ownerSyncOff", "TRANSCRIBE_SHARE_INVITE": "ended", "TRANSCRIBE_SHARING_WITHDRAW": "30"]
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(real.sharing == nil && real.shareInvite == nil && real.sharingWithdraw == nil, "the real app ignores the hooks")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.sharing == .ownerSyncOff && c.shareInvite == .ended && c.sharingWithdraw == 30, "\(args)")
+        }
+        let none = LaunchConfig(arguments: ["-uiTesting"], environment: [:])
+        #expect(none.sharing == nil && none.shareInvite == nil && none.sharingWithdraw == nil)
+        for scenario in FakeSharingScenario.allCases {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING": " \(scenario.rawValue) "]).sharing
+                    == scenario)
+        }
+        for invite in FakeShareInvite.allCases {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARE_INVITE": invite.rawValue]).shareInvite
+                    == invite)
+        }
+        for bad in ["", "Owner", "sending", "fake:owner"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING": bad]).sharing == nil, "\(bad)")
+        }
+        for bad in ["0", "601", "-1", "x", ""] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING_WITHDRAW": bad]).sharingWithdraw == nil,
+                    "\(bad)")
+        }
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING_WITHDRAW": "600"]).sharingWithdraw == 600)
+    }
+
     /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only
     /// with the fake engine or `-uiTesting`; the summarizer state is played by the fake model, `TRANSCRIBE_LLM` winning.
     @Test func summaryHooks() {

@@ -1,0 +1,323 @@
+import Foundation
+import TranscribeCore
+
+/// Every string of sharing's interface (`sharing-ui.md` "Wording"): Settings → Sharing, Add Person, the person detail,
+/// the share sheet, the prompts that name who loses a copy, accepting, the recipient's lists and the shared transcript.
+/// The one home of these strings; the views never spell one out. Names come in as the person's label or the sender's
+/// name; strings that name the device or its network take them from `platform` ("this iPhone", "Wi-Fi"). Mac buttons
+/// and menu items are in title case. No string says "end-to-end".
+public struct SharingCopy: Sendable, Equatable {
+    public var platform: DevicePlatform
+
+    public init(platform: DevicePlatform = .current) {
+        self.platform = platform
+    }
+
+    private var noun: String { platform.noun }
+    private var isMac: Bool { platform == .mac }
+
+    // MARK: Levels
+
+    /// A level menu's option: "Not shared" for nil.
+    public static func level(_ level: ShareLevel?) -> String {
+        switch level {
+        case nil: "Not shared"
+        case .summary?: "Summary only"
+        case .transcript?: "Transcript and summary"
+        case .audio?: "Audio, transcript and summary"
+        }
+    }
+
+    /// The short form ("Summary", "Transcript", "Audio"), for lists.
+    public static func levelShort(_ level: ShareLevel) -> String {
+        switch level {
+        case .summary: "Summary"
+        case .transcript: "Transcript"
+        case .audio: "Audio"
+        }
+    }
+
+    /// The level a new share starts at (`sharing-ui.md`: audio doubles storage; summary only leaves little to read).
+    public static let defaultLevel = ShareLevel.transcript
+    public static let audioNote = "Audio is a second copy in your iCloud storage."
+
+    // MARK: Entries
+
+    /// "Share with…" (Mac "Share With…"): the row menu, the Copy menu, the toolbar.
+    public var shareWith: String { isMac ? "Share With…" : "Share with…" }
+    /// A tag's own share item.
+    public static let tagShare = "Share…"
+    public static let settingsTitle = "Sharing"
+
+    /// The Settings root row's value: how many people this account shares with, else who shares with it, else "None".
+    public static func settingsValue(people: Int, senders: [String]) -> String {
+        if people > 0 { return peopleCount(people) }
+        if !senders.isEmpty { return "Receiving from \(names(senders))" }
+        return "None"
+    }
+
+    /// "1 person", "2 people".
+    public static func peopleCount(_ n: Int) -> String { n == 1 ? "1 person" : "\(n) people" }
+
+    // MARK: Settings → Sharing
+
+    public static let peopleHeader = "People you share with"
+    public static let sharedWithMeHeader = "Shared with me"
+    public static let addPersonButton = "Add Person…"
+    public static let pasteInviteLink = "Paste Invite Link…"
+    public static let stopReceivingButton = "Stop Receiving…"
+    public static let openICloudSettings = "Open iCloud Settings"
+    /// A person row's subtitle when no recording or tag is shared with them yet.
+    public static let nothingSharedYet = "Nothing shared yet"
+    /// A sender whose name has not arrived yet.
+    public static let someone = "Someone"
+
+    /// A person row's subtitle: "3 recordings · 💼 Work", at most two tag names then "+N".
+    public static func personSubtitle(recordings: Int, tags: [String]) -> String {
+        var parts: [String] = []
+        if recordings > 0 { parts.append(recordings == 1 ? "1 recording" : "\(recordings) recordings") }
+        if !tags.isEmpty {
+            let shown = tags.prefix(2).joined(separator: ", ")
+            parts.append(tags.count > 2 ? "\(shown) +\(tags.count - 2)" : shown)
+        }
+        return parts.isEmpty ? nothingSharedYet : parts.joined(separator: " · ")
+    }
+
+    /// A person's status value.
+    public static func personStatus(_ status: SharePersonStatus) -> String {
+        switch status {
+        case .notInvited: "Not invited"
+        case .invited: "Invited"
+        case .accepted: "Accepted"
+        case .paused: "Paused"
+        }
+    }
+
+    // MARK: Status lines
+
+    public static let syncNeeded = "Turn on Sync with iCloud to share recordings."
+    public static let paused = "Sharing is paused while Sync with iCloud is off. The people you share with still see what you shared; changes reach them when sync is back on."
+    public static let quotaPaused = "Sharing paused: iCloud storage is full."
+    public static func inviteLine(_ name: String) -> String { "Invite \(name) to see what you share." }
+    public static func waitingLine(_ name: String) -> String { "Waiting for \(name) to accept." }
+    public static func sendingLine(_ name: String) -> String { "Sending to \(name)…" }
+    /// "Audio waits for Wi-Fi." ("Wi-Fi or Ethernet" on the Mac, the owner's audio wording).
+    public var audioWaits: String { "Audio waits for \(isMac ? "Wi-Fi or Ethernet" : "Wi-Fi")." }
+    public static let sent = "Sent"
+    public static func changedOutside(_ name: String) -> String {
+        "Sharing with \(name) is paused: the invitation was changed outside Transcribe."
+    }
+    public static let manageInvitation = "Manage Invitation…"
+    /// The share side reads no account yet (iCloud still starting, or offline, with no account cached): said gently,
+    /// never "signed out" (`sharing-status.md` "Not yet verified").
+    public static let accountNotReady = "Checking iCloud… Sharing carries on once iCloud is ready."
+
+    public static let footnote = "Each person gets a copy of what you share, on their own devices, through iCloud. Voices are never shared; speaker names go as text. Shared audio is a second copy in your iCloud storage. When you stop sharing, the copies are removed from their devices, but they may keep what they've already seen or copied. Update Transcribe on all your devices before you share."
+    public static let receivingFootnote = "Recordings shared with you are kept apart from your own: they're never read by Claude and never used to learn voices, and they're removed when the sender stops sharing. They reach every device signed in to your Apple Account that has accepted or has Sync with iCloud on."
+
+    // MARK: Add Person
+
+    public static let addPersonTitle = "Add Person"
+    public static let theirName = "Their name"
+    public static let yourName = "Your name"
+    public static let theirNameHelp = "Only you see this name."
+    public static func yourNameHelp(_ name: String?) -> String {
+        "Shown to \(name.flatMap { $0.isEmpty ? nil : $0 } ?? "them") with what you share."
+    }
+    public static let create = "Create"
+    public static let cancel = "Cancel"
+    public static func nameTooLong(_ max: Int) -> String { "Use \(max) characters or fewer." }
+
+    // MARK: Person detail
+
+    public static func yourNameAs(_ name: String) -> String { "Your name as \(name) sees it" }
+    public static func invite(_ name: String) -> String { "Invite \(name)…" }
+    public static let sendInviteAgain = "Send Invite Again…"
+    public static let copyInviteLink = "Copy Invite Link"
+    public static let linkNote = "The link works only for the people you invited."
+    public static let preparingInvitation = "Preparing invitation…"
+    public static let linkCopied = "Link copied"
+    public static let inviteFailed = "Couldn't prepare the invitation. Check your connection and try again."
+    public static func inviteOnIPhone(_ name: String) -> String {
+        "This Mac couldn't open the invitation window. Invite \(name) from Transcribe on your iPhone."
+    }
+    public static func stopSharingWith(_ name: String) -> String { "Stop Sharing with \(name)…" }
+    public static func stopSharingTitle(_ name: String) -> String { "Stop sharing with \(name)?" }
+    public static func stopSharingMessage(_ name: String) -> String {
+        "\(name) loses everything you shared, with any summaries \(name) made of it. What \(name) has already seen or copied can't be taken back."
+    }
+    public static let stopSharing = "Stop Sharing"
+    public static let couldntStopSharing = "Couldn't stop sharing. Check your connection and try again."
+    /// The rule groups of the person detail: "Tags", "Recordings".
+    public static let tagsHeader = "Tags"
+    public static let recordingsHeader = "Recordings"
+
+    // MARK: The share sheet
+
+    public static func shareTitle(_ name: String) -> String { "Share “\(name)”" }
+    /// "Also shared through 💼 Work: Transcript and summary".
+    public static func alsoThrough(_ tag: String, _ level: ShareLevel) -> String {
+        "Also shared through \(tag): \(Self.level(level))"
+    }
+    public static func stillThrough(_ tag: String) -> String { "Still shared through \(tag)." }
+    public static let done = "Done"
+    public static func unshareTitle(_ title: String, _ name: String) -> String { "Stop sharing “\(title)” with \(name)?" }
+    public static func unshareMessage(_ name: String) -> String {
+        "It's removed from \(name)'s devices, with any summary \(name) made of it."
+    }
+    public static func unshareTagMessage(count: Int, tag: String, _ name: String) -> String {
+        let what = count == 1 ? "The 1 recording tagged \(tag) is" : "The \(count) recordings tagged \(tag) are"
+        return "\(what) removed from \(name)'s devices, unless you share them another way."
+    }
+    public static func shareLessTitle(_ name: String) -> String { "Share less with \(name)?" }
+    /// What lowering a share takes away: the audio (to the transcript level), or the transcript and audio (to the
+    /// summary level). Nil when nothing is lost.
+    public static func shareLessMessage(_ name: String, from: ShareLevel, to: ShareLevel) -> String? {
+        guard to < from else { return nil }
+        if to == .summary { return "\(name)'s copy loses the transcript and audio." }
+        return "\(name)'s copy loses the audio."
+    }
+    public static let shareLess = "Share Less"
+
+    // MARK: Untag, merge, delete and remove
+
+    /// "Removing 💼 Work stops sharing “Weekly sync” with Sam." (several people named as a list).
+    public static func untagMessage(tag: String, title: String, people: [String]) -> String {
+        "Removing \(tag) stops sharing “\(title)” with \(names(people))."
+    }
+    public static let removeTag = "Remove Tag"
+    /// Added to a tag merge's confirmation when the losing tag has rules.
+    public static func mergeKeepsShares(_ tag: String) -> String {
+        " What you share through “\(tag)” moves to the merged tag."
+    }
+    /// Added to a delete confirmation: " It's also removed from Sam's devices."
+    public static func deleteAlsoRemoves(_ people: [String]) -> String {
+        guard !people.isEmpty else { return "" }
+        return " It's also removed from \(possessive(people)) devices."
+    }
+    /// Added to a tag delete's confirmation: " Sam stops seeing the recordings shared through this tag."
+    public static func deleteTagStops(_ people: [String]) -> String {
+        guard !people.isEmpty else { return "" }
+        return " \(names(people)) \(people.count == 1 ? "stops" : "stop") seeing the recordings shared through this tag."
+    }
+    /// Added to Remove iCloud Copy and the leave dialog's "Also Remove from iCloud".
+    public static func removeCloudPeople(_ count: Int) -> String {
+        guard count > 0 else { return "" }
+        return " This also stops sharing with \(peopleCount(count)). They lose the recordings you shared."
+    }
+
+    // MARK: Held removals
+
+    public static func heldTitle(count: Int, name: String) -> String {
+        "Stop sharing \(count) \(count == 1 ? "recording" : "recordings") with \(name)?"
+    }
+    public static func heldOneTitle(title: String, name: String) -> String { "Stop sharing “\(title)” with \(name)?" }
+    public static let heldOneMessage = "It was untagged, deleted or merged on another device."
+    public static let keepSharing = "Keep Sharing"
+
+    // MARK: Accepting
+
+    public static let acceptTitle = "Accept shared recordings?"
+    public static func acceptMessage(_ name: String?) -> String {
+        let who = name.flatMap { $0.isEmpty ? nil : $0 }
+        let start = who.map { "\($0) invited you" } ?? "Someone invited you"
+        let until = who ?? "they"
+        return "\(start) to see recordings they share from Transcribe. They appear under Shared with me on every device signed in to your Apple Account with Transcribe, and stay until \(until) \(who == nil ? "stop" : "stops") sharing."
+    }
+    public static let accept = "Accept"
+    public static let notNow = "Not Now"
+    public static let couldntAccept = "Couldn't accept"
+    /// The accept error's wording.
+    public static func acceptError(_ error: ShareAcceptError) -> String {
+        switch error {
+        case .notAShare: "That isn't a Transcribe invitation link."
+        case .unavailable: "This invitation has ended, or it's for another Apple Account."
+        case .ownShare: "This is your own share."
+        case .notSignedIn: "Sign in to iCloud in Settings to accept this invitation."
+        case .offline: "You're offline. Try again when you're connected."
+        }
+    }
+    public static func accepted(_ name: String) -> String { "Recordings from \(name) appear under Shared with me." }
+    public static let pasteTitle = "Paste Invite Link"
+    public static let inviteLinkField = "Invite link"
+
+    // MARK: Lists
+
+    public var sharedWithMe: String { isMac ? "Shared with Me" : "Shared with me" }
+    /// The entry row's summary: "From Sam", "From Sam and Priya", "From Sam, Priya and 1 other".
+    public static func from(_ names: [String]) -> String { "From \(Self.names(names))" }
+    public static func nothingYet(_ name: String) -> String { "Nothing shared by \(name) yet." }
+    public static let updateNeeded = "Update needed"
+    public static let signedOut = "Signed out of iCloud. Shared recordings won't update until you sign in."
+    /// The Mac list's header: "From Sam · 3 recordings".
+    public static func listHeader(_ name: String, count: Int) -> String {
+        "From \(name) · \(count == 1 ? "1 recording" : "\(count) recordings")"
+    }
+
+    // MARK: Removals
+
+    public static func removedOne(_ name: String, title: String) -> String { "\(name) stopped sharing “\(title)”." }
+    public static func removedAll(_ name: String) -> String { "\(name) stopped sharing with you." }
+    public static func removedHere(_ name: String) -> String { "\(name) stopped sharing this recording." }
+    public func leaveMessage(_ name: String) -> String {
+        "Stop receiving recordings from \(name)? They're removed from this \(noun) and your other devices, with any summaries you made of them."
+    }
+    public static let stopReceiving = "Stop Receiving"
+    public static func left(_ name: String) -> String { "You stopped receiving recordings from \(name)." }
+    public static let couldntLeave = "Couldn't stop receiving. Check your connection and try again."
+
+    // MARK: The shared transcript
+
+    /// "From Sam · Wed 18 Nov · 2:29 pm".
+    public static func fromLine(_ name: String, date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        "From \(name) · " + DisplayFormat.cardDate(date, locale: locale, timeZone: timeZone)
+    }
+    public static func summaryOnlyNote(_ name: String) -> String { "\(name) shared the summary only." }
+    public static let yourSummary = "Your summary"
+    public static func sendersSummary(_ name: String) -> String { "\(name)'s summary" }
+    public static func summaryFrom(_ name: String) -> String { "Summary from \(name)" }
+    public static func summaryPending(_ name: String) -> String {
+        "Summary pending. It appears here when \(name)'s devices make it."
+    }
+    public static func noSenderSummary(_ name: String) -> String { "\(name) hasn't made a summary of this recording." }
+    public static func senderDeclined(_ name: String) -> String { "\(name)'s devices couldn't summarise this recording." }
+    public static let summaryNewer = "Update Transcribe to read this summary."
+    public static let ownDeclined = "Transcribe couldn't summarise this recording."
+    public static let summarise = "Summarise"
+    public static let summariseAgain = "Summarise Again"
+    public static let summarising = "Summarising…"
+    public static let tooShort = "Too short to summarise."
+    public var cannotSummarise: String { "This \(noun) can't make summaries." }
+    public var notReadyYet: String { "Summaries aren't ready on this \(noun) yet. Try again later." }
+    public static let audioNotArrived = "The audio hasn't arrived yet."
+    public static let newerFormat = "Update Transcribe to see the latest version of this recording."
+
+    // MARK: The fake invite sheet (DEBUG test runs)
+
+    public static let fakeInviteTitle = "Invite (test)"
+    public static let fakeSend = "Send Invite"
+    public static let fakeSendAndAccept = "Send and Accept"
+
+    // MARK: Lists of names
+
+    /// "Sam", "Sam and Priya", "Sam, Priya and 1 other", "Sam, Priya and 2 others".
+    public static func names(_ list: [String]) -> String {
+        switch list.count {
+        case 0: return someone.lowercased()
+        case 1: return list[0]
+        case 2: return "\(list[0]) and \(list[1])"
+        default:
+            let more = list.count - 2
+            return "\(list[0]), \(list[1]) and \(more) \(more == 1 ? "other" : "others")"
+        }
+    }
+
+    /// "Sam's", "Sam and Priya's", "Sam, Priya and 1 other's".
+    static func possessive(_ list: [String]) -> String { names(list) + "'s" }
+
+    /// The transcript's sharing line: "Shared with Sam", "…and Priya", "…, Priya and 1 other", with " · Sending…" or
+    /// " · Paused".
+    public static func sharedLine(_ people: [String], sending: Bool = false, paused: Bool = false) -> String {
+        "Shared with \(names(people))" + (paused ? " · Paused" : sending ? " · Sending…" : "")
+    }
+}

@@ -288,7 +288,7 @@ public enum ShareTransportError: Error, Sendable, Equatable {
 }
 
 /// Why accepting failed, in the words `sharing-ui.md` gives each.
-public enum ShareAcceptError: Error, Sendable, Equatable {
+public enum ShareAcceptError: Error, Sendable, Equatable, CaseIterable {
     /// "That isn't a Transcribe invitation link."
     case notAShare
     /// "This invitation has ended, or it's for another Apple Account."

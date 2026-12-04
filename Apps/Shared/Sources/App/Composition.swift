@@ -39,12 +39,18 @@ import TranscribeFakes
         let identity = PlatformServices.deviceIdentity(uiTesting: config.uiTesting)
         let background = PlatformServices.backgroundBridge(uiTesting: config.uiTesting)
         #if DEBUG
-        let fakeSync = (config.uiTesting || config.useFakeEngine) ? FakeCloud.scenario(config.sync, clock: config.clock) : nil
+        // A fake sharing scenario (`TRANSCRIBE_SHARING`) brings its own cloud and sync scenario, and a share transport on it.
+        let fakeSharing = (config.uiTesting || config.useFakeEngine)
+            ? config.sharing.map { FakeCloud.sharingScenario($0, clock: config.clock) } : nil
+        let fakeSync = fakeSharing?.sync
+            ?? ((config.uiTesting || config.useFakeEngine) ? FakeCloud.scenario(config.sync, clock: config.clock) : nil)
+        let shareTransport: (any ShareTransport)? = fakeSharing?.shareTransport ?? Self.shareTransport(config: config, paths: paths)
         let transport: (any SyncTransport)? = fakeSync?.transport ?? Self.syncTransport(config: config)
         let audio = fakeSync.map { Self.fakeAudioSync($0, config: config) } ?? Self.audioSync(config: config)
         #else
         let transport = Self.syncTransport(config: config)
         let audio = Self.audioSync(config: config)
+        let shareTransport = Self.shareTransport(config: config, paths: paths)
         #endif
         let env = try! AppEnvironment(config: config, engine: engine, background: background, deviceIdentity: identity, seeder: seeder,
                                       syncTransport: transport, audio: audio,
@@ -57,7 +63,7 @@ import TranscribeFakes
                                       platform: PlatformServices.platform,
                                       languageProvider: Self.languageProvider(config: config),
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
-                                      shareTransport: Self.shareTransport(config: config, paths: paths))
+                                      shareTransport: shareTransport)
         // The iPhone's always-on notices (none on the Mac or in UI tests).
         env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.
@@ -77,6 +83,23 @@ import TranscribeFakes
             // with iCloud" notice shows only in the tests that ask for it.
             if config.syncAudioOff { env.settings.syncAudio = false }
             env.settings.syncAudioIntroShown = !config.syncAudioIntro
+        }
+        // The fake sharing scenario: the recipient's sender rows (in memory), the fake invitation sheet's desk, and
+        // `TRANSCRIBE_SHARING_WITHDRAW` (the sender stops sharing after that many seconds).
+        if config.uiTesting, let fakeSharing {
+            if let store = env.sharingStore {
+                do { try fakeSharing.prepare(sharingStore: store) } catch {
+                    assertionFailure("Preparing the fake sharing scenario failed: \(error)")
+                }
+            }
+            FakeInvitePresenter.shared.desk = fakeSharing.desk
+            if let seconds = config.sharingWithdraw {
+                Task { [weak env] in
+                    try? await Task.sleep(for: .seconds(seconds))
+                    await fakeSharing.withdraw()
+                    env?.sharedWithMe?.requestFetch()
+                }
+            }
         }
         // Mac audio test hooks. The output route the headphones hint reads (`TRANSCRIBE_OUTPUT_ROUTE`) with the fake
         // engine or UI tests; the recording source (`TRANSCRIBE_SOURCE`) and whether the explainer was already seen
@@ -188,7 +211,8 @@ import TranscribeFakes
     /// Sharing's transport (`sharing.md`): `CloudKitShareTransport`, staging transcript assets in `ShareOutgoing/` (so
     /// the launch clean-up and the iPhone's file protection cover them). Like the sync transport it touches nothing in
     /// iCloud until sync is on, someone shares with this account, or the user accepts an invitation. Nil for UI tests
-    /// and fake-engine runs (they never reach CloudKit; their fake sharing scenarios come with the sharing UI).
+    /// and fake-engine runs (they never reach CloudKit): those get a `FakeShareTransport` only with a fake sharing
+    /// scenario (`TRANSCRIBE_SHARING`), so every other test run has no sharing at all.
     static func shareTransport(config: LaunchConfig, paths: AppPaths) -> (any ShareTransport)? {
         if config.uiTesting || config.useFakeEngine { return nil }
         return CloudKitShareTransport(codec: CKShareCodec(outgoingDirectory: paths.shareOutgoingDirectory))

@@ -19,6 +19,7 @@ struct RootView: View {
                     case .modelSettings: ModelSettingsView()
                     case .language: LanguagePickerView()
                     case .attributions: AttributionsView()
+                    case .sharePerson(let id): SharePersonDetailView(personID: id)
                     }
                 }
         }
@@ -29,6 +30,7 @@ struct RootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
+        .sharingPrompts()
         // A system end while the recording screen is minimised: the recorder has already stopped and saved.
         // With the screen showing, RecordingView presents this alert instead.
         .alert(env.recorder.systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",

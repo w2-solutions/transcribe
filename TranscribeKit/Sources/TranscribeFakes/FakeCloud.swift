@@ -79,7 +79,8 @@ public actor FakeCloud {
     /// another device would. `audio` holds each account's blobs (a removed zone treats them as `removeZone` does).
     /// Synchronous, so the app can build it before its first frame.
     init(accounts: [String: [SyncRecord]], removed: [String: ZoneDeletionReason] = [:],
-         audio: [String: [StoredAudio]] = [:]) {
+         audio: [String: [StoredAudio]] = [:], sharing: FakeSharingState = FakeSharingState()) {
+        self.sharing = sharing
         var dbs: [String: Database] = [:]
         for (account, records) in accounts {
             var db = Database()

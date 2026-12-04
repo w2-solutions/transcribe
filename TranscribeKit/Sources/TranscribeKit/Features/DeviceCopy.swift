@@ -59,10 +59,17 @@ public struct DeviceCopy: Sendable, Equatable {
     /// iPhone only: this build's speech models are not files in the app but a download from Apple (the asset pack,
     /// `.claude/rules/iphone-models-pack.md`), so no line may say that nothing is downloaded. Ignored on the Mac.
     public var modelsDownloaded: Bool
+    /// How many people this account shares recordings with (`ShareOwnerCoordinator.peopleSharedWithCount`): each gets a
+    /// copy on their own devices, so no privacy line may say nothing is shared. Counted while sync is on or an iCloud
+    /// copy was kept (sharing needs sync; shares stay while a copy is kept); 0 otherwise.
+    public var sharingPeople: Int
+    /// Someone shares recordings with this account (`SharedWithMeCoordinator.hasSenders`): the privacy wording says
+    /// they are kept apart and download through iCloud.
+    public var receivesShares: Bool
 
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
                 updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false,
-                modelsDownloaded: Bool = false) {
+                modelsDownloaded: Bool = false, sharingPeople: Int = 0, receivesShares: Bool = false) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -72,6 +79,8 @@ public struct DeviceCopy: Sendable, Equatable {
         self.audioSyncOn = audioSyncOn && syncOn
         self.alwaysOn = alwaysOn
         self.modelsDownloaded = modelsDownloaded
+        self.sharingPeople = syncOn || self.cloudCopyKept ? max(0, sharingPeople) : 0
+        self.receivesShares = receivesShares
     }
 
     private var noun: String { platform.noun }
@@ -322,6 +331,7 @@ public struct DeviceCopy: Sendable, Equatable {
 
     /// Settings → Privacy row value.
     public var privacyValue: String {
+        if sharingPeople > 0 { return "This \(noun), your iCloud and people you share with" }
         if audioSyncOn || cloudCopyKept { return "This \(noun) and your iCloud" }
         return syncOn || claudeOn ? "Audio on this \(noun) only" : "On this \(noun) only"
     }
@@ -357,6 +367,24 @@ public struct DeviceCopy: Sendable, Equatable {
         " Summaries, automatic titles and chat answers are made on-device; chats are never saved."
     }
 
+    /// The sharing sentence of the privacy explanation (`sharing-ui.md` "Wording"), right after the always-on sentence:
+    /// who gets copies, and, while sync is off with the iCloud copy kept, that earlier shares stay.
+    private var sharingLine: String {
+        guard sharingPeople > 0 else { return "" }
+        let people = sharingPeople == 1 ? "1 person" : "\(sharingPeople) people"
+        let line = " You share some recordings with \(people): each gets a copy on their own devices through iCloud. Stopping removes those copies, but they may keep what they've already seen or copied."
+        return cloudCopyKept
+            ? line + " Recordings you shared earlier stay with those people until you stop sharing or remove the iCloud copy."
+            : line
+    }
+
+    /// The receiving sentence of the privacy explanation, after the sharing sentence.
+    private var receivingLine: String {
+        receivesShares
+            ? " Recordings others share with you are kept apart from your own and never read by Claude; they download through iCloud."
+            : ""
+    }
+
     /// The first statement of the privacy explanation while nothing syncs and no iCloud copy was kept.
     private var localOnly: String { "Audio, transcripts, summaries and voice profiles are stored only on this \(noun)." }
 
@@ -367,22 +395,25 @@ public struct DeviceCopy: Sendable, Equatable {
             let base = (audioSyncOn
                 ? "Audio, transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
                 : "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
-                + macAudioLine + alwaysOnLine + summaryLine
+                + macAudioLine + alwaysOnLine + sharingLine + receivingLine + summaryLine
             if claudeOn { return base + claudeLine + updateLine + " Transcribe shares nothing else." }
-            if isMac { return base + updateLine + " Nothing is shared with anyone else." }
+            if isMac {
+                return base + updateLine + (sharingPeople > 0 ? " Nothing else is shared." : " Nothing is shared with anyone else.")
+            }
             // The iPhone cannot see the Mac's switch, and synced transcripts can be read there.
             return base + " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."
         }
         if cloudCopyKept {
             return "Sync is off. Transcripts, summaries, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
-                + macAudioLine + alwaysOnLine + summaryLine + (claudeOn ? claudeLine : "") + updateLine
+                + macAudioLine + alwaysOnLine + sharingLine + receivingLine + summaryLine + (claudeOn ? claudeLine : "")
+                + updateLine
         }
         if claudeOn {
-            return localOnly + macAudioLine + alwaysOnLine + summaryLine + claudeLine
+            return localOnly + macAudioLine + alwaysOnLine + receivingLine + summaryLine + claudeLine
                 + updateLine
                 + " Audio and voice samples are never shared."
         }
-        return localOnly + macAudioLine + alwaysOnLine + summaryLine + updateLine
+        return localOnly + macAudioLine + alwaysOnLine + receivingLine + summaryLine + updateLine
             + " Voice profiles are never synced or shared."
     }
 

@@ -40,6 +40,27 @@ public enum FakeSummarizer: String, Sendable, CaseIterable {
         }
     }
 }
+/// A fake sharing scenario for UI tests and fake-engine runs (`TRANSCRIBE_SHARING`, `sharing-ui.md` "Testing"): the fake
+/// iCloud with share zones, people and senders (`FakeCloud+SharingScenarios.swift`). It brings its own sync scenario
+/// (`TRANSCRIBE_SYNC` is ignored with it). UI tests never touch CloudKit.
+public enum FakeSharingScenario: String, Sendable, CaseIterable {
+    /// The `library` seed with sync on: Sam has accepted, with 💼 Work at the transcript level and A at the audio
+    /// level; Alex is invited and has not accepted, with B at the summary level.
+    case owner
+    /// `owner` with sync off: sharing is paused.
+    case ownerSyncOff
+    /// `owner` with the owner's iCloud full: Sam's copies cannot be written.
+    case ownerQuota
+    /// An empty library and sync off: Sam shares with this account (A at the transcript level, with Sam's summary),
+    /// accepted before (the sender row is in `Sharing.store` from the start). `ownerSending` and `recipientBoth`
+    /// (`sharing-ui.md`) come with the screens that read them (M23, M25).
+    case recipient
+}
+/// The invitation a UI-test run finds waiting when it opens (`TRANSCRIBE_SHARE_INVITE`): one from Sam (`pending`), the
+/// account's own share (`ownShare`), or one that has ended (`ended`).
+public enum FakeShareInvite: String, Sendable, CaseIterable {
+    case pending, ownShare, ended
+}
 /// The network a fake-engine or UI-test run pretends to be on (`TRANSCRIBE_NETWORK`), for audio sync's network rules.
 public enum FakeNetwork: String, Sendable {
     case wifi, cellular, lowData, offline
@@ -80,11 +101,13 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
 }
 
 /// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn` and
-/// `troubleshooting` and opens the Settings root for the Mac-only names and `summaries` (a section of the iPhone's
-/// root, not a page); the Mac selects the matching tab (`icloud` → iCloud, `alwaysOn` → Recording, `troubleshooting` →
-/// About, `summaries` → Summaries).
+/// `troubleshooting` and `sharing` and opens the Settings root for the Mac-only names and `summaries` (a section of the
+/// iPhone's root, not a page); the Mac selects the matching tab (`icloud` → iCloud, `alwaysOn` → Recording,
+/// `troubleshooting` → About, `summaries` → Summaries, `sharing` → Sharing).
 public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
     case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about, summaries
+    /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing tab.
+    case sharing
 }
 
 public enum LaunchRoute: Sendable, Equatable {
@@ -151,6 +174,9 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
     public static let envCompletingHold = "TRANSCRIBE_COMPLETING_HOLD" // seconds, 1–30 (UI tests only)
     public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
+    public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (fake engine and UI tests only)
+    public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (fake engine and UI tests only)
+    public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (fake engine and UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -259,6 +285,14 @@ public struct LaunchConfig: Sendable, Equatable {
     /// only: a test that reads a toast after a tap whose idle wait can outlast 2 s on a slow simulator (F1,
     /// `SummaryFlowTests.testCopySummaryFromTheCopyMenu`). Real users always get 2 s.
     public var toastHold: Int?
+    /// The fake sharing scenario (`TRANSCRIBE_SHARING`); nil = no sharing in a test run. Read only with the fake engine
+    /// or `-uiTesting`, like `channel`.
+    public var sharing: FakeSharingScenario?
+    /// An invitation waiting at launch (`TRANSCRIBE_SHARE_INVITE`). Read only with the fake engine or `-uiTesting`.
+    public var shareInvite: FakeShareInvite?
+    /// Seconds after launch at which the fake sender withdraws what they share (`TRANSCRIBE_SHARING_WITHDRAW`, 1–600,
+    /// else ignored). Read only with the fake engine or `-uiTesting`.
+    public var sharingWithdraw: Int?
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -297,6 +331,11 @@ public struct LaunchConfig: Sendable, Equatable {
         } : nil
         toastHold = uiTesting ? Self.trimmed(environment[Self.envToastHold]).flatMap { Int($0) }.flatMap {
             (1...30).contains($0) ? $0 : nil
+        } : nil
+        sharing = testRun ? Self.trimmed(environment[Self.envSharing]).flatMap(FakeSharingScenario.init(rawValue:)) : nil
+        shareInvite = testRun ? Self.trimmed(environment[Self.envShareInvite]).flatMap(FakeShareInvite.init(rawValue:)) : nil
+        sharingWithdraw = testRun ? Self.trimmed(environment[Self.envSharingWithdraw]).flatMap { Int($0) }.flatMap {
+            (1...600).contains($0) ? $0 : nil
         } : nil
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))

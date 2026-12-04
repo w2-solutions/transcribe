@@ -1,0 +1,176 @@
+import Foundation
+import Testing
+import TranscribeCore
+@testable import TranscribeKit
+
+/// Sharing's wording (`sharing-ui.md` "Wording"): every string, singular and plural, the device and network nouns per
+/// platform, and no string that says "end-to-end".
+@Suite("Sharing UI: wording")
+struct SharingCopyTests {
+    let phone = SharingCopy(platform: .iPhone), mac = SharingCopy(platform: .mac)
+
+    @Test func levelsAndEntries() {
+        #expect(SharingCopy.level(nil) == "Not shared")
+        #expect(SharingCopy.level(.summary) == "Summary only")
+        #expect(SharingCopy.level(.transcript) == "Transcript and summary")
+        #expect(SharingCopy.level(.audio) == "Audio, transcript and summary")
+        #expect(ShareLevel.allCases.map(SharingCopy.levelShort) == ["Summary", "Transcript", "Audio"])
+        #expect(SharingCopy.defaultLevel == .transcript)
+        #expect(SharingCopy.audioNote == "Audio is a second copy in your iCloud storage.")
+        #expect(phone.shareWith == "Share with…" && mac.shareWith == "Share With…")
+        #expect(SharingCopy.tagShare == "Share…" && SharingCopy.settingsTitle == "Sharing")
+    }
+
+    @Test func settingsValuesAndPeople() {
+        #expect(SharingCopy.settingsValue(people: 0, senders: []) == "None")
+        #expect(SharingCopy.settingsValue(people: 1, senders: ["Sam"]) == "1 person")
+        #expect(SharingCopy.settingsValue(people: 2, senders: []) == "2 people")
+        #expect(SharingCopy.settingsValue(people: 0, senders: ["Sam"]) == "Receiving from Sam")
+        #expect(SharingCopy.settingsValue(people: 0, senders: ["Sam", "Priya"]) == "Receiving from Sam and Priya")
+        #expect(SharePersonStatus.allCases.map(SharingCopy.personStatus) == ["Not invited", "Invited", "Accepted", "Paused"])
+        #expect(SharingCopy.personSubtitle(recordings: 3, tags: ["💼 Work"]) == "3 recordings · 💼 Work")
+        #expect(SharingCopy.personSubtitle(recordings: 1, tags: []) == "1 recording")
+        #expect(SharingCopy.personSubtitle(recordings: 0, tags: ["💼 Work"]) == "💼 Work")
+        #expect(SharingCopy.personSubtitle(recordings: 5, tags: ["A", "B", "C", "D"]) == "5 recordings · A, B +2")
+        #expect(SharingCopy.personSubtitle(recordings: 0, tags: []) == "Nothing shared yet")
+        #expect(SharingCopy.peopleHeader == "People you share with" && SharingCopy.sharedWithMeHeader == "Shared with me")
+        #expect(SharingCopy.addPersonButton == "Add Person…" && SharingCopy.pasteInviteLink == "Paste Invite Link…")
+        #expect(SharingCopy.stopReceivingButton == "Stop Receiving…" && SharingCopy.openICloudSettings == "Open iCloud Settings")
+    }
+
+    @Test func statusLines() {
+        #expect(SharingCopy.syncNeeded == "Turn on Sync with iCloud to share recordings.")
+        #expect(SharingCopy.paused.hasPrefix("Sharing is paused while Sync with iCloud is off. The people you share with still see what you shared"))
+        #expect(SharingCopy.quotaPaused == "Sharing paused: iCloud storage is full.")
+        #expect(SharingCopy.inviteLine("Sam") == "Invite Sam to see what you share.")
+        #expect(SharingCopy.waitingLine("Sam") == "Waiting for Sam to accept.")
+        #expect(SharingCopy.sendingLine("Sam") == "Sending to Sam…")
+        #expect(phone.audioWaits == "Audio waits for Wi-Fi." && mac.audioWaits == "Audio waits for Wi-Fi or Ethernet.")
+        #expect(SharingCopy.sent == "Sent")
+        #expect(SharingCopy.changedOutside("Sam") == "Sharing with Sam is paused: the invitation was changed outside Transcribe.")
+        #expect(SharingCopy.manageInvitation == "Manage Invitation…")
+        #expect(!SharingCopy.accountNotReady.lowercased().contains("signed out"), "an unread account is never called signed out")
+    }
+
+    @Test func addPersonAndPersonDetail() {
+        #expect(SharingCopy.addPersonTitle == "Add Person" && SharingCopy.theirName == "Their name")
+        #expect(SharingCopy.yourName == "Your name" && SharingCopy.theirNameHelp == "Only you see this name.")
+        #expect(SharingCopy.yourNameHelp("Sam") == "Shown to Sam with what you share.")
+        #expect(SharingCopy.yourNameHelp(nil) == "Shown to them with what you share.")
+        #expect(SharingCopy.yourNameAs("Sam") == "Your name as Sam sees it")
+        #expect(SharingCopy.invite("Sam") == "Invite Sam…" && SharingCopy.sendInviteAgain == "Send Invite Again…")
+        #expect(SharingCopy.copyInviteLink == "Copy Invite Link" && SharingCopy.linkCopied == "Link copied")
+        #expect(SharingCopy.linkNote == "The link works only for the people you invited.")
+        #expect(SharingCopy.preparingInvitation == "Preparing invitation…")
+        #expect(SharingCopy.inviteFailed == "Couldn't prepare the invitation. Check your connection and try again.")
+        #expect(SharingCopy.inviteOnIPhone("Sam") == "This Mac couldn't open the invitation window. Invite Sam from Transcribe on your iPhone.")
+        #expect(SharingCopy.stopSharingWith("Sam") == "Stop Sharing with Sam…")
+        #expect(SharingCopy.stopSharingTitle("Sam") == "Stop sharing with Sam?")
+        #expect(SharingCopy.stopSharingMessage("Sam") == "Sam loses everything you shared, with any summaries Sam made of it. What Sam has already seen or copied can't be taken back.")
+        #expect(SharingCopy.stopSharing == "Stop Sharing")
+    }
+
+    @Test func sheetUntagMergeDeleteAndRemove() {
+        #expect(SharingCopy.shareTitle("Weekly sync") == "Share “Weekly sync”")
+        #expect(SharingCopy.alsoThrough("💼 Work", .transcript) == "Also shared through 💼 Work: Transcript and summary")
+        #expect(SharingCopy.stillThrough("💼 Work") == "Still shared through 💼 Work.")
+        #expect(SharingCopy.unshareTitle("Weekly sync", "Sam") == "Stop sharing “Weekly sync” with Sam?")
+        #expect(SharingCopy.unshareMessage("Sam") == "It's removed from Sam's devices, with any summary Sam made of it.")
+        #expect(SharingCopy.unshareTagMessage(count: 12, tag: "💼 Work", "Sam")
+                == "The 12 recordings tagged 💼 Work are removed from Sam's devices, unless you share them another way.")
+        #expect(SharingCopy.unshareTagMessage(count: 1, tag: "💼 Work", "Sam")
+                == "The 1 recording tagged 💼 Work is removed from Sam's devices, unless you share them another way.")
+        #expect(SharingCopy.shareLessTitle("Sam") == "Share less with Sam?")
+        #expect(SharingCopy.shareLessMessage("Sam", from: .audio, to: .transcript) == "Sam's copy loses the audio.")
+        #expect(SharingCopy.shareLessMessage("Sam", from: .audio, to: .summary) == "Sam's copy loses the transcript and audio.")
+        #expect(SharingCopy.shareLessMessage("Sam", from: .transcript, to: .summary) == "Sam's copy loses the transcript and audio.")
+        #expect(SharingCopy.shareLessMessage("Sam", from: .summary, to: .audio) == nil)
+        #expect(SharingCopy.untagMessage(tag: "💼 Work", title: "Weekly sync", people: ["Sam"])
+                == "Removing 💼 Work stops sharing “Weekly sync” with Sam.")
+        #expect(SharingCopy.untagMessage(tag: "💼 Work", title: "Weekly sync", people: ["Sam", "Priya"])
+                == "Removing 💼 Work stops sharing “Weekly sync” with Sam and Priya.")
+        #expect(SharingCopy.mergeKeepsShares("Work") == " What you share through “Work” moves to the merged tag.")
+        #expect(SharingCopy.deleteAlsoRemoves(["Sam"]) == " It's also removed from Sam's devices.")
+        #expect(SharingCopy.deleteAlsoRemoves(["Sam", "Priya"]) == " It's also removed from Sam and Priya's devices.")
+        #expect(SharingCopy.deleteAlsoRemoves([]) == "")
+        #expect(SharingCopy.deleteTagStops(["Sam"]) == " Sam stops seeing the recordings shared through this tag.")
+        #expect(SharingCopy.deleteTagStops(["Sam", "Priya"]) == " Sam and Priya stop seeing the recordings shared through this tag.")
+        #expect(SharingCopy.removeCloudPeople(2) == " This also stops sharing with 2 people. They lose the recordings you shared.")
+        #expect(SharingCopy.removeCloudPeople(1) == " This also stops sharing with 1 person. They lose the recordings you shared.")
+        #expect(SharingCopy.removeCloudPeople(0) == "")
+        #expect(SharingCopy.heldTitle(count: 40, name: "Sam") == "Stop sharing 40 recordings with Sam?")
+        #expect(SharingCopy.heldTitle(count: 1, name: "Sam") == "Stop sharing 1 recording with Sam?")
+        #expect(SharingCopy.heldOneTitle(title: "Weekly sync", name: "Sam") == "Stop sharing “Weekly sync” with Sam?")
+        #expect(SharingCopy.heldOneMessage == "It was untagged, deleted or merged on another device.")
+        #expect(SharingCopy.keepSharing == "Keep Sharing")
+    }
+
+    @Test func acceptListsRemovalsAndTheSharedTranscript() {
+        #expect(SharingCopy.acceptTitle == "Accept shared recordings?")
+        #expect(SharingCopy.acceptMessage("Sam") == "Sam invited you to see recordings they share from Transcribe. They appear under Shared with me on every device signed in to your Apple Account with Transcribe, and stay until Sam stops sharing.")
+        #expect(SharingCopy.acceptMessage(nil).hasPrefix("Someone invited you"))
+        #expect(SharingCopy.acceptError(.notAShare) == "That isn't a Transcribe invitation link.")
+        #expect(SharingCopy.acceptError(.unavailable) == "This invitation has ended, or it's for another Apple Account.")
+        #expect(SharingCopy.acceptError(.ownShare) == "This is your own share.")
+        #expect(SharingCopy.acceptError(.notSignedIn) == "Sign in to iCloud in Settings to accept this invitation.")
+        #expect(SharingCopy.acceptError(.offline) == "You're offline. Try again when you're connected.")
+        #expect(SharingCopy.accepted("Sam") == "Recordings from Sam appear under Shared with me.")
+        #expect(phone.sharedWithMe == "Shared with me" && mac.sharedWithMe == "Shared with Me")
+        #expect(SharingCopy.from(["Sam"]) == "From Sam" && SharingCopy.from(["Sam", "Priya"]) == "From Sam and Priya")
+        #expect(SharingCopy.from(["Sam", "Priya", "Alex"]) == "From Sam, Priya and 1 other")
+        #expect(SharingCopy.from(["Sam", "Priya", "Alex", "Jo"]) == "From Sam, Priya and 2 others")
+        #expect(SharingCopy.nothingYet("Sam") == "Nothing shared by Sam yet.")
+        #expect(SharingCopy.listHeader("Sam", count: 3) == "From Sam · 3 recordings")
+        #expect(SharingCopy.listHeader("Sam", count: 1) == "From Sam · 1 recording")
+        #expect(SharingCopy.removedOne("Sam", title: "Weekly sync") == "Sam stopped sharing “Weekly sync”.")
+        #expect(SharingCopy.removedAll("Sam") == "Sam stopped sharing with you.")
+        #expect(SharingCopy.removedHere("Sam") == "Sam stopped sharing this recording.")
+        #expect(phone.leaveMessage("Sam") == "Stop receiving recordings from Sam? They're removed from this iPhone and your other devices, with any summaries you made of them.")
+        #expect(mac.leaveMessage("Sam").contains("from this Mac"))
+        #expect(SharingCopy.left("Sam") == "You stopped receiving recordings from Sam.")
+        let date = ISO8601DateFormatter().date(from: "2026-11-18T14:29:00+11:00")!
+        #expect(SharingCopy.fromLine("Sam", date: date, locale: Locale(identifier: "en_AU"),
+                                     timeZone: TimeZone(identifier: "Australia/Sydney")!) == "From Sam · Wed 18 Nov · 2:29 pm")
+        #expect(SharingCopy.summaryOnlyNote("Sam") == "Sam shared the summary only.")
+        #expect(SharingCopy.sendersSummary("Sam") == "Sam's summary" && SharingCopy.summaryFrom("Sam") == "Summary from Sam")
+        #expect(phone.cannotSummarise == "This iPhone can't make summaries.")
+        #expect(mac.notReadyYet == "Summaries aren't ready on this Mac yet. Try again later.")
+        #expect(SharingCopy.sharedLine(["Sam"]) == "Shared with Sam")
+        #expect(SharingCopy.sharedLine(["Sam", "Priya"], sending: true) == "Shared with Sam and Priya · Sending…")
+        #expect(SharingCopy.sharedLine(["Sam", "Priya", "Alex"], paused: true) == "Shared with Sam, Priya and 1 other · Paused")
+    }
+
+    /// No string of sharing's interface says "end-to-end" (CLAUDE.md): every static string and every function's
+    /// output with sample names, on both platforms.
+    @Test func noStringSaysEndToEnd() {
+        var all: [String] = [
+            SharingCopy.audioNote, SharingCopy.tagShare, SharingCopy.settingsTitle, SharingCopy.peopleHeader,
+            SharingCopy.sharedWithMeHeader, SharingCopy.addPersonButton, SharingCopy.pasteInviteLink,
+            SharingCopy.stopReceivingButton, SharingCopy.openICloudSettings, SharingCopy.nothingSharedYet,
+            SharingCopy.syncNeeded, SharingCopy.paused, SharingCopy.quotaPaused, SharingCopy.sent,
+            SharingCopy.manageInvitation, SharingCopy.accountNotReady, SharingCopy.footnote, SharingCopy.receivingFootnote,
+            SharingCopy.addPersonTitle, SharingCopy.theirName, SharingCopy.yourName, SharingCopy.theirNameHelp,
+            SharingCopy.create, SharingCopy.cancel, SharingCopy.sendInviteAgain, SharingCopy.copyInviteLink,
+            SharingCopy.linkNote, SharingCopy.preparingInvitation, SharingCopy.linkCopied, SharingCopy.inviteFailed,
+            SharingCopy.stopSharing, SharingCopy.couldntStopSharing, SharingCopy.done, SharingCopy.shareLess,
+            SharingCopy.removeTag, SharingCopy.heldOneMessage, SharingCopy.keepSharing, SharingCopy.acceptTitle,
+            SharingCopy.accept, SharingCopy.notNow, SharingCopy.couldntAccept, SharingCopy.pasteTitle,
+            SharingCopy.inviteLinkField, SharingCopy.updateNeeded, SharingCopy.signedOut, SharingCopy.stopReceiving,
+            SharingCopy.couldntLeave, SharingCopy.yourSummary, SharingCopy.summaryNewer, SharingCopy.ownDeclined,
+            SharingCopy.summarise, SharingCopy.summariseAgain, SharingCopy.summarising, SharingCopy.tooShort,
+            SharingCopy.audioNotArrived, SharingCopy.newerFormat, SharingCopy.fakeInviteTitle, SharingCopy.fakeSend,
+            SharingCopy.fakeSendAndAccept, SharingCopy.acceptMessage("Sam"), SharingCopy.acceptMessage(nil),
+            SharingCopy.stopSharingMessage("Sam"), SharingCopy.unshareMessage("Sam"), SharingCopy.removeCloudPeople(3),
+            SharingCopy.summaryPending("Sam"), SharingCopy.noSenderSummary("Sam"), SharingCopy.senderDeclined("Sam"),
+        ]
+        for copy in [phone, mac] {
+            all += [copy.shareWith, copy.audioWaits, copy.sharedWithMe, copy.leaveMessage("Sam"), copy.cannotSummarise,
+                    copy.notReadyYet]
+        }
+        all += ShareAcceptError.allCases.map(SharingCopy.acceptError)
+        for text in all {
+            #expect(!text.lowercased().contains("end-to-end") && !text.lowercased().contains("end to end"), "\(text)")
+            #expect(!text.isEmpty)
+        }
+    }
+}

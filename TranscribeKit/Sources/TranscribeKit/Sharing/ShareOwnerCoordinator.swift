@@ -22,6 +22,10 @@ public final class ShareOwnerCoordinator {
     /// Removals waiting for the owner to confirm, by person: the recordings whose copies would go (`confirmRemovals`,
     /// `keepRemovals`).
     public internal(set) var heldRemovals: [UUID: Set<UUID>] = [:]
+    /// How many people get at least one ready recording (`SharingIndex.peopleSharedWith`), for the privacy wording
+    /// (`DeviceCopy.sharingPeople`). Recounted after local changes, settled rounds and the owner's own actions
+    /// (`refreshShareCounts`).
+    public internal(set) var peopleSharedWithCount = 0
 
     /// Set by `AppEnvironment` (defaults suit tests): a recording or processing runs (shared audio waits); the app is
     /// in front (the iPhone uploads shared audio only then; the Mac always counts as in front).
@@ -102,6 +106,7 @@ public final class ShareOwnerCoordinator {
         self.sync = sync
         let identity = store.deviceIdentity
         self.installID = { identity.installID() }
+        refreshShareCounts()
     }
 
     // MARK: Gates
@@ -130,6 +135,7 @@ public final class ShareOwnerCoordinator {
     /// A sync round ended settled. Round ends caused by the pass's own refresh start nothing (the pass reads what that
     /// refresh brought; else every pass would start the next).
     func roundSettled() {
+        refreshShareCounts()
         guard ownRefreshes == 0 else { return }
         pump()
     }
@@ -162,7 +168,8 @@ public final class ShareOwnerCoordinator {
     /// targets this device's user touched. Remote changes never reach it.
     func noteLocalChanges(saves: [SyncRecordID], deletes: [SyncRecordID]) {
         let ids = saves + deletes
-        guard ids.contains(where: { [.recording, .folder, .shareRule].contains($0.type) }) else { return }
+        guard ids.contains(where: { [.recording, .folder, .shareRule, .sharePerson].contains($0.type) }) else { return }
+        refreshShareCounts()
         let current = currentRuleTargets()
         for id in ids {
             switch id.type {
@@ -325,12 +332,16 @@ public final class ShareOwnerCoordinator {
         let zone = ShareZoneName.zoneName(personID: personID)
         guard !settings.syncEnabled else {
             try store.deletePerson(id: personID)
+            refreshShareCounts()
+            revision += 1
             pump()
             return
         }
         _ = try store.person(personID)
         try await transport.deleteShareZone(zone)
         try store.deletePerson(id: personID)
+        refreshShareCounts()
+        revision += 1
         if let hash = await transport.accountHash() {
             try? sharingStore.deleteOwnedZone(SharingScope(accountHash: hash, environment: sync?.cloudEnvironment),
                                               zoneName: zone)
@@ -339,6 +350,75 @@ public final class ShareOwnerCoordinator {
     }
 
     // MARK: State for views
+
+    /// Counts the people shared with again (`peopleSharedWithCount`). Views call it after the owner's own changes
+    /// (a person added or removed, a level chosen), so the privacy wording follows at once.
+    public func refreshShareCounts() {
+        var any = FetchDescriptor<SharePerson>()
+        any.fetchLimit = 1
+        let n = ((try? store.context.fetchCount(any)) ?? 0) == 0 ? 0 : ((try? SharingIndex.read(store))?.peopleSharedWith ?? 0)
+        if n != peopleSharedWithCount { peopleSharedWithCount = n }
+    }
+
+    /// Where the share with a person stands for the person rows ("Not invited", "Invited", "Accepted", "Paused"), from
+    /// their zone as this device last saw it (`SharePersonStatus.make`).
+    public func personStatus(personID: UUID) -> SharePersonStatus {
+        let zone = ownedZone(personID: personID)
+        return SharePersonStatus.make(shareExists: zone?.shareExists ?? false,
+                                      participants: OwnedShareParticipants.read(zone?.participantsData),
+                                      changedOutside: zone?.problem == .changedOutside, syncOn: settings.syncEnabled)
+    }
+
+    // MARK: People and rules for views (the library store is not part of `LibraryStoring`)
+
+    /// Who and what is shared (`SharingIndex`), read now.
+    public func index() -> SharingIndex? {
+        _ = revision
+        return try? SharingIndex.read(store)
+    }
+
+    /// Every person, oldest first.
+    public func people() -> [SharePerson] {
+        _ = revision
+        return (try? store.people()) ?? []
+    }
+
+    /// The person, or nil when gone.
+    public func person(_ id: UUID) -> SharePerson? { try? store.person(id) }
+
+    /// The owner's name a new person sees by default: the name of the voice marked as the user ("Me"), else nil (Add
+    /// Person then asks for it).
+    public func defaultSenderName() -> String? {
+        let me = (try? store.context.fetch(FetchDescriptor<VoiceProfile>()))?.first { $0.isMe }?.name
+        return me.flatMap { (try? LibraryStore.validShareName($0)) }
+    }
+
+    /// Adds a person (`LibraryStore.createPerson`): throws `StoreError.invalidName` for a name that is empty or over 40
+    /// characters.
+    @discardableResult
+    public func createPerson(label: String, senderName: String) throws -> UUID {
+        let id = try store.createPerson(label: label, senderName: senderName)
+        refreshShareCounts()
+        revision += 1
+        return id
+    }
+
+    public func setSenderName(personID: UUID, _ name: String) throws {
+        try store.setSenderName(personID: personID, name)
+        revision += 1
+    }
+
+    /// Shares `target` with the person at `level`, or stops (nil) (`LibraryStore.setShare`).
+    public func setShare(personID: UUID, target: ShareTarget, level: ShareLevel?) throws {
+        try store.setShare(personID: personID, target: target, level: level)
+        refreshShareCounts()
+        revision += 1
+    }
+
+    /// Whether the person's zone is paused because its iCloud is full.
+    public func isQuotaPaused(personID: UUID) -> Bool {
+        (ownedZone(personID: personID)?.quotaBlockedUntil ?? .distantPast) > clock.now
+    }
 
     /// Some share zone is paused for a full iCloud.
     public var isQuotaPaused: Bool {

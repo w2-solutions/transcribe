@@ -1,0 +1,197 @@
+import Foundation
+import SwiftData
+import TranscribeCore
+import TranscribeKit
+
+/// A fake sharing scenario ready to run (`TRANSCRIBE_SHARING=<scenario>`, `sharing-ui.md` "Testing"): the sync setup on
+/// a fake cloud that also holds share zones, shares and participants; a share transport on the same cloud and account;
+/// and the desk the fake invitation sheet uses. UI tests and fake-engine runs never touch CloudKit.
+public struct FakeSharingSetup: Sendable {
+    public let sync: FakeSyncSetup
+    public let shareTransport: FakeShareTransport
+    public let desk: FakeInviteDesk
+    /// The sender rows this device's `Sharing.store` starts with (the recipient's), so its first fetch runs with sync
+    /// off, as on a device that accepted before.
+    let senders: [(ownerName: String, zoneName: String)]
+
+    /// Writes the recipient's sender rows into `Sharing.store` (in memory for UI tests) before the first fetch.
+    @MainActor public func prepare(sharingStore: SharingStore) throws {
+        let scope = SharingScope(accountHash: FakeCloud.uiTestAccount, environment: nil)
+        for s in senders {
+            try sharingStore.updateSender(scope, ownerKey: SharedZoneID.ownerKey(ownerName: s.ownerName),
+                                          zoneName: s.zoneName) { $0.ownerName = s.ownerName }
+        }
+    }
+
+    /// `TRANSCRIBE_SHARING_WITHDRAW`: the sender of `recipient` stops sharing (every participant sees the zone deleted).
+    public func withdraw() async {
+        for s in senders { await desk.cloud.stopSharing(owner: s.ownerName, zoneName: s.zoneName) }
+    }
+}
+
+/// What the fake invitation sheet does (DEBUG test runs): it invites a participant to the owner's zone, and may accept
+/// for them, as the system sharing UI and the other person's device would. The participant's account is derived from
+/// the zone, so each person is one other account.
+public struct FakeInviteDesk: Sendable {
+    public let cloud: FakeCloud
+    public let owner: String
+
+    public init(cloud: FakeCloud, owner: String) { self.cloud = cloud; self.owner = owner }
+
+    /// The other account a person's zone is shared with.
+    public static func participant(zoneName: String) -> String { "invitee-" + zoneName }
+
+    /// Invites the zone's participant (pending, read-only); with `accept`, they accept at once.
+    public func invite(zoneName: String, accept: Bool) async {
+        let account = Self.participant(zoneName: zoneName)
+        await cloud.invite(owner: owner, zoneName: zoneName, participant: account)
+        if accept { await cloud.acceptShare(participant: account, owner: owner, zoneName: zoneName) }
+    }
+
+    /// The owner stops sharing in the system UI (the share is deleted; the zone stays).
+    public func stopSharing(zoneName: String) async {
+        await cloud.stopSharing(owner: owner, zoneName: zoneName)
+    }
+}
+
+public extension FakeCloud {
+    /// The other people's accounts of the sharing scenarios.
+    static let samAccount = "sam-account"
+    static let priyaAccount = "priya-account"
+    static let alexAccount = "alex-account"
+    /// `owner`'s people: Sam (accepted) and Alex (invited).
+    static let samPersonID = UUID(uuidString: "E0000000-0000-4000-8000-000000000001")!
+    static let alexPersonID = UUID(uuidString: "E0000000-0000-4000-8000-000000000002")!
+    /// `recipient`: the person Sam made for this account in Sam's own library (names Sam's zone).
+    static let recipientPersonID = UUID(uuidString: "E0000000-0000-4000-8000-0000000000AA")!
+    /// The owner's name as the people see it.
+    static let ownerSenderName = "Liam"
+    /// The title of the summary Sam made of A (`recipient`).
+    static let samSummaryTitle = "Planning the site visit"
+
+    /// The scenario's cloud, transports and store preparation (`sharing-ui.md` "Scenarios").
+    @MainActor static func sharingScenario(_ scenario: FakeSharingScenario, clock: AppClock) -> FakeSharingSetup {
+        let account = uiTestAccount
+        var state = FakeSharingState()
+        var senders: [(ownerName: String, zoneName: String)] = []
+        let now = clock.now
+        let startsOn: Bool
+        var prepareStore: @MainActor @Sendable (ModelContext, Date) throws -> Void = { _, _ in }
+        switch scenario {
+        case .owner, .ownerSyncOff, .ownerQuota:
+            // Sam accepted Liam's share; Alex was invited and has not accepted. The zones hold no copies yet: the
+            // owner's first pass writes them.
+            state.zones[account] = [
+                ShareZoneName.zoneName(personID: samPersonID):
+                    shareZone(incarnation: 1, now: now, url: 1,
+                              participants: [samAccount: .init(acceptance: .accepted, permission: .readOnly)]),
+                ShareZoneName.zoneName(personID: alexPersonID):
+                    shareZone(incarnation: 2, now: now, url: 2,
+                              participants: [alexAccount: .init(acceptance: .pending, permission: .readOnly)]),
+            ]
+            state.incarnation = 2
+            state.urlCounter = 2
+            state.feeds[samAccount] = feed([SharedZoneID(zoneName: ShareZoneName.zoneName(personID: samPersonID),
+                                                         ownerName: account)])
+            if scenario == .ownerQuota { state.quota = 1 }
+            startsOn = scenario != .ownerSyncOff
+            prepareStore = { context, now in try Self.insertOwnerPeople(context, now: now) }
+        case .recipient:
+            // Sam shares A (transcript and summary, with Sam's summary) with this account, which accepted.
+            let zone = ShareZoneName.zoneName(personID: recipientPersonID)
+            var z = shareZone(incarnation: 1, now: now, url: 1,
+                              participants: [account: .init(acceptance: .accepted, permission: .readOnly)])
+            for record in samRecords(clock: clock) {
+                z.save(name: record.name.name, type: record.type.rawValue, fields: record.fields, now: now)
+            }
+            state.zones[samAccount] = [zone: z]
+            state.incarnation = 1
+            state.urlCounter = 1
+            state.feeds[account] = feed([SharedZoneID(zoneName: zone, ownerName: samAccount)])
+            senders = [(samAccount, zone)]
+            startsOn = false
+        }
+        let cloud = FakeCloud(accounts: [account: []], sharing: state)
+        let sync = FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: startsOn,
+                                 prepareStore: prepareStore)
+        return FakeSharingSetup(sync: sync,
+                                shareTransport: FakeShareTransport(cloud: cloud, account: account, installID: "test-device"),
+                                desk: FakeInviteDesk(cloud: cloud, owner: account), senders: senders)
+    }
+
+    // MARK: Building blocks
+
+    private static func shareZone(incarnation: Int, now: Date, url: Int,
+                                  participants: [String: FakeShareParticipant]) -> FakeShareZone {
+        var zone = FakeShareZone(incarnation: incarnation, created: now)
+        let link = URL(string: ShareInvitation.linkPrefix + String(format: "0fake%06d", url))!
+        zone.share = FakeShare(url: link, publicPermission: .none, participants: participants)
+        zone.save(name: zoneShareName, type: zoneShareType, fields: [:], now: now)
+        return zone
+    }
+
+    private static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
+        var feed = SharedFeed()
+        for zone in zones {
+            feed.seq += 1
+            feed.zones[zone] = (feed.seq, nil)
+        }
+        return feed
+    }
+
+    /// `owner`'s people and rules, as this device's own: Sam gets 💼 Work at the transcript level and A at the audio
+    /// level; Alex gets B at the summary level. Plain ids, so they resolve once the `library` seed is in.
+    @MainActor private static func insertOwnerPeople(_ context: ModelContext, now: Date) throws {
+        let made = Seeds.Dates.tagWork
+        context.insert(SharePerson(id: samPersonID, label: "Sam", senderName: ownerSenderName, createdAt: made))
+        context.insert(SharePerson(id: alexPersonID, label: "Alex", senderName: ownerSenderName,
+                                   createdAt: made.addingTimeInterval(60)))
+        context.insert(ShareRule(personID: samPersonID, targetKindRaw: ShareTarget.Kind.tag.rawValue,
+                                 targetID: Seeds.ID.tagWork, tagNameKey: Folder.nameKey("💼 Work"),
+                                 levelRaw: ShareLevel.transcript.rawValue, createdAt: made))
+        context.insert(ShareRule(personID: samPersonID, targetKindRaw: ShareTarget.Kind.recording.rawValue,
+                                 targetID: Seeds.ID.recordingA, tagNameKey: nil,
+                                 levelRaw: ShareLevel.audio.rawValue, createdAt: made.addingTimeInterval(1)))
+        context.insert(ShareRule(personID: alexPersonID, targetKindRaw: ShareTarget.Kind.recording.rawValue,
+                                 targetID: Seeds.ID.recordingB, tagNameKey: nil,
+                                 levelRaw: ShareLevel.summary.rawValue, createdAt: made.addingTimeInterval(61)))
+    }
+
+    /// What Sam's iPhone wrote into the zone it shares with this account: `info` and A's `xr.` at the transcript level,
+    /// with Sam's summary, projected from Sam's own library (the `library` seed) as the owner coordinator would.
+    @MainActor private static func samRecords(clock: AppClock) -> [ShareCopyRecord] {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("transcribe-fake-sam-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        do {
+            let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+            let paths = AppPaths(root: root)
+            try paths.prepare()
+            try Seeds.apply(.library, context: container.mainContext, paths: paths, clock: clock)
+            let store = LibraryStore(context: container.mainContext, paths: paths,
+                                     deviceIdentity: FixedDeviceIdentity("sam-iphone"), clock: clock,
+                                     localChannel: CaptureChannel.iphone)
+            container.mainContext.insert(SharePerson(id: recipientPersonID, label: "Liam", senderName: "Sam",
+                                                     createdAt: clock.now))
+            try container.mainContext.save()
+            try store.setShare(personID: recipientPersonID, target: .recording(Seeds.ID.recordingA), level: .transcript)
+            if let a = try container.mainContext.fetch(FetchDescriptor<Recording>()).first(where: { $0.id == Seeds.ID.recordingA }) {
+                let by = RecordingSummary.Provenance(device: UUID(), channel: CaptureChannel.iphone, provider: "apple",
+                                                     model: "apple.core3", inputs: SummaryInputs.make(a).hash,
+                                                     promptVersion: 1, madeAt: clock.now, how: .auto)
+                let summary = RecordingSummary.ready(
+                    title: samSummaryTitle, overview: "Sam and Karan planned the site visit for next week.",
+                    keyPoints: ["The visit is on Tuesday."], actionItems: [], method: .structured, by: by)
+                a.storeSummaryData(try summary.encode())
+                try container.mainContext.save()
+            }
+            let input = try store.shareProjectionInput()
+            guard let zone = ShareProjector.project(input, installID: "sam-iphone", salt: "fake")?
+                .first(where: { $0.personID == recipientPersonID }) else { return [] }
+            return [zone.info] + zone.recordings.values.sorted { $0.name.name < $1.name.name }
+        } catch {
+            assertionFailure("Building Sam's shared records failed: \(error)")
+            return []
+        }
+    }
+}

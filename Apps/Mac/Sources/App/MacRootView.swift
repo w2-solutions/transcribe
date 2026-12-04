@@ -153,6 +153,7 @@ struct MacRootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
+        .sharingPrompts()
         // Always-on's toasts (saves from the menu bar while Transcribe is in front, Keep going's parts): Open selects
         // the saved recording. Quiet while the sidebar chip's panel is open: it shows its own.
         .alwaysOnToast(isSuppressed: selection.alwaysOnPanelOpen, onOpen: { show(recording: $0) })
@@ -336,6 +337,8 @@ struct MacRootView: View {
         case .modelSettings: ModelSettingsView()
         case .language: LanguagePickerView()
         case .attributions: AttributionsView()
+        // The person detail lives in the Settings window's Sharing tab: `absorb` turns this push into it.
+        case .sharePerson: EmptyView()
         }
     }
 
@@ -359,6 +362,11 @@ struct MacRootView: View {
             // "Speaker settings" and the other shared links that name a page land on its tab.
             router.path = []
             navigator.tab = MacSettingsTab(page)
+            openSettings()
+        case .sharePerson(let id):
+            router.path = []
+            navigator.tab = .sharing
+            navigator.sharePerson = id
             openSettings()
         case .settings, .modelSettings, .language, .attributions:
             router.path = []

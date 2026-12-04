@@ -371,8 +371,78 @@ enum AX {
         static let syncRow = "settings.syncRow"
         static let alwaysOnRow = "settings.alwaysOnRow"
         static let troubleshootingRow = "settings.troubleshootingRow"
-        /// A Mac Settings tab: general | recording | summaries | icloud | shortcuts | claude | updates | about.
+        /// The iPhone root's Sharing row (value "None", "1 person", "2 people", "Receiving from Sam").
+        static let sharingRow = "settings.sharingRow"
+        /// A Mac Settings tab: general | recording | summaries | icloud | sharing | shortcuts | claude | updates | about.
         static func tab(_ name: String) -> String { "settings.tab.\(name)" }
+    }
+
+    /// Settings → Sharing (`sharing-ui.md` "Accessibility identifiers"): the page, Add Person and the person detail; the
+    /// share sheet, markers, accepting and the recipient's screens come with M23 to M25.
+    enum Sharing {
+        static let section = "sharing.section"
+        static let syncNeeded = "sharing.syncNeeded"
+        static let openICloud = "sharing.openICloud"
+        static let paused = "sharing.paused"
+        static let quotaPaused = "sharing.quotaPaused"
+        static let accountNotReady = "sharing.accountNotReady"
+        /// A person row, in people order: label is the person's name and subtitle, value the status ("Accepted").
+        static func person(_ i: Int) -> String { "sharing.person.\(i)" }
+        static let addPerson = "sharing.addPerson"
+        /// A sender row of "Shared with me", in sender order, and its Stop Receiving….
+        static func sender(_ i: Int) -> String { "sharing.sender.\(i)" }
+        static func senderLeave(_ i: Int) -> String { "sharing.sender.\(i).leave" }
+        static let leaveConfirm = "sharing.leaveConfirm"
+        static let pasteLink = "sharing.pasteLink"
+        static let footnote = "sharing.footnote"
+        static let toast = "sharing.toast"
+        static let error = "sharing.error"
+
+        /// Add Person (a sheet).
+        enum AddPerson {
+            static let sheet = "sharing.addPerson.sheet"
+            static let name = "sharing.addPerson.name"
+            static let senderName = "sharing.addPerson.senderName"
+            static let create = "sharing.addPerson.create"
+            static let cancel = "sharing.addPerson.cancel"
+            static let error = "sharing.addPerson.error"
+        }
+
+        /// The person detail.
+        enum PersonDetail {
+            static let screen = "sharing.personDetail"
+            static let name = "sharing.personDetail.name"
+            /// "Your name as Sam sees it".
+            static let senderName = "sharing.personDetail.senderName"
+            /// Value: the status ("Not invited", "Invited", "Accepted", "Paused").
+            static let status = "sharing.personDetail.status"
+            /// The status line under it ("Waiting for Sam to accept.").
+            static let statusLine = "sharing.personDetail.statusLine"
+            static let invite = "sharing.personDetail.invite"
+            static let preparing = "sharing.personDetail.preparing"
+            static let copyLink = "sharing.personDetail.copyLink"
+            static let manage = "sharing.personDetail.manage"
+            /// A rule group's row (tags first, then recordings by date): value the level's title.
+            static func item(_ i: Int) -> String { "sharing.personDetail.item.\(i)" }
+            static func itemLevel(_ i: Int) -> String { "sharing.personDetail.item.\(i).level" }
+            static let stopSharing = "sharing.personDetail.stopSharing"
+            static let stopSharingConfirm = "sharing.personDetail.stopSharingConfirm"
+            static let lowerConfirm = "sharing.personDetail.lowerConfirm"
+            static let error = "sharing.personDetail.error"
+        }
+
+        /// Level options in a level menu.
+        static func level(_ raw: String) -> String { "sharing.level.\(raw)" }
+
+        /// Held removals (`.sharingPrompts()`).
+        static let heldConfirm = "sharing.heldRemovals.confirm"
+        static let heldKeep = "sharing.heldRemovals.keep"
+
+        /// The fake invitation sheet (DEBUG test runs).
+        static let fakeInviteSheet = "sharing.fakeInvite"
+        static let fakeInviteSend = "sharing.fakeInvite.send"
+        static let fakeInviteSendAndAccept = "sharing.fakeInvite.sendAndAccept"
+        static let fakeInviteCancel = "sharing.fakeInvite.cancel"
     }
 
     /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).

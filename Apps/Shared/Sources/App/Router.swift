@@ -14,6 +14,9 @@ enum Route: Hashable {
     case modelSettings
     case language
     case attributions
+    /// Settings → Sharing's person detail (`sharing-ui.md` "Owner screens"). The Mac shows it in its Settings window's
+    /// Sharing tab (`MacSettingsNavigator.sharePerson`).
+    case sharePerson(UUID)
 }
 
 struct NameSpeakerContext: Hashable, Identifiable {

@@ -43,6 +43,14 @@ struct SettingsView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(AX.Settings.syncRow)
             }
+            if env.sync?.sharing != nil || env.sharedWithMe != nil {
+                Button { router.path.append(.settingsPage(.sharing)) } label: {
+                    ValueRow(systemImage: "person.2", tint: .accent, title: SharingCopy.settingsTitle,
+                             value: Self.sharingValue(env))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AX.Settings.sharingRow)
+            }
             Button { router.path.append(.settingsPage(.alwaysOn)) } label: {
                 ValueRow(systemImage: "ear", tint: .accent, title: AlwaysOnCopy.settingsToggle,
                          value: Self.alwaysOnValue(env))
@@ -77,6 +85,13 @@ struct SettingsView: View {
         case .paused: return "Paused"
         case .idle: return "On · Up to date"
         }
+    }
+
+    /// The Sharing row's value: "None", "1 person", "2 people", or "Receiving from Sam".
+    static func sharingValue(_ env: AppEnvironment) -> String {
+        let people = env.sync?.sharing?.people().count ?? 0
+        let senders = env.sharedWithMe?.senders().map { SharedSenderItem($0).shownName } ?? []
+        return SharingCopy.settingsValue(people: people, senders: senders)
     }
 
     /// The Always-on row's value: "Off", "Listening", "Paused" or "Not available".

@@ -125,9 +125,11 @@ final class MacSmokeTests: FlowTestCase {
     }
 
     /// Screenshots for review (kept attachments): the main window light and dark with a transcript, every Settings
-    /// tab, and the Recording window recording the microphone and Mac audio.
+    /// tab, and the Recording window recording the microphone and Mac audio. Automatic summaries are off, so the
+    /// fake model never titles every recording "Conversation summary" and the screenshots keep the seed's titles.
     @MainActor func testScreenshotsForReview() {
-        let app = UITestApp.launch(seed: "library", route: "transcript:1")
+        let noSummaries = ["TRANSCRIBE_SUMMARIES": "off"]
+        let app = UITestApp.launch(seed: "library", route: "transcript:1", extraEnvironment: noSummaries)
         app.waitFor(AX.Transcript.screen, timeout: 20)
         app.waitFor(AX.Transcript.turn(0))
         attach(app.windows.firstMatch, "main-light")
@@ -139,14 +141,14 @@ final class MacSmokeTests: FlowTestCase {
         app.terminate()
 
         let dark = UITestApp.launch(seed: "library", route: "transcript:1",
-                                    extraEnvironment: ["TRANSCRIBE_APPEARANCE": "dark"])
+                                    extraEnvironment: noSummaries.merging(["TRANSCRIBE_APPEARANCE": "dark"]) { a, _ in a })
         dark.waitFor(AX.Transcript.screen, timeout: 20)
         dark.waitFor(AX.Transcript.turn(0))
         attach(dark.windows.firstMatch, "main-dark")
         dark.terminate()
 
         let both = UITestApp.launch(seed: "empty", script: "newVoices", source: "both", macAudioExplained: true,
-                                    outputRoute: "builtInSpeaker")
+                                    outputRoute: "builtInSpeaker", extraEnvironment: noSummaries)
         both.waitFor(AX.Mac.main, timeout: 20)
         both.shortcut("n")
         both.waitFor(AX.Mac.recordingWindow)

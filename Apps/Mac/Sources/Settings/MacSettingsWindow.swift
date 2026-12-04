@@ -31,6 +31,7 @@ struct MacSettingsWindow: View {
             // A tab that is one section, or opens with the section of its own name, does not repeat that name as
             // a header under the tab.
             pane(.icloud) { SyncSettingsSection().settingsSectionHeaderHidden() }
+            if Self.hasSharing(env) { sharingPane }
             pane(.shortcuts) { ShortcutsSettingsSection().settingsSectionHeaderHidden() }
             pane(.claude) {
                 ClaudeSettingsSection { showToast($0, systemImage: $1, id: AX.Claude.copiedToast) }
@@ -78,6 +79,38 @@ struct MacSettingsWindow: View {
         AboutSettingsSection(expandsPrivacy: true).settingsSectionHeaderHidden()
         TroubleshootingSettingsSection { showToast($0, systemImage: $1) }
         SettingsFooter()
+    }
+
+    /// Sharing is in this build: a share transport made the owner's or the recipient's coordinator.
+    static func hasSharing(_ env: AppEnvironment) -> Bool { env.sync?.sharing != nil || env.sharedWithMe != nil }
+
+    /// The Sharing tab (`sharing-ui.md`): its own `NavigationStack` outside the pane's scroll view, so the person
+    /// detail can be pushed (`MacSettingsNavigator.sharePerson`).
+    private var sharingPane: some View {
+        @Bindable var navigator = navigator
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    SharingSettingsSection().settingsSectionHeaderHidden()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 20)
+            }
+            .screenBackground()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Settings.screen)
+            .navigationDestination(item: $navigator.sharePerson) { id in
+                SharePersonDetailView(personID: id)
+            }
+        }
+        .frame(width: Self.paneSize.width, height: Self.paneSize.height)
+        .tabItem {
+            Label(MacSettingsTab.sharing.title, systemImage: MacSettingsTab.sharing.systemImage)
+                .accessibilityIdentifier(AX.Settings.tab(MacSettingsTab.sharing.rawValue))
+        }
+        .tag(MacSettingsTab.sharing)
     }
 
     private func pane(_ tab: MacSettingsTab, @ViewBuilder content: () -> some View) -> some View {
@@ -130,6 +163,9 @@ struct MacSettingsWindow: View {
         case .modelSettings, .language: navigator.tab = .recording
         case .attributions: navigator.tab = .about
         case .settings: break
+        case .sharePerson(let id):
+            navigator.tab = .sharing
+            navigator.sharePerson = id
         case .voices:
             selection.sidebar = .voices
             opener.showApp()

@@ -17,7 +17,7 @@ struct LaunchRouteTests {
     @Test func settingsPageNamesAreTheSpecsRawValues() {
         #expect(SettingsPage.allCases.map(\.rawValue)
                 == ["icloud", "alwaysOn", "troubleshooting", "general", "recording", "shortcuts", "claude", "updates", "about",
-                   "summaries"])
+                   "summaries", "sharing"])
     }
 
     /// Settings → Summaries (M14): the iPhone's root (the section is on it), the Mac's Summaries tab.
@@ -25,6 +25,14 @@ struct LaunchRouteTests {
         #expect(LaunchRoute("settings:summaries") == .settingsPage(.summaries))
         let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "settings:summaries"])
         #expect(config.route == .settingsPage(.summaries))
+    }
+
+    /// Settings → Sharing (M22): the iPhone's Sharing page, the Mac's Sharing tab.
+    @Test func settingsSharingOpensTheSharingPage() {
+        #expect(LaunchRoute("settings:sharing") == .settingsPage(.sharing))
+        let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "settings:sharing"])
+        #expect(config.route == .settingsPage(.sharing))
+        #expect(LaunchRoute("settings:Sharing") == nil)
     }
 
     @Test(arguments: ["settings:nowhere", "settings:iCloud", "settings:alwayson", "settings:icloud:extra"])
