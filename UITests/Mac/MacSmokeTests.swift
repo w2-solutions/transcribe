@@ -76,7 +76,8 @@ final class MacSmokeTests: FlowTestCase {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Mac.main, timeout: 20)
         let control = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
-        Wait.label(control, equals: "Start recording")
+        // Its label; `Wait.label` would read its value on the Mac, the default source ("Microphone").
+        Wait.until(control, "label == %@", "Start recording")
         app.chooseFromPlainMenu(AX.Mac.toolbarRecordMenu, item: "Microphone",
                                 id: AX.Mac.toolbarRecordSource("microphone"))
         // Choosing a source records with it.
