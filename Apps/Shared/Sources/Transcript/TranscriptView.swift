@@ -188,11 +188,11 @@ struct TranscriptView: View {
                                        if let next = afterChat { afterChat = nil; next() }
                                    },
                                    onOpenSettings: openSummariesSettings,
-                                   ensureChat: { ensureChat(recording) }))
+                                   ensureChat: { ensureChat(recording, state) }))
         // A launch route asked for this transcript's chat (`chat:<ref>`, iPhone): it opens once the transcript is
         // ready (now, or when its processing ends).
         .onChange(of: router.chatRequest, initial: true) { _, _ in
-            takeChatRequest(recording, ready: !isProcessingLayout)
+            takeChatRequest(recording, state, ready: !isProcessingLayout)
         }
         // Processed again (Try again on a failed recording): the chat read the transcript as it was, so it goes, and
         // the panel closes (the chat shows on the ready layout only). Back to ready, a new chat is made when the
@@ -203,7 +203,7 @@ struct TranscriptView: View {
         }
         .onChange(of: isProcessingLayout) { _, processing in
             // A sheet opened in that brief "ready" waits out the hold (it shows on the ready layout only).
-            if !processing { takeChatRequest(recording, ready: true) }
+            if !processing { takeChatRequest(recording, state, ready: true) }
         }
         #if os(macOS)
         // View → Show Chat / Hide Chat (⌘J) is enabled exactly when the toolbar's Chat shows, without the menu bar
@@ -482,7 +482,7 @@ struct TranscriptView: View {
         if offersChat(state, processing: processing) {
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    toggleChat(recording)
+                    toggleChat(recording, state)
                 } label: {
                     Label(SummaryCopy.chatToolbar, systemImage: "bubble.left.and.text.bubble.right")
                 }
@@ -516,7 +516,7 @@ struct TranscriptView: View {
                 summaryRecording: processing ? nil : recording,
                 // Chat about this recording: the ready layout with turns (none for no speech). It opens the panel
                 // even when chat can't run here, which then says why.
-                onChat: offersChat(state, processing: processing) ? { openChat(recording) } : nil,
+                onChat: offersChat(state, processing: processing) ? { openChat(recording, state) } : nil,
                 canDelete: recording.stage != .capturing,
                 onDelete: { afterClosingChat { isConfirmingDelete = true } })
             .tint(DS.Colour.ink)
@@ -882,10 +882,10 @@ struct TranscriptView: View {
     }
 
     /// Opens the chat `chat:<ref>` asked for, once this transcript is ready; the request is used then.
-    private func takeChatRequest(_ recording: Recording, ready: Bool) {
+    private func takeChatRequest(_ recording: Recording, _ state: TranscriptViewState, ready: Bool) {
         guard router.chatRequest == recordingID, ready else { return }
         router.chatRequest = nil
-        openChat(recording)
+        openChat(recording, state)
     }
 
     /// Ends the chat and closes its panel (the Mac's inspector closes by itself on the processing layout, and stays
@@ -896,23 +896,26 @@ struct TranscriptView: View {
         showsChat = false
     }
 
-    /// Makes the chat once, when its panel first shows, with the provider this device uses now.
-    private func ensureChat(_ recording: Recording) {
+    /// Makes the chat once, when its panel first shows, with the provider this device uses now. Only stored values
+    /// are read here, and the turns decoded already tell whether there is text: the chat builds its lines and index
+    /// off the main actor when it prepares (F1).
+    private func ensureChat(_ recording: Recording, _ state: TranscriptViewState) {
         guard chat == nil, let providers = env.providers else { return }
-        chat = TranscriptChat(recording: recording, provider: providers.current, jobs: env.summaries)
+        chat = TranscriptChat(recording: recording, turns: state.turns, provider: providers.current,
+                              jobs: env.summaries)
     }
 
     /// ⋯ Chat about this recording, the Summary section's button and `chat:<ref>`: the sheet (iPhone) or the
     /// inspector (Mac).
-    private func openChat(_ recording: Recording) {
-        ensureChat(recording)
+    private func openChat(_ recording: Recording, _ state: TranscriptViewState) {
+        ensureChat(recording, state)
         if let macChatPresented { macChatPresented.wrappedValue = true } else { showsChat = true }
     }
 
     /// The Mac's toolbar Chat: shows or hides the inspector.
-    private func toggleChat(_ recording: Recording) {
-        guard let macChatPresented else { openChat(recording); return }
-        if macChatPresented.wrappedValue { macChatPresented.wrappedValue = false } else { openChat(recording) }
+    private func toggleChat(_ recording: Recording, _ state: TranscriptViewState) {
+        guard let macChatPresented else { openChat(recording, state); return }
+        if macChatPresented.wrappedValue { macChatPresented.wrappedValue = false } else { openChat(recording, state) }
     }
 
     /// The iPhone's chat button at the foot of the Summary section: only when chat can run for this transcript (the
@@ -924,7 +927,7 @@ struct TranscriptView: View {
         // The same input the chat reads (filler-only turns have no text), from the turns decoded already.
         let availability = TranscriptChat.availability(recording: recording, turns: state.turns,
                                                        provider: providers.current)
-        return availability == .available ? { openChat(recording) } : nil
+        return availability == .available ? { openChat(recording, state) } : nil
         #else
         return nil
         #endif

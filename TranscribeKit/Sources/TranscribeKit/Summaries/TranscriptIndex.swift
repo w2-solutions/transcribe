@@ -56,16 +56,45 @@ public struct ChatTranscript: Sendable, Equatable {
         }
     }
 
-    /// A stored recording's transcript, its speakers named as the summary inputs name them.
-    @MainActor public static func make(_ r: Recording) -> ChatTranscript {
-        let names = SummaryInputs.names(r)
-        let turns = (r.transcript?.turns ?? []).map { turn in
+    /// What a stored recording's chat transcript is made from, read on the main actor without decoding anything (F1,
+    /// as the summary inputs' `SummaryInputs.Source`): the recording's stored values, its transcript's JSON and each
+    /// speaker's printed name by key. `make(_:)` on it decodes and renders anywhere, so a chat builds its lines and
+    /// its index off the main actor.
+    public struct Source: Sendable, Equatable {
+        public var id: String
+        public var title: String
+        public var date: Date
+        public var duration: TimeInterval
+        public var transcriptData: Data?
+        /// The pinned language (ISO 639-1), or nil when automatic.
+        public var language: String?
+        /// The printed name of each speaker key (`SummaryInputs.names`).
+        public var names: [String: String]
+    }
+
+    /// The cheap part: a stored recording's values and its speakers' names; nothing is decoded.
+    @MainActor public static func source(_ r: Recording) -> Source {
+        Source(id: r.id.uuidString, title: r.displayTitle, date: r.createdAt, duration: r.duration,
+               transcriptData: r.transcriptData, language: r.languageRaw, names: SummaryInputs.names(r))
+    }
+
+    /// The expensive part (the transcript's JSON decoded, every turn's filler words removed), callable off the main
+    /// actor: the transcript, its speakers named as the summary inputs name them.
+    public static func make(_ source: Source) -> ChatTranscript {
+        let document = source.transcriptData.flatMap { try? TranscriptDocument.decode($0) }
+        let turns = (document?.turns ?? []).map { turn in
             (start: turn.range.start, end: Optional(turn.range.end),
-             speaker: turn.effectiveSpeakerKey.flatMap { names[$0] } ?? SummaryInputs.unknownSpeakerName,
+             speaker: turn.effectiveSpeakerKey.flatMap { source.names[$0] } ?? SummaryInputs.unknownSpeakerName,
              text: turn.text)
         }
-        return ChatTranscript(id: r.id.uuidString, title: r.displayTitle, date: r.createdAt, duration: r.duration,
-                              lines: lines(turns: turns), language: r.languageRaw)
+        return ChatTranscript(id: source.id, title: source.title, date: source.date, duration: source.duration,
+                              lines: lines(turns: turns), language: source.language)
+    }
+
+    /// A stored recording's transcript, its speakers named as the summary inputs name them (on the main actor: tests;
+    /// a chat builds it off the main actor from `source(_:)`).
+    @MainActor public static func make(_ r: Recording) -> ChatTranscript {
+        make(source(r))
     }
 
     public var isEmpty: Bool { lines.isEmpty }

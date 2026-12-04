@@ -69,9 +69,27 @@ public final class TranscriptChat {
 
     /// `provider` is the one this device uses for this transcript (`LanguageProviders.current`; a shared copy's
     /// chat uses `onDevice`). `summary` gives its overview to a long transcript's instructions when it is ready.
-    public init(transcript: ChatTranscript, summary: RecordingSummary?, provider: any LanguageProviding,
-                jobs: SummaryJobs?) {
-        engine = ChatEngine(transcript: transcript,
+    /// The transcript's index is built off the main actor when the chat first prepares or answers (F1).
+    public convenience init(transcript: ChatTranscript, summary: RecordingSummary?, provider: any LanguageProviding,
+                            jobs: SummaryJobs?) {
+        self.init(input: .transcript(transcript), hasText: !transcript.isEmpty, summary: summary, provider: provider,
+                  jobs: jobs)
+    }
+
+    /// A stored recording's chat. Only stored values are read here (`ChatTranscript.source`); the transcript is
+    /// decoded, its lines made and its index built off the main actor when the chat first prepares or answers (F1).
+    /// `turns`: the recording's turns when the caller has decoded them already (the transcript screen), which tell
+    /// whether there is any text; nil decodes them here.
+    public convenience init(recording r: Recording, turns: [Turn]? = nil, provider: any LanguageProviding,
+                            jobs: SummaryJobs?) {
+        let turns = turns ?? r.transcript?.turns ?? []
+        self.init(input: .source(ChatTranscript.source(r)), hasText: ChatTranscript.hasText(turns.lazy.map(\.text)),
+                  summary: r.storedSummary.summary, provider: provider, jobs: jobs)
+    }
+
+    private init(input: ChatEngine.Input, hasText: Bool, summary: RecordingSummary?, provider: any LanguageProviding,
+                 jobs: SummaryJobs?) {
+        engine = ChatEngine(input: input, hasText: hasText,
                             overview: summary.flatMap { $0.status == .ready && !$0.overview.isEmpty ? $0.overview : nil },
                             provider: provider)
         self.jobs = jobs
@@ -84,24 +102,26 @@ public final class TranscriptChat {
         releaseHold()
     }
 
-    /// A stored recording's chat.
-    public convenience init(recording r: Recording, provider: any LanguageProviding, jobs: SummaryJobs?) {
-        self.init(transcript: ChatTranscript.make(r), summary: r.storedSummary.summary, provider: provider, jobs: jobs)
-    }
-
     /// Looks at the provider's availability again (the panel calls it when `LanguageProviders.availabilityRevision`
     /// moves). A chat that became unavailable keeps its messages.
     public func refreshAvailability() {
         availability = Self.availability(of: engine)
     }
 
-    /// Builds the session and loads the model ahead of the first question. Safe to call more than once; a question
-    /// asked meanwhile waits for it.
+    /// Builds the transcript's index (off the main actor) and the session, and loads the model, ahead of the first
+    /// question. Safe to call more than once; a question asked meanwhile waits for it.
+    ///
+    /// Preparing is model work (prewarm, token counts), so it counts as a chat for the summary jobs as an answer does
+    /// (F1): `chatStarted()` before, `chatEnded()` when the work ends however it ends (done, failed, cancelled, or the
+    /// chat dropped). A chat already prepared holds nothing.
     public func prepare() async {
         guard availability == .available else { return }
         let previous = engineTask
         let engine = engine
+        let jobs = engine.session == nil ? jobs : nil
+        jobs?.chatStarted()
         let task = Task { [weak self] in
+            defer { jobs?.chatEnded() }
             await previous?.value
             do { try await engine.prepare() } catch { self?.noteUnavailable(error) }
         }
@@ -165,8 +185,7 @@ public final class TranscriptChat {
     // MARK: Private
 
     private static func availability(of engine: ChatEngine) -> Availability {
-        availability(hasText: !engine.transcript.isEmpty, language: engine.transcript.language,
-                     provider: engine.provider)
+        availability(hasText: engine.hasText, language: engine.language, provider: engine.provider)
     }
 
     /// Whether a stored recording can be chatted about with `provider`, without making a chat: the same answer
@@ -252,10 +271,39 @@ final class ChatEngine {
 
     enum Mode: Equatable { case whole, retrieval }
 
-    let transcript: ChatTranscript
+    /// What the chat is made from: a transcript already made (tests, a shared copy), or a stored recording's values.
+    enum Input: Sendable {
+        case transcript(ChatTranscript)
+        case source(ChatTranscript.Source)
+    }
+
+    /// What the chat reads, built off the main actor (F1): the transcript's lines, their index and the instructions
+    /// that hold the whole transcript.
+    struct Content: Sendable {
+        let transcript: ChatTranscript
+        let index: TranscriptIndex
+        let wholeInstructions: String
+
+        init(_ input: Input) {
+            switch input {
+            case .transcript(let t): transcript = t
+            case .source(let source): transcript = ChatTranscript.make(source)
+            }
+            index = TranscriptIndex(transcript)
+            wholeInstructions = ChatPrompts.wholeInstructions(transcript)
+        }
+    }
+
+    let input: Input
+    /// Whether the transcript has any words (a chat without is `.noText`), known before it is built.
+    let hasText: Bool
     let overview: String?
     let provider: any LanguageProviding
-    let index: TranscriptIndex
+    /// Built at the first `prepare()` or answer (`load()`).
+    private(set) var content: Content?
+    private var loading: Task<Content, Never>?
+    /// Tests: runs where the transcript and its index are built (off the main actor), just before they are.
+    var beforeBuilding: (@Sendable () -> Void)?
 
     private(set) var session: (any ChatSessioning)?
     private(set) var mode: Mode?
@@ -270,17 +318,49 @@ final class ChatEngine {
     var needsRebuild = false
     private var instructions = ""
 
-    init(transcript: ChatTranscript, overview: String?, provider: any LanguageProviding) {
-        self.transcript = transcript
+    init(input: Input, hasText: Bool, overview: String?, provider: any LanguageProviding) {
+        self.input = input
+        self.hasText = hasText
         self.overview = overview
         self.provider = provider
-        index = TranscriptIndex(transcript)
+    }
+
+    /// The pinned language (ISO 639-1), or nil when automatic.
+    var language: String? {
+        switch input {
+        case .transcript(let t): t.language
+        case .source(let source): source.language
+        }
     }
 
     func reset() {
         session = nil
         exchanges = []
         needsRebuild = false
+    }
+
+    /// The transcript, its index and the whole-transcript instructions, built once, off the main actor. A cancelled
+    /// caller still keeps what was built.
+    @discardableResult
+    func load() async throws -> Content {
+        if let content { return content }
+        let task: Task<Content, Never>
+        if let loading {
+            task = loading
+        } else {
+            let input = input
+            let before = beforeBuilding
+            task = Task.detached {
+                before?()
+                return Content(input)
+            }
+            loading = task
+        }
+        let built = await task.value
+        content = built
+        loading = nil
+        try Task.checkCancellation()
+        return built
     }
 
     /// Chooses the mode (once) and builds the session, prewarmed.
@@ -320,7 +400,9 @@ final class ChatEngine {
             try Task.checkCancellation()
             session = try makeSession(mode: mode, history: carried)
         } else {
-            let whole = ChatPrompts.wholeInstructions(transcript)
+            let content = try await load()
+            let transcript = content.transcript
+            let whole = content.wholeInstructions
             let candidate = try provider.chatSession(instructions: whole, toolbox: nil, history: [])
             let held = try await candidate.transcriptTokens()
             try Task.checkCancellation()
@@ -333,7 +415,7 @@ final class ChatEngine {
             } else {
                 mode = .retrieval
                 instructions = ChatPrompts.retrievalInstructions(transcript, overview: overview)
-                toolbox = TranscriptToolbox(index: index)
+                toolbox = TranscriptToolbox(index: content.index)
                 session = try makeSession(mode: .retrieval, history: [])
             }
         }
@@ -384,6 +466,7 @@ final class ChatEngine {
         guard let session, let budget else { throw LanguageError.unavailable(.notSetUp) }
         var passages: String?
         if mode == .retrieval, let toolbox {
+            let index = toolbox.index
             toolbox.startTurn(budget: budget.retrieval)
             let found = index.search(question)
             if !found.isEmpty {

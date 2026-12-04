@@ -150,6 +150,7 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envSummaries = "TRANSCRIBE_SUMMARIES"        // off (fake engine and UI tests only)
     public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
     public static let envCompletingHold = "TRANSCRIBE_COMPLETING_HOLD" // seconds, 1–30 (UI tests only)
+    public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -254,6 +255,10 @@ public struct LaunchConfig: Sendable, Equatable {
     /// "completing" hold, 0.8 s without this) (`TRANSCRIBE_COMPLETING_HOLD`, 1–30, else ignored). UI tests only:
     /// `SummaryFlowTests.testNoSectionWhileProcessing` needs the hold long enough to look at (M14 review).
     public var completingHold: Int?
+    /// How long, in seconds, a toast shows (2 s without this) (`TRANSCRIBE_TOAST_HOLD`, 1–30, else ignored). UI tests
+    /// only: a test that reads a toast after a tap whose idle wait can outlast 2 s on a slow simulator (F1,
+    /// `SummaryFlowTests.testCopySummaryFromTheCopyMenu`). Real users always get 2 s.
+    public var toastHold: Int?
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -288,6 +293,9 @@ public struct LaunchConfig: Sendable, Equatable {
         alwaysOnBuffer = alwaysOn.buffer
         summariesOff = testRun && Self.trimmed(environment[Self.envSummaries])?.lowercased() == "off"
         completingHold = uiTesting ? Self.trimmed(environment[Self.envCompletingHold]).flatMap { Int($0) }.flatMap {
+            (1...30).contains($0) ? $0 : nil
+        } : nil
+        toastHold = uiTesting ? Self.trimmed(environment[Self.envToastHold]).flatMap { Int($0) }.flatMap {
             (1...30).contains($0) ? $0 : nil
         } : nil
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil

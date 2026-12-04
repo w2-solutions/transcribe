@@ -16,10 +16,11 @@ final class SummaryFlowTests: FlowTestCase {
     static let fakeTitle = "Conversation summary"
 
     @MainActor private func launch(card: Int, llm: String? = nil, summaries: String? = nil, seed: String = "summaries",
-                                   sync: String? = nil) -> XCUIApplication {
+                                   sync: String? = nil, toastHold: Int? = nil) -> XCUIApplication {
         var environment: [String: String] = [:]
         if let llm { environment["TRANSCRIBE_LLM"] = llm }
         if let summaries { environment["TRANSCRIBE_SUMMARIES"] = summaries }
+        if let toastHold { environment["TRANSCRIBE_TOAST_HOLD"] = String(toastHold) }
         let app = UITestApp.launch(seed: seed, route: "transcript:\(card)", sync: sync, extraEnvironment: environment)
         app.waitFor(AX.Transcript.screen, timeout: 20)
         return app
@@ -276,13 +277,15 @@ final class SummaryFlowTests: FlowTestCase {
     /// The Copy menu's Copy summary: the toast, and the title then the summary on the clipboard (read by pasting into
     /// the Library's search field).
     @MainActor func testCopySummaryFromTheCopyMenu() {
-        let app = launch(card: Card.a)
+        // The toast shows for 2 s, and the tap's idle wait plus the first look took 1.6 to 2 s on a simulator clone
+        // (F1, 2026-12-04: the read sometimes began after the toast had gone and failed with "Failed to get matching
+        // snapshot"), so this launch holds toasts 10 s (`TRANSCRIBE_TOAST_HOLD`, UI tests only).
+        let app = launch(card: Card.a, toastHold: 10)
         Wait.value(section(app), equals: "ready")
         app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
         let copy = app.waitFor(AX.Transcript.CopyMenu.summary, timeout: 5)
         Wait.label(copy, equals: "Copy summary")
         copy.press()
-        // The toast shows for 2 s: read it without first waiting for it on its own.
         Wait.label(app.element(AX.Transcript.copiedToast), equals: "Summary copied", timeout: 5)
 
         app.goBack()

@@ -199,6 +199,22 @@ struct LaunchConfigTests {
         }
     }
 
+    /// `TRANSCRIBE_TOAST_HOLD` (F1): whole seconds 1–30, read only with `-uiTesting`, so real users always get 2 s.
+    @Test func toastHoldHook() {
+        #expect(LaunchConfig.envToastHold == "TRANSCRIBE_TOAST_HOLD")
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [:]).toastHold == nil)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_TOAST_HOLD": " 10 "]).toastHold == 10)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_TOAST_HOLD": "30"]).toastHold == 30)
+        for bad in ["", "0", "31", "-1", "1.5", "long"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_TOAST_HOLD": bad]).toastHold == nil,
+                    "\(bad)")
+        }
+        for args in [[], ["-useFakeEngine"]] {
+            #expect(LaunchConfig(arguments: args, environment: ["TRANSCRIBE_TOAST_HOLD": "10"]).toastHold == nil,
+                    "\(args)")
+        }
+    }
+
     /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only
     /// with the fake engine or `-uiTesting`; the summarizer state is played by the fake model, `TRANSCRIBE_LLM` winning.
     @Test func summaryHooks() {

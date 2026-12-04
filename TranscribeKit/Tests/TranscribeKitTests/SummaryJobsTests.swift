@@ -268,6 +268,38 @@ struct SummaryJobsTests {
         #expect(s.jobs.jobsRun == 1, "the job carried on; it was never restarted")
     }
 
+    /// A chat preparing (prewarm, token counts) counts as a chat (F1, the M16 review's carry-over): no automatic job
+    /// starts while its model work is in flight, and the job runs when the prepare ends, with no other trigger.
+    @Test(.timeLimit(.minutes(10))) func aChatPreparingHoldsAutomaticJobsUntilItEnds() async throws {
+        let s = try SummaryApp()
+        defer { s.cleanUp() }
+        await s.launch()
+        let gate = s.provider.chatCountGate
+        gate.close()
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: s.provider, jobs: s.jobs)
+        let preparing = Task { await chat.prepare() }
+        #expect(await wp3WaitFor(.seconds(600)) { gate.waiting == 1 }, "the prepare measures the session")
+        #expect(s.jobs.chatsResponding == 1)
+        let id = try s.record()
+        func lookedAgain(_ checks: Int) -> Bool {
+            s.jobs.holdChecks > checks && (s.jobs.loopTask == nil || s.jobs.current != nil)
+        }
+        let checks = s.jobs.holdChecks
+        s.jobs.pump()
+        #expect(await wp3WaitFor(.seconds(60)) { (try? s.jobs.status(of: s.recording(id))) == .held(.busy) },
+                "\(s.diagnostics())")
+        #expect(await wp3WaitFor(.seconds(600)) { lookedAgain(checks) }, "\(s.diagnostics())")
+        #expect(s.jobs.current == nil, "no job starts while a chat prepares")
+        #expect(await s.generator.requests.isEmpty, "no call while a chat prepares")
+        // The prepare ends: the job runs with no pump, drain or other trigger.
+        gate.open()
+        await preparing.value
+        #expect(s.jobs.chatsResponding == 0)
+        #expect(chat.engine.session != nil)
+        #expect(await wp3WaitFor(.seconds(600)) { (try? s.recording(id).summaryData) != nil }, "\(s.diagnostics())")
+        #expect(s.jobs.failures.isEmpty)
+    }
+
     @Test func neverTakesTheExclusiveEngine() async throws {
         let s = try SummaryApp()
         defer { s.cleanUp() }

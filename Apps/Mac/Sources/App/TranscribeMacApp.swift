@@ -245,6 +245,7 @@ private struct SceneEnvironment: ViewModifier {
             .environment(shortcuts.opener)
             .environment(shortcuts.starter)
             .environment(shortcuts.navigator)
+            .environment(\.toastDuration, env.config.toastHold.map { .seconds($0) } ?? .seconds(2))
             .modelContainer(env.container)
             .tint(DS.Colour.accent)
             .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)

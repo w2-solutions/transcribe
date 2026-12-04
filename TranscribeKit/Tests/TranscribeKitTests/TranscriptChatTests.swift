@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import Synchronization
 import Testing
 import TranscribeCore
 @testable import TranscribeFakes
@@ -429,6 +430,108 @@ import TranscribeCore
         #expect(jobs.chatsResponding == 0)
     }
 
+    /// Preparing is model work, so it holds the summary jobs as an answer does (F1, the M16 review's carry-over): the
+    /// hold is up while `prepare()` runs and down when it ends, done, cancelled (the panel went; a dropped chat's
+    /// prepare is cancelled the same way) or failed; a chat already prepared holds nothing. (`SummaryJobsTests.aChatPreparingHoldsAutomaticJobsUntilItEnds` shows a job waiting for it.)
+    @Test func preparingHoldsTheSummaryJobsOnEveryPath() async throws {
+        let app = try SummaryApp(provider: Self.provider())
+        defer { app.cleanUp() }
+        let jobs = app.jobs
+        let gate = app.provider.chatCountGate
+
+        // Done.
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: app.provider, jobs: jobs)
+        gate.close()
+        let preparing = Task { await chat.prepare() }
+        #expect(await wp3WaitFor(.seconds(600)) { gate.waiting == 1 }, "the model work is in flight")
+        #expect(jobs.chatsResponding == 1)
+        gate.open()
+        await preparing.value
+        #expect(jobs.chatsResponding == 0)
+        #expect(chat.engine.session != nil)
+        // Prepared already: no hold, no second session.
+        gate.close()
+        let again = Task { await chat.prepare() }
+        #expect(jobs.chatsResponding == 0)
+        await again.value
+        gate.open()
+        #expect(jobs.chatsResponding == 0)
+        #expect(app.provider.chatSessions.count == 1)
+
+        // Cancelled (the panel went) while the model measures: released once the work ends; no session is kept.
+        let cancelled = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: app.provider, jobs: jobs)
+        gate.close()
+        let leaving = Task { await cancelled.prepare() }
+        #expect(await wp3WaitFor(.seconds(600)) { gate.waiting == 1 })
+        #expect(jobs.chatsResponding == 1)
+        leaving.cancel()
+        gate.open()
+        await leaving.value
+        #expect(await wp3WaitFor(.seconds(600)) { jobs.chatsResponding == 0 })
+        #expect(cancelled.engine.session == nil)
+
+        // Failed: the model went away after the chat was made.
+        let failing = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: app.provider, jobs: jobs)
+        app.provider.setAvailability(.unavailable(.modelNotReady))
+        await failing.prepare()
+        #expect(jobs.chatsResponding == 0)
+        #expect(failing.availability == .unavailable(.modelNotReady))
+        app.provider.setAvailability(.available)
+    }
+
+    /// A chat reads only stored values on the main actor: the transcript is decoded, its lines made and its index
+    /// built off it when the chat first prepares (F1, the M16 review's carry-over, in the style of
+    /// `SummaryJobsTests.viewStatusNeverHashesOnTheMainActor`). Making the chat builds nothing; while the build is held
+    /// the main actor goes on (this test's own waits run on it); the build ran off the main thread; the result is what
+    /// `ChatTranscript.make` makes, and the session holds it. Checked to fail with the build on the main actor.
+    @Test func theTranscriptAndItsIndexAreBuiltOffTheMainActor() async throws {
+        let app = try SummaryApp(provider: Self.provider())
+        defer { app.cleanUp() }
+        let id = try app.record()
+        let r = try app.recording(id)
+        let turns = try #require(r.transcript?.turns)
+
+        let chat = TranscriptChat(recording: r, turns: turns, provider: app.provider, jobs: app.jobs)
+        #expect(chat.availability == .available)
+        #expect(chat.engine.content == nil, "nothing built while the chat is made")
+        guard case .source(let source) = chat.engine.input else {
+            Issue.record("the chat was made from a transcript built on the main actor")
+            return
+        }
+        #expect(source == ChatTranscript.source(r))
+        // The hook runs where the build runs, and holds it (at most 30 s, so a build on the main actor fails rather
+        // than hangs).
+        let held = DispatchSemaphore(value: 0)
+        let onMainThread = Mutex<[Bool]>([])
+        chat.engine.beforeBuilding = {
+            onMainThread.withLock { $0.append(Self.isMainThread()) }
+            _ = held.wait(timeout: .now() + 30)
+        }
+        let preparing = Task { await chat.prepare() }
+        #expect(await wp3WaitFor(.seconds(600)) { onMainThread.withLock { $0.count } == 1 })
+        // The main actor goes on while the build is held (this test runs on it).
+        #expect(chat.engine.content == nil)
+        #expect(app.provider.chatSessions.isEmpty)
+        #expect(chat.availability == .available)
+        held.signal()
+        await preparing.value
+        #expect(onMainThread.withLock { $0 } == [false], "built once, off the main thread")
+        let content = try #require(chat.engine.content)
+        #expect(content.transcript == ChatTranscript.make(r))
+        #expect(content.transcript.lines.first?.speaker == "Liam")
+        #expect(content.index.passages == TranscriptIndex(ChatTranscript.make(r)).passages)
+        #expect(app.provider.chatSessions.first?.instructions == ChatPrompts.wholeInstructions(content.transcript))
+
+        // A question asked before any prepare builds it off the main actor too.
+        let direct = TranscriptChat(recording: r, turns: turns, provider: app.provider, jobs: nil)
+        direct.engine.beforeBuilding = { onMainThread.withLock { $0.append(Self.isMainThread()) } }
+        await Self.ask(direct, "What was tested?")
+        #expect(direct.messages.last?.status == .done)
+        #expect(onMainThread.withLock { $0 } == [false, false])
+    }
+
+    nonisolated static func isMainThread() -> Bool { Thread.isMainThread }
+
     @Test func nothingPersisted() async throws {
         let app = try SummaryApp(provider: Self.provider())
         let id = try app.record()
@@ -443,7 +546,7 @@ import TranscribeCore
         await Self.ask(chat, "What was tested?")
         await Self.ask(chat, "Who said thanks?")
         #expect(chat.messages.count == 4 && chat.messages.allSatisfy { $0.status == .done })
-        #expect(chat.engine.transcript.lines.first?.speaker == "Liam")
+        #expect(chat.engine.content?.transcript.lines.first?.speaker == "Liam")
         chat.reset()
 
         #expect(saves.saves == 0)
