@@ -7,8 +7,9 @@ import XCTest
 /// chips, Group by tag with collapsible sections, and the tag picker on ⌘T. Labels read a tag's title; its emoji is
 /// checked in the emoji picker.
 final class MacLibraryTests: FlowTestCase {
-    @MainActor private func launchLibrary() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "library")
+    /// `summaries` off: an untitled recording then shows its date, not an automatic title made at launch (F2).
+    @MainActor private func launchLibrary(summaries: Bool = true) -> XCUIApplication {
+        let app = UITestApp.launch(seed: "library", extraEnvironment: summaries ? [:] : ["TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Mac.main, timeout: 20)
         app.waitFor(AX.Library.card(2))
         return app
@@ -393,7 +394,8 @@ final class MacLibraryTests: FlowTestCase {
 
     /// A row's Rename… starts the inline title edit on its transcript (round 2, D1), with no alert.
     @MainActor func testRowRenameEditsTheTitleInPlace() {
-        let app = launchLibrary()
+        // Automatic summaries off: with them on, the fake model titles C at launch, so it is not found by its date.
+        let app = launchLibrary(summaries: false)
         app.contextMenu(on: app.element(AX.Library.card(1)), choose: ["Rename…"])
         let field = app.waitFor(AX.Transcript.titleField)
         Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
