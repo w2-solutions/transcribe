@@ -58,8 +58,10 @@ struct SummarySection: View {
                 .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .macStateProbe(AX.Transcript.Summary.state, value: model.slug)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(SummaryCopy.sectionTitle)
+        // Read by the iPhone UI tests; on the Mac a group publishes no value, so they read `Summary.state`.
         .accessibilityValue(model.slug)
         .accessibilityIdentifier(AX.Transcript.Summary.section)
     }
@@ -183,6 +185,8 @@ struct SummarySection: View {
                     }
                     .font(DS.Typo.cardBody)
                     .accessibilityElement(children: .combine)
+                    // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
+                    .accessibilityLabel(Text(item))
                     .accessibilityIdentifier(id(i))
                 }
             }

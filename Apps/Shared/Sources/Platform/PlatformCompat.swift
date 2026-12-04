@@ -10,6 +10,38 @@ import TranscribeFluid
 /// iOS-only SwiftUI modifiers and values, wrapped so the shared views compile for both apps.
 /// On iOS every helper expands to exactly the modifier it replaces; the macOS branches arrive with the Mac app.
 extension View {
+    /// Mac: gives a one-element row (`.accessibilityElement(children: .ignore)`) the static text role. Without a role
+    /// SwiftUI on macOS makes it AXUnknown with no frame and publishes no value (XCUITest read "" and an infinite
+    /// frame for a chat question); with it the row is a static text whose label is its text and whose value is its
+    /// value, as on iOS (F2, 2026-12-04). It does nothing for a `.contain` container, which stays a group: see
+    /// `macStateProbe`. iOS: unchanged.
+    func staticTextOnMac() -> some View {
+        #if os(macOS)
+        accessibilityAddTraits(.isStaticText)
+        #else
+        self
+        #endif
+    }
+
+    /// Mac Debug builds: a 1 pt static text over the view's top leading corner whose value is `value`, under `id`, for
+    /// the UI tests to read a container's state. A container (`.accessibilityElement(children: .contain)`) is an
+    /// AXGroup on the Mac, and SwiftUI publishes no value for a group, whatever its traits (F2, 2026-12-04). Not in
+    /// Release builds, and nothing on iOS, where the container's own value reaches XCUITest.
+    func macStateProbe(_ id: String, value: String) -> some View {
+        #if os(macOS) && DEBUG
+        overlay(alignment: .topLeading) {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .accessibilityElement()
+                .accessibilityAddTraits(.isStaticText)
+                .accessibilityIdentifier(id)
+                .accessibilityValue(value)
+        }
+        #else
+        self
+        #endif
+    }
+
     /// iOS: `.navigationBarTitleDisplayMode(.inline)`.
     func inlineNavigationTitle() -> some View {
         #if os(iOS)

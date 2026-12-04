@@ -304,7 +304,9 @@ private struct ChatMessageRow: View, Equatable {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(message.text)
             .accessibilityValue(Self.slug(message))
+            .staticTextOnMac()
             .accessibilityIdentifier(AX.Chat.message(index))
+            .macStateProbe(AX.Chat.messageState(index), value: Self.slug(message))
         case .answer:
             answer
         }
@@ -343,11 +345,14 @@ private struct ChatMessageRow: View, Equatable {
         .accessibilityLabel(message.text.isEmpty ? (status ?? SummaryCopy.answering) : message.text)
         .accessibilityValue(Self.slug(message))
         .accessibilityHint(message.text.isEmpty ? "" : (status ?? ""))
+        .staticTextOnMac()
         .accessibilityIdentifier(AX.Chat.message(index))
         if message.status == .streaming {
             row.accessibilityAddTraits(.updatesFrequently)
+                .macStateProbe(AX.Chat.messageState(index), value: Self.slug(message))
         } else {
             row
+                .macStateProbe(AX.Chat.messageState(index), value: Self.slug(message))
         }
     }
 

@@ -4,11 +4,13 @@ import XCTest
 /// the toolbar's Chat and View → Show Chat (⌘J) open a trailing inspector beside the transcript; it stays open across
 /// recordings and each recording gets a new chat; Return sends, Esc stops. The `summaries` seed with automatic
 /// summaries off (Library order E, D, A, B, C) and the fake model's fixed answer (`TRANSCRIBE_LLM=lingering`: 3 s a
-/// snapshot).
+/// snapshot). On the Mac a message's text is its `label`, read as such (a question is a static text there, whose
+/// `value` is its slug, so `Wait.label` would read the slug), and its slug is read from `AX.Chat.messageState`: an
+/// answer with times that play is a group, and macOS publishes no value for a group (F2, 2026-12-04).
 final class MacChatTests: FlowTestCase {
     static let answer = "Karan said the supplier quote comes on Friday [0:04]. Liam agreed to send the drawings [0:12]."
     /// A part of the answer while it streams, never the whole of it (still `answering` for 3 s once complete).
-    static let partialAnswer = "value == 'answering' AND label BEGINSWITH 'Karan' AND label != %@ AND %@ BEGINSWITH label"
+    static let partialAnswer = "label BEGINSWITH 'Karan' AND label != %@ AND %@ BEGINSWITH label"
 
     @MainActor private func launch(route: String, llm: String? = nil, seed: String = "summaries") -> XCUIApplication {
         var environment = ["TRANSCRIBE_SUMMARIES": "off"]
@@ -49,11 +51,11 @@ final class MacChatTests: FlowTestCase {
         Wait.value(field, equals: "What was decided?\nAnd who said it?")
         field.typeKey(.return, modifierFlags: [])
         let question = app.waitFor(AX.Chat.message(0))
-        Wait.value(question, equals: "user")
-        Wait.label(question, equals: "What was decided?\nAnd who said it?")
+        Wait.value(app.waitFor(AX.Chat.messageState(0)), equals: "user")
+        Wait.until(question, "label == %@", "What was decided?\nAnd who said it?")
         let answer = app.waitFor(AX.Chat.message(1))
-        Wait.value(answer, equals: "answer", timeout: 15)
-        Wait.label(answer, equals: Self.answer)
+        Wait.value(app.waitFor(AX.Chat.messageState(1)), equals: "answer", timeout: 15)
+        Wait.until(answer, "label == %@", Self.answer)
     }
 
     /// Esc stops an answer being made and keeps its part.
@@ -65,8 +67,10 @@ final class MacChatTests: FlowTestCase {
         field.typeKey(.return, modifierFlags: [])
         let answer = app.waitFor(AX.Chat.message(1))
         Wait.until(answer, Self.partialAnswer, Self.answer, Self.answer, timeout: 15)
+        let state = app.waitFor(AX.Chat.messageState(1))
+        XCTAssertEqual(state.value as? String, "answering", "Still answering while only a part shows")
         app.typeKey(.escape, modifierFlags: [])
-        Wait.value(answer, equals: "stopped")
+        Wait.value(state, equals: "stopped")
         XCTAssertTrue(Self.answer.hasPrefix(answer.label) && answer.label.count < Self.answer.count,
                       "Only the part said before Esc")
         app.waitFor(AX.Chat.send)
@@ -76,7 +80,7 @@ final class MacChatTests: FlowTestCase {
     @MainActor func testTheInspectorStaysOpenAcrossRecordingsWithANewChat() {
         let app = launch(route: "chat:2")
         app.waitFor(AX.Chat.suggestion(0), timeout: 15).click()
-        Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+        Wait.value(app.waitFor(AX.Chat.messageState(1)), equals: "answer", timeout: 15)
         app.openCard(3)
         app.waitFor(AX.Transcript.screen)
         app.waitFor(AX.Chat.panel)

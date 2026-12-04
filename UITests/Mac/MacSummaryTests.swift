@@ -4,7 +4,8 @@ import XCTest
 /// The Summary section on the Mac (`summaries-ui.md`; written and compiled in M14, never run without Liam's OK): the
 /// shared section in the detail column, Copy Summary in the Copy control's menu, and ⋯ Summarise Again. The
 /// `summaries` seed in Library order E, D, A, B, C (`transcript:2` is A: a ready summary made on the Mac, so "Made on
-/// your Mac" does not apply here: the seed's Mac is another Mac, "your other Mac").
+/// your Mac" does not apply here: the seed's Mac is another Mac, "your other Mac"). The section's slug is read from
+/// `Summary.state` (a Debug-only probe inside it): macOS publishes no value for the section, a group (F2).
 final class MacSummaryTests: FlowTestCase {
     private var savedPasteboard: String?
 
@@ -33,8 +34,8 @@ final class MacSummaryTests: FlowTestCase {
     /// Collapsed, then expanded from the header: the lists, the owner and where it was made.
     @MainActor func testSummaryExpandsFromItsHeader() {
         let app = launch(card: 2)
-        let section = app.waitFor(AX.Transcript.Summary.section, timeout: 15)
-        Wait.value(section, equals: "ready")
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         let toggle = app.waitFor(AX.Transcript.Summary.toggle)
         Wait.value(toggle, equals: "Collapsed")
         toggle.click()
@@ -68,9 +69,10 @@ final class MacSummaryTests: FlowTestCase {
     /// on this Mac (the view's own device id, `SummaryJobs.deviceID`; M14 review).
     @MainActor func testSummariseAgainFromTheMoreMenu() {
         let app = launch(card: 2)
-        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
-        Wait.value(app.element(AX.Transcript.Summary.section), equals: "ready", timeout: 30)
+        Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
         Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
         let toggle = app.waitFor(AX.Transcript.Summary.toggle)
         if (toggle.value as? String) != "Expanded" { toggle.click() }
@@ -82,14 +84,15 @@ final class MacSummaryTests: FlowTestCase {
     /// A summary from a newer version: the line, and neither Copy Summary nor Summarise Again.
     @MainActor func testANewerSummaryIsNotShownOrReplaced() {
         let app = launch(card: 0)
-        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "newer")
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "newer")
         Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Update Transcribe to read this summary.")
         app.waitFor(AX.Transcript.moreButton).click()
         app.menuItems.firstMatch.waitForExistence(timeout: 5)
         XCTAssertFalse(app.menuItems["Summarise Again"].exists, "A newer summary is never replaced")
         app.typeKey(.escape, modifierFlags: [])
         // The Copy control's menu (a long press: a click copies) offers no Copy Summary for it.
-        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        app.openPrimaryActionMenu(AX.Transcript.copyButton)
         XCTAssertTrue(app.menuItems["Copy Text Only"].waitForExistence(timeout: 5)
                       || app.element(AX.Transcript.CopyMenu.textOnly).waitForExistence(timeout: 2), "The Copy menu opened")
         XCTAssertFalse(app.menuItems["Copy Summary"].exists, "A summary this build can't read isn't copied")

@@ -197,6 +197,9 @@ enum AX {
         /// slug ("ready", "updating", "stale", "summarising", "declined", "off", "waiting", …).
         enum Summary {
             static let section = "transcript.summary"
+            /// Mac Debug builds only: the section's slug again, on a 1 pt static text inside it. macOS publishes no value
+            /// for a group, so `section`'s value is empty there (F2, 2026-12-04); Mac UI tests read this instead.
+            static let state = "transcript.summary.state"
             /// The header button (only when the summary can expand); value "Collapsed" or "Expanded".
             static let toggle = "transcript.summary.toggle"
             static let overview = "transcript.summary.overview"
@@ -260,6 +263,10 @@ enum AX {
         /// A message: label = its text; value `user`, `answering`, `answer`, `stopped`, `declined`, `cutShort` or
         /// `failed`.
         static func message(_ i: Int) -> String { "chat.message.\(i)" }
+        /// Mac Debug builds only: the message's value again, on a 1 pt static text beside it. An answer with times that
+        /// play is a group on the Mac (its links are children), and macOS publishes no value for a group (F2,
+        /// 2026-12-04); Mac UI tests read every message's value here.
+        static func messageState(_ i: Int) -> String { "chat.message.\(i).state" }
     }
 
     enum Player {   // hard-coded inside TranscribeDesign.PlayerBar — keep in sync
