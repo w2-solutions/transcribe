@@ -38,8 +38,12 @@ public enum SyncSchema {
         public static let ident = "ident", stats = "stats", label = "label", rejected = "rejected"
         // VoiceProfile (meta is shared)
         public static let name = "name", me = "me", auto = "auto", colour = "colour", model = "model"
-        // VoiceSample, VoiceNegative, VoiceGroupLabel, DictationWord, Device
+        // VoiceSample, VoiceNegative, VoiceGroupLabel, DictationWord, Device, ReceivedSummary
         public static let body = "body"
+        // SharePerson (name and meta are shared): the name the person sees
+        public static let sender = "sender"
+        // ShareRule (meta is shared)
+        public static let tagKey = "tagKey", level = "level"
     }
 
     /// group → fields, per type.
@@ -91,6 +95,19 @@ public enum SyncSchema {
             // V8 (2026-12-03). One group: only the device itself writes its record (`SyncEntity.isSyncable`), so its
             // fields never merge apart. `activeAt` and `createdAt` are milliseconds, as every date.
             [Group.body: ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"]]
+        case .sharePerson:
+            // V9 (2026-12-03). The owner's label for the person and the owner's name as the person sees it change
+            // apart, so they merge apart.
+            [Group.name: ["label"], Group.sender: ["senderName"], Group.meta: ["createdAt"]]
+        case .shareRule:
+            // V9. Person, target and creation never change after the create; the tag's name key follows renames and
+            // merges, and the level changes on its own.
+            [Group.meta: ["personID", "targetKind", "targetID", "createdAt"], Group.tagKey: ["tagNameKey"],
+             Group.level: ["level"]]
+        case .receivedSummary:
+            // V9. One value, as a recording's summary: changed on two of the recipient's devices, the first in iCloud
+            // is kept (`MergePolicy`).
+            [Group.body: ["ownerKey", "recordingID", "summary", "madeAt"]]
         case .audio:
             // Write-once: the marker never changes after its create.
             AudioMarker.groups
@@ -123,7 +140,8 @@ public enum SyncSchema {
         case .recording: ["folderID": .folder]
         case .speaker: ["recordingID": .recording, "profileID": .profile]
         case .sample, .negative, .groupLabel: ["profileID": .profile]
-        case .profile, .folder, .dictationWord, .device: [:]
+        // V9: rules name their person and target by plain id, never by link (`sharing.md` "Plain ids, never links").
+        case .profile, .folder, .dictationWord, .device, .sharePerson, .shareRule, .receivedSummary: [:]
         case .audio: [:]   // the record name carries the recording id
         }
     }

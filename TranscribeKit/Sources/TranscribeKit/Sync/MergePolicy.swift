@@ -25,6 +25,8 @@ import TranscribeCore
 ///   values (a stale server copy met after `clearSyncState` never replaces the live row); changed only on the server
 ///   (a Mac cloned with Migration Assistant, which shares the install id), it takes the server's, so two clones never
 ///   send the record back and forth on every fetch.
+/// - A received summary (V9), changed on two of the recipient's devices, takes the server's copy: the first to reach
+///   iCloud is kept, as for a recording's summary.
 ///
 /// No clocks decide which side wins a group, so the result never depends on clock skew; only a dictation word's
 /// spelling compares its two edit times, and its aliases keep the oldest learned first.
@@ -78,6 +80,8 @@ enum MergePolicy {
             } else if g == SyncSchema.Group.stats, type == .speaker, s != b {
                 out[g] = .keepLocalJoinSource
             } else if g == SyncSchema.Group.summary, type == .recording, s != b, s != nil {
+                out[g] = .takeServer
+            } else if type == .receivedSummary, s != b, s != nil {
                 out[g] = .takeServer
             } else if type == .dictationWord, s != b {
                 out[g] = .mergeWord

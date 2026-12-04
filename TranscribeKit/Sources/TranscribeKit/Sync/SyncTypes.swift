@@ -18,6 +18,13 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
          /// active. Its id is derived from the device's install id (`DeviceRecordID`). Each device writes only its own
          /// record; the others arrive by fetch and are never sent (`SyncEntity.isSyncable`).
          device = "Device",
+         /// A person the owner shares with (schema V9, `SharePerson`).
+         sharePerson = "SharePerson",
+         /// One share: a person, a recording or tag, a level (schema V9, `ShareRule`, a random id).
+         shareRule = "ShareRule",
+         /// The recipient's own summary of a recording shared with them (schema V9, `ReceivedSummary`). Its id is
+         /// derived from the owner's key and the recording's id (`ReceivedSummaryID`), both opaque, so logs show it.
+         receivedSummary = "ReceivedSummary",
          /// An audio marker: this recording's audio is in iCloud (`AudioFile` in the default zone). Never a SwiftData
          /// entity; `SyncCoordinator` hands these records to `AudioSync` before any generic code sees them.
          audio = "RecordingAudio"
@@ -42,14 +49,17 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
         case .groupLabel: "vg"
         case .dictationWord: "dw"
         case .device: "dv"
+        case .sharePerson: "shp"
+        case .shareRule: "shr"
+        case .receivedSummary: "rsm"
         case .audio: "au"
         }
     }
 
     /// Order in which fetched records are applied, so a link's target usually arrives before the record that names
     /// it (folders and profiles first, then recordings, their speakers, then samples, negatives and group labels;
-    /// dictation words and devices, which name nothing, after them; audio markers last, though they never reach the
-    /// applier).
+    /// dictation words and devices, which name nothing, after them; then the sharing types (V9: people before the rules
+    /// that name them, then received summaries); audio markers last, though they never reach the applier).
     public var applyOrder: Int {
         switch self {
         case .folder: 0
@@ -61,7 +71,10 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
         case .groupLabel: 6
         case .dictationWord: 7
         case .device: 8
-        case .audio: 9
+        case .sharePerson: 9
+        case .shareRule: 10
+        case .receivedSummary: 11
+        case .audio: 12
         }
     }
 
@@ -203,7 +216,7 @@ public enum ZoneDeletionReason: String, Sendable, Codable {
 
 // MARK: - Typed accessors on the sync models (current schema)
 
-public extension TranscribeSchemaV8.SyncRecordState {
+public extension TranscribeSchemaV9.SyncRecordState {
     var pending: SyncPending {
         get { SyncPending(rawValue: pendingRaw) ?? .none }
         set { pendingRaw = newValue.rawValue }
@@ -254,7 +267,7 @@ public extension TranscribeSchemaV8.SyncRecordState {
     }
 }
 
-public extension TranscribeSchemaV8.SyncAccountState {
+public extension TranscribeSchemaV9.SyncAccountState {
     var pausedReason: SyncPauseReason? {
         get { pausedReasonRaw.flatMap(SyncPauseReason.init(rawValue:)) }
         set { pausedReasonRaw = newValue?.rawValue }

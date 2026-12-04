@@ -1,0 +1,269 @@
+import Foundation
+import SwiftData
+import TranscribeCore
+
+/// One share rule as it counts here: its person exists, its level and kind are known, and its target resolves (a
+/// recording that exists, or a live tag, found by id or else by `tagNameKey`). Rules that do not resolve are inactive:
+/// kept, synced as they are, never cleared on the server (`sharing.md` "Plain ids, never links").
+public struct ActiveShareRule: Hashable, Sendable {
+    public let id: UUID
+    public let personID: UUID
+    public let target: ShareTarget
+    public let level: ShareLevel
+}
+
+/// People, share rules and received summaries (schema V9, `sharing.md`). Every method is one transaction with at most
+/// one save, like the rest of the store. Rules name their person and target by plain id; deleting a person, a recording
+/// or a tag deletes its rules in the same save (`deletePerson`, `delete(id:)`, `deleteTag(id:)`), and a tag merge moves
+/// them (`retag`).
+public extension LibraryStore {
+    /// The longest person label or sender name the store accepts, after trimming.
+    nonisolated static let maxShareNameLength = 40
+
+    // MARK: People
+
+    /// Every person, oldest first (then by id), so lists draw in the same order on every device.
+    func people() throws -> [SharePerson] {
+        try context.fetch(FetchDescriptor<SharePerson>()).sorted {
+            let a = SyncMillis.millis($0.createdAt), b = SyncMillis.millis($1.createdAt)
+            return a != b ? a < b : $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    func person(_ id: UUID) throws -> SharePerson {
+        guard let p = try context.fetch(FetchDescriptor<SharePerson>(predicate: #Predicate { $0.id == id })).first else {
+            throw StoreError.notFound("person \(id)")
+        }
+        return p
+    }
+
+    /// Adds a person: `label` is the name only the owner sees, `senderName` the owner's name as that person sees it.
+    /// Both are trimmed, made one line, and must be 1 to `maxShareNameLength` characters (`StoreError.invalidName`).
+    @discardableResult
+    func createPerson(label: String, senderName: String) throws -> UUID {
+        let label = try Self.validShareName(label), sender = try Self.validShareName(senderName)
+        let p = SharePerson(label: label, senderName: sender, createdAt: clock.now)
+        context.insert(p)
+        try context.save()
+        return p.id
+    }
+
+    func renamePerson(id: UUID, label: String) throws {
+        let p = try person(id)
+        let label = try Self.validShareName(label)
+        guard p.label != label else { return }
+        p.label = label
+        try context.save()
+    }
+
+    func setSenderName(personID: UUID, _ name: String) throws {
+        let p = try person(personID)
+        let name = try Self.validShareName(name)
+        guard p.senderName != name else { return }
+        p.senderName = name
+        try context.save()
+    }
+
+    /// Deletes the person and every rule that names them, in one save.
+    func deletePerson(id: UUID) throws {
+        let p = try person(id)
+        for r in try shareRules() where r.personID == id { context.delete(r) }
+        context.delete(p)
+        try context.save()
+    }
+
+    // MARK: Rules
+
+    /// Every rule, active or not, oldest first (then by id).
+    func shareRules() throws -> [ShareRule] {
+        try context.fetch(FetchDescriptor<ShareRule>()).sorted {
+            let a = SyncMillis.millis($0.createdAt), b = SyncMillis.millis($1.createdAt)
+            return a != b ? a < b : $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
+    /// The rules that count here (`ActiveShareRule`), oldest first. Duplicates stay apart: the highest level of a
+    /// (person, target) wins where they are read.
+    func activeShareRules() throws -> [ActiveShareRule] {
+        let people = Set(try context.fetch(FetchDescriptor<SharePerson>()).map(\.id))
+        let tags = try tagIndex()
+        var ids = FetchDescriptor<Recording>()
+        ids.propertiesToFetch = [\.id]
+        let recordings = Set(try context.fetch(ids).map(\.id))
+        return try shareRules().compactMap { rule in
+            guard people.contains(rule.personID), let level = rule.level,
+                  let target = resolvedTarget(of: rule, tags: tags) else { return nil }
+            if case .recording(let id) = target, !recordings.contains(id) { return nil }
+            return ActiveShareRule(id: rule.id, personID: rule.personID, target: target, level: level)
+        }
+    }
+
+    /// Shares `target` with the person at `level`, or stops sharing it with them (nil). Duplicate rules for the pair
+    /// (two devices shared it at once) all take the level; nil deletes every one of them. A new rule gets a random id
+    /// and, for a tag, the tag's `nameKey`. Throws `notFound` for a missing person, recording or tag.
+    func setShare(personID: UUID, target: ShareTarget, level: ShareLevel?) throws {
+        _ = try person(personID)
+        let tags = try tagIndex()
+        var tagNameKey: String?
+        switch target {
+        case .recording(let id): _ = try recording(id)
+        case .tag(let id):
+            guard let tag = tags[id] else { throw StoreError.notFound("tag \(id)") }
+            tagNameKey = Folder.nameKey(tag.name)
+        }
+        let existing = try shareRules().filter { $0.personID == personID && resolvedTarget(of: $0, tags: tags) == target }
+        guard let level else {
+            guard !existing.isEmpty else { return }
+            for r in existing { context.delete(r) }
+            try context.save()
+            return
+        }
+        if existing.isEmpty {
+            context.insert(ShareRule(personID: personID, targetKindRaw: target.kind.rawValue, targetID: target.id,
+                                     tagNameKey: tagNameKey, levelRaw: level.rawValue, createdAt: clock.now))
+            try context.save()
+            return
+        }
+        var changed = false
+        for r in existing where r.levelRaw != level.rawValue {
+            r.levelRaw = level.rawValue
+            changed = true
+        }
+        if changed { try context.save() }
+    }
+
+    /// The level each person gets `recordingID` at: the highest of their active rules whose target is the recording or
+    /// one of its tags. Empty for a recording that is not ready (only ready recordings are shared) or does not exist.
+    func effectiveShares(recordingID: UUID) throws -> [UUID: ShareLevel] {
+        guard let r = try? recording(recordingID), r.stage == .ready else { return [:] }
+        let tags = r.tagIDSet
+        var out: [UUID: ShareLevel] = [:]
+        for rule in try activeShareRules() {
+            switch rule.target {
+            case .recording(let id): guard id == recordingID else { continue }
+            case .tag(let id): guard tags.contains(id) else { continue }
+            }
+            out[rule.personID] = max(out[rule.personID] ?? rule.level, rule.level)
+        }
+        return out
+    }
+
+    // MARK: Received summaries
+
+    /// The recipient's own summary of the owner's recording, if one is here.
+    func receivedSummary(ownerKey: String, recordingID: UUID) throws -> ReceivedSummary? {
+        let id = ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: recordingID)
+        return try context.fetch(FetchDescriptor<ReceivedSummary>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    /// The received summary of (owner, recording) was removed and its delete has not been acknowledged by the server
+    /// (its `rsm.` state row is a pending or parked delete). A new one must wait: the derived id would make it the
+    /// deleted record, and "delete wins" would swallow it or send the delete after it (`sharing.md`).
+    func receivedSummaryDeletePending(ownerKey: String, recordingID: UUID) -> Bool {
+        let name = SyncRecordID(type: .receivedSummary,
+                                entityID: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: recordingID)).recordName
+        guard let row = try? context.fetch(FetchDescriptor<SyncRecordState>(predicate: #Predicate { $0.recordName == name })).first
+        else { return false }
+        return row.pending == .delete || row.pending == .parkedDelete
+    }
+
+    /// Writes the recipient's own summary of (owner, recording), a compare-and-set as `writeSummary`: nothing is written
+    /// and false is returned when the stored bytes are not `expected` (one arrived by sync while the model ran), or
+    /// while the delete of an earlier one is pending (`receivedSummaryDeletePending`). The bytes are the limited JSON
+    /// (`RecordingSummary.encode`).
+    @discardableResult
+    func writeReceivedSummary(_ summary: RecordingSummary, ownerKey: String, recordingID: UUID, expected: Data?) throws -> Bool {
+        guard !receivedSummaryDeletePending(ownerKey: ownerKey, recordingID: recordingID) else { return false }
+        let existing = try receivedSummary(ownerKey: ownerKey, recordingID: recordingID)
+        guard existing?.summaryData == expected else { return false }
+        let data = try summary.encode()
+        if let existing {
+            guard existing.summaryData != data else { return true }
+            existing.summaryData = data
+            existing.madeAt = clock.now
+        } else {
+            context.insert(ReceivedSummary(id: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: recordingID),
+                                           ownerKey: ownerKey, recordingID: recordingID, summaryData: data, madeAt: clock.now))
+        }
+        try context.save()
+        return true
+    }
+
+    /// Deletes the recipient's own summary of (owner, recording), as when its last copy is withdrawn. Nothing to do
+    /// when there is none.
+    func deleteReceivedSummary(ownerKey: String, recordingID: UUID) throws {
+        guard let r = try receivedSummary(ownerKey: ownerKey, recordingID: recordingID) else { return }
+        context.delete(r)
+        try context.save()
+    }
+}
+
+extension LibraryStore {
+    /// A person label or sender name as stored: line breaks and space runs made one space, trimmed, 1 to
+    /// `maxShareNameLength` characters.
+    nonisolated static func validShareName(_ name: String) throws -> String {
+        let flat = name.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+        guard !flat.isEmpty, flat.count <= maxShareNameLength else { throw StoreError.invalidName }
+        return flat
+    }
+
+    /// What `rule` shares, resolved against the tags here: a recording by id; a tag by id when it is here, else the
+    /// oldest live tag whose `nameKey` is the rule's `tagNameKey` (a merge done by a build that knows no rules deleted
+    /// the rule's tag); nil when neither resolves, or for a kind this build does not know. A recording is not looked
+    /// up here.
+    func resolvedTarget(of rule: ShareRule, tags: [UUID: Folder]) -> ShareTarget? {
+        guard let target = rule.target else { return nil }
+        guard case .tag(let id) = target else { return target }
+        if tags[id] != nil { return target }
+        guard let key = rule.tagNameKey, let tag = Self.liveTag(nameKey: key, in: tags) else { return nil }
+        return .tag(tag.id)
+    }
+
+    /// The oldest tag here with this `nameKey` (`Folder.olderFirst`, the order the same-name repair keeps).
+    nonisolated static func liveTag(nameKey key: String, in tags: [UUID: Folder]) -> Folder? {
+        tags.values.filter { Folder.nameKey($0.name) == key }.sorted(by: Folder.olderFirst).first
+    }
+
+    /// Deletes every rule whose target resolves to `target` (tag rules found by name key too). Does not save.
+    func deleteShareRules(for target: ShareTarget) throws {
+        let tags = try tagIndex()
+        for r in try shareRules() where resolvedTarget(of: r, tags: tags) == target { context.delete(r) }
+    }
+
+    /// Moves the rules of tag `loserID` onto `survivor` (a merge): target and name key. A person with rules on both now
+    /// has both, so their effective level is the higher. Does not save.
+    func moveShareRules(fromTag loserID: UUID, to survivor: Folder) throws {
+        let key = Folder.nameKey(survivor.name)
+        for r in try shareRules() where r.targetKindRaw == ShareTarget.Kind.tag.rawValue && r.targetID == loserID {
+            r.targetID = survivor.id
+            if r.tagNameKey != key { r.tagNameKey = key }
+        }
+    }
+
+    /// Writes a tag's current `nameKey` into its rules (a rename). Does not save.
+    func refreshShareRuleKeys(of tag: Folder) throws {
+        let key = Folder.nameKey(tag.name)
+        for r in try shareRules() where r.targetKindRaw == ShareTarget.Kind.tag.rawValue && r.targetID == tag.id
+            && r.tagNameKey != key {
+            r.tagNameKey = key
+        }
+    }
+
+    /// The repair after a fetch (`InvariantRepair`): a tag rule whose tag is gone but whose `tagNameKey` names a live
+    /// tag takes that tag's id (a merge done by a build that knows no rules); a tag rule whose tag is here takes its
+    /// current name key. Every device computes the same values. Returns whether anything changed; does not save.
+    func repairShareRules() throws -> Bool {
+        let tags = try tagIndex()
+        var changed = false
+        for r in try shareRules() where r.targetKindRaw == ShareTarget.Kind.tag.rawValue {
+            if let tag = tags[r.targetID] {
+                let key = Folder.nameKey(tag.name)
+                if r.tagNameKey != key { r.tagNameKey = key; changed = true }
+            } else if let key = r.tagNameKey, let tag = Self.liveTag(nameKey: key, in: tags) {
+                r.targetID = tag.id
+                changed = true
+            }
+        }
+        return changed
+    }
+}

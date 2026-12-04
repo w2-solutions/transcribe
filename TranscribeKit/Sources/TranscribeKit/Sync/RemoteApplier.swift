@@ -318,6 +318,7 @@ final class RemoteApplier {
         case .folder, .groupLabel: break   // a label changes no profile state: its group is worked out when drawn
         case .dictationWord: break         // the engine reads the list when a dictation starts
         case .device: break                // the device directory reads the rows when it is asked
+        case .sharePerson, .shareRule, .receivedSummary: break   // sharing reads its rows when it next runs
         }
     }
 

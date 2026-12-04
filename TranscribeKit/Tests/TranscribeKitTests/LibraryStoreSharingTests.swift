@@ -1,0 +1,289 @@
+import Foundation
+import SwiftData
+import Testing
+import TranscribeCore
+@testable import TranscribeFakes
+@testable import TranscribeKit
+
+/// The sharing store API (schema V9, `sharing.md`): people, share rules and their effective levels, duplicate rules,
+/// inactive rules, the explicit deletes that go with a person, a recording or a tag, rules following a tag's name, and
+/// the recipient's own summaries. Runs on the `library` seed: Work (oldest), Personal, Ideas; A tagged Work, B Work
+/// and Ideas, C untagged.
+@Suite("Sharing: store")
+@MainActor
+struct LibraryStoreSharingTests {
+    typealias ID = Seeds.ID
+    /// The seed's tag names' keys ("💼 Work", "💡 Ideas"): the emoji is part of `Folder.nameKey`.
+    static let workKey = Folder.nameKey("💼 Work"), ideasKey = Folder.nameKey("💡 Ideas")
+
+    func seeded() throws -> WP3Harness {
+        let h = try WP3Harness()
+        try h.seed(.library)
+        return h
+    }
+
+    func count<T: PersistentModel>(_ h: WP3Harness, _ type: T.Type) throws -> Int {
+        try h.context.fetchCount(FetchDescriptor<T>())
+    }
+
+    /// A rule written as another device (or an older or newer build) would leave it, straight into the store.
+    @discardableResult
+    func insertRule(_ h: WP3Harness, person: UUID, kind: String = ShareTarget.Kind.tag.rawValue, target: UUID,
+                    key: String? = nil, level: String = ShareLevel.transcript.rawValue) throws -> ShareRule {
+        let r = ShareRule(personID: person, targetKindRaw: kind, targetID: target, tagNameKey: key, levelRaw: level,
+                          createdAt: Seeds.Dates.d)
+        h.context.insert(r)
+        try h.context.save()
+        return r
+    }
+
+    // MARK: People
+
+    @Test func peopleNamesAreTrimmedOneLineAndLimited() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "  Sam\n  Lee ", senderName: " Liam ")
+        let person = try h.store.person(sam)
+        #expect(person.label == "Sam Lee" && person.senderName == "Liam")
+        for bad in ["", "   ", String(repeating: "a", count: LibraryStore.maxShareNameLength + 1)] {
+            #expect(throws: StoreError.invalidName) { try h.store.createPerson(label: bad, senderName: "Liam") }
+            #expect(throws: StoreError.invalidName) { try h.store.createPerson(label: "Priya", senderName: bad) }
+            #expect(throws: StoreError.invalidName) { try h.store.renamePerson(id: sam, label: bad) }
+        }
+        _ = try h.store.createPerson(label: String(repeating: "a", count: LibraryStore.maxShareNameLength), senderName: "L")
+        try h.store.renamePerson(id: sam, label: "Samuel")
+        try h.store.setSenderName(personID: sam, "Liam W")
+        #expect(try h.store.person(sam).label == "Samuel" && h.store.person(sam).senderName == "Liam W")
+        #expect(try h.store.people().count == 2)
+        #expect(throws: StoreError.self) { try h.store.renamePerson(id: UUID(), label: "Nobody") }
+    }
+
+    // MARK: Effective levels
+
+    /// Each person gets a recording at the highest of their rules on it or on any of its tags; a recording with no
+    /// rule, and a person with none, get nothing.
+    @Test func effectiveSharesTakeTheHighestRule() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let priya = try h.store.createPerson(label: "Priya", senderName: "Liam")
+        _ = try h.store.createPerson(label: "Nobody", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagIdeas), level: .transcript)
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingB), level: .audio)
+        try h.store.setShare(personID: priya, target: .tag(ID.tagIdeas), level: .summary)
+
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingA) == [sam: .summary])
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [sam: .audio, priya: .summary])
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingC) == [:])
+        #expect(try h.store.effectiveShares(recordingID: UUID()) == [:])
+
+        // Lowering the recording's own rule leaves the tag's higher level in force.
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingB), level: .summary)
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB)[sam] == .transcript)
+        // Untagging drops what the tag gave.
+        try h.store.removeTag(ID.tagIdeas, fromRecording: ID.recordingB)
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [sam: .summary])
+        #expect(ShareLevel.summary < .transcript && ShareLevel.transcript < .audio)
+        #expect(!ShareLevel.summary.includesTranscript && ShareLevel.transcript.includesTranscript && ShareLevel.audio.includesAudio)
+    }
+
+    /// Only ready recordings are shared: one that is processing again has no shares until it is ready.
+    @Test func aRecordingThatIsNotReadyHasNoShares() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingC), level: .transcript)
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingC) == [sam: .transcript])
+        try h.recording(ID.recordingC).stage = .queued
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingC) == [:])
+        try h.recording(ID.recordingC).stage = .ready
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingC) == [sam: .transcript])
+    }
+
+    /// Two devices that shared the same thing at once leave two rules: the higher level counts once; setting a level
+    /// writes it into both, and Not Shared deletes both.
+    @Test func duplicateRulesCountOnceAndMoveTogether() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try insertRule(h, person: sam, target: ID.tagWork, key: Self.workKey, level: ShareLevel.summary.rawValue)
+        try insertRule(h, person: sam, target: ID.tagWork, key: Self.workKey, level: ShareLevel.transcript.rawValue)
+        #expect(try h.store.activeShareRules().count == 2)
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingA) == [sam: .transcript])
+
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        #expect(try h.store.shareRules().map(\.level) == [.summary, .summary])
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingA) == [sam: .summary])
+
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: nil)
+        #expect(try count(h, ShareRule.self) == 0)
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingA) == [:])
+        // A new share is one rule with the tag's name key.
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .audio)
+        let rules = try h.store.shareRules()
+        #expect(rules.count == 1 && rules[0].tagNameKey == Self.workKey && rules[0].level == .audio)
+    }
+
+    /// A rule whose person, recording or tag is missing, or whose level or kind this build does not know, is inactive:
+    /// it shares nothing here and is kept as it is (never deleted, never rewritten).
+    @Test func inactiveRulesShareNothingAndAreKept() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try insertRule(h, person: UUID(), target: ID.tagWork, key: Self.workKey)                       // person not arrived
+        try insertRule(h, person: sam, kind: "recording", target: UUID())                         // recording missing
+        try insertRule(h, person: sam, target: UUID())                                            // tag missing, no key
+        try insertRule(h, person: sam, target: ID.tagWork, key: Self.workKey, level: "everything")      // a newer level
+        try insertRule(h, person: sam, kind: "folderAndChildren", target: ID.tagWork)              // a newer kind
+        #expect(try h.store.activeShareRules().isEmpty)
+        for r in [ID.recordingA, ID.recordingB, ID.recordingC] {
+            #expect(try h.store.effectiveShares(recordingID: r) == [:])
+        }
+        let before = try h.store.shareRules().map { [$0.levelRaw, $0.targetKindRaw, $0.targetID.uuidString] }
+        #expect(try !h.store.repairShareRules())
+        #expect(try h.store.shareRules().map { [$0.levelRaw, $0.targetKindRaw, $0.targetID.uuidString] } == before)
+        #expect(throws: StoreError.self) { try h.store.setShare(personID: UUID(), target: .tag(ID.tagWork), level: .summary) }
+        #expect(throws: StoreError.self) { try h.store.setShare(personID: sam, target: .tag(UUID()), level: .summary) }
+        #expect(throws: StoreError.self) { try h.store.setShare(personID: sam, target: .recording(UUID()), level: .summary) }
+    }
+
+    /// A tag rule whose tag is gone resolves, by its name key, to the live tag of that name (a merge an older build
+    /// made); the repair after a fetch writes that tag's id back.
+    @Test func aRuleWhoseTagIsGoneResolvesByItsNameKey() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let rule = try insertRule(h, person: sam, target: UUID(), key: Self.ideasKey, level: ShareLevel.summary.rawValue)
+        #expect(try h.store.activeShareRules().map(\.target) == [.tag(ID.tagIdeas)])
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingB) == [sam: .summary])
+        #expect(try h.store.repairShareRules())
+        #expect(rule.targetID == ID.tagIdeas && rule.tagNameKey == Self.ideasKey)
+        #expect(try !h.store.repairShareRules())   // nothing left to repair
+    }
+
+    // MARK: Explicit deletes
+
+    @Test func deletingAPersonDeletesTheirRules() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let priya = try h.store.createPerson(label: "Priya", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingC), level: .audio)
+        try h.store.setShare(personID: priya, target: .tag(ID.tagWork), level: .transcript)
+        try h.store.deletePerson(id: sam)
+        #expect(try h.store.people().map(\.id) == [priya])
+        #expect(try h.store.shareRules().map(\.personID) == [priya])
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingA) == [priya: .transcript])
+    }
+
+    /// Deleting a recording deletes the rules that share it on its own, not the tag rules that also reach it.
+    @Test func deletingARecordingDeletesItsOwnRules() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingA), level: .audio)
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingC), level: .audio)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        try h.store.delete(id: ID.recordingA)
+        #expect(Set(try h.store.shareRules().compactMap(\.target)) == [.recording(ID.recordingC), .tag(ID.tagWork)])
+    }
+
+    /// Deleting a tag deletes its rules, those found by name key included, and leaves the recordings' own rules.
+    @Test func deletingATagDeletesItsRules() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        try insertRule(h, person: sam, target: UUID(), key: Self.workKey)   // a rule found through the name key
+        try h.store.setShare(personID: sam, target: .recording(ID.recordingB), level: .audio)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagIdeas), level: .summary)
+        try h.store.deleteTag(id: ID.tagWork)
+        #expect(Set(try h.store.shareRules().compactMap(\.target)) == [.recording(ID.recordingB), .tag(ID.tagIdeas)])
+    }
+
+    // MARK: Tags renamed and merged
+
+    @Test func renamingATagUpdatesItsRulesNameKey() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        try h.store.renameTag(id: ID.tagWork, name: "Clients")
+        #expect(try h.store.shareRules().map(\.tagNameKey) == [Folder.nameKey(h.store.folder(ID.tagWork).name)])
+        try h.store.setTagEmoji(id: ID.tagWork, emoji: "💼")
+        let name = try h.store.folder(ID.tagWork).name
+        let keys = try h.store.shareRules().map(\.tagNameKey)
+        #expect(name.hasPrefix("💼") && keys == [Folder.nameKey(name)])
+    }
+
+    /// Renaming a tag onto a taken name merges it; its rules move onto the survivor, so nobody loses a share, and a
+    /// person with rules on both gets the higher level.
+    @Test func renamingOntoATakenNameMovesTheRules() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let priya = try h.store.createPerson(label: "Priya", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagIdeas), level: .audio)
+        try h.store.setShare(personID: sam, target: .tag(ID.tagWork), level: .summary)
+        try h.store.setShare(personID: priya, target: .tag(ID.tagIdeas), level: .transcript)
+        try h.store.renameTag(id: ID.tagIdeas, name: "work")   // Work is taken: Ideas merges into it
+        let work = try h.store.folder(ID.tagWork)
+        let key = Folder.nameKey(work.name)
+        let rules = try h.store.shareRules()
+        #expect(rules.count == 3 && rules.allSatisfy { $0.target == .tag(ID.tagWork) && $0.tagNameKey == key })
+        #expect(try h.store.effectiveShares(recordingID: ID.recordingA) == [sam: .audio, priya: .transcript])
+    }
+
+    // MARK: Received summaries
+
+    @Test func receivedSummariesAreACompareAndSetPerOwnerAndRecording() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let owner = String(repeating: "ab", count: 32), other = String(repeating: "cd", count: 32), rec = UUID()
+        let by = RecordingSummary.Provenance(device: try #require(h.store.deviceRecordID), channel: CaptureChannel.iphone,
+                                             provider: "apple", model: "apple.core3", inputs: "h1:1", promptVersion: 1,
+                                             madeAt: Seeds.Dates.d, how: .asked)
+        let first = RecordingSummary.ready(title: "First", overview: "One.", method: .structured, by: by)
+        let second = RecordingSummary.ready(title: "Second", overview: "Two.", method: .structured, by: by)
+        #expect(try h.store.writeReceivedSummary(first, ownerKey: owner, recordingID: rec, expected: nil))
+        let stored = try #require(try h.store.receivedSummary(ownerKey: owner, recordingID: rec))
+        #expect(stored.id == ReceivedSummaryID.id(ownerKey: owner, recordingID: rec) && stored.madeAt == Seeds.Dates.d)
+        #expect(RecordingSummary.read(stored.summaryData) == .ready(first))
+        // A stale expectation writes nothing.
+        #expect(try !h.store.writeReceivedSummary(second, ownerKey: owner, recordingID: rec, expected: nil))
+        #expect(try h.store.writeReceivedSummary(second, ownerKey: owner, recordingID: rec, expected: stored.summaryData))
+        #expect(RecordingSummary.read(try h.store.receivedSummary(ownerKey: owner, recordingID: rec)?.summaryData) == .ready(second))
+        // Another owner's recording with the same id is another summary.
+        #expect(ReceivedSummaryID.id(ownerKey: other, recordingID: rec) != stored.id)
+        #expect(try h.store.receivedSummary(ownerKey: other, recordingID: rec) == nil)
+        try h.store.deleteReceivedSummary(ownerKey: owner, recordingID: rec)
+        #expect(try count(h, ReceivedSummary.self) == 0)
+        try h.store.deleteReceivedSummary(ownerKey: owner, recordingID: rec)   // nothing to delete
+    }
+
+    /// While the delete of an earlier summary of the same (owner, recording) is pending or parked, a new one is refused:
+    /// its derived id is the deleted record's.
+    @Test func aNewReceivedSummaryWaitsForItsDeleteToBeAcknowledged() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let owner = String(repeating: "ab", count: 32), rec = UUID()
+        let by = RecordingSummary.Provenance(device: try #require(h.store.deviceRecordID), channel: CaptureChannel.iphone,
+                                             provider: "apple", model: "apple.core3", inputs: "h1:1", promptVersion: 1,
+                                             madeAt: Seeds.Dates.d, how: .asked)
+        let summary = RecordingSummary.ready(title: "Mine", overview: "Mine.", method: .structured, by: by)
+        let id = SyncRecordID(type: .receivedSummary, entityID: ReceivedSummaryID.id(ownerKey: owner, recordingID: rec))
+        let row = SyncRecordState(recordName: id.recordName, type: .receivedSummary, entityID: id.entityID, now: Seeds.Dates.d)
+        h.context.insert(row)
+        for pending in [SyncPending.delete, .parkedDelete] {
+            row.pending = pending
+            #expect(h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
+            #expect(try !h.store.writeReceivedSummary(summary, ownerKey: owner, recordingID: rec, expected: nil))
+            #expect(try count(h, ReceivedSummary.self) == 0)
+        }
+        row.pending = .none
+        #expect(!h.store.receivedSummaryDeletePending(ownerKey: owner, recordingID: rec))
+        #expect(try h.store.writeReceivedSummary(summary, ownerKey: owner, recordingID: rec, expected: nil))
+    }
+}

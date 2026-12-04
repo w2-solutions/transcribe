@@ -718,10 +718,14 @@ public final class LibraryStore: LibraryStoring {
         try context.save()
     }
 
-    /// Row, speakers (cascade) and audio file. Samples keep their vectors: they hold plain ids only.
+    /// Row, speakers (cascade) and audio file. Samples keep their vectors: they hold plain ids only. The rules that
+    /// share this recording on its own go in the same save (V9, `sharing.md`); a delete that arrives from another device
+    /// leaves them to that device's own rule deletes (`remoteDelete`).
     /// The caller cancels any processing job first (`ProcessingCoordinator.cancel`).
     public func delete(id: UUID) throws {
-        removeRecordingRow(try recording(id))
+        let r = try recording(id)
+        try deleteShareRules(for: .recording(id))
+        removeRecordingRow(r)
         try context.save()
     }
 

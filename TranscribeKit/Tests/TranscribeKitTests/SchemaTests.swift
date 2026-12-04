@@ -8,13 +8,13 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV8() {
+    @Test func migrationPlanListsV1ToV9() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 8)
+        #expect(schemas.count == 9)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
                 && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self
-                && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self)
-        #expect(TranscribeMigrationPlan.stages.count == 7)
+                && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self && schemas[8] == TranscribeSchemaV9.self)
+        #expect(TranscribeMigrationPlan.stages.count == 8)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -43,14 +43,21 @@ struct SchemaTests {
         #expect(TranscribeSchemaV8.versionIdentifier == Schema.Version(8, 0, 0))
         #expect(TranscribeSchemaV8.models.count == 11)
         #expect(Set(TranscribeSchemaV8.models.map { String(describing: $0) }) == v4Names.union(["DictationWord", "LibraryDevice"]))
+        // V9 adds sharing: people, rules and the recipient's own summaries.
+        #expect(TranscribeSchemaV9.versionIdentifier == Schema.Version(9, 0, 0))
+        #expect(TranscribeSchemaV9.models.count == 14)
+        #expect(Set(TranscribeSchemaV9.models.map { String(describing: $0) })
+                == v4Names.union(["DictationWord", "LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV8.Recording.self && VoiceNegative.self == TranscribeSchemaV8.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV8.SyncRecordState.self)
-        #expect(SyncAccountState.self == TranscribeSchemaV8.SyncAccountState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV8.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV8.VoiceSample.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV8.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV8.VoiceGroupLabel.self)
-        #expect(Folder.self == TranscribeSchemaV8.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV8.Folder.self)
-        #expect(DictationWord.self == TranscribeSchemaV8.DictationWord.self && LibraryDevice.self == TranscribeSchemaV8.LibraryDevice.self)
+        #expect(Recording.self == TranscribeSchemaV9.Recording.self && VoiceNegative.self == TranscribeSchemaV9.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV9.SyncRecordState.self)
+        #expect(SyncAccountState.self == TranscribeSchemaV9.SyncAccountState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV9.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV9.VoiceSample.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV9.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV9.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV9.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV9.Folder.self)
+        #expect(DictationWord.self == TranscribeSchemaV9.DictationWord.self && LibraryDevice.self == TranscribeSchemaV9.LibraryDevice.self)
+        #expect(SharePerson.self == TranscribeSchemaV9.SharePerson.self && ShareRule.self == TranscribeSchemaV9.ShareRule.self)
+        #expect(ReceivedSummary.self == TranscribeSchemaV9.ReceivedSummary.self)
     }
 
     /// V8's `summary` is a group of its own made only of an added field, so every recording without a summary (all of

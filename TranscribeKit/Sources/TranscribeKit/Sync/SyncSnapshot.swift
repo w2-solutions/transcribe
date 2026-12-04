@@ -5,10 +5,11 @@ import SwiftData
 /// library on a throwaway "other device" store and put its records in a `FakeCloud`. The app never calls this.
 public enum SyncSnapshot {
     /// Every syncable entity (ready recordings and their speakers, every profile, sample, negative, folder, group
-    /// label and dictation word), parents first, without system fields.
+    /// label, dictation word, person, share rule and received summary), parents first, without system fields.
     @MainActor public static func records(_ context: ModelContext) throws -> [SyncRecord] {
         let projector = RecordProjector(context: context)
-        let order: [SyncRecordType] = [.folder, .profile, .recording, .speaker, .sample, .negative, .groupLabel, .dictationWord]
+        let order: [SyncRecordType] = [.folder, .profile, .recording, .speaker, .sample, .negative, .groupLabel, .dictationWord,
+                                       .sharePerson, .shareRule, .receivedSummary]
         var out: [SyncRecord] = []
         for type in order {
             let entities = try projector.all(type).filter(\.isSyncable)

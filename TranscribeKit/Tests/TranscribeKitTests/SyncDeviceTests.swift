@@ -347,11 +347,12 @@ extension SyncSuites {
             await t.b.sync.syncNow()
             #expect(await t.b.transport.refetchCount == 1)
 
-            // The next start: the record arrives once, nothing is sent, and the marker is set.
+            // The next start: the record arrives once, nothing is sent, and the marker is set. The "sharing.v9"
+            // catch-up (V9) refetches its three types after it, so four refetches in all.
             await t.b.relaunch()
             let sequence = await t.cloud.sequence(account: Self.account)
             await t.b.sync.start()
-            #expect(await t.b.transport.refetchCount == 1)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count)
             #expect(row(t.b, try id(t.a))?.summarizerRaw == "ready")
             #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(t.b.pending == 0)
@@ -361,7 +362,7 @@ extension SyncSuites {
 
             // Never again: not later in this run, nor after a relaunch.
             await t.b.sync.syncNow()
-            #expect(await t.b.transport.refetchCount == 1)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count)
             await t.b.relaunch()
             await t.b.sync.syncNow()
             #expect(await t.b.transport.refetchCount == 0)

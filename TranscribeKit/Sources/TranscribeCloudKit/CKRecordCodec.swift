@@ -89,6 +89,16 @@ public struct CKRecordCodec: Sendable {
             // V8 (2026-12-03): a device of the library; dates are Int64 milliseconds.
             k = ["kind": .string, "appVersion": .string, "summarizer": .string, "summaryModel": .string,
                  "activeAt": .dateMillis, "createdAt": .dateMillis]
+        case .sharePerson:
+            // V9 (2026-12-03): a person the owner shares with.
+            k = ["label": .string, "senderName": .string, "createdAt": .dateMillis]
+        case .shareRule:
+            // V9: one share; person and target are plain id strings, never references.
+            k = ["personID": .string, "targetKind": .string, "targetID": .string, "tagNameKey": .string, "level": .string,
+                 "createdAt": .dateMillis]
+        case .receivedSummary:
+            // V9: the recipient's own summary of a shared recording, a few KB, encrypted inline.
+            k = ["ownerKey": .string, "recordingID": .string, "summary": .bytes, "madeAt": .dateMillis]
         case .audio:
             k = ["bytes": .int, "sha256": .string, "format": .string, "duration": .double]
         }

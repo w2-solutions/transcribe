@@ -75,6 +75,28 @@ extension LibraryStore {
                                   summarizerRaw: f["summarizer"]?.stringValue ?? "", now: f["createdAt"]?.dateValue ?? clock.now)
             context.insert(d)
             return .device(d, isLocal: id == deviceRecordID)
+        case .sharePerson:
+            // V9. The groups bring every value.
+            let p = SharePerson(id: id, label: f["label"]?.stringValue ?? "", senderName: f["senderName"]?.stringValue ?? "",
+                                createdAt: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(p)
+            return .sharePerson(p)
+        case .shareRule:
+            // V9. A rule whose person, tag or recording has not arrived (or never will) is kept as it is: inactive here,
+            // never cleared on the server (`sharing.md` "Plain ids, never links").
+            let r = ShareRule(id: id, personID: f["personID"]?.uuidValue ?? Self.noID,
+                              targetKindRaw: f["targetKind"]?.stringValue ?? "", targetID: f["targetID"]?.uuidValue ?? Self.noID,
+                              tagNameKey: f["tagNameKey"]?.stringValue, levelRaw: f["level"]?.stringValue ?? "",
+                              createdAt: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(r)
+            return .shareRule(r)
+        case .receivedSummary:
+            // V9. Kept even while no copy of its recording is here: a summary that arrives before its copy waits.
+            let r = ReceivedSummary(id: id, ownerKey: f["ownerKey"]?.stringValue ?? "",
+                                    recordingID: f["recordingID"]?.uuidValue ?? Self.noID,
+                                    summaryData: f["summary"]?.bytesValue ?? Data(), madeAt: f["madeAt"]?.dateValue ?? clock.now)
+            context.insert(r)
+            return .receivedSummary(r)
         case .audio:
             preconditionFailure("audio markers are handled by AudioSync")
         }
@@ -82,6 +104,8 @@ extension LibraryStore {
 
     /// Replaced by the record's exact vector bytes as soon as the body group is applied.
     private static let placeholderVector = VoiceVector(raw: [1])!
+    /// A plain id field missing from a record (never sent by a build that writes the type): names nothing.
+    static let noID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     // MARK: Apply one group
 
@@ -226,6 +250,30 @@ extension LibraryStore {
             d.summaryModel = v["summaryModel"]?.stringValue
             if let at = v["activeAt"]?.dateValue { d.activeAt = at }
             if let at = v["createdAt"]?.dateValue { d.createdAt = at }
+
+        case (.sharePerson(let p), G.name):
+            p.label = v["label"]?.stringValue ?? ""
+        case (.sharePerson(let p), G.sender):
+            p.senderName = v["senderName"]?.stringValue ?? ""
+        case (.sharePerson(let p), G.meta):
+            if let d = v["createdAt"]?.dateValue { p.createdAt = d }
+
+        case (.shareRule(let r), G.meta):
+            // Exactly what the server holds (an unknown kind included), so the rule projects back to its hash.
+            r.personID = v["personID"]?.uuidValue ?? Self.noID
+            r.targetKindRaw = v["targetKind"]?.stringValue ?? ""
+            r.targetID = v["targetID"]?.uuidValue ?? Self.noID
+            if let d = v["createdAt"]?.dateValue { r.createdAt = d }
+        case (.shareRule(let r), G.tagKey):
+            r.tagNameKey = v["tagNameKey"]?.stringValue
+        case (.shareRule(let r), G.level):
+            r.levelRaw = v["level"]?.stringValue ?? ""
+
+        case (.receivedSummary(let r), G.body):
+            r.ownerKey = v["ownerKey"]?.stringValue ?? ""
+            r.recordingID = v["recordingID"]?.uuidValue ?? Self.noID
+            r.summaryData = v["summary"]?.bytesValue ?? Data()
+            if let d = v["madeAt"]?.dateValue { r.madeAt = d }
 
         case (.folder(let f), G.name):
             if let n = v["name"]?.stringValue { f.name = n }
@@ -400,6 +448,13 @@ extension LibraryStore {
             // Only a removed iCloud copy deletes device records; this device's own row is written again by the
             // heartbeat when it next finds none.
             context.delete(d)
+        case .sharePerson(let p):
+            // The device that removed the person deleted its rules in the same save; their deletes arrive too.
+            context.delete(p)
+        case .shareRule(let r):
+            context.delete(r)
+        case .receivedSummary(let r):
+            context.delete(r)
         }
     }
 

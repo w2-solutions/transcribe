@@ -41,6 +41,10 @@ enum InvariantRepair {
             }
         }
 
+        // 2b. Share rules (V9): a tag rule whose tag is gone takes the live tag its name key names (a merge an older
+        //     build made, which knows no rules), and a tag rule takes its tag's current name key.
+        if try store.repairShareRules() { result.changed = true }
+
         // 3. Search text for recordings whose transcript, title or speaker names changed.
         if !touchedRecordings.isEmpty {
             let ids = Array(touchedRecordings)

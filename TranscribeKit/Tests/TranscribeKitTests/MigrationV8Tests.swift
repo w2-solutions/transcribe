@@ -10,7 +10,9 @@ import TranscribeCore
 /// iPhone and the Mac) under schema V8, which adds summaries and devices. Nothing may be lost, the dictation words and
 /// their replay marker included, the sync state must come through byte for byte so the upgrade sends nothing, every
 /// new field starts empty with no device row and no catch-up done, and the one-time pre-V8 backup is taken exactly
-/// once. Older libraries reach V8 through `MigrationTests` and `MigrationV3Tests` to `MigrationV7Tests`.
+/// once. Older libraries reach V8 through `MigrationTests` and `MigrationV3Tests` to `MigrationV7Tests`. Since V9 this is
+/// the frozen V7 → V8 step: the store goes on to the current schema, whose own checks (the marker, the backup, a fresh
+/// install) are in `MigrationV9Tests`.
 @Suite("Store migration to V8")
 @MainActor
 struct MigrationV8Tests {
@@ -86,8 +88,8 @@ struct MigrationV8Tests {
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a V8 store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v8VersionHashes()))
+        // The store on disk is now a current (V9) store, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV9Tests.v9VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -129,8 +131,9 @@ struct MigrationV8Tests {
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v7 = try V7FixtureWriter.v7VersionHashes()
-        #expect(hashes == (try Self.v8VersionHashes()))
-        #expect(Set(hashes.keys) == Set(v7.keys).union(["LibraryDevice"]))
+        #expect(hashes == (try MigrationV9Tests.v9VersionHashes()))
+        // V9's sharing models are in the store too, since the upgrade goes on to the current schema (`MigrationV9Tests`).
+        #expect(Set(hashes.keys) == Set(v7.keys).union(["LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
         for (entity, hash) in v7 where entity != "Recording" && entity != "SyncAccountState" {
             #expect(hashes[entity] == hash, "\(entity)")
         }
@@ -152,66 +155,6 @@ struct MigrationV8Tests {
         let device = try #require(v8Schema.entitiesByName["LibraryDevice"])
         #expect(device.attributes.first { $0.name == "id" }?.isUnique == true)
         #expect(device.relationships.isEmpty)
-    }
-
-    // MARK: Backup and marker
-
-    @Test func backupOnceAndMarkerV8() throws {
-        let (root, storeURL, _) = try copyV7Fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fm = FileManager.default
-        let fixtureBytes = try Data(contentsOf: try V7FixtureWriter.fixtureDirectory.appendingPathComponent("Library.store"))
-        // A device that ran V2 to V7 has their markers and backups next to the store: all must stay untouched.
-        let leftAlone: [(String, Data)] = [
-            ("Library.schema-v2", Data("2.0.0\n".utf8)), ("Library.pre-v2-backup.store", Data("old v1 backup".utf8)),
-            ("Library.schema-v3", Data("3.0.0\n".utf8)), ("Library.pre-v3-backup.store", Data("old v2 backup".utf8)),
-            ("Library.schema-v4", Data("4.0.0\n".utf8)), ("Library.pre-v4-backup.store", Data("old v3 backup".utf8)),
-            ("Library.schema-v5", Data("5.0.0\n".utf8)), ("Library.pre-v5-backup.store", Data("old v4 backup".utf8)),
-            ("Library.schema-v6", Data("6.0.0\n".utf8)), ("Library.pre-v6-backup.store", Data("old v5 backup".utf8)),
-            ("Library.schema-v7", Data("7.0.0\n".utf8)), ("Library.pre-v7-backup.store", Data("old v6 backup".utf8)),
-            ("Library.pre-v7-backup.store-wal", Data("old v6 wal".utf8)),
-        ]
-        for (name, bytes) in leftAlone { try bytes.write(to: root.appendingPathComponent(name)) }
-
-        let backup = ModelContainerFactory.backupURL(storeURL: storeURL)
-        let marker = ModelContainerFactory.markerURL(storeURL: storeURL)
-        #expect(backup.lastPathComponent == "Library.pre-v8-backup.store" && marker.lastPathComponent == "Library.schema-v8")
-        #expect(ModelContainerFactory.currentVersion == 8)
-        #expect(!fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: marker.path))
-
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
-        }
-        #expect(try Data(contentsOf: backup) == fixtureBytes)
-        #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-wal").path))
-        #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
-        // The backup is the V7 store as it was, still openable by a V7 build (0.4.2 or 0.4.3).
-        #expect(try MigrationTests.versionHashes(at: backup) == (try V7FixtureWriter.v7VersionHashes()))
-        #expect(try String(contentsOf: marker, encoding: .utf8) == "8.0.0\n")
-        let backupAfterFirst = try Data(contentsOf: backup)
-
-        // Opening again (now a V8 store) takes no new backup.
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
-        }
-        #expect(try Data(contentsOf: backup) == backupAfterFirst)
-        #expect(fm.fileExists(atPath: marker.path))
-        for (name, bytes) in leftAlone { #expect(try Data(contentsOf: root.appendingPathComponent(name)) == bytes, "\(name)") }
-    }
-
-    @Test func freshInstallTakesNoBackup() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("v8-fresh-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        let paths = AppPaths(root: root)
-        try paths.prepare()
-        do { _ = try ModelContainerFactory.make(inMemory: false, url: paths.storeURL) }
-        #expect(try String(contentsOf: ModelContainerFactory.markerURL(storeURL: paths.storeURL), encoding: .utf8) == "8.0.0\n")
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL).path))
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL, suffix: "-wal").path))
-        #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v8VersionHashes()))
     }
 
     // MARK: The new fields and model

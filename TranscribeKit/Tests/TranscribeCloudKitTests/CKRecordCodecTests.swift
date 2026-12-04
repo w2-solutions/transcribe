@@ -58,6 +58,20 @@ struct CKRecordCodecTests {
         context.insert(LibraryDevice(id: try #require(DeviceRecordID.id(installID: "phone")), kind: CaptureChannel.iphone,
                                      appVersion: "0.5.0", summarizerRaw: "unsupported",
                                      now: Date(timeIntervalSince1970: 1_763_500_008.5)))   // no summary model
+        // V9: a person, a rule on a tag (with its name key) and one on a recording (without), a received summary.
+        let sam = SharePerson(label: "Sam ✓", senderName: "Liam", createdAt: Date(timeIntervalSince1970: 1_763_500_009.000_4))
+        context.insert(sam)
+        context.insert(ShareRule(personID: sam.id, targetKindRaw: ShareTarget.Kind.tag.rawValue, targetID: folder.id,
+                                 tagNameKey: Folder.nameKey(folder.name), levelRaw: ShareLevel.transcript.rawValue,
+                                 createdAt: Date(timeIntervalSince1970: 1_763_500_010.000_6)))
+        context.insert(ShareRule(personID: sam.id, targetKindRaw: ShareTarget.Kind.recording.rawValue, targetID: recording.id,
+                                 tagNameKey: nil, levelRaw: ShareLevel.audio.rawValue,
+                                 createdAt: Date(timeIntervalSince1970: 1_763_500_011.5)))
+        let ownerKey = String(repeating: "cd", count: 32), shared = UUID()
+        context.insert(ReceivedSummary(id: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: shared), ownerKey: ownerKey,
+                                       recordingID: shared,
+                                       summaryData: Data(#"{"by":{"inputs":"h1:cd"},"status":"ready","title":"Theirs ✓","v":1}"#.utf8),
+                                       madeAt: Date(timeIntervalSince1970: 1_763_500_012.000_1)))
         let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>())
         speakers.first?.rejectedProfileIDs = [UUID(), UUID()]
         speakers.last?.rejectedProfileIDs = []                 // an empty list of strings
@@ -425,6 +439,49 @@ struct CKRecordCodecTests {
         let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
         #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
         #expect(Set(CloudSchemaSeeder.records().map(\.id.type)) == Set(SyncRecordType.allCases))
+    }
+
+    /// The three sharing types (V9) in the `Library` zone: every field encrypted, `sv` plain, the record names
+    /// `shp.`, `shr.` and `rsm.`, and each round-trips exactly (dates as Int64 milliseconds, plain ids as strings, the
+    /// summary as bytes), so a fetched row projects back to the hash its device sent.
+    @Test func theSharingTypesRoundTripEncrypted() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let (_, records) = try library()
+        let expected: [SyncRecordType: (type: String, prefix: String, keys: Set<String>)] = [
+            .sharePerson: ("SharePerson", "shp.", ["label", "senderName", "createdAt"]),
+            .shareRule: ("ShareRule", "shr.", ["personID", "targetKind", "targetID", "tagNameKey", "level", "createdAt"]),
+            .receivedSummary: ("ReceivedSummary", "rsm.", ["ownerKey", "recordingID", "summary", "madeAt"]),
+        ]
+        var seen: [SyncRecordType: Int] = [:]
+        for record in records {
+            guard let want = expected[record.id.type] else { continue }
+            seen[record.id.type, default: 0] += 1
+            let ck = try codec.encode(record)
+            #expect(ck.recordType == want.type && ck.recordID.recordName.hasPrefix(want.prefix))
+            #expect(ck.recordID.zoneID.zoneName == "Library")
+            let encrypted = Set(ck.encryptedValues.allKeys())
+            // A rule on a recording has no name key: absent, every other field encrypted.
+            let keys = record.fields["tagNameKey"] == .null ? want.keys.subtracting(["tagNameKey"]) : want.keys
+            #expect(encrypted == keys, "\(record.id.type)")
+            #expect(Set(ck.allKeys()).subtracting(encrypted) == [SyncSchema.versionField])
+            let back = try #require(try codec.decode(try overTheWire(ck)))
+            #expect(back.fields == record.fields, "\(record.id.recordName)")
+            #expect(SyncSchema.hashes(back) == SyncSchema.hashes(record))
+        }
+        #expect(seen == [.sharePerson: 1, .shareRule: 2, .receivedSummary: 1])
+    }
+
+    /// Seeding Development defines the three sharing types of the `Library` zone with every field (the V9 delta's
+    /// `Library` part; the share-zone types are seeded separately).
+    @Test func theSchemaSeedFillsEverySharingField() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        for type in [SyncRecordType.sharePerson, .shareRule, .receivedSummary] {
+            let seed = try #require(CloudSchemaSeeder.records().first { $0.id.type == type })
+            let ck = try codec.encode(seed)
+            #expect(ck.recordType == type.rawValue)
+            #expect(Set(ck.encryptedValues.allKeys()) == Set(CKRecordCodec.kinds(type).keys).subtracting([SyncSchema.versionField]))
+            #expect(Set(ck.allKeys()).subtracting(ck.encryptedValues.allKeys()) == [SyncSchema.versionField])
+        }
     }
 
     /// Seeding Development defines the `DictationWord` type with every field (an empty list would leave its field out).

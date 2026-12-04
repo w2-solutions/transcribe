@@ -480,8 +480,8 @@ public final class SyncCoordinator {
         defer { roundEnded(fetched: fetched, sent: sent) }
         runGeneration += 1
         account.pausedReason = nil
-        // With no engine state the transport fetches every record type from the start, dictation words and devices
-        // included, so no catch-up is needed.
+        // With no engine state the transport fetches every record type from the start, dictation words, devices and
+        // the sharing types included, so no catch-up is needed.
         if account.engineState == nil {
             account.dictationWordsReplayed = true
             account.catchUpsDone = Self.catchUps
@@ -658,12 +658,19 @@ public final class SyncCoordinator {
     /// through. `"devices"`: every `Device` record, which a build before V8 (0.4.3) dropped while its change tokens moved
     /// past them (`summaries.md` "Device replay"). `"recordingFields.v8"`: the summaries and tag lists of recordings this
     /// device fetched on a build that did not know them (`RecordingFieldsBackfill`); the share owner gates on it too.
-    static let catchUps = [CatchUp.devices, CatchUp.recordingFields]
+    /// `"sharing.v9"`: every `SharePerson`, `ShareRule` and `ReceivedSummary` record, which a build before V9 dropped
+    /// while its change tokens moved past them (`sharing.md` "Catch-up"); set only when all three went through, and the
+    /// share owner gates on it too.
+    static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing]
 
     public enum CatchUp {
         public static let devices = "devices"
         public static let recordingFields = "recordingFields.v8"
+        public static let sharing = "sharing.v9"
     }
+
+    /// The record types the `"sharing.v9"` catch-up fetches again, in apply order.
+    static let sharingTypes: [SyncRecordType] = [.sharePerson, .shareRule, .receivedSummary]
 
     /// Runs the catch-ups not done yet, in order, once per run, after a fetch that went through, with the gates of
     /// `replayDictationWordsIfNeeded` (sync on, past the environment and account checks, not paused). `"devices"` is a
@@ -702,6 +709,11 @@ public final class SyncCoordinator {
         switch name {
         case CatchUp.devices: try await transport.refetchAll(.device)
         case CatchUp.recordingFields: try await backfillRecordingFields(generation: generation)
+        case CatchUp.sharing:
+            for type in Self.sharingTypes {
+                try await transport.refetchAll(type)
+                guard isCurrent(generation) else { throw CancellationError() }
+            }
         default: break
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 import TranscribeCore
 
-public extension TranscribeSchemaV8.RecordingSpeaker {
+public extension TranscribeSchemaV9.RecordingSpeaker {
     /// What `SpeakerColours` needs of the speaker: its own slot, and its person's slot when it is named or
     /// auto-labelled.
     var colourInput: SpeakerColourInput {
@@ -15,7 +15,7 @@ public extension TranscribeSchemaV8.RecordingSpeaker {
     var displaySlot: Int { SpeakerColours.displaySlot(ownSlot: colourSlot, profileSlot: colourInput.profileSlot) }
 }
 
-public extension TranscribeSchemaV8.Recording {
+public extension TranscribeSchemaV9.Recording {
     /// The slot each speaker is drawn in (redesign round 2, D4; `SpeakerColours.displaySlots`): a named or
     /// auto-labelled speaker in its person's colour, an unnamed one in its own slot unless that is a named person's
     /// colour in this recording. Every feature model that hands a slot to the UI uses this; nothing is written.
