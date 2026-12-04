@@ -24,11 +24,13 @@ struct OwnerFixture {
     let sam: UUID
 
     /// `bSharing` false: B is an owner device that runs no share owner (an older build, as far as sharing goes).
-    static func make(bSharing: Bool = true) async throws -> OwnerFixture {
+    /// `aEncoder`: A's audio encoder (shared audio), `CopyAudioEncoder` by default.
+    static func make(bSharing: Bool = true, aEncoder: any AudioEncoding = CopyAudioEncoder()) async throws -> OwnerFixture {
         let cloud = FakeCloud()
         let clock = TestClock()
         await cloud.setNow { clock.date }
-        let a = try FakeDevice("A", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, sharing: true)
+        let a = try FakeDevice("A", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, encoder: aEncoder,
+                               sharing: true)
         let b = try FakeDevice("B", cloud: cloud, channel: CaptureChannel.mac, clock: clock, sharing: bSharing)
         let r1 = try a.record([SyncVoices.karan(30)])
         clock.advance(60)
@@ -103,6 +105,28 @@ struct OwnerFixture {
     func contested(_ d: FakeDevice, _ name: String) throws -> Int {
         let scope = SharingScope(accountHash: Self.account, environment: nil)
         return try d.sharingStore!.ownedCopies(scope, zoneName: zone).first { $0.recordName == name }?.contested ?? 0
+    }
+}
+
+/// `CopyAudioEncoder` that first runs `box.work` on the main actor, once (work that lands while audio is encoded).
+struct HookedEncoder: AudioEncoding {
+    final class Box: @unchecked Sendable {
+        @MainActor var work: (@MainActor () -> Void)?
+    }
+    let box = Box()
+    let inner = CopyAudioEncoder()
+
+    func encode(wav: URL, to destination: URL, recordingID: UUID) async throws -> AudioDescriptor {
+        await MainActor.run {
+            let work = box.work
+            box.work = nil
+            work?()
+        }
+        return try await inner.encode(wav: wav, to: destination, recordingID: recordingID)
+    }
+
+    func describe(_ file: URL, recordingID: UUID) async throws -> AudioDescriptor {
+        try await inner.describe(file, recordingID: recordingID)
     }
 }
 
@@ -247,6 +271,33 @@ extension SyncSuites {
             let scope = SharingScope(accountHash: F.account, environment: nil)
             await f.a.sharing.deleteZonesOfRemovedPeople(scope, epoch: f.a.sharing.epoch)
             #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone], "the delete is not acknowledged yet")
+            // Flushed and pending, not acknowledged (nothing sent yet): still kept.
+            await f.a.sync.flushAndEnqueue()
+            let name = SyncRecordID(type: .sharePerson, entityID: f.sam).recordName
+            #expect(try f.a.sync.detector.stateRow(named: name)?.pending == .delete)
+            await f.a.sharing.deleteZonesOfRemovedPeople(scope, epoch: f.a.sharing.epoch)
+            #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone], "a pending delete keeps the zone")
+            await f.settleSharing()
+            #expect(await f.cloud.shareZoneNames(owner: F.account).isEmpty)
+        }
+
+        @Test func aBreakerHeldPersonDeleteKeepsTheZone() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            var others: [UUID] = []
+            for i in 0..<29 { others.append(try f.a.store.createPerson(label: "P\(i)", senderName: "Liam")) }
+            try await shareWork(f)
+            // 26 of 30 people deleted while sync did not watch (between launches): the full scan holds the deletes.
+            await f.a.relaunch()
+            try f.a.store.deletePerson(id: f.sam)
+            for id in others.prefix(25) { try f.a.store.deletePerson(id: id) }
+            await f.a.sync.start()
+            #expect(f.a.sync.status == .paused(.massDelete))
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            await f.a.sharing.deleteZonesOfRemovedPeople(scope, epoch: f.a.sharing.epoch)
+            #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone], "held: Restore must still find the zone")
+            // Confirmed and acknowledged: the zone goes.
+            await f.a.sync.resolveMassDelete(confirm: true)
             await f.settleSharing()
             #expect(await f.cloud.shareZoneNames(owner: F.account).isEmpty)
         }
@@ -350,7 +401,11 @@ extension SyncSuites {
             let f = try await F.make()
             defer { f.cleanup() }
             try await shareWork(f)
-            // While B's pass reads the participants, A's user tags r3 and A writes its copy. B's projection lacks r3.
+            // B's user renames r3, so r3 is in B's local intent and a removal of its copy would go at once.
+            try f.b.store.rename(id: f.r3, title: "Renamed on B")
+            await f.b.sync.flushAndEnqueue()
+            // While B's pass reads the participants, A's user tags r3 and A writes its copy. B's projection lacks r3,
+            // so B plans a local, contested removal of A's new copy; the recompute after a second refresh drops it.
             f.b.sharing.participantsDue.insert(f.sam)
             await f.cloud.setShareHook(onceOnMain(.shareStatus, zone: f.zone) {
                 try? f.a.store.addTag(f.work, toRecording: f.r3)
@@ -359,7 +414,8 @@ extension SyncSuites {
             })
             await f.b.sharing.drain()
             await f.cloud.setShareHook(nil)
-            #expect(await f.names()?.contains(f.xr(f.r3)) == true)
+            #expect(await f.names()?.contains(f.xr(f.r3)) == true, "B's local removal was not sent")
+            #expect(f.b.sharing.heldRemovals.isEmpty)
             f.clock.advance(11 * 60)
             await f.settleSharing()
             #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2), f.xr(f.r3)])
@@ -539,19 +595,34 @@ extension SyncSuites {
             await f.a.sharing.drain()
             #expect(await f.names() == ["info"], "paused for a day")
 
-            // Library sync carries on.
+            // Library sync carries on (an ordinary round, not Sync Now), and the pause stays.
             let r4 = try f.a.record([SyncVoices.karan(40)])
-            await f.a.sync.syncNow()
-            await f.b.sync.syncNow()
+            await f.a.sync.sync(fullScan: false)
+            await f.b.sync.sync(fullScan: false)
             #expect(f.b.recording(r4) != nil)
+            await f.a.sharing.drain()
+            #expect(f.a.sharing.isQuotaPaused)
+            #expect(await f.names() == ["info"])
 
             await f.a.sync.syncNow()   // clears the pause
             await f.a.sharing.drain()
             #expect(!f.a.sharing.isQuotaPaused)
             #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
+
+            // Paused again; a day later the pause has run out and a write that goes through clears it.
+            await f.cloud.setShareQuota(bytes: 1)
+            try f.a.store.rename(id: f.r1, title: "Later")
+            await f.a.sharing.drain()
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            #expect(try f.a.sharingStore!.ownedZone(scope, zoneName: f.zone)?.quotaBlockedUntil != nil)
+            await f.cloud.setShareQuota(bytes: nil)
+            f.clock.advance(AudioPolicy.quotaRetry + 60)
+            await f.a.sharing.drain()
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Later"))
+            #expect(try f.a.sharingStore!.ownedZone(scope, zoneName: f.zone)?.quotaBlockedUntil == nil)
         }
 
-        @Test func zoneNotFoundRecreatesOnlyAfterARefresh() async throws {
+        @Test func zoneNotFoundRecreatesOnlyForAPersonOnTheServer() async throws {
             let f = try await F.make(bSharing: false)
             defer { f.cleanup() }
             try await shareWork(f)
@@ -566,7 +637,7 @@ extension SyncSuites {
             #expect(share?.participants.isEmpty == true)
             #expect(await f.names() == [])
 
-            // When the person was removed on another device meanwhile, the refresh before the recreate says so.
+            // When the person was removed on another device meanwhile, `personExists` (after the refresh) says so.
             await f.cloud.deleteShareZone(owner: F.account, zoneName: f.zone)
             try f.a.store.rename(id: f.r1, title: "After again")
             await f.a.sync.syncNow()
@@ -587,6 +658,25 @@ extension SyncSuites {
             #expect(await f.cloud.shareZoneNames(owner: F.account).isEmpty)
         }
 
+        @Test func zoneNotFoundOnAWriteRecreatesWithNobodyInIt() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            let firstURL = await f.cloud.share(owner: F.account, zoneName: f.zone)?.url
+            // The zone goes after A's fetch of it and before A's write: the write meets the missing zone.
+            try f.a.store.rename(id: f.r1, title: "After")
+            await f.cloud.setShareHook(onceOnMain(.fetchOwned, zone: f.zone) {
+                await f.cloud.deleteShareZone(owner: F.account, zoneName: f.zone)
+            })
+            await f.settleSharing()
+            await f.cloud.setShareHook(nil)
+            let share = await f.cloud.share(owner: F.account, zoneName: f.zone)
+            #expect(share != nil, "made again")
+            #expect(share?.url != firstURL)
+            #expect(share?.participants.isEmpty == true)
+            #expect(await f.names() == [], "nothing written for nobody")
+        }
+
         @Test func sweepDeletesOnlyWhenTheServerHasNoPerson() async throws {
             let f = try await F.make(bSharing: false)
             defer { f.cleanup() }
@@ -596,19 +686,25 @@ extension SyncSuites {
             try await transport.ensureZone(orphan)
             _ = try await transport.ensureZoneShare(orphan)
             let scope = SharingScope(accountHash: F.account, environment: nil)
+            let checks = Mutex(0)
+            await f.cloud.setShareHook { op, _ in if op == .personExists { checks.withLock { $0 += 1 } } }
 
-            // Young: kept (the sweep ran, so it waits a day).
-            await f.settleSharing()
+            // Young (under 24 hours), with the sweep due: kept, and the server is not even asked about it.
+            f.a.settings.shareOwnerLastSweep = nil
+            await f.a.sharing.sweepIfDue(scope, people: [f.sam], epoch: f.a.sharing.epoch)
             #expect(Set(await f.cloud.shareZoneNames(owner: F.account)) == [f.zone, orphan])
+            #expect(checks.withLock { $0 } == 0)
             #expect(f.a.settings.shareOwnerLastSweep != nil)
 
-            // Old, but the sweep ran less than a day ago.
-            f.clock.advance(20 * 3600)
+            // Old, but the sweep ran an hour ago: it waits.
+            f.clock.advance(25 * 3600)
+            f.a.settings.shareOwnerLastSweep = f.clock.date.addingTimeInterval(-3600)
             await f.settleSharing()
             #expect(Set(await f.cloud.shareZoneNames(owner: F.account)) == [f.zone, orphan])
+            #expect(checks.withLock { $0 } == 0)
+            await f.cloud.setShareHook(nil)
 
-            // A day later: the Library zone missing aborts it.
-            f.clock.advance(5 * 3600)
+            // Due: the Library zone missing aborts it.
             await f.cloud.failNextShare(.personExists, with: .zoneMissing)
             f.a.settings.shareOwnerLastSweep = nil
             await f.a.sharing.sweepIfDue(scope, people: [f.sam], epoch: f.a.sharing.epoch)
@@ -630,6 +726,23 @@ extension SyncSuites {
             #expect(await f.cloud.shareZoneNames(owner: F.account).isEmpty)
             #expect(try f.a.store.people().isEmpty)
             #expect(try f.a.sharingStore?.ownedZones(SharingScope(accountHash: F.account, environment: nil)).isEmpty == true)
+        }
+
+        @Test func aFailedZoneDeleteWithSyncOffKeepsThePerson() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            try await f.a.sync.disable(removeCloudCopy: false)
+            await f.cloud.failNextShare(.deleteZone, with: .networkUnavailable)
+            await #expect(throws: ShareTransportError.networkUnavailable) {
+                try await f.a.sharing.stopSharing(personID: f.sam)
+            }
+            #expect(try f.a.store.people().map(\.id) == [f.sam], "nothing changed, so Stop Sharing can be tried again")
+            #expect(try f.a.store.shareRules().count == 1)
+            #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone])
+            try await f.a.sharing.stopSharing(personID: f.sam)
+            #expect(await f.cloud.shareZoneNames(owner: F.account).isEmpty)
+            #expect(try f.a.store.people().isEmpty)
         }
 
         // MARK: Audio
@@ -685,6 +798,225 @@ extension SyncSuites {
             try FileManager.default.moveItem(at: moved, to: file)
             await f.settleSharing()
             #expect(await f.names() == ["info", f.xr(f.r3), f.xa(f.r3)])
+        }
+
+        @Test func aLevelDropDuringTheEncodeUploadsNothing() async throws {
+            let encoder = HookedEncoder()
+            let f = try await F.make(bSharing: false, aEncoder: encoder)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
+            // While r3's audio is encoded for Sam, the owner drops Sam to the transcript level.
+            encoder.box.work = { try? f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .transcript) }
+            try await f.invite()
+            await f.settleSharing()
+            #expect(await f.a.shareTransport?.uploads == 0, "read again after the encode")
+            #expect(await f.names() == ["info", f.xr(f.r3)])
+            #expect(await f.record(f.xr(f.r3))?.fields[ShareKey.level] == .string("transcript"))
+        }
+
+        // MARK: Local intent
+
+        @Test func aFailedRemovalWriteStaysLocal() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            // The user untags r1; the delete request fails (offline). The retry still treats it as the user's own.
+            try f.a.store.removeTag(f.work, fromRecording: f.r1)
+            await f.a.sync.flushAndEnqueue()
+            await f.cloud.failNextShare(.write, with: .networkUnavailable)
+            let taken = await f.cloud.shareFailuresTaken
+            await f.a.sharing.drain()
+            #expect(await f.cloud.shareFailuresTaken == taken + 1)
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
+            await f.a.sharing.drain()   // no clock moved
+            #expect(await f.names() == ["info", f.xr(f.r2)], "went at once")
+            #expect(f.a.sharing.heldRemovals.isEmpty)
+
+            // The same when only that record fails inside a request that went through.
+            try f.a.store.removeTag(f.work, fromRecording: f.r2)
+            await f.a.sync.flushAndEnqueue()
+            await f.cloud.failNextShareRecord(f.xr(f.r2), with: .retryable(retryAfter: nil))
+            await f.a.sharing.drain()
+            #expect(await f.names() == ["info", f.xr(f.r2)])
+            await f.a.sharing.drain()
+            #expect(await f.names() == ["info"])
+            #expect(f.a.sharing.heldRemovals.isEmpty)
+        }
+
+        @Test func aRemoteTagDeleteIsNotLocalIntent() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            // An older build (one that never rewrites recordings' tags) deletes Work. A applies the delete: the rules go
+            // and A rewrites r1's and r2's tags itself. Those saves are not A's user's: the removals wait, then are held.
+            await f.cloud.injectDelete(account: F.account, SyncRecordID(type: .folder, entityID: f.work))
+            await f.settleSharing()
+            #expect(try f.a.store.shareRules().isEmpty)
+            #expect(f.a.recording(f.r1)?.tagIDSet.isEmpty == true)
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)], "waits 10 minutes")
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)], "held, not removed")
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r1, f.r2]])
+        }
+
+        @Test func reSharingAfterTheUsersOwnRemovalIsNeverCapped() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            for round in 1...3 {
+                try f.a.store.removeTag(f.work, fromRecording: f.r1)
+                await f.settleSharing()
+                #expect(await f.names() == ["info", f.xr(f.r2)], "unshared, round \(round)")
+                try f.a.store.addTag(f.work, toRecording: f.r1)
+                await f.settleSharing()
+                #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)], "shared again, round \(round)")
+            }
+            #expect(try f.contested(f.a, f.xr(f.r1)) == 0)
+        }
+
+        @Test func theBrakeBoundaries() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            let owner = f.a.sharing
+            func due(_ n: Int) -> [ShareRemoval] {
+                (0..<n).map { _ in ShareRemoval(name: .recording(UUID()), local: true, contested: false) }
+            }
+            func send(_ n: Int, of live: Int) -> (sent: Int, held: Int) {
+                let person = UUID()
+                let sent = owner.removalsToSend(due(n), personID: person, zone: ShareZoneName.zoneName(personID: person),
+                                                liveCopies: live)
+                return (sent.count, owner.held[person]?.count ?? 0)
+            }
+            #expect(send(25, of: 30) == (25, 0), "not over 25")
+            #expect(send(26, of: 60) == (26, 0), "under half")
+            #expect(send(26, of: 52) == (26, 0), "exactly half")
+            #expect(send(26, of: 50) == (0, 26), "over 25 and over half: held")
+        }
+
+        // MARK: Passes and triggers
+
+        @Test func aTriggerDuringThePassRefreshAsksForARerun() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            let before = f.a.sharing.passCount
+            // The owner asks for the participants while the pass's own refresh is in flight.
+            await f.a.transport.setFetchHook { f.a.sharing.refreshParticipants(personID: f.sam) }
+            await f.a.sharing.drain()
+            #expect(f.a.sharing.passCount == before + 2, "the pass, then the one asked for")
+            #expect(!f.a.sharing.participantsDue.contains(f.sam))
+        }
+
+        @Test func aPumpAfterStopStartsAPassOfTheNewEpoch() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            let before = f.a.sharing.passCount
+            f.a.sharing.pump()   // a pass starts
+            f.a.sharing.stop()   // sync stops and starts again before that pass has ended
+            f.a.sharing.pump()   // a trigger while the old pass unwinds
+            while let task = f.a.sharing.passTask { await task.value }
+            #expect(f.a.sharing.passCount == before + 1, "a pass of the new epoch ran")
+        }
+
+        @Test func plansAreMadeAgainAfterTheSecondRefresh() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            // Sam has Work (r1, r2); Tom has r1. Both invited and written.
+            let tom = try f.a.store.createPerson(label: "Tom", senderName: "Liam")
+            let tomZone = ShareZoneName.zoneName(personID: tom)
+            try f.a.store.setShare(personID: tom, target: .recording(f.r1), level: .transcript)
+            try await shareWork(f)
+            try await f.invite(tom, participant: "tom-account")
+            await f.settleSharing()
+            #expect(await f.names(tomZone) == ["info", f.xr(f.r1)])
+            // Another writer changed Tom's r1 copy: A's next pass has a contested item and refreshes a second time.
+            await f.cloud.injectShareRecord(owner: F.account, zoneName: tomZone, name: f.xr(f.r1), type: "SharedRecording",
+                                            fields: [ShareKey.contentHash: .string("other"),
+                                                     ShareKey.writer: .string("fedcba9876543210")])
+            // A's user renames r2 (Sam's first plan rewrites its copy); B deletes r2 before A's second refresh.
+            try f.a.store.rename(id: f.r2, title: "Renamed on A")
+            await f.cloud.setShareHook(onceOnMain(.fetchOwned, zone: f.zone) {
+                try? f.b.store.delete(id: f.r2)
+                await f.b.sync.syncNow()
+            })
+            await f.a.sharing.drain()
+            await f.cloud.setShareHook(nil)
+            #expect(f.a.recording(f.r2) == nil, "the second refresh brought the delete")
+            #expect(await f.record(f.xr(f.r2))?.fields[ShareKey.title] != .string("Renamed on A"),
+                    "Sam's stale plan was not sent")
+        }
+
+        // MARK: Requests and failures
+
+        @Test func requestsAreSplitAndHalvedOnTooLarge() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            let transport = try #require(f.a.shareTransport)
+            f.a.sharing.requestLimit = 2
+            try f.a.store.addTag(f.work, toRecording: f.r3)
+            try await shareWork(f)
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2), f.xr(f.r3)])
+            #expect(await transport.writeRequests == 2, "four records, two per request")
+
+            // A request too large is halved and every record still arrives.
+            for (n, r) in [f.r1, f.r2, f.r3].enumerated() { try f.a.store.rename(id: r, title: "T\(n)") }
+            await f.cloud.failNextShare(.write, with: .tooLarge)
+            await f.settleSharing()
+            #expect(await transport.writeRequests == 2 + 1 + 3, "the failed pair, then one at a time")
+            for (n, r) in [f.r1, f.r2, f.r3].enumerated() {
+                #expect(await f.record(f.xr(r))?.fields[ShareKey.title] == .string("T\(n)"))
+            }
+        }
+
+        @Test func aRecordTooLargeAloneIsLeftOutUntilItChanges() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            let transport = try #require(f.a.shareTransport)
+            try await shareWork(f)
+            await f.cloud.setShareRecordTooLarge(f.xr(f.r1), true)
+            try f.a.store.rename(id: f.r1, title: "Big")
+            let before = await transport.writeRequests
+            await f.settleSharing()
+            #expect(await transport.writeRequests == before + 1)
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] != .string("Big"))
+            // More passes: not sent again while its content is the same.
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            await f.a.sharing.drain()
+            #expect(await transport.writeRequests == before + 1)
+            // Changed: tried again.
+            await f.cloud.setShareRecordTooLarge(f.xr(f.r1), false)
+            try f.a.store.rename(id: f.r1, title: "Fits")
+            await f.settleSharing()
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Fits"))
+        }
+
+        @Test func retryDelaysBackOff() {
+            let delays: [Duration] = [.seconds(3), .seconds(15), .seconds(60), .seconds(300)]
+            let seen = (0..<6).map { ShareOwnerCoordinator.retryDelay(attempt: $0, delays: delays) }
+            #expect(seen == [.seconds(3), .seconds(15), .seconds(60), .seconds(300), .seconds(300), .seconds(300)])
+            #expect(ShareOwnerCoordinator.retryDelay(attempt: 0, delays: []) == nil)
+        }
+
+        @Test func aRetryableWriteFailureRunsAPassAgain() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            f.a.sharing.retryDelays = [.milliseconds(30)]
+            await f.cloud.failNextShare(.write, with: .retryable(retryAfter: nil))
+            try f.a.store.rename(id: f.r1, title: "Retried")
+            f.a.sharing.pump()
+            while let task = f.a.sharing.passTask { await task.value }
+            #expect(f.a.sharing.retryAttempt == 1)
+            #expect(f.a.sharing.retryTask != nil, "a pass is due")
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] != .string("Retried"))
+            // Nothing else runs a pass: the retry does.
+            for _ in 0..<50 where f.a.sharing.retryTask != nil { try await Task.sleep(for: .milliseconds(20)) }
+            while let task = f.a.sharing.passTask { await task.value }
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Retried"))
+            #expect(f.a.sharing.retryAttempt == 0, "a write that went through resets the backoff")
         }
     }
 }

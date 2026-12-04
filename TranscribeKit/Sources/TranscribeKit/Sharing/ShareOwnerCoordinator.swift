@@ -41,8 +41,8 @@ public final class ShareOwnerCoordinator {
     static let sweepMinimumAge: TimeInterval = 86_400
     /// Contested writes of one record per launch, after which it is left alone (`share copy contested`).
     static let contestedCap = 2
-    /// Records per write request.
-    static let requestLimit = 200
+    /// Records per write request (a `var` so tests can split small zones).
+    @ObservationIgnored var requestLimit = 200
     /// The mass brake: more than this many recordings' copies removed in one pass, and over this share of the
     /// zone's copies, are held for the owner.
     static let brakeMinimum = 25
@@ -87,6 +87,9 @@ public final class ShareOwnerCoordinator {
     @ObservationIgnored var audioRetryAt: [UUID: Date] = [:]
     @ObservationIgnored var retryAttempt = 0
     @ObservationIgnored var retryTask: Task<Void, Never>?
+    /// Records left out of a write as too large even alone, by `zone|record name`, with the content hash that was too
+    /// large: not sent again this launch until their content changes.
+    @ObservationIgnored var tooLarge: [String: String] = [:]
     /// Passes that went past the refresh (tests).
     @ObservationIgnored var passCount = 0
 
@@ -124,28 +127,35 @@ public final class ShareOwnerCoordinator {
 
     // MARK: Triggers
 
-    /// A sync round ended settled.
-    func roundSettled() { pump() }
-
-    /// Starts a pass if one may run; while one runs, it runs once more after. Round ends caused by the pass's own
-    /// refresh start nothing (the pass reads what that refresh brought).
-    func pump() {
+    /// A sync round ended settled. Round ends caused by the pass's own refresh start nothing (the pass reads what that
+    /// refresh brought; else every pass would start the next).
+    func roundSettled() {
         guard ownRefreshes == 0 else { return }
+        pump()
+    }
+
+    /// Starts a pass if one may run; while one runs, it runs once more after. A rerun asked for while a pass of an
+    /// ended epoch unwinds (after `stop()`) starts a pass of the current one, if the gates are open.
+    func pump() {
         guard passTask == nil else { rerun = true; return }
         guard gatesOpen else { return }
         rerun = false
         let e = epoch
         passTask = Task { [weak self] in
             await self?.runPasses(epoch: e)
-            self?.passTask = nil
+            guard let self else { return }
+            self.passTask = nil
+            if self.rerun { self.pump() }
         }
     }
 
+    /// Passes of epoch `e` while one is asked for. A rerun asked for once `e` ended is left for `pump()`.
     private func runPasses(epoch e: Int) async {
-        repeat {
+        while alive(e) {
             rerun = false
             await pass(epoch: e)
-        } while rerun && alive(e)
+            guard rerun else { return }
+        }
     }
 
     /// Local changes the change detector found (`SyncCoordinator.flushAndEnqueue`): the recordings, tags and rule
@@ -193,8 +203,7 @@ public final class ShareOwnerCoordinator {
 
     /// A pass after a retryable failure, with backoff (3 s, 15 s, 60 s, then every 5 min).
     func scheduleRetry() {
-        guard retryTask == nil, let last = retryDelays.last else { return }
-        let delay = retryAttempt < retryDelays.count ? retryDelays[retryAttempt] : last
+        guard retryTask == nil, let delay = Self.retryDelay(attempt: retryAttempt, delays: retryDelays) else { return }
         retryAttempt += 1
         log.notice("share pass again in \(delay.description, privacy: .public) (attempt \(self.retryAttempt, privacy: .public))")
         retryTask = Task { [weak self] in
@@ -203,6 +212,12 @@ public final class ShareOwnerCoordinator {
             self.retryTask = nil
             self.pump()
         }
+    }
+
+    /// The wait before retry `attempt` (0 first): its own delay, the last one once they run out; nil with none.
+    static func retryDelay(attempt: Int, delays: [Duration]) -> Duration? {
+        guard let last = delays.last else { return nil }
+        return attempt < delays.count ? delays[max(0, attempt)] : last
     }
 
     // MARK: Lifecycle
@@ -235,6 +250,7 @@ public final class ShareOwnerCoordinator {
         audioFailures = [:]
         audioRetryAt = [:]
         retryAttempt = 0
+        tooLarge = [:]
         revision += 1
     }
 
@@ -302,16 +318,19 @@ public final class ShareOwnerCoordinator {
     }
 
     /// Stop Sharing with a person: the person and their rules go (`deletePerson`). With sync on, their zone is
-    /// deleted by a pass once the person's delete reached iCloud; with sync off it is deleted at once through the
-    /// share transport (it needs no `Library` convergence).
+    /// deleted by a pass once the person's delete reached iCloud. With sync off (no pass runs) the zone is deleted
+    /// first, directly through the share transport (it needs no `Library` convergence; gone counts as done), and the
+    /// person only once that went through: a failure throws and changes nothing, so the owner can try again.
     public func stopSharing(personID: UUID) async throws {
-        try store.deletePerson(id: personID)
         let zone = ShareZoneName.zoneName(personID: personID)
         guard !settings.syncEnabled else {
+            try store.deletePerson(id: personID)
             pump()
             return
         }
+        _ = try store.person(personID)
         try await transport.deleteShareZone(zone)
+        try store.deletePerson(id: personID)
         if let hash = await transport.accountHash() {
             try? sharingStore.deleteOwnedZone(SharingScope(accountHash: hash, environment: sync?.cloudEnvironment),
                                               zoneName: zone)

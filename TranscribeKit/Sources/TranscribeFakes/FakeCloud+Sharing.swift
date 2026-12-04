@@ -175,6 +175,12 @@ extension FakeCloud {
         sharing.recordFailures[name, default: []].append(error)
     }
 
+    /// While on, every write request that saves the record `name` throws `.tooLarge` (a record over CloudKit's size
+    /// limit, whatever the request size).
+    public func setShareRecordTooLarge(_ name: String, _ on: Bool) {
+        if on { sharing.tooLarge.insert(name) } else { sharing.tooLarge.remove(name) }
+    }
+
     /// The next download of `recordingID`'s audio delivers the file with one byte flipped.
     public func corruptNextShareDownload(_ recordingID: UUID) { sharing.corruptDownloads.insert(recordingID) }
 
@@ -325,7 +331,8 @@ extension FakeCloud {
     func ownedWrite(owner: String, zoneName: String, saves: [(name: String, type: String, fields: [String: ShareValue])],
                     deletes: [String]) throws -> [String: ShareWriteResult] {
         try shareGate(.write)
-        guard saves.count + deletes.count <= FakeShareTransport.requestLimit else { throw ShareTransportError.tooLarge }
+        guard saves.count + deletes.count <= FakeShareTransport.requestLimit,
+              !saves.contains(where: { sharing.tooLarge.contains($0.name) }) else { throw ShareTransportError.tooLarge }
         guard var zone = sharing.zones[owner]?[zoneName] else { throw ShareTransportError.zoneMissing }
         // Per-record failures are taken first, so a `.zoneMissing` among them fails the request before anything lands.
         var injected: [String: ShareTransportError] = [:]
@@ -590,6 +597,7 @@ struct FakeSharingState {
     var recordFailures: [String: [ShareTransportError]] = [:]
     var failuresTaken = 0
     var corruptDownloads: Set<UUID> = []
+    var tooLarge: Set<String> = []
     var hook: (@Sendable (FakeCloud.ShareOp, String) async -> Void)?
     var quota: Int64?
     var urlCounter = 0

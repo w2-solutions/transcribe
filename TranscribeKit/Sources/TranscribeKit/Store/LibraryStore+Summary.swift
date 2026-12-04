@@ -44,6 +44,8 @@ public extension LibraryStore {
         r.storeSummaryData(try summary.encode())
         r.summaryDeclinedHere = nil
         rebuildSearchText(r)
+        automaticWriteDepth += 1
+        defer { automaticWriteDepth -= 1 }
         try context.save()
         return true
     }

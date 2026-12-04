@@ -21,6 +21,9 @@ extension SyncSuites {
             #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2), f.xa(f.r1), f.xa(f.r2)])
         }
 
+        /// With the fakes this checks only that the owner writes nothing into the `Library` zone: `FakeCloud` keeps share
+        /// zones apart and `FakeTransport` reads only `Library`, so it cannot catch a `CKSyncEngine` fetch that is not
+        /// scoped to `Library`. That property rests on `CloudKitTransportTests.libraryScopedOptions`.
         @Test func shareZonesAreInvisibleToTheLibraryFetch() async throws {
             let f = try await F.make(bSharing: false)
             defer { f.cleanup() }

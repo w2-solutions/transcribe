@@ -156,6 +156,11 @@ public final class SyncCoordinator {
             status = .idle(lastSync: Self.accountRow(store.context, create: false)?.lastSendAt)
         }
         detector.onCollected = { [weak self] in self?.scheduleFlush() }
+        // Saves while applying what came from iCloud (and what that derives here) or an automatic write are not the
+        // user's own: they sync as usual, but the share owner's local intent leaves them out.
+        detector.isRemote = { [weak self, weak store] in
+            (self?.isApplyingRemote ?? false) || (store?.isWritingAutomatically ?? false)
+        }
         if let audio {
             self.audio = AudioSync(store: store, settings: settings, clock: clock, dependencies: audio, coordinator: self)
         }
@@ -992,8 +997,13 @@ public final class SyncCoordinator {
         guard running, !crashed else { return }
         do {
             let outcome = try detector.flush()
-            // What this device's user changed: the share owner removes copies at once only for those.
-            sharing?.noteLocalChanges(saves: outcome.saves, deletes: outcome.deletes)
+            // What this device's user changed (not what applying iCloud's changes, or an automatic write, saved
+            // here): the share owner removes copies at once only for those.
+            if let sharing {
+                let local = detector.lastFlushLocal
+                sharing.noteLocalChanges(saves: outcome.saves.filter { local.ids.contains($0) },
+                                         deletes: outcome.deletes.filter { local.deletedTypes.contains($0.type) })
+            }
             await enqueue(outcome.saves, outcome.deletes)
         } catch {
             log.error("Change detection failed: \(error.localizedDescription, privacy: .public)")

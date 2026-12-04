@@ -12,6 +12,10 @@ public final class LibraryStore: LibraryStoring {
     let deviceIdentity: any DeviceIdentity
     /// `deviceRecordID` once the install id was known.
     var cachedDeviceRecordID: UUID?
+    /// Automatic writes in progress (a summary and its automatic title): not the user's own action, so the share
+    /// owner never counts them as local intent (`ChangeDetector.isRemote`).
+    var automaticWriteDepth = 0
+    var isWritingAutomatically: Bool { automaticWriteDepth > 0 }
     let clock: AppClock
     let policy: MatchPolicy
     let alignment: AlignmentConfig

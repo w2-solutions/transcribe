@@ -126,34 +126,34 @@ extension ShareOwnerCoordinator {
                                                              isLocal: isLocal)
         }
         // A contested write or removal is sent only if, after a second refresh, a fresh fetch of the zone and a
-        // recompute, it still differs.
-        let contestedPeople = Set(plans.filter { $0.value.hasContested }.keys)
-        if !contestedPeople.isEmpty {
+        // recompute, it still differs. Every planned zone is planned again from that refresh (its fetch goes on from
+        // the token, so it is cheap), so no zone sends what the first projection held after the second one changed it.
+        if plans.values.contains(where: \.hasContested) {
             guard await refreshForPass(epoch: e), let again = project() else { return }
             projections = again
-            for projection in projections where contestedPeople.contains(projection.personID) {
+            let planned = Set(plans.keys)
+            plans = [:]
+            for projection in projections where planned.contains(projection.personID) {
                 guard alive(e) else { return }
-                guard await fetchOwnedCopies(projection, scope: scope, epoch: e) else {
-                    plans[projection.personID] = nil
-                    continue
-                }
+                guard await fetchOwnedCopies(projection, scope: scope, epoch: e) else { continue }
                 plans[projection.personID] = ShareOwnerDiff.plan(projection, copies: copies(scope, projection.zoneName),
                                                                  isLocal: isLocal)
             }
-            for id in contestedPeople where !projections.contains(where: { $0.personID == id }) { plans[id] = nil }
         }
+        // A zone whose writes or removals did not all go through keeps this pass's local intent for the next pass.
+        var incomplete = false
         for projection in projections {
             guard let plan = plans[projection.personID] else { continue }
             guard alive(e) else { return }
-            await execute(plan, projection, scope: scope, epoch: e)
+            if await !execute(plan, projection, scope: scope, epoch: e) { incomplete = true }
         }
         guard alive(e) else { return }
         await uploadAudio(projections.filter { plans[$0.personID] != nil }, scope: scope, isLocal: isLocal, epoch: e)
         guard alive(e) else { return }
         await sweepIfDue(scope, people: Set(((try? store.people()) ?? []).map(\.id)), epoch: e)
-        // A shared zone this pass could not work on (paused, a failed fetch) keeps this pass's local intent for the
-        // next one, so its user's removals still go at once when it can.
-        finished = !projections.contains { projection in
+        // A shared zone this pass could not work on (paused, a failed fetch) or whose writes failed keeps this pass's
+        // local intent for the next one, so its user's removals still go at once when it can.
+        finished = !incomplete && !projections.contains { projection in
             guard plans[projection.personID] == nil,
                   let row = try? sharingStore.ownedZone(scope, zoneName: projection.zoneName), row.shareExists else {
                 return false
@@ -331,11 +331,13 @@ extension ShareOwnerCoordinator {
     // MARK: Steps 4 to 6: writes and removals
 
     /// Sends a zone's plan: contested items within the per-launch cap, removals by the removal rules, then `info` and
-    /// `xr.` saves, then `xa.` deletes, then `xr.` deletes, each at most 200 per request.
-    func execute(_ plan: ShareZonePlan, _ projection: ShareZoneProjection, scope: SharingScope, epoch e: Int) async {
+    /// `xr.` saves, then `xa.` deletes, then `xr.` deletes, each at most 200 per request. A record left out as too
+    /// large is not sent again until its content changes. False when something it sent did not go through.
+    func execute(_ plan: ShareZonePlan, _ projection: ShareZoneProjection, scope: SharingScope, epoch e: Int) async -> Bool {
         let zone = projection.zoneName
-        var saves = plan.writes
-        for record in plan.contestedWrites where admitContested(scope, zone: zone, name: record.name) {
+        let fits = { (record: ShareCopyRecord) in self.tooLarge[zone + "|" + record.name.name] != record.contentHash }
+        var saves = plan.writes.filter(fits)
+        for record in plan.contestedWrites where fits(record) && admitContested(scope, zone: zone, name: record.name) {
             saves.append(record)
         }
         saves.sort { ShareRecordName.writeOrder($0.name, $1.name) }
@@ -343,13 +345,26 @@ extension ShareOwnerCoordinator {
         let removals = removalsToSend(plan.removals, personID: projection.personID, zone: zone, liveCopies: liveCopies)
             .filter { removal in !removal.contested || admitContested(scope, zone: zone, name: removal.name) }
             .map(\.name)
-        guard !saves.isEmpty || !removals.isEmpty else { return }
-        guard await write(zone, saves: saves, deletes: [], scope: scope, epoch: e) else { return }
-        let audio = removals.filter { if case .audio = $0 { true } else { false } }
-        let recordings = removals.filter { if case .recording = $0 { true } else { false } }
-        guard await write(zone, saves: [], deletes: audio, scope: scope, epoch: e) else { return }
-        _ = await write(zone, saves: [], deletes: recordings, scope: scope, epoch: e)
+        guard !saves.isEmpty || !removals.isEmpty else { return true }
+        var complete = true
+        let steps: [([ShareCopyRecord], [ShareRecordName])] = [
+            (saves, []),
+            ([], removals.filter { if case .audio = $0 { true } else { false } }),
+            ([], removals.filter { if case .recording = $0 { true } else { false } }),
+        ]
+        for (stepSaves, stepDeletes) in steps {
+            switch await write(zone, saves: stepSaves, deletes: stepDeletes, scope: scope, epoch: e) {
+            case .done: break
+            case .partial: complete = false
+            case .stopped: return false
+            }
+        }
+        return complete
     }
+
+    /// How a `write` ended: everything went through; some records failed but the rest was sent; or it stopped (the
+    /// zone is missing, iCloud is full, the request failed, or the pass ended).
+    enum WriteOutcome: Equatable { case done, partial, stopped }
 
     /// A contested write or delete of `name` may go: fewer than `contestedCap` this launch (then counted). At the cap it
     /// is left alone and logged.
@@ -363,16 +378,17 @@ extension ShareOwnerCoordinator {
         return true
     }
 
-    /// Writes in requests of at most 200 records (halved on `.tooLarge`); records each result in `OwnedCopy`. False
-    /// when the zone is missing, iCloud is full, or the request failed (a retryable failure schedules a pass).
+    /// Writes in requests of at most `requestLimit` records (halved on `.tooLarge`; a record too large alone is left
+    /// out and remembered in `tooLarge`); records each result in `OwnedCopy`. A retryable failure schedules a pass.
     func write(_ zone: String, saves: [ShareCopyRecord], deletes: [ShareRecordName], scope: SharingScope,
-               epoch e: Int) async -> Bool {
+               epoch e: Int) async -> WriteOutcome {
         enum Item { case save(ShareCopyRecord), delete(ShareRecordName) }
         let items = saves.map(Item.save) + deletes.map(Item.delete)
-        var size = Self.requestLimit
+        var size = max(1, requestLimit)
         var i = 0
+        var outcome = WriteOutcome.done
         while i < items.count {
-            guard alive(e) else { return false }
+            guard alive(e) else { return .stopped }
             let chunk = items[i..<min(i + size, items.count)]
             let chunkSaves = chunk.compactMap { if case .save(let r) = $0 { r } else { nil } }
             let chunkDeletes = chunk.compactMap { if case .delete(let n) = $0 { n } else { nil } }
@@ -380,10 +396,11 @@ extension ShareOwnerCoordinator {
             do {
                 results = try await transport.write(zone, saves: chunkSaves, deletes: chunkDeletes)
             } catch ShareTransportError.tooLarge {
-                if size > 1 {
-                    size = max(1, size / 2)
+                if chunk.count > 1 {
+                    size = max(1, chunk.count / 2)
                     log.notice("share write \(zone, privacy: .public): too large, \(size, privacy: .public) per request")
                 } else {
+                    if case .save(let record) = items[i] { tooLarge[zone + "|" + record.name.name] = record.contentHash }
                     log.error("share write \(zone, privacy: .public): one record is too large, left out")
                     i += 1
                 }
@@ -396,7 +413,7 @@ extension ShareOwnerCoordinator {
                 } else {
                     noteFailure(error, zone: zone, what: "write")
                 }
-                return false
+                return .stopped
             }
             var ok = true
             for item in chunk {
@@ -410,9 +427,10 @@ extension ShareOwnerCoordinator {
                         wentThrough(scope, zone: zone)
                     case .failed(let error)?:
                         noteFailure(error, zone: zone, what: "write \(record.name.name)")
+                        outcome = .partial
                         if error == .quotaExceeded { ok = false }
                     case .deleted?, nil:
-                        break
+                        outcome = .partial
                     }
                 case .delete(let name):
                     switch results[name] {
@@ -421,16 +439,17 @@ extension ShareOwnerCoordinator {
                         confirmed[ShareZoneName.personID(zoneName: zone) ?? UUID()]?.remove(name)
                     case .failed(let error)?:
                         noteFailure(error, zone: zone, what: "delete \(name.name)")
+                        outcome = .partial
                     case .saved?, nil:
-                        break
+                        outcome = .partial
                     }
                 }
             }
             log.notice("share write \(zone, privacy: .public): \(chunkSaves.count, privacy: .public) saves, \(chunkDeletes.count, privacy: .public) deletes")
-            guard ok else { return false }
+            guard ok else { return .stopped }
             i += chunk.count
         }
-        return true
+        return outcome
     }
 
     /// A write went through: a quota pause of the zone and the retry backoff end.

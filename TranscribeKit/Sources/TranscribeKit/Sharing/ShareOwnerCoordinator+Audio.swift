@@ -83,6 +83,13 @@ extension ShareOwnerCoordinator {
             return
         }
         guard alive(e), descriptor.bytes <= AudioPolicy.maxUploadBytes else { return }
+        // The encode can take long: the person may no longer have the recording at the audio level (a level drop, an
+        // untag, a removed rule), so the share is read again before anything is uploaded.
+        guard project()?.first(where: { $0.personID == projection.personID })?.audioRecordingIDs.contains(id) == true
+        else {
+            log.notice("share audio \(zone, privacy: .public)/\(name, privacy: .public): no longer shared at the audio level, not uploaded")
+            return
+        }
         let record = ShareProjector.audioRecord(
             recordingID: id,
             audio: SharedAudioFile(url: staged, bytes: descriptor.bytes, sha256: descriptor.sha256,
