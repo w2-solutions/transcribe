@@ -263,13 +263,15 @@ final class ChatFlowTests: FlowTestCase {
             .press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)))
         XCTAssertTrue(poll(timeout: 5) { panel.frame.minY < window.frame.height * 0.3 }, "The chat at its large height")
 
+        // Paused straight away: A has only 8 s left after 0:12, and at its end the player rewinds to 0:00 and the
+        // header's play/pause goes, so nothing slow runs while it plays.
         time.press()
         let playPause = app.waitFor(AX.Chat.playPause)
         Wait.label(playPause, equals: "Pause")
-        XCTAssertTrue(poll(timeout: 5) { panel.frame.minY > window.frame.height * 0.35 },
-                      "The chat back at its medium height")
         playPause.press()
         Wait.label(playPause, equals: "Play")
+        XCTAssertTrue(poll(timeout: 5) { panel.frame.minY > window.frame.height * 0.35 },
+                      "The chat back at its medium height")
 
         // Closed, the player bar shows where it played from: 0:12 or a moment later.
         app.waitFor(AX.Chat.done).press()
@@ -279,7 +281,8 @@ final class ChatFlowTests: FlowTestCase {
     }
 
     /// The audio is on the other iPhone, not here (`remoteLibrary`): the times stay as written, nothing is a link and
-    /// nothing plays.
+    /// nothing plays. (The answer is one element without links, so there is no time to tap here; what a chosen time
+    /// does without the audio is `ChatCitationsTests.linkedOnlyWhenChoosingWouldPlay`.)
     @MainActor func testACitationWithoutLocalAudioPlaysNothing() {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibrary", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Library.screen, timeout: 20)
@@ -293,8 +296,7 @@ final class ChatFlowTests: FlowTestCase {
         Wait.label(answer, equals: Self.answer)
         XCTAssertFalse(app.links["0:04"].exists, "No link without the audio here")
         XCTAssertFalse(app.links["0:12"].exists, "No link without the audio here")
-        answer.press()
-        XCTAssertFalse(app.element(AX.Chat.playPause).waitForExistence(timeout: 2), "Nothing plays")
+        XCTAssertFalse(app.element(AX.Chat.playPause).exists, "No play/pause: nothing plays")
         XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
     }
 

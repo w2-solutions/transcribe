@@ -64,6 +64,46 @@ public enum ChatCitations {
         return result
     }
 
+    // MARK: Where times play (the transcript's `playAt` and the panel read these, so the rules are tested here)
+
+    /// What choosing a time in an answer does.
+    public enum Choice: Equatable, Sendable {
+        /// A recording runs: nothing happens (times are not links then).
+        case ignore
+        /// The audio is not on this device: the bottom slot pulses and VoiceOver reads where the audio is.
+        case cannotPlay
+        /// Play the recording from that time.
+        case play
+    }
+
+    /// What choosing a time does, given whether the recording's audio can play here and whether a recording runs.
+    public static func choice(canPlay: Bool, recorderActive: Bool) -> Choice {
+        if recorderActive { return .ignore }
+        return canPlay ? .play : .cannotPlay
+    }
+
+    /// Whether an answer's times are links: only while choosing one would play (`attributed`'s `linked`).
+    public static func isLinked(canPlay: Bool, recorderActive: Bool) -> Bool {
+        choice(canPlay: canPlay, recorderActive: recorderActive) == .play
+    }
+
+    /// How far before the end a time at the very end starts, so the player does not take it as finished and start
+    /// again from 0:00 (`PlaybackController` restarts from the start within 50 ms of the end).
+    public static let endLead: TimeInterval = 1
+
+    /// Where a time plays from in a recording of `duration` seconds: the time itself, at least 0, and at most
+    /// `endLead` before the end, so "[0:20]" on a 0:20 recording plays its last second.
+    public static func playStart(_ time: TimeInterval, duration: TimeInterval) -> TimeInterval {
+        Swift.min(Swift.max(0, time), Swift.max(0, duration - endLead))
+    }
+
+    /// The iPhone chat header's play/pause shows while the recording at `url` is the one loaded, no voice sample clip
+    /// plays, no recording runs, and it plays or was paused part-way.
+    public static func showsPlayPause(recorderActive: Bool, loadedURL: URL?, url: URL, playingClipID: String?,
+                                      isPlaying: Bool, currentTime: TimeInterval) -> Bool {
+        !recorderActive && loadedURL == url && playingClipID == nil && (isPlaying || currentTime > 0)
+    }
+
     /// The link of a time.
     public static func url(seconds: Int) -> URL {
         URL(string: "\(scheme)://\(seconds)")!

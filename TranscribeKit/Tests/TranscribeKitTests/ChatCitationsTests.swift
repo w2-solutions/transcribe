@@ -87,6 +87,64 @@ import Testing
         #expect(links(shown).isEmpty)
     }
 
+    /// Times are links only with the audio here and no recording running; choosing one while a recording runs does
+    /// nothing, and without the audio it says where the audio is instead of playing.
+    @Test func linkedOnlyWhenChoosingWouldPlay() {
+        #expect(ChatCitations.isLinked(canPlay: true, recorderActive: false))
+        #expect(!ChatCitations.isLinked(canPlay: false, recorderActive: false))
+        #expect(!ChatCitations.isLinked(canPlay: true, recorderActive: true), "Not while recording")
+        #expect(!ChatCitations.isLinked(canPlay: false, recorderActive: true))
+        #expect(ChatCitations.choice(canPlay: true, recorderActive: false) == .play)
+        #expect(ChatCitations.choice(canPlay: false, recorderActive: false) == .cannotPlay)
+        #expect(ChatCitations.choice(canPlay: true, recorderActive: true) == .ignore)
+        #expect(ChatCitations.choice(canPlay: false, recorderActive: true) == .ignore)
+    }
+
+    /// A time plays from itself, but a time at the very end (which `parse` links) starts a second before it.
+    @Test func playStart() {
+        #expect(ChatCitations.playStart(12, duration: 20) == 12)
+        #expect(ChatCitations.playStart(0, duration: 20) == 0)
+        #expect(ChatCitations.playStart(-3, duration: 20) == 0)
+        #expect(ChatCitations.playStart(19, duration: 20) == 19)
+        #expect(ChatCitations.playStart(20, duration: 20) == 19, "The end itself")
+        #expect(abs(ChatCitations.playStart(95, duration: 95.03) - 94.03) < 1e-9)
+        #expect(ChatCitations.playStart(1, duration: 0.5) == 0, "A recording under a second")
+    }
+
+    /// The bug this guards: a link at the recording's length seeked to the end, and the player took that as finished
+    /// and played from 0:00. From `playStart` it plays from the last second.
+    @MainActor @Test func aTimeAtTheEndPlaysTheEndNotTheStart() throws {
+        var made: ScriptedBackend?
+        let player = PlaybackController(backend: { _ in let b = ScriptedBackend(duration: 20); made = b; return b })
+        try player.load(url: URL(fileURLWithPath: "/tmp/citation.wav"))
+        let seconds = try #require(ChatCitations.parse("At the end [0:20].", duration: 20).first?.seconds)
+        player.seek(to: ChatCitations.playStart(TimeInterval(seconds), duration: player.duration))
+        player.play()
+        #expect(player.isPlaying)
+        #expect(player.currentTime == 19, "Not rewound to 0:00")
+        #expect(made?.currentTime == 19)
+    }
+
+    /// The iPhone chat header's play/pause: only for this recording's audio, part-way or playing, with no clip
+    /// playing and no recording running.
+    @Test func playPauseShows() {
+        let url = URL(fileURLWithPath: "/tmp/a.wav")
+        let other = URL(fileURLWithPath: "/tmp/b.wav")
+        func shows(recorderActive: Bool = false, loaded: URL? = url, clip: String? = nil, isPlaying: Bool = true,
+                   at time: TimeInterval = 3) -> Bool {
+            ChatCitations.showsPlayPause(recorderActive: recorderActive, loadedURL: loaded, url: url,
+                                         playingClipID: clip, isPlaying: isPlaying, currentTime: time)
+        }
+        #expect(shows())
+        #expect(shows(isPlaying: false), "Paused part-way")
+        #expect(shows(at: 0), "Playing from the start")
+        #expect(!shows(isPlaying: false, at: 0), "Before playback starts")
+        #expect(!shows(recorderActive: true), "Not while recording")
+        #expect(!shows(clip: "sample"), "Not while a voice sample clip plays")
+        #expect(!shows(loaded: other), "Another recording's audio")
+        #expect(!shows(loaded: nil), "Nothing loaded")
+    }
+
     /// An answer still streaming may end in half a time: nothing links until it closes.
     @Test func halfATimeWhileStreaming() {
         #expect(ChatCitations.parse("comes on Friday [0:0", duration: 20).isEmpty)

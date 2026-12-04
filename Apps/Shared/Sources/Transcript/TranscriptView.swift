@@ -179,7 +179,8 @@ struct TranscriptView: View {
                                    citations: ChatCitationContext(
                                        duration: recording.duration,
                                        // Times in answers play only with the audio here and no recording running.
-                                       linked: audio.canPlay && !env.recorder.isActive,
+                                       linked: ChatCitations.isLinked(canPlay: audio.canPlay,
+                                                                      recorderActive: env.recorder.isActive),
                                        audioURL: audioURL(recording),
                                        playAt: { t in playAt(t, recording: recording, state: state, audio: audio) }),
                                    onDismiss: {
@@ -722,19 +723,27 @@ struct TranscriptView: View {
 
     /// A time in a chat answer (O2): what `playFrom` does, from that time. While a recording runs nothing happens;
     /// without the audio here the bottom slot pulses and VoiceOver reads where the audio is (the panel shows no links
-    /// then, so this is only a link drawn just before the audio went). The turn at that time comes on screen, and on the
+    /// then, so this is only a link drawn just before the audio went); `ChatCitations.choice` decides which. A time at
+    /// the very end plays the last second (`ChatCitations.playStart`). The turn at that time comes on screen, and on the
     /// iPhone the chat sheet goes to its medium height so the transcript shows above it.
     private func playAt(_ time: TimeInterval, recording: Recording, state: TranscriptViewState,
                         audio: RecordingAudioState) {
-        guard !env.recorder.isActive else { return }
-        guard audio.canPlay else {
+        switch ChatCitations.choice(canPlay: audio.canPlay, recorderActive: env.recorder.isActive) {
+        case .ignore:
+            return
+        case .cannotPlay:
             slotPulse += 1
             if let text = env.copy.audioBanner(audio)?.text { AccessibilityNotification.Announcement(text).post() }
             return
+        case .play:
+            break
         }
         let player = env.player
         loadAudio(recording)
-        let start = Swift.min(Swift.max(0, time), recording.duration)
+        // A time at the very end starts a second before it: the player would take the end itself as finished and
+        // play from 0:00. The file's own length counts when it is the shorter.
+        let end = player.duration > 0 ? Swift.min(recording.duration, player.duration) : recording.duration
+        let start = ChatCitations.playStart(time, duration: end)
         player.seek(to: start)
         seeked(to: start, state)
         player.play()

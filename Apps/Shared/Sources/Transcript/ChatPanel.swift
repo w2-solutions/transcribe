@@ -387,8 +387,9 @@ private struct ChatPlayPause: View {
 
     var body: some View {
         let player = env.player
-        let shown = !env.recorder.isActive && player.loadedURL == url && player.playingClipID == nil
-            && (player.isPlaying || player.currentTime > 0)
+        let shown = ChatCitations.showsPlayPause(recorderActive: env.recorder.isActive, loadedURL: player.loadedURL,
+                                                 url: url, playingClipID: player.playingClipID,
+                                                 isPlaying: player.isPlaying, currentTime: player.currentTime)
         if shown {
             Button { player.toggle() } label: {
                 Label(player.isPlaying ? SummaryCopy.pause : SummaryCopy.play,
