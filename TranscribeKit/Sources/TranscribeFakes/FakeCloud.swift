@@ -13,6 +13,8 @@ import TranscribeKit
 /// - quota and network-failure injection, and the 250-record batch limit
 /// - audio blobs (`af.<id>`) per account in the default zone, which no change feed sees, moved only by
 ///   `FakeAudioTransfer` (`FakeCloud+Audio.swift`)
+/// - share zones, shares, participants and each account's shared database (`FakeCloud+Sharing.swift`), moved only by
+///   `FakeShareTransport`; no `Library` change feed sees them
 public actor FakeCloud {
     public struct Stored: Sendable, Equatable {
         public var fields: [String: SyncValue]
@@ -67,6 +69,8 @@ public actor FakeCloud {
     var audioNow: @Sendable () -> Date = { Date() }
     var injectedAudioFailuresTaken = 0
     var audioBlobsDeleted = 0
+    // Sharing (`FakeCloud+Sharing.swift`): share zones per owner account, shares, participants and shared feeds.
+    var sharing = FakeSharingState()
 
     public init() {}
 

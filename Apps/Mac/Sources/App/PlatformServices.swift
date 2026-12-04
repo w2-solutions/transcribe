@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import OSLog
+import TranscribeCloudKit
 import TranscribeCore
 import TranscribeKit
 
@@ -54,8 +55,9 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
 /// Logs whether push registration worked and every push that arrives, and syncs on a push. Without it a failed
 /// registration is silent. Never logs the token or a push's contents.
 @MainActor final class PushDelegate: NSObject, NSApplicationDelegate {
-    /// Set by the app once its environment exists.
-    static var onPush: (@MainActor () async -> Void)?
+    /// Set by the app once its environment exists. Gets the database the push is about (`CloudPushRouter`):
+    /// `.library`, `.shared`, or `.unknown` (run both).
+    static var onPush: (@MainActor (PushTarget) async -> Void)?
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         pushLog.notice("Registered for remote notifications (token of \(deviceToken.count, privacy: .public) bytes)")
@@ -67,7 +69,8 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
-        pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public))")
-        Task { await Self.onPush?() }
+        let target = CloudPushRouter.target(userInfo: userInfo)
+        pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public), for: \(target.rawValue, privacy: .public))")
+        Task { await Self.onPush?(target) }
     }
 }

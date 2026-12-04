@@ -74,6 +74,8 @@ targets:
         NSMicrophoneUsageDescription: "Transcribe records conversations on this iPhone and turns them into text on this iPhone. If you turn on always-on, it keeps listening and holds the last hour of sound on this iPhone."
         # remote-notification: CKSyncEngine fetches when iCloud pushes a change (only while sync is on).
         UIBackgroundModes: [audio, processing, remote-notification]
+        # Sharing (schema V9): the system hands an accepted CloudKit share to the app (sharing.md).
+        CKSharingSupported: true
         # "NO" when built with TRANSCRIBE_SYNC=NO (no iCloud entitlement): the transport then never opens CloudKit.
         TranscribeICloud: $(TRANSCRIBE_SYNC)
         # Which CloudKit environment this build talks to; a change makes sync forget its state and join again.
@@ -258,6 +260,8 @@ targets:
             UTTypeConformsTo:
               - public.data
         NSHumanReadableCopyright: "© 2026 W2 Solutions"
+        # Sharing (schema V9): the system hands an accepted CloudKit share to the app (sharing.md).
+        CKSharingSupported: true
         ITSAppUsesNonExemptEncryption: false
         # Sparkle (in-app updates). The app turns the updater on only when it is not a Debug, fake-engine or UI-test
         # run and both values below are valid (UpdateAvailability). Sparkle asks once, on the second launch, whether

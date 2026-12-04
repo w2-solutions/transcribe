@@ -102,7 +102,11 @@ import TranscribeMCPHost
         let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() })
         _callDetection = State(initialValue: callDetection)
         // iCloud pushes sync whichever windows are open (a background launch may open none).
-        PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
+        // A shared-database push is for the shared-with-me fetch, which comes with the recipient coordinator (M21);
+        // until then only a private-database (or unknown) push syncs the library.
+        PushDelegate.onPush = { [env] target in
+            if target.includesLibrary { await env.sync?.remoteChangeNotified() }
+        }
         // Sync follows the app becoming and resigning active from here, not from a window: with the main window closed
         // and another window open, a window's observers are gone (M06 review).
         PlatformServices.followAppActivation(env)

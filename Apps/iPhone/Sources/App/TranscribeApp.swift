@@ -19,7 +19,11 @@ import TranscribeKit
                 .environment(\.toastDuration, env.config.toastHold.map { .seconds($0) } ?? .seconds(2))
                 .modelContainer(env.container)
                 .onChange(of: env.settings.syncEnabled, initial: true) { _, on in
-                    PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
+                    // A shared-database push is for the shared-with-me fetch, which comes with the recipient coordinator (M21);
+                    // until then only a private-database (or unknown) push syncs the library.
+                    PushDelegate.onPush = { [env] target in
+                        if target.includesLibrary { await env.sync?.remoteChangeNotified() }
+                    }
                     if on, env.sync != nil, !env.config.uiTesting { PlatformServices.registerForRemoteNotifications() }
                 }
         }

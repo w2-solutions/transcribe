@@ -1,0 +1,55 @@
+import Foundation
+
+/// An invitation to someone else's share, from the system (the iPhone's scene delegate or the Mac's app delegate,
+/// handing over `CKShare.Metadata`) or from a pasted link (`ShareTransport.invitation(forLink:)`), so both entry points
+/// run the same accept code under test (`sharing.md` "Accept").
+///
+/// The platform object is opaque here: only `TranscribeCloudKit` creates an invitation from `CKShare.Metadata` and
+/// reads it back. Tests and fake runs use `fake(...)`, which `FakeShareTransport` understands. Never logged: the
+/// owner's name and the link are personal.
+public struct ShareInvitation: Sendable {
+    /// The owner's name as the system gives it; often nil since iOS 26 (the sheet then says "Someone invited you…").
+    public let ownerName: String?
+    /// The share's link, when known.
+    public let url: URL?
+    /// The share zone the invitation is for, when known (it always is from `CKShare.Metadata`).
+    public let zone: SharedZoneID?
+    /// The signed-in account is the share's owner: accepting is refused ("This is your own share.").
+    public let isOwnShare: Bool
+    /// The platform object (`CKShare.Metadata`, which is Sendable); nil for a fake.
+    public let platformHandle: (any Sendable)?
+    /// A fake invitation's owner account (`FakeCloud`); nil for a real one.
+    public let fakeOwnerAccount: String?
+
+    /// For `TranscribeCloudKit` (from `CKShare.Metadata`) and fakes only.
+    public init(ownerName: String?, url: URL?, zone: SharedZoneID?, isOwnShare: Bool, platformHandle: (any Sendable)?,
+                fakeOwnerAccount: String? = nil) {
+        self.ownerName = ownerName; self.url = url; self.zone = zone; self.isOwnShare = isOwnShare
+        self.platformHandle = platformHandle; self.fakeOwnerAccount = fakeOwnerAccount
+    }
+
+    /// A fake invitation to `ownerAccount`'s zone `zoneName` in a `FakeCloud` (the fake's owner name is the account
+    /// string, as the fake's zone owner name is). `isOwnShare` is decided by the transport that accepts it.
+    public static func fake(ownerAccount: String, zoneName: String, ownerName: String? = nil, url: URL? = nil) -> ShareInvitation {
+        ShareInvitation(ownerName: ownerName, url: url, zone: SharedZoneID(zoneName: zoneName, ownerName: ownerAccount),
+                        isOwnShare: false, platformHandle: nil, fakeOwnerAccount: ownerAccount)
+    }
+
+    /// The prefix every iCloud share link starts with.
+    public static let linkPrefix = "https://www.icloud.com/share/"
+
+    /// The share link in pasted text: the first `https://www.icloud.com/share/…` URL, surrounding spaces and line
+    /// breaks ignored, nothing after the link's own characters; nil when there is none (the paste sheet then says
+    /// "That isn't a Transcribe invitation link."). Whether it is a Transcribe share is only known once its metadata
+    /// is fetched.
+    public static func link(in text: String) -> URL? {
+        guard let start = text.range(of: linkPrefix, options: .caseInsensitive) else { return nil }
+        let rest = text[start.lowerBound...]
+        let end = rest.firstIndex { $0.isWhitespace || $0 == "<" || $0 == ">" || $0 == "\"" } ?? rest.endIndex
+        let candidate = String(rest[..<end])
+        guard candidate.count > linkPrefix.count, let url = URL(string: candidate), url.scheme == "https",
+              url.host?.lowercased() == "www.icloud.com", url.path.lowercased().hasPrefix("/share/"),
+              url.path.count > "/share/".count else { return nil }
+        return url
+    }
+}

@@ -12,7 +12,9 @@ import TranscribeKit
 /// and, from V8, devices (`Device`) and the recording's `summary`, and from V9 the sharing types of the `Library` zone
 /// (`SharePerson`, `ShareRule`, `ReceivedSummary`) are among them: every field of `CKRecordCodec.kinds`, so a new type
 /// or field needs no change here. The audio blob type (`AudioFile`) lives in the default zone, so one blob with every key is
-/// saved there and deleted by id. Run it from a Debug build with the launch argument `-seedCloudSchema`, then deploy
+/// saved there and deleted by id. From V9 the share-zone types (`ShareInfo`, `SharedRecording`, `SharedAudio`) are saved
+/// with every field of `CKShareCodec.kinds` in a seed zone named like a share zone (`Share-<seed UUID>`), which is then
+/// deleted; `cloudkit.share` cannot be seeded (it exists only after a real share is accepted). Run it from a Debug build with the launch argument `-seedCloudSchema`, then deploy
 /// the schema in the CloudKit Console.
 public enum CloudSchemaSeeder {
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "cloudkit")
@@ -66,10 +68,74 @@ public enum CloudSchemaSeeder {
             }
             try await database.deleteRecordZone(withID: zoneID)
             guard await seedAudioFile(database) else { return }
-            log.notice("Schema seed finished: \(records.count + 1, privacy: .public) record types, seed zone deleted")
+            guard await seedShareZone(database) else { return }
+            log.notice("Schema seed finished: \(records.count + 1 + ShareRecordType.allCases.count, privacy: .public) record types, seed zones deleted")
         } catch {
             log.error("Schema seed failed: \(CloudKitTransport.describe(error), privacy: .public)")
             _ = try? await database.deleteRecordZone(withID: zoneID)
+        }
+    }
+
+    /// The seed share zone's name: `Share-` and the seed UUID, never a real person.
+    static let shareSeedZone = ShareZoneName.zoneName(personID: audioSeedID)
+
+    /// A value of each share kind as CloudKit stores it (assets: the transcript as bytes, the audio as `file`).
+    static func shareSample(_ key: String, kind: CKShareCodec.Kind, audioFile: URL) -> ShareValue {
+        switch kind {
+        case .string: .string("seed")
+        case .int: .int(1)
+        case .double: .double(1.5)
+        case .bytes: .bytes(Data([1, 2, 3, 4]))
+        case .asset: key == ShareKey.audio ? .file(audioFile) : .asset(Data("seed".utf8))
+        }
+    }
+
+    /// One record of each share-zone type with every content key of `CKShareCodec.kinds` set (`sv`, `pv`,
+    /// `contentHash` and `writer` come from `ShareCopyRecord.make`).
+    static func shareRecords(audioFile: URL) -> [ShareCopyRecord] {
+        ShareRecordType.allCases.map { type in
+            let name: ShareRecordName = switch type {
+            case .info: .info
+            case .recording: .recording(audioSeedID)
+            case .audio: .audio(audioSeedID)
+            }
+            var content: [String: ShareValue] = [:]
+            for (key, kind) in CKShareCodec.kinds(type) where type.contentKeys.contains(key) {
+                content[key] = shareSample(key, kind: kind, audioFile: audioFile)
+            }
+            return ShareCopyRecord.make(name, content: content, writer: "seed")
+        }
+    }
+
+    /// Saves the three share-zone types in their seed zone, then deletes the zone. False (logged) when a save did not
+    /// go through.
+    private static func seedShareZone(_ database: CKDatabase) async -> Bool {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("share-seed-\(UUID().uuidString)", isDirectory: true)
+        let zoneID = CKShareCodec.ownedZoneID(shareSeedZone)
+        let codec = CKShareCodec(outgoingDirectory: folder.appendingPathComponent("out", isDirectory: true))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let file = folder.appendingPathComponent("seed.m4a")
+            try Data([1, 2, 3, 4]).write(to: file)
+            _ = try await database.save(CKRecordZone(zoneID: zoneID))
+            let records = try shareRecords(audioFile: file).map { try codec.encode($0, zoneID: zoneID) }
+            let result = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
+            var ok = true
+            for (id, outcome) in result.saveResults {
+                switch outcome {
+                case .success: log.notice("Schema seed saved \(id.recordName, privacy: .public) in the seed share zone")
+                case .failure(let error):
+                    ok = false
+                    log.error("Schema seed failed: could not save \(id.recordName, privacy: .public): \(CloudKitTransport.describe(error), privacy: .public)")
+                }
+            }
+            try await database.deleteRecordZone(withID: zoneID)
+            return ok
+        } catch {
+            log.error("Schema seed failed (share zone): \(CloudKitTransport.describe(error), privacy: .public)")
+            _ = try? await database.deleteRecordZone(withID: zoneID)
+            return false
         }
     }
 
