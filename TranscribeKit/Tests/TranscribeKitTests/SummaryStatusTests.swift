@@ -56,6 +56,39 @@ struct SummaryStatusTests {
                 == .declined(s, canRetry: false))
     }
 
+    /// Final review: Try Again, the retry by another model or a remake running on a declined summary shows its
+    /// progress, not the old decline with an active Try Again; a stale one with a remake coming shows that wait.
+    @Test func aDeclinedSummaryShowsARunAndAComingRemake() {
+        let s = Self.declinedSummary
+        #expect(Self.status { $0.stored = .declined(s); $0.running = .preparing } == .making(.preparing))
+        #expect(Self.status { $0.stored = .declined(s); $0.running = .reading(part: 2, of: 3); $0.here = .off }
+                == .making(.reading(part: 2, of: 3)))
+        // Stale with a remake coming here: the planner's wait shows.
+        #expect(Self.status { $0.stored = .declined(s); $0.stale = true; $0.decision = .wait(.remake, .remake(at: Seeds.Dates.d)) }
+                == .held(.inLine))
+        #expect(Self.status { $0.stored = .declined(s); $0.stale = true; $0.hold = .lowPower } == .held(.lowPower))
+        // Stale, made elsewhere: who makes it.
+        #expect(Self.status { $0.stored = .declined(s); $0.stale = true; $0.here = .unsupported; $0.available = false
+            $0.wait = .making(Self.mac) } == .elsewhere(.making(Self.mac)))
+        // Stale with no remake coming: the decline stays.
+        #expect(Self.status { $0.stored = .declined(s); $0.stale = true; $0.here = .off; $0.wait = .noDevice }
+                == .declined(s, canRetry: true))
+        #expect(Self.status { $0.stored = .declined(s); $0.stale = true; $0.here = .unsupported; $0.available = false
+            $0.wait = .noDevice } == .declined(s, canRetry: false))
+    }
+
+    /// Final review: a by-hand Summarise that failed shows its failure also when this device makes no summaries
+    /// automatically (its switch off, or its model getting ready), not the `.off` line as if nothing was tried.
+    @Test func aByHandFailureShowsWhateverThisDevicesState() {
+        #expect(Self.status { $0.here = .off; $0.wait = .noDevice; $0.failure = .model } == .failed(.model, canRetry: true))
+        #expect(Self.status { $0.here = .off; $0.wait = .needsSync; $0.failure = .unknown } == .failed(.unknown, canRetry: true))
+        #expect(Self.status { $0.here = .preparing; $0.available = false; $0.wait = .noDevice; $0.failure = .model }
+                == .failed(.model, canRetry: false))
+        // A stored summary keeps its own line.
+        let r = Self.readySummary
+        #expect(Self.status { $0.stored = .ready(r); $0.here = .off; $0.failure = .model } == .ready(r, update: nil))
+    }
+
     @Test func tooShortBeforeAnyWait() {
         #expect(Self.status { $0.eligibility = .tooShort; $0.here = .unsupported; $0.wait = .making(Self.mac) } == .tooShort)
     }

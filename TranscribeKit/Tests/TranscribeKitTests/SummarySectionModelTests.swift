@@ -84,6 +84,15 @@ import TranscribeCore
         #expect(Self.line(.declined(language, canRetry: false))?.text == "Summaries aren't available in this recording's language.")
     }
 
+    /// Final review: Try Again on a declined summary shows progress and offers neither Try Again nor Summarise Again
+    /// while it runs (the resolved status, then the section).
+    @Test func aDeclinedSummaryBeingTriedAgainShowsProgressAndNoButtons() {
+        let refused = RecordingSummary.declined(.refused, method: .structured, by: Self.summary().by)
+        let status = SummaryStatus.resolve(.init(stored: .declined(refused), running: .reading(part: 1, of: 2)))
+        #expect(Self.line(status) == .init(text: "Summarising… part 1 of 2", slug: "summarising", progress: true))
+        #expect(!SummarySectionModel.offersSummariseAgain(status: status, available: true))
+    }
+
     @Test func makingShowsTheParts() {
         #expect(Self.line(.making(.preparing)) == .init(text: "Summarising…", slug: "summarising", progress: true))
         #expect(Self.line(.making(.reading(part: 2, of: 5)))

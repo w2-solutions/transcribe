@@ -98,19 +98,20 @@ public enum SummaryStatus: Sendable, Equatable {
         case .ready(let s):
             if let running = f.running { return .ready(s, update: .updating(running)) }
             guard f.stale else { return .ready(s, update: nil) }
-            let elsewhere: Bool = switch f.wait {
-            case .making, .waiting: true
-            default: false
-            }
-            let coming = f.here == .ready || elsewhere
-            return .ready(s, update: coming ? .willUpdate : nil)
+            return .ready(s, update: remakeComing(f) ? .willUpdate : nil)
         case .declined(let s):
-            return .declined(s, canRetry: f.available)
+            // Final review: Try Again, the retry by another model or a remake running shows its progress (and so
+            // offers no button meanwhile); a stale one with a remake coming shows that wait, not the old decline.
+            if let running = f.running { return .making(running) }
+            guard f.stale, remakeComing(f) else { return .declined(s, canRetry: f.available) }
         case .none:
             break
         }
         if f.eligibility == .tooShort { return .tooShort }
         if let running = f.running { return .making(running) }
+        // A by-hand Summarise that failed shows its failure while the backoff lasts, also with this device's switch
+        // off or its model not ready (final review).
+        if f.stored.summary == nil, let failure = f.failure { return .failed(failure, canRetry: f.available) }
         if f.here == .ready {
             if let failure = f.failure { return .failed(failure, canRetry: f.available) }
             if let hold = f.hold { return .held(hold) }
@@ -133,5 +134,14 @@ public enum SummaryStatus: Sendable, Equatable {
         case .ready, .unsupported: break
         }
         return .elsewhere(f.wait)
+    }
+
+    /// A stale summary's remake is coming: here, or on a device that makes summaries.
+    private static func remakeComing(_ f: Facts) -> Bool {
+        if f.here == .ready { return true }
+        switch f.wait {
+        case .making, .waiting: return true
+        default: return false
+        }
     }
 }
