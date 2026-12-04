@@ -6,11 +6,23 @@ public enum SyncCopy {
     public static let toggleTitle = "Sync with iCloud"
 
     /// Under the iCloud card, whether sync is on or off: what syncs, how audio moves, and how voices behave. `audio` is
-    /// this device's "Sync audio" switch (its stored value, also while sync is off).
-    public static func explanation(audio: Bool, platform: DevicePlatform) -> String {
+    /// this device's "Sync audio" switch (its stored value, also while sync is off). Sharing ignores that switch
+    /// (`sharing-ui.md` "Wording"): `sharesAudio` (`DeviceCopy.sharesAudio`) and `receivesShares`
+    /// (`DeviceCopy.receivesShares`) keep the Sync audio off wording from saying no audio moves (final review).
+    public static func explanation(audio: Bool, platform: DevicePlatform, sharesAudio: Bool = false,
+                                   receivesShares: Bool = false) -> String {
         let speech = "Speech is still processed on each device. A voice learned on another device is asked about first (\"Is this Karan?\") until you confirm it here."
         guard audio else {
-            return "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + speech
+            let base = "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud."
+            guard sharesAudio || receivesShares else {
+                return base + " With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + speech
+            }
+            let sharing = switch (sharesAudio, receivesShares) {
+            case (true, true): "Audio of recordings you share with their audio, and audio others share with you, still goes through iCloud."
+            case (true, false): "Audio of recordings you share with their audio still goes through iCloud."
+            default: "Audio others share with you still downloads through iCloud."
+            }
+            return base + " With Sync audio off, this \(platform.noun) doesn't sync its audio, and audio already in iCloud stays there. " + sharing + " " + speech
         }
         let start = "Transcripts, summaries, audio, speaker labels, tags and voice profiles sync through your private iCloud."
         if platform == .mac {

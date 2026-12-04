@@ -58,6 +58,29 @@ import Testing
         }
     }
 
+    /// Final review: sharing ignores the Sync audio switch, so with it off and an audio-level share, or recordings
+    /// shared with this account, the explanation never says this device moves no audio.
+    @Test func explanationWithSyncAudioOffAndSharing() {
+        let base = "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud."
+        for platform in DevicePlatform.allCases {
+            let start = base + " With Sync audio off, this \(platform.noun) doesn't sync its audio, and audio already in iCloud stays there. "
+            #expect(SyncCopy.explanation(audio: false, platform: platform, sharesAudio: true)
+                    == start + "Audio of recordings you share with their audio still goes through iCloud. " + Self.voices)
+            #expect(SyncCopy.explanation(audio: false, platform: platform, receivesShares: true)
+                    == start + "Audio others share with you still downloads through iCloud. " + Self.voices)
+            #expect(SyncCopy.explanation(audio: false, platform: platform, sharesAudio: true, receivesShares: true)
+                    == start + "Audio of recordings you share with their audio, and audio others share with you, still goes through iCloud. " + Self.voices)
+            for (shares, receives) in [(true, false), (false, true), (true, true)] {
+                let e = SyncCopy.explanation(audio: false, platform: platform, sharesAudio: shares, receivesShares: receives)
+                #expect(!e.contains("doesn't upload or download audio"))
+                #expect(!e.contains("end-to-end"))
+                // Sync audio on already says audio moves: unchanged.
+                #expect(SyncCopy.explanation(audio: true, platform: platform, sharesAudio: shares, receivesShares: receives)
+                        == SyncCopy.explanation(audio: true, platform: platform))
+            }
+        }
+    }
+
     @Test func noExplanationSaysAudioNeverMoves() {
         for platform in DevicePlatform.allCases {
             for audio in [false, true] {

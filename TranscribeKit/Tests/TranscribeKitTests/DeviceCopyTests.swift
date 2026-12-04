@@ -455,6 +455,13 @@ extension DeviceCopyTests {
         #expect(DeviceCopy(platform: .iPhone, syncOn: true).micDeniedBody
                 == "Transcribe needs the microphone to record. Audio stays on this iPhone.")
         #expect(DeviceCopy(platform: .mac).micDeniedBody == "Transcribe needs the microphone to record. Audio stays on this Mac.")
+        // Final review: a recording shared with its audio sends it through iCloud even with Sync audio off.
+        for platform in [DevicePlatform.iPhone, .mac] {
+            #expect(DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1, sharesAudio: true).micDeniedBody
+                    == "Transcribe needs the microphone to record. Speech is processed on this \(platform.noun).")
+            #expect(DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1, sharesAudio: false).micDeniedBody
+                    == "Transcribe needs the microphone to record. Audio stays on this \(platform.noun).")
+        }
     }
 
     @Test func deleteMessages() {

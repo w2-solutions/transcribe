@@ -454,10 +454,10 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Processing panel footnote.
     public var nothingLeaves: String { syncOn || claudeOn ? "Processed on this \(noun)" : "Nothing leaves this \(noun)" }
 
-    /// Microphone denied sheet. While audio syncs, or audio synced earlier is still in iCloud, it does not claim that
-    /// audio stays here.
+    /// Microphone denied sheet. While audio syncs, audio synced earlier is still in iCloud, or a recording is shared
+    /// with its audio (a tag rule shares new recordings too; final review), it does not claim that audio stays here.
     public var micDeniedBody: String {
-        audioSyncOn || cloudCopyKept
+        audioSyncOn || cloudCopyKept || sharesAudio
             ? "Transcribe needs the microphone to record. Speech is processed on this \(noun)."
             : "Transcribe needs the microphone to record. Audio stays on this \(noun)."
     }

@@ -123,7 +123,8 @@ struct SyncSettingsSection: View {
                                            sharingPeople: canRemove && isLeaving
                                                ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
             }
-            Text(SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current))
+            Text(SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current,
+                                      sharesAudio: env.copy.sharesAudio, receivesShares: env.copy.receivesShares))
                 .font(DS.Typo.meta)
                 .lineSpacing(2)
                 .foregroundStyle(DS.Colour.secondary)
