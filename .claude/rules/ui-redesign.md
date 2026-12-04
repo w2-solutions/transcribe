@@ -131,7 +131,7 @@ All in `Apps/Shared/AccessibilityID.swift`. New with the redesign: `AX.Library` 
 
 - The iPhone group toggle leads the chip bar instead of following it (so tags run to the edge and the next one shows cut off).
 - The Mac record control is drawn by SwiftUI (the key and its own chevron), not a static `ImageRenderer` glyph in a `Menu`.
-- Library title inline, not inline-large (see above). Find moved into ⋯ with its own close button. On the Mac the Copy and turn menus use title case, Share is a toolbar item and the Copy menu has Export… instead of Share….
+- Library title inline, not inline-large (see above). Find moved into ⋯ with its own close button. On the Mac the Copy and turn menus use title case, Share is a toolbar item and the Copy menu has Export… instead of Share…. The Mac's Copy shows its menu arrow (a split button; F2, 2026-12-04: hidden, its menu opened only on press and hold).
 - The Mac group toggle is hidden, not disabled, while a tag is selected. The explainer's icon is ink, not accent.
 - Bar proportions of the key (see above); the dock strip grows past 196 pt rather than clip "Paused 12:48".
 - `library.card.<i>.status` and `.unseen` sit on the row's summary element (one VoiceOver stop per row), not on the duration and the dot.
