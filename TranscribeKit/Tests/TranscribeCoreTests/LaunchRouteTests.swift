@@ -55,4 +55,17 @@ struct LaunchRouteTests {
         let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "chat:latest"])
         #expect(config.route == .chat("latest"))
     }
+
+    /// Shared with me (M24): "shared" opens the list, "shared:<n>" the n-th copy in it (from 0); anything else after
+    /// "shared" is no route.
+    @Test func sharedOpensSharedWithMeAndSharedNAnItem() {
+        #expect(LaunchRoute("shared") == .sharedWithMe)
+        #expect(LaunchRoute("shared:1") == .sharedItem(1))
+        #expect(LaunchRoute("shared:0") == .sharedItem(0))
+        #expect(LaunchRoute("shared:-1") == nil)
+        #expect(LaunchRoute("shared:latest") == nil)
+        #expect(LaunchRoute("shared:1:extra") == nil)
+        let config = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_ROUTE": "shared:1"])
+        #expect(config.route == .sharedItem(1))
+    }
 }

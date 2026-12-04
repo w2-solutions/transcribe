@@ -20,6 +20,8 @@ struct RootView: View {
                     case .language: LanguagePickerView()
                     case .attributions: AttributionsView()
                     case .sharePerson(let id): SharePersonDetailView(personID: id)
+                    case .sharedWithMe: SharedWithMeView()
+                    case .sharedRecording(let key): SharedCopyScreen(copyKey: key)
                     }
                 }
         }
@@ -30,7 +32,8 @@ struct RootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
-        .sharingPrompts()
+        // After an accept (an invitation or a pasted link): Shared with me, where that sender's recordings are.
+        .sharingPrompts(onAccepted: { _ in router.path = [.sharedWithMe] })
         // A system end while the recording screen is minimised: the recorder has already stopped and saved.
         // With the screen showing, RecordingView presents this alert instead.
         .alert(env.recorder.systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",

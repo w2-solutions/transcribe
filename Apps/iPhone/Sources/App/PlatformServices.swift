@@ -58,6 +58,15 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
     /// `.library`, `.shared`, or `.unknown` (run both).
     static var onPush: (@MainActor (PushTarget) async -> Void)?
 
+    /// Every window scene gets `ShareSceneDelegate`, which receives share invitations (`sharing-ui.md` "Recipient
+    /// screens"); SwiftUI still builds the scene's window from the app's `WindowGroup`.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = ShareSceneDelegate.self
+        return configuration
+    }
+
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         pushLog.notice("Registered for remote notifications (token of \(deviceToken.count, privacy: .public) bytes)")
     }

@@ -84,8 +84,8 @@ import TranscribeFakes
             if config.syncAudioOff { env.settings.syncAudio = false }
             env.settings.syncAudioIntroShown = !config.syncAudioIntro
         }
-        // The fake sharing scenario: the recipient's sender rows (in memory), the fake invitation sheet's desk, and
-        // `TRANSCRIBE_SHARING_WITHDRAW` (the sender stops sharing after that many seconds).
+        // The fake sharing scenario: the recipient's sender rows (in memory), the fake invitation sheet's desk, a
+        // waiting invitation (`TRANSCRIBE_SHARE_INVITE`), and `TRANSCRIBE_SHARING_WITHDRAW` (the sender stops sharing after that many seconds).
         if config.uiTesting, let fakeSharing {
             if let store = env.sharingStore {
                 do { try fakeSharing.prepare(sharingStore: store) } catch {
@@ -93,6 +93,9 @@ import TranscribeFakes
                 }
             }
             FakeInvitePresenter.shared.desk = fakeSharing.desk
+            // `TRANSCRIBE_SHARE_INVITE`: an invitation waiting at launch, as the scene or app delegate would leave
+            // one (the accept sheet shows once launch has finished).
+            if let invite = config.shareInvite { ShareInviteInbox.shared.receive(FakeCloud.fakeInvitation(invite)) }
             if let seconds = config.sharingWithdraw {
                 Task { [weak env] in
                     try? await Task.sleep(for: .seconds(seconds))

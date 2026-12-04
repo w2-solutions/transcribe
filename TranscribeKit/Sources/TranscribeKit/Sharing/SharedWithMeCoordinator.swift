@@ -271,7 +271,9 @@ public final class SharedWithMeCoordinator {
         while let task = fetchTask { await task.value }
         try await transport.leaveShare(zone)
         log.notice("shared \(zone.logName, privacy: .public): left")
-        try removeSender(scope, zone: zone, reason: "left")
+        // The user's own leave is no server signal: no `recentRemoval`, so no "Sam stopped sharing" notice (the views
+        // say "You stopped receiving recordings from Sam." themselves; `sharing-ui.md` "Withdrawn").
+        try removeSender(scope, zone: zone, reason: "left", notice: false)
     }
 
     /// The zone id of a sender, from the owner name its row keeps (`SharedSender.ownerName`).
@@ -302,6 +304,17 @@ public final class SharedWithMeCoordinator {
         guard let scope, let copy = try? sharingStore.copy(key: key), copy.accountHash == scope.accountHash,
               copy.environment == scope.environment else { return nil }
         return copy
+    }
+
+    /// Opening an item (`sharing-ui.md` "Lists"): every copy of its owner's recording in the visible pair is seen, so
+    /// the unseen dots of the item, its sender and the entry row go.
+    public func markSeen(key: String) {
+        guard let scope, let copy = copy(key: key) else { return }
+        do {
+            if try sharingStore.markSeen(scope, ownerKey: copy.ownerKey, recordingID: copy.recordingID) { revision += 1 }
+        } catch {
+            log.error("shared copy: marking seen failed")
+        }
     }
 
     /// The recipient's own summary of a copy (`ReceivedSummary` in `Library.store`), if one is here.
@@ -345,7 +358,8 @@ public final class SharedWithMeCoordinator {
 
     /// Plans and makes a whole sender's removal: the recipient's own summaries of (owner, recording) pairs no copy is
     /// left of first, then the copies and the sender in one save, then the freed files (`SharedRemoval`).
-    func removeSender(_ scope: SharingScope, zone: SharedZoneID, reason: String) throws {
+    /// `notice`: a server signal sets `recentRemoval`; the user's own leave does not.
+    func removeSender(_ scope: SharingScope, zone: SharedZoneID, reason: String, notice: Bool = true) throws {
         let ownerKey = zone.ownerKey
         let name = try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zone.zoneName)?.senderName
         let removal = try sharingStore.planSenderRemoval(scope, ownerKey: ownerKey, zoneName: zone.zoneName)
@@ -354,7 +368,7 @@ public final class SharedWithMeCoordinator {
         try sharingStore.inOneSave { try sharingStore.commit(removal) }
         deleteFiles(removal.freedAudioFiles)
         log.notice("shared \(zone.logName, privacy: .public): removed (\(reason, privacy: .public)), \(removal.copyKeys.count, privacy: .public) copies")
-        recentRemoval = SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true)
+        if notice { recentRemoval = SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true) }
         refreshSenders()
     }
 

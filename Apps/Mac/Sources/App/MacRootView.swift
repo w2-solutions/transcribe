@@ -153,7 +153,12 @@ struct MacRootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
-        .sharingPrompts()
+        // After an accept (an invitation or a pasted link): that sender in the sidebar, once its row exists, else
+        // All Recordings; the main window comes forward too (a paste from the Settings window).
+        .sharingPrompts(onAccepted: { accepted in
+            Self.showShared(copyKey: nil, ownerKey: accepted.ownerKey, selection: selection, env: env)
+            opener.showApp()
+        })
         // Always-on's toasts (saves from the menu bar while Transcribe is in front, Keep going's parts): Open selects
         // the saved recording. Quiet while the sidebar chip's panel is open: it shows its own.
         .alwaysOnToast(isSuppressed: selection.alwaysOnPanelOpen, onOpen: { show(recording: $0) })
@@ -265,13 +270,23 @@ struct MacRootView: View {
     @ViewBuilder private var contentColumn: some View {
         if selection.sidebar == .voices {
             MacVoiceList()
+        } else if let ownerKey = selection.sidebar.sharedOwnerKey {
+            MacSharedList(ownerKey: ownerKey)
         } else {
             MacRecordingList(onImport: { urls in Task { await runImport(urls) } })
         }
     }
 
     @ViewBuilder private var detailRoot: some View {
-        if selection.sidebar == .voices, let id = selection.voice {
+        if let owner = selection.sidebar.sharedOwnerKey {
+            // A copy shared with this account, from the sender the sidebar shows (M25 replaces this screen with the
+            // read-only transcript).
+            if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
+                SharedCopyScreen(copyKey: key).id(key)
+            } else {
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground()
+            }
+        } else if selection.sidebar == .voices, let id = selection.voice {
             VoiceDetailView(profileID: id).id(id)
         } else if selection.sidebar != .voices, let id = selection.recording {
             TranscriptView(recordingID: id).id(id)
@@ -337,8 +352,9 @@ struct MacRootView: View {
         case .modelSettings: ModelSettingsView()
         case .language: LanguagePickerView()
         case .attributions: AttributionsView()
-        // The person detail lives in the Settings window's Sharing tab: `absorb` turns this push into it.
-        case .sharePerson: EmptyView()
+        // The person detail lives in the Settings window's Sharing tab, and Shared with me is a sidebar section:
+        // `absorb` turns these pushes into them.
+        case .sharePerson, .sharedWithMe, .sharedRecording: EmptyView()
         }
     }
 
@@ -368,6 +384,12 @@ struct MacRootView: View {
             navigator.tab = .sharing
             navigator.sharePerson = id
             openSettings()
+        case .sharedWithMe:
+            router.path = []
+            showShared(copyKey: nil)
+        case .sharedRecording(let key):
+            router.path = []
+            showShared(copyKey: key)
         case .settings, .modelSettings, .language, .attributions:
             router.path = []
             if first == .modelSettings || first == .language { navigator.tab = .recording }
@@ -379,9 +401,28 @@ struct MacRootView: View {
     }
 
     private func show(recording id: UUID) {
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = id
+        selection.showLibraryRecording(id)
         router.path = []
+    }
+
+    /// "Shared with Me": a copy's sender with that copy selected (and marked seen), or with no copy the first sender
+    /// (by name); All Recordings when there is no such sender.
+    private func showShared(copyKey: String?) {
+        Self.showShared(copyKey: copyKey, ownerKey: nil, selection: selection, env: env)
+    }
+
+    static func showShared(copyKey: String?, ownerKey: String?, selection: MacSelection, env: AppEnvironment) {
+        guard let shared = env.sharedWithMe else { selection.sidebar = .all; return }
+        let sections = shared.sections()
+        if let copyKey, let copy = shared.copy(key: copyKey) {
+            selection.sidebar = .sharedFrom(copy.ownerKey)
+            selection.sharedCopy = copyKey
+            shared.markSeen(key: copyKey)
+        } else if let owner = ownerKey ?? sections.first?.ownerKey, sections.contains(where: { $0.ownerKey == owner }) {
+            selection.sidebar = .sharedFrom(owner)
+        } else {
+            selection.sidebar = .all
+        }
     }
 
     // MARK: Record dock

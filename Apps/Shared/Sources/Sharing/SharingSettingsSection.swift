@@ -5,8 +5,8 @@ import TranscribeDesign
 import TranscribeKit
 
 /// Settings → Sharing (`sharing-ui.md` "Owner screens"): the people the owner shares with (label, what they get, and
-/// their status), Add Person…, the people who share with this account (each with Stop Receiving…), and the footnotes.
-/// The iPhone's page (`settings:sharing`) and the Mac's Sharing tab. Paste Invite Link… comes with accepting (M24).
+/// their status), Add Person…, the people who share with this account (each with Stop Receiving…), Paste Invite Link…
+/// (`PasteInviteLinkSheet`, M24), and the footnotes. The iPhone's page (`settings:sharing`) and the Mac's Sharing tab.
 ///
 /// Sharing needs Sync with iCloud on: with it off the sync-needed line and Open iCloud Settings show, Add Person… is
 /// disabled and the people read "Paused" (with the paused line); Stop Sharing with a person still works.
@@ -14,6 +14,7 @@ struct SharingSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @State private var isAdding = false
+    @State private var isPasting = false
     @State private var leaving: SharedSenderItem?
     @State private var toast = SettingsToast()
     @State private var errorText: String?
@@ -32,6 +33,7 @@ struct SharingSettingsSection: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Sharing.section)
         .toast(toast.text, systemImage: toast.icon, id: AX.Sharing.toast)
+        .sheet(isPresented: $isPasting) { PasteInviteLinkSheet() }
         .sheet(isPresented: $isAdding) {
             if let owner = env.sync?.sharing {
                 AddPersonForm(owner: owner) { id in
@@ -113,33 +115,39 @@ struct SharingSettingsSection: View {
 
     // MARK: Shared with me
 
+    /// The people who share with this account, then Paste Invite Link… (accepting needs no sync switch, so it is
+    /// always offered).
     @ViewBuilder private func senders(_ shared: SharedWithMeCoordinator) -> some View {
         let items = shared.senders().map(SharedSenderItem.init)
-        if !items.isEmpty {
-            SectionHeader(SharingCopy.sharedWithMeHeader).padding(.top, 14).padding(.bottom, 6)
-            SettingsCard {
-                ForEach(Array(items.enumerated()), id: \.element.zoneName) { i, sender in
-                    HStack(spacing: 12) {
-                        Text(sender.shownName).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
-                            .accessibilityIdentifier(AX.Sharing.sender(i))
-                            .staticTextOnMac()
-                        Spacer(minLength: 8)
-                        Button(SharingCopy.stopReceivingButton) { leaving = sender }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(DS.Colour.destructive)
-                            .accessibilityIdentifier(AX.Sharing.senderLeave(i))
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
+        SectionHeader(SharingCopy.sharedWithMeHeader).padding(.top, 14).padding(.bottom, 6)
+        SettingsCard {
+            ForEach(Array(items.enumerated()), id: \.element.zoneName) { i, sender in
+                HStack(spacing: 12) {
+                    Text(sender.shownName).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
+                        .accessibilityIdentifier(AX.Sharing.sender(i))
+                        .staticTextOnMac()
+                    Spacer(minLength: 8)
+                    Button(SharingCopy.stopReceivingButton) { leaving = sender }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(DS.Colour.destructive)
+                        .accessibilityIdentifier(AX.Sharing.senderLeave(i))
                 }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
             }
-            .confirmationDialog(leaving.map { SharingCopy(platform: .current).leaveMessage($0.shownName) } ?? "",
-                                isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
-                                titleVisibility: .visible, presenting: leaving) { sender in
-                Button(SharingCopy.stopReceiving, role: .destructive) { leave(shared, sender) }
-                    .accessibilityIdentifier(AX.Sharing.leaveConfirm)
-                Button(SharingCopy.cancel, role: .cancel) {}
+            Button { isPasting = true } label: {
+                ValueRow(systemImage: "link", tint: .neutral, title: SharingCopy.pasteInviteLink, value: nil,
+                         accessory: .none, titleColor: DS.Colour.accent)
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(AX.Sharing.pasteLink)
+        }
+        .confirmationDialog(leaving.map { SharingCopy(platform: .current).leaveMessage($0.shownName) } ?? "",
+                            isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
+                            titleVisibility: .visible, presenting: leaving) { sender in
+            Button(SharingCopy.stopReceiving, role: .destructive) { leave(shared, sender) }
+                .accessibilityIdentifier(AX.Sharing.leaveConfirm)
+            Button(SharingCopy.cancel, role: .cancel) {}
         }
     }
 
@@ -187,10 +195,21 @@ private struct PersonRow: View {
 }
 
 /// Navigation state the sharing screens share: the person whose invitation starts when their detail opens (Add
-/// Person's invite step).
+/// Person's invite step), and the root's notice after the user stopped receiving from someone in the recipient's
+/// lists ("You stopped receiving recordings from Sam."; shown at the root, since the list it came from may close when
+/// its last sender goes).
 @MainActor @Observable final class SharingNavigation {
     static let shared = SharingNavigation()
     var inviteOnOpen: UUID?
+    private(set) var leftNotice: String?
+
+    func showLeft(_ name: String) {
+        leftNotice = nil
+        Task {
+            await Task.yield()
+            leftNotice = SharingCopy.left(name)
+        }
+    }
 }
 
 // MARK: - The person detail

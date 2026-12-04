@@ -266,7 +266,7 @@ struct MacRecordingList: View {
 
     private var title: String {
         switch selection.sidebar {
-        case .all, .voices: "All Recordings"
+        case .all, .voices, .sharedFrom: "All Recordings"
         case .tag(let id): tagModels.first { $0.id == id }.map { "\($0.displayEmoji) \($0.title)" } ?? "All Recordings"
         }
     }
@@ -381,7 +381,7 @@ struct MacRecordingList: View {
         }
         switch selection.sidebar {
         case .tag(let id): return DeviceCopy(platform: .mac).emptyTag(tagModels.first { $0.id == id }?.title ?? title)
-        case .all, .voices: return "Nothing here yet."
+        case .all, .voices, .sharedFrom: return "Nothing here yet."
         }
     }
 

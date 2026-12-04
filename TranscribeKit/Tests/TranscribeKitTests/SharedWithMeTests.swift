@@ -355,11 +355,30 @@ extension SyncSuites {
             try await f.r.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName)
             await f.r.shared.drain()
             #expect(f.r.shared.copies().isEmpty && f.r.shared.senders().isEmpty && !f.hasOwnSummary(f.r, f.o.r1))
-            #expect(f.r.shared.recentRemoval?.wholeSender == true)
+            #expect(f.r.shared.recentRemoval == nil, "the user's own leave is no server signal: no withdrawal notice")
             // S sees the zone deleted in its own feed.
             #expect(f.ids(f.s) == [f.o.r1, f.o.r2])
             await f.fetch([f.s])
             #expect(f.s.shared.copies().isEmpty && f.s.shared.senders().isEmpty)
+        }
+
+        /// Opening an item (M24) marks its copies seen once; a second open changes nothing and redraws nothing.
+        @Test func openingAnItemMarksItSeen() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            let copies = f.r.shared.copies()
+            #expect(copies.count == 2 && copies.allSatisfy(\.isUnseen))
+            let first = try #require(copies.first)
+            let before = f.r.shared.revision
+            f.r.shared.markSeen(key: first.key)
+            #expect(f.r.shared.copy(key: first.key)?.isUnseen == false && f.r.shared.revision > before)
+            #expect(f.r.shared.copies().filter(\.isUnseen).count == 1, "only that recording's copy")
+            let again = f.r.shared.revision
+            f.r.shared.markSeen(key: first.key)
+            #expect(f.r.shared.revision == again, "nothing changed, so nothing redraws")
+            // Another fetch keeps it seen.
+            await f.fetch([f.r])
+            #expect(f.r.shared.copy(key: first.key)?.isUnseen == false)
         }
 
         // MARK: Accounts and environments

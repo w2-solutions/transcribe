@@ -11,6 +11,10 @@ enum ResolvedRoute: Equatable {
     case chat(UUID)
     case name(UUID, SpeakerKey)
     case voice(UUID)
+    /// Shared with me (the iPhone's screen; the Mac's first sender).
+    case sharedWithMe
+    /// A shared copy by its key (`SharedCopy.key`).
+    case sharedItem(String)
 }
 
 /// Applies `TRANSCRIBE_ROUTE` once, after launch (§4.10). `resolve` is shared by both apps; each app then
@@ -36,6 +40,14 @@ enum ResolvedRoute: Equatable {
         case .chat(let ref):
             guard let id = recordingID(ref, env: env) else { return .library }
             return .chat(id)
+        case .sharedWithMe:
+            return env.sharedWithMe == nil ? .library : .sharedWithMe
+        case .sharedItem(let n):
+            // The launch's first fetch may still run: its copies are what `n` counts.
+            guard let shared = env.sharedWithMe else { return .library }
+            await shared.fetchNow()
+            let items = shared.sections().allItems
+            return items.indices.contains(n) ? .sharedItem(items[n].key) : .sharedWithMe
         case .voice(let name):
             let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
             guard let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
@@ -84,6 +96,11 @@ enum ResolvedRoute: Equatable {
             }
         case .voice(let id):
             router.path = [.voices, .voice(id)]
+        case .sharedWithMe:
+            router.path = [.sharedWithMe]
+        case .sharedItem(let key):
+            env.sharedWithMe?.markSeen(key: key)
+            router.path = [.sharedWithMe, .sharedRecording(key)]
         }
     }
 

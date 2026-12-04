@@ -148,8 +148,7 @@ struct MacSettingsWindow: View {
 
     /// An always-on toast's Open: the saved recording, selected in the main window.
     private func openSavedRecording(_ id: UUID) {
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = id
+        selection.showLibraryRecording(id)
         opener.showApp()
     }
 
@@ -174,8 +173,13 @@ struct MacSettingsWindow: View {
             selection.voice = id
             opener.showApp()
         case .transcript(let id):
-            if selection.sidebar == .voices { selection.sidebar = .all }
-            selection.recording = id
+            selection.showLibraryRecording(id)
+            opener.showApp()
+        case .sharedWithMe:
+            MacRootView.showShared(copyKey: nil, ownerKey: nil, selection: selection, env: env)
+            opener.showApp()
+        case .sharedRecording(let key):
+            MacRootView.showShared(copyKey: key, ownerKey: nil, selection: selection, env: env)
             opener.showApp()
         }
     }

@@ -466,11 +466,71 @@ enum AX {
         static let heldConfirm = "sharing.heldRemovals.confirm"
         static let heldKeep = "sharing.heldRemovals.keep"
 
+        /// The accept sheet (`AcceptShareSheet`, M24): an invitation from the system or `TRANSCRIBE_SHARE_INVITE`.
+        static let acceptSheet = "sharing.accept.sheet"
+        static let acceptMessage = "sharing.accept.message"
+        static let acceptButton = "sharing.accept.accept"
+        static let acceptNotNow = "sharing.accept.notNow"
+        /// "Couldn't accept" with the reason ("This is your own share.").
+        static let acceptError = "sharing.accept.error"
+        static let acceptSpinner = "sharing.accept.spinner"
+        /// After an accept: "Recordings from Sam appear under Shared with me." (at the root).
+        static let acceptedToast = "sharing.accept.toast"
+        /// Paste Invite Link (a sheet from Settings → Sharing).
+        static let pasteSheet = "sharing.paste.sheet"
+        static let pasteField = "sharing.paste.field"
+        static let pasteButton = "sharing.paste.pasteButton"
+        static let pasteAccept = "sharing.paste.accept"
+        static let pasteCancel = "sharing.paste.cancel"
+        static let pasteError = "sharing.paste.error"
+
         /// The fake invitation sheet (DEBUG test runs).
         static let fakeInviteSheet = "sharing.fakeInvite"
         static let fakeInviteSend = "sharing.fakeInvite.send"
         static let fakeInviteSendAndAccept = "sharing.fakeInvite.sendAndAccept"
         static let fakeInviteCancel = "sharing.fakeInvite.cancel"
+    }
+
+    /// The recipient's lists (`sharing-ui.md` "Recipient screens", M24): the iPhone's entry row and Shared with me
+    /// screen, the Mac's sidebar section and list. Senders `<s>` in list order (by name); cards `<i>` counted across
+    /// the senders from 0, as the `shared:<n>` launch route.
+    enum SharedWithMe {
+        /// The Library's entry row (iPhone): label "Shared with me" and "From Sam and Priya", value `unseen` / `seen`.
+        static let entry = "library.sharedEntry"
+        static let screen = "sharedWithMe.screen"
+        /// iCloud gave no account (signed out, offline at launch, or still starting): "Checking iCloud…".
+        static let signedOut = "sharedWithMe.signedOut"
+        static func sender(_ s: Int) -> String { "sharedWithMe.sender.\(s)" }
+        static func senderMenu(_ s: Int) -> String { "sharedWithMe.sender.\(s).menu" }
+        static func senderLeave(_ s: Int) -> String { "sharedWithMe.sender.\(s).leave" }
+        /// "Nothing shared by Sam yet."
+        static func senderEmpty(_ s: Int) -> String { "sharedWithMe.sender.\(s).empty" }
+        static func card(_ i: Int) -> String { "sharedWithMe.card.\(i)" }
+        /// Value `new` or `seen`.
+        static func cardStatus(_ i: Int) -> String { "sharedWithMe.card.\(i).status" }
+        /// The level's short form ("Summary", "Transcript", "Audio") or "Update needed".
+        static func cardLevel(_ i: Int) -> String { "sharedWithMe.card.\(i).level" }
+        static let leaveConfirm = "sharedWithMe.leaveConfirm"
+        /// "You stopped receiving recordings from Sam." and the withdrawal notices.
+        static let removedToast = "sharedWithMe.removedToast"
+        static let error = "sharedWithMe.error"
+        /// Mac: the sidebar's "Shared with Me" section, its sender rows (value `unseen` / `seen`) and their Stop
+        /// Receiving…, and the list column.
+        static let macSection = "mac.sidebar.sharedSection"
+        static func macSender(_ s: Int) -> String { "mac.sidebar.sender.\(s)" }
+        static func macSenderLeave(_ s: Int) -> String { "mac.sidebar.sender.\(s).leave" }
+        static let macList = "mac.list.shared"
+        static let macListHeader = "mac.list.shared.header"
+    }
+
+    /// The shared transcript (`sharing-ui.md` "The shared transcript"; M24 shows its title, sender line and level
+    /// note, M25 the rest).
+    enum SharedTranscript {
+        static let screen = "sharedTranscript.screen"
+        static let title = "sharedTranscript.title"
+        static let from = "sharedTranscript.from"
+        static let levelNote = "sharedTranscript.levelNote"
+        static let newerFormat = "sharedTranscript.newerFormat"
     }
 
     /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).

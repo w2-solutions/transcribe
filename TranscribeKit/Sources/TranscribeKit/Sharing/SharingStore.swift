@@ -329,6 +329,21 @@ public final class SharingStore {
         })).sorted(by: Self.newestFirst)
     }
 
+    /// Marks every copy of one owner's recording in this pair seen (the lists show one item for them, unseen while
+    /// any is). Saves when one changed; returns whether one did.
+    @discardableResult
+    public func markSeen(_ scope: SharingScope, ownerKey: String, recordingID: UUID) throws -> Bool {
+        let account = scope.accountHash, environment = scope.environment
+        let rows = try context.fetch(FetchDescriptor<SharedCopy>(predicate: #Predicate {
+            $0.accountHash == account && $0.environment == environment && $0.ownerKey == ownerKey
+                && $0.recordingID == recordingID && $0.isUnseen
+        }))
+        guard !rows.isEmpty else { return false }
+        for row in rows { row.isUnseen = false }
+        try saveIfChanged()
+        return true
+    }
+
     /// The copies from one owner's zone, newest recording first.
     public func copies(_ scope: SharingScope, ownerKey: String, zoneName: String) throws -> [SharedCopy] {
         let account = scope.accountHash, environment = scope.environment

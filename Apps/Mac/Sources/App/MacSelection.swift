@@ -8,14 +8,23 @@ enum SidebarItem: Hashable {
     case all
     case tag(UUID)
     case voices
+    /// A sender in "Shared with Me" (`sharing-ui.md` "Lists"), by owner key: their copies in the list column
+    /// (`MacSharedList`), the selected copy (`MacSelection.sharedCopy`) in the detail.
+    case sharedFrom(String)
 
-    /// The Library filter for a library item; nil for Voices.
+    /// The Library filter for a library item; nil for Voices and a sender.
     var libraryFilter: LibraryFilter? {
         switch self {
         case .all: .all
         case .tag(let id): .tag(id)
-        case .voices: nil
+        case .voices, .sharedFrom: nil
         }
+    }
+
+    /// The owner key of a "Shared with Me" sender; nil for the library items and Voices.
+    var sharedOwnerKey: String? {
+        if case .sharedFrom(let key) = self { return key }
+        return nil
     }
 
     var tagID: UUID? {
@@ -55,4 +64,15 @@ final class MacSelection {
     /// The chat inspector shows beside the transcript (toolbar Chat, View → Show Chat ⌘J, ⋯ Chat About This
     /// Recording). In memory only; it stays open across recordings, each of which gets a new chat.
     var chatOpen = false
+    /// The copy selected in a sender's list (`SharedCopy.key`), shown in the detail column while the sidebar is that
+    /// sender.
+    var sharedCopy: String?
+
+    /// Shows one of the user's own recordings: All Recordings when the sidebar is not a library item (Voices or a
+    /// sender), then the recording. Every place that selects a recording goes through here, so a recording is never
+    /// selected behind a list that does not show it.
+    func showLibraryRecording(_ id: UUID) {
+        if sidebar.libraryFilter == nil { sidebar = .all }
+        recording = id
+    }
 }

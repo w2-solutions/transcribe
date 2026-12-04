@@ -1,4 +1,7 @@
 import AppKit
+// Only to take the invitation the system hands over (`CKShare.Metadata`) and wrap it at once
+// (`CloudKitShareTransport.invitation`); nothing else in the app uses CloudKit.
+import CloudKit
 import Foundation
 import OSLog
 import TranscribeCloudKit
@@ -66,6 +69,20 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
         let e = error as NSError
         pushLog.error("Registering for remote notifications failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+    }
+
+    /// The user opened a share link that macOS routed to Transcribe (`sharing-ui.md` "Recipient screens"): the
+    /// invitation waits in `ShareInviteInbox` for the accept sheet, which asks first; the inbox's hook brings the main
+    /// window forward. Another app's share reads "That isn't a Transcribe invitation link.". Never run on a device
+    /// yet: whether a link reaches a Developer ID build at all is open, hence Paste Invite Link….
+    func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        do {
+            ShareInviteInbox.shared.receive(try CloudKitShareTransport.invitation(metadata))
+            pushLog.notice("Share invitation received")
+        } catch {
+            pushLog.notice("Share invitation refused: not this app's")
+            ShareInviteInbox.shared.refuse((error as? ShareAcceptError) ?? .notAShare)
+        }
     }
 
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {

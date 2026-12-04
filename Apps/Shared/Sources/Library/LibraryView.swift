@@ -133,6 +133,12 @@ struct LibraryView: View {
         let shareIndex = env.sync?.sharing?.index()
         return List {
             audioIntro
+            // What others share with this account (`sharing-ui.md` "Recipient screens"): one row while a sender
+            // exists, not while searching or with a tag chosen.
+            if let shared = env.sharedWithMe, shared.hasSenders, !isSearchPresented, selectedTag == nil {
+                SharedWithMeEntryRow(shared: shared) { router.path.append(.sharedWithMe) }
+                    .plainRow()
+            }
             if recordings.isEmpty {
                 emptyLibrary
             } else if visible.isEmpty {

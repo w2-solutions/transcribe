@@ -104,6 +104,9 @@ import TranscribeMCPHost
         // iCloud pushes sync whichever windows are open (a background launch may open none): a private-database push
         // syncs the library, a shared-database push fetches what others share, an unknown one does both.
         PushDelegate.onPush = { [env] target in await env.pushReceived(target) }
+        // An invitation from a share link brings Transcribe forward with its main window (activating alone does not
+        // open a closed `Window`); the main window's `.sharingPrompts()` then asks.
+        ShareInviteInbox.onReceive = { [opener = shortcuts.opener] in opener.showApp() }
         // Sync follows the app becoming and resigning active from here, not from a window: with the main window closed
         // and another window open, a window's observers are gone (M06 review).
         PlatformServices.followAppActivation(env)

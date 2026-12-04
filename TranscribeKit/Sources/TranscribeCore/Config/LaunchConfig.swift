@@ -51,11 +51,14 @@ public enum FakeSharingScenario: String, Sendable, CaseIterable {
     case ownerSyncOff
     /// `owner` with the owner's iCloud full: Sam's copies cannot be written.
     case ownerQuota
-    /// An empty library and sync off: Sam shares with this account (A at the transcript level, with Sam's summary),
-    /// accepted before (the sender row is in `Sharing.store` from the start). Only A for now: Sam's B, C and D and
-    /// Priya's E (`sharing-ui.md` "Scenarios"), and `ownerSending` and `recipientBoth`, come with the screens that read
-    /// them (M23 to M25).
+    /// An empty library and sync off: Sam shares with this account (A at the transcript level, with Sam's summary; B
+    /// at the transcript level, no summary; C at the summary level) and Priya shares "Budget review" (transcript),
+    /// both accepted before (the sender rows are in `Sharing.store` from the start). Sam's D (audio) and
+    /// `recipientBoth` come with the shared transcript (M25).
     case recipient
+    /// An empty library and sync off: Sam's share of `recipient` (A, B, C) with this account invited and not accepted,
+    /// and no sender yet: accepting from an invitation (`TRANSCRIBE_SHARE_INVITE=pending`) or a pasted link.
+    case recipientInvited
 }
 /// The invitation a UI-test run finds waiting when it opens (`TRANSCRIBE_SHARE_INVITE`): one from Sam (`pending`), the
 /// account's own share (`ownShare`), or one that has ended (`ended`).
@@ -120,9 +123,14 @@ public enum LaunchRoute: Sendable, Equatable {
     /// The transcript with its chat open (`summaries-ui.md` "Decisions: chat UI"): the iPhone's sheet, the Mac's
     /// inspector. "latest" or a library index, as `transcript`.
     case chat(String)                       // "chat:latest", "chat:0"
+    /// Shared with me (`sharing-ui.md` "Recipient screens"): the iPhone's screen, the Mac's first sender in the sidebar.
+    case sharedWithMe                       // "shared"
+    /// A copy shared with this account, by its place in the Shared with me lists (senders by name, each newest first,
+    /// counted across senders from 0): the iPhone pushes it over Shared with me, the Mac selects its sender and it.
+    case sharedItem(Int)                    // "shared:1"
     /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | settings:<page> | models | attributions |
-    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n>. An unknown settings page is no
-    /// route.
+    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n> | shared | shared:<n>. An
+    /// unknown settings page, or a shared item that is not a number from 0, is no route.
     public init?(_ raw: String) {
         let p = raw.split(separator: ":", maxSplits: 2).map(String.init)
         switch p.first {
@@ -139,6 +147,10 @@ public enum LaunchRoute: Sendable, Equatable {
         case "name" where p.count == 3: self = .nameSpeaker(p[1], p[2])
         case "voice" where p.count == 2: self = .voice(p[1])
         case "chat" where p.count == 2: self = .chat(p[1])
+        case "shared" where p.count == 1: self = .sharedWithMe
+        case "shared" where p.count == 2:
+            guard let n = Int(p[1]), n >= 0 else { return nil }
+            self = .sharedItem(n)
         default: return nil
         }
     }

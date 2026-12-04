@@ -265,7 +265,7 @@ struct FakeSharingScenarioTests {
         #expect(owner.isQuotaPaused(personID: FakeCloud.samPersonID))
     }
 
-    @Test func recipientHasSamsCopyWithSamsSummary() async throws {
+    @Test func recipientHasSamsCopiesAndPriyas() async throws {
         let run = try launch(.recipient, seed: .empty)
         defer { run.cleanup() }
         #expect(!run.setup.sync.startsOn && !run.app.settings.syncEnabled)
@@ -274,23 +274,64 @@ struct FakeSharingScenarioTests {
         await shared.fetchNow()
         await shared.drain()
         #expect(shared.hasSenders)
-        #expect(shared.senders().map(\.senderName) == ["Sam"])
-        let copy = try #require(shared.copies().first)
-        #expect(shared.copies().count == 1 && copy.recordingID == ID.recordingA && copy.level == .transcript)
+        #expect(Set(shared.senders().compactMap(\.senderName)) == ["Sam", "Priya"])
+        let sam = SharedZoneID.ownerKey(ownerName: FakeCloud.samAccount)
+        let samCopies = shared.copies().filter { $0.ownerKey == sam }
+        #expect(samCopies.map(\.recordingID) == [ID.recordingA, ID.recordingB, ID.recordingC], "newest first")
+        #expect(samCopies.map(\.level) == [.transcript, .transcript, .summary])
+        let copy = try #require(samCopies.first)
         #expect(copy.transcriptData != nil && copy.audioInCloud == false)
         let summary = ShareCopyContent.readSentSummary(copy.summaryData)
         #expect(summary.autoTitle == FakeCloud.samSummaryTitle)
+        #expect(samCopies[2].transcriptData == nil, "C is summary only")
         let sections = SharedListModel.items(shared.copies().map(SharedListModel.Copy.init),
                                              senders: shared.senders().map(SharedSenderItem.init))
-        #expect(sections.map(\.name) == ["Sam"] && sections[0].items.first?.preview.hasPrefix("Sam and Karan") == true)
+        #expect(sections.map(\.name) == ["Priya", "Sam"])
+        #expect(sections[0].items.map(\.title) == [FakeCloud.priyaRecordingTitle])
+        #expect(sections[1].items.first?.preview.hasPrefix("Sam and Karan") == true)
+        #expect(sections[1].items.last?.preview == "Sam shared the summary only.")
+        #expect(SharedListModel.entrySummary(shared.senders().map(SharedSenderItem.init)) == "From Priya and Sam")
         #expect(try run.app.container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 0, "never in the library")
 
-        // `TRANSCRIBE_SHARING_WITHDRAW`: Sam stops sharing, and the next fetch removes the copy with a notice.
+        // `TRANSCRIBE_SHARING_WITHDRAW`: both stop sharing, and the next fetch removes the copies with a notice.
         await run.setup.withdraw()
         await shared.fetchNow()
         await shared.drain()
         #expect(shared.copies().isEmpty && !shared.hasSenders)
         #expect(shared.recentRemoval?.wholeSender == true)
+    }
+
+    /// `recipientInvited` (M24): no sender until the invitation (`TRANSCRIBE_SHARE_INVITE=pending`) is accepted, then
+    /// Sam's three copies; the own-share and ended invitations are refused with their own errors.
+    @Test func recipientInvitedAcceptsTheWaitingInvitation() async throws {
+        let run = try launch(.recipientInvited, seed: .empty)
+        defer { run.cleanup() }
+        let shared = try #require(run.app.sharedWithMe)
+        shared.retryDelays = [.seconds(3600)]
+        await shared.fetchNow()
+        #expect(shared.senders().isEmpty && shared.copies().isEmpty)
+        await #expect(throws: ShareAcceptError.ownShare) { try await shared.accept(FakeCloud.fakeInvitation(.ownShare)) }
+        await #expect(throws: ShareAcceptError.unavailable) { try await shared.accept(FakeCloud.fakeInvitation(.ended)) }
+        #expect(shared.senders().isEmpty)
+        let invitation = FakeCloud.fakeInvitation(.pending)
+        #expect(invitation.ownerName == "Sam")
+        let accepted = try await shared.accept(invitation)
+        await shared.drain()
+        #expect(shared.senders().map(\.ownerKey) == [accepted.zone.ownerKey])
+        #expect(shared.senders().first?.senderName == "Sam")
+        #expect(shared.copies().map(\.recordingID) == [ID.recordingA, ID.recordingB, ID.recordingC])
+    }
+
+    /// A pasted link (Paste Invite Link…) reaches the same share; text that holds no link is refused.
+    @Test func recipientInvitedAcceptsAPastedLink() async throws {
+        let run = try launch(.recipientInvited, seed: .empty)
+        defer { run.cleanup() }
+        let shared = try #require(run.app.sharedWithMe)
+        shared.retryDelays = [.seconds(3600)]
+        await #expect(throws: ShareAcceptError.notAShare) { try await shared.acceptLink("see you tomorrow") }
+        try await shared.acceptLink("Join me: \(FakeCloud.samShareLink.absoluteString).")
+        await shared.drain()
+        #expect(shared.senders().first?.senderName == "Sam" && shared.copies().count == 3)
     }
 
     /// The hooks are read only in UI-test runs, the only runs `Composition` prepares a scenario's stores, invitation

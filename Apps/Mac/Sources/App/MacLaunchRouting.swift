@@ -49,6 +49,10 @@ import TranscribeKit
         case .voice(let id):
             selection.sidebar = .voices
             selection.voice = id
+        case .sharedWithMe:
+            MacRootView.showShared(copyKey: nil, ownerKey: nil, selection: selection, env: env)
+        case .sharedItem(let key):
+            MacRootView.showShared(copyKey: key, ownerKey: nil, selection: selection, env: env)
         }
     }
 }

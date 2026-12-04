@@ -42,9 +42,10 @@ struct MacCommands: Commands {
     /// with turns). Published by the transcript from the turns it decoded, so the menu bar decodes nothing.
     @FocusedValue(\.transcriptOffersChat) private var transcriptOffersChat
 
-    /// The recording a command acts on: the transcript on screen, else the list's selection.
+    /// The recording a command acts on: the transcript on screen, else the list's selection (none while the sidebar
+    /// shows Voices or a "Shared with Me" sender, whose list holds no recording of the user's).
     private var recordingID: UUID? {
-        focusedTranscript ?? (selection.sidebar == .voices ? nil : selection.recording)
+        focusedTranscript ?? (selection.sidebar.libraryFilter == nil ? nil : selection.recording)
     }
 
     var body: some Commands {
@@ -153,8 +154,7 @@ struct MacCommands: Commands {
         guard let r = taggable else { return }
         if TranscriptCommands.requestTags(recordingID: r.id) { return }
         openWindow(id: "main")
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = r.id
+        selection.showLibraryRecording(r.id)
         selection.tagPickerRequest = r.id
     }
 

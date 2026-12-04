@@ -31,12 +31,15 @@ struct MacSidebar: View {
     @State private var statusHovered = false
     /// A tag's Share… (`sharing-ui.md` "Share sheet").
     @State private var shareRequest: ShareRequest?
+    /// A "Shared with Me" sender whose Stop Receiving… asks.
+    @State private var leaving: SharedSection?
+    @State private var leaveFailed = false
 
     /// Tags in display order (by name), the order of `mac.sidebar.tag.<i>`.
     private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
 
     var body: some View {
-        sidebarList
+        receivingPrompts(sidebarList)
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .alert(TagCopy.renameTitle, isPresented: present($renaming)) {
@@ -67,6 +70,7 @@ struct MacSidebar: View {
                  + SharingAsks.deleteTagSuffix(env, tagID: request.id))
         }
         .shareWithSheet($shareRequest)
+
         .alert(TagCopy.updateFailed, isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -110,10 +114,77 @@ struct MacSidebar: View {
             } header: {
                 tagsHeader
             }
+            sharedSection
             Section("People") {
                 Label("Voices", systemImage: "person.2")
                     .tag(SidebarItem.voices)
                     .accessibilityIdentifier(AX.Mac.sidebarVoices)
+            }
+        }
+    }
+
+    // MARK: Shared with Me
+
+    /// What others share with this account (`sharing-ui.md` "Recipient screens"): one row per sender by name, with
+    /// the unseen dot while any of their copies is unseen, and Stop Receiving… in the row's menu. Only while a sender
+    /// exists.
+    @ViewBuilder private var sharedSection: some View {
+        if let shared = env.sharedWithMe, shared.hasSenders {
+            let sections = shared.sections()
+            Section {
+                ForEach(Array(sections.enumerated()), id: \.element.id) { s, section in
+                    let unseen = section.items.contains(where: \.isUnseen)
+                    HStack(spacing: 6) {
+                        Label(section.name, systemImage: "person.crop.circle")
+                        Spacer(minLength: 4)
+                        if unseen {
+                            Circle().fill(DS.Colour.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+                        }
+                    }
+                    .tag(SidebarItem.sharedFrom(section.ownerKey))
+                    .contextMenu {
+                        Button(SharingCopy.stopReceivingButton, role: .destructive) { leaving = section }
+                            .accessibilityIdentifier(AX.SharedWithMe.macSenderLeave(s))
+                    }
+                    .accessibilityIdentifier(AX.SharedWithMe.macSender(s))
+                    .accessibilityValue(unseen ? "unseen" : "seen")
+                    .macStateProbe(AX.SharedWithMe.macSender(s) + ".state", value: unseen ? "unseen" : "seen")
+                }
+            } header: {
+                Text(SharingCopy(platform: .mac).sharedWithMe)
+                    .accessibilityIdentifier(AX.SharedWithMe.macSection)
+            }
+        }
+    }
+
+    /// Stop Receiving's question and failure, and the fallback to All Recordings when the selected sender went
+    /// (withdrawn, the user's own Stop Receiving, another account). Split out of `body` for the type-checker.
+    private func receivingPrompts(_ content: some View) -> some View {
+        content
+            .confirmationDialog(leaving.map { SharingCopy(platform: .mac).leaveMessage($0.name) } ?? "",
+                                isPresented: present($leaving), titleVisibility: .visible, presenting: leaving) { section in
+                Button(SharingCopy.stopReceiving, role: .destructive) { leave(section) }
+                    .accessibilityIdentifier(AX.SharedWithMe.leaveConfirm)
+                Button(SharingCopy.cancel, role: .cancel) {}
+            }
+            .alert(SharingCopy.couldntLeave, isPresented: $leaveFailed) { Button("OK", role: .cancel) {} }
+            .onChange(of: env.sharedWithMe?.revision) { _, _ in
+                guard let owner = selection.sidebar.sharedOwnerKey else { return }
+                let owners = Set(env.sharedWithMe?.senders().map(\.ownerKey) ?? [])
+                if !owners.contains(owner) { selection.sidebar = .all }
+            }
+    }
+
+    /// Stop Receiving from every zone of that owner (usually one); the root says "You stopped receiving recordings
+    /// from Sam.", and the sidebar goes back to All Recordings once the sender has gone.
+    private func leave(_ section: SharedSection) {
+        guard let shared = env.sharedWithMe else { return }
+        Task {
+            do {
+                for zone in section.zoneNames { try await shared.leave(ownerKey: section.ownerKey, zoneName: zone) }
+                SharingNavigation.shared.showLeft(section.name)
+            } catch {
+                leaveFailed = true
             }
         }
     }
