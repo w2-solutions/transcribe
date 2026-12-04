@@ -17,6 +17,10 @@ paths:
 
 The tests of the language-model protocols, Apple's model, the providers, the summariser and the summary jobs; what nobody has checked yet; and what is still open. The decisions are in `.claude/rules/summaries-engine.md`. Split out of it on 2026-12-03 (M09), when it neared 40,000 characters; "Real-model runs" moved here from it in M16b (2026-12-04).
 
+## Build record
+
+Moved here from `summaries-engine.md` on 2026-12-05 (final review) to keep that file under 38,000 characters. Built on 2026-12-03 and 2026-12-04, tested with fakes plus the gated real-model runs: the protocols, `LanguageError`, the scripted fakes and the pure helpers (`RepetitionGuard`, `SummaryTextParser`, `TitleCleaner`, `TokenBudget`, `TranscriptChunker`) (M07); the chunked summariser and its prompts (`ChunkedSummariser`, `SummaryPrompts`, M08); Apple's model (`TranscribeAppleModel`, linked by both apps), the two stubs, `LanguageProviders`, the settings keys and the launch hooks (M09, built 2026-12-03, tested with fakes only: the real model was not ready on the build Mac, see `summaries-engine-status.md` "Real-model runs"); the summary jobs (`SummaryJobs`, the planner, `SummaryPolicy`, `SummaryStatus`, the hash cache, the wake task and the hooks they need; M10, built 2026-12-03, tested with fakes only); the jobs on several devices (M11, 2026-12-03, fakes only; `summaries-engine-status.md`); chat on Apple's model (`AppleChatSession`, `AppleTools`; M15, built 2026-12-03, tested with fakes, and the gated real-model run passed, see `summaries-engine-status.md` "Real-model runs"; the chat engine is in `summaries-ui.md`).
+
 ## Testing
 
 Logic in `swift test`; the real model only in a gated suite.

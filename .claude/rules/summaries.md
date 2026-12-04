@@ -90,7 +90,7 @@ Designed on 2026-12-03 at Liam's request (brief and five area reviews, reconcile
 
 ## Release point (M16b, 2026-12-04)
 
-The branch is releasable as summaries alone (schema V8, no sharing) at the last commit before the first M17 commit (the first whose message starts "M17: "): the M16b docs (3eb6a4b, on top of ef13744, the O2 review fixes) and the M16b review fixes on top of them. That commit is **6b17cb5** ("F1: review fixes", 2026-12-04; recorded by the first M17 commit, which adds only the V8 fixture on top of it). It also holds the F1 summaries follow-ups (a8265ad and 6b17cb5), which belong to the summaries release. The plan named the M16 commit, but O1, O2 and the M16 and O2 review fixes came after it and belong to the release. Every commit from M17 on is sharing (V9), except the six F2 commits (9280b73 to 2cb79f0, 2026-12-04: Mac UI fixes and tests for summaries and the rule notes of their first Mac run), which sit after the M17 commits: if summaries ship alone, the release is 6b17cb5 with those six cherry-picked onto it. A V8 release needs, first: the V8 delta deployed to Production by Liam (Development holds it since 2026-12-03, above), with the console's diff checked against the expected one above; both apps shipped together (0.4.3 and earlier cannot open a V8 store); and the by-hand checks in `summaries-status.md` "Not yet verified" that Liam wants before shipping (no Mac app has launched with V8 and the real engine). No version has been bumped for it.
+Where the branch can be released as summaries alone (schema V8) and what a V8 release needs first: `summaries-status.md` "Release point" (moved there on 2026-12-05 to keep this file under 38,000 characters).
 
 ## Testing and not yet verified
 
