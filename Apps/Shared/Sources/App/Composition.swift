@@ -56,7 +56,8 @@ import TranscribeFakes
                                       // The Mac's 60 s check runs whenever Transcribe runs (`syncPollsWhileRunning`).
                                       platform: PlatformServices.platform,
                                       languageProvider: Self.languageProvider(config: config),
-                                      autoSummariesDefault: Self.autoSummariesDefault(config: config))
+                                      autoSummariesDefault: Self.autoSummariesDefault(config: config),
+                                      shareTransport: Self.shareTransport(config: config, paths: paths))
         // The iPhone's always-on notices (none on the Mac or in UI tests).
         env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.
@@ -182,6 +183,15 @@ import TranscribeFakes
     static func syncTransport(config: LaunchConfig) -> (any SyncTransport)? {
         if config.uiTesting || config.useFakeEngine { return nil }
         return CloudKitTransport()
+    }
+
+    /// Sharing's transport (`sharing.md`): `CloudKitShareTransport`, staging transcript assets in `ShareOutgoing/` (so
+    /// the launch clean-up and the iPhone's file protection cover them). Like the sync transport it touches nothing in
+    /// iCloud until sync is on, someone shares with this account, or the user accepts an invitation. Nil for UI tests
+    /// and fake-engine runs (they never reach CloudKit; their fake sharing scenarios come with the sharing UI).
+    static func shareTransport(config: LaunchConfig, paths: AppPaths) -> (any ShareTransport)? {
+        if config.uiTesting || config.useFakeEngine { return nil }
+        return CloudKitShareTransport(codec: CKShareCodec(outgoingDirectory: paths.shareOutgoingDirectory))
     }
 
     /// The speech models ship read-only in the app bundle (`BundledModels/`). DEBUG builds may point the real

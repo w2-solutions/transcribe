@@ -101,18 +101,16 @@ import TranscribeMCPHost
         _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
         let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() })
         _callDetection = State(initialValue: callDetection)
-        // iCloud pushes sync whichever windows are open (a background launch may open none).
-        // A shared-database push is for the shared-with-me fetch, which comes with the recipient coordinator (M21);
-        // until then only a private-database (or unknown) push syncs the library.
-        PushDelegate.onPush = { [env] target in
-            if target.includesLibrary { await env.sync?.remoteChangeNotified() }
-        }
+        // iCloud pushes sync whichever windows are open (a background launch may open none): a private-database push
+        // syncs the library, a shared-database push fetches what others share, an unknown one does both.
+        PushDelegate.onPush = { [env] target in await env.pushReceived(target) }
         // Sync follows the app becoming and resigning active from here, not from a window: with the main window closed
         // and another window open, a window's observers are gone (M06 review).
         PlatformServices.followAppActivation(env)
         Task { @MainActor in
-            // Registration follows "Sync with iCloud" from here, not from a window: on now registers, and so does
-            // turning it on later; nothing registers while it is off. The app delegate exists by now.
+            // Registration follows "Sync with iCloud" and the senders from here, not from a window: either now
+            // registers, and so does either coming later; nothing registers while neither holds. The app delegate
+            // exists by now.
             env.followSyncSwitchForPushes { PlatformServices.registerForRemoteNotifications() }
             // After Relaunch Transcribe (the Accessibility setup): wait for the old copy to quit first, so this one
             // registers shortcuts and binds Claude's ports without meeting it.

@@ -37,6 +37,7 @@ public final class AppSettings {
         static let syncAudioLastSweep = "sync.audio.lastSweep"
         static let syncAudioIntroShown = "sync.audio.introShown"
         static let shareOwnerLastSweep = "sharing.owner.lastSweep"
+        static let sharedWithMeLastScope = "sharing.recipient.lastScope"
         static let alwaysOn = "settings.alwaysOn"
         static let alwaysOnConsentShown = "alwaysOn.consentShown"
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
@@ -184,6 +185,14 @@ public final class AppSettings {
     public var shareOwnerLastSweep: Date? {
         get { defaults.object(forKey: Key.shareOwnerLastSweep) as? Date }
         set { defaults.set(newValue, forKey: Key.shareOwnerLastSweep) }
+    }
+
+    /// The (account hash, environment) the shared-with-me copies were last fetched for, as `account|environment`
+    /// (`SharedWithMeCoordinator`): signed out, or before the account is read at launch, that pair's copies stay
+    /// visible. A hash, never an account name. Not a user setting.
+    public var sharedWithMeLastScope: String? {
+        get { defaults.string(forKey: Key.sharedWithMeLastScope) }
+        set { defaults.set(newValue, forKey: Key.sharedWithMeLastScope) }
     }
 
     /// The one-time "Audio now syncs with iCloud" notice has been shown or is not needed (decision 24). Not a user

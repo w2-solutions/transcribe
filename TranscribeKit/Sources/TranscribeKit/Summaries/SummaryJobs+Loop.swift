@@ -12,6 +12,8 @@ extension SummaryJobs {
         /// The stored summary bytes when the job was chosen: the compare-and-set's `expected`. Read at the decision,
         /// not when the job's task first runs, so a summary arriving in between is never overwritten.
         let expected: Data?
+        /// The recipient's own summary of a shared copy (`makeOwnSummary`): `id` is then its `ReceivedSummary` id.
+        var shared: SharedSummarySource? = nil
     }
 
     /// Why a job was cancelled. None counts as a failure. A capture, the background time ending and a pre-emption by
@@ -67,6 +69,15 @@ extension SummaryJobs {
                 }
             }
             asked.removeFirst()
+        }
+        // The recipient's own summaries of shared copies, by hand only (`sharing.md` "Own summary").
+        while let key = askedShared.first {
+            if let source = sharedSource?(key), ownSummaryRefusal(source) == nil {
+                let own = try? store.receivedSummary(ownerKey: source.ownerKey, recordingID: source.recordingID)
+                return Job(id: source.receivedSummaryID, kind: own == nil ? .first : .remake, how: .asked,
+                           expected: own?.summaryData, shared: source)
+            }
+            askedShared.removeFirst()
         }
         holdChecks += 1
         guard automaticHold() == nil else {
@@ -157,6 +168,7 @@ extension SummaryJobs {
         if current?.token == token { current = nil }
         if job.how == .asked, reason != .capture, reason != .background {
             asked.removeAll { $0 == job.id }
+            if let shared = job.shared { askedShared.removeAll { $0 == shared.copyKey } }
         }
         progress[job.id] = nil
         heldNow = nil
@@ -170,6 +182,10 @@ extension SummaryJobs {
     /// One job: the inputs, the provider, the language pre-check, the chunked summariser with the gate before every
     /// call, then the write.
     func execute(_ job: Job, token: Int) async {
+        if let shared = job.shared {
+            await executeShared(job, source: shared, token: token)
+            return
+        }
         let id = job.id
         guard let r = try? store.recording(id) else { return }
         // Only stored values are read here; the transcript is decoded and rendered off the main actor. The write

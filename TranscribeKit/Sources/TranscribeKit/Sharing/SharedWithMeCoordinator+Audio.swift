@@ -1,0 +1,146 @@
+import Foundation
+import os
+import TranscribeCore
+
+/// Shared audio downloads (`sharing.md` "Audio download"): one at a time, of copies at the audio level whose `xa.` is
+/// in iCloud and not here. Automatic downloads follow `AudioPolicy` (the Mac everything, the iPhone the last 30 days;
+/// Wi-Fi or Ethernet only, not in Low Power Mode, room on the disk; not while recording or processing; the iPhone in
+/// front only), and back off per copy with `AudioPolicy.backoff`. Download Now runs on any network. Each file is fetched
+/// by id with its scalars into `SharedIncoming/`, checked against `sha256` and size by the transport, then moved to
+/// `SharedAudio/<derived>.m4a` and saved on the copy; one that ends between the move and the save is deleted at the next
+/// launch (`SharingStore.launchCleanUp`).
+extension SharedWithMeCoordinator {
+    /// Download Now: the copy's audio on any network, first in line.
+    public func downloadNow(copyKey: String) {
+        if !askedDownloads.contains(copyKey) { askedDownloads.append(copyKey) }
+        audioFailures[copyKey] = nil
+        audioRetryAt[copyKey] = nil
+        pumpDownloads()
+    }
+
+    /// Starts the download loop if it is not running; while it runs, it looks again after.
+    public func pumpDownloads() {
+        guard downloadTask == nil else { downloadAgain = true; return }
+        downloadAgain = false
+        downloadTask = Task { [weak self] in
+            await self?.downloadLoop()
+            guard let self else { return }
+            self.downloadTask = nil
+            if self.downloadAgain { self.pumpDownloads() }
+        }
+    }
+
+    /// The copy's audio is expected here and is not: audio level, in iCloud, a known sha256, no file.
+    func needsAudio(_ c: SharedCopy) -> Bool {
+        c.level == .audio && c.audioInCloud && c.audioFileName == nil && c.audioSHA256 != nil && !c.newerFormat
+    }
+
+    /// Why automatic downloads wait now; nil when one may start.
+    var automaticDownloadWait: String? {
+        if isBusy() { return "busy" }
+        if platform != .mac, !isInFront() { return "not in front" }
+        if let wait = AudioPolicy.automaticWait(network: conditions.network, lowPower: conditions.lowPowerMode) {
+            return String(describing: wait)
+        }
+        return nil
+    }
+
+    func downloadLoop() async {
+        var tried = Set<String>()
+        while !Task.isCancelled, let (key, byHand) = nextDownload(excluding: tried) {
+            tried.insert(key)
+            await download(key, userInitiated: byHand)
+        }
+    }
+
+    /// The next copy to download: Download Now first, then (only while automatic downloads may run) the visible
+    /// pair's copies newest first, within the platform's window and past their backoff.
+    func nextDownload(excluding tried: Set<String>) -> (String, Bool)? {
+        for key in askedDownloads where !tried.contains(key) {
+            if let c = copy(key: key), needsAudio(c) { return (key, true) }
+            askedDownloads.removeAll { $0 == key }
+        }
+        if let wait = automaticDownloadWait {
+            if copies().contains(where: needsAudio) { log.notice("shared audio waits: \(wait, privacy: .public)") }
+            return nil
+        }
+        let now = clock.now
+        for c in copies() where needsAudio(c) && !tried.contains(c.key) {
+            guard AudioPolicy.autoDownloads(platform: platform, createdAt: c.createdAt, now: now) else { continue }
+            if let retry = audioRetryAt[c.key], retry > now { continue }
+            return (c.key, false)
+        }
+        return nil
+    }
+
+    func download(_ key: String, userInitiated: Bool) async {
+        guard let c = copy(key: key), let scope,
+              let sender = try? sharingStore.sender(scope, ownerKey: c.ownerKey, zoneName: c.zoneName),
+              let zone = try? zoneID(of: sender) else { return }
+        let id = c.recordingID, expected = c.audioSHA256, bytes = c.audioBytes
+        let fileName = SharingStore.audioFileName(copyKey: key)
+        let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: !userInitiated)
+        guard AudioPolicy.hasRoom(free: free, bytes: bytes, userInitiated: userInitiated) else {
+            log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public) skipped: storage low")
+            askedDownloads.removeAll { $0 == key }
+            return
+        }
+        let incoming = paths.sharedIncomingDirectory.appendingPathComponent("\(UUID().uuidString).m4a", isDirectory: false)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: incoming) }
+        downloadProgress[key] = 0
+        let result: SharedAudioDownload
+        do {
+            try fm.createDirectory(at: paths.sharedIncomingDirectory, withIntermediateDirectories: true)
+            result = try await transport.downloadSharedAudio(
+                zone, recordingID: id, to: incoming,
+                options: AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated, expectedBytes: bytes),
+                progress: { [weak self] p in Task { @MainActor in self?.setDownloadProgress(p, key: key) } })
+        } catch {
+            downloadProgress[key] = nil
+            askedDownloads.removeAll { $0 == key }
+            let e = (error as? ShareTransportError) ?? .other(code: (error as NSError).code)
+            log.error("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public) failed: \(String(describing: e), privacy: .public)")
+            let failures = (audioFailures[key] ?? 0) + 1
+            audioFailures[key] = failures
+            audioRetryAt[key] = clock.now.addingTimeInterval(AudioPolicy.backoffDelay(failures: failures))
+            // A zone or record gone: the next fetch sees why (and removes only on a server signal).
+            if e == .zoneMissing || e == .notFound { requestFetch() }
+            revision += 1
+            return
+        }
+        downloadProgress[key] = nil
+        // The copy may have gone, dropped below audio, or got new audio while the file came: then it is not saved.
+        guard let now = copy(key: key), now.audioFileName == nil, now.level == .audio, now.audioSHA256 == expected,
+              result.sha256 == expected else {
+            log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): changed while downloading; not kept")
+            revision += 1
+            return
+        }
+        let destination = paths.sharedAudioURL(fileName: fileName)
+        do {
+            try fm.createDirectory(at: paths.sharedAudioDirectory, withIntermediateDirectories: true)
+            try? fm.removeItem(at: destination)
+            try fm.moveItem(at: incoming, to: destination)
+            try sharingStore.inOneSave {
+                now.audioFileName = fileName
+                if now.audioBytes != result.bytes { now.audioBytes = result.bytes }
+                if now.audioFormat != result.format { now.audioFormat = result.format }
+                now.updatedAt = clock.now
+            }
+        } catch {
+            log.error("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): saving failed")
+            return
+        }
+        askedDownloads.removeAll { $0 == key }
+        audioFailures[key] = nil
+        audioRetryAt[key] = nil
+        log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): \(String(format: "%.1f MB", Double(result.bytes) / 1_000_000), privacy: .public)")
+        revision += 1
+    }
+
+    func setDownloadProgress(_ p: Double, key: String) {
+        guard downloadProgress[key] != nil else { return }
+        downloadProgress[key] = p
+    }
+}

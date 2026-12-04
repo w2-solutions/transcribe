@@ -1,0 +1,171 @@
+import Foundation
+import os
+import TranscribeCore
+
+/// Why the recipient's own summary of a shared copy cannot be made now (`SummaryJobs.makeOwnSummary`).
+public enum OwnSummaryRefusal: Equatable, Sendable {
+    /// No such copy in the visible pair (gone, or another account's).
+    case noCopy
+    /// The copy has no transcript (summary level), or one this build cannot read.
+    case noTranscript
+    /// The provider chosen is not on this device (a local server or a hosted model): another person's transcript never
+    /// leaves the device.
+    case notOnDevice
+    /// The on-device model is not available here now.
+    case unavailable(LanguageUnavailableReason)
+    /// A removed summary of the same (owner, recording) is still to be deleted in iCloud (`sharing.md` rule 1).
+    case deletePending
+    /// The sender's summary is here (ready, newer or unreadable) and there is no own summary yet: the recipient makes
+    /// their own only when the sender made none or theirs declined (Liam, 2026-12-03).
+    case senderHasSummary
+}
+
+/// The recipient's own summary of a shared copy (`sharing.md` "Own summary", `sharing-ui.md`): made by hand only, with
+/// the on-device provider only, written as a `ReceivedSummary` in `Library.store`, which syncs to the recipient's other
+/// devices with sync on. It runs in this loop as a job asked for by hand, so it follows the by-hand rules as built: one
+/// job at a time, a capture claiming the microphone cancels it (it runs again once the capture ends), `.critical` heat holds
+/// it, and, as Summarise on the user's own recordings, neither the automatic switch, Low Power Mode, `.serious` heat nor
+/// a chat answering holds it.
+extension SummaryJobs {
+    /// Asks for the recipient's own summary of the copy (Summarise, Summarise Again on a shared transcript). Returns
+    /// why it cannot be made now, or nil when it was queued.
+    @discardableResult
+    public func makeOwnSummary(copyKey: String) -> OwnSummaryRefusal? {
+        guard let source = sharedSource?(copyKey) else { return .noCopy }
+        if let refusal = ownSummaryRefusal(source) { return refusal }
+        if !askedShared.contains(copyKey) { askedShared.append(copyKey) }
+        let id = source.receivedSummaryID
+        askedDeclined[id] = nil
+        failures[id] = nil
+        retryAt[id] = nil
+        lastFailure[id] = nil
+        if let c = current, c.job.how == .auto { cancelCurrent(.preempted) }
+        revision += 1
+        pump()
+        return nil
+    }
+
+    /// Whether the recipient's own summary of the copy can be asked for now (the core's rules; the view adds
+    /// eligibility and "nothing being made").
+    public func ownSummaryRefusal(copyKey: String) -> OwnSummaryRefusal? {
+        guard let source = sharedSource?(copyKey) else { return .noCopy }
+        return ownSummaryRefusal(source)
+    }
+
+    /// The recipient's own summary of the copy is queued or being made.
+    public func isMakingOwnSummary(copyKey: String) -> Bool {
+        _ = revision
+        return askedShared.contains(copyKey) || current?.job.shared?.copyKey == copyKey
+    }
+
+    func ownSummaryRefusal(_ source: SharedSummarySource) -> OwnSummaryRefusal? {
+        switch providers.chosenKind {
+        case .localServer, .remoteAPI: return .notOnDevice
+        case .apple, .fake: break
+        }
+        if case .unavailable(let reason) = providers.onDevice.availability() { return .unavailable(reason) }
+        guard source.level?.includesTranscript == true, source.transcriptData != nil else { return .noTranscript }
+        if store.receivedSummaryDeletePending(ownerKey: source.ownerKey, recordingID: source.recordingID) {
+            return .deletePending
+        }
+        let own = try? store.receivedSummary(ownerKey: source.ownerKey, recordingID: source.recordingID)
+        if own == nil {
+            switch source.sender {
+            case .none, .declined: break
+            case .ready, .newer, .unreadable: return .senderHasSummary
+            }
+        }
+        return nil
+    }
+
+    /// One own summary: the copy's inputs built off the main actor, the on-device provider, the by-hand gate before
+    /// every model call, then a compare-and-set write of the `ReceivedSummary`.
+    func executeShared(_ job: Job, source queued: SharedSummarySource, token: Int) async {
+        let id = job.id
+        // Read again at the start: the copy, the choice or the sender's summary may have changed while it waited.
+        guard let source = sharedSource?(queued.copyKey), source.receivedSummaryID == id,
+              ownSummaryRefusal(source) == nil else {
+            log.notice("summary \(id, privacy: .public) (shared): refused at the start")
+            return
+        }
+        let input = await Task.detached {
+            ShareCopyContent.summaryInput(transcriptData: source.transcriptData, language: source.language,
+                                          speakers: source.speakers)
+        }.value
+        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else { return }
+        guard SummaryEligibility.check(noSpeech: false, input: input) == .eligible else {
+            log.notice("summary \(id, privacy: .public) (shared): too short; not made")
+            return
+        }
+        guard let device = store.deviceRecordID else {
+            noteFailure(id, .unavailable(.notSetUp))
+            return
+        }
+        // Only ever the on-device provider, whatever is chosen (the refusal above already turned other choices away).
+        let provider = providers.onDevice
+        let generator: any TextGenerating
+        do {
+            generator = try provider.generator()
+        } catch {
+            noteFailure(id, LanguageError(error))
+            return
+        }
+        progress[id] = .preparing
+        log.notice("summary \(id, privacy: .public) (shared): \(String(describing: job.kind), privacy: .public) (asked)")
+        let hash = input.hash
+        let outcome: ChunkedSummariser.Outcome
+        do {
+            try await gate(token: token, byHand: true)
+            if let code = input.language, !provider.supports(languageCode: code) {
+                outcome = .declined(.language, method: generator.info.supportsGuidedGeneration ? .structured : .plainText)
+            } else {
+                let summariser = ChunkedSummariser(generator: generator, gate: { [weak self] in
+                    guard let self else { throw CancellationError() }
+                    try await self.gate(token: token, byHand: true)
+                }, wait: retryWait)
+                outcome = try await summariser.run(input, seed: SummaryPrompts.seed(fromInputsHash: hash),
+                                                   progress: { [weak self] p in
+                    Task { @MainActor in self?.setProgress(p, id: id, token: token) }
+                })
+            }
+        } catch {
+            let e = LanguageError(error)
+            if cancelReason(token) != nil || e == .cancelled || Task.isCancelled {
+                log.notice("summary \(id, privacy: .public) (shared): stopped")
+            } else {
+                log.error("summary \(id, privacy: .public) (shared): failed \(e.logName, privacy: .public)")
+                noteFailure(id, e)
+            }
+            return
+        }
+        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else { return }
+        let by = RecordingSummary.Provenance(device: device, channel: store.localChannel, provider: provider.kind.rawValue,
+                                             model: generator.info.modelID, inputs: hash,
+                                             promptVersion: SummaryPrompts.promptVersion, madeAt: clock.now, how: .asked)
+        saveShared(outcome.summary(by: by), outcome: outcome, job: job, source: source)
+    }
+
+    /// A declined result never replaces the recipient's own ready summary (the failure line shows under it); anything
+    /// else is written by compare-and-set, refused while a delete of the same id is due (`sharing.md` rule 1).
+    func saveShared(_ summary: RecordingSummary, outcome: ChunkedSummariser.Outcome, job: Job,
+                    source: SharedSummarySource) {
+        let id = job.id
+        do {
+            if case .declined(let reason, _) = outcome,
+               let own = try store.receivedSummary(ownerKey: source.ownerKey, recordingID: source.recordingID),
+               case .ready(let s) = RecordingSummary.read(own.summaryData) {
+                askedDeclined[id] = SummaryAskedDecline(reason: reason, over: s.by)
+                log.notice("summary \(id, privacy: .public) (shared): declined; the ready summary stays")
+                return
+            }
+            let written = try store.writeReceivedSummary(summary, ownerKey: source.ownerKey,
+                                                         recordingID: source.recordingID, expected: job.expected)
+            if written { askedDeclined[id] = nil }
+            log.notice("summary \(id, privacy: .public) (shared): \(summary.status.rawValue, privacy: .public) \(written ? "written" : "not written: changed meanwhile", privacy: .public)")
+        } catch {
+            log.error("summary \(id, privacy: .public) (shared): saving failed")
+            noteFailure(id, .other(code: (error as NSError).code))
+        }
+        revision += 1
+    }
+}

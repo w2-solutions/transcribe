@@ -1,0 +1,376 @@
+import Foundation
+import Observation
+import os
+import SwiftData
+import TranscribeCore
+
+/// What a fetch removed, for the UI's notice (`sharing.md` "Applying a page": `recentRemoval`): the sender's name as
+/// last received, the copy keys that went, and whether the whole sender went (a deleted zone, a revoke, Stop
+/// Receiving). Never logged.
+public struct SharedRemovalNotice: Equatable, Sendable {
+    public var senderName: String?
+    public var keys: [String]
+    public var wholeSender: Bool
+
+    public init(senderName: String?, keys: [String], wholeSender: Bool) {
+        self.senderName = senderName; self.keys = keys; self.wholeSender = wholeSender
+    }
+}
+
+/// What the summary jobs need to make the recipient's own summary of a copy (`SummaryJobs.makeOwnSummary`): read on
+/// the main actor from `Sharing.store`, then summarised off it. Never logged.
+public struct SharedSummarySource: Equatable, Sendable {
+    public var copyKey: String
+    public var ownerKey: String
+    public var recordingID: UUID
+    /// The copy's level (nil for a level this build does not know).
+    public var level: ShareLevel?
+    public var transcriptData: Data?
+    public var language: String?
+    public var speakers: [SharedSpeaker]
+    /// The owner's summary as the copy carries it (`ShareCopyContent.readSentSummary`).
+    public var sender: StoredSummary
+
+    public init(copyKey: String, ownerKey: String, recordingID: UUID, level: ShareLevel?, transcriptData: Data?,
+                language: String?, speakers: [SharedSpeaker], sender: StoredSummary) {
+        self.copyKey = copyKey; self.ownerKey = ownerKey; self.recordingID = recordingID; self.level = level
+        self.transcriptData = transcriptData; self.language = language; self.speakers = speakers; self.sender = sender
+    }
+
+    /// The `ReceivedSummary` id of (owner, recording): also the id the summary jobs track this job by.
+    public var receivedSummaryID: UUID { ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: recordingID) }
+}
+
+/// The recipient's side of sharing (`sharing.md` "Decisions: the recipient"): accepts invitations, fetches the shared
+/// database and each sender's zone into `Sharing.store`, removes copies only on an explicit server signal, downloads
+/// shared audio, and leaves. Owned by `AppEnvironment` as `sharedWithMe`. It needs no sync switch: fetches and the
+/// subscription run while Sync with iCloud is on, or this account and environment has a sender, or an accept is under
+/// way on this device.
+///
+/// One fetch at a time (`requestFetch`), started at launch, on activation, by a shared-database push, by Sync Now, by
+/// its own 60 s check while in front, and at the end of an accept or a leave. Its memory (backoff, the subscription
+/// saved this launch, the audio retry times) is forgotten at relaunch; everything else is in `Sharing.store`.
+@MainActor @Observable
+public final class SharedWithMeCoordinator {
+    /// Bumps whenever the copies, the senders or a download's state changed: views that list copies read it.
+    public internal(set) var revision = 0
+    /// The (account, environment) whose copies show: the one fetched last (kept while signed out, so the last
+    /// account's copies stay visible); nil before any fetch of this install.
+    public internal(set) var scope: SharingScope?
+    /// The last fetch found no readable account (signed out, or iCloud not ready): nothing was fetched or removed.
+    public internal(set) var signedOut = false
+    /// The visible pair has at least one sender: fetches, the subscription and push registration run with sync off.
+    public internal(set) var hasSenders = false
+    /// The last removal a fetch, a probe or a leave made, for the UI's notice; the UI clears it once shown.
+    public var recentRemoval: SharedRemovalNotice?
+    /// Downloads in flight, by copy key (0 to 1).
+    public internal(set) var downloadProgress: [String: Double] = [:]
+
+    // MARK: Set by `AppEnvironment` (defaults suit tests)
+
+    /// A recording or processing runs: automatic audio downloads wait (Download Now does not).
+    @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }
+    /// The app is in front (the iPhone downloads automatically only then; the Mac always counts as in front).
+    @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
+    /// The iCloud environment this build talks to (`SyncCoordinator.cloudEnvironment`); nil with a fake iCloud.
+    @ObservationIgnored public var environment: @MainActor () -> String? = { nil }
+    /// Waits before a fetch after a transient failure, one per failure in a row; the last repeats.
+    @ObservationIgnored public var retryDelays: [Duration] = [.seconds(3), .seconds(15), .seconds(60), .seconds(300)]
+    /// The check while in front (`setForeground`).
+    @ObservationIgnored public var pollInterval: Duration = .seconds(60)
+
+    @ObservationIgnored let store: LibraryStore
+    @ObservationIgnored let sharingStore: SharingStore
+    @ObservationIgnored let transport: any ShareTransport
+    @ObservationIgnored let settings: AppSettings
+    @ObservationIgnored let clock: AppClock
+    @ObservationIgnored let conditions: any DeviceConditions
+    @ObservationIgnored let platform: DevicePlatform
+    @ObservationIgnored let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "sharing")
+    var paths: AppPaths { store.paths }
+
+    // MARK: Memory (forgotten at relaunch)
+
+    @ObservationIgnored var fetchTask: Task<Void, Never>?
+    @ObservationIgnored var refetch = false
+    /// Accepts under way on this device: fetches run for them whatever the switch and the senders.
+    @ObservationIgnored var acceptsPending = 0
+    /// A leave is under way: no fetch starts (one that started first is awaited before the leave).
+    @ObservationIgnored var leaving = false
+    @ObservationIgnored var subscribed: Set<SharingScope> = []
+    @ObservationIgnored var retryAttempt = 0
+    @ObservationIgnored var retryTask: Task<Void, Never>?
+    @ObservationIgnored var pollTask: Task<Void, Never>?
+    @ObservationIgnored var inFront = false
+    /// Audio downloads: the one in flight, the failures in a row and the next try per copy, the copies asked for by
+    /// hand (Download Now).
+    @ObservationIgnored var downloadTask: Task<Void, Never>?
+    @ObservationIgnored var downloadAgain = false
+    @ObservationIgnored var audioFailures: [String: Int] = [:]
+    @ObservationIgnored var audioRetryAt: [String: Date] = [:]
+    @ObservationIgnored var askedDownloads: [String] = []
+    /// Tests: how many shared-database fetches started, and how many fetches the gates turned away.
+    @ObservationIgnored var databaseFetches = 0
+    @ObservationIgnored var gatedFetches = 0
+
+    public init(store: LibraryStore, sharingStore: SharingStore, transport: any ShareTransport, settings: AppSettings,
+                clock: AppClock, conditions: any DeviceConditions, platform: DevicePlatform = .current) {
+        self.store = store
+        self.sharingStore = sharingStore
+        self.transport = transport
+        self.settings = settings
+        self.clock = clock
+        self.conditions = conditions
+        self.platform = platform
+        self.scope = settings.sharedWithMeLastScope.flatMap(Self.decodeScope)
+        refreshSenders()
+        conditions.setOnChange { [weak self] in
+            Task { @MainActor in self?.pumpDownloads() }
+        }
+    }
+
+    // MARK: Triggers
+
+    /// Launch (after `SharingStore.launchCleanUp`): a fetch, and the downloads left waiting.
+    public func launched() {
+        requestFetch()
+        pumpDownloads()
+    }
+
+    /// The app came to the front (true) or left it. In front: a fetch now, then one every `pollInterval` while it
+    /// stays in front (the Mac's background 60 s check covers records only, `sharing.md` "Fetch triggers").
+    public func setForeground(_ active: Bool) {
+        inFront = active
+        pollTask?.cancel()
+        pollTask = nil
+        guard active else { return }
+        requestFetch()
+        pumpDownloads()
+        let interval = pollInterval
+        pollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: interval)
+                guard !Task.isCancelled, let self, self.inFront else { return }
+                self.requestFetch()
+            }
+        }
+    }
+
+    /// A push about the shared database, or Sync Now: a fetch now (Sync Now also ends the backoff).
+    public func remoteChangeNotified() { requestFetch() }
+
+    public func syncNow() {
+        retryAttempt = 0
+        retryTask?.cancel()
+        retryTask = nil
+        audioFailures = [:]
+        audioRetryAt = [:]
+        requestFetch()
+        pumpDownloads()
+    }
+
+    /// Starts a fetch if none runs; while one runs, it runs once more after.
+    public func requestFetch() {
+        guard !leaving else { refetch = true; return }
+        guard fetchTask == nil else { refetch = true; return }
+        refetch = false
+        fetchTask = Task { [weak self] in
+            await self?.fetchOnce()
+            guard let self else { return }
+            self.fetchTask = nil
+            if self.refetch { self.requestFetch() }
+        }
+    }
+
+    /// A fetch now, waiting until it (and any fetch asked for meanwhile) has ended.
+    public func fetchNow() async {
+        requestFetch()
+        while let task = fetchTask { await task.value }
+    }
+
+    /// A fetch after a transient failure, with backoff (3 s, 15 s, 60 s, then every 5 min).
+    func scheduleRetry() {
+        guard retryTask == nil, let last = retryDelays.last else { return }
+        let delay = retryAttempt < retryDelays.count ? retryDelays[retryAttempt] : last
+        retryAttempt += 1
+        log.notice("shared fetch again in \(delay.description, privacy: .public) (attempt \(self.retryAttempt, privacy: .public))")
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.retryTask = nil
+            self.requestFetch()
+        }
+    }
+
+    // MARK: Gates
+
+    /// A fetch may reach iCloud for `scope`: the switch is on, an accept is under way, or the pair has a sender.
+    func mayFetch(_ scope: SharingScope) -> Bool {
+        settings.syncEnabled || acceptsPending > 0 || !((try? sharingStore.senders(scope)) ?? []).isEmpty
+    }
+
+    /// Whether any reason to reach iCloud could hold, before the account is read (a fetch with sync off, no accept and
+    /// no sender in any pair asks iCloud nothing at all).
+    var mightFetch: Bool {
+        if settings.syncEnabled || acceptsPending > 0 { return true }
+        var d = FetchDescriptor<SharedSender>()
+        d.fetchLimit = 1
+        return ((try? sharingStore.context.fetchCount(d)) ?? 0) > 0
+    }
+
+    // MARK: Accept and leave
+
+    /// Accepts an invitation from the system or a fake (`sharing.md` "Accept"): the owner's own share is refused,
+    /// accepting again changes nothing, and a fetch follows at once. Throws `ShareAcceptError`.
+    @discardableResult
+    public func accept(_ invitation: ShareInvitation) async throws -> AcceptedShare {
+        guard !invitation.isOwnShare else { throw ShareAcceptError.ownShare }
+        acceptsPending += 1
+        defer { acceptsPending -= 1 }
+        let accepted = try await transport.accept(invitation)
+        log.notice("shared \(accepted.zone.logName, privacy: .public): accepted")
+        await fetchNow()
+        return accepted
+    }
+
+    /// A pasted link: its invitation fetched, then accepted as `accept`. Throws `ShareAcceptError`.
+    @discardableResult
+    public func acceptLink(_ text: String) async throws -> AcceptedShare {
+        guard let url = ShareInvitation.link(in: text) else { throw ShareAcceptError.notAShare }
+        acceptsPending += 1
+        defer { acceptsPending -= 1 }
+        let invitation = try await transport.invitation(forLink: url)
+        return try await accept(invitation)
+    }
+
+    /// Stop Receiving: leaves the sender's share (`leaveShare`), and on success removes the sender, their copies,
+    /// their files and the recipient's own summaries no other copy keeps, as for a deleted zone; the recipient's other
+    /// devices see the zone deleted. On failure nothing changes and the error is thrown.
+    public func leave(ownerKey: String, zoneName: String) async throws {
+        guard let scope, let sender = try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName) else { return }
+        let zone = try zoneID(of: sender)
+        leaving = true
+        defer {
+            leaving = false
+            requestFetch()
+        }
+        while let task = fetchTask { await task.value }
+        try await transport.leaveShare(zone)
+        log.notice("shared \(zone.logName, privacy: .public): left")
+        try removeSender(scope, zone: zone, reason: "left")
+    }
+
+    /// The zone id of a sender, from the owner name its row keeps (`SharedSender.ownerName`).
+    func zoneID(of sender: SharedSender) throws -> SharedZoneID {
+        guard let owner = sender.ownerName else { throw ShareTransportError.notFound }
+        return SharedZoneID(zoneName: sender.zoneName, ownerName: owner)
+    }
+
+    // MARK: Reading (the visible pair)
+
+    /// The visible pair's senders, first seen first.
+    public func senders() -> [SharedSender] {
+        _ = revision
+        guard let scope else { return [] }
+        return (try? sharingStore.senders(scope)) ?? []
+    }
+
+    /// The visible pair's copies, newest recording first.
+    public func copies() -> [SharedCopy] {
+        _ = revision
+        guard let scope else { return [] }
+        return (try? sharingStore.copies(scope)) ?? []
+    }
+
+    /// A copy of the visible pair by key; nil when it is gone or another pair's.
+    public func copy(key: String) -> SharedCopy? {
+        _ = revision
+        guard let scope, let copy = try? sharingStore.copy(key: key), copy.accountHash == scope.accountHash,
+              copy.environment == scope.environment else { return nil }
+        return copy
+    }
+
+    /// The recipient's own summary of a copy (`ReceivedSummary` in `Library.store`), if one is here.
+    public func ownSummary(of copy: SharedCopy) -> ReceivedSummary? {
+        try? store.receivedSummary(ownerKey: copy.ownerKey, recordingID: copy.recordingID)
+    }
+
+    /// What the summary jobs read to make the recipient's own summary of a copy (`SummaryJobs.makeOwnSummary`).
+    public func summarySource(copyKey: String) -> SharedSummarySource? {
+        guard let copy = copy(key: copyKey) else { return nil }
+        return SharedSummarySource(copyKey: copy.key, ownerKey: copy.ownerKey, recordingID: copy.recordingID,
+                                   level: copy.level, transcriptData: copy.transcriptData, language: copy.language,
+                                   speakers: copy.speakers ?? [],
+                                   sender: ShareCopyContent.readSentSummary(copy.summaryData))
+    }
+
+    // MARK: Helpers
+
+    func refreshSenders() {
+        let has = scope.map { !((try? sharingStore.senders($0)) ?? []).isEmpty } ?? false
+        if hasSenders != has { hasSenders = has }
+        revision += 1
+    }
+
+    /// Shows `scope`'s copies from now on, and remembers it across launches.
+    func show(_ scope: SharingScope) {
+        if self.scope != scope {
+            self.scope = scope
+            settings.sharedWithMeLastScope = Self.encodeScope(scope)
+        }
+        refreshSenders()
+    }
+
+    nonisolated static func encodeScope(_ scope: SharingScope) -> String { scope.accountHash + "|" + scope.environment }
+
+    nonisolated static func decodeScope(_ text: String) -> SharingScope? {
+        let parts = text.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
+        return SharingScope(accountHash: parts[0], environment: parts[1])
+    }
+
+    /// Plans and makes a whole sender's removal: the recipient's own summaries of (owner, recording) pairs no copy is
+    /// left of first, then the copies and the sender in one save, then the freed files (`SharedRemoval`).
+    func removeSender(_ scope: SharingScope, zone: SharedZoneID, reason: String) throws {
+        let ownerKey = zone.ownerKey
+        let name = try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zone.zoneName)?.senderName
+        let removal = try sharingStore.planSenderRemoval(scope, ownerKey: ownerKey, zoneName: zone.zoneName)
+        guard !removal.isEmpty else { return }
+        try deleteOrphanedSummaries(removal)
+        try sharingStore.inOneSave { try sharingStore.commit(removal) }
+        deleteFiles(removal.freedAudioFiles)
+        log.notice("shared \(zone.logName, privacy: .public): removed (\(reason, privacy: .public)), \(removal.copyKeys.count, privacy: .public) copies")
+        recentRemoval = SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true)
+        refreshSenders()
+    }
+
+    /// The recipient's own summaries a removal orphans, deleted in `Library.store` before the removal is committed.
+    func deleteOrphanedSummaries(_ removal: SharedRemoval) throws {
+        for ref in removal.orphanedRecordings {
+            try store.deleteReceivedSummary(ownerKey: ref.ownerKey, recordingID: ref.recordingID)
+        }
+    }
+
+    func deleteFiles(_ names: [String]) {
+        let fm = FileManager.default
+        for name in names { try? fm.removeItem(at: paths.sharedAudioURL(fileName: name)) }
+    }
+
+    // MARK: Tests
+
+    /// Until no fetch or download is left.
+    func drain() async {
+        while fetchTask != nil || downloadTask != nil {
+            if let task = fetchTask { await task.value }
+            if let task = downloadTask { await task.value }
+        }
+    }
+
+    /// Stops the timers and the work in flight (a test's relaunch).
+    func stop() {
+        pollTask?.cancel()
+        retryTask?.cancel()
+        fetchTask?.cancel()
+        downloadTask?.cancel()
+    }
+}

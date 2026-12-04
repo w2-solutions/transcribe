@@ -87,6 +87,11 @@ public enum SharingSchemaV1: VersionedSchema {
         /// SHA-256 of the owner's user record name, hex (logged as `owner#<first 8>`).
         public var ownerKey: String
         public var zoneName: String
+        /// The owner's user record name (`CKRecordZone.ID.ownerName`), which every request about the zone needs (a
+        /// fetch, a probe, an audio download, a leave); nil only for a row written before it was known. An
+        /// identifier: never shown, never logged (logs use `owner#<first 8 hex of ownerKey>`). Added in M21 before
+        /// any app opened `Sharing.store` (V1 had never been opened outside tests), so V1 changed in place.
+        public var ownerName: String?
         /// The owner's name from the zone's `info`; nil until it arrives.
         public var senderName: String?
         /// The zone's change token; nil = fetch from nil.

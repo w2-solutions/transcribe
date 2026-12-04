@@ -331,6 +331,64 @@ struct LibraryReaderTests {
         }
     }
 
+    /// Recordings others share stay out of Claude's reach (`sharing.md`, Liam 2026-12-03): a copy in `Sharing.store`
+    /// and the recipient's own summary in `Library.store` (one of a shared recording, one whose recording id is one of
+    /// the user's own) never show in either tool, searching for their words finds nothing, and the reader's store has
+    /// no sharing model at all.
+    @Test func sharedNeverReachesClaude() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.library)
+        let context = container.mainContext
+        let words = "Wombat harbour", sharedID = UUID(), ownerKey = String(repeating: "cd", count: 32)
+        // The copy, in its own store.
+        let sharingContainer = try SharingContainerFactory.make(inMemory: true, url: nil)
+        let sharing = SharingStore(container: sharingContainer, clock: .frozen(Seeds.Dates.a))
+        let scope = SharingScope(accountHash: "recipient", environment: nil)
+        try sharing.updateCopy(scope, ownerKey: ownerKey, zoneName: "Share-\(UUID().uuidString)", recordingID: sharedID,
+                               level: .transcript, createdAt: Seeds.Dates.a, duration: 60, contentHash: "h") {
+            $0.title = words
+            $0.transcriptData = Data("\(words) minutes".utf8)
+            $0.summaryData = Data("{\"overview\":\"\(words)\"}".utf8)
+        }
+        #expect(try sharing.copies(scope).count == 1)
+        // The recipient's own summaries, in the library's store.
+        let by = RecordingSummary.Provenance(device: UUID(), channel: CaptureChannel.mac, provider: "apple", model: "m",
+                                             inputs: "h", promptVersion: 1, madeAt: Seeds.Dates.a, how: .asked)
+        let summary = try RecordingSummary.ready(title: words, overview: "\(words) overview", keyPoints: [words],
+                                                 method: .structured, by: by).encode()
+        for id in [sharedID, Seeds.ID.recordingB] {
+            context.insert(ReceivedSummary(id: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: id), ownerKey: ownerKey,
+                                           recordingID: id, summaryData: summary, madeAt: Seeds.Dates.a))
+        }
+        try context.save()
+        // (The shared id itself is asked for below, so a reply may echo it.)
+        let forbidden = [words, "Wombat", "wombat", "harbour", ownerKey]
+
+        // Structurally: no sharing model is in the store Claude reads.
+        let entities = Set(container.schema.entities.map(\.name))
+        #expect(entities.isDisjoint(with: ["SharedCopy", "SharedSender", "OwnedZone", "OwnedCopy"]))
+
+        let page = try await all(MCPRecordingQuery(limit: 50))
+        #expect(page.items.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB, Seeds.ID.recordingC])
+        #expect(try await reader.transcript(id: sharedID) == nil)
+        #expect(try await all(MCPRecordingQuery(terms: ["wombat"])).total == 0)
+        let server = MCPServer(version: "1", library: reader, timeZone: { TimeZone(identifier: "Australia/Sydney")! })
+        var replies = [await Self.reply(server, 1, "tools/list")]
+        replies.append(await Self.reply(server, 2, "tools/call", ["name": "list_recordings", "arguments": ["limit": 50]]))
+        replies.append(await Self.reply(server, 3, "tools/call",
+                                        ["name": "list_recordings", "arguments": ["query": "wombat"]]))
+        for (i, id) in ([sharedID] + page.items.map(\.id)).enumerated() {
+            replies.append(await Self.reply(server, Int64(10 + i), "tools/call",
+                                            ["name": "get_transcript", "arguments": ["recording_id": .string(id.uuidString)]]))
+        }
+        // The user's own recordings were read (not vacuous), and only the asking reply names the shared id.
+        #expect(replies.contains { $0.contains(Seeds.ID.recordingB.uuidString) })
+        #expect(replies.filter { $0.contains(sharedID.uuidString) }.count == 1)
+        for reply in replies {
+            for word in forbidden { #expect(!reply.contains(word), "a reply contains \(word)") }
+        }
+    }
+
     /// Audio and audio sync stay out of Claude's reach: with a downloaded `.m4a` copy, audio rows for every kind of
     /// marker and transfers in progress, no reply of either tool names a file, a marker or blob, the audio's hash or
     /// bytes, or any audio or iCloud status, and searching for them finds nothing.

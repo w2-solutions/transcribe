@@ -56,6 +56,12 @@ final class FakeDevice {
     private(set) var shareTransport: FakeShareTransport?
     /// The account this launch's transports start signed in to.
     private var launchAccount: String?
+    /// This launch's recipient coordinator (`startSharedWithMe`), its `Sharing.store` and share transport (the owner's
+    /// when this device runs one), and the iCloud environment it reads (nil: a fake iCloud's "none").
+    private(set) var recipient: SharedWithMeCoordinator?
+    private(set) var recipientStore: SharingStore?
+    private(set) var recipientTransport: FakeShareTransport?
+    var environment: String?
 
     init(_ name: String, cloud: FakeCloud, channel: String = CaptureChannel.iphone, account: String? = "account-1",
          clock: TestClock = TestClock(), audio: Bool = false, platform: DevicePlatform = .iPhone,
@@ -96,9 +102,10 @@ final class FakeDevice {
     /// with what the jobs say it can do. Then the launch steps: the capability, the device record's launch write, and
     /// `launched()`. The wake task sleeps until the test drains again (`ManualSleeper`, never fired).
     @discardableResult
-    func startSummaries(_ provider: FakeLanguageProvider? = nil) -> SummaryJobs {
+    func startSummaries(_ provider: FakeLanguageProvider? = nil, showsChoice: Bool = false) -> SummaryJobs {
         let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
-        let providers = LanguageProviders(onDevice: provider, settings: settings, platform: platform, showsChoice: false)
+        let providers = LanguageProviders(onDevice: provider, settings: settings, platform: platform,
+                                          showsChoice: showsChoice)
         let heartbeat = DeviceHeartbeat(store: store, appVersion: "0.5.0")
         let jobs = SummaryJobs(store: store, settings: settings, providers: providers, sync: sync,
                                clock: clock.appClock, conditions: FakeAlwaysOnConditions(), platform: platform)
@@ -108,6 +115,7 @@ final class FakeDevice {
         jobs.isInFront = { [weak self] in self?.inFront ?? false }
         jobs.isBusy = { [weak self] in self?.summariesBusy ?? false }
         jobs.onCapabilityChange = { [weak heartbeat] state, model in heartbeat?.setSummarizer(state, model: model) }
+        if let recipient { jobs.sharedSource = { [weak recipient] in recipient?.summarySource(copyKey: $0) } }
         jobs.refreshCapability(force: true)
         heartbeat.noteLaunch()
         jobs.launched()
@@ -119,6 +127,36 @@ final class FakeDevice {
 
     /// The summary jobs (`startSummaries` first).
     var jobs: SummaryJobs { summaries! }
+
+    /// Starts the recipient's side on this launch as `AppEnvironment` does: on the owner's `Sharing.store` and share
+    /// transport when this device runs one, else on its own (an in-memory `Sharing.store` kept across relaunches,
+    /// launch clean-up first) and a `FakeShareTransport` on this launch's account; then `launched()`, which fetches when
+    /// the gates allow. The summary jobs, when started, read copies through it.
+    @discardableResult
+    func startSharedWithMe(launch: Bool = true) throws -> SharedWithMeCoordinator {
+        if sharingContainer == nil { sharingContainer = try SharingContainerFactory.make(inMemory: true, url: nil) }
+        let sharing: SharingStore
+        if let sharingStore {
+            sharing = sharingStore
+        } else {
+            sharing = SharingStore(container: sharingContainer!, clock: clock.appClock)
+            sharing.launchCleanUp(paths: paths)
+        }
+        recipientStore = sharing
+        let transport = shareTransport ?? FakeShareTransport(cloud: cloud, account: launchAccount, installID: name)
+        recipientTransport = transport
+        let r = SharedWithMeCoordinator(store: store, sharingStore: sharing, transport: transport, settings: settings,
+                                        clock: clock.appClock, conditions: conditions, platform: platform)
+        r.retryDelays = [.seconds(3600)]   // tests fetch explicitly
+        r.environment = { [weak self] in self?.environment }
+        recipient = r
+        summaries?.sharedSource = { [weak r] in r?.summarySource(copyKey: $0) }
+        if launch { r.launched() }
+        return r
+    }
+
+    /// This launch's recipient coordinator (`startSharedWithMe` first).
+    var shared: SharedWithMeCoordinator { recipient! }
 
     /// The scripted generator of this launch's provider.
     var generator: ScriptedTextGenerator { provider!.textGenerator }
@@ -136,6 +174,11 @@ final class FakeDevice {
         if let audio { audioOn = audio }
         let previous = await transport.signedInAccount
         sync.sharing?.stop()
+        recipient?.stop()
+        recipient = nil
+        recipientStore?.context.rollback()
+        recipientStore = nil
+        recipientTransport = nil
         sharingStore?.context.rollback()
         launchAccount = account ?? previous
         transport = FakeTransport(cloud: cloud, account: account ?? previous)

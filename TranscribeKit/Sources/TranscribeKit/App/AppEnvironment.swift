@@ -45,6 +45,12 @@ public final class AppEnvironment {
     public let providers: LanguageProviders?
     /// The summary jobs (`summaries-engine.md` "Decisions: the jobs"); nil without `providers`.
     public let summaries: SummaryJobs?
+    /// `Sharing.store` (`sharing.md`): the owner's zone caches and the recipient's copies; nil without a share
+    /// transport.
+    public let sharingStore: SharingStore?
+    /// The recipient's side of sharing (`sharing.md` "Decisions: the recipient"); nil without a share transport. The
+    /// owner's side is `sync?.sharing`.
+    public let sharedWithMe: SharedWithMeCoordinator?
     /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
     @ObservationIgnored private var pushRegistration: PushRegistration?
     /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
@@ -86,7 +92,8 @@ public final class AppEnvironment {
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
                 appVersion: String = "0", platform: DevicePlatform = .iPhone,
                 languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true,
-                summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil) throws {
+                summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
+                shareTransport: (any ShareTransport)? = nil) throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
@@ -181,9 +188,25 @@ public final class AppEnvironment {
             (recorder?.isActive ?? false) || (alwaysOn?.holdsSession ?? false)
         }
         let modelKey = engine.info.embeddingModel.key
+        // Sharing (`sharing.md`): `Sharing.store` and both coordinators, with a share transport and audio sync's
+        // encoder and conditions (shared audio rides them). The owner runs inside sync; the recipient beside it.
+        var sharingStore: SharingStore?
+        var shareDependencies: ShareDependencies?
+        if let shareTransport, let audio {
+            let sharingContainer = try SharingContainerFactory.make(inMemory: config.uiTesting, url: paths.sharingStoreURL)
+            let opened = SharingStore(container: sharingContainer, clock: clock)
+            sharingStore = opened
+            shareDependencies = ShareDependencies(transport: shareTransport, store: opened, encoder: audio.encoder,
+                                                  conditions: audio.conditions, platform: platform)
+        }
+        self.sharingStore = sharingStore
         self.sync = syncTransport.map {
             SyncCoordinator(store: store, transport: $0, settings: settings, clock: clock, modelKey: modelKey,
-                            audio: audio)
+                            audio: audio, sharing: shareDependencies)
+        }
+        self.sharedWithMe = shareDependencies.map {
+            SharedWithMeCoordinator(store: store, sharingStore: $0.store, transport: $0.transport, settings: settings,
+                                    clock: clock, conditions: $0.conditions, platform: platform)
         }
         let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
         self.heartbeat = heartbeat
@@ -234,6 +257,24 @@ public final class AppEnvironment {
             audioSync.isInFront = { !activity.inBackground }
             audioSync.background = background
         }
+        // Sharing: shared audio waits while a recording is captured or processed; the iPhone transfers in front only.
+        if let owner = sync?.sharing {
+            owner.isBusy = { [weak recorder, weak monitor] in
+                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
+            }
+            owner.isInFront = { !activity.inBackground }
+        }
+        if let sharedWithMe {
+            sharedWithMe.isBusy = { [weak recorder, weak monitor] in
+                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
+            }
+            sharedWithMe.isInFront = { !activity.inBackground }
+            sharedWithMe.environment = { [weak sync] in sync?.cloudEnvironment }
+            // Sync Now also fetches what others share.
+            sync?.onSyncNow = { [weak sharedWithMe] in sharedWithMe?.syncNow() }
+            // The recipient's own summaries read the copy through the coordinator.
+            summaries?.sharedSource = { [weak sharedWithMe] key in sharedWithMe?.summarySource(copyKey: key) }
+        }
         otherCopy.check = { [weak self] in self?.alwaysOnOtherCopy(otherCopyRunning: self?.otherCopyRunning() ?? false) ?? false }
     }
 
@@ -280,6 +321,12 @@ public final class AppEnvironment {
         guard !isLaunched else { return }
         if activityPhase?() == .background { activity.enterBackground() }
         do { try paths.prepare() } catch { launchError = "Couldn't prepare storage: \(error.localizedDescription)" }
+        // Sharing's folders, then its launch clean-up (scratch emptied, shared audio no copy names, the contested
+        // counts reset), before any pass, fetch or transfer.
+        if let sharingStore {
+            do { try paths.prepareSharing() } catch { launchError = "Couldn't prepare sharing's folders: \(error.localizedDescription)" }
+            sharingStore.launchCleanUp(paths: paths)
+        }
         // Dictation audio left by a crash or a quit mid-dictation. This process cannot dictate before `isLaunched` (the
         // Mac's shortcuts wait for it); another running copy can, into the same folder, so then only old files go.
         // Asked once: the answer serves the dictation files and always-on's buffer alike.
@@ -327,6 +374,10 @@ public final class AppEnvironment {
         summaries?.refreshCapability(force: true)
         heartbeat.noteLaunch()
         if settings.syncEnabled, let sync { syncLaunch = Task { await sync.start() } }
+        // What others share: a fetch (only with sync on, a sender, or an accept), and the downloads left waiting; the
+        // check while in front starts now when the app is in front (an activation during launch came too early).
+        sharedWithMe?.launched()
+        if !config.uiTesting, !activity.inBackground { sharedWithMe?.setForeground(true) }
         let models = self.models
         Task { await models.prepareIfInstalled() }
         isLaunched = true
@@ -344,6 +395,7 @@ public final class AppEnvironment {
         switch phase {
         case .background:
             sync?.setForeground(false)
+            if !config.uiTesting { sharedWithMe?.setForeground(false) }
             summaries?.appPhase(.background)
             alwaysOn.appPhase(.background)
             await recorder.appDidEnterBackground()
@@ -352,6 +404,7 @@ public final class AppEnvironment {
             if activityPhase != nil { await models.appBecameActive() }
             guard isLaunched else { return }
             heartbeat.noteForeground()
+            if !config.uiTesting { sharedWithMe?.setForeground(true) }
             summaries?.appPhase(.active)
             alwaysOn.appPhase(.active)
             await models.prepareIfInstalled()
@@ -383,6 +436,7 @@ public final class AppEnvironment {
         }
         guard !config.uiTesting else { return }
         sync?.setForeground(active)
+        if isLaunched || !active { sharedWithMe?.setForeground(active) }
     }
 
     /// The Mac: follows the app becoming (`becameActive`) and resigning (`resignedActive`) active through
@@ -402,28 +456,45 @@ public final class AppEnvironment {
         }
     }
 
-    /// Registers for iCloud pushes whenever "Sync with iCloud" is on: now when it is on, and each time it is turned
-    /// on later, whichever windows are open (the Mac's main window may never appear). Nothing registers while it is
-    /// off, without a sync coordinator, or in UI tests. Called once, by the Mac app, after launch has begun.
+    /// Registers for iCloud pushes whenever "Sync with iCloud" is on or someone shares with this account
+    /// (`wantsPushes`): now when it holds, and each time it comes to hold later, whichever windows are open (the
+    /// Mac's main window may never appear). Nothing registers while it does not, without a sync or recipient
+    /// coordinator, or in UI tests. Called once, by the Mac app, after launch has begun.
     public func followSyncSwitchForPushes(register: @escaping @MainActor () -> Void) {
-        guard pushRegistration == nil, sync != nil, !config.uiTesting else { return }
-        let registration = PushRegistration(settings: settings, register: register)
+        guard pushRegistration == nil, sync != nil || sharedWithMe != nil, !config.uiTesting else { return }
+        let registration = PushRegistration(wanted: { [weak self] in self?.wantsPushes ?? false }, register: register)
         pushRegistration = registration
         registration.start()
     }
+
+    /// iCloud pushes are wanted: "Sync with iCloud" is on, or the visible account has a sender (`sharing.md`
+    /// "Decisions: transport, pushes, wiring": registration while sync is on or the recipient has senders).
+    public var wantsPushes: Bool { settings.syncEnabled || (sharedWithMe?.hasSenders ?? false) }
+
+    /// An iCloud push, routed by database (`CloudPushRouter`): the private database syncs the library, the shared
+    /// database fetches what others share, an unknown one does both.
+    public func pushReceived(_ target: PushTarget) async {
+        if target.includesShared { sharedWithMe?.remoteChangeNotified() }
+        if target.includesLibrary { await sync?.remoteChangeNotified() }
+    }
 }
 
-/// Calls `register` whenever `settings.syncEnabled` is on: at `start` if on, then at every change to on. It follows
-/// the setting with `withObservationTracking`, so it needs no view or window.
+/// Calls `register` whenever `wanted` holds: at `start` if it does, then at every change to true. It follows what
+/// `wanted` reads (the sync switch, the recipient's senders) with `withObservationTracking`, so it needs no view or
+/// window.
 @MainActor final class PushRegistration {
-    private let settings: AppSettings
+    private let wanted: @MainActor () -> Bool
     private let register: @MainActor () -> Void
     private var wasOn = false
     private var started = false
 
-    init(settings: AppSettings, register: @escaping @MainActor () -> Void) {
-        self.settings = settings
+    init(wanted: @escaping @MainActor () -> Bool, register: @escaping @MainActor () -> Void) {
+        self.wanted = wanted
         self.register = register
+    }
+
+    convenience init(settings: AppSettings, register: @escaping @MainActor () -> Void) {
+        self.init(wanted: { settings.syncEnabled }, register: register)
     }
 
     func start() {
@@ -433,7 +504,7 @@ public final class AppEnvironment {
     }
 
     private func follow() {
-        let on = withObservationTracking { settings.syncEnabled } onChange: { [weak self] in
+        let on = withObservationTracking { wanted() } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }
         if on, !wasOn { register() }

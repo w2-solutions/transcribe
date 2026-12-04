@@ -65,6 +65,9 @@ public final class SummaryJobs {
     @ObservationIgnored public var background: (any BackgroundTaskBridge)?
     /// Called when `localCapability` or the model id changes (the heartbeat writes the device record).
     @ObservationIgnored public var onCapabilityChange: (@MainActor (SummarizerState, String?) -> Void)?
+    /// Reads a shared copy for the recipient's own summary (`SharedWithMeCoordinator.summarySource`); nil without the
+    /// recipient coordinator (`makeOwnSummary` then refuses every copy).
+    @ObservationIgnored public var sharedSource: (@MainActor (String) -> SharedSummarySource?)?
 
     // MARK: Tests
 
@@ -89,6 +92,8 @@ public final class SummaryJobs {
     @ObservationIgnored var launchedAt = Date.distantPast
     /// Summarise Again / Summarise / Try Again, oldest first.
     @ObservationIgnored var asked: [UUID] = []
+    /// The recipient's own summaries asked for (`makeOwnSummary`), by copy key, oldest first.
+    @ObservationIgnored var askedShared: [String] = []
     /// Transcripts opened this run: first in line, and on the iPhone outside the 30-day window too.
     @ObservationIgnored var opened: Set<UUID> = []
     /// Transient failures in a row, when the next automatic try may run, and what the view says meanwhile.

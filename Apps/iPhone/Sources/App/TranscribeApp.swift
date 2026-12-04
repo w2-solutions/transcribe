@@ -18,13 +18,13 @@ import TranscribeKit
                 .environment(env)
                 .environment(\.toastDuration, env.config.toastHold.map { .seconds($0) } ?? .seconds(2))
                 .modelContainer(env.container)
-                .onChange(of: env.settings.syncEnabled, initial: true) { _, on in
-                    // A shared-database push is for the shared-with-me fetch, which comes with the recipient coordinator (M21);
-                    // until then only a private-database (or unknown) push syncs the library.
-                    PushDelegate.onPush = { [env] target in
-                        if target.includesLibrary { await env.sync?.remoteChangeNotified() }
+                .onChange(of: env.wantsPushes, initial: true) { _, on in
+                    // A private-database push syncs the library, a shared-database push fetches what others share,
+                    // an unknown one does both. Registration while sync is on or someone shares with this account.
+                    PushDelegate.onPush = { [env] target in await env.pushReceived(target) }
+                    if on, env.sync != nil || env.sharedWithMe != nil, !env.config.uiTesting {
+                        PlatformServices.registerForRemoteNotifications()
                     }
-                    if on, env.sync != nil, !env.config.uiTesting { PlatformServices.registerForRemoteNotifications() }
                 }
         }
         .onChange(of: scenePhase) { _, p in

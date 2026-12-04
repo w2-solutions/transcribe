@@ -55,6 +55,8 @@ public final class SyncCoordinator {
     }
     /// Called at every tick of the 60 s check, before its refresh (the device heartbeat's `tick`).
     @ObservationIgnored public var onPollTick: (@MainActor () -> Void)?
+    /// Called when the user asks for Sync Now, before its round (the shared-with-me fetch).
+    @ObservationIgnored public var onSyncNow: (@MainActor () -> Void)?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     /// The app is in front (`setForeground`). Decides whether the iPhone's check runs, and whether a check round pumps
     /// audio.
@@ -351,6 +353,7 @@ public final class SyncCoordinator {
     public func syncNow() async {
         audio?.clearBackoff()
         sharing?.clearBackoff()
+        onSyncNow?()
         await sync(fullScan: true)
     }
 
