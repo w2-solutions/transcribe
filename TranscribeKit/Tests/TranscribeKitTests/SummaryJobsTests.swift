@@ -1057,11 +1057,15 @@ struct SummaryJobsTests {
         let phone = try FakeDevice("phone", cloud: cloud, channel: CaptureChannel.iphone, clock: clock)
         let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, clock: clock, platform: .mac)
         defer { phone.cleanup(); mac.cleanup() }
+        // The phone makes summaries (out of the front, so its jobs never start): the 10 minutes apply (final review).
+        phone.inFront = false
+        _ = phone.startSummaries()
         let id = try phone.record([SyncVoices.karan(1), SyncVoices.liam(2)])
         await phone.sync.enable()
         await mac.sync.enable()
         await settle([phone, mac])
         let first = summaryJobs(on: mac)
+        clock.advance(SummaryPolicy.handoffWait + 3600)   // past the hand-off wait for the phone's own recording
         await first.drain()
         #expect(mac.recording(id)?.summaryData != nil)
         await settle([phone, mac])
