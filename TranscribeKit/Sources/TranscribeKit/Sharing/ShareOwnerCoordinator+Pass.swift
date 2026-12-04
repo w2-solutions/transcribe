@@ -28,6 +28,13 @@ struct ShareRemoval: Equatable, Sendable {
     var local: Bool
     /// Another device wrote the record: deleting it is contested.
     var contested: Bool
+    /// An `xa.` delete that removes neither a copy nor the person's own summary: the person still gets the recording
+    /// below the audio level, or its copy is gone already. It goes at once like the user's own (it never waits or is
+    /// held), though it is not local intent (final review).
+    var onlyAudio: Bool = false
+
+    /// Goes at once (subject to the brake and the held set): the user's own, or audio only.
+    var goesNow: Bool { local || onlyAudio }
 }
 
 /// What a zone needs (`sharing.md` "Per person P", step 4).
@@ -89,7 +96,13 @@ enum ShareOwnerDiff {
             }
             guard due, let id = name.recordingID else { continue }
             let local = isLocal(id)
-            plan.removals.append(ShareRemoval(name: name, local: local, contested: row.writer != writer))
+            var onlyAudio = false
+            if case .audio = name {
+                let copy = copies[ShareRecordName.recording(id).name]
+                onlyAudio = projection.recordings[id] != nil || copy == nil || copy?.tombstone == true
+            }
+            plan.removals.append(ShareRemoval(name: name, local: local, contested: row.writer != writer,
+                                              onlyAudio: onlyAudio))
             if local { plan.localNames.insert(name) }
         }
         return plan

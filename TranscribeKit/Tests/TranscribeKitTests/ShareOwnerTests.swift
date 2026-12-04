@@ -913,6 +913,53 @@ extension SyncSuites {
             #expect(await f.record(f.xr(f.r3))?.fields[ShareKey.level] == .string("transcript"))
         }
 
+        /// Final review: an `xa.` removal nobody here caused, whose recording the person still gets at a lower level,
+        /// goes at once and is never held: deleting it removes neither a copy nor the person's own summary, and the
+        /// copy's level already says the audio went. This is what a level drop made on another owner device while this
+        /// one uploaded the audio leaves (that device's pass found no audio to delete), and what an untag leaves when
+        /// another rule still shares the recording below the audio level. B runs no share owner here, so the drop is
+        /// nobody's local intent on A.
+        @Test func anAudioOnlyRemovalNobodyHereCausedGoesAtOnce() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r3), f.xa(f.r3)])
+
+            try f.b.store.setShare(personID: f.sam, target: .recording(f.r3), level: .transcript)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r3)], "the audio went at once")
+            #expect(await f.record(f.xr(f.r3))?.fields[ShareKey.level] == .string("transcript"))
+            #expect(f.a.sharing.heldRemovals.isEmpty)
+
+            // A whole copy nobody here caused still waits and is held (B removes the share).
+            try f.b.store.setShare(personID: f.sam, target: .recording(f.r3), level: nil)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r3)], "waits 10 minutes")
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r3]])
+        }
+
+        /// Final review: R shared with Sam at the audio level through 💼 Work and on its own at the transcript level;
+        /// another device untags Work. Only R's audio is due, and it goes: no "Stop sharing R" prompt for a change that
+        /// only takes the audio away.
+        @Test func anUntagThatOnlyTakesTheAudioIsNeverHeld() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r1), level: .transcript)
+            try await shareWork(f, level: .audio)
+            #expect(await f.names()?.contains(f.xa(f.r1)) == true)
+            try f.b.store.removeTag(f.work, fromRecording: f.r1)
+            await f.settleSharing()
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(await f.names()?.contains(f.xa(f.r1)) == false, "the audio went")
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.level] == .string("transcript"))
+            #expect(f.a.sharing.heldRemovals.isEmpty)
+        }
+
         // MARK: Local intent
 
         @Test func aFailedRemovalWriteStaysLocal() async throws {

@@ -5,7 +5,7 @@ import TranscribeCore
 /// Removals (`sharing.md` "Per person P", step 5), removed people's zones, the sweep, and Remove iCloud Copy.
 ///
 /// A removal deletes the person's copy and any summary they made of it, so only this device's user's own actions remove
-/// at once. A removal nobody here caused (another device untagged, deleted or merged; or an older build that says
+/// at once (and an `xa.` delete that removes neither: `ShareRemoval.onlyAudio`). A removal nobody here caused (another device untagged, deleted or merged; or an older build that says
 /// nothing about sharing did) waits 10 minutes, for the device whose user acted, and is then held for the owner. The
 /// mass brake holds more than 25 recordings' removals over half a zone's copies in one pass. While a person has held
 /// removals nothing is removed for them, until `confirmRemovals` or `keepRemovals`; a removal this device's user causes
@@ -50,29 +50,34 @@ extension ShareOwnerCoordinator {
         // While some are held, nothing else is removed for the person: new ones nobody here caused join the held set,
         // the user's own wait apart for the owner's answer.
         if let h = held[personID] {
-            let mine = pending.values.filter { $0.local && !h.contains($0.name) }.map(\.name)
+            let mine = pending.values.filter { $0.goesNow && !h.contains($0.name) }.map(\.name)
             if !mine.isEmpty { waitingLocal[personID, default: []].formUnion(mine) }
-            let still = h.intersection(dueNames).union(pending.values.filter { !$0.local }.map(\.name))
+            let still = h.intersection(dueNames).union(pending.values.filter { !$0.goesNow }.map(\.name))
             held[personID] = still.isEmpty ? nil : still
             return go
         }
-        var local = pending.values.filter(\.local).sorted { $0.name.name < $1.name.name }
+        var local = pending.values.filter(\.goesNow).sorted { $0.name.name < $1.name.name }
         var toHold = Set<ShareRecordName>()
-        for removal in pending.values where !removal.local {
+        for removal in pending.values where !removal.goesNow {
             let key = prefix + removal.name.name
             let since = removalDueSince[key] ?? now
             removalDueSince[key] = since
             if now.timeIntervalSince(since) >= Self.remoteRemovalWait { toHold.insert(removal.name) }
         }
-        let localRecordings = Set(local.compactMap { if case .recording(let id) = $0.name { id } else { nil } })
+        let localRecordings = Set(local.compactMap { r -> UUID? in
+            guard r.local, case .recording(let id) = r.name else { return nil }
+            return id
+        })
         if localRecordings.count > Self.brakeMinimum,
            Double(localRecordings.count) > Self.brakeFraction * Double(liveCopies) {
             log.notice("share \(zone, privacy: .public): \(localRecordings.count, privacy: .public) of \(liveCopies, privacy: .public) copies would go in one pass: held")
-            toHold.formUnion(local.map(\.name))
-            local = []
+            // The copies (and their audio) are held; an audio-only delete is no copy and goes on as below, so a held
+            // set never holds audio alone and the prompt's "Stop sharing" is always what happens (final review).
+            toHold.formUnion(local.filter { !$0.onlyAudio }.map(\.name))
+            local = local.filter(\.onlyAudio)
         }
         guard toHold.isEmpty else {
-            // The user's own removals of this pass wait apart (the brake's are held above, with `local` emptied).
+            // The user's own removals of this pass, and audio-only ones, wait apart (the brake's are held above).
             if !local.isEmpty { waitingLocal[personID, default: []].formUnion(local.map(\.name)) }
             for name in toHold { removalDueSince[prefix + name.name] = nil }
             held[personID] = toHold
