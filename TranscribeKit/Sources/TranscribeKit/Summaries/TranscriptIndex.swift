@@ -81,7 +81,11 @@ public struct ChatTranscript: Sendable, Equatable {
     /// The expensive part (the transcript's JSON decoded, every turn's filler words removed), callable off the main
     /// actor: the transcript, its speakers named as the summary inputs name them.
     public static func make(_ source: Source) -> ChatTranscript {
-        let document = source.transcriptData.flatMap { try? TranscriptDocument.decode($0) }
+        make(source, document: source.transcriptData.flatMap { try? TranscriptDocument.decode($0) })
+    }
+
+    /// `make(_:)` with the transcript already decoded from `source.transcriptData`.
+    static func make(_ source: Source, document: TranscriptDocument?) -> ChatTranscript {
         let turns = (document?.turns ?? []).map { turn in
             (start: turn.range.start, end: Optional(turn.range.end),
              speaker: turn.effectiveSpeakerKey.flatMap { source.names[$0] } ?? SummaryInputs.unknownSpeakerName,
