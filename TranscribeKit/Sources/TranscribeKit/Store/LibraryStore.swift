@@ -12,10 +12,18 @@ public final class LibraryStore: LibraryStoring {
     let deviceIdentity: any DeviceIdentity
     /// `deviceRecordID` once the install id was known.
     var cachedDeviceRecordID: UUID?
-    /// Automatic writes in progress (a summary and its automatic title): not the user's own action, so the share
-    /// owner never counts them as local intent (`ChangeDetector.isRemote`).
+    /// Automatic writes in progress (`saveAutomatically`): not the user's own action, so the share owner never counts
+    /// them as local intent (`ChangeDetector.isRemote`).
     var automaticWriteDepth = 0
     var isWritingAutomatically: Bool { automaticWriteDepth > 0 }
+
+    /// The save of an automatic write (a summary and its automatic title, a declined retry noted here): it syncs as
+    /// usual, but the change detector, which hears the save synchronously inside it, files it as not the user's own.
+    func saveAutomatically() throws {
+        automaticWriteDepth += 1
+        defer { automaticWriteDepth -= 1 }
+        try context.save()
+    }
     let clock: AppClock
     let policy: MatchPolicy
     let alignment: AlignmentConfig

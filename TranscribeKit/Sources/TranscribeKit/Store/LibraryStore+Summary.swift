@@ -44,9 +44,7 @@ public extension LibraryStore {
         r.storeSummaryData(try summary.encode())
         r.summaryDeclinedHere = nil
         rebuildSearchText(r)
-        automaticWriteDepth += 1
-        defer { automaticWriteDepth -= 1 }
-        try context.save()
+        try saveAutomatically()
         return true
     }
 
@@ -57,7 +55,7 @@ public extension LibraryStore {
         let r = try recording(recordingID)
         guard r.summaryDeclinedHere != inputsHash else { return }
         r.summaryDeclinedHere = inputsHash
-        try context.save()
+        try saveAutomatically()
     }
 
     /// The finished recordings, newest first: what the summary jobs plan over.

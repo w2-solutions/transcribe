@@ -663,13 +663,31 @@ extension SyncSuites {
             defer { f.cleanup() }
             try await shareWork(f)
             let firstURL = await f.cloud.share(owner: F.account, zoneName: f.zone)?.url
-            // The zone goes after A's fetch of it and before A's write: the write meets the missing zone.
+            // The zone goes after A's fetch of it and before A's write: the write meets the missing zone, and the zone
+            // is made again there and then, before any second fetch of it (not one pass later through the fetch).
+            let zone = f.zone, cloud = f.cloud, account = F.account
+            let fetched = Mutex(0)
+            let fetchedAtRecreate = Mutex<Int?>(nil)
+            await f.cloud.setShareHook { op, name in
+                guard name == zone else { return }
+                switch op {
+                case .fetchOwned:
+                    let n = fetched.withLock { count in
+                        count += 1
+                        return count
+                    }
+                    if n == 1 { await cloud.deleteShareZone(owner: account, zoneName: zone) }
+                case .ensureShare:
+                    let n = fetched.withLock { $0 }
+                    fetchedAtRecreate.withLock { if $0 == nil { $0 = n } }
+                default:
+                    break
+                }
+            }
             try f.a.store.rename(id: f.r1, title: "After")
-            await f.cloud.setShareHook(onceOnMain(.fetchOwned, zone: f.zone) {
-                await f.cloud.deleteShareZone(owner: F.account, zoneName: f.zone)
-            })
-            await f.settleSharing()
+            await f.a.sharing.drain()
             await f.cloud.setShareHook(nil)
+            #expect(fetchedAtRecreate.withLock { $0 } == 1, "made again by the write's own handling")
             let share = await f.cloud.share(owner: F.account, zoneName: f.zone)
             #expect(share != nil, "made again")
             #expect(share?.url != firstURL)
@@ -860,6 +878,96 @@ extension SyncSuites {
             #expect(f.a.sharing.heldRemovals == [f.sam: [f.r1, f.r2]])
         }
 
+        /// A summary `device` would write now for the recording (its current inputs), ready.
+        func summary(on device: FakeDevice, _ id: UUID) throws -> (RecordingSummary, hash: String) {
+            let r = try #require(device.recording(id))
+            let hash = SummaryInputs.make(r).hash
+            let by = RecordingSummary.Provenance(device: try #require(device.store.deviceRecordID),
+                                                 channel: device.channel, provider: "apple", model: "apple.core3",
+                                                 inputs: hash, promptVersion: 1, madeAt: device.clock.date, how: .auto)
+            return (.ready(title: "Plan", overview: "They went through the plan.", keyPoints: ["It works"],
+                           method: .structured, by: by), hash)
+        }
+
+        @Test func aSummaryWriteIsNotLocalIntent() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            // An older build on B untags r1. Before A's next pass, A's summary job writes r1's summary: an automatic
+            // write, not A's user's, so the removal it meets waits and is then held.
+            try f.b.store.removeTag(f.work, fromRecording: f.r1)
+            await f.b.sync.syncNow()
+            let (made, hash) = try summary(on: f.a, f.r1)
+            #expect(try f.a.store.writeSummary(made, recordingID: f.r1, expected: f.a.recording(f.r1)?.summaryData,
+                                               inputsHash: hash))
+            await f.a.sync.flushAndEnqueue()
+            #expect(!f.a.sharing.intentRecordings.contains(f.r1))
+            await f.settleSharing()
+            #expect(f.a.recording(f.r1)?.tagIDSet.isEmpty == true)
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)], "waits 10 minutes")
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)], "held, not removed")
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r1]])
+
+            // The change detector files each save: the user's rename as local; a summary, and a declined retry noted
+            // here, as not (flushed directly, so no other flush can run in between).
+            let rec3 = SyncRecordID(type: .recording, entityID: f.r3)
+            try f.a.store.rename(id: f.r3, title: "Mine")
+            try f.a.sync.detector.flush()
+            #expect(f.a.sync.detector.lastFlushLocal.ids.contains(rec3))
+            let (other, otherHash) = try summary(on: f.a, f.r3)
+            #expect(try f.a.store.writeSummary(other, recordingID: f.r3, expected: f.a.recording(f.r3)?.summaryData,
+                                               inputsHash: otherHash))
+            try f.a.sync.detector.flush()
+            #expect(!f.a.sync.detector.lastFlushLocal.ids.contains(rec3), "a summary")
+            try f.a.store.markDeclinedHere(recordingID: f.r3, inputsHash: "declined-here")
+            try f.a.sync.detector.flush()
+            #expect(!f.a.sync.detector.lastFlushLocal.ids.contains(rec3), "a declined retry")
+        }
+
+        @Test func aRecordThatAlwaysFailsKeepsNoOtherIntent() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            // Every write of r2's copy fails for good. The user renames r1 (it goes through) and r2 (it never does).
+            for _ in 0..<200 { await f.cloud.failNextShareRecord(f.xr(f.r2), with: .permissionFailure) }
+            try f.a.store.rename(id: f.r1, title: "Mine")
+            try f.a.store.rename(id: f.r2, title: "Never sent")
+            await f.settleSharing()
+            f.clock.advance(60)
+            await f.settleSharing()
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Mine"))
+            #expect(await f.record(f.xr(f.r2))?.fields[ShareKey.title] != .string("Never sent"))
+            #expect(f.a.sharing.intentRecordings.isEmpty, "only a failed local removal is carried")
+            // Later an older build on B untags r1: A's user did not cause it, so it waits and is then held.
+            try f.b.store.removeTag(f.work, fromRecording: f.r1)
+            await f.settleSharing()
+            #expect(await f.names()?.contains(f.xr(f.r1)) == true, "waits 10 minutes")
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(await f.names()?.contains(f.xr(f.r1)) == true, "held, not removed")
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r1]])
+        }
+
+        @Test func aZoneNotWorkedOnKeepsOnlyItsPendingLocalRemovals() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            // The user untags r1 and renames r3 (not shared); the pass cannot fetch Sam's zone.
+            try f.a.store.removeTag(f.work, fromRecording: f.r1)
+            try f.a.store.rename(id: f.r3, title: "Mine")
+            await f.a.sync.flushAndEnqueue()
+            await f.cloud.failNextShare(.fetchOwned, with: .permissionFailure)
+            await f.a.sharing.drain()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
+            #expect(f.a.sharing.intentRecordings == [f.r1], "only the removal still pending there is carried")
+            await f.a.sharing.drain()   // no clock moved
+            #expect(await f.names() == ["info", f.xr(f.r2)], "went at once")
+            #expect(f.a.sharing.heldRemovals.isEmpty)
+            #expect(f.a.sharing.intentRecordings.isEmpty)
+        }
+
         @Test func reSharingAfterTheUsersOwnRemovalIsNeverCapped() async throws {
             let f = try await F.make(bSharing: false)
             defer { f.cleanup() }
@@ -941,11 +1049,15 @@ extension SyncSuites {
                 try? f.b.store.delete(id: f.r2)
                 await f.b.sync.syncNow()
             })
+            let transport = try #require(f.a.shareTransport)
+            let written = await transport.recordsWritten
             await f.a.sharing.drain()
             await f.cloud.setShareHook(nil)
             #expect(f.a.recording(f.r2) == nil, "the second refresh brought the delete")
-            #expect(await f.record(f.xr(f.r2))?.fields[ShareKey.title] != .string("Renamed on A"),
-                    "Sam's stale plan was not sent")
+            // B runs no share owner, so only A writes or removes: one record written (Tom's contested r1), never
+            // Sam's stale r2.
+            #expect(await transport.recordsWritten == written + 1, "Sam's stale plan was not sent")
+            #expect(await f.record(f.xr(f.r2))?.fields[ShareKey.title] != .string("Renamed on A"))
         }
 
         // MARK: Requests and failures
@@ -960,11 +1072,13 @@ extension SyncSuites {
             #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2), f.xr(f.r3)])
             #expect(await transport.writeRequests == 2, "four records, two per request")
 
-            // A request too large is halved and every record still arrives.
+            // A request too large is halved to half the records it held (three here, under the limit of four, so one
+            // at a time, not pairs) and every record still arrives.
+            f.a.sharing.requestLimit = 4
             for (n, r) in [f.r1, f.r2, f.r3].enumerated() { try f.a.store.rename(id: r, title: "T\(n)") }
             await f.cloud.failNextShare(.write, with: .tooLarge)
             await f.settleSharing()
-            #expect(await transport.writeRequests == 2 + 1 + 3, "the failed pair, then one at a time")
+            #expect(await transport.writeRequests == 2 + 1 + 3, "the failed three, then one at a time")
             for (n, r) in [f.r1, f.r2, f.r3].enumerated() {
                 #expect(await f.record(f.xr(r))?.fields[ShareKey.title] == .string("T\(n)"))
             }
@@ -993,6 +1107,30 @@ extension SyncSuites {
             #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Fits"))
         }
 
+        @Test func aRecordARequestReportsTooLargeIsLeftOutUntilItChanges() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            let transport = try #require(f.a.shareTransport)
+            try await shareWork(f)
+            // The request goes through, but reports r1's copy too large by itself (CloudKit's per-record limitExceeded).
+            await f.cloud.failNextShareRecord(f.xr(f.r1), with: .tooLarge)
+            try f.a.store.rename(id: f.r1, title: "Big")
+            let before = await transport.writeRequests
+            await f.settleSharing()
+            #expect(await transport.writeRequests == before + 1)
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] != .string("Big"))
+            // More passes: not sent again while its content is the same.
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            await f.a.sharing.drain()
+            #expect(await transport.writeRequests == before + 1)
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] != .string("Big"))
+            // Changed: tried again.
+            try f.a.store.rename(id: f.r1, title: "Fits")
+            await f.settleSharing()
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Fits"))
+        }
+
         @Test func retryDelaysBackOff() {
             let delays: [Duration] = [.seconds(3), .seconds(15), .seconds(60), .seconds(300)]
             let seen = (0..<6).map { ShareOwnerCoordinator.retryDelay(attempt: $0, delays: delays) }
@@ -1012,8 +1150,9 @@ extension SyncSuites {
             #expect(f.a.sharing.retryAttempt == 1)
             #expect(f.a.sharing.retryTask != nil, "a pass is due")
             #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] != .string("Retried"))
-            // Nothing else runs a pass: the retry does.
-            for _ in 0..<50 where f.a.sharing.retryTask != nil { try await Task.sleep(for: .milliseconds(20)) }
+            // Nothing else runs a pass: the retry does (it ends once it has started the pass).
+            let retry = try #require(f.a.sharing.retryTask)
+            await retry.value
             while let task = f.a.sharing.passTask { await task.value }
             #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Retried"))
             #expect(f.a.sharing.retryAttempt == 0, "a write that went through resets the backoff")
