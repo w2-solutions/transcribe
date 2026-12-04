@@ -11,7 +11,7 @@ paths:
 
 # Sharing: the recipient coordinator as built (M21)
 
-Built on the branch `summaries-sharing` on 2026-12-04, tested with fakes only (`swift test`): never against real CloudKit, between two real accounts, or in a running app. The decisions are in `.claude/rules/sharing.md` ("Decisions: the recipient"); the owner's side and the earlier milestones are in `.claude/rules/sharing-status.md`; the interface (M22 to M25) in `.claude/rules/sharing-ui.md`. Split into its own file because `sharing.md` and `sharing-status.md` were both near 40,000 characters.
+Built on the branch `summaries-sharing` on 2026-12-04, tested with fakes only (`swift test`): never against real CloudKit, between two real accounts, or in a running app. The decisions are in `.claude/rules/sharing.md` ("Decisions: the recipient"); the owner's side in `.claude/rules/sharing-owner-status.md` (M20) and the earlier milestones in `.claude/rules/sharing-status.md`; the interface (M22 to M25) in `.claude/rules/sharing-ui.md`. Split into its own file because `sharing.md` and `sharing-status.md` were both near 40,000 characters.
 
 ## Built (M21)
 

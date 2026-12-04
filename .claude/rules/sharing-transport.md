@@ -51,7 +51,7 @@ Split out of `.claude/rules/sharing.md` on 2026-12-04 (M22), when that file reac
   | `ReceivedSummary` | `madeAt` (ms) | Int(64) | yes |
   | each of the three | `sv` | Int(64) | no |
 
-  The three `Library` types are `CKRecordCodec.kinds` (M17), entered in Development by the lead the same day, so M19b's console entry is done. Production and `cloudkit.share` stay Liam's.
+  The three `Library` types are `CKRecordCodec.kinds` (M17), entered in Development by the lead the same day, so M19b's console entry is done: the lead checked at commit 4da3802 that `CKRecordCodec.kinds`, `CKShareCodec.kinds` and the record type names equal the console field for field. Production and `cloudkit.share` stay Liam's. `cloudkit.share` comes to exist in Development only after one real share between two Apple Accounts is created and accepted (two team-signed devices with real iCloud whose libraries may take schema V9, such as two iPhones on Debug builds of this branch with no released library, or test copies under another bundle id with the iCloud entitlement; never a `-useFakeEngine` Mac build, which has no real iCloud (`sharing-ui-status.md` M22); which one is Liam's choice, still open); then the V9 Production deploy's diff must be exactly the six types above, their fields, their `sv` indexes and grants, plus `cloudkit.share`; nothing else (`sync.md` "CloudKit environments and schema deploys").
 
 ## Logging (category `sharing`, and `cloudkit` for the transport)
 

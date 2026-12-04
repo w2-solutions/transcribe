@@ -16,7 +16,7 @@ paths:
 
 # Sharing UI: what is built, its tests, and what is not yet verified
 
-The interface's design is in `.claude/rules/sharing-ui.md`; the core in `sharing.md`, `sharing-status.md` and `sharing-recipient.md`. This file records each UI milestone's build (M22 to M24), its tests and its open points. Made on 2026-12-04 (M22), so `sharing-ui.md` keeps the design only. M23 (the owner's share sheet, markers and removal prompts) and M24 (accepting and the recipient's lists) follow M22's sections; M25 (the shared transcript) is in `sharing-transcript-status.md`, since this file neared 38,000 characters. Notes below that name the placeholder `SharedCopyScreen` are history: M25 replaced it.
+The interface's design is in `.claude/rules/sharing-ui.md`; the core in `sharing.md`, `sharing-status.md`, `sharing-owner-status.md` and `sharing-recipient.md`. This file records each UI milestone's build (M22 to M24), its tests and its open points. Made on 2026-12-04 (M22), so `sharing-ui.md` keeps the design only. M23 (the owner's share sheet, markers and removal prompts) and M24 (accepting and the recipient's lists) follow M22's sections; M25 (the shared transcript) is in `sharing-transcript-status.md`, since this file neared 38,000 characters. Notes below that name the placeholder `SharedCopyScreen` are history: M25 replaced it.
 
 ## Built (M22, 2026-12-04; fakes only, iPhone simulator UI tests run, Mac never launched)
 
