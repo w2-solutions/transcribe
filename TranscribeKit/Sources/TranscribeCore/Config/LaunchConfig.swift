@@ -52,10 +52,13 @@ public enum FakeSharingScenario: String, Sendable, CaseIterable {
     /// `owner` with the owner's iCloud full: Sam's copies cannot be written.
     case ownerQuota
     /// An empty library and sync off: Sam shares with this account (A at the transcript level, with Sam's summary; B
-    /// at the transcript level, no summary; C at the summary level) and Priya shares "Budget review" (transcript),
-    /// both accepted before (the sender rows are in `Sharing.store` from the start). Sam's D (audio) and
-    /// `recipientBoth` come with the shared transcript (M25).
+    /// at the transcript level, no summary; C at the summary level; D at the audio level, its audio in iCloud) and
+    /// Priya shares "Budget review" (transcript), both accepted before (the sender rows are in `Sharing.store` from
+    /// the start).
     case recipient
+    /// `recipient` with this account's own summary of Sam's B, and Sam's summary of B made after it: both show, the
+    /// own one first (M25).
+    case recipientBoth
     /// An empty library and sync off: Sam's share of `recipient` (A, B, C) with this account invited and not accepted,
     /// and no sender yet: accepting from an invitation (`TRANSCRIBE_SHARE_INVITE=pending`) or a pasted link.
     case recipientInvited

@@ -21,7 +21,7 @@ public struct SharedSummaryPresentation: Equatable, Sendable {
     public struct Notice: Equatable, Sendable {
         public var text: String
         /// "pending", "noSummary", "senderDeclined", "newer", "ownDeclined", "ownNewer", "summarising", "tooShort",
-        /// "cannot", "notReady", "summaryOnly".
+        /// "cannot", "notReady", "syncPaused", "summaryOnly".
         public var slug: String
         public init(text: String, slug: String) { self.text = text; self.slug = slug }
     }
@@ -47,10 +47,14 @@ public struct SharedSummaryPresentation: Equatable, Sendable {
     ///   - local: the on-device provider's availability now.
     ///   - providerOnDevice: the provider this device would use is on-device (never a remote or a stub one).
     ///   - deletePending: the `ReceivedSummary` of (owner, recording) waits for its delete to be acknowledged.
+    ///   - syncPaused: sync is paused for the mass-delete hold, which keeps that delete waiting until the user deals
+    ///     with it in Settings → iCloud: the notice says so rather than "Try again later" (the lead's default,
+    ///     2026-12-04, for Liam to confirm).
     ///   - isMaking: an own summary of this copy is being made now.
     public static func make(level: ShareLevel?, sender: StoredSummary, own: StoredSummary, eligibility: SummaryEligibility,
-                            local: LanguageAvailability, providerOnDevice: Bool, deletePending: Bool, senderName: String,
-                            isMaking: Bool, platform: DevicePlatform = .current) -> SharedSummaryPresentation {
+                            local: LanguageAvailability, providerOnDevice: Bool, deletePending: Bool,
+                            syncPaused: Bool = false, senderName: String, isMaking: Bool,
+                            platform: DevicePlatform = .current) -> SharedSummaryPresentation {
         let copy = SharingCopy(platform: platform)
         let hasTranscript = level?.includesTranscript ?? false
         let ownReady: RecordingSummary? = { if case .ready(let s) = own { s } else { nil } }()
@@ -90,6 +94,8 @@ public struct SharedSummaryPresentation: Equatable, Sendable {
             if hasTranscript, line?.slug == "noSummary" || line?.slug == "senderDeclined", !canSummarise, !isMaking {
                 if eligibility == .tooShort || eligibility == .noSpeech {
                     line = notice(SharingCopy.tooShort, "tooShort")
+                } else if deletePending, syncPaused {
+                    line = notice(SharingCopy.summarySyncPaused, "syncPaused")
                 } else if deletePending || local == .unavailable(.modelNotReady) {
                     line = notice(copy.notReadyYet, "notReady")
                 } else if local != .available || !providerOnDevice {

@@ -2,18 +2,22 @@ import XCTest
 
 /// What others share with this account, on the iPhone (`sharing-ui.md` "Recipient screens"), over the fake iCloud's
 /// sharing scenarios (`TRANSCRIBE_SHARING`; never CloudKit), with an empty library of the user's own.
-/// - `recipient`: Sam shares A ("Planning the site visit", transcript, with Sam's summary), B (transcript, no summary)
-///   and C (summary only); Priya shares "Budget review" (transcript). Both accepted before. The lists are by sender
-///   name, so cards are 0 Priya's "Budget review", then Sam's 1 A, 2 B, 3 C (newest first).
+/// - `recipient`: Sam shares A ("Planning the site visit", transcript, with Sam's summary), B (transcript, no summary),
+///   C (summary only) and D (audio, its audio in iCloud; shown as older than C); Priya shares "Budget review"
+///   (transcript). Both accepted before. The lists are by sender name, so cards are 0 Priya's "Budget review", then
+///   Sam's 1 A, 2 B, 3 C, 4 D (newest first).
+/// - `recipientBoth`: `recipient` with this account's own summary of B, and Sam's summary of B made after it.
 /// - `recipientInvited`: Sam's share of the same three, invited and not accepted; `TRANSCRIBE_SHARE_INVITE` leaves an
 ///   invitation waiting, as the scene delegate would (`pending` from Sam, `ownShare`, `ended`).
-/// M25 adds the shared transcript's own cases to this class.
+/// The shared transcript's cases (M25) follow the lists'.
 final class SharedWithMeFlowTests: FlowTestCase {
     @MainActor private func launch(_ scenario: String, invite: String? = nil, route: String? = nil,
-                                   seed: String = "empty", fetchFails: Bool = false) -> XCUIApplication {
+                                   seed: String = "empty", fetchFails: Bool = false,
+                                   extra: [String: String] = [:]) -> XCUIApplication {
         var environment = ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"]
         if let invite { environment["TRANSCRIBE_SHARE_INVITE"] = invite }
         if fetchFails { environment["TRANSCRIBE_SHARING_FETCH_FAILS"] = "1" }
+        environment.merge(extra) { _, new in new }
         return UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
     }
 
@@ -31,7 +35,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         XCTAssertTrue(app.navigationBars["Shared with me"].waitForExistence(timeout: 5))
         Wait.label(app.waitFor(AX.SharedWithMe.sender(0)), equals: "Priya")
         Wait.label(app.waitFor(AX.SharedWithMe.sender(1)), equals: "Sam")
-        app.assertCount(4, of: AX.SharedWithMe.card)
+        app.assertCount(5, of: AX.SharedWithMe.card)
         Wait.label(app.element(AX.SharedWithMe.cardStatus(0)), contains: "Budget review")
         Wait.label(app.element(AX.SharedWithMe.cardLevel(0)), equals: "Transcript")
         let a = app.element(AX.SharedWithMe.cardStatus(1))
@@ -41,6 +45,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         Wait.label(app.element(AX.SharedWithMe.cardLevel(1)), equals: "Transcript")
         Wait.label(app.element(AX.SharedWithMe.cardLevel(3)), equals: "Summary")
         Wait.label(app.element(AX.SharedWithMe.cardStatus(3)), contains: "Sam shared the summary only.")
+        Wait.label(app.element(AX.SharedWithMe.cardLevel(4)), equals: "Audio")
 
         // Opening A: its screen names the sender, and A is seen when the list shows again.
         app.element(AX.SharedWithMe.card(1)).press()
@@ -52,9 +57,9 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.goBack()
         Wait.value(app.waitFor(AX.SharedWithMe.entry), equals: "unseen", timeout: 10)
 
-        // Opening the other three too: the entry row's dot goes once every item is seen.
+        // Opening the other four too: the entry row's dot goes once every item is seen.
         app.waitFor(AX.SharedWithMe.entry).press()
-        for i in [0, 2, 3] {
+        for i in [0, 2, 3, 4] {
             app.waitFor(AX.SharedWithMe.card(i)).press()
             app.waitFor(AX.SharedTranscript.title)
             app.goBack()
@@ -194,7 +199,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         let app = launch("recipient", route: "shared")
         app.waitFor(AX.SharedWithMe.screen, timeout: 30)
         Wait.label(app.waitFor(AX.SharedWithMe.sender(1), timeout: 20), equals: "Sam")
-        app.assertCount(4, of: AX.SharedWithMe.card)
+        app.assertCount(5, of: AX.SharedWithMe.card)
 
         app.element(AX.SharedWithMe.senderMenu(1)).press()
         let byID = app.element(AX.SharedWithMe.senderLeave(1))
@@ -213,5 +218,143 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.assertCount(1, of: AX.SharedWithMe.card)
         app.goBack()
         Wait.label(app.waitFor(AX.SharedWithMe.entry), contains: "From Priya")
+    }
+
+    // MARK: The shared transcript (M25)
+
+    /// Opens card `i` of Shared with me (`shared` route) and waits for its transcript.
+    @MainActor private func open(_ app: XCUIApplication, card i: Int) {
+        app.waitFor(AX.SharedWithMe.screen, timeout: 30)
+        app.waitFor(AX.SharedWithMe.card(i), timeout: 20).press()
+        app.waitFor(AX.SharedTranscript.title)
+    }
+
+    /// C is shared at the summary level and Sam has made no summary yet: the level note, "Summary pending…", and no
+    /// Summarise (whatever this device can do), no turns and no Copy.
+    @MainActor func testSummaryOnlyShowsPendingAndNoSummarise() {
+        let app = launch("recipient", route: "shared")
+        open(app, card: 3)
+        Wait.label(app.waitFor(AX.SharedTranscript.levelNote), equals: "Sam shared the summary only.")
+        let note = app.waitFor(AX.SharedTranscript.summariseNote)
+        Wait.label(note, equals: "Summary pending. It appears here when Sam's devices make it.")
+        Wait.value(note, equals: "pending")
+        XCTAssertFalse(app.element(AX.SharedTranscript.summarise).exists, "a summary-only copy is never summarised here")
+        XCTAssertFalse(app.element(AX.Transcript.turn(0)).exists, "no transcript at the summary level")
+        XCTAssertFalse(app.element(AX.Transcript.copyButton).exists, "nothing to copy")
+        app.element(AX.SharedTranscript.moreButton).press()
+        app.waitFor(AX.SharedTranscript.Menu.leave)
+        XCTAssertFalse(app.element(AX.SharedTranscript.Menu.find).exists)
+        XCTAssertFalse(app.element(AX.SharedTranscript.Menu.summariseAgain).exists)
+    }
+
+    /// A (transcript, with Sam's summary) is read-only: no title field, tags, ask row, sharing line, Delete or Share
+    /// audio; the speaker chips are not buttons; a turn's menu copies but never changes the speaker. Sam's summary shows
+    /// alone ("Summary from Sam") and Summarise is not offered (Sam made one).
+    @MainActor func testSharedTranscriptIsReadOnly() {
+        let app = launch("recipient", route: "shared")
+        open(app, card: 1)
+        Wait.label(app.element(AX.SharedTranscript.title), equals: "Planning the site visit")
+        Wait.label(app.waitFor(AX.SharedTranscript.summarySender),
+                   equals: "Sam and Karan planned the site visit for next week.")
+        XCTAssertTrue(app.staticTexts["Summary from Sam"].exists)
+        XCTAssertFalse(app.element(AX.SharedTranscript.summarise).exists, "Sam made a summary")
+        app.waitFor(AX.Transcript.turn(0))
+        let chip = app.waitFor(AX.Transcript.speaker(1))
+        XCTAssertFalse(chip.elementType == .button, "a chip on a shared transcript is not a button")
+        XCTAssertFalse(app.buttons[AX.Transcript.speaker(1)].exists)
+        XCTAssertFalse(app.buttons[AX.Transcript.turnChip(0)].exists, "a turn's name is plain text")
+        for gone in [AX.Transcript.titleField, AX.Transcript.tags, AX.Transcript.addTag, AX.Transcript.askBanner,
+                     AX.Transcript.sharedLine, AX.Transcript.moreButton] {
+            XCTAssertFalse(app.element(gone).exists, "\(gone) is not on a shared transcript")
+        }
+
+        app.element(AX.SharedTranscript.moreButton).press()
+        app.waitFor(AX.SharedTranscript.Menu.find)
+        app.waitFor(AX.SharedTranscript.Menu.leave)
+        for gone in [AX.Transcript.Menu.delete, AX.Transcript.Menu.shareAudio, AX.Transcript.Menu.rename,
+                     AX.Transcript.Menu.tags, AX.SharedTranscript.Menu.summariseAgain] {
+            XCTAssertFalse(app.element(gone).exists, "\(gone) is not offered")
+        }
+        app.element(AX.SharedTranscript.Menu.find).press()
+        app.waitFor(AX.Transcript.searchField)
+        app.element(AX.Transcript.searchClose).press()
+
+        // The turn's menu: Copy turn, never Change speaker.
+        app.waitFor(AX.Transcript.turnText(0)).press(forDuration: 1.0)
+        let copyTurn = app.element(AX.Transcript.TurnMenu.copy(0))
+        XCTAssertTrue(copyTurn.waitForExistence(timeout: 5), "Copy turn is offered")
+        XCTAssertFalse(app.element(AX.Transcript.TurnMenu.changeSpeaker(0)).exists, "no Change speaker")
+        copyTurn.press()
+        Wait.label(app.waitFor(AX.Transcript.copiedToast), contains: "Copied")
+    }
+
+    /// B has a transcript and no summary from Sam: Summarise makes this account's own on this device, with automatic
+    /// summaries off (`TRANSCRIBE_SUMMARIES=off`: the switch does not matter); then it shows as "Your summary" and ⋯
+    /// offers Summarise Again.
+    @MainActor func testSummariseMakesYourOwn() {
+        let app = launch("recipient", route: "shared")
+        open(app, card: 2)
+        let note = app.waitFor(AX.SharedTranscript.summariseNote)
+        Wait.label(note, equals: "Sam hasn't made a summary of this recording.")
+        app.waitFor(AX.SharedTranscript.summarise).press()
+        let own = app.waitFor(AX.SharedTranscript.summaryOwn, timeout: 30)
+        XCTAssertFalse(own.label.isEmpty)
+        XCTAssertTrue(app.staticTexts["Your summary"].exists)
+        app.waitForGone(AX.SharedTranscript.summarise)
+        app.element(AX.SharedTranscript.moreButton).press()
+        app.waitFor(AX.SharedTranscript.Menu.summariseAgain)
+    }
+
+    /// B in `recipientBoth`: this account's own summary first and open, Sam's later one collapsed under "Sam's
+    /// summary" below it, opening on a tap; Sam's never replaces the own one.
+    @MainActor func testBothSummariesShowYoursFirst() {
+        let app = launch("recipientBoth", route: "shared")
+        open(app, card: 2)
+        let own = app.waitFor(AX.SharedTranscript.summaryOwn)
+        Wait.label(own, equals: "My own overview of the budget talk.")
+        let toggle = app.waitFor(AX.SharedTranscript.summarySenderToggle)
+        Wait.label(toggle, equals: "Sam's summary")
+        XCTAssertFalse(app.element(AX.SharedTranscript.summarySender).exists, "Sam's is collapsed under yours")
+        XCTAssertLessThan(own.frame.minY, toggle.frame.minY, "yours first")
+        toggle.press()
+        let sams = app.waitFor(AX.SharedTranscript.summarySender)
+        Wait.label(sams, equals: "Sam's overview of the budget talk.")
+        XCTAssertLessThan(own.frame.minY, sams.frame.minY)
+        XCTAssertTrue(app.element(AX.SharedTranscript.summaryOwn).exists, "Sam's later summary never replaces yours")
+    }
+
+    /// D's audio is in iCloud and the phone is on mobile data: the banner says it downloads on Wi-Fi, Download Now
+    /// takes it on any network, and the player replaces the banner.
+    @MainActor func testAudioDownloadNowOnCellular() {
+        let app = launch("recipient", route: "shared", extra: ["TRANSCRIBE_NETWORK": "cellular"])
+        open(app, card: 4)
+        let banner = app.waitFor(AX.Transcript.audioElsewhere)
+        Wait.label(banner, contains: "Audio is in iCloud (")
+        Wait.label(banner, contains: "It downloads on Wi-Fi.")
+        XCTAssertFalse(app.element(AX.Player.playButton).exists, "no player before the audio is here")
+        let action = app.waitFor(AX.Transcript.audioBannerAction)
+        Wait.label(action, equals: "Download Now")
+        action.press()
+        app.waitFor(AX.Player.playButton, timeout: 20)
+        app.waitForGone(AX.Transcript.audioElsewhere)
+    }
+
+    /// D open and playing when both senders stop sharing (`TRANSCRIBE_SHARING_WITHDRAW`): the screen closes, the root
+    /// says the recordings are no longer shared (worded so a leave from another of the user's devices reads right),
+    /// and the audio stops.
+    @MainActor func testWithdrawnWhileOpenPopsWithNoticeAndStopsAudio() {
+        let app = launch("recipient", route: "shared", extra: ["TRANSCRIBE_SHARING_WITHDRAW": "25"])
+        open(app, card: 4)
+        let play = app.waitFor(AX.Player.playButton, timeout: 20)   // on Wi-Fi it downloads by itself
+        play.press()
+        Wait.label(play, equals: "Pause")
+        Wait.value(app.element(AX.Player.state), equals: "playing")
+        Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 60),
+                   equals: "Recordings from Sam are no longer shared with you.")
+        app.waitForGone(AX.SharedTranscript.screen)
+        XCTAssertFalse(app.element(AX.Player.playButton).exists, "the player went with the copy")
+        Wait.value(app.element(AX.Player.state), equals: "stopped")
+        XCTAssertFalse(app.staticTexts["Sam stopped sharing with you."].exists)
+        app.waitForGone(AX.SharedWithMe.entry)
     }
 }

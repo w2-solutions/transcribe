@@ -120,17 +120,22 @@ public extension FakeCloud {
             if scenario == .ownerQuota { state.quota = 1 }
             startsOn = scenario != .ownerSyncOff
             prepareStore = { context, now in try Self.insertOwnerPeople(context, now: now) }
-        case .recipient, .recipientInvited:
+        case .recipient, .recipientInvited, .recipientBoth:
             // Sam shares A (transcript and summary, with Sam's summary), B (transcript, no summary) and C (summary
-            // only) with this account. `recipient`: accepted before, and Priya shares her "Budget review" too.
-            // `recipientInvited`: invited only (pending), so the share is accepted from an invitation or a pasted link.
-            let accepted = scenario == .recipient
+            // only) with this account. `recipient`: accepted before, Sam's D at the audio level with its audio in
+            // iCloud, and Priya shares her "Budget review" too. `recipientBoth`: `recipient` with Sam's later summary
+            // of B and this account's own summary of B made before it. `recipientInvited`: A, B and C, invited only
+            // (pending), so the share is accepted from an invitation or a pasted link.
+            let accepted = scenario != .recipientInvited
             let zone = ShareZoneName.zoneName(personID: recipientPersonID)
             var z = shareZone(incarnation: 1, now: now, url: 1,
                               participants: [account: .init(acceptance: accepted ? .accepted : .pending,
                                                             permission: .readOnly)])
-            for record in samRecords(clock: clock) {
-                z.save(name: record.name.name, type: record.type.rawValue, fields: record.fields, now: now)
+            for record in samRecords(clock: clock, withAudio: accepted, summaryOfB: scenario == .recipientBoth) {
+                z.save(name: record.name, type: record.type, fields: record.fields, now: now)
+            }
+            if scenario == .recipientBoth {
+                prepareStore = { context, now in try Self.insertOwnSummaryOfB(context, now: now) }
             }
             state.zones[samAccount] = [zone: z]
             state.incarnation = 1
@@ -140,7 +145,7 @@ public extension FakeCloud {
                 var p = shareZone(incarnation: 2, now: now, url: 2,
                                   participants: [account: .init(acceptance: .accepted, permission: .readOnly)])
                 for record in priyaRecords(clock: clock) {
-                    p.save(name: record.name.name, type: record.type.rawValue, fields: record.fields, now: now)
+                    p.save(name: record.name, type: record.type, fields: record.fields, now: now)
                 }
                 state.zones[priyaAccount] = [priyaZone: p]
                 state.incarnation = 2
@@ -197,29 +202,72 @@ public extension FakeCloud {
                                  levelRaw: ShareLevel.summary.rawValue, createdAt: made.addingTimeInterval(61)))
     }
 
+    /// The title of the summary Sam made of B (`recipientBoth`), after this account made its own.
+    static let samSummaryOfBTitle = "Sam's notes on the budget"
+    /// The title of this account's own summary of Sam's B (`recipientBoth`).
+    static let ownSummaryOfBTitle = "My notes on the budget"
+    /// When Sam's D was made, as the scenario shows it (older than C, so the lists keep A, B, C before it).
+    static var samDCreatedAt: Date { Seeds.Dates.c.addingTimeInterval(-86_400) }
+
     /// What Sam's iPhone wrote into the zone it shares with this account: `info`, A's `xr.` at the transcript level
-    /// with Sam's summary, B's at the transcript level with no summary and C's at the summary level (no summary yet),
-    /// projected from Sam's own library (the `library` seed) as the owner coordinator would.
-    @MainActor private static func samRecords(clock: AppClock) -> [ShareCopyRecord] {
-        senderRecords(senderName: "Sam", personID: recipientPersonID, device: "sam-iphone", clock: clock,
-                      shares: [(Seeds.ID.recordingA, .transcript), (Seeds.ID.recordingB, .transcript),
-                               (Seeds.ID.recordingC, .summary)],
-                      summaryOf: Seeds.ID.recordingA, titles: [:])
+    /// with Sam's summary, B's at the transcript level with no summary (with `summaryOfB`, Sam's later one) and C's at
+    /// the summary level (no summary yet), projected from Sam's own library (the `library` seed, with `askKaran`'s D)
+    /// as the owner coordinator would; `withAudio`, also D at the audio level with its `xa.` (the seed's audio file).
+    @MainActor private static func samRecords(clock: AppClock, withAudio: Bool,
+                                              summaryOfB: Bool) -> [FakeZoneRecord] {
+        var shares: [(UUID, ShareLevel)] = [(Seeds.ID.recordingA, .transcript), (Seeds.ID.recordingB, .transcript),
+                                            (Seeds.ID.recordingC, .summary)]
+        if withAudio { shares.append((Seeds.ID.recordingD, .audio)) }
+        var summaries: [UUID: (String, String)] = [
+            Seeds.ID.recordingA: (samSummaryTitle, "Sam and Karan planned the site visit for next week."),
+        ]
+        if summaryOfB { summaries[Seeds.ID.recordingB] = (samSummaryOfBTitle, "Sam's overview of the budget talk.") }
+        return senderRecords(senderName: "Sam", personID: recipientPersonID, device: "sam-iphone", clock: clock,
+                             seed: withAudio ? .askKaran : .library, shares: shares, summaries: summaries, titles: [:],
+                             createdAt: withAudio ? [Seeds.ID.recordingD: samDCreatedAt] : [:],
+                             audioOf: withAudio ? Seeds.ID.recordingD : nil)
+    }
+
+    /// `recipientBoth`: this account's own summary of Sam's B, made before Sam's (it stays first; Liam, 2026-12-03).
+    @MainActor private static func insertOwnSummaryOfB(_ context: ModelContext, now: Date) throws {
+        let ownerKey = SharedZoneID.ownerKey(ownerName: samAccount)
+        let by = RecordingSummary.Provenance(device: UUID(), channel: CaptureChannel.iphone, provider: "apple",
+                                             model: "apple.core3", inputs: "fake", promptVersion: 1,
+                                             madeAt: now, how: .asked)
+        let summary = RecordingSummary.ready(title: ownSummaryOfBTitle, overview: "My own overview of the budget talk.",
+                                             keyPoints: ["Costs went up."], actionItems: [], method: .structured, by: by)
+        context.insert(ReceivedSummary(id: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: Seeds.ID.recordingB),
+                                       ownerKey: ownerKey, recordingID: Seeds.ID.recordingB,
+                                       summaryData: try summary.encode(), madeAt: now))
+        try context.save()
     }
 
     /// What Priya's iPhone wrote into the zone she shares with this account: `info` and one recording (her C, titled
     /// "Budget review") at the transcript level, no summary.
-    @MainActor private static func priyaRecords(clock: AppClock) -> [ShareCopyRecord] {
+    @MainActor private static func priyaRecords(clock: AppClock) -> [FakeZoneRecord] {
         senderRecords(senderName: "Priya", personID: priyaRecipientPersonID, device: "priya-iphone", clock: clock,
-                      shares: [(Seeds.ID.recordingC, .transcript)], summaryOf: nil,
-                      titles: [Seeds.ID.recordingC: priyaRecordingTitle])
+                      seed: .library, shares: [(Seeds.ID.recordingC, .transcript)], summaries: [:],
+                      titles: [Seeds.ID.recordingC: priyaRecordingTitle], createdAt: [:], audioOf: nil)
     }
 
-    /// A sender's zone for this account, projected by `ShareProjector` from a `library` seed of their own, with the
-    /// given rules, typed titles and one summary.
+    /// One record as a share zone stores it (the audio file read into an asset).
+    struct FakeZoneRecord {
+        let name: String
+        let type: String
+        let fields: [String: ShareValue]
+
+        init(_ record: ShareCopyRecord, fields: [String: ShareValue]? = nil) {
+            name = record.name.name; type = record.type.rawValue; self.fields = fields ?? record.fields
+        }
+    }
+
+    /// A sender's zone for this account, projected by `ShareProjector` from a seed of their own, with the given
+    /// rules, typed titles, dates and summaries (title, overview); `audioOf` adds that recording's `xa.` with the
+    /// seed's audio file in it, as the owner's upload would (`CopyAudioEncoder`: the file as it is).
     @MainActor private static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
-                                                 shares: [(UUID, ShareLevel)], summaryOf: UUID?,
-                                                 titles: [UUID: String]) -> [ShareCopyRecord] {
+                                                 seed: SeedName, shares: [(UUID, ShareLevel)],
+                                                 summaries: [UUID: (String, String)], titles: [UUID: String],
+                                                 createdAt: [UUID: Date], audioOf: UUID?) -> [FakeZoneRecord] {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("transcribe-fake-\(device)-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -227,30 +275,49 @@ public extension FakeCloud {
             let container = try ModelContainerFactory.make(inMemory: true, url: nil)
             let paths = AppPaths(root: root)
             try paths.prepare()
-            try Seeds.apply(.library, context: container.mainContext, paths: paths, clock: clock)
+            try Seeds.apply(seed, context: container.mainContext, paths: paths, clock: clock)
             let store = LibraryStore(context: container.mainContext, paths: paths,
                                      deviceIdentity: FixedDeviceIdentity(device), clock: clock,
                                      localChannel: CaptureChannel.iphone)
             container.mainContext.insert(SharePerson(id: personID, label: "Liam", senderName: senderName,
                                                      createdAt: clock.now))
             let recordings = try container.mainContext.fetch(FetchDescriptor<Recording>())
-            for r in recordings { if let title = titles[r.id] { r.title = title } }
+            for r in recordings {
+                if let title = titles[r.id] { r.title = title }
+                if let date = createdAt[r.id] { r.createdAt = date }
+            }
             try container.mainContext.save()
             for (id, level) in shares { try store.setShare(personID: personID, target: .recording(id), level: level) }
-            if let id = summaryOf, let a = recordings.first(where: { $0.id == id }) {
+            for (id, made) in summaries {
+                guard let r = recordings.first(where: { $0.id == id }) else { continue }
                 let by = RecordingSummary.Provenance(device: UUID(), channel: CaptureChannel.iphone, provider: "apple",
-                                                     model: "apple.core3", inputs: SummaryInputs.make(a).hash,
+                                                     model: "apple.core3", inputs: SummaryInputs.make(r).hash,
                                                      promptVersion: 1, madeAt: clock.now, how: .auto)
                 let summary = RecordingSummary.ready(
-                    title: samSummaryTitle, overview: "Sam and Karan planned the site visit for next week.",
+                    title: made.0, overview: made.1,
                     keyPoints: ["The visit is on Tuesday."], actionItems: [], method: .structured, by: by)
-                a.storeSummaryData(try summary.encode())
-                try container.mainContext.save()
+                r.storeSummaryData(try summary.encode())
             }
+            try container.mainContext.save()
             let input = try store.shareProjectionInput()
             guard let zone = ShareProjector.project(input, installID: device, salt: "fake")?
                 .first(where: { $0.personID == personID }) else { return [] }
-            return [zone.info] + zone.recordings.values.sorted { $0.name.name < $1.name.name }
+            var out = [FakeZoneRecord(zone.info)]
+                + zone.recordings.values.sorted { $0.name.name < $1.name.name }.map { FakeZoneRecord($0) }
+            if let id = audioOf, let r = recordings.first(where: { $0.id == id }) {
+                // The seed's file is gone once this returns: read into the record now.
+                let url = paths.audioURL(fileName: r.audioFileName)
+                let data = try Data(contentsOf: url)
+                let record = ShareProjector.audioRecord(
+                    recordingID: id,
+                    audio: SharedAudioFile(url: url, bytes: Int64(data.count), sha256: FakeShareTransport.sha256(data),
+                                           format: AudioFormat.aac16kMono.rawValue, duration: r.duration),
+                    writer: zone.info.writer)
+                var fields = record.fields
+                fields[ShareKey.audio] = .asset(data)
+                out.append(FakeZoneRecord(record, fields: fields))
+            }
+            return out
         } catch {
             assertionFailure("Building \(senderName)'s shared records failed: \(error)")
             return []

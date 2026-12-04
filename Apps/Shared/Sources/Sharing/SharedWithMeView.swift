@@ -141,65 +141,6 @@ struct SharedWithMeView: View {
     }
 }
 
-/// A shared copy's screen, for now (M24): its title, "From Sam · Wed 18 Nov · 2:29 pm" and, at the summary level, "Sam
-/// shared the summary only."; the read-only transcript, both summaries and the player come with M25's
-/// `SharedTranscriptView`.
-struct SharedCopyScreen: View {
-    let copyKey: String
-    @Environment(AppEnvironment.self) private var env
-
-    var body: some View {
-        Group {
-            if let shared = env.sharedWithMe, let copy = shared.copy(key: copyKey) {
-                content(copy, sender: senderName(copy, shared))
-            } else {
-                Color.clear
-            }
-        }
-        .screenBackground()
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.SharedTranscript.screen)
-    }
-
-    private func senderName(_ copy: SharedCopy, _ shared: SharedWithMeCoordinator) -> String {
-        let name = shared.senders().first { $0.ownerKey == copy.ownerKey && $0.zoneName == copy.zoneName }?.senderName
-        return SharedSenderItem(ownerKey: copy.ownerKey, zoneName: copy.zoneName, name: name).shownName
-    }
-
-    private func content(_ copy: SharedCopy, sender: String) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(copy.title.flatMap { $0.isEmpty ? nil : $0 } ?? DisplayFormat.cardDate(copy.createdAt))
-                    .font(DS.Typo.panelTitle)
-                    .foregroundStyle(DS.Colour.ink)
-                    .accessibilityIdentifier(AX.SharedTranscript.title)
-                    .staticTextOnMac()
-                Text(SharingCopy.fromLine(sender, date: copy.createdAt) + " · " + DisplayFormat.duration(copy.duration))
-                    .font(DS.Typo.meta)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityIdentifier(AX.SharedTranscript.from)
-                    .staticTextOnMac()
-                if copy.newerFormat {
-                    Text(SharingCopy.updateNeeded)
-                        .font(DS.Typo.meta)
-                        .foregroundStyle(DS.Colour.secondary)
-                        .accessibilityIdentifier(AX.SharedTranscript.newerFormat)
-                        .staticTextOnMac()
-                }
-                if copy.level?.includesTranscript != true {
-                    Text(SharingCopy.summaryOnlyNote(sender))
-                        .font(DS.Typo.subheadline)
-                        .foregroundStyle(DS.Colour.secondary)
-                        .accessibilityIdentifier(AX.SharedTranscript.levelNote)
-                        .staticTextOnMac()
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(20)
-        }
-    }
-}
-
 private extension View {
     /// A clear, separator-less List row with no insets of its own.
     func plainSharedRow() -> some View {

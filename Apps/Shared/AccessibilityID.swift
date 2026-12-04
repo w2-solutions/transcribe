@@ -282,6 +282,8 @@ enum AX {
         static let scrubber = "player.scrubber"            // value "0:12 of 0:20"
         static let time = "player.time"
         static let speedButton = "player.speedButton"      // label "1×" …
+        /// UI tests (iPhone Debug): "playing" or "stopped", whatever screen is showing (M25).
+        static let state = "player.state"
     }
 
     enum NameSpeaker {
@@ -531,6 +533,30 @@ enum AX {
         static let from = "sharedTranscript.from"
         static let levelNote = "sharedTranscript.levelNote"
         static let newerFormat = "sharedTranscript.newerFormat"
+        /// The Mac's in-place notice for a copy withdrawn while on screen ("Sam stopped sharing this recording.").
+        static let withdrawn = "sharedTranscript.withdrawn"
+        /// The summary section (iPhone value: the notice's slug, or `summaries`); the Mac reads `summaryState`.
+        static let summarySection = "sharedTranscript.summary"
+        static let summaryState = "sharedTranscript.summary.state"
+        /// The recipient's own summary (open) and the sender's (collapsed under it, or open alone); each's overview.
+        static let summaryOwn = "sharedTranscript.summary.own"
+        static let summarySender = "sharedTranscript.summary.sender"
+        /// The sender's summary's header ("Sam's summary"), a button that opens and closes it below the own one.
+        static let summarySenderToggle = "sharedTranscript.summary.senderToggle"
+        /// The quiet line when there is no summary to read, or why Summarise is not offered (value: its slug,
+        /// `SharedSummaryPresentation.Notice`: "pending", "noSummary", "syncPaused", …).
+        static let summariseNote = "sharedTranscript.summariseNote"
+        static let summarise = "sharedTranscript.summarise"
+        static let summarising = "sharedTranscript.summarising"
+        static let moreButton = "sharedTranscript.moreButton"
+        enum Menu {
+            static let find = "sharedTranscript.menu.find"
+            static let hideFillers = "sharedTranscript.menu.hideFillers"
+            static let summariseAgain = "sharedTranscript.menu.summariseAgain"
+            static let chat = "sharedTranscript.menu.chat"
+            static let leave = "sharedTranscript.menu.leave"
+            static let leaveConfirm = "sharedTranscript.menu.leaveConfirm"
+        }
     }
 
     /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).

@@ -9,7 +9,9 @@ import TranscribeKit
 /// D4; the same choice as the Voice profile's Colour row).
 struct TranscriptSpeakersLine: View {
     let speakers: [TranscriptSpeaker]
-    let onTap: (TranscriptSpeaker) -> Void
+    /// Nil on a shared transcript (`sharing-ui.md` "The shared transcript"): the chips are plain, not buttons, with no
+    /// colour menu.
+    let onTap: ((TranscriptSpeaker) -> Void)?
     /// Sets a saved person's colour (profile id, palette slot 0 to 11).
     var onSetColour: ((UUID, Int) -> Void)? = nil
 
@@ -17,20 +19,29 @@ struct TranscriptSpeakersLine: View {
         FlowLayout(spacing: 6, lineSpacing: 6) {
             ForEach(speakers) { speaker in
                 HStack(spacing: 4) {
-                    Button { onTap(speaker) } label: {
+                    if let onTap {
+                        Button { onTap(speaker) } label: {
+                            SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: Self.chipStyle(speaker),
+                                        size: .compact)
+                                .phoneHitHeight(drawn: 26)
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if let profileID = speaker.profileID, speaker.isLabelled, let onSetColour {
+                                colourMenu(speaker, profileID: profileID, onSetColour: onSetColour)
+                            }
+                        }
+                        .accessibilityLabel(Self.chipLabel(speaker))
+                        .accessibilityHint(Self.chipHint(speaker))
+                        .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
+                    } else {
                         SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: Self.chipStyle(speaker),
                                     size: .compact)
-                            .phoneHitHeight(drawn: 26)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(Self.chipLabel(speaker))
+                            .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
+                            .staticTextOnMac()
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        if let profileID = speaker.profileID, speaker.isLabelled, let onSetColour {
-                            colourMenu(speaker, profileID: profileID, onSetColour: onSetColour)
-                        }
-                    }
-                    .accessibilityLabel(Self.chipLabel(speaker))
-                    .accessibilityHint(Self.chipHint(speaker))
-                    .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
                     if speaker.heardThroughMacAudio {
                         Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
                             .font(.caption2.weight(.semibold))

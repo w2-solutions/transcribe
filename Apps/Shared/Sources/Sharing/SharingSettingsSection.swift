@@ -206,11 +206,24 @@ private struct PersonRow: View {
     var inviteOnOpen: UUID?
     private(set) var leftNotice: String?
 
+    /// The Mac's in-place notice: the copy withdrawn while its transcript was in the detail column, and the words.
+    var withdrawnHere: (key: String, text: String)?
+
     func showLeft(_ name: String) {
+        show(SharingCopy.left(name))
+    }
+
+    /// A withdrawal of a copy that was on screen (`sharing-ui.md` "Withdrawn"), in the same toast as the user's own
+    /// Stop Receiving.
+    func showWithdrawn(_ text: String) {
+        show(text)
+    }
+
+    private func show(_ text: String) {
         leftNotice = nil
         Task {
             await Task.yield()
-            leftNotice = SharingCopy.left(name)
+            leftNotice = text
         }
     }
 }

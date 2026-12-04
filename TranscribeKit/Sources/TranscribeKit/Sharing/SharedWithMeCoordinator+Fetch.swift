@@ -304,10 +304,11 @@ extension SharedWithMeCoordinator {
         }
         run = next
         deleteFiles(removal.freedAudioFiles + freed)
+        removeExports(removal.copyKeys)
         if !removal.isEmpty {
             let name = try? sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName)?.senderName
             log.notice("shared \(zone.logName, privacy: .public): \(removal.copyKeys.count, privacy: .public) copies removed")
-            recentRemoval = SharedRemovalNotice(senderName: name ?? nil, keys: removal.copyKeys, wholeSender: false)
+            noteRemoval(SharedRemovalNotice(senderName: name ?? nil, keys: removal.copyKeys, wholeSender: false))
         }
         if mismatched > 0 {
             log.error("shared \(zone.logName, privacy: .public): \(mismatched, privacy: .public) records did not match their hash; kept the old copies")

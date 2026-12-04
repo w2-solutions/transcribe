@@ -478,6 +478,41 @@ import TranscribeCore
         app.provider.setAvailability(.available)
     }
 
+    /// A shared copy's chat (M25) is made from stored values, built off the main actor like a recording's, and holds
+    /// the summary jobs while it prepares exactly as `prepare()` does since F1 (and lets them go when it ends). Its
+    /// lines name the speakers as the copy sent them.
+    @Test func aSharedCopysChatHoldsTheSummaryJobsWhileItPrepares() async throws {
+        let app = try SummaryApp(provider: Self.provider())
+        defer { app.cleanUp() }
+        let jobs = app.jobs
+        let gate = app.provider.chatCountGate
+        let r = try app.recording(try app.record())
+        let turns = try #require(r.transcript?.turns)
+        let speakers = ShareCopyContent.speakers(of: r)
+        let source = ChatTranscript.source(sharedCopyKey: "copy-key", title: "Shared", createdAt: r.createdAt,
+                                           duration: r.duration, transcriptData: r.transcriptData,
+                                           language: r.languageRaw, speakers: speakers)
+        #expect(TranscriptChat.availability(shared: source, turns: turns, provider: app.provider) == .available)
+        let chat = TranscriptChat(shared: source, turns: turns, summary: nil, provider: app.provider, jobs: jobs)
+        guard case .source = chat.engine.input else {
+            Issue.record("a shared chat built its transcript on the main actor")
+            return
+        }
+        #expect(chat.engine.content == nil, "nothing built while the chat is made")
+
+        gate.close()
+        let preparing = Task { await chat.prepare() }
+        #expect(await wp3WaitFor(.seconds(600)) { gate.waiting == 1 }, "the model work is in flight")
+        #expect(jobs.chatsResponding == 1, "preparing a shared chat holds the jobs")
+        gate.open()
+        await preparing.value
+        #expect(jobs.chatsResponding == 0)
+        let built = try #require(chat.engine.content?.transcript)
+        let names = Set(built.lines.map(\.speaker))
+        #expect(names.isSubset(of: Set(speakers.map(\.printedName))), "the sent names: \(names)")
+        #expect(!built.lines.isEmpty)
+    }
+
     /// A chat reads only stored values on the main actor: the transcript is decoded, its lines made and its index
     /// built off it when the chat first prepares (F1, the M16 review's carry-over, in the style of
     /// `SummaryJobsTests.viewStatusNeverHashesOnTheMainActor`). Making the chat builds nothing; while the build is held

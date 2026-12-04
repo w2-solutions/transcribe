@@ -87,6 +87,25 @@ public final class TranscriptChat {
                   summary: r.storedSummary.summary, provider: provider, jobs: jobs)
     }
 
+    /// A shared copy's chat (`sharing-ui.md` "The shared transcript"): only stored values are read here
+    /// (`ChatTranscript.source(sharedCopyKey:…)`), the lines and index are built off the main actor when it first
+    /// prepares, exactly as for a stored recording, and it holds the summary jobs the same way while it prepares and
+    /// answers (F1: `chatStarted()` / `chatEnded()`). `provider` is always the on-device one (another person's
+    /// transcript never leaves the device); `summary` is the one shown first (the recipient's own, else the sender's).
+    public convenience init(shared source: ChatTranscript.Source, turns: [Turn], summary: RecordingSummary?,
+                            provider: any LanguageProviding, jobs: SummaryJobs?) {
+        self.init(input: .source(source), hasText: ChatTranscript.hasText(turns.lazy.map(\.text)), summary: summary,
+                  provider: provider, jobs: jobs)
+    }
+
+    /// Whether a shared copy can be chatted about with `provider`, without making a chat (the same answer its
+    /// `availability` gives).
+    public static func availability(shared source: ChatTranscript.Source, turns: [Turn],
+                                    provider: any LanguageProviding) -> Availability {
+        availability(hasText: ChatTranscript.hasText(turns.lazy.map(\.text)), language: source.language,
+                     provider: provider)
+    }
+
     private init(input: ChatEngine.Input, hasText: Bool, summary: RecordingSummary?, provider: any LanguageProviding,
                  jobs: SummaryJobs?) {
         engine = ChatEngine(input: input, hasText: hasText,

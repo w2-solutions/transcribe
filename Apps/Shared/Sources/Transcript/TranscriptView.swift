@@ -451,7 +451,7 @@ struct TranscriptView: View {
         .safeAreaBar(edge: .bottom) {
             TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
                              marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
-                             showsPlayer: !env.recorder.isActive, audio: audio, recordingID: recording.id,
+                             showsPlayer: !env.recorder.isActive, slot: .recording(audio, recording.id),
                              pulse: slotPulse, onScrub: { t in seeked(to: t, state) })
         }
         // The search field sits at the top; keep the player at the bottom behind the keyboard.
@@ -1078,7 +1078,7 @@ struct TranscriptView: View {
 }
 
 
-private extension View {
+extension View {
     /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.
     func readingColumn() -> some View {
         frame(maxWidth: 680, alignment: .leading)
@@ -1090,7 +1090,7 @@ private extension View {
 /// Scroll state the follow logic reads but no view draws, kept out of `@State` values so a scroll never re-renders the
 /// screen.
 @MainActor
-private final class ScrollBookkeeping {
+final class ScrollBookkeeping {
     var visibleIDs: Set<UUID> = []
     var viewportHeight: CGFloat = 0
     var playingTurnHeight: CGFloat = 0
@@ -1101,7 +1101,7 @@ private final class ScrollBookkeeping {
 
 /// "Back to now" (redesign §4.12): a 36 pt glass capsule 10 pt above the bottom slot, pointing towards the playing
 /// turn. Never shown while VoiceOver runs (`FollowPlayback.showsBackToNow`).
-private struct BackToNowButton: View {
+struct BackToNowButton: View {
     let direction: FollowPlayback.Direction
     let action: () -> Void
 
@@ -1149,7 +1149,7 @@ extension FocusedValues {
 /// ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when the user opens it, and
 /// on the Mac, arriving at a recording with the inspector open already, only once the selection has rested there a
 /// moment, so arrowing through the list never decodes, indexes and prepares a chat for every row it passes.
-private struct ChatPresentation: ViewModifier {
+struct ChatPresentation: ViewModifier {
     let chat: TranscriptChat?
     @Binding var showsChat: Bool
     let macPresented: Binding<Bool>?
@@ -1217,11 +1217,11 @@ struct ChatCitationContext {
     }
 }
 
-/// Per-turn callbacks (by turn index).
+/// Per-turn callbacks (by turn index). A shared transcript has no `chip` and no `changeSpeaker` (read-only turns).
 struct TurnActions {
-    var chip: (Int) -> Void
+    var chip: ((Int) -> Void)?
     var play: (Int) -> Void
-    var changeSpeaker: (Int) -> Void
+    var changeSpeaker: ((Int) -> Void)?
     var copyTurn: (Int) -> Void
     var copyText: (Int) -> Void
 }
@@ -1236,8 +1236,9 @@ final class TurnActionsBox {
 
 /// The ready turn list. It does not read the playback position itself: `NowPlayingProbe` does, and only writes
 /// `nowPlaying` when the highlighted phrase changes (about once per phrase, not 20 times a second);
-/// `PlayingTurnProbe` (in the screen) writes `playingTurn` once per turn.
-private struct TranscriptTurnList: View {
+/// `PlayingTurnProbe` (in the screen) writes `playingTurn` once per turn. The shared transcript uses it too, with
+/// `speakerActions` false (`sharing-ui.md` "Read-only turns").
+struct TranscriptTurnList: View {
     let state: TranscriptViewState
     let removeFillers: Bool
     let audioURL: URL
@@ -1248,6 +1249,8 @@ private struct TranscriptTurnList: View {
     let playingTurn: Int?
     let flashTurn: Int?
     let actions: TurnActions
+    /// False on a shared transcript: speaker names are plain text and there is no Change speaker.
+    var speakerActions: Bool = true
     let onPlayingTurnHeight: (CGFloat) -> Void
     @State private var nowPlaying: TranscriptViewState.TextSpan?
     @State private var box = TurnActionsBox()
@@ -1275,6 +1278,7 @@ private struct TranscriptTurnList: View {
                         isPlayingTurn: playingTurn == i,
                         flash: flashTurn == i,
                         canPlay: canPlay,
+                        speakerActions: speakerActions,
                         actions: box)
                     .equatable()
                     .background {
@@ -1316,7 +1320,7 @@ private struct NowPlayingProbe: View {
 
 /// Observes the 20 Hz playback position and publishes the turn that holds it only when that turn changes (about
 /// once a turn), while this recording's file is loaded and playing or paused part-way (a voice clip does not count).
-private struct PlayingTurnProbe: View {
+struct PlayingTurnProbe: View {
     let turns: [Turn]
     let audioURL: URL
     @Binding var playingTurn: Int?

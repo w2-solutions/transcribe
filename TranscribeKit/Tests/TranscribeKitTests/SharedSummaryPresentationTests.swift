@@ -25,11 +25,11 @@ struct SharedSummaryPresentationTests {
     /// The defaults allow Summarise: transcript level, eligible, the model available on-device, nothing pending.
     func make(level: ShareLevel? = .transcript, sender: StoredSummary = .none, own: StoredSummary = .none,
               eligibility: SummaryEligibility = .eligible, local: LanguageAvailability = .available,
-              onDevice: Bool = true, deletePending: Bool = false, making: Bool = false,
+              onDevice: Bool = true, deletePending: Bool = false, syncPaused: Bool = false, making: Bool = false,
               platform: DevicePlatform = .iPhone) -> SharedSummaryPresentation {
         SharedSummaryPresentation.make(level: level, sender: sender, own: own, eligibility: eligibility, local: local,
-                                       providerOnDevice: onDevice, deletePending: deletePending, senderName: "Sam",
-                                       isMaking: making, platform: platform)
+                                       providerOnDevice: onDevice, deletePending: deletePending, syncPaused: syncPaused,
+                                       senderName: "Sam", isMaking: making, platform: platform)
     }
 
     @Test func yoursFirstAndOpenTheSendersCollapsed() {
@@ -113,6 +113,17 @@ struct SharedSummaryPresentationTests {
         #expect(!p.canSummarise && !p.canSummariseAgain)
         #expect(p.notice?.text == "Summaries aren't ready on this iPhone yet. Try again later.")
         #expect(!make(own: .ready(Self.summary("Mine")), deletePending: true).canSummariseAgain)
+    }
+
+    /// The delete waits because sync is paused for the mass-delete hold (the lead's default, 2026-12-04, for Liam to
+    /// confirm): the notice says so and points to Settings → iCloud, not "Try again later".
+    @Test func aDeleteHeldBySyncPausedSaysSo() {
+        let p = make(deletePending: true, syncPaused: true)
+        #expect(!p.canSummarise && !p.canSummariseAgain)
+        #expect(p.notice?.slug == "syncPaused")
+        #expect(p.notice?.text == "Sync with iCloud is paused, so your summary can't be made yet. Check Settings → iCloud.")
+        #expect(make(syncPaused: true).canSummarise, "a pause with no delete waiting holds nothing")
+        #expect(make(sender: .declined(Self.summary("x")), deletePending: true, syncPaused: true).notice?.slug == "syncPaused")
     }
 
     @Test func noSummariseWithARemoteProvider() {

@@ -22,66 +22,19 @@ struct AudioBanner: View {
     let recordingID: UUID
 
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         if let copy = env.copy.audioBanner(state) {
-            content(copy)
+            AudioBannerContent(copy: copy, symbol: symbol, progress: progress) {
+                env.sync?.audio?.downloadNow(recordingID)
+            }
         }
     }
 
-    private func content(_ copy: AudioBannerCopy) -> some View {
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        return layout {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: symbol)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .frame(width: 24)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(copy.text)
-                        .font(DS.Typo.callout14)
-                        .foregroundStyle(DS.Colour.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel(copy.text)
-                        .accessibilityValue(copy.text)
-                        .accessibilityIdentifier(AX.Transcript.audioElsewhere)
-                    if case .downloading(let fraction) = state {
-                        let percent = Int(((fraction ?? 0) * 100).rounded())
-                        ProgressView(value: fraction ?? 0)
-                            .progressViewStyle(.linear)
-                            .tint(DS.Colour.accent)
-                            .accessibilityLabel("Download progress")
-                            .accessibilityValue("\(percent)%")
-                            .accessibilityIdentifier(AX.Transcript.audioBannerProgress)
-                    }
-                }
-            }
-            if let action = copy.action {
-                Button { env.sync?.audio?.downloadNow(recordingID) } label: {
-                    Text(action.title)
-                        .font(DS.Typo.callout14.weight(.semibold))
-                        .foregroundStyle(DS.Colour.onInk)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 36)
-                        .background(Capsule(style: .continuous).fill(DS.Colour.ink))
-                        .contentShape(Capsule())
-                        .frame(minHeight: DS.Space.hit)
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 36 : 0)
-                .accessibilityIdentifier(AX.Transcript.audioBannerAction)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
-        .accessibilityElement(children: .contain)
+    /// A download in flight (0 to 1, nil while it has not reported yet): the bar under the words.
+    private var progress: Double?? {
+        if case .downloading(let fraction) = state { return .some(fraction) }
+        return .none
     }
 
     /// iCloud while the audio is (or may be) there; the recording device's symbol while it is only there.
@@ -103,6 +56,105 @@ struct AudioBanner: View {
         case .iPad: "ipad"
         case .mac: "laptopcomputer"
         case nil: "waveform.slash"
+        }
+    }
+}
+
+/// The audio banner's look (redesign §2.3.5), shared by a recording's `AudioBanner` and a shared copy's
+/// `SharedAudioBanner`: a glass rounded rectangle with the symbol, the words (`transcript.audioElsewhere`), a download's
+/// progress bar (`progress` is `.some` while downloading, its fraction nil before the first report) and the one button
+/// that helps (Download Now or Try Again), which calls `onAction`.
+struct AudioBannerContent: View {
+    let copy: AudioBannerCopy
+    let symbol: String
+    var progress: Double?? = .none
+    let onAction: () -> Void
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+        layout {
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(width: 24)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(copy.text)
+                        .font(DS.Typo.callout14)
+                        .foregroundStyle(DS.Colour.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityLabel(copy.text)
+                        .accessibilityValue(copy.text)
+                        .accessibilityIdentifier(AX.Transcript.audioElsewhere)
+                    if case .some(let fraction) = progress {
+                        let percent = Int(((fraction ?? 0) * 100).rounded())
+                        ProgressView(value: fraction ?? 0)
+                            .progressViewStyle(.linear)
+                            .tint(DS.Colour.accent)
+                            .accessibilityLabel("Download progress")
+                            .accessibilityValue("\(percent)%")
+                            .accessibilityIdentifier(AX.Transcript.audioBannerProgress)
+                    }
+                }
+            }
+            if let action = copy.action {
+                Button(action: onAction) {
+                    Text(action.title)
+                        .font(DS.Typo.callout14.weight(.semibold))
+                        .foregroundStyle(DS.Colour.onInk)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(Capsule(style: .continuous).fill(DS.Colour.ink))
+                        .contentShape(Capsule())
+                        .frame(minHeight: DS.Space.hit)
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .padding(.leading, dynamicTypeSize.isAccessibilitySize ? 36 : 0)
+                .accessibilityIdentifier(AX.Transcript.audioBannerAction)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A shared copy's audio banner (`sharing-ui.md` "Player"): where the copy's audio is (`DeviceCopy.sharedAudioBanner`,
+/// no "sync paused": receiving needs no sync switch), with Download Now or Try Again calling the recipient's
+/// `downloadNow`, which takes any network.
+struct SharedAudioBanner: View {
+    let state: SharedAudioState
+    let copyKey: String
+
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        if let copy = env.copy.sharedAudioBanner(state) {
+            AudioBannerContent(copy: copy, symbol: symbol, progress: progress) {
+                env.sharedWithMe?.downloadNow(copyKey: copyKey)
+            }
+        }
+    }
+
+    private var progress: Double?? {
+        if case .downloading(let fraction) = state { return .some(fraction) }
+        return .none
+    }
+
+    private var symbol: String {
+        switch state {
+        case .downloading: "icloud.and.arrow.down"
+        case .failed: "exclamationmark.icloud"
+        case .needsUpdate: "arrow.down.app"
+        case .none, .local, .notArrived, .inICloud: "icloud"
         }
     }
 }

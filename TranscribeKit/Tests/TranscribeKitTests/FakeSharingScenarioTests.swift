@@ -277,19 +277,24 @@ struct FakeSharingScenarioTests {
         #expect(Set(shared.senders().compactMap(\.senderName)) == ["Sam", "Priya"])
         let sam = SharedZoneID.ownerKey(ownerName: FakeCloud.samAccount)
         let samCopies = shared.copies().filter { $0.ownerKey == sam }
-        #expect(samCopies.map(\.recordingID) == [ID.recordingA, ID.recordingB, ID.recordingC], "newest first")
-        #expect(samCopies.map(\.level) == [.transcript, .transcript, .summary])
+        #expect(samCopies.map(\.recordingID) == [ID.recordingA, ID.recordingB, ID.recordingC, ID.recordingD],
+                "newest first (D is shown as older than C)")
+        #expect(samCopies.map(\.level) == [.transcript, .transcript, .summary, .audio])
         let copy = try #require(samCopies.first)
         #expect(copy.transcriptData != nil && copy.audioInCloud == false)
         let summary = ShareCopyContent.readSentSummary(copy.summaryData)
         #expect(summary.autoTitle == FakeCloud.samSummaryTitle)
         #expect(samCopies[2].transcriptData == nil, "C is summary only")
+        // D (M25): its audio is in iCloud and comes down by Download Now on any network.
+        let d = samCopies[3]
+        #expect(d.audioInCloud && d.audioBytes > 0 && d.transcriptData != nil)
+        #expect(shared.audioURL(copyKey: d.key).pathExtension == "m4a")
         let sections = SharedListModel.items(shared.copies().map(SharedListModel.Copy.init),
                                              senders: shared.senders().map(SharedSenderItem.init))
         #expect(sections.map(\.name) == ["Priya", "Sam"])
         #expect(sections[0].items.map(\.title) == [FakeCloud.priyaRecordingTitle])
         #expect(sections[1].items.first?.preview.hasPrefix("Sam and Karan") == true)
-        #expect(sections[1].items.last?.preview == "Sam shared the summary only.")
+        #expect(sections[1].items.map(\.preview)[2] == "Sam shared the summary only.")
         #expect(SharedListModel.entrySummary(shared.senders().map(SharedSenderItem.init)) == "From Priya and Sam")
         #expect(try run.app.container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 0, "never in the library")
 
@@ -299,6 +304,57 @@ struct FakeSharingScenarioTests {
         await shared.drain()
         #expect(shared.copies().isEmpty && !shared.hasSenders)
         #expect(shared.recentRemoval?.wholeSender == true)
+        // Both senders went in one fetch: the views find the copy on screen among every removal (M25).
+        let removals = shared.takeRemovals()
+        #expect(removals.count == 2 && removals.allSatisfy(\.wholeSender))
+        #expect(Set(removals.flatMap(\.keys)) == Set(samCopies.map(\.key) + sections[0].items.map(\.key)))
+        #expect(shared.takeRemovals().isEmpty && shared.recentRemoval == nil, "taken once")
+    }
+
+    /// D's audio (M25): on Wi-Fi the iPhone downloads it by itself in front; on a mobile network it waits for Wi-Fi
+    /// until Download Now, which takes it on any network; the player then has the file.
+    @Test func recipientDownloadsDsAudioNowOnCellular() async throws {
+        let run = try launch(.recipient, seed: .empty)
+        defer { run.cleanup() }
+        let conditions = try #require(run.app.sharedWithMe?.conditions as? FakeDeviceConditions)
+        conditions.network = .metered
+        let shared = try #require(run.app.sharedWithMe)
+        shared.retryDelays = [.seconds(3600)]
+        await shared.fetchNow()
+        await shared.drain()
+        let d = try #require(shared.copies().first { $0.recordingID == ID.recordingD })
+        guard case .inICloud(let bytes, .network) = shared.audioState(copyKey: d.key) else {
+            Issue.record("D's audio should wait for Wi-Fi: \(shared.audioState(copyKey: d.key))")
+            return
+        }
+        #expect(bytes == d.audioBytes)
+        shared.downloadNow(copyKey: d.key)
+        await shared.drain()
+        #expect(shared.audioState(copyKey: d.key) == .local(shared.audioURL(copyKey: d.key)))
+    }
+
+    /// `recipientBoth` (M25): Sam's later summary of B and this account's own both show, the own one first and open.
+    @Test func recipientBothShowsBothSummariesOfB() async throws {
+        let run = try launch(.recipientBoth, seed: .empty)
+        defer { run.cleanup() }
+        let shared = try #require(run.app.sharedWithMe)
+        shared.retryDelays = [.seconds(3600)]
+        await shared.fetchNow()
+        await shared.drain()
+        let b = try #require(shared.copies().first { $0.recordingID == ID.recordingB })
+        let own = RecordingSummary.read(shared.ownSummary(of: b)?.summaryData)
+        let sender = ShareCopyContent.readSentSummary(b.summaryData)
+        #expect(own.autoTitle == FakeCloud.ownSummaryOfBTitle && sender.autoTitle == FakeCloud.samSummaryOfBTitle)
+        let p = SharedSummaryPresentation.make(level: b.level, sender: sender, own: own, eligibility: .eligible,
+                                               local: .available, providerOnDevice: true, deletePending: false,
+                                               senderName: "Sam", isMaking: false)
+        guard p.blocks.count == 2, case .own(let mine) = p.blocks[0], case .sender(let sams, collapsed: true) = p.blocks[1]
+        else {
+            Issue.record("both summaries, the own one first: \(p.blocks)")
+            return
+        }
+        #expect(mine.title == FakeCloud.ownSummaryOfBTitle && sams.title == FakeCloud.samSummaryOfBTitle)
+        #expect(p.senderTitle == "Sam's summary" && p.canSummariseAgain && !p.canSummarise)
     }
 
     /// `recipientInvited` (M24): no sender until the invitation (`TRANSCRIBE_SHARE_INVITE=pending`) is accepted, then

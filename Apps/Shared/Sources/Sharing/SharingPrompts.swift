@@ -12,7 +12,8 @@ import TranscribeKit
 /// - an invitation waiting in `ShareInviteInbox` (`AcceptShareSheet`, once the app has launched), one that could not
 ///   be read ("Couldn't accept"), and after an accept the toast "Recordings from Sam appear under Shared with me." and
 ///   `onAccepted` (each app goes to that sender);
-/// - shared copies that went (`Router.dropGoneShared`): their screens close as plain navigation, with no notice here.
+/// - shared copies that went (`Router.dropGoneShared`): their screens close; only a server signal that took a copy on
+///   screen says why (`announceWithdrawal`, M25), and its audio stops.
 struct SharingPrompts: ViewModifier {
     let onAccepted: (ShareInviteInbox.Accepted) -> Void
     @Environment(AppEnvironment.self) private var env
@@ -60,8 +61,31 @@ struct SharingPrompts: ViewModifier {
         }
         .onChange(of: env.sharedWithMe?.revision) { _, _ in
             guard let shared = env.sharedWithMe else { return }
+            announceWithdrawal(shared)
             router.dropGoneShared(live: Set(shared.copies().map(\.key)), hasSenders: shared.hasSenders)
         }
+    }
+
+    /// A server signal took a copy that is on screen (`sharing-ui.md` "Withdrawn"): its audio stops (the file goes
+    /// with it), and the root says why: on the iPhone a toast ("Sam stopped sharing “Weekly sync”."), on the Mac the
+    /// detail column in place ("Sam stopped sharing this recording."), or a toast when the whole sender went (the
+    /// sidebar falls back to All Recordings). Removals of copies not on screen are dropped quietly, as is any other
+    /// disappearance (the user's own Stop Receiving has its own words; an account switch says nothing).
+    private func announceWithdrawal(_ shared: SharedWithMeCoordinator) {
+        let removals = shared.takeRemovals()
+        let open = SharedTranscriptCommands.onScreen()
+        guard !removals.isEmpty,
+              let (removal, key) = SharedTranscriptModel.removal(of: Set(open.keys), in: removals) else { return }
+        if env.player.loadedURL == shared.audioURL(copyKey: key) { env.player.stop() }
+        let title = open[key] ?? ""
+        #if os(macOS)
+        if !removal.wholeSender {
+            SharingNavigation.shared.withdrawnHere = (key, SharedTranscriptModel.withdrawalNotice(removal, title: title,
+                                                                                                  inPlace: true))
+            return
+        }
+        #endif
+        SharingNavigation.shared.showWithdrawn(SharedTranscriptModel.withdrawalNotice(removal, title: title))
     }
 
     struct Held {

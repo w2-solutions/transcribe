@@ -61,8 +61,11 @@ public final class SharedWithMeCoordinator {
     public internal(set) var signedOut = false
     /// The visible pair has at least one sender: fetches, the subscription and push registration run with sync off.
     public internal(set) var hasSenders = false
-    /// The last removal a fetch, a probe or a leave made, for the UI's notice; the UI clears it once shown.
+    /// The last removal a fetch or a probe made (a server signal; never the user's own leave), for the UI's notice.
     public var recentRemoval: SharedRemovalNotice?
+    /// Every such removal since the views last took them (`takeRemovals`): one fetch can remove several senders (or a
+    /// sender and some copies of another), and the notice must find the copy that was on screen among all of them.
+    public internal(set) var pendingRemovals: [SharedRemovalNotice] = []
     /// Downloads in flight, by copy key (0 to 1).
     public internal(set) var downloadProgress: [String: Double] = [:]
 
@@ -366,6 +369,12 @@ public final class SharedWithMeCoordinator {
         try? store.receivedSummary(ownerKey: copy.ownerKey, recordingID: copy.recordingID)
     }
 
+    /// A removed own summary of the copy's (owner, recording) still waits for its delete to reach iCloud, so a new one
+    /// cannot be made yet (`sharing.md` rule 1; `SharedSummaryPresentation`'s `deletePending`).
+    public func ownSummaryDeletePending(_ copy: SharedCopy) -> Bool {
+        store.receivedSummaryDeletePending(ownerKey: copy.ownerKey, recordingID: copy.recordingID)
+    }
+
     /// What the summary jobs read to make the recipient's own summary of a copy (`SummaryJobs.makeOwnSummary`).
     public func summarySource(copyKey: String) -> SharedSummarySource? {
         guard let copy = copy(key: copyKey) else { return nil }
@@ -411,8 +420,9 @@ public final class SharedWithMeCoordinator {
         try deleteOrphanedSummaries(removal)
         try sharingStore.inOneSave { try sharingStore.commit(removal) }
         deleteFiles(removal.freedAudioFiles)
+        removeExports(removal.copyKeys)
         log.notice("shared \(zone.logName, privacy: .public): removed (\(reason, privacy: .public)), \(removal.copyKeys.count, privacy: .public) copies")
-        if notice { recentRemoval = SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true) }
+        if notice { noteRemoval(SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true)) }
         refreshSenders()
     }
 
@@ -421,6 +431,26 @@ public final class SharedWithMeCoordinator {
         for ref in removal.orphanedRecordings {
             try store.deleteReceivedSummary(ownerKey: ref.ownerKey, recordingID: ref.recordingID)
         }
+    }
+
+    /// Records a removal from a server signal for the views' notice (`recentRemoval`, `pendingRemovals`).
+    func noteRemoval(_ notice: SharedRemovalNotice) {
+        recentRemoval = notice
+        pendingRemovals.append(notice)
+    }
+
+    /// The removals since the views last asked, oldest first, and forgets them (`recentRemoval` too). The views
+    /// announce one only when it holds a copy that is on screen (`sharing-ui.md` "Withdrawn").
+    public func takeRemovals() -> [SharedRemovalNotice] {
+        let taken = pendingRemovals
+        if !pendingRemovals.isEmpty { pendingRemovals = [] }
+        if recentRemoval != nil { recentRemoval = nil }
+        return taken
+    }
+
+    /// The text files a removed copy's Share… and Export… wrote (`SharedCopyText.export`): they go with the copy.
+    func removeExports(_ keys: [String]) {
+        for key in keys { SharedCopyText.removeExports(copyKey: key) }
     }
 
     func deleteFiles(_ names: [String]) {

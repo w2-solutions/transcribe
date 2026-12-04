@@ -68,6 +68,8 @@ public struct SharingCopy: Sendable, Equatable {
     public static let addPersonButton = "Add Person…"
     public static let pasteInviteLink = "Paste Invite Link…"
     public static let stopReceivingButton = "Stop Receiving…"
+    /// The shared transcript's ⋯ item (M25).
+    public static func stopReceivingFrom(_ name: String) -> String { "Stop Receiving from \(name)…" }
     public static let openICloudSettings = "Open iCloud Settings"
     /// A person row's subtitle when no recording or tag is shared with them yet.
     public static let nothingSharedYet = "Nothing shared yet"
@@ -302,7 +304,9 @@ public struct SharingCopy: Sendable, Equatable {
     // MARK: Removals
 
     public static func removedOne(_ name: String, title: String) -> String { "\(name) stopped sharing “\(title)”." }
-    public static func removedAll(_ name: String) -> String { "\(name) stopped sharing with you." }
+    /// A whole sender gone: worded so it also fits the user's own Stop Receiving on another of their devices, which
+    /// reaches this one as the same signal (M25; `sharing-recipient.md` "Leave").
+    public static func removedAll(_ name: String) -> String { "Recordings from \(name) are no longer shared with you." }
     public static func removedHere(_ name: String) -> String { "\(name) stopped sharing this recording." }
     public func leaveMessage(_ name: String) -> String {
         "Stop receiving recordings from \(name)? They're removed from this \(noun) and your other devices, with any summaries you made of them."
@@ -334,6 +338,10 @@ public struct SharingCopy: Sendable, Equatable {
     public static let tooShort = "Too short to summarise."
     public var cannotSummarise: String { "This \(noun) can't make summaries." }
     public var notReadyYet: String { "Summaries aren't ready on this \(noun) yet. Try again later." }
+    /// The own summary waits for a removed one's delete while sync is paused for the mass-delete hold (the lead's
+    /// default, 2026-12-04, for Liam to confirm): it can't be made until the hold is dealt with in Settings → iCloud.
+    public static let summarySyncPaused =
+        "Sync with iCloud is paused, so your summary can't be made yet. Check Settings → iCloud."
     public static let audioNotArrived = "The audio hasn't arrived yet."
     public static let newerFormat = "Update Transcribe to see the latest version of this recording."
 

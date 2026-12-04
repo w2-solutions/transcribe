@@ -21,7 +21,7 @@ struct RootView: View {
                     case .attributions: AttributionsView()
                     case .sharePerson(let id): SharePersonDetailView(personID: id)
                     case .sharedWithMe: SharedWithMeView()
-                    case .sharedRecording(let key): SharedCopyScreen(copyKey: key)
+                    case .sharedRecording(let key): SharedTranscriptView(copyKey: key)
                     }
                 }
         }
@@ -52,6 +52,11 @@ struct RootView: View {
         } message: { stop in
             Text(RecordingStatus.systemStopMessage(stop.reason))
         }
+        #if DEBUG
+        // UI tests only: whether anything plays, after the screen that played it has gone (M25: a withdrawn copy's
+        // audio stops).
+        .overlay(alignment: .topLeading) { if env.config.uiTesting { PlaybackStateProbe() } }
+        #endif
         .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
         .tint(DS.Colour.accent)
         .environment(router)
@@ -67,3 +72,21 @@ struct RootView: View {
         }
     }
 }
+
+#if DEBUG
+/// A 1 pt element whose value is "playing" or "stopped" (`AX.Player.state`), for UI tests; only this view observes
+/// the player.
+private struct PlaybackStateProbe: View {
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Playback state")
+            .accessibilityValue(env.player.isPlaying ? "playing" : "stopped")
+            .accessibilityIdentifier(AX.Player.state)
+    }
+}
+#endif

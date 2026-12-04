@@ -157,8 +157,9 @@ struct SharingCopyTests {
         #expect(SharingCopy.listHeader("Sam", count: 3) == "From Sam · 3 recordings")
         #expect(SharingCopy.listHeader("Sam", count: 1) == "From Sam · 1 recording")
         #expect(SharingCopy.removedOne("Sam", title: "Weekly sync") == "Sam stopped sharing “Weekly sync”.")
-        #expect(SharingCopy.removedAll("Sam") == "Sam stopped sharing with you.")
+        #expect(SharingCopy.removedAll("Sam") == "Recordings from Sam are no longer shared with you.")
         #expect(SharingCopy.removedHere("Sam") == "Sam stopped sharing this recording.")
+        #expect(SharingCopy.stopReceivingFrom("Sam") == "Stop Receiving from Sam…")
         #expect(phone.leaveMessage("Sam") == "Stop receiving recordings from Sam? They're removed from this iPhone and your other devices, with any summaries you made of them.")
         #expect(mac.leaveMessage("Sam").contains("from this Mac"))
         #expect(SharingCopy.left("Sam") == "You stopped receiving recordings from Sam.")
@@ -169,6 +170,8 @@ struct SharingCopyTests {
         #expect(SharingCopy.sendersSummary("Sam") == "Sam's summary" && SharingCopy.summaryFrom("Sam") == "Summary from Sam")
         #expect(phone.cannotSummarise == "This iPhone can't make summaries.")
         #expect(mac.notReadyYet == "Summaries aren't ready on this Mac yet. Try again later.")
+        #expect(SharingCopy.summarySyncPaused
+                == "Sync with iCloud is paused, so your summary can't be made yet. Check Settings → iCloud.")
         #expect(SharingCopy.sharedLine(["Sam"]) == "Shared with Sam")
         #expect(SharingCopy.sharedLine(["Sam", "Priya"], sending: true) == "Shared with Sam and Priya · Sending…")
         #expect(SharingCopy.sharedLine(["Sam", "Priya", "Alex"], paused: true) == "Shared with Sam, Priya and 1 other · Paused")
@@ -202,6 +205,7 @@ struct SharingCopyTests {
         for copy in [phone, mac] {
             all += [copy.shareWith, copy.audioWaits, copy.sharedWithMe, copy.leaveMessage("Sam"), copy.cannotSummarise,
                     copy.notReadyYet]
+            all.append(SharingCopy.summarySyncPaused)
         }
         all += ShareAcceptError.allCases.map(SharingCopy.acceptError)
         for text in all {

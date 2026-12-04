@@ -279,10 +279,23 @@ struct MacRootView: View {
 
     @ViewBuilder private var detailRoot: some View {
         if let owner = selection.sidebar.sharedOwnerKey {
-            // A copy shared with this account, from the sender the sidebar shows (M25 replaces this screen with the
-            // read-only transcript).
+            // A copy shared with this account, from the sender the sidebar shows: the read-only transcript (M25).
             if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
-                SharedCopyScreen(copyKey: key).id(key)
+                sharedTranscript(key)
+            } else if let key = selection.sharedCopy, let withdrawn = SharingNavigation.shared.withdrawnHere,
+                      withdrawn.key == key {
+                // Withdrawn while it was on screen: said in place ("Sam stopped sharing this recording.").
+                Text(withdrawn.text)
+                    .font(DS.Typo.subheadline)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .accessibilityIdentifier(AX.SharedTranscript.withdrawn)
+                    .staticTextOnMac()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .screenBackground()
+                    // The notice belongs to the copy it named: choosing anything else ends it.
+                    .onDisappear { SharingNavigation.shared.withdrawnHere = nil }
             } else {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground()
             }
@@ -327,6 +340,29 @@ struct MacRootView: View {
         } else {
             emptyDetail
         }
+    }
+
+    /// A shared copy's transcript in the detail column, wired as the user's own (`TranscriptView` above): a click on
+    /// a turn gives it keyboard focus, Space plays and pauses its audio, the chat inspector stays open across
+    /// transcripts, and the menu commands find it through `macSharedCopyKey` (`MacCommands`).
+    private func sharedTranscript(_ key: String) -> some View {
+        SharedTranscriptView(copyKey: key).id(key)
+            .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
+            .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
+                                                           set: { selection.chatOpen = $0 }))
+            .environment(\.transcriptOpenSummariesSettings, {
+                navigator.tab = .summaries
+                openSettings()
+            })
+            .focusedSceneValue(\.macSharedCopyKey, key)
+            .focusedValue(\.macSharedCopyFocused, key)
+            .focusable()
+            .focused($transcriptFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.space) {
+                if Self.textFieldHasFocus { return .ignored }
+                return env.toggleSharedPlayback(of: key) ? .handled : .ignored
+            }
     }
 
     /// The key window's first responder is a text field's editor (or a text view): keys are typing there.

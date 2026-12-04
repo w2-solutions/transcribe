@@ -3,23 +3,18 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Highlights inside one turn's text (Character offsets into the displayed text).
-struct TurnHighlights: Equatable {
-    var nowPlaying: Range<Int>?
-    var searchHits: [Range<Int>] = []
-    var currentHit: Range<Int>?
-    static let none = TurnHighlights()
-}
-
 /// One speaker turn of the ready transcript (redesign §2.3.3, §4.9; round 3): a 3 pt bar in the speaker's colour down
 /// the whole turn's leading edge (every turn, also where the name is not repeated), a header line (the speaker's name
 /// in their colour when the speaker changes, the Mac audio and bookmark glyphs, the time at the trailing edge), then
 /// the text in ink. Tapping anywhere on the turn plays from its start (and pauses when it is already playing); the
 /// name and the time are their own buttons and win over that tap. The playing turn sits on a soft accent wash.
 ///
-/// Equatable on its values only: the list applies `.equatable()`, so a playback tick that moves the highlight
-/// re-renders just the rows whose highlight changed. Taps go through the shared `actions` box, which always holds
-/// the latest callbacks.
+/// Equatable on its values only (`TurnRowContent`, in the kit, where `TurnRowEqualityTests` pins every value into
+/// `==`): the list applies `.equatable()`, so a playback tick that moves the highlight re-renders just the rows whose
+/// highlight changed. Taps go through the shared `actions` box, which always holds the latest callbacks.
+///
+/// On a shared transcript (`speakerActions` false; `sharing-ui.md` "Read-only turns") the speaker's name is plain text
+/// and Change speaker is never offered.
 struct TurnRow: View, Equatable {
     let index: Int
     let speaker: TranscriptSpeaker?
@@ -38,21 +33,30 @@ struct TurnRow: View, Equatable {
     /// False when the audio is not on this device (not in iCloud, not downloaded yet, or not syncing here) or a
     /// recording is running: the time is plain text, and a tap does not play.
     var canPlay: Bool = true
+    /// False on a shared transcript: no speaker button and no Change speaker.
+    var speakerActions: Bool = true
     let actions: TurnActionsBox
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isHovered = false
 
-    static func == (a: TurnRow, b: TurnRow) -> Bool {
-        a.index == b.index && a.speaker == b.speaker && a.timestamp == b.timestamp && a.spokenTime == b.spokenTime
-            && a.text == b.text && a.hasMark == b.hasMark && a.highlights == b.highlights
-            && a.showsSpeaker == b.showsSpeaker && a.isPlayingTurn == b.isPlayingTurn && a.flash == b.flash
-            && a.canPlay == b.canPlay && a.actions === b.actions
+    /// Every value the row draws, as the kit compares them.
+    var content: TurnRowContent {
+        TurnRowContent(index: index, speaker: speaker, timestamp: timestamp, spokenTime: spokenTime, text: text,
+                       hasMark: hasMark, highlights: highlights, showsSpeaker: showsSpeaker, isPlayingTurn: isPlayingTurn,
+                       flash: flash, canPlay: canPlay, speakerActions: speakerActions)
     }
 
-    private func onChip() { actions.current?.chip(index) }
+    static func == (a: TurnRow, b: TurnRow) -> Bool {
+        a.content == b.content && a.actions === b.actions
+    }
+
+    /// Change speaker is offered (the user's own transcript, a turn with a speaker).
+    private var offersChangeSpeaker: Bool { speakerActions && speaker != nil && actions.current?.changeSpeaker != nil }
+
+    private func onChip() { actions.current?.chip?(index) }
     private func onPlay() { actions.current?.play(index) }
-    private func onChangeSpeaker() { actions.current?.changeSpeaker(index) }
+    private func onChangeSpeaker() { actions.current?.changeSpeaker?(index) }
     private func onCopyTurn() { actions.current?.copyTurn(index) }
     private func onCopyText() { actions.current?.copyText(index) }
 
@@ -72,7 +76,7 @@ struct TurnRow: View, Equatable {
                 .accessibilityAddTraits(canPlay ? .isButton : [])
                 .accessibilityAction { onPlay() }
                 .accessibilityAction(named: CopyControl.title("Copy turn", mac: "Copy Turn")) { onCopyTurn() }
-                .modifier(ChangeSpeakerAction(enabled: speaker != nil, perform: onChangeSpeaker))
+                .modifier(ChangeSpeakerAction(enabled: offersChangeSpeaker, perform: onChangeSpeaker))
                 .accessibilityIdentifier(AX.Transcript.turnText(index))
                 .accessibilitySortPriority(2)
         }
@@ -106,7 +110,7 @@ struct TurnRow: View, Equatable {
                 .accessibilityIdentifier(AX.Transcript.TurnMenu.copy(index))
             Button(CopyControl.title("Copy text", mac: "Copy Text"), systemImage: "text.alignleft") { onCopyText() }
                 .accessibilityIdentifier(AX.Transcript.TurnMenu.copyText(index))
-            if speaker != nil {
+            if offersChangeSpeaker {
                 Divider()
                 Button(CopyControl.title("Change speaker…", mac: "Change Speaker…"), systemImage: "arrow.left.arrow.right") {
                     onChangeSpeaker()
@@ -145,7 +149,17 @@ struct TurnRow: View, Equatable {
 
     @ViewBuilder private var leading: some View {
         HStack(spacing: 8) {
-            if showsSpeaker, let speaker {
+            if showsSpeaker, let speaker, !speakerActions {
+                // A shared transcript: the name as plain text, in the speaker's colour (nothing to open or change).
+                Text(speaker.chipName)
+                    .font(DS.Typo.subheadline.weight(Self.nameWeight(speaker)))
+                    .foregroundStyle(Self.nameColour(speaker))
+                    .lineLimit(1)
+                    .accessibilityLabel(TranscriptSpeakersLine.chipLabel(speaker))
+                    .accessibilityIdentifier(AX.Transcript.turnChip(index))
+                    .accessibilitySortPriority(3)
+                    .staticTextOnMac()
+            } else if showsSpeaker, let speaker {
                 Button { onChip() } label: {
                     Text(speaker.chipStyle == .suggested ? "\(speaker.chipName)?" : speaker.chipName)
                         .font(DS.Typo.subheadline.weight(Self.nameWeight(speaker)))

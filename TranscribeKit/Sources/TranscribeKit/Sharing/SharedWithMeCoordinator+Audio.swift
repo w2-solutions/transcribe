@@ -20,6 +20,38 @@ extension SharedWithMeCoordinator {
         pumpDownloads()
     }
 
+    /// Where a copy's audio is, for the shared transcript's player and banner (`SharedAudioState`): reads `revision`
+    /// and the download in flight, so a view that asks redraws when a download moves or lands. `.none` for a copy that
+    /// is gone or another pair's.
+    public func audioState(copyKey: String) -> SharedAudioState {
+        _ = revision
+        guard let c = copy(key: copyKey) else { return .none }
+        let file = c.audioFileName.map { paths.sharedAudioURL(fileName: $0) }
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        return SharedAudioState.make(level: c.level, audioInCloud: c.audioInCloud, bytes: c.audioBytes, file: file,
+                                     format: c.audioFormat, progress: downloadProgress[copyKey],
+                                     failed: audioFailures[copyKey] != nil, wait: automaticWait(for: c))
+    }
+
+    /// The file a copy's audio is played from once downloaded (`SharingStore.audioFileName(copyKey:)`), whether or not
+    /// it is here: the views compare it with the player's loaded file.
+    public func audioURL(copyKey: String) -> URL {
+        paths.sharedAudioURL(fileName: SharingStore.audioFileName(copyKey: copyKey))
+    }
+
+    /// Why a copy's audio does not download by itself now: Low Power Mode, then the network (also the iPhone's
+    /// 30-day window: an older recording downloads when asked), then room on this device.
+    func automaticWait(for c: SharedCopy) -> SharedAudioState.Wait {
+        switch AudioPolicy.automaticWait(network: conditions.network, lowPower: conditions.lowPowerMode) {
+        case .lowPower?: return .lowPower
+        case .some: return .network
+        case nil: break
+        }
+        guard AudioPolicy.autoDownloads(platform: platform, createdAt: c.createdAt, now: clock.now) else { return .network }
+        let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: true)
+        return AudioPolicy.hasRoom(free: free, bytes: c.audioBytes, userInitiated: false) ? .network : .room
+    }
+
     /// Starts the download loop if it is not running; while it runs, it looks again after.
     public func pumpDownloads() {
         guard downloadTask == nil else { downloadAgain = true; return }
