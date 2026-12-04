@@ -47,7 +47,7 @@ struct SharingCopyTests {
         #expect(SharingCopy.sendingLine("Sam") == "Sending to Sam…")
         #expect(phone.audioWaits == "Audio waits for Wi-Fi." && mac.audioWaits == "Audio waits for Wi-Fi or Ethernet.")
         #expect(SharingCopy.sent == "Sent")
-        #expect(SharingCopy.changedOutside("Sam") == "Sharing with Sam is paused: the invitation was changed outside Transcribe.")
+        #expect(SharingCopy.changedOutside("Sam") == "Sharing with Sam is paused: the invitation was changed outside Transcribe. Anyone added to it, or with its link, can see what you share with Sam; remove them in Manage Invitation… to carry on.")
         #expect(SharingCopy.manageInvitation == "Manage Invitation…")
         #expect(!SharingCopy.accountNotReady.lowercased().contains("signed out"), "an unread account is never called signed out")
     }

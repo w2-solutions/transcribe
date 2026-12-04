@@ -108,8 +108,10 @@ public struct SharingCopy: Sendable, Equatable {
     /// "Audio waits for Wi-Fi." ("Wi-Fi or Ethernet" on the Mac, the owner's audio wording).
     public var audioWaits: String { "Audio waits for \(isMac ? "Wi-Fi or Ethernet" : "Wi-Fi")." }
     public static let sent = "Sent"
+    /// The pause stops new copies only: the share is zone-wide, so whoever was added (or holds a public link) can read
+    /// every copy already in the zone, and the line says so (final review).
     public static func changedOutside(_ name: String) -> String {
-        "Sharing with \(name) is paused: the invitation was changed outside Transcribe."
+        "Sharing with \(name) is paused: the invitation was changed outside Transcribe. Anyone added to it, or with its link, can see what you share with \(name); remove them in Manage Invitation… to carry on."
     }
     public static let manageInvitation = "Manage Invitation…"
     /// The share side reads no account yet (iCloud still starting, or offline, with no account cached): said gently,
