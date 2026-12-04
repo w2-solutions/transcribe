@@ -8,7 +8,8 @@ import TranscribeCore
 /// at once. A removal nobody here caused (another device untagged, deleted or merged; or an older build that says
 /// nothing about sharing did) waits 10 minutes, for the device whose user acted, and is then held for the owner. The
 /// mass brake holds more than 25 recordings' removals over half a zone's copies in one pass. While a person has held
-/// removals nothing is removed for them, until `confirmRemovals` or `keepRemovals`.
+/// removals nothing is removed for them, until `confirmRemovals` or `keepRemovals`; a removal this device's user causes
+/// meanwhile waits apart (`waitingLocal`) and goes as theirs once the owner answered, whatever the answer.
 extension ShareOwnerCoordinator {
     /// The removals that go now for one person's zone, out of those the diff found; the rest wait, or are held.
     func removalsToSend(_ due: [ShareRemoval], personID: UUID, zone: String, liveCopies: Int) -> [ShareRemoval] {
@@ -40,9 +41,18 @@ extension ShareOwnerCoordinator {
                 }
             }
         }
-        // While some are held, nothing else is removed for the person: new ones join the held set.
+        // The user's own removals that waited for an answer about held ones are still theirs.
+        if let w = waitingLocal[personID] {
+            let still = w.intersection(dueNames)
+            waitingLocal[personID] = still.isEmpty ? nil : still
+            for name in still { pending[name]?.local = true }
+        }
+        // While some are held, nothing else is removed for the person: new ones nobody here caused join the held set,
+        // the user's own wait apart for the owner's answer.
         if let h = held[personID] {
-            let still = h.intersection(dueNames).union(pending.keys)
+            let mine = pending.values.filter { $0.local && !h.contains($0.name) }.map(\.name)
+            if !mine.isEmpty { waitingLocal[personID, default: []].formUnion(mine) }
+            let still = h.intersection(dueNames).union(pending.values.filter { !$0.local }.map(\.name))
             held[personID] = still.isEmpty ? nil : still
             return go
         }
@@ -62,7 +72,8 @@ extension ShareOwnerCoordinator {
             local = []
         }
         guard toHold.isEmpty else {
-            toHold.formUnion(local.map(\.name))
+            // The user's own removals of this pass wait apart (the brake's are held above, with `local` emptied).
+            if !local.isEmpty { waitingLocal[personID, default: []].formUnion(local.map(\.name)) }
             for name in toHold { removalDueSince[prefix + name.name] = nil }
             held[personID] = toHold
             log.notice("share \(zone, privacy: .public): \(toHold.count, privacy: .public) removals held for the owner")
@@ -92,6 +103,7 @@ extension ShareOwnerCoordinator {
             held[id] = nil
             confirmed[id] = nil
             kept[id] = nil
+            waitingLocal[id] = nil
             revision += 1
             log.notice("share \(zone.zoneName, privacy: .public): deleted, the person was removed")
             guard alive(e) else { return }
@@ -175,6 +187,7 @@ extension ShareOwnerCoordinator {
         held = [:]
         confirmed = [:]
         kept = [:]
+        waitingLocal = [:]
         removalDueSince = [:]
         revision += 1
     }

@@ -89,6 +89,10 @@ public final class ShareOwnerCoordinator {
     @ObservationIgnored var held: [UUID: Set<ShareRecordName>] = [:] { didSet { publishHeld() } }
     @ObservationIgnored var confirmed: [UUID: Set<ShareRecordName>] = [:]
     @ObservationIgnored var kept: [UUID: Set<ShareRecordName>] = [:]
+    /// Removals this device's user caused while some of the person's removals were held: they wait for the owner's
+    /// answer about the held ones, then go as the user's own. They never join the held set, so the prompt never
+    /// blames another device for them and Keep Sharing never keeps them (final review).
+    @ObservationIgnored var waitingLocal: [UUID: Set<ShareRecordName>] = [:]
     /// People whose participants are read at the next pass whatever their age.
     @ObservationIgnored var participantsDue: Set<UUID> = []
     /// Shared audio uploads that failed, in a row, and when the next try may run, by recording.
@@ -274,6 +278,7 @@ public final class ShareOwnerCoordinator {
         held = [:]
         confirmed = [:]
         kept = [:]
+        waitingLocal = [:]
         participantsDue = []
         audioFailures = [:]
         audioRetryAt = [:]

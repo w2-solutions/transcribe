@@ -336,6 +336,38 @@ extension SyncSuites {
             #expect(await f.names() == ["info", f.xr(f.r2)], "r1 went; r2 was kept")
         }
 
+        /// Final review: a removal the owner makes here while another one is held never joins the held set: the
+        /// prompt names only the one nobody here caused, Keep Sharing keeps only that one, and the owner's own
+        /// removal goes once the owner answered.
+        @Test func theOwnersOwnRemovalNeverJoinsTheHeldSet() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.addTag(f.work, toRecordings: [f.r3])
+            try await shareWork(f)
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2), f.xr(f.r3)])
+            // B, which runs no share owner, untags r2: held after 10 minutes.
+            try f.b.store.removeTag(f.work, fromRecording: f.r2)
+            await f.settleSharing()
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r2]])
+
+            // The owner untags r1 here: it waits for the answer, apart from the held one.
+            try f.a.store.removeTag(f.work, fromRecording: f.r1)
+            await f.settleSharing()
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r2]], "the owner's own removal is not blamed on another device")
+            #expect(await f.names()?.contains(f.xr(f.r1)) == true, "nothing goes while one is held")
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r2]])
+
+            // Keep Sharing keeps only r2; r1 goes as the owner's.
+            f.a.sharing.keepRemovals(personID: f.sam)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r2), f.xr(f.r3)])
+            #expect(f.a.sharing.heldRemovals.isEmpty)
+        }
+
         @Test func theBrakeHoldsAndConfirms() async throws {
             let f = try await F.make()
             defer { f.cleanup() }
