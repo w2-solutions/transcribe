@@ -11,10 +11,12 @@ struct SharedWithMeEntryRow: View {
     let onOpen: () -> Void
 
     var body: some View {
-        let senders = shared.senders().map(SharedSenderItem.init)
-        let unseen = shared.copies().contains(where: \.isUnseen)
+        // The coordinator's kept lists (built once per change): this row redraws with the Library, and must load no
+        // copy's transcript to do so. One name per sender, as `SharedListModel.entrySummary`.
+        let sections = shared.sections()
+        let unseen = shared.hasUnseen
         let title = SharingCopy(platform: .current).sharedWithMe
-        let summary = SharedListModel.entrySummary(senders)
+        let summary = SharingCopy.from(sections.map(\.name))
         Button(action: onOpen) {
             HStack(spacing: 12) {
                 Image(systemName: "person.2")

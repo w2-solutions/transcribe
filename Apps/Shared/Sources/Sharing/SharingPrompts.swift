@@ -46,7 +46,9 @@ struct SharingPrompts: ViewModifier {
         }
         .toast(acceptedToast, systemImage: "checkmark", id: AX.Sharing.acceptedToast)
         .toast(SharingNavigation.shared.leftNotice, systemImage: "checkmark", id: AX.SharedWithMe.removedToast)
-        .onChange(of: inbox.accepted) { _, accepted in
+        // `initial`: a root that appears with an accept already waiting (the Mac's main window opened by the accept
+        // itself, after a paste in the Settings window) still goes to the sender and shows the toast.
+        .onChange(of: inbox.accepted, initial: true) { _, accepted in
             guard let accepted else { return }
             inbox.accepted = nil
             acceptedToast = nil

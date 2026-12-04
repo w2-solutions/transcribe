@@ -352,14 +352,57 @@ extension SyncSuites {
             }
             #expect(f.ids(f.r) == [f.o.r1, f.o.r2] && f.hasOwnSummary(f.r, f.o.r1))
 
-            try await f.r.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName)
+            #expect(try await f.r.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName),
+                    "a leave was sent")
             await f.r.shared.drain()
             #expect(f.r.shared.copies().isEmpty && f.r.shared.senders().isEmpty && !f.hasOwnSummary(f.r, f.o.r1))
             #expect(f.r.shared.recentRemoval == nil, "the user's own leave is no server signal: no withdrawal notice")
-            // S sees the zone deleted in its own feed.
+            // Leaving a sender that has already gone sends nothing and reports so: the views then say nothing.
+            let leaves = await f.counting(.leave)
+            #expect(try await !f.r.shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName))
+            #expect(leaves.value == 0)
+            await f.o.cloud.setShareHook(nil)
+            // S sees the zone deleted in its own feed. CloudKit gives the user's other devices no way to tell their
+            // own leave from the owner's revoke (both are a zone deleted in the shared database), so S reports it as a
+            // withdrawal of the whole sender (`sharing-recipient.md` "Leaving"): pinned, so a change is seen.
             #expect(f.ids(f.s) == [f.o.r1, f.o.r2])
             await f.fetch([f.s])
             #expect(f.s.shared.copies().isEmpty && f.s.shared.senders().isEmpty)
+            #expect(f.s.shared.recentRemoval?.wholeSender == true)
+        }
+
+        /// Stop Receiving with no visible pair yet (nothing fetched on this install) throws rather than reporting a
+        /// leave that was never sent.
+        @Test func leaveWithNoVisiblePairThrows() async throws {
+            let f = try await F.make(accept: false)
+            defer { f.cleanup() }
+            f.r.shared.scope = nil
+            await #expect(throws: ShareTransportError.noAccount) {
+                try await f.r.shared.leave(ownerKey: f.ownerKey, zoneName: f.o.zone)
+            }
+        }
+
+        /// The lists are built once per change (M24 review): a redraw that changes no copy reads the kept lists, and
+        /// any change (a seen mark, a fetch) builds them again.
+        @Test func theListsAreBuiltOncePerChange() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            let first = f.r.shared.sections()
+            let builds = f.r.shared.listBuilds
+            #expect(first.flatMap(\.items).count == 2)
+            _ = f.r.shared.sections()
+            _ = f.r.shared.hasUnseen
+            #expect(f.r.shared.listBuilds == builds, "no change, no rebuild")
+            let key = try #require(first.first?.items.first?.key)
+            f.r.shared.markSeen(key: key)
+            let after = f.r.shared.sections()
+            #expect(f.r.shared.listBuilds == builds + 1)
+            #expect(after.flatMap(\.items).first { $0.key == key }?.isUnseen == false)
+            #expect(f.r.shared.hasUnseen, "the other item is still unseen")
+            try f.o.a.store.rename(id: f.o.r2, title: "Renamed for the list")
+            await f.o.a.sync.syncNow()
+            await f.settleAll()
+            #expect(f.r.shared.sections().flatMap(\.items).contains { $0.title == "Renamed for the list" })
         }
 
         /// Opening an item (M24) marks its copies seen once; a second open changes nothing and redraws nothing.
@@ -369,16 +412,34 @@ extension SyncSuites {
             let copies = f.r.shared.copies()
             #expect(copies.count == 2 && copies.allSatisfy(\.isUnseen))
             let first = try #require(copies.first)
+            // The same owner recording through a second zone of Sam's (a second person of Sam's naming this account),
+            // and in another account's pair: the list folds the first two into one item.
+            let store = try #require(f.r.recipientStore)
+            let visible = try #require(f.r.shared.scope)
+            let hiddenPair = SharingScope(accountHash: "another-account", environment: visible.environment)
+            func addCopy(_ scope: SharingScope, zone: String) throws -> String {
+                try store.updateCopy(scope, ownerKey: first.ownerKey, zoneName: zone, recordingID: first.recordingID,
+                                     level: .summary, createdAt: first.createdAt, duration: first.duration,
+                                     contentHash: "second") { _ in }
+            }
+            let secondZone = try addCopy(visible, zone: "Share-22222222-2222-4222-8222-222222222222")
+            let hidden = try addCopy(hiddenPair, zone: first.zoneName)
             let before = f.r.shared.revision
             f.r.shared.markSeen(key: first.key)
             #expect(f.r.shared.copy(key: first.key)?.isUnseen == false && f.r.shared.revision > before)
-            #expect(f.r.shared.copies().filter(\.isUnseen).count == 1, "only that recording's copy")
+            #expect(f.r.shared.copy(key: secondZone)?.isUnseen == false, "every copy of that owner recording")
+            #expect(try store.copy(key: hidden)?.isUnseen == true, "another pair's copy stays unseen")
+            #expect(f.r.shared.copies().filter(\.isUnseen).count == 1, "only that recording's copies")
             let again = f.r.shared.revision
             f.r.shared.markSeen(key: first.key)
             #expect(f.r.shared.revision == again, "nothing changed, so nothing redraws")
-            // Another fetch keeps it seen.
-            await f.fetch([f.r])
-            #expect(f.r.shared.copy(key: first.key)?.isUnseen == false)
+            // The owner changes that recording (a rename re-applies its copy): it stays seen, with the new title.
+            try f.o.a.store.rename(id: first.recordingID, title: "Renamed after it was opened")
+            await f.o.a.sync.syncNow()
+            await f.settleAll()
+            let renamed = try #require(f.r.shared.copy(key: first.key))
+            #expect(renamed.title == "Renamed after it was opened")
+            #expect(!renamed.isUnseen, "an update of a copy already opened is not new again")
         }
 
         // MARK: Accounts and environments

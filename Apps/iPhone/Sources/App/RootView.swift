@@ -32,8 +32,12 @@ struct RootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
-        // After an accept (an invitation or a pasted link): Shared with me, where that sender's recordings are.
-        .sharingPrompts(onAccepted: { _ in router.path = [.sharedWithMe] })
+        // After an accept (an invitation or a pasted link): Shared with me, where that sender's recordings are, once a
+        // sender is here. With none yet (the fetch after the accept failed, or iCloud does not list the zone yet) the
+        // Library stays, and its entry row comes when the sender does, as the Mac falls back to All Recordings.
+        .sharingPrompts(onAccepted: { _ in
+            if env.sharedWithMe?.hasSenders == true { router.path = [.sharedWithMe] }
+        })
         // A system end while the recording screen is minimised: the recorder has already stopped and saved.
         // With the screen showing, RecordingView presents this alert instead.
         .alert(env.recorder.systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",

@@ -412,6 +412,26 @@ struct SharingStoreTests {
         #expect(copy.level == nil)
     }
 
+    /// Opening an item marks every copy of that owner's recording seen in the visible pair (M24 review): the lists
+    /// fold copies from two zones of one owner into one item, unseen while any copy is. Another recording, another
+    /// owner's copy of the same recording id, and the same copies in another account or environment stay unseen.
+    @Test func markSeenMarksEveryCopyOfTheOwnersRecordingInThePair() throws {
+        let store = try makeStore()
+        let zoneB = "Share-22222222-2222-4222-8222-222222222222"
+        let a = try addCopy(store, Self.dev, recording: Self.r1)
+        let b = try addCopy(store, Self.dev, zone: zoneB, recording: Self.r1)
+        let otherRecording = try addCopy(store, Self.dev, recording: Self.r2)
+        let otherOwner = try addCopy(store, Self.dev, owner: "owner-key-2", recording: Self.r1)
+        let hidden = try [Self.prod, Self.other].map { try addCopy(store, $0, recording: Self.r1) }
+        func unseen(_ key: String) throws -> Bool { try #require(try store.copy(key: key)).isUnseen }
+
+        #expect(try store.markSeen(Self.dev, ownerKey: Self.owner, recordingID: Self.r1))
+        #expect(try !unseen(a) && !unseen(b), "both zones' copies of that recording")
+        #expect(try unseen(otherRecording) && unseen(otherOwner))
+        for key in hidden { #expect(try unseen(key), "another pair's copy stays unseen") }
+        #expect(try !store.markSeen(Self.dev, ownerKey: Self.owner, recordingID: Self.r1), "nothing left to mark")
+    }
+
     /// The writer salt is made once per install and kept.
     @Test func theWriterSaltIsMadeOnce() throws {
         let store = try makeStore()

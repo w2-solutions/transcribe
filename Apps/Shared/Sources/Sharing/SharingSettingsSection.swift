@@ -154,9 +154,12 @@ struct SharingSettingsSection: View {
     private func leave(_ shared: SharedWithMeCoordinator, _ sender: SharedSenderItem) {
         Task {
             do {
-                try await shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName)
+                // A sender that had already gone (withdrawn meanwhile) was not left: no "You stopped…".
+                let left = try await shared.leave(ownerKey: sender.ownerKey, zoneName: sender.zoneName)
                 errorText = nil
-                toast.show(SharingCopy.left(sender.shownName), systemImage: "checkmark", id: AX.Sharing.toast)
+                if left {
+                    toast.show(SharingCopy.left(sender.shownName), systemImage: "checkmark", id: AX.Sharing.toast)
+                }
             } catch {
                 errorText = SharingCopy.couldntLeave
             }

@@ -9,10 +9,11 @@ import XCTest
 ///   invitation waiting, as the scene delegate would (`pending` from Sam, `ownShare`, `ended`).
 /// M25 adds the shared transcript's own cases to this class.
 final class SharedWithMeFlowTests: FlowTestCase {
-    @MainActor private func launch(_ scenario: String, invite: String? = nil, route: String? = nil) -> XCUIApplication {
+    @MainActor private func launch(_ scenario: String, invite: String? = nil, route: String? = nil,
+                                   seed: String = "empty") -> XCUIApplication {
         var environment = ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"]
         if let invite { environment["TRANSCRIBE_SHARE_INVITE"] = invite }
-        return UITestApp.launch(seed: "empty", route: route, extraEnvironment: environment)
+        return UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
     }
 
     /// The Library's entry row ("From Priya and Sam", unseen), then a section per sender by name with each copy's
@@ -49,6 +50,47 @@ final class SharedWithMeFlowTests: FlowTestCase {
         Wait.value(app.element(AX.SharedWithMe.cardStatus(2)), equals: "new")
         app.goBack()
         Wait.value(app.waitFor(AX.SharedWithMe.entry), equals: "unseen", timeout: 10)
+
+        // Opening the other three too: the entry row's dot goes once every item is seen.
+        app.waitFor(AX.SharedWithMe.entry).press()
+        for i in [0, 2, 3] {
+            app.waitFor(AX.SharedWithMe.card(i)).press()
+            app.waitFor(AX.SharedTranscript.title)
+            app.goBack()
+            Wait.value(app.waitFor(AX.SharedWithMe.cardStatus(i)), equals: "seen")
+        }
+        app.goBack()
+        Wait.value(app.waitFor(AX.SharedWithMe.entry), equals: "seen", timeout: 10)
+    }
+
+    /// The entry row is not shown with a tag chosen or while searching (`sharing-ui.md` "Lists"), and comes back
+    /// with All. The user's own library here has tags (the `library` seed).
+    @MainActor func testEntryRowHiddenWithATagOrWhileSearching() {
+        let app = launch("recipient", seed: "library")
+        app.waitFor(AX.SharedWithMe.entry, timeout: 30)
+        app.selectTagFilter(named: "Work")
+        app.waitForGone(AX.SharedWithMe.entry)
+        app.pressFilterChip(AX.Library.filter("all"))
+        app.waitFor(AX.SharedWithMe.entry)
+        app.element(AX.Library.searchButton).press()
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5), "The search field should appear")
+        app.waitForGone(AX.SharedWithMe.entry)
+    }
+
+    /// `shared:<n>` opens the n-th item counted across the lists as they show (Priya's first, then Sam's newest
+    /// first), marking it seen; an index past the end lands on Shared with me.
+    @MainActor func testSharedItemRoute() {
+        let app = launch("recipient", route: "shared:1")
+        Wait.label(app.waitFor(AX.SharedTranscript.title, timeout: 30), equals: "Planning the site visit")
+        Wait.label(app.element(AX.SharedTranscript.from), contains: "From Sam · ")
+        app.goBack()
+        Wait.value(app.waitFor(AX.SharedWithMe.cardStatus(1)), equals: "seen")
+        Wait.value(app.element(AX.SharedWithMe.cardStatus(0)), equals: "new")
+        app.terminate()
+
+        let past = launch("recipient", route: "shared:9")
+        past.waitFor(AX.SharedWithMe.screen, timeout: 30)
+        XCTAssertFalse(past.element(AX.SharedTranscript.screen).exists, "no item 9: the list, not a copy")
     }
 
     /// Settings → Sharing → Paste Invite Link…: text with no link is refused in the sheet; Sam's link accepts, closes
@@ -113,6 +155,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         Wait.label(error, contains: "Couldn't accept")
         Wait.label(error, contains: "This is your own share.")
         app.waitFor(AX.Sharing.acceptSheet)
+        Wait.enabled(app.element(AX.Sharing.acceptButton), true)   // kept for a retry after an error
         app.element(AX.Sharing.acceptNotNow).press()
         app.waitForGone(AX.Sharing.acceptSheet)
         XCTAssertFalse(app.element(AX.SharedWithMe.entry).exists, "nothing was accepted")

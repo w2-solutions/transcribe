@@ -181,8 +181,12 @@ struct MacSidebar: View {
         guard let shared = env.sharedWithMe else { return }
         Task {
             do {
-                for zone in section.zoneNames { try await shared.leave(ownerKey: section.ownerKey, zoneName: zone) }
-                SharingNavigation.shared.showLeft(section.name)
+                // Only a leave that was sent says "You stopped…" (a sender withdrawn meanwhile was not left).
+                var left = false
+                for zone in section.zoneNames {
+                    if try await shared.leave(ownerKey: section.ownerKey, zoneName: zone) { left = true }
+                }
+                if left { SharingNavigation.shared.showLeft(section.name) }
             } catch {
                 leaveFailed = true
             }

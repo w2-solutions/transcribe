@@ -47,12 +47,15 @@ final class ShareInviteInbox {
     }
 
     /// After `sharedWithMe.accept` or `acceptLink` (which fetch before they return): the sender's name as their
-    /// `info` record gave it, else the invitation's, else "someone".
+    /// `info` record gave it, else the invitation's, else "someone". On the Mac the main window comes forward too
+    /// (`onReceive`): a paste from the Settings window with the main window closed would otherwise leave nothing to
+    /// navigate or show the toast; the root's `.sharingPrompts()` reads `accepted` when that window appears.
     func didAccept(_ share: AcceptedShare, shared: SharedWithMeCoordinator, invitedBy: String?) {
         let ownerKey = share.zone.ownerKey
         let sent = shared.senders().first { $0.ownerKey == ownerKey }?.senderName
         let name = [sent, invitedBy].compactMap { $0?.isEmpty == false ? $0 : nil }.first
             ?? SharingCopy.someone.lowercased()
         accepted = Accepted(ownerKey: ownerKey, name: name)
+        Self.onReceive?()
     }
 }

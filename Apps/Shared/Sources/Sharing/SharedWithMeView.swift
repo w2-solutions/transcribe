@@ -3,13 +3,6 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-extension SharedWithMeCoordinator {
-    /// The visible pair's lists (`SharedListModel.items`): a section per sender by name, items newest first.
-    func sections() -> [SharedSection] {
-        SharedListModel.items(copies().map(SharedListModel.Copy.init), senders: senders().map(SharedSenderItem.init))
-    }
-}
-
 extension Array where Element == SharedSection {
     /// Every item across the sections, in list order: the `<i>` of `sharedWithMe.card.<i>` and of `shared:<n>`.
     var allItems: [SharedItem] { flatMap(\.items) }
@@ -134,9 +127,13 @@ struct SharedWithMeView: View {
     private func leave(_ section: SharedSection, _ shared: SharedWithMeCoordinator) {
         Task {
             do {
-                for zone in section.zoneNames { try await shared.leave(ownerKey: section.ownerKey, zoneName: zone) }
+                // Only a leave that was sent says "You stopped…" (a sender withdrawn meanwhile was not left).
+                var left = false
+                for zone in section.zoneNames {
+                    if try await shared.leave(ownerKey: section.ownerKey, zoneName: zone) { left = true }
+                }
                 errorText = nil
-                SharingNavigation.shared.showLeft(section.name)
+                if left { SharingNavigation.shared.showLeft(section.name) }
             } catch {
                 errorText = SharingCopy.couldntLeave
             }

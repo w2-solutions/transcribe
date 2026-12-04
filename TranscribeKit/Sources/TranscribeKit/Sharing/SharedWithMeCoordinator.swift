@@ -121,6 +121,14 @@ public final class SharedWithMeCoordinator {
     /// Tests: how many shared-database fetches started, and how many fetches the gates turned away.
     @ObservationIgnored var databaseFetches = 0
     @ObservationIgnored var gatedFetches = 0
+    /// The lists as last built (`sections()`), and how many times they were built (tests).
+    struct ListCache {
+        let revision: Int
+        let scope: SharingScope?
+        let sections: [SharedSection]
+    }
+    @ObservationIgnored var listCache: ListCache?
+    @ObservationIgnored var listBuilds = 0
 
     public init(store: LibraryStore, sharingStore: SharingStore, transport: any ShareTransport, settings: AppSettings,
                 clock: AppClock, conditions: any DeviceConditions, platform: DevicePlatform = .current) {
@@ -260,8 +268,13 @@ public final class SharedWithMeCoordinator {
     /// Stop Receiving: leaves the sender's share (`leaveShare`), and on success removes the sender, their copies,
     /// their files and the recipient's own summaries no other copy keeps, as for a deleted zone; the recipient's other
     /// devices see the zone deleted. On failure nothing changes and the error is thrown.
-    public func leave(ownerKey: String, zoneName: String) async throws {
-        guard let scope, let sender = try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName) else { return }
+    /// Returns whether a leave was sent: false only when the sender has already gone (nothing to leave, so the views
+    /// say nothing). No visible pair (nothing fetched yet on this install) throws `ShareTransportError.noAccount`,
+    /// since nothing was left and the share stays accepted.
+    @discardableResult
+    public func leave(ownerKey: String, zoneName: String) async throws -> Bool {
+        guard let scope else { throw ShareTransportError.noAccount }
+        guard let sender = try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName) else { return false }
         let zone = try zoneID(of: sender)
         leaving = true
         defer {
@@ -274,6 +287,7 @@ public final class SharedWithMeCoordinator {
         // The user's own leave is no server signal: no `recentRemoval`, so no "Sam stopped sharing" notice (the views
         // say "You stopped receiving recordings from Sam." themselves; `sharing-ui.md` "Withdrawn").
         try removeSender(scope, zone: zone, reason: "left", notice: false)
+        return true
     }
 
     /// The zone id of a sender, from the owner name its row keeps (`SharedSender.ownerName`).
@@ -297,6 +311,22 @@ public final class SharedWithMeCoordinator {
         guard let scope else { return [] }
         return (try? sharingStore.copies(scope)) ?? []
     }
+
+    /// The visible pair's lists (`SharedListModel.items`): a section per sender by name, items newest first. Built once
+    /// per `revision` (and pair) and kept: building one decodes every copy's transcript for its preview, and the
+    /// sidebar, the Library's entry row and the lists redraw for many reasons that change no copy.
+    public func sections() -> [SharedSection] {
+        let current = revision
+        if let cache = listCache, cache.revision == current, cache.scope == scope { return cache.sections }
+        let built = SharedListModel.items(copies().map(SharedListModel.Copy.init),
+                                          senders: senders().map(SharedSenderItem.init))
+        listCache = ListCache(revision: current, scope: scope, sections: built)
+        listBuilds += 1
+        return built
+    }
+
+    /// Some item of the visible pair is unseen (the entry row's and a sender's dot), from the kept lists.
+    public var hasUnseen: Bool { sections().contains { $0.items.contains(where: \.isUnseen) } }
 
     /// A copy of the visible pair by key; nil when it is gone or another pair's.
     public func copy(key: String) -> SharedCopy? {
