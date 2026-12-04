@@ -108,6 +108,29 @@ struct ShareProjectorTests {
         #expect(try h.store.shareProjectionInput().recordings.isEmpty)
     }
 
+    /// Tag rules read recordings lightly (ids and tags) before the reached ones are fetched whole: a recording a
+    /// pre-V6 build wrote (no `tagIDs`, only its folder) is still reached through its folder, with its full content,
+    /// and only reached recordings are snapshotted.
+    @Test func aLegacyFolderStillReachesATagShare() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let ideas = ID.tagIdeas
+        let tag = try #require(try h.context.fetch(FetchDescriptor<Folder>(predicate: #Predicate { $0.id == ideas })).first)
+        let c = try h.recording(ID.recordingC)
+        c.tagIDs = nil
+        c.folder = tag
+        try h.context.save()
+        try h.store.setShare(personID: sam, target: .tag(ID.tagIdeas), level: .transcript)
+
+        let input = try h.store.shareProjectionInput()
+        #expect(Set(input.recordings.keys) == [ID.recordingB, ID.recordingC])
+        let snapshot = try #require(input.recordings[ID.recordingC])
+        #expect(snapshot.tagIDs == [ID.tagIdeas])
+        #expect(snapshot.transcriptData == c.transcriptData && snapshot.transcriptData != nil)
+        #expect(Set(try zone(h, sam).recordings.keys) == [ID.recordingB, ID.recordingC])
+    }
+
     // MARK: What a copy carries
 
     /// At the summary level a copy has no transcript and no speakers (null keys, so a level drop clears them on the

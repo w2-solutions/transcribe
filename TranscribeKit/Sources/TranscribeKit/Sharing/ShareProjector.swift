@@ -181,7 +181,9 @@ public enum ShareProjector {
 
 public extension LibraryStore {
     /// The projection's input, read on the main actor: every person, the active rules, and a snapshot of each ready
-    /// recording a rule reaches (by id, or by one of its tags). Recordings no rule reaches are not read.
+    /// recording a rule reaches (by id, or by one of its tags). Recordings no rule reaches are never loaded whole: tag
+    /// rules first read only ids and tags (`propertiesToFetch`), then the reached recordings are fetched by id, so a
+    /// pass never pulls every transcript into memory.
     func shareProjectionInput() throws -> ShareProjectionInput {
         let people = try people().map { SharePersonSnapshot(id: $0.id, senderName: $0.senderName) }
         let rules = try activeShareRules()
@@ -193,10 +195,19 @@ public extension LibraryStore {
             }
         }
         var snapshots: [UUID: ShareRecordingSnapshot] = [:]
-        if !rules.isEmpty {
-            let ready = RecordingStage.ready.rawValue
-            for r in try context.fetch(FetchDescriptor<Recording>(predicate: #Predicate { $0.stageRaw == ready }))
-            where recordingIDs.contains(r.id) || !r.tagIDSet.isDisjoint(with: tagIDs) {
+        let ready = RecordingStage.ready.rawValue
+        var reached = recordingIDs
+        if !tagIDs.isEmpty {
+            var light = FetchDescriptor<Recording>(predicate: #Predicate { $0.stageRaw == ready })
+            light.propertiesToFetch = [\.id, \.tagIDs]
+            light.relationshipKeyPathsForPrefetching = [\.folder]
+            for r in try context.fetch(light) where !r.tagIDSet.isDisjoint(with: tagIDs) { reached.insert(r.id) }
+        }
+        if !reached.isEmpty {
+            let ids = Array(reached)
+            for r in try context.fetch(FetchDescriptor<Recording>(predicate: #Predicate {
+                $0.stageRaw == ready && ids.contains($0.id)
+            })) {
                 snapshots[r.id] = ShareRecordingSnapshot(r)
             }
         }

@@ -65,6 +65,13 @@ struct SharingStoreTests {
         #expect(try store.context.fetchCount(FetchDescriptor<SharedCopy>()) == 3)
     }
 
+    /// Plans and commits a sender removal, as a coordinator does (the received summaries would go in between).
+    func removeSender(_ store: SharingStore, _ scope: SharingScope, zone: String = zone) throws -> SharedRemoval {
+        let removal = try store.planSenderRemoval(scope, ownerKey: Self.owner, zoneName: zone)
+        try store.commit(removal)
+        return removal
+    }
+
     /// Removing a sender (an explicit server signal for that pair) removes only that pair's sender and copies: the
     /// same owner's zone seen by another account or in the other environment is kept, hidden from this pair.
     @Test func hiddenPairsAreKeptWhenAPairRemovesItsSender() throws {
@@ -74,43 +81,137 @@ struct SharingStoreTests {
             try addCopy(store, scope, recording: Self.r1)
             try addCopy(store, scope, recording: Self.r2)
         }
-        let removal = try store.removeSender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone)
+        let removal = try removeSender(store, Self.dev)
         #expect(removal.copyKeys.count == 2)
+        #expect(removal.senderKey == "acct-1|Development|\(Self.owner)|\(Self.zone)")
         #expect(try store.senders(Self.dev).isEmpty)
         #expect(try store.copies(Self.dev).isEmpty)
         for scope in [Self.prod, Self.other] {
             #expect(try store.senders(scope).count == 1)
             #expect(try store.copies(scope).count == 2)
         }
-        // Removing again finds nothing.
-        #expect(try store.removeSender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone).isEmpty)
+        // Removing again finds nothing, and committing the old plan again changes nothing.
+        #expect(try store.planSenderRemoval(Self.dev, ownerKey: Self.owner, zoneName: Self.zone).isEmpty)
+        try store.commit(removal)
+        #expect(try store.context.fetchCount(FetchDescriptor<SharedCopy>()) == 4)
     }
 
-    /// A removal names the (owner, recording) pairs this pair has no copy of any more, through any zone (their
-    /// received summary goes), and the audio files no copy of any pair still names (hidden pairs' included).
+    /// A removal names the (owner, recording) pairs no copy is left of, through any zone and in any pair (their
+    /// received summary goes: `Library.store` has no account or environment), and the audio files no copy of any pair
+    /// still names.
     @Test func aRemovalOrphansOnlyRecordingsWithNoCopyLeft() throws {
         let store = try makeStore()
         let zone2 = "Share-22222222-2222-4222-8222-222222222222"
         let a1 = "\(Self.r1.uuidString).m4a", a2 = "\(Self.r2.uuidString).m4a"
         // r1 reaches this pair through two zones of the same owner; r2 through one. The other environment also has
-        // r2 with the same audio file name.
+        // r2, naming the same audio file (shared names are still counted, though each copy has its own name now).
         try addCopy(store, Self.dev, recording: Self.r1, audio: a1)
         try addCopy(store, Self.dev, zone: zone2, recording: Self.r1, audio: a1)
         try addCopy(store, Self.dev, recording: Self.r2, audio: a2)
         try addCopy(store, Self.prod, recording: Self.r2, audio: a2)
 
-        let first = try store.removeCopies(Self.dev, ownerKey: Self.owner, zoneName: Self.zone,
-                                           recordingIDs: [Self.r1, Self.r2])
+        let first = try store.planCopyRemoval(Self.dev, ownerKey: Self.owner, zoneName: Self.zone,
+                                              recordingIDs: [Self.r1, Self.r2])
+        try store.commit(first)
         #expect(first.copyKeys.count == 2)
-        // r1 is still here through zone 2; r2 has no copy left for this pair (the other environment's does not count).
-        #expect(first.orphanedRecordings == [SharedRecordingRef(ownerKey: Self.owner, recordingID: Self.r2)])
+        #expect(first.senderKey == nil)
+        // r1 is still here through zone 2; r2 is still copied in the other environment: nothing is orphaned.
+        #expect(first.orphanedRecordings.isEmpty)
         // a1 is still named by zone 2's copy, a2 by the hidden pair's copy: no file is freed.
         #expect(first.freedAudioFiles.isEmpty)
 
-        let second = try store.removeSender(Self.dev, ownerKey: Self.owner, zoneName: zone2)
+        let second = try removeSender(store, Self.dev, zone: zone2)
         #expect(second.orphanedRecordings == [SharedRecordingRef(ownerKey: Self.owner, recordingID: Self.r1)])
         #expect(second.freedAudioFiles == [a1])
         #expect(try store.audioFileNamesInUse() == [a2])
+
+        // The hidden pair's own removal, later, orphans r2.
+        let third = try store.planCopyRemoval(Self.prod, ownerKey: Self.owner, zoneName: Self.zone, recordingIDs: [Self.r2])
+        #expect(third.orphanedRecordings == [SharedRecordingRef(ownerKey: Self.owner, recordingID: Self.r2)])
+        #expect(third.freedAudioFiles == [a2])
+    }
+
+    /// Removing B's copy of a recording keeps the received summary while account A still has a copy of it: one
+    /// pair's server signal never removes the summary another pair's copy belongs to (account switch, or a Debug and a
+    /// released build sharing one container).
+    @Test func removingOneAccountsCopyKeepsTheSummaryAnotherAccountStillHas() throws {
+        let store = try makeStore()
+        let accountA = SharingScope(accountHash: "acct-A", environment: "Production")
+        let accountB = SharingScope(accountHash: "acct-B", environment: "Production")
+        try addCopy(store, accountA, recording: Self.r1)
+        try addCopy(store, accountB, recording: Self.r1)
+        let removal = try store.planCopyRemoval(accountB, ownerKey: Self.owner, zoneName: Self.zone, recordingIDs: [Self.r1])
+        #expect(removal.copyKeys.count == 1)
+        #expect(removal.orphanedRecordings.isEmpty)
+        try store.commit(removal)
+        #expect(try store.copies(accountA).count == 1)
+        #expect(try store.copies(accountB).isEmpty)
+    }
+
+    /// A removal is planned before anything is deleted: interrupted before its commit (the app killed while the
+    /// received summary is deleted in `Library.store`), the same server signal fetched again plans the same removal,
+    /// orphans included. Committed in one save with the page's token, a failed save keeps both as they were.
+    @Test func aRemovalFetchedAgainBeforeItsCommitPlansTheSame() throws {
+        let store = try makeStore()
+        try store.updateSender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone) { $0.token = Data("t0".utf8) }
+        try addCopy(store, Self.dev, recording: Self.r1, audio: "a.m4a")
+        let planned = try store.planCopyRemoval(Self.dev, ownerKey: Self.owner, zoneName: Self.zone, recordingIDs: [Self.r1])
+        #expect(planned.orphanedRecordings == [SharedRecordingRef(ownerKey: Self.owner, recordingID: Self.r1)])
+        #expect(planned.freedAudioFiles == ["a.m4a"])
+        // Not committed: nothing changed, and the signal fetched again plans the same.
+        #expect(try store.copies(Self.dev).count == 1)
+        #expect(try store.planCopyRemoval(Self.dev, ownerKey: Self.owner, zoneName: Self.zone, recordingIDs: [Self.r1])
+                == planned)
+
+        // A page whose save fails rolls the removal and the token back together.
+        struct Failed: Error {}
+        #expect(throws: Failed.self) {
+            try store.inOneSave {
+                try store.commit(planned)
+                try store.updateSender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone) { $0.token = Data("t1".utf8) }
+                throw Failed()
+            }
+        }
+        #expect(try store.copies(Self.dev).count == 1)
+        #expect(try store.sender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone)?.token == Data("t0".utf8))
+
+        // Committed with the token in one save.
+        try store.inOneSave {
+            try store.commit(planned)
+            try store.updateSender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone) { $0.token = Data("t1".utf8) }
+        }
+        #expect(try store.copies(Self.dev).isEmpty)
+        #expect(try store.sender(Self.dev, ownerKey: Self.owner, zoneName: Self.zone)?.token == Data("t1".utf8))
+        #expect(!store.context.hasChanges)
+    }
+
+    /// Each copy has its own audio file name, derived from its key; releasing a copy's audio (a level drop below audio,
+    /// or its `xa.` deleted) clears its audio fields and hands back the file only when no other copy names it.
+    @Test func eachCopyHasItsOwnAudioFileAndReleasingCountsUsers() throws {
+        let store = try makeStore()
+        let zone2 = "Share-22222222-2222-4222-8222-222222222222"
+        let k1 = SharingStore.copyKey(Self.dev, ownerKey: Self.owner, zoneName: Self.zone, recordingID: Self.r1)
+        let k2 = SharingStore.copyKey(Self.dev, ownerKey: Self.owner, zoneName: zone2, recordingID: Self.r1)
+        let k3 = SharingStore.copyKey(Self.prod, ownerKey: Self.owner, zoneName: Self.zone, recordingID: Self.r1)
+        let names = [k1, k2, k3].map(SharingStore.audioFileName(copyKey:))
+        #expect(Set(names).count == 3)
+        #expect(names[0] == SharingStore.audioFileName(copyKey: k1))
+        for name in names {
+            #expect(name.hasSuffix(".m4a"))
+            #expect(UUID(uuidString: String(name.dropLast(4))) != nil)
+        }
+
+        try addCopy(store, Self.dev, recording: Self.r1, audio: names[0])
+        try addCopy(store, Self.dev, zone: zone2, recording: Self.r1, audio: names[1])
+        // An older copy that shares a name with another (counted all the same).
+        try addCopy(store, Self.prod, recording: Self.r1, audio: names[1])
+        #expect(try store.releaseAudio(copyKey: k1) == names[0])
+        let released = try #require(try store.copy(key: k1))
+        #expect(released.audioFileName == nil && !released.audioInCloud && released.audioSHA256 == nil)
+        #expect(try store.releaseAudio(copyKey: k1) == nil)
+        #expect(try store.releaseAudio(copyKey: k2) == nil)       // the prod copy still names it
+        #expect(try store.releaseAudio(copyKey: k3) == names[1])
+        #expect(try store.releaseAudio(copyKey: "missing") == nil)
     }
 
     /// At launch the scratch folders are emptied and a `SharedAudio/` file goes only when no copy of any pair names
@@ -141,8 +242,9 @@ struct SharingStoreTests {
     // MARK: Owner
 
     /// What a zone holds: a record seen or written, a tombstone naming its last writer when it is deleted, a record
-    /// seen again clearing it; a complete fetch from nil drops the live rows it did not list and keeps tombstones;
-    /// contested writes count; a deleted zone takes its rows with it, in this pair only.
+    /// seen again clearing it; a complete fetch from nil turns the live rows it did not list into tombstones (as a
+    /// feed deletion does) and keeps tombstones; contested writes count; a deleted zone takes its rows with it, in
+    /// this pair only.
     @Test func ownedCopiesTombstonesAndServerTruth() throws {
         let store = try makeStore()
         let r1 = "xr.\(Self.r1.uuidString)", r2 = "xr.\(Self.r2.uuidString)", a2 = "xa.\(Self.r2.uuidString)"
@@ -173,10 +275,19 @@ struct SharingStoreTests {
         #expect(try store.bumpContested(Self.dev, zoneName: Self.zone, recordName: r1) == 1)
         #expect(try store.bumpContested(Self.dev, zoneName: Self.zone, recordName: r1) == 2)
 
-        // A complete fetch from nil listed info and r2 only: r1 goes, the a2 tombstone stays.
+        // A complete fetch from nil listed info and r2 only: r1 becomes a tombstone naming its last writer (another
+        // device removed it), the a2 tombstone stays as it was.
         try store.dropOwnedCopies(Self.dev, zoneName: Self.zone, keeping: ["info", r2])
-        #expect(try store.ownedCopies(Self.dev, zoneName: Self.zone).map(\.recordName) == [a2, "info", r2].sorted())
+        rows = Dictionary(uniqueKeysWithValues: try store.ownedCopies(Self.dev, zoneName: Self.zone).map { ($0.recordName, $0) })
+        #expect(rows.keys.sorted() == [a2, "info", r1, r2].sorted())
+        #expect(rows[r1]?.isTombstone == true)
+        #expect(rows[r1]?.deletedBy == "wA")
+        #expect(rows[r1]?.deletedAt == Self.now)
+        #expect(rows[r1]?.contested == 2)
+        #expect(rows["info"]?.isTombstone == false && rows[r2]?.isTombstone == false)
+        #expect(rows[a2]?.isTombstone == true && rows[a2]?.deletedBy == nil)
         #expect(try store.ownedCopies(Self.prod, zoneName: Self.zone).map(\.recordName) == [r1])
+        #expect(try store.ownedCopies(Self.prod, zoneName: Self.zone).first?.isTombstone == false)
 
         try store.updateOwnedZone(Self.dev, zoneName: Self.zone) { $0.problemRaw = OwnedZoneProblem.changedOutside.rawValue }
         #expect(try store.ownedZone(Self.dev, zoneName: Self.zone)?.problem == .changedOutside)
@@ -191,14 +302,52 @@ struct SharingStoreTests {
         #expect(try store.ownedCopies(Self.prod, zoneName: Self.zone).count == 1)
     }
 
+    /// The contested cap counts per launch: within a launch the count survives a write being recorded again, and the
+    /// launch clean-up sets every pair's counts back to 0, so a record contested twice once is written again later.
+    @Test func theContestedCountStartsAtZeroEachLaunch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sharing-contested-\(UUID().uuidString)",
+                                                                                 isDirectory: true)
+        let paths = AppPaths(root: root)
+        try paths.prepare()
+        try paths.prepareSharing()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let r1 = "xr.\(Self.r1.uuidString)"
+        do {
+            let store = SharingStore(container: try SharingContainerFactory.make(inMemory: false, url: paths.sharingStoreURL),
+                                     clock: .frozen(Self.now))
+            try store.recordOwnedCopy(Self.dev, zoneName: Self.zone, recordName: r1, contentHash: "h1", writer: "wA", pv: 1)
+            try store.recordOwnedCopy(Self.prod, zoneName: Self.zone, recordName: r1, contentHash: "h1", writer: "wA", pv: 1)
+            #expect(try store.bumpContested(Self.dev, zoneName: Self.zone, recordName: r1) == 1)
+            try store.recordOwnedCopy(Self.dev, zoneName: Self.zone, recordName: r1, contentHash: "h2", writer: "wB", pv: 1)
+            #expect(try store.bumpContested(Self.dev, zoneName: Self.zone, recordName: r1) == 2)
+            #expect(try store.bumpContested(Self.prod, zoneName: Self.zone, recordName: r1) == 1)
+        }
+        // The next launch: the store is opened again and cleaned up before the first pass.
+        let store = SharingStore(container: try SharingContainerFactory.make(inMemory: false, url: paths.sharingStoreURL),
+                                 clock: .frozen(Self.now))
+        #expect(try store.ownedCopies(Self.dev, zoneName: Self.zone).first?.contested == 2)
+        store.launchCleanUp(paths: paths)
+        #expect(try store.ownedCopies(Self.dev, zoneName: Self.zone).first?.contested == 0)
+        #expect(try store.ownedCopies(Self.prod, zoneName: Self.zone).first?.contested == 0)
+        #expect(try store.ownedCopies(Self.dev, zoneName: Self.zone).first?.contentHash == "h2")
+        #expect(try store.bumpContested(Self.dev, zoneName: Self.zone, recordName: r1) == 1)
+        #expect(try store.resetContested() == 1)
+        #expect(try store.resetContested() == 0)
+    }
+
     // MARK: Recipient
 
-    /// A copy is made unseen and received now, edited in place under one key, and its level and speakers read back.
+    /// A copy is made unseen and received now, edited in place under one key (`updatedAt` moves, `receivedAt` stays),
+    /// an edit that changes nothing leaves `updatedAt` alone, and its level and speakers read back.
     @Test func aCopyIsMadeOnceAndEditedInPlace() throws {
-        let store = try makeStore()
+        let clock = TestClock()
+        let t0 = clock.date
+        let store = SharingStore(container: try SharingContainerFactory.make(inMemory: true, url: nil), clock: clock.appClock)
         let speakers = [SharedSpeaker(key: "S1", ordinal: 1, colourSlot: 0, name: "Sam", auto: false)]
         let key = try store.updateCopy(Self.dev, ownerKey: Self.owner, zoneName: Self.zone, recordingID: Self.r1,
                                        level: .summary, createdAt: Self.now, duration: 20, contentHash: "h1") { _ in }
+        clock.advance(60)
+        let t1 = clock.date
         let again = try store.updateCopy(Self.dev, ownerKey: Self.owner, zoneName: Self.zone, recordingID: Self.r1,
                                          level: .summary, createdAt: Self.now, duration: 20, contentHash: "h1") {
             $0.levelRaw = ShareLevel.transcript.rawValue
@@ -208,8 +357,16 @@ struct SharingStoreTests {
         #expect(key == again)
         let copy = try #require(try store.copy(key: key))
         #expect(copy.isUnseen)
-        #expect(copy.receivedAt == Self.now)
-        #expect(copy.updatedAt == Self.now)
+        #expect(copy.receivedAt == t0)
+        #expect(copy.updatedAt == t1)
+        // The same values again (a page fetched twice) change nothing.
+        clock.advance(60)
+        try store.updateCopy(Self.dev, ownerKey: Self.owner, zoneName: Self.zone, recordingID: Self.r1,
+                             level: .summary, createdAt: Self.now, duration: 20, contentHash: "h1") {
+            if $0.contentHash != "h2" { $0.contentHash = "h2" }
+        }
+        #expect(copy.updatedAt == t1)
+        #expect(copy.isUnseen)
         #expect(copy.level == .transcript)
         #expect(copy.speakers == speakers)
         #expect(copy.contentHash == "h2")

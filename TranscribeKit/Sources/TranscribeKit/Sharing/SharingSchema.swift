@@ -55,7 +55,8 @@ public enum SharingSchemaV1: VersionedSchema {
         /// A tombstone: the record was deleted on the server; `deletedBy` is the last writer it had.
         public var deletedBy: String?
         public var deletedAt: Date?
-        /// Contested writes of this record in this launch's passes (the cap is 2).
+        /// Contested writes of this record in this launch's passes (the cap is 2). Stored so every pass of a launch
+        /// sees it, and set back to 0 at every launch (`SharingStore.resetContested`, from `launchCleanUp`).
         public var contested: Int
 
         public init(key: String, accountHash: String, environment: String, zoneName: String, recordName: String,
@@ -124,7 +125,8 @@ public enum SharingSchemaV1: VersionedSchema {
         public var newerFormat: Bool
         /// `xa.` exists on the server.
         public var audioInCloud: Bool
-        /// `SharedAudio/<file>` once downloaded; nil = not here.
+        /// `SharedAudio/<file>` once downloaded (`SharingStore.audioFileName(copyKey:)`, one file per copy); nil = not
+        /// here.
         public var audioFileName: String?
         public var audioBytes: Int64
         public var audioSHA256: String?

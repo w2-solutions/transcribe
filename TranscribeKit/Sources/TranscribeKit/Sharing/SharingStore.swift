@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import os
 import SwiftData
@@ -31,21 +32,28 @@ public struct SharedRecordingRef: Hashable, Sendable {
     public init(ownerKey: String, recordingID: UUID) { self.ownerKey = ownerKey; self.recordingID = recordingID }
 }
 
-/// What removing copies leaves for the caller to do, outside this store.
+/// A removal worked out before anything is deleted (`SharingStore.planSenderRemoval`, `planCopyRemoval`). The caller
+/// deletes each orphaned `ReceivedSummary` in `Library.store` first, then `commit`s the removal in the same
+/// `Sharing.store` save as the page's token (`inOneSave`), then deletes the freed files. An interruption before the
+/// commit leaves the copies and the token as they were, so the next fetch brings the same signal and plans the same
+/// removal again; one after it leaves only files, which the launch clean-up deletes.
 public struct SharedRemoval: Equatable, Sendable {
-    /// The keys of the copies removed.
+    /// The keys of the copies to remove.
     public var copyKeys: [String] = []
-    /// (owner, recording) pairs this account and environment no longer has a copy of, through any zone: their
-    /// `ReceivedSummary` goes (`LibraryStore.deleteReceivedSummary`).
+    /// The sender row to remove with them (a whole zone went), if there is one.
+    public var senderKey: String?
+    /// (owner, recording) pairs no copy is left of, through any zone, in any (account, environment) pair: their
+    /// `ReceivedSummary` goes (`LibraryStore.deleteReceivedSummary`). `Library.store` has no account or environment, so
+    /// a summary a hidden pair still has a copy of stays until that pair's own removal.
     public var orphanedRecordings: [SharedRecordingRef] = []
-    /// `SharedAudio/` files that no copy of any pair names any more: delete them.
+    /// `SharedAudio/` files that no copy of any pair names once these copies go: delete them after the commit.
     public var freedAudioFiles: [String] = []
 
-    public var isEmpty: Bool { copyKeys.isEmpty }
+    public var isEmpty: Bool { copyKeys.isEmpty && senderKey == nil }
 }
 
 /// The single writer of `Sharing.store` (`SharingSchemaV1`). Every method is one transaction with at most one save, on
-/// the main actor, like `LibraryStore`. It holds caches and copies only: the coordinators decide what to fetch, write
+/// the main actor, like `LibraryStore`; inside `inOneSave` the calls share one save (a fetched page and its token). It holds caches and copies only: the coordinators decide what to fetch, write
 /// and remove (only on an explicit server signal); this store keeps rows per (account, environment) and never deletes
 /// another pair's.
 @MainActor
@@ -63,8 +71,30 @@ public final class SharingStore {
         self.clock = clock
     }
 
+    /// Open `inOneSave` calls: while above 0, methods leave their changes for the outermost call to save.
+    private var batchDepth = 0
+
     private func saveIfChanged() throws {
-        if context.hasChanges { try context.save() }
+        if batchDepth == 0, context.hasChanges { try context.save() }
+    }
+
+    /// Runs `body` with every store call in it sharing one save, made at the end (`sharing.md`: each page applied and
+    /// its token saved in one `Sharing.store` save). If `body` or the save throws, every change in it is rolled back.
+    public func inOneSave<T>(_ body: () throws -> T) throws -> T {
+        batchDepth += 1
+        let value: T
+        do {
+            value = try body()
+        } catch {
+            batchDepth -= 1
+            if batchDepth == 0 { context.rollback() }
+            throw error
+        }
+        batchDepth -= 1
+        if batchDepth == 0 {
+            do { try saveIfChanged() } catch { context.rollback(); throw error }
+        }
+        return value
     }
 
     // MARK: Install
@@ -74,7 +104,7 @@ public final class SharingStore {
         if let row = try context.fetch(FetchDescriptor<SharingInstall>()).first { return row.writerSalt }
         let salt = UUID().uuidString + UUID().uuidString
         context.insert(SharingInstall(writerSalt: salt))
-        try context.save()
+        try saveIfChanged()
         return salt
     }
 
@@ -130,7 +160,8 @@ public final class SharingStore {
     }
 
     /// A record is on the server as given (an owned fetch saw it, or this device wrote it): the row is made or
-    /// updated, and a tombstone is cleared. The contested count is kept.
+    /// updated, and a tombstone is cleared. The contested count is kept (it counts this launch's contested writes;
+    /// `resetContested` clears it at launch).
     public func recordOwnedCopy(_ scope: SharingScope, zoneName: String, recordName: String, contentHash: String,
                                 writer: String, pv: Int) throws {
         if let row = try ownedCopy(scope, zoneName: zoneName, recordName: recordName) {
@@ -163,10 +194,14 @@ public final class SharingStore {
         try saveIfChanged()
     }
 
-    /// A complete fetch from nil is server truth: every live row it did not list goes (tombstones stay).
+    /// A complete fetch from nil is server truth: every live row it did not list was deleted on the server and becomes
+    /// a tombstone (`deletedBy` its last writer), as a deletion in the feed does, so a create where another device
+    /// removed the record stays contested whichever kind of fetch saw the removal. Tombstones stay.
     public func dropOwnedCopies(_ scope: SharingScope, zoneName: String, keeping listed: Set<String>) throws {
+        let now = clock.now
         for row in try ownedCopies(scope, zoneName: zoneName) where !row.isTombstone && !listed.contains(row.recordName) {
-            context.delete(row)
+            row.deletedBy = row.writer
+            row.deletedAt = now
         }
         try saveIfChanged()
     }
@@ -184,8 +219,18 @@ public final class SharingStore {
             context.insert(row)
         }
         row.contested += 1
-        try context.save()
+        try saveIfChanged()
         return row.contested
+    }
+
+    /// Sets every row's contested count back to 0, in every pair (the cap counts per launch: `sharing.md` step 4).
+    /// Called by `launchCleanUp`, before the first pass. Returns how many rows it reset.
+    @discardableResult
+    public func resetContested() throws -> Int {
+        let rows = try context.fetch(FetchDescriptor<OwnedCopy>(predicate: #Predicate { $0.contested != 0 }))
+        for row in rows { row.contested = 0 }
+        try saveIfChanged()
+        return rows.count
     }
 
     // MARK: Recipient: the shared database
@@ -238,11 +283,13 @@ public final class SharingStore {
         try saveIfChanged()
     }
 
-    /// Removes the sender and every copy from their zone (the zone was deleted in the shared database, the share was
-    /// revoked, or the user stopped receiving). Only for an explicit server signal.
-    public func removeSender(_ scope: SharingScope, ownerKey: String, zoneName: String) throws -> SharedRemoval {
-        if let row = try sender(scope, ownerKey: ownerKey, zoneName: zoneName) { context.delete(row) }
-        return try remove(try copies(scope, ownerKey: ownerKey, zoneName: zoneName), scope: scope)
+    /// Plans removing the sender and every copy from their zone (the zone was deleted in the shared database, the share
+    /// was revoked, or the user stopped receiving). Only for an explicit server signal. Deletes nothing: see
+    /// `SharedRemoval` for the order, then `commit`.
+    public func planSenderRemoval(_ scope: SharingScope, ownerKey: String, zoneName: String) throws -> SharedRemoval {
+        var removal = try plan(try copies(scope, ownerKey: ownerKey, zoneName: zoneName))
+        removal.senderKey = try sender(scope, ownerKey: ownerKey, zoneName: zoneName)?.key
+        return removal
     }
 
     // MARK: Recipient: copies
@@ -302,28 +349,79 @@ public final class SharingStore {
         return key
     }
 
-    /// Removes copies of `recordingIDs` from one owner's zone (their `xr.` was deleted on the server, or a complete
-    /// fetch from nil no longer lists them). Only for an explicit server signal.
-    public func removeCopies(_ scope: SharingScope, ownerKey: String, zoneName: String,
-                             recordingIDs: Set<UUID>) throws -> SharedRemoval {
-        let rows = try copies(scope, ownerKey: ownerKey, zoneName: zoneName).filter { recordingIDs.contains($0.recordingID) }
-        return try remove(rows, scope: scope)
+    /// Plans removing the copies of `recordingIDs` from one owner's zone (their `xr.` was deleted on the server, or a
+    /// complete fetch from nil no longer lists them). Only for an explicit server signal. Deletes nothing: see
+    /// `SharedRemoval` for the order, then `commit`.
+    public func planCopyRemoval(_ scope: SharingScope, ownerKey: String, zoneName: String,
+                                recordingIDs: Set<UUID>) throws -> SharedRemoval {
+        try plan(try copies(scope, ownerKey: ownerKey, zoneName: zoneName).filter { recordingIDs.contains($0.recordingID) })
     }
 
-    /// Deletes the rows in one save and works out what goes with them: the (owner, recording) pairs this pair has no
-    /// copy of any more through any zone, and the audio files no copy of any pair still names.
-    private func remove(_ rows: [SharedCopy], scope: SharingScope) throws -> SharedRemoval {
+    /// What removing `rows` leaves to do: the (owner, recording) pairs no other copy of any pair names, and the audio
+    /// files no other copy of any pair names. Reads only.
+    private func plan(_ rows: [SharedCopy]) throws -> SharedRemoval {
         var removal = SharedRemoval()
+        let going = Set(rows.map(\.key))
+        removal.copyKeys = going.sorted()
         let refs = Set(rows.map { SharedRecordingRef(ownerKey: $0.ownerKey, recordingID: $0.recordingID) })
         let files = Set(rows.compactMap(\.audioFileName))
-        removal.copyKeys = rows.map(\.key).sorted()
-        for row in rows { context.delete(row) }
-        try saveIfChanged()
-        let left = Set(try copies(scope).map { SharedRecordingRef(ownerKey: $0.ownerKey, recordingID: $0.recordingID) })
+        var left = Set<SharedRecordingRef>(), named = Set<String>()
+        for copy in try context.fetch(FetchDescriptor<SharedCopy>()) where !going.contains(copy.key) {
+            left.insert(SharedRecordingRef(ownerKey: copy.ownerKey, recordingID: copy.recordingID))
+            if let file = copy.audioFileName { named.insert(file) }
+        }
         removal.orphanedRecordings = refs.subtracting(left)
             .sorted { ($0.ownerKey, $0.recordingID.uuidString) < ($1.ownerKey, $1.recordingID.uuidString) }
-        removal.freedAudioFiles = files.subtracting(try audioFileNamesInUse()).sorted()
+        removal.freedAudioFiles = files.subtracting(named).sorted()
         return removal
+    }
+
+    /// Deletes a planned removal's copies and sender (one save, or the enclosing `inOneSave`'s). Rows already gone are
+    /// skipped, so committing again changes nothing.
+    public func commit(_ removal: SharedRemoval) throws {
+        for key in removal.copyKeys { if let row = try copy(key: key) { context.delete(row) } }
+        if let key = removal.senderKey,
+           let row = try context.fetch(FetchDescriptor<SharedSender>(predicate: #Predicate { $0.key == key })).first {
+            context.delete(row)
+        }
+        try saveIfChanged()
+    }
+
+    // MARK: Recipient: audio
+
+    nonisolated static let audioFileNamespace = "ai.w2solutions.transcribe.shared-audio:"
+
+    /// The `SharedAudio/` file name of a copy's audio, `<derived UUID>.m4a`: one file per copy, so two copies of one
+    /// recording (two zones, or another pair) never share or overwrite a file. Derived from the copy key like
+    /// `ReceivedSummaryID`; logs show only the name.
+    public nonisolated static func audioFileName(copyKey: String) -> String {
+        var bytes = Array(SHA256.hash(data: Data((audioFileNamespace + copyKey).utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x80   // version 8
+        bytes[8] = (bytes[8] & 0x3F) | 0x80   // RFC 9562 variant
+        let id = UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                             bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+        return "\(id.uuidString).m4a"
+    }
+
+    /// The copy has no audio any more (a level drop below audio, or its `xa.` deleted on the server): its audio fields
+    /// are cleared, and its file is returned for the caller to delete (after the save) only when no other copy of any
+    /// pair names it. Every delete of a `SharedAudio/` file goes through this, a removal's `freedAudioFiles`, or
+    /// `launchCleanUp`.
+    @discardableResult
+    public func releaseAudio(copyKey: String) throws -> String? {
+        guard let row = try copy(key: copyKey) else { return nil }
+        let file = row.audioFileName
+        if row.audioFileName != nil { row.audioFileName = nil }
+        if row.audioInCloud { row.audioInCloud = false }
+        if row.audioBytes != 0 { row.audioBytes = 0 }
+        if row.audioSHA256 != nil { row.audioSHA256 = nil }
+        if row.audioFormat != nil { row.audioFormat = nil }
+        if context.hasChanges, row.updatedAt != clock.now { row.updatedAt = clock.now }
+        try saveIfChanged()
+        guard let file else { return nil }
+        var d = FetchDescriptor<SharedCopy>(predicate: #Predicate { $0.audioFileName == file })
+        d.fetchLimit = 1
+        return try context.fetch(d).isEmpty ? file : nil
     }
 
     // MARK: Files
@@ -335,12 +433,16 @@ public final class SharingStore {
         return Set(try context.fetch(d).compactMap(\.audioFileName))
     }
 
-    /// At launch, before any transfer starts: empties the scratch folders and deletes the `SharedAudio/` files that no
-    /// copy of any pair names (a download that ended between its move and its save). A file a hidden pair's copy
-    /// names is kept. Returns the shared audio files deleted.
+    /// At launch, before any transfer or pass starts: empties the scratch folders, deletes the `SharedAudio/` files that
+    /// no copy of any pair names (a download that ended between its move and its save, or a removal committed before
+    /// its files went), and resets the contested counts (`resetContested`). A file a hidden pair's copy names is kept.
+    /// Returns the shared audio files deleted.
     @discardableResult
     public func launchCleanUp(paths: AppPaths) -> [String] {
         paths.clearSharingScratch()
+        do { try resetContested() } catch {
+            Self.log.error("Could not reset the contested counts: \(error.localizedDescription, privacy: .public)")
+        }
         guard let inUse = try? audioFileNamesInUse() else { return [] }
         let fm = FileManager.default
         var deleted: [String] = []

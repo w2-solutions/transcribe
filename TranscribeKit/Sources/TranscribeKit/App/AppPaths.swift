@@ -25,9 +25,10 @@ public struct AppPaths: Sendable {
     /// Sharing's own store (`SharingSchemaV1`, `sharing.md`): the owner's zone caches and the recipient's copies. Never
     /// `Library.store`; excluded from backups (`SharingContainerFactory`).
     public var sharingStoreURL: URL { root.appendingPathComponent("Sharing.store") }
-    /// The recipient's downloaded shared audio (`<recording id>.m4a`). Outside `Audio/`, so the library's orphan sweep
-    /// never sees it; a file goes only when no `SharedCopy` of any account names it, or on a server signal. Excluded
-    /// from backups (a restore must not bring back a withdrawn copy).
+    /// The recipient's downloaded shared audio, one file per copy (`SharingStore.audioFileName(copyKey:)`, a derived
+    /// `<UUID>.m4a`). Outside `Audio/`, so the library's orphan sweep never sees it; a file goes only when no
+    /// `SharedCopy` of any pair names it (`SharingStore.releaseAudio`, a removal's `freedAudioFiles`, `launchCleanUp`).
+    /// Excluded from backups (a restore must not bring back a withdrawn copy).
     public var sharedAudioDirectory: URL { root.appendingPathComponent("SharedAudio", isDirectory: true) }
     /// Shared audio downloads in progress. Scratch: emptied at launch, never backed up.
     public var sharedIncomingDirectory: URL { root.appendingPathComponent("SharedIncoming", isDirectory: true) }

@@ -52,6 +52,13 @@ struct SharingSchemaTests {
             salt = try store.writerSalt()
             try store.updateSender(SharingScope(accountHash: "acct", environment: "Production"), ownerKey: "owner",
                                    zoneName: "Share-X") { $0.senderName = "Sam" }
+            // Within the first session, after its writes: SQLite's `-wal` and `-shm` exist and are excluded too
+            // (made when the store opened, before the exclusion ran), so a backup taken now holds no copy.
+            for suffix in ["", "-wal", "-shm"] {
+                let file = URL(fileURLWithPath: url.path + suffix)
+                #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent)")
+                #expect((try? excludedFromBackup(file)) == true, "\(file.lastPathComponent)")
+            }
         }
         let marker = SharingContainerFactory.markerURL(storeURL: url)
         #expect(try String(contentsOf: marker, encoding: .utf8) == "1.0.0\n")
