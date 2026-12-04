@@ -208,7 +208,11 @@ struct CopyControl: View {
         } primaryAction: {
             onCopy(.withSpeakersAndTimes)
         }
+        #if os(iOS)
+        // The Mac shows the menu arrow (a click on the body copies, the arrow opens the menu): with it hidden the menu
+        // opened only on a press and hold, which nothing on screen suggests (F2, 2026-12-04).
         .menuIndicator(.hidden)
+        #endif
         .help(Self.title("Copy with speakers and times", mac: "Copy with Speakers and Times (⇧⌘C)"))
         .accessibilityLabel("Copy transcript")
         .accessibilityIdentifier(AX.Transcript.copyButton)

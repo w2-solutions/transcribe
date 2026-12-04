@@ -112,7 +112,7 @@ final class MacCopyTests: FlowTestCase {
         assertToast(app, "Copied as text")
 
         marker = markPasteboard()
-        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        app.openPrimaryActionMenu(AX.Transcript.copyButton)
         let export = app.menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@",
                                                         AX.Transcript.CopyMenu.export, "Export…")).firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 5), "The Copy menu offers Export…")

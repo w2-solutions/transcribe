@@ -134,13 +134,23 @@ extension XCUIApplication {
         waitFor(AX.Voices.waiting(0), file: file, line: line)
     }
 
-    /// Opens the menu of a `Menu(primaryAction:)` (the transcript's Copy): a click runs the primary action, so the
-    /// menu opens on a long press. Then chooses the item by identifier or, as macOS menus may not carry identifiers, by
-    /// title. The record key's menu is not one of these since round 2: use `openRecordMenu()`.
+    /// Opens the menu of a `Menu(primaryAction:)` (the transcript's Copy), then chooses the item by identifier or, as
+    /// macOS menus may not carry identifiers, by title. The record key's menu is not one of these since round 2: use
+    /// `openRecordMenu()`.
     @MainActor func chooseFromMenu(_ menuID: String, item title: String, id itemID: String? = nil,
                                    file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(menuID, file: file, line: line).press(forDuration: 1.0)
+        openPrimaryActionMenu(menuID, file: file, line: line)
         chooseMenuItem(title, id: itemID, file: file, line: line)
+    }
+
+    /// Opens the menu of a `Menu(primaryAction:)` by its arrow. On the Mac it is a split button (`PopUpButton`): a
+    /// `Button` child runs the primary action and a `MenuButton` child, the arrow, opens the menu. A press and hold
+    /// on the button never opened it under XCUITest (first Mac run, 2026-12-04), and the Copy control hid its arrow
+    /// until F2.
+    @MainActor func openPrimaryActionMenu(_ menuID: String, file: StaticString = #filePath, line: UInt = #line) {
+        let arrow = waitFor(menuID, file: file, line: line).menuButtons.firstMatch
+        XCTAssertTrue(arrow.waitForExistence(timeout: 5), "\(menuID) has no menu arrow", file: file, line: line)
+        arrow.click()
     }
 
     /// Opens the record key's menu (round 2, D6: the key floats at the foot of the list column): its chevron
