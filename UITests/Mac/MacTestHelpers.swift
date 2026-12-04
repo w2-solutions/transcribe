@@ -147,6 +147,14 @@ extension XCUIApplication {
     /// `Button` child runs the primary action and a `MenuButton` child, the arrow, opens the menu. A press and hold
     /// on the button never opened it under XCUITest (first Mac run, 2026-12-04), and the Copy control hid its arrow
     /// until F2.
+    /// The body of a `Menu(primaryAction:)` split button (its `Button` child), which runs the primary action. Its
+    /// arrow, the `MenuButton` beside it, opens the menu, and the split button's centre is the line between the two.
+    @MainActor func primaryActionButton(_ menuID: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let body = waitFor(menuID, file: file, line: line).buttons.firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5), "\(menuID) has no button", file: file, line: line)
+        return body
+    }
+
     @MainActor func openPrimaryActionMenu(_ menuID: String, file: StaticString = #filePath, line: UInt = #line) {
         let arrow = waitFor(menuID, file: file, line: line).menuButtons.firstMatch
         XCTAssertTrue(arrow.waitForExistence(timeout: 5), "\(menuID) has no menu arrow", file: file, line: line)
