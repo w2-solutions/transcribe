@@ -16,7 +16,7 @@ import AppKit
 ///   (`registerCKShare(_:container:allowedSharingOptions:)`: specified recipients only, read-only).
 /// - The outcome: `stoppedSharing` if the owner stopped sharing, else `saved` if the share was saved (people added or
 ///   changed), else `failed` if a save failed, else `cancelled`. A handle without a `CKShare` (a fake) is `failed`:
-///   fake and UI-test runs use an in-app sheet instead (`sharing-ui.md`).
+///   UI-test runs with a fake sharing scenario use an in-app sheet instead (`sharing-ui.md`).
 /// - Logs nothing: participants and links are personal.
 @MainActor public final class CloudSharingPresenter {
     public nonisolated let containerIdentifier: String

@@ -195,6 +195,46 @@ struct SharingIndexTests {
         #expect(!(try SharingIndex.read(h.store)).sharesAudio)
     }
 
+    /// A tag's Not shared that removes some copies while others drop to the person's own lower rule names both: the
+    /// removed copies and what the kept ones lose (second review). And the level menu's decision: a raise applies, a
+    /// lowering that drops nothing applies, one that drops something asks, and with no index a lowering is refused.
+    @Test func aTagRemovalAlsoNamesWhatTheKeptCopiesLose() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let jo = try h.store.createPerson(label: "Jo", senderName: "Liam")
+        let kim = try h.store.createPerson(label: "Kim", senderName: "Liam")
+        // Jo: Work (A and B) at audio, A also at summary on its own. Kim: Work at audio, A at transcript.
+        try h.store.setShare(personID: jo, target: .tag(ID.tagWork), level: .audio)
+        try h.store.setShare(personID: jo, target: .recording(ID.recordingA), level: .summary)
+        try h.store.setShare(personID: kim, target: .tag(ID.tagWork), level: .audio)
+        try h.store.setShare(personID: kim, target: .recording(ID.recordingA), level: .transcript)
+        let index = try SharingIndex.read(h.store)
+        let work = try #require(index.tags[ID.tagWork]?.name)
+        #expect(Set(index.affectedBy(setting: jo, target: .tag(ID.tagWork), to: nil)) == [
+            ShareLoss(personID: jo, name: "Jo", recordingID: ID.recordingA, from: .audio, to: .summary),
+            ShareLoss(personID: jo, name: "Jo", recordingID: ID.recordingB, from: .audio, to: nil),
+        ])
+        let joOff = try #require(ShareLevelPrompt.make(index: index, personID: jo, name: "Jo", target: .tag(ID.tagWork),
+                                                       title: work, to: nil))
+        #expect(joOff.removesCopies && joOff.title == "Stop sharing “\(work)” with Jo?")
+        #expect(joOff.message == "1 of the 2 recordings tagged \(work) is removed from Jo's devices. The other is still "
+                + "shared another way. Jo's copy of the other loses the transcript and audio.")
+        let kimOff = try #require(ShareLevelPrompt.make(index: index, personID: kim, name: "Kim", target: .tag(ID.tagWork),
+                                                        title: work, to: nil))
+        #expect(kimOff.message == "1 of the 2 recordings tagged \(work) is removed from Kim's devices. The other is still "
+                + "shared another way. Kim's copy of the other loses the audio.")
+
+        func decide(_ index: SharingIndex?, _ target: ShareTarget, from: ShareLevel, to: ShareLevel?) -> ShareLevelPrompt.Decision {
+            ShareLevelPrompt.decide(index: index, personID: jo, name: "Jo", target: target, title: work, from: from, to: to)
+        }
+        #expect(decide(index, .recording(ID.recordingA), from: .summary, to: .audio) == .apply)
+        #expect(decide(nil, .recording(ID.recordingA), from: .summary, to: .transcript) == .apply, "a raise needs no index")
+        #expect(decide(index, .recording(ID.recordingA), from: .summary, to: nil) == .apply, "Work keeps A at audio")
+        #expect(decide(index, .tag(ID.tagWork), from: .audio, to: nil) == .ask(joOff))
+        #expect(decide(nil, .tag(ID.tagWork), from: .audio, to: nil) == .refuse, "never removes without asking")
+        #expect(decide(nil, .tag(ID.tagWork), from: .audio, to: .summary) == .refuse)
+    }
+
     /// The person rows' status: not invited without a share or a participant, invited while pending, accepted, and
     /// paused with sync off or a share changed outside Transcribe.
     @Test func personStatus() {

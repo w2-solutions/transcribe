@@ -379,6 +379,14 @@ extension SyncSuites {
             let f = try await F.make()
             defer { f.cleanup() }
             try await shareWork(f)
+            // B has seen the zone (its cache holds r1's copy). Without this the test raced: B's passes during
+            // `shareWork` may read the participants before A's invitation and not look again for an hour, and then
+            // B's first fetch of the zone, from nil, reports no deletions, so it could not see A's removal at all.
+            f.b.sharing.participantsDue.insert(f.sam)
+            await f.b.sharing.drain()
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            #expect(try f.b.sharingStore!.ownedCopies(scope, zoneName: f.zone).contains { $0.recordName == f.xr(f.r1) },
+                    "B knows r1's copy before it goes stale")
             // B's pass refreshes, then (while it reads the participants) A's user untags r1 and A removes its copy.
             // B's projection still has r1, and its fetch shows the copy removed by another device: contested. The
             // recompute after a second refresh no longer wants it.

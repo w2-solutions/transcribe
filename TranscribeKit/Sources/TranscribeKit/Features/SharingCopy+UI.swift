@@ -190,16 +190,37 @@ public struct SharingCopy: Sendable, Equatable {
         return shareLessMessage(name, losesAudio: lowered.contains { $0.from == .audio },
                                 losesTranscript: lowered.contains { $0.to == .summary })
     }
+    /// After a tag's Not shared removes some copies, what the copies it keeps lose through their own lower rules:
+    /// "Sam's copy of the other loses the audio.", "Sam's copies of the others lose the transcript.", "Sam's copy of one
+    /// of them loses the audio.", "Sam's copies of 2 of them lose the transcript and audio." `kept`: how many of the
+    /// tag's recordings stay shared. Nil when none of them loses anything.
+    public static func othersLoseMessage(_ name: String, losses: [ShareLoss], kept: Int) -> String? {
+        let lowered = losses.compactMap { l in l.to.map { (from: l.from, to: $0) } }.filter { $0.to < $0.from }
+        guard !lowered.isEmpty else { return nil }
+        let what = lostParts(losesAudio: lowered.contains { $0.from == .audio },
+                             losesTranscript: lowered.contains { $0.to == .summary })
+        let n = lowered.count
+        let whose = kept <= 1 ? "\(name)'s copy of the other loses"
+            : n >= kept ? "\(name)'s copies of the others lose"
+            : n == 1 ? "\(name)'s copy of one of them loses"
+            : "\(name)'s copies of \(n) of them lose"
+        return "\(whose) \(what)."
+    }
     private static func shareLessMessage(_ name: String, losesAudio: Bool, losesTranscript: Bool) -> String {
+        "\(name)'s copy loses \(lostParts(losesAudio: losesAudio, losesTranscript: losesTranscript))."
+    }
+    private static func lostParts(losesAudio: Bool, losesTranscript: Bool) -> String {
         switch (losesTranscript, losesAudio) {
-        case (true, true): "\(name)'s copy loses the transcript and audio."
-        case (true, false): "\(name)'s copy loses the transcript."
-        default: "\(name)'s copy loses the audio."
+        case (true, true): "the transcript and audio"
+        case (true, false): "the transcript"
+        default: "the audio"
         }
     }
     public static let shareLess = "Share Less"
-    /// A level change that could not be saved.
+    /// A level change that could not be saved, or whose effect could not be read to ask first.
     public static let couldntChangeLevel = "Couldn't change what you share. Try again."
+    /// "Your name as Sam sees it" could not be saved.
+    public static let couldntSaveName = "Couldn't save your name. Try again."
 
     // MARK: Untag, merge, delete and remove
 
@@ -360,6 +381,25 @@ public struct ShareLevelPrompt: Equatable, Sendable {
         self.title = title; self.message = message; self.confirm = confirm; self.removesCopies = removesCopies
     }
 
+    /// What the level menu does with a pick: apply it at once, ask first, or refuse.
+    public enum Decision: Equatable, Sendable {
+        case apply
+        case ask(ShareLevelPrompt)
+        /// The index could not be read, so what the person would lose is unknown: nothing changes and the detail says
+        /// `SharingCopy.couldntChangeLevel` (a removal never applies without asking).
+        case refuse
+    }
+
+    /// A raise (or the same level) applies at once: it never takes anything away. A lowering or Not shared asks when
+    /// the person loses something (`make`), applies at once when they lose nothing, and is refused when `index` is nil.
+    public static func decide(index: SharingIndex?, personID: UUID, name: String, target: ShareTarget, title: String,
+                              from: ShareLevel, to level: ShareLevel?) -> Decision {
+        if let level, level >= from { return .apply }
+        guard let index else { return .refuse }
+        return make(index: index, personID: personID, name: name, target: target, title: title, to: level)
+            .map(Decision.ask) ?? .apply
+    }
+
     /// - Parameters:
     ///   - title: the target as shown ("Weekly sync", "💼 Work").
     ///   - level: the level chosen (nil: Not shared).
@@ -386,9 +426,13 @@ public struct ShareLevelPrompt: Equatable, Sendable {
         case .tag(let tagID):
             if !removed.isEmpty {
                 let total = index.readyCount(taggedWith: tagID)
-                let message = removed.count >= total
+                var message = removed.count >= total
                     ? SharingCopy.unshareTagMessage(count: removed.count, tag: title, name)
                     : SharingCopy.unshareTagSomeMessage(count: removed.count, of: total, tag: title, name)
+                // Copies kept by the person's own lower rules lose part of what the tag gave: say that too.
+                if let rest = SharingCopy.othersLoseMessage(name, losses: losses, kept: total - removed.count) {
+                    message += " " + rest
+                }
                 return ShareLevelPrompt(title: SharingCopy.unshareTitle(title, name), message: message,
                                         confirm: SharingCopy.stopSharing, removesCopies: true)
             }

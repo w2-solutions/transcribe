@@ -82,7 +82,8 @@ final class SharingFlowTests: FlowTestCase {
 
     /// In Sam's detail a higher level applies at once, with no dialog; a lower one asks first, saying what Sam really
     /// loses (A at the audio level, with 💼 Work keeping it at the transcript level: only the audio), and changes the
-    /// value only after Share Less.
+    /// value only after Share Less. Not shared on A is a "share less" too, never "Stop sharing", since Work keeps it:
+    /// the view words its prompt from Sam's effective levels (`ShareLevelPrompt`), not from the rule's own drop.
     @MainActor func testLoweringAsksAndRaisingAppliesAtOnce() {
         let app = launchSharing("owner")
         Wait.value(app.waitFor(AX.Sharing.person(0)), equals: "Accepted", timeout: 30)
@@ -112,6 +113,19 @@ final class SharingFlowTests: FlowTestCase {
         Wait.value(app.element(AX.Sharing.PersonDetail.item(1)), equals: "Audio, transcript and summary", timeout: 10)
         XCTAssertFalse(app.staticTexts["Share less with Sam?"].exists, "a raise never asks")
         XCTAssertFalse(app.element(AX.Sharing.PersonDetail.lowerConfirm).exists)
+
+        // Not shared on A: Work keeps it at the transcript level, so only the audio goes ("Share less", never "Stop
+        // sharing"). After Share Less, A's own rule is gone and Work is Sam's only rule.
+        choose("none", "Not shared")
+        XCTAssertTrue(app.staticTexts["Share less with Sam?"].waitForExistence(timeout: 5), "Work keeps A: shared less")
+        XCTAssertTrue(app.staticTexts["Sam's copy loses the audio. Still shared through 💼 Work."].exists)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH 'Stop sharing'")).firstMatch.exists,
+                       "nothing is removed from Sam's devices")
+        let lessAgain = app.element(AX.Sharing.PersonDetail.lowerConfirm)
+        (lessAgain.waitForExistence(timeout: 3) ? lessAgain : app.buttons["Share Less"].firstMatch).press()
+        app.waitForGone(AX.Sharing.PersonDetail.item(1))
+        Wait.label(app.element(AX.Sharing.PersonDetail.item(0)), contains: "💼 Work")
+        Wait.value(app.element(AX.Sharing.PersonDetail.item(0)), equals: "Transcript and summary")
     }
 
     /// With sync off: the sync-needed and paused lines, Open iCloud Settings, Add Person… disabled, the people

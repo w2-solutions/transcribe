@@ -204,6 +204,9 @@ struct SharePersonDetailView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var senderName = ""
+    /// The name the field last took from the store: only an edit away from it is ever saved
+    /// (`ShareNameInput.senderNameSave`).
+    @State private var loadedName = ""
     @State private var isPreparing = false
     @State private var errorText: String?
     @State private var confirmingStop = false
@@ -336,8 +339,14 @@ struct SharePersonDetailView: View {
             Text(l.prompt.message)
         }
         .onDisappear { saveSenderName(owner) }
+        // A name changed on another device (or by this detail's save) replaces the field unless it holds an edit.
+        .onChange(of: person.senderName) { _, stored in
+            senderName = ShareNameInput.fieldAfterStoredChange(field: senderName, loaded: loadedName, stored: stored)
+            loadedName = stored
+        }
         .onAppear {
             senderName = person.senderName
+            loadedName = person.senderName
             if SharingNavigation.shared.inviteOnOpen == personID {
                 SharingNavigation.shared.inviteOnOpen = nil
                 invite(owner, name: name)
@@ -460,16 +469,15 @@ struct SharePersonDetailView: View {
 
     /// A change that takes nothing away from the person applies at once; one that does asks first, saying what the
     /// person really loses (`ShareLevelPrompt`, from their effective levels before and after, read now: another rule
-    /// may keep what this one gave).
+    /// may keep what this one gave). A lowering whose effect cannot be read (the index read failed) changes nothing.
     private func choose(_ owner: ShareOwnerCoordinator, target: ShareTarget, title: String, from: ShareLevel,
                         to: ShareLevel?, name: String) {
         guard to != from else { return }
-        if let index = owner.index(),
-           let prompt = ShareLevelPrompt.make(index: index, personID: personID, name: name, target: target,
-                                              title: title, to: to) {
-            lowering = Lowering(target: target, to: to, prompt: prompt)
-        } else {
-            apply(owner, target: target, level: to)
+        switch ShareLevelPrompt.decide(index: owner.index(), personID: personID, name: name, target: target,
+                                       title: title, from: from, to: to) {
+        case .apply: apply(owner, target: target, level: to)
+        case .ask(let prompt): lowering = Lowering(target: target, to: to, prompt: prompt)
+        case .refuse: errorText = SharingCopy.couldntChangeLevel
         }
     }
 
@@ -497,23 +505,30 @@ struct SharePersonDetailView: View {
 
     // MARK: Name and stopping
 
-    /// Saves "Your name as Sam sees it" when it changed: on Return, when the field loses focus and when the detail
-    /// closes. An emptied field goes back to the saved name (a sender name is never empty); one over 40 characters
-    /// says so and keeps the saved name.
+    /// Saves "Your name as Sam sees it" when the user edited it: on Return, when the field loses focus and when the
+    /// detail closes. A field still showing the name it was loaded with writes nothing, so it never puts back a name
+    /// changed on another device. An emptied field goes back to the saved name (a sender name is never empty); one
+    /// over 40 characters says so and keeps the saved name.
     private func saveSenderName(_ owner: ShareOwnerCoordinator) {
-        guard let stored = owner.person(personID)?.senderName, senderName != stored else { return }
-        switch ShareNameInput.problem(senderName) {
-        case .empty?:
-            senderName = stored
+        guard let stored = owner.person(personID)?.senderName else { return }
+        switch ShareNameInput.senderNameSave(field: senderName, loaded: loadedName, stored: stored) {
+        case .nothing:
+            return
+        case .revert(let name):
+            senderName = name
+            loadedName = name
             errorText = nil
-        case .tooLong?:
+        case .tooLong:
             errorText = SharingCopy.nameTooLong(LibraryStore.maxShareNameLength)
-        case nil:
+        case .save(let name):
             do {
-                try owner.setSenderName(personID: personID, senderName)
+                try owner.setSenderName(personID: personID, name)
+                let saved = owner.person(personID)?.senderName ?? name
+                senderName = saved
+                loadedName = saved
                 errorText = nil
             } catch {
-                errorText = SharingCopy.couldntChangeLevel
+                errorText = SharingCopy.couldntSaveName
             }
         }
     }

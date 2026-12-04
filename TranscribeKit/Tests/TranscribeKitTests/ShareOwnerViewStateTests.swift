@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import SwiftData
+import Synchronization
 import Testing
 import TranscribeCore
 @testable import TranscribeFakes
@@ -44,23 +46,30 @@ struct ShareOwnerViewStateTests {
     }
 
     /// A rule set through the store (as the Library's own screens will) and an untag are found by the flush
-    /// (`noteLocalChanges`), which recounts and redraws.
+    /// (`noteLocalChanges`), which recounts and redraws. Every round fails here (offline) and no pass runs, so only the
+    /// flush can recount: a settled round or a pass would mask it.
     @Test func localChangesThroughTheFlushRecount() async throws {
         let f = try await OwnerFixture.make()
         defer { f.cleanup() }
         let owner = f.a.sharing
+        owner.removing = true
+        await f.cloud.setNetworkDown(true)
+        var settledRounds = 0
+        f.a.sync.addRoundObserver { outcome in if outcome.settled { settledRounds += 1 } }
         let before = owner.revision
         try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .transcript)
-        await settle([f.a])
+        #expect(owner.peopleSharedWithCount == 0, "nothing recounts before the flush")
+        await f.a.sync.flushAndEnqueue()
         #expect(owner.peopleSharedWithCount == 1)
         #expect(owner.revision > before, "the index changed: the views redraw")
 
         let tagged = owner.revision
         try f.a.store.setTags(recordingID: f.r1, tagIDs: [])
         try f.a.store.setTags(recordingID: f.r2, tagIDs: [])
-        await settle([f.a])
+        await f.a.sync.flushAndEnqueue()
         #expect(owner.peopleSharedWithCount == 0, "nothing is tagged Work any more")
         #expect(owner.revision > tagged)
+        #expect(settledRounds == 0, "no settled round recounted")
     }
 
     /// A person and a rule made on the iPhone reach the Mac's coordinator through a sync round: its count and
@@ -99,9 +108,51 @@ struct ShareOwnerViewStateTests {
         #expect(mac.revision > shared)
         #expect(mac.index()?.targets(personID: f.sam).tags.isEmpty == true && mac.peopleSharedWithCount == 0)
 
+        // The person detail, the people list and the level menus observe `revision`, so a deletion elsewhere redraws
+        // them (and the detail dismisses).
+        let fired = Mutex((person: false, people: false, index: false))
+        withObservationTracking { _ = mac.person(priya) } onChange: { fired.withLock { $0.person = true } }
+        withObservationTracking { _ = mac.people() } onChange: { fired.withLock { $0.people = true } }
+        withObservationTracking { _ = mac.index() } onChange: { fired.withLock { $0.index = true } }
         try await f.a.sharing.stopSharing(personID: priya)
         await arrive()
+        #expect(fired.withLock { $0 } == (person: true, people: true, index: true))
         #expect(mac.person(priya) == nil, "the person detail closes when the person is deleted elsewhere")
+    }
+
+    /// "Your name as Sam sees it" open on the Mac while the iPhone changes it: closing the Mac's detail (or the field
+    /// losing focus) without an edit writes nothing, so the iPhone's name stays everywhere; the field takes the new
+    /// name; and an edit the user did make is still saved (second review).
+    @Test func anUneditedSenderNameNeverOverwritesAnotherDevicesChange() async throws {
+        let f = try await OwnerFixture.make()
+        defer { f.cleanup() }
+        let mac = f.b.sharing
+        // The Mac's detail opens: the field is loaded with the stored name.
+        let loaded = try #require(mac.person(f.sam)?.senderName)
+        #expect(loaded == "Liam")
+        var field = loaded
+
+        try f.a.sharing.setSenderName(personID: f.sam, "Liam W")
+        await settle([f.a])
+        await f.b.sync.remoteChangeNotified()
+        let stored = try #require(mac.person(f.sam)?.senderName)
+        #expect(stored == "Liam W")
+
+        // Closing before the field followed the change: nothing is saved.
+        #expect(ShareNameInput.senderNameSave(field: field, loaded: loaded, stored: stored) == .nothing)
+        // The field follows the change; closing then saves nothing either.
+        field = ShareNameInput.fieldAfterStoredChange(field: field, loaded: loaded, stored: stored)
+        #expect(field == "Liam W")
+        #expect(ShareNameInput.senderNameSave(field: field, loaded: stored, stored: stored) == .nothing)
+        await settle([f.a, f.b])
+        #expect(f.a.sharing.person(f.sam)?.senderName == "Liam W" && mac.person(f.sam)?.senderName == "Liam W")
+
+        // An edit in progress is kept when a change arrives, and saved.
+        #expect(ShareNameInput.fieldAfterStoredChange(field: "Liam Wynne", loaded: "Liam", stored: "Liam W") == "Liam Wynne")
+        #expect(ShareNameInput.senderNameSave(field: "Liam Wynne", loaded: "Liam W", stored: "Liam W") == .save("Liam Wynne"))
+        #expect(ShareNameInput.senderNameSave(field: "  ", loaded: "Liam W", stored: "Liam W") == .revert("Liam W"))
+        #expect(ShareNameInput.senderNameSave(field: String(repeating: "x", count: 41), loaded: "Liam W", stored: "Liam W")
+                == .tooLong)
     }
 
     /// A settled round with nothing new leaves `revision` alone (the views do not redraw every 60 s check).

@@ -14,7 +14,8 @@ import TranscribeFakes
 
 /// Shows the invitation UI for a person's share and says what the owner did there (`sharing-ui.md` "Invitations go
 /// through `ShareInvitePresenting`"): the system's (`CloudSharingPresenter`, in `TranscribeCloudKit`, so this file
-/// imports no CloudKit), or, in fake and UI-test runs, an in-app sheet (XCUITest cannot drive the system UI).
+/// imports no CloudKit), or, in UI-test runs with a fake sharing scenario, an in-app sheet (XCUITest cannot drive the
+/// system UI).
 @MainActor protocol ShareInvitePresenting {
     func present(_ handle: SystemShareHandle, personName: String) async -> InviteOutcome
 }
@@ -46,9 +47,10 @@ import TranscribeFakes
 }
 
 #if DEBUG
-/// The fake invitation (fake and UI-test runs with `TRANSCRIBE_SHARING`): an in-app sheet "Invite (test)" with Send
-/// Invite, Send and Accept and Cancel, which invites (and accepts for) the person's account in the fake cloud through
-/// the scenario's `FakeInviteDesk`, and reports `saved` or `cancelled` as the system UI would.
+/// The fake invitation (UI-test runs with `TRANSCRIBE_SHARING`; a plain fake-engine run has no sharing): an in-app
+/// sheet "Invite (test)" with Send Invite, Send and Accept and Cancel, which invites (and accepts for) the person's
+/// account in the fake cloud through the scenario's `FakeInviteDesk`, and reports `saved` or `cancelled` as the system
+/// UI would.
 @MainActor @Observable final class FakeInvitePresenter: ShareInvitePresenting {
     static let shared = FakeInvitePresenter()
 

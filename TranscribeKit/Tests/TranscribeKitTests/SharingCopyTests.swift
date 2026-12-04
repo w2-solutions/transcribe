@@ -68,6 +68,8 @@ struct SharingCopyTests {
         #expect(SharingCopy.stopSharingTitle("Sam") == "Stop sharing with Sam?")
         #expect(SharingCopy.stopSharingMessage("Sam") == "Sam loses everything you shared, with any summaries Sam made of it. What Sam has already seen or copied can't be taken back.")
         #expect(SharingCopy.stopSharing == "Stop Sharing")
+        #expect(SharingCopy.couldntSaveName == "Couldn't save your name. Try again.")
+        #expect(SharingCopy.couldntSaveName != SharingCopy.couldntChangeLevel, "a failed name save is not a level change")
     }
 
     @Test func sheetUntagMergeDeleteAndRemove() {
@@ -102,6 +104,21 @@ struct SharingCopyTests {
         #expect(SharingCopy.shareLessMessage("Sam", losses: [loss(.audio, nil)]) == nil, "a removed copy is not shared less")
         #expect(SharingCopy.couldntChangeLevel == "Couldn't change what you share. Try again.")
         #expect(SharingCopy.shareLessMessage("Sam", from: .summary, to: .audio) == nil)
+        // After a tag's partial removal, what the kept copies lose (one, all of several, some of several).
+        func lossOf(_ id: UUID, _ from: ShareLevel, _ to: ShareLevel?) -> ShareLoss {
+            ShareLoss(personID: p, name: "Sam", recordingID: id, from: from, to: to)
+        }
+        let (x, y, z) = (UUID(), UUID(), UUID())
+        #expect(SharingCopy.othersLoseMessage("Sam", losses: [lossOf(x, .audio, nil), lossOf(y, .audio, .transcript)], kept: 1)
+                == "Sam's copy of the other loses the audio.")
+        #expect(SharingCopy.othersLoseMessage("Sam", losses: [lossOf(y, .transcript, .summary), lossOf(z, .transcript, .summary)],
+                                              kept: 2) == "Sam's copies of the others lose the transcript.")
+        #expect(SharingCopy.othersLoseMessage("Sam", losses: [lossOf(y, .audio, .transcript)], kept: 3)
+                == "Sam's copy of one of them loses the audio.")
+        #expect(SharingCopy.othersLoseMessage("Sam", losses: [lossOf(y, .audio, .summary), lossOf(z, .audio, .transcript)],
+                                              kept: 4) == "Sam's copies of 2 of them lose the transcript and audio.")
+        #expect(SharingCopy.othersLoseMessage("Sam", losses: [lossOf(x, .audio, nil)], kept: 1) == nil,
+                "nothing kept loses anything")
         #expect(SharingCopy.untagMessage(tag: "💼 Work", title: "Weekly sync", people: ["Sam"])
                 == "Removing 💼 Work stops sharing “Weekly sync” with Sam.")
         #expect(SharingCopy.untagMessage(tag: "💼 Work", title: "Weekly sync", people: ["Sam", "Priya"])
@@ -180,6 +197,7 @@ struct SharingCopyTests {
             SharingCopy.stopSharingMessage("Sam"), SharingCopy.unshareMessage("Sam"), SharingCopy.removeCloudPeople(3),
             SharingCopy.summaryPending("Sam"), SharingCopy.noSenderSummary("Sam"), SharingCopy.senderDeclined("Sam"),
             SharingCopy.couldntChangeLevel, SharingCopy.unshareTagSomeMessage(count: 2, of: 5, tag: "💼 Work", "Sam"),
+            SharingCopy.couldntSaveName,
         ]
         for copy in [phone, mac] {
             all += [copy.shareWith, copy.audioWaits, copy.sharedWithMe, copy.leaveMessage("Sam"), copy.cannotSummarise,
