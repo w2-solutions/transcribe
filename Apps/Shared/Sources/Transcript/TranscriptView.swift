@@ -104,6 +104,9 @@ struct TranscriptView: View {
             TranscriptCommands.transcriptDisappeared(recordingID)
             // Leaving the transcript (or, on the Mac, choosing another recording) stops an answer being made.
             chat?.stop()
+            // A `chat:<ref>` request is used at most once: left before the recording was ready, a later opening never
+            // shows the chat unasked.
+            if router.chatRequest == recordingID { router.chatRequest = nil }
         }
         .alert("Something went wrong", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
@@ -179,12 +182,27 @@ struct TranscriptView: View {
                                    },
                                    onOpenSettings: openSummariesSettings,
                                    ensureChat: { ensureChat(recording) }))
-        // A launch route asked for this transcript's chat (`chat:<ref>`, iPhone).
-        .onChange(of: router.chatRequest, initial: true) { _, request in
-            guard request == recordingID, !isProcessingLayout else { return }
-            router.chatRequest = nil
-            openChat(recording)
+        // A launch route asked for this transcript's chat (`chat:<ref>`, iPhone): it opens once the transcript is
+        // ready (now, or when its processing ends).
+        .onChange(of: router.chatRequest, initial: true) { _, _ in
+            takeChatRequest(recording, ready: !isProcessingLayout)
         }
+        // Processed again (Try again on a failed recording): the chat read the transcript as it was, so it goes, and
+        // the panel closes (the chat shows on the ready layout only). Back to ready, a new chat is made when the
+        // panel opens again. Read from the stage, not the layout: the completing hold starts one update after the
+        // recording turns ready, and the layout's brief "ready" between them must not drop a chat just opened.
+        .onChange(of: state.phase == .processing || state.phase == .capturing) { _, processing in
+            if processing { dropChat() }
+        }
+        .onChange(of: isProcessingLayout) { _, processing in
+            // A sheet opened in that brief "ready" waits out the hold (it shows on the ready layout only).
+            if !processing { takeChatRequest(recording, ready: true) }
+        }
+        #if os(macOS)
+        // View → Show Chat / Hide Chat (⌘J) is enabled exactly when the toolbar's Chat shows, without the menu bar
+        // decoding the transcript again.
+        .focusedSceneValue(\.transcriptOffersChat, offersChat(state, processing: isProcessingLayout))
+        #endif
         // Any sheet from elsewhere (Name Speaker's next voice, a gone recording's prune) closes the chat first.
         .onChange(of: router.sheet) { _, sheet in
             if sheet != nil, showsChat { showsChat = false }
@@ -454,7 +472,7 @@ struct TranscriptView: View {
                                                       hideFillers: env.settings.removeFillers)
         #if os(macOS)
         // Chat (before Share): shows or hides the chat inspector, which stays open across recordings.
-        if !processing, !state.turns.isEmpty, env.providers != nil {
+        if offersChat(state, processing: processing) {
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     toggleChat(recording)
@@ -491,7 +509,7 @@ struct TranscriptView: View {
                 summaryRecording: processing ? nil : recording,
                 // Chat about this recording: the ready layout with turns (none for no speech). It opens the panel
                 // even when chat can't run here, which then says why.
-                onChat: processing || state.turns.isEmpty || env.providers == nil ? nil : { openChat(recording) },
+                onChat: offersChat(state, processing: processing) ? { openChat(recording) } : nil,
                 canDelete: recording.stage != .capturing,
                 onDelete: { afterClosingChat { isConfirmingDelete = true } })
             .tint(DS.Colour.ink)
@@ -817,6 +835,28 @@ struct TranscriptView: View {
 
     // MARK: Chat
 
+    /// Chat is offered (the Mac toolbar's Chat, ⋯ Chat about this recording, View → Show Chat): the ready layout
+    /// (ready, or failed with turns) with turns, where this app has model providers. The panel says why when chat
+    /// can't run.
+    private func offersChat(_ state: TranscriptViewState, processing: Bool) -> Bool {
+        !processing && !state.turns.isEmpty && env.providers != nil
+    }
+
+    /// Opens the chat `chat:<ref>` asked for, once this transcript is ready; the request is used then.
+    private func takeChatRequest(_ recording: Recording, ready: Bool) {
+        guard router.chatRequest == recordingID, ready else { return }
+        router.chatRequest = nil
+        openChat(recording)
+    }
+
+    /// Ends the chat and closes its panel (the Mac's inspector closes by itself on the processing layout, and stays
+    /// open across recordings, so its flag is left alone).
+    private func dropChat() {
+        chat?.stop()
+        chat = nil
+        showsChat = false
+    }
+
     /// Makes the chat once, when its panel first shows, with the provider this device uses now.
     private func ensureChat(_ recording: Recording) {
         guard chat == nil, let providers = env.providers else { return }
@@ -842,7 +882,8 @@ struct TranscriptView: View {
         #if os(iOS)
         guard let providers = env.providers else { return nil }
         _ = providers.availabilityRevision
-        let availability = TranscriptChat.availability(hasText: !state.turns.isEmpty, language: recording.languageRaw,
+        // The same input the chat reads (filler-only turns have no text), from the turns decoded already.
+        let availability = TranscriptChat.availability(recording: recording, turns: state.turns,
                                                        provider: providers.current)
         return availability == .available ? { openChat(recording) } : nil
         #else
@@ -1006,10 +1047,17 @@ extension EnvironmentValues {
     @Entry var transcriptOpenSummariesSettings: (() -> Void)? = nil
 }
 
+extension FocusedValues {
+    /// Mac: the transcript on screen offers chat (`TranscriptView.offersChat`); View → Show Chat / Hide Chat reads it.
+    @Entry var transcriptOffersChat: Bool?
+}
+
 /// Where the chat panel shows (`summaries-ui.md` "Decisions: chat UI"): on the iPhone a sheet with medium and large
 /// detents that leaves the transcript usable up to medium; on the Mac a trailing inspector, open while
-/// `MacSelection.chatOpen` is and the transcript is ready (a recording still processing shows none). The chat is made
-/// when the panel first shows (`ensureChat`).
+/// `MacSelection.chatOpen` is and the transcript is ready (a recording still processing shows none). Both show on the
+/// ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when the user opens it, and
+/// on the Mac, arriving at a recording with the inspector open already, only once the selection has rested there a
+/// moment, so arrowing through the list never decodes, indexes and prepares a chat for every row it passes.
 private struct ChatPresentation: ViewModifier {
     let chat: TranscriptChat?
     @Binding var showsChat: Bool
@@ -1019,6 +1067,9 @@ private struct ChatPresentation: ViewModifier {
     let onDismiss: () -> Void
     let onOpenSettings: (() -> Void)?
     let ensureChat: () -> Void
+
+    /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
+    static let restDelay: Duration = .milliseconds(400)
 
     func body(content: Content) -> some View {
         #if os(macOS)
@@ -1030,10 +1081,19 @@ private struct ChatPresentation: ViewModifier {
                 }
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
             }
-            .onChange(of: shown, initial: true) { _, shown in if shown { ensureChat() } }
+            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once.
+            .onChange(of: shown) { _, shown in if shown { ensureChat() } }
+            // Shown on arrival (the inspector stays open across recordings): after the selection rests. Choosing
+            // another recording ends this view, which cancels the wait.
+            .task {
+                guard shown else { return }
+                try? await Task.sleep(for: Self.restDelay)
+                guard !Task.isCancelled else { return }
+                ensureChat()
+            }
         #else
         content
-            .sheet(isPresented: $showsChat, onDismiss: onDismiss) {
+            .sheet(isPresented: Binding(get: { showsChat && ready }, set: { showsChat = $0 }), onDismiss: onDismiss) {
                 Group {
                     if let chat { ChatPanel(chat: chat, onDone: { showsChat = false }) }
                 }

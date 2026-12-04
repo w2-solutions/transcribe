@@ -344,9 +344,55 @@ import TranscribeCore
         let ineligible = Self.provider(availability: .unavailable(.deviceNotEligible))
         #expect(TranscriptChat.availability(hasText: true, language: nil, provider: ineligible)
                 == .unavailable(.deviceNotEligible))
-        let chat = TranscriptChat(transcript: ChatFixtures.transcript([(0, "Karan", "Hallo.")], language: "de"),
-                                  summary: nil, provider: provider, jobs: nil)
-        #expect(chat.availability == TranscriptChat.availability(hasText: true, language: "de", provider: provider))
+    }
+
+    /// What the Summary section's chat button reads for a stored recording (M16 review) is what that recording's chat
+    /// says: a transcript of filler words only has no text, a pinned language the model can't do is unavailable, and
+    /// the turns the transcript screen decoded give the same answer as the recording's own.
+    @Test func recordingAvailabilityMatchesTheChats() throws {
+        let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        let provider = Self.provider()
+        provider.setSupportedLanguages(["en"])
+        let ineligible = Self.provider(availability: .unavailable(.deviceNotEligible))
+        let cases: [(turns: [String], language: String?, provider: FakeLanguageProvider,
+                     expected: TranscriptChat.Availability)] = [
+            (["The supplier quote comes on Friday.", "I'll send the drawings."], nil, provider, .available),
+            (["Um.", "Uh, hmm."], nil, provider, .noText),
+            ([], nil, provider, .noText),
+            (["Die Lieferung kommt am Freitag."], "de", provider, .unavailable(.unsupportedLanguage)),
+            (["The supplier quote comes on Friday."], "en", provider, .available),
+            (["The supplier quote comes on Friday."], nil, ineligible, .unavailable(.deviceNotEligible)),
+        ]
+        for c in cases {
+            let r = try Self.recording(c.turns, language: c.language, in: container)
+            let chat = TranscriptChat(recording: r, provider: c.provider, jobs: nil)
+            #expect(chat.availability == c.expected, "\(c.turns) \(c.language ?? "auto")")
+            #expect(TranscriptChat.availability(recording: r, provider: c.provider) == chat.availability,
+                    "\(c.turns) \(c.language ?? "auto")")
+            #expect(TranscriptChat.availability(recording: r, turns: r.transcript?.turns ?? [], provider: c.provider)
+                    == chat.availability, "\(c.turns) \(c.language ?? "auto")")
+        }
+    }
+
+    /// A ready recording with these turns (one speaker each, half a second a word) and this pinned language.
+    static func recording(_ turns: [String], language: String?, in container: ModelContainer) throws -> Recording {
+        var t = 0.0
+        let docTurns = turns.enumerated().map { i, text -> Turn in
+            let words = text.split(separator: " ").map { w -> TimedWord in
+                defer { t += 0.5 }
+                return TimedWord(text: String(w), range: TimeRange(start: t, end: t + 0.4))
+            }
+            return Turn(id: Turn.stableID(index: i), speakerKey: "S\(i % 2 + 1)",
+                        range: TimeRange(start: words.first?.range.start ?? 0, end: words.last?.range.end ?? 0),
+                        words: words)
+        }
+        let doc = TranscriptDocument(words: docTurns.flatMap(\.words), turns: docTurns, asrModelID: "test")
+        let r = Recording(id: UUID(), createdAt: Date(), audioFileName: "a.wav", source: .microphone)
+        container.mainContext.insert(r)
+        r.stage = .ready
+        r.languageRaw = language
+        r.transcriptData = try doc.encoded()
+        return r
     }
 
     @Test func droppingOrStoppingReleasesTheSummaryHold() async throws {

@@ -23,6 +23,8 @@ struct ChatPanel: View {
 
     @Environment(AppEnvironment.self) private var env
     @State private var draft = ""
+    /// The field's caret or selection (the Mac's ⇧Return adds its line there).
+    @State private var draftSelection: TextSelection?
     @FocusState private var fieldFocused: Bool
 
     private let copy = SummaryCopy()
@@ -151,7 +153,7 @@ struct ChatPanel: View {
 
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(SummaryCopy.chatPrompt, text: $draft, axis: .vertical)
+            TextField(SummaryCopy.chatPrompt, text: $draft, selection: $draftSelection, axis: .vertical)
                 .lineLimit(1...5)
                 .font(DS.Typo.subheadline)
                 .foregroundStyle(DS.Colour.ink)
@@ -165,7 +167,7 @@ struct ChatPanel: View {
                 .onSubmit { send() }
                 .onKeyPress(.return, phases: .down) { press in
                     if press.modifiers.contains(.shift) {
-                        draft += "\n"
+                        insertNewLine()
                         return .handled
                     }
                     send()
@@ -223,6 +225,20 @@ struct ChatPanel: View {
         guard canSend else { return }
         chat.send(draft)
         draft = ""
+    }
+
+    /// The Mac's ⇧Return: a new line at the caret, in place of any selection (as the field's own typing would put
+    /// it), with the caret after it.
+    private func insertNewLine() {
+        var range: Range<String.Index>?
+        if case .selection(let r)? = draftSelection?.indices {
+            range = r
+        } else if case .multiSelection(let set)? = draftSelection?.indices {
+            range = set.ranges.first
+        }
+        let result = TextInsertion.insert("\n", into: draft, replacing: range)
+        draft = result.text
+        draftSelection = TextSelection(insertionPoint: result.caret)
     }
 
     // MARK: Unavailable

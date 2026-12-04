@@ -70,6 +70,12 @@ public struct ChatTranscript: Sendable, Equatable {
 
     public var isEmpty: Bool { lines.isEmpty }
 
+    /// Whether turns with these texts leave a line once filler words are removed: what `make` would keep, without
+    /// naming the speakers (the transcript screen asks this of the turns it has decoded already).
+    public static func hasText(_ texts: some Sequence<String>) -> Bool {
+        texts.contains { !FillerWordFilter.filter($0).allSatisfy { $0.isWhitespace || $0.isNewline } }
+    }
+
     /// Long times ("0:00:07") on every line of a recording of an hour or more, as the transcript screen shows them.
     public var usesLongTimes: Bool { DisplayFormat.usesLongTimes(duration: duration) }
 

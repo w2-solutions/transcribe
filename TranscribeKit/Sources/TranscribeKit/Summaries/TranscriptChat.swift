@@ -169,10 +169,21 @@ public final class TranscriptChat {
                      provider: engine.provider)
     }
 
-    /// Whether a transcript can be chatted about with `provider`, without making a chat (the iPhone's Summary section
-    /// shows its chat button only when this is `.available`, M16): no words is `.noText`; then the provider's
+    /// Whether a stored recording can be chatted about with `provider`, without making a chat: the same answer
+    /// `TranscriptChat(recording:provider:jobs:).availability` gives (the iPhone's Summary section shows its chat
+    /// button only when this is `.available`, M16). `turns`: the recording's turns when the caller has decoded them
+    /// already (the transcript screen); nil decodes them here. A transcript whose every turn is filler words has no
+    /// text, as in the chat (`ChatTranscript.make` drops those lines).
+    public static func availability(recording r: Recording, turns: [Turn]? = nil,
+                                    provider: any LanguageProviding) -> Availability {
+        let turns = turns ?? r.transcript?.turns ?? []
+        return availability(hasText: ChatTranscript.hasText(turns.lazy.map(\.text)), language: r.languageRaw,
+                            provider: provider)
+    }
+
+    /// Whether a transcript can be chatted about with `provider`: no words is `.noText`; then the provider's
     /// availability; then the recording's pinned language (nil: automatic, any).
-    public static func availability(hasText: Bool, language: String?, provider: any LanguageProviding) -> Availability {
+    static func availability(hasText: Bool, language: String?, provider: any LanguageProviding) -> Availability {
         if !hasText { return .noText }
         switch provider.availability() {
         case .unavailable(let reason): return .unavailable(reason)

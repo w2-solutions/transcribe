@@ -7,11 +7,13 @@ import XCTest
 /// snapshot).
 final class MacChatTests: FlowTestCase {
     static let answer = "Karan said the supplier quote comes on Friday [0:04]. Liam agreed to send the drawings [0:12]."
+    /// A part of the answer while it streams, never the whole of it (still `answering` for 3 s once complete).
+    static let partialAnswer = "value == 'answering' AND label BEGINSWITH 'Karan' AND label != %@ AND %@ BEGINSWITH label"
 
-    @MainActor private func launch(route: String, llm: String? = nil) -> XCUIApplication {
+    @MainActor private func launch(route: String, llm: String? = nil, seed: String = "summaries") -> XCUIApplication {
         var environment = ["TRANSCRIBE_SUMMARIES": "off"]
         if let llm { environment["TRANSCRIBE_LLM"] = llm }
-        let app = UITestApp.launch(seed: "summaries", route: route, extraEnvironment: environment)
+        let app = UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
         app.waitFor(AX.Transcript.screen, timeout: 20)
         return app
     }
@@ -33,15 +35,18 @@ final class MacChatTests: FlowTestCase {
         app.waitForGone(AX.Chat.panel)
     }
 
-    /// Return sends; the answer streams in; ⇧Return adds a line instead of sending.
+    /// Return sends; the answer streams in; ⇧Return adds a line where the caret is instead of sending (M16 review:
+    /// it once always added it at the end).
     @MainActor func testReturnSendsAndTheAnswerArrives() {
         let app = launch(route: "chat:2")
         let field = app.waitFor(AX.Chat.field, timeout: 15)
         field.click()
+        field.typeText("And who said it?")
+        field.typeKey(.leftArrow, modifierFlags: .command)
         field.typeText("What was decided?")
         field.typeKey(.return, modifierFlags: .shift)
         XCTAssertFalse(app.element(AX.Chat.message(0)).waitForExistence(timeout: 2), "⇧Return does not send")
-        field.typeText("And who said it?")
+        Wait.value(field, equals: "What was decided?\nAnd who said it?")
         field.typeKey(.return, modifierFlags: [])
         let question = app.waitFor(AX.Chat.message(0))
         Wait.value(question, equals: "user")
@@ -59,7 +64,7 @@ final class MacChatTests: FlowTestCase {
         field.typeText("What did Karan say?")
         field.typeKey(.return, modifierFlags: [])
         let answer = app.waitFor(AX.Chat.message(1))
-        Wait.until(answer, "value == 'answering' AND label BEGINSWITH 'Karan'", timeout: 15)
+        Wait.until(answer, Self.partialAnswer, Self.answer, Self.answer, timeout: 15)
         app.typeKey(.escape, modifierFlags: [])
         Wait.value(answer, equals: "stopped")
         XCTAssertTrue(Self.answer.hasPrefix(answer.label) && answer.label.count < Self.answer.count,
@@ -77,6 +82,39 @@ final class MacChatTests: FlowTestCase {
         app.waitFor(AX.Chat.panel)
         app.waitFor(AX.Chat.note)
         XCTAssertFalse(app.element(AX.Chat.message(0)).exists, "Each recording gets a new chat")
+    }
+
+    /// A failed recording with turns has the ready layout: the toolbar's Chat, and View → Show Chat (⌘J) with it.
+    @MainActor func testCommandJOnAFailedRecordingWithTurns() {
+        let app = launch(route: "transcript:latest", seed: "failedProcessing")
+        app.waitFor(AX.Transcript.retryButton)
+        app.waitFor(AX.Transcript.toolbarChat)
+        app.shortcut("j")
+        app.waitFor(AX.Chat.panel)
+        app.waitFor(AX.Chat.note)
+        app.chooseMenuBar("View", ["Hide Chat"])
+        app.waitForGone(AX.Chat.panel)
+    }
+
+    /// A model that is not set up (a stub chosen with `-showModelProviders`): the panel says so, and Open Settings
+    /// lands on Settings → Summaries.
+    @MainActor func testNotSetUpOpensTheSummariesSettings() {
+        let app = UITestApp.launch(seed: "summaries", route: "settings:summaries",
+                                   extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"],
+                                   extraArguments: ["-showModelProviders"])
+        app.waitFor(AX.Summaries.provider, timeout: 20).click()
+        app.chooseMenuItem("Local model server", id: AX.Summaries.providerOption("localServer"))
+        app.waitFor(AX.Summaries.serverAddress)
+        app.shortcut("w")
+        app.waitForGone(AX.Summaries.provider)
+
+        app.openCard(2)
+        app.waitFor(AX.Transcript.toolbarChat).click()
+        Wait.label(app.waitFor(AX.Chat.unavailable), equals: "This model isn't set up yet.")
+        XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
+        app.waitFor(AX.Chat.openSettings).click()
+        app.waitFor(AX.Summaries.provider)
+        app.waitFor(AX.Summaries.serverAddress)
     }
 
     /// ⋯ Chat About This Recording opens the inspector; where Apple Intelligence is off it says so, with no input.

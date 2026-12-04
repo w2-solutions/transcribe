@@ -9,6 +9,11 @@ final class ChatFlowTests: FlowTestCase {
     /// The fake model's fixed answer.
     static let answer = "Karan said the supplier quote comes on Friday [0:04]. Liam agreed to send the drawings [0:12]."
     static let cardA = 2
+    /// A part of the answer while it streams: the lingering fake keeps the whole answer `answering` for 3 s more, so a
+    /// slow query that lands then must not count as a part (its argument is `answer`).
+    /// The predicate checks the label is a part of the answer itself (`%@ BEGINSWITH label`): reading the label again
+    /// after the wait could already find the whole answer.
+    static let partialAnswer = "value == 'answering' AND label BEGINSWITH 'Karan' AND label != %@ AND %@ BEGINSWITH label"
 
     @MainActor private func launch(route: String, llm: String? = nil, seed: String = "summaries") -> XCUIApplication {
         var environment = ["TRANSCRIBE_SUMMARIES": "off"]
@@ -42,11 +47,10 @@ final class ChatFlowTests: FlowTestCase {
         Wait.value(question, equals: "user")
         Wait.label(question, equals: "When does the quote come?")
         let answer = app.waitFor(AX.Chat.message(1))
-        // Part of the answer, while it is still being made.
-        Wait.until(answer, "value == 'answering' AND label BEGINSWITH 'Karan'", timeout: 15)
-        let partial = answer.label
-        XCTAssertTrue(Self.answer.hasPrefix(partial) && partial.count < Self.answer.count,
-                      "A streamed part of the answer, not all of it: “\(partial)”")
+        // Part of the answer, while it is still being made (never the whole of it, which stays `answering` until the
+        // stream ends).
+        Wait.until(answer, Self.partialAnswer, Self.answer, Self.answer, timeout: 15,
+                   "A streamed part of the answer, not all of it")
         XCTAssertTrue(app.element(AX.Chat.stop).exists, "Stop shows while answering")
         Wait.value(answer, equals: "answer", timeout: 30)
         Wait.label(answer, equals: Self.answer)
@@ -63,7 +67,7 @@ final class ChatFlowTests: FlowTestCase {
         let app = launchChat(llm: "lingering")
         ask(app, "What did Karan say?")
         let answer = app.waitFor(AX.Chat.message(1))
-        Wait.until(answer, "value == 'answering' AND label BEGINSWITH 'Karan'", timeout: 15)
+        Wait.until(answer, Self.partialAnswer, Self.answer, Self.answer, timeout: 15)
         app.waitFor(AX.Chat.stop).press()
         Wait.value(answer, equals: "stopped")
         let kept = answer.label
@@ -90,15 +94,19 @@ final class ChatFlowTests: FlowTestCase {
         app.waitForGone(AX.Chat.suggestion(0))
     }
 
-    /// New chat clears the messages, without asking, and the empty chat's note and suggestions are back.
+    /// New chat clears the messages, without asking, and the empty chat's note and suggestions are back. It has
+    /// nothing to clear (disabled) over an empty chat.
     @MainActor func testNewChatClears() {
         let app = launchChat()
+        XCTAssertFalse(app.waitFor(AX.Chat.newChat).isEnabled, "New chat is disabled over an empty chat")
         app.waitFor(AX.Chat.suggestion(1)).press()
         Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+        Wait.until(app.element(AX.Chat.newChat), "isEnabled == true", timeout: 5)
         app.waitFor(AX.Chat.newChat).press()
         app.waitForGone(AX.Chat.message(0))
         app.waitFor(AX.Chat.note)
         app.waitFor(AX.Chat.suggestion(0))
+        Wait.until(app.element(AX.Chat.newChat), "isEnabled == false", timeout: 5)
         // A new question starts the numbering again.
         ask(app, "Who spoke?")
         Wait.label(app.waitFor(AX.Chat.message(0)), equals: "Who spoke?")
@@ -128,7 +136,7 @@ final class ChatFlowTests: FlowTestCase {
     }
 
     /// An iPhone that can't run Apple's model: ⋯ still opens the panel, which says why, with no input bar, and New
-    /// chat has nothing to clear.
+    /// chat has nothing to clear. (The iPhone never offers Open Settings: no model of its own needs setting up.)
     @MainActor func testUnavailableOnAnIneligiblePhone() {
         let app = launch(route: "transcript:\(Self.cardA)", llm: "ineligible")
         openChatFromTheMenu(app)
@@ -137,7 +145,7 @@ final class ChatFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         XCTAssertFalse(app.element(AX.Chat.send).exists, "No Send")
         XCTAssertFalse(app.element(AX.Chat.suggestion(0)).exists, "No suggestions")
-        XCTAssertFalse(app.element(AX.Chat.openSettings).exists, "Nothing to set up on the iPhone")
+        XCTAssertFalse(app.waitFor(AX.Chat.newChat).isEnabled, "New chat has nothing to clear")
     }
 
     /// The Summary section's "Chat about this recording" shows only where chat can run, and opens the chat.
@@ -182,6 +190,56 @@ final class ChatFlowTests: FlowTestCase {
         app.waitForGone(AX.NameSpeaker.sheet)
         openChatFromTheMenu(app)
         Wait.label(app.waitFor(AX.Chat.message(0)), equals: "What was decided?")
+    }
+
+    /// ⋯ Tags… with the chat up: the chat closes first and the tag sheet shows (one sheet at a time); the ⋯ menu is
+    /// reachable above the chat at its medium height.
+    @MainActor func testTagsWithChatOpenShowsTheTagSheet() {
+        let app = launchChat()
+        app.waitFor(AX.Transcript.moreButton).press()
+        app.waitFor(AX.Transcript.Menu.tags, timeout: 5).press()
+        app.waitFor(AX.Tags.sheet)
+        app.waitForGone(AX.Chat.panel)
+    }
+
+    /// A failed recording with turns has the ready layout, so it offers chat. Try again processes it again: the chat
+    /// goes with the transcript it read (the sheet closes over the processing layout), and once the recording is
+    /// ready the chat starts empty.
+    @MainActor func testTryAgainStartsANewChat() {
+        let app = launch(route: "chat:latest", seed: "failedProcessing")
+        app.waitFor(AX.Chat.panel, timeout: 15)
+        app.waitFor(AX.Chat.suggestion(0)).press()
+        Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
+
+        let retry = app.waitFor(AX.Transcript.retryButton)
+        XCTAssertTrue(retry.isHittable, "Try again shows above the chat at its medium height")
+        retry.press()
+        app.waitForGone(AX.Chat.panel, timeout: 15)
+        app.waitForGone(AX.Transcript.retryButton, timeout: 60)
+        app.waitFor(AX.Transcript.speakers, timeout: 60)
+        XCTAssertFalse(app.element(AX.Chat.panel).exists, "The chat does not come back by itself")
+
+        openChatFromTheMenu(app)
+        app.waitFor(AX.Chat.note)
+        XCTAssertFalse(app.element(AX.Chat.message(0)).exists, "The chat about the old transcript is gone")
+    }
+
+    /// `chat:<ref>` on a recording still processing: the transcript shows without the chat, which opens once the
+    /// recording is ready; the request is then used, so opening the recording again shows no chat.
+    @MainActor func testChatRouteWaitsUntilTheRecordingIsReady() {
+        let app = UITestApp.launch(seed: "processingHeld", route: "chat:latest",
+                                   extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        app.waitFor(AX.Transcript.screen, timeout: 20)
+        app.waitFor(AX.Chat.panel, timeout: 60)
+        XCTAssertTrue(app.element(AX.Transcript.speakers).exists, "The chat opened on the ready layout")
+        app.waitFor(AX.Chat.done).press()
+        app.waitForGone(AX.Chat.panel)
+
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.openCard(0)
+        app.waitFor(AX.Transcript.screen)
+        XCTAssertFalse(app.element(AX.Chat.panel).waitForExistence(timeout: 3), "No chat unasked")
     }
 
     @MainActor private func openChatFromTheMenu(_ app: XCUIApplication) {
