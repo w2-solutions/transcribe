@@ -257,6 +257,25 @@ struct LaunchConfigTests {
                     "\(bad)")
         }
         #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING_WITHDRAW": "600"]).sharingWithdraw == 600)
+        // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` and `TRANSCRIBE_SHARING_WITHDRAW_ONE` (M25 review): UI tests only.
+        #expect(LaunchConfig.envSharingWithdrawWhen == "TRANSCRIBE_SHARING_WITHDRAW_WHEN"
+                && LaunchConfig.envSharingWithdrawOne == "TRANSCRIBE_SHARING_WITHDRAW_ONE")
+        let when = [LaunchConfig.envSharingWithdrawWhen: "playing", LaunchConfig.envSharingWithdrawOne: "1"]
+        let ui = LaunchConfig(arguments: ["-uiTesting"], environment: when)
+        #expect(ui.sharingWithdrawWhen == .playing && ui.sharingWithdrawOne)
+        for args in [[], ["-useFakeEngine"]] {
+            let c = LaunchConfig(arguments: args, environment: when)
+            #expect(c.sharingWithdrawWhen == nil && !c.sharingWithdrawOne, "\(args)")
+        }
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: " open "])
+            .sharingWithdrawWhen == .open)
+        for bad in ["", "Open", "later", "5"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: bad])
+                .sharingWithdrawWhen == nil, "\(bad)")
+        }
+        #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawOne: "yes"])
+            .sharingWithdrawOne)
+        #expect(none.sharingWithdrawWhen == nil && !none.sharingWithdrawOne)
     }
 
     /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only

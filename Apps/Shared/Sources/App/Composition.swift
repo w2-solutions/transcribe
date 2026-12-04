@@ -101,10 +101,25 @@ import TranscribeFakes
                 let cloud = fakeSharing.desk.cloud
                 Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
             }
-            if let seconds = config.sharingWithdraw {
+            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`): a second after that state, instead of a fixed
+            // time after launch, so a test never races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D.
+            if config.sharingWithdraw != nil || config.sharingWithdrawWhen != nil {
+                let seconds = config.sharingWithdraw, when = config.sharingWithdrawWhen, one = config.sharingWithdrawOne
                 Task { [weak env] in
-                    try? await Task.sleep(for: .seconds(seconds))
-                    await fakeSharing.withdraw()
+                    if let seconds { try? await Task.sleep(for: .seconds(seconds)) }
+                    if let when {
+                        for _ in 0..<2400 {
+                            guard let env else { return }
+                            let reached = switch when {
+                            case .open: SharedTranscriptCommands.anyShown
+                            case .playing: env.player.isPlaying
+                            }
+                            if reached { break }
+                            try? await Task.sleep(for: .milliseconds(250))
+                        }
+                        try? await Task.sleep(for: .seconds(1))
+                    }
+                    if one { await fakeSharing.withdrawOne() } else { await fakeSharing.withdraw() }
                     env?.sharedWithMe?.requestFetch()
                 }
             }

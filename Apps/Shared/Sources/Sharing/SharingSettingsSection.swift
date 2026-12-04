@@ -206,8 +206,15 @@ private struct PersonRow: View {
     var inviteOnOpen: UUID?
     private(set) var leftNotice: String?
 
-    /// The Mac's in-place notice: the copy withdrawn while its transcript was in the detail column, and the words.
-    var withdrawnHere: (key: String, text: String)?
+    /// The Mac's in-place notice: the copy withdrawn while its transcript was in the detail column, its sender, and
+    /// the words. Shown while the sidebar is still that sender and no other copy is chosen; cleared when either moves.
+    var withdrawnHere: WithdrawnHere?
+
+    struct WithdrawnHere: Equatable {
+        let key: String
+        let ownerKey: String?
+        let text: String
+    }
 
     func showLeft(_ name: String) {
         show(SharingCopy.left(name))

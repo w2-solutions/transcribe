@@ -311,6 +311,37 @@ struct FakeSharingScenarioTests {
         #expect(shared.takeRemovals().isEmpty && shared.recentRemoval == nil, "taken once")
     }
 
+    /// `TRANSCRIBE_SHARING_WITHDRAW_ONE` (M25 review): Sam un-shares only D, so one fetch removes that copy alone
+    /// (not the whole sender), and the app's player, which had D's file loaded, lets it go (`AppEnvironment` wires
+    /// the coordinator's file deletes to `PlaybackController.unload`). D's audio is declared PCM, as its bytes are.
+    @Test func recipientWithdrawOneTakesOnlyDAndUnloadsThePlayer() async throws {
+        let run = try launch(.recipient, seed: .empty)
+        defer { run.cleanup() }
+        let shared = try #require(run.app.sharedWithMe)
+        shared.retryDelays = [.seconds(3600)]
+        await shared.fetchNow()
+        await shared.drain()
+        let d = try #require(shared.copies().first { $0.recordingID == ID.recordingD })
+        #expect(d.audioFormat == AudioFormat.pcm16kMono.rawValue)
+        shared.downloadNow(copyKey: d.key)
+        await shared.drain()
+        let url = try #require(shared.audioState(copyKey: d.key).playableURL)
+        try run.app.player.load(url: url)
+        #expect(run.app.player.loadedURL == url)
+
+        await run.setup.withdrawOne()
+        await shared.fetchNow()
+        await shared.drain()
+        let sam = SharedZoneID.ownerKey(ownerName: FakeCloud.samAccount)
+        #expect(shared.copies().filter { $0.ownerKey == sam }.map(\.recordingID)
+                == [ID.recordingA, ID.recordingB, ID.recordingC])
+        let removals = shared.takeRemovals()
+        #expect(removals.count == 1 && removals.first?.keys == [d.key] && removals.first?.wholeSender == false)
+        #expect(removals.first?.ownerKey == sam && removals.first?.senderName == "Sam")
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+        #expect(run.app.player.loadedURL == nil && !run.app.player.isPlaying, "the player let the deleted file go")
+    }
+
     /// D's audio (M25): on Wi-Fi the iPhone downloads it by itself in front; on a mobile network it waits for Wi-Fi
     /// until Download Now, which takes it on any network; the player then has the file.
     @Test func recipientDownloadsDsAudioNowOnCellular() async throws {

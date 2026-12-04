@@ -9,6 +9,7 @@ public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
         var network: NetworkKind
         var lowPowerMode: Bool
         var free: Int64?
+        var freeQueries = 0
         var onChange: [@Sendable () -> Void] = []
     }
 
@@ -34,7 +35,12 @@ public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
         set { state.withLock { $0.free = newValue } }
     }
 
-    public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? { free }
+    public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? {
+        state.withLock { $0.freeQueries += 1; return $0.free }
+    }
+
+    /// How many times the free space was asked for (a live query can be slow: tests check it is not asked per redraw).
+    public var freeQueries: Int { state.withLock { $0.freeQueries } }
 
     public func addOnChange(_ handler: @escaping @Sendable () -> Void) {
         state.withLock { $0.onChange.append(handler) }

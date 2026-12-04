@@ -20,17 +20,28 @@ extension SharedWithMeCoordinator {
         pumpDownloads()
     }
 
+    /// The shared transcript of a copy was opened: its audio downloads by itself, on the usual networks, whatever
+    /// its age (the iPhone's 30-day window holds only for copies not opened; as audio sync's `transcriptOpened`).
+    /// Kept for the launch.
+    public func transcriptOpened(copyKey: String) {
+        openedCopies.insert(copyKey)
+        pumpDownloads()
+    }
+
     /// Where a copy's audio is, for the shared transcript's player and banner (`SharedAudioState`): reads `revision`
     /// and the download in flight, so a view that asks redraws when a download moves or lands. `.none` for a copy that
-    /// is gone or another pair's.
+    /// is gone or another pair's. Why an automatic download waits (which reads the free space) is worked out only
+    /// when the banner says it: never while the file is here or a download runs.
     public func audioState(copyKey: String) -> SharedAudioState {
         _ = revision
         guard let c = copy(key: copyKey) else { return .none }
         let file = c.audioFileName.map { paths.sharedAudioURL(fileName: $0) }
             .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        let progress = downloadProgress[copyKey], failed = audioFailures[copyKey] != nil
+        let waits = c.level == .audio && file == nil && progress == nil && c.audioInCloud && !failed
         return SharedAudioState.make(level: c.level, audioInCloud: c.audioInCloud, bytes: c.audioBytes, file: file,
-                                     format: c.audioFormat, progress: downloadProgress[copyKey],
-                                     failed: audioFailures[copyKey] != nil, wait: automaticWait(for: c))
+                                     format: c.audioFormat, progress: progress, failed: failed,
+                                     wait: waits ? automaticWait(for: c) : .network)
     }
 
     /// The file a copy's audio is played from once downloaded (`SharingStore.audioFileName(copyKey:)`), whether or not
@@ -39,15 +50,15 @@ extension SharedWithMeCoordinator {
         paths.sharedAudioURL(fileName: SharingStore.audioFileName(copyKey: copyKey))
     }
 
-    /// Why a copy's audio does not download by itself now: Low Power Mode, then the network (also the iPhone's
-    /// 30-day window: an older recording downloads when asked), then room on this device.
+    /// Why a copy's audio does not download by itself now: the network, then Low Power Mode, then room on this
+    /// device. The iPhone's 30-day window never shows here: the banner is read only on the copy's open transcript,
+    /// and an opened copy downloads whatever its age (`transcriptOpened`).
     func automaticWait(for c: SharedCopy) -> SharedAudioState.Wait {
         switch AudioPolicy.automaticWait(network: conditions.network, lowPower: conditions.lowPowerMode) {
         case .lowPower?: return .lowPower
         case .some: return .network
         case nil: break
         }
-        guard AudioPolicy.autoDownloads(platform: platform, createdAt: c.createdAt, now: clock.now) else { return .network }
         let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: true)
         return AudioPolicy.hasRoom(free: free, bytes: c.audioBytes, userInitiated: false) ? .network : .room
     }
@@ -121,9 +132,10 @@ extension SharedWithMeCoordinator {
         }
     }
 
-    /// The next copy to download: Download Now first, then (only while automatic downloads may run) the visible
-    /// pair's copies newest first, within the platform's window and past their backoff. None on the iPhone out of the
-    /// front: nothing would hold background time for it (Download Now stays asked for the front).
+    /// The next copy to download: Download Now first, then (only while automatic downloads may run) the copies whose
+    /// transcript was opened, then the visible pair's copies newest first, within the platform's window (an opened one
+    /// whatever its age) and past their backoff. None on the iPhone out of the front: nothing would hold background
+    /// time for it (Download Now stays asked for the front).
     func nextDownload(excluding tried: Set<String>) -> (String, Bool)? {
         if platform != .mac, !isInFront() {
             if !askedDownloads.isEmpty || copies().contains(where: needsAudio) {
@@ -140,7 +152,12 @@ extension SharedWithMeCoordinator {
             return nil
         }
         let now = clock.now
-        for c in copies() where needsAudio(c) && !tried.contains(c.key) {
+        let candidates = copies().filter { needsAudio($0) && !tried.contains($0.key) }
+        for c in candidates where openedCopies.contains(c.key) {
+            if let retry = audioRetryAt[c.key], retry > now { continue }
+            return (c.key, false)
+        }
+        for c in candidates {
             guard AudioPolicy.autoDownloads(platform: platform, createdAt: c.createdAt, now: now) else { continue }
             if let retry = audioRetryAt[c.key], retry > now { continue }
             return (c.key, false)

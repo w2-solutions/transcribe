@@ -238,13 +238,16 @@ final class SharedWithMeFlowTests: FlowTestCase {
         let note = app.waitFor(AX.SharedTranscript.summariseNote)
         Wait.label(note, equals: "Summary pending. It appears here when Sam's devices make it.")
         Wait.value(note, equals: "pending")
+        app.waitFor(AX.SharedTranscript.summaryChecked)   // Summarise would show by now
         XCTAssertFalse(app.element(AX.SharedTranscript.summarise).exists, "a summary-only copy is never summarised here")
         XCTAssertFalse(app.element(AX.Transcript.turn(0)).exists, "no transcript at the summary level")
         XCTAssertFalse(app.element(AX.Transcript.copyButton).exists, "nothing to copy")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.chat).exists, "no chat without a transcript")
         app.element(AX.SharedTranscript.moreButton).press()
         app.waitFor(AX.SharedTranscript.Menu.leave)
         XCTAssertFalse(app.element(AX.SharedTranscript.Menu.find).exists)
         XCTAssertFalse(app.element(AX.SharedTranscript.Menu.summariseAgain).exists)
+        XCTAssertFalse(app.element(AX.SharedTranscript.Menu.chat).exists, "no chat at the summary level")
     }
 
     /// A (transcript, with Sam's summary) is read-only: no title field, tags, ask row, sharing line, Delete or Share
@@ -257,6 +260,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.SharedTranscript.summarySender),
                    equals: "Sam and Karan planned the site visit for next week.")
         XCTAssertTrue(app.staticTexts["Summary from Sam"].exists)
+        app.waitFor(AX.SharedTranscript.summaryChecked)   // Summarise would show by now
         XCTAssertFalse(app.element(AX.SharedTranscript.summarise).exists, "Sam made a summary")
         app.waitFor(AX.Transcript.turn(0))
         let chip = app.waitFor(AX.Transcript.speaker(1))
@@ -271,6 +275,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.element(AX.SharedTranscript.moreButton).press()
         app.waitFor(AX.SharedTranscript.Menu.find)
         app.waitFor(AX.SharedTranscript.Menu.leave)
+        app.waitFor(AX.SharedTranscript.Menu.chat)   // a transcript-level copy with the on-device (fake) provider
         for gone in [AX.Transcript.Menu.delete, AX.Transcript.Menu.shareAudio, AX.Transcript.Menu.rename,
                      AX.Transcript.Menu.tags, AX.SharedTranscript.Menu.summariseAgain] {
             XCTAssertFalse(app.element(gone).exists, "\(gone) is not offered")
@@ -337,24 +342,60 @@ final class SharedWithMeFlowTests: FlowTestCase {
         action.press()
         app.waitFor(AX.Player.playButton, timeout: 20)
         app.waitForGone(AX.Transcript.audioElsewhere)
+
+        // Even at the audio level, with the audio here, the copy's audio is never shared on.
+        app.element(AX.SharedTranscript.moreButton).press()
+        app.waitFor(AX.SharedTranscript.Menu.leave)
+        XCTAssertFalse(app.element(AX.Transcript.Menu.shareAudio).exists, "no Share audio in ⋯")
+        app.element(AX.SharedTranscript.Menu.find).press()   // closes the menu
+        app.waitFor(AX.Transcript.searchClose).press()
+        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)   // a tap copies; holding opens the menu
+        app.waitFor(AX.Transcript.Menu.shareText)
+        XCTAssertFalse(app.element(AX.Transcript.Menu.shareAudio).exists, "no Share audio in Copy")
     }
 
-    /// D open and playing when both senders stop sharing (`TRANSCRIBE_SHARING_WITHDRAW`): the screen closes, the root
-    /// says the recordings are no longer shared (worded so a leave from another of the user's devices reads right),
-    /// and the audio stops.
+    /// D open and playing when both senders stop sharing (`TRANSCRIBE_SHARING_WITHDRAW_WHEN=playing`: a second after
+    /// playback starts, never racing the test's own steps, so the notice itself shows that D was playing): the screen
+    /// closes, the root says the recordings are no longer shared (worded so a leave from another of the user's devices
+    /// reads right), and the player lets the deleted file go ("unloaded": the coordinator's file delete, not the
+    /// screen's pause when it closes, which leaves it "stopped"). Nothing waits on the playing state itself: the
+    /// withdrawal can land within a second of it, while the test still waits for the app to settle.
     @MainActor func testWithdrawnWhileOpenPopsWithNoticeAndStopsAudio() {
-        let app = launch("recipient", route: "shared", extra: ["TRANSCRIBE_SHARING_WITHDRAW": "25"])
+        let app = launch("recipient", route: "shared", extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "playing"])
         open(app, card: 4)
-        let play = app.waitFor(AX.Player.playButton, timeout: 20)   // on Wi-Fi it downloads by itself
-        play.press()
-        Wait.label(play, equals: "Pause")
-        Wait.value(app.element(AX.Player.state), equals: "playing")
-        Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 60),
+        app.waitFor(AX.Player.playButton, timeout: 20).press()   // on Wi-Fi it downloads by itself
+        Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30),
                    equals: "Recordings from Sam are no longer shared with you.")
         app.waitForGone(AX.SharedTranscript.screen)
         XCTAssertFalse(app.element(AX.Player.playButton).exists, "the player went with the copy")
-        Wait.value(app.element(AX.Player.state), equals: "stopped")
+        Wait.value(app.element(AX.Player.state), equals: "unloaded")
         XCTAssertFalse(app.staticTexts["Sam stopped sharing with you."].exists)
         app.waitForGone(AX.SharedWithMe.entry)
+    }
+
+    /// Sam un-shares only D while it is open and playing (`TRANSCRIBE_SHARING_WITHDRAW_ONE`): the screen closes, the
+    /// root names the recording ("Sam stopped sharing “…”."), the player lets the file go, and Sam's other copies stay.
+    @MainActor func testOneCopyWithdrawnWhileOpenNamesIt() {
+        let app = launch("recipient", route: "shared",
+                         extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "playing", "TRANSCRIBE_SHARING_WITHDRAW_ONE": "1"])
+        open(app, card: 4)
+        let title = app.element(AX.SharedTranscript.title).label
+        XCTAssertFalse(title.isEmpty)
+        app.waitFor(AX.Player.playButton, timeout: 20).press()   // the withdrawal follows a second after it plays
+        Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30), equals: "Sam stopped sharing “\(title)”.")
+        app.waitForGone(AX.SharedTranscript.screen)
+        Wait.value(app.element(AX.Player.state), equals: "unloaded")
+        app.waitFor(AX.SharedWithMe.screen)
+        Wait.label(app.waitFor(AX.SharedWithMe.sender(1)), equals: "Sam")
+        app.assertCount(4, of: AX.SharedWithMe.card)
+    }
+
+    /// A withdrawal of copies the user is not looking at (here from the Library) removes them quietly: no notice.
+    @MainActor func testWithdrawalOffScreenSaysNothing() {
+        let app = launch("recipient", extra: ["TRANSCRIBE_SHARING_WITHDRAW": "8"])
+        Wait.label(app.waitFor(AX.SharedWithMe.entry, timeout: 30), contains: "From Priya and Sam", timeout: 20)
+        app.waitForGone(AX.SharedWithMe.entry, timeout: 40)
+        XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).waitForExistence(timeout: 3),
+                       "no notice for copies that were not on screen")
     }
 }

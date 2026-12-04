@@ -538,6 +538,9 @@ enum AX {
         /// The summary section (iPhone value: the notice's slug, or `summaries`); the Mac reads `summaryState`.
         static let summarySection = "sharedTranscript.summary"
         static let summaryState = "sharedTranscript.summary.state"
+        /// UI-test runs only: present once the copy's eligibility has been worked out (until then Summarise is never
+        /// offered), so a test checks that Summarise is absent only after it could have appeared.
+        static let summaryChecked = "sharedTranscript.summary.checked"
         /// The recipient's own summary (open) and the sender's (collapsed under it, or open alone); each's overview.
         static let summaryOwn = "sharedTranscript.summary.own"
         static let summarySender = "sharedTranscript.summary.sender"

@@ -102,6 +102,18 @@ public final class PlaybackController {
         startPlayback()
     }
 
+    /// The file `url` was deleted or replaced: if it is the one loaded, playback stops and the player lets it go, so
+    /// nothing plays a file that is gone and the next `load(url:)` of that path reads the file there now (`load`
+    /// keeps a loaded file otherwise). Another file is left alone.
+    public func unload(url: URL) {
+        guard loadedURL == url else { return }
+        stop()
+        backend = nil
+        loadedURL = nil
+        duration = 0
+        currentTime = 0
+    }
+
     public func stop() {
         let wasPlaying = isPlaying
         backend?.stop()

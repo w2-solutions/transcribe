@@ -1264,21 +1264,22 @@ struct TranscriptTurnList: View {
                 let speaker = state.speaker(forTurn: i)
                 let showsSpeaker = speaker != nil
                     && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey)
-                TurnRow(index: i,
-                        speaker: speaker,
-                        timestamp: state.timestamp(i),
-                        spokenTime: DisplayFormat.spokenDuration(turn.range.start.rounded()),
-                        text: state.displayText(i, removeFillers: removeFillers),
-                        hasMark: marked.contains(i),
-                        highlights: TurnHighlights(
-                            nowPlaying: nowPlaying?.turnIndex == i ? nowPlaying?.range : nil,
-                            searchHits: hitsByTurn[i]?.map(\.range) ?? [],
-                            currentHit: currentHit?.turnIndex == i ? currentHit?.range : nil),
-                        showsSpeaker: showsSpeaker,
-                        isPlayingTurn: playingTurn == i,
-                        flash: flashTurn == i,
-                        canPlay: canPlay,
-                        speakerActions: speakerActions,
+                TurnRow(content: TurnRowContent(
+                            index: i,
+                            speaker: speaker,
+                            timestamp: state.timestamp(i),
+                            spokenTime: DisplayFormat.spokenDuration(turn.range.start.rounded()),
+                            text: state.displayText(i, removeFillers: removeFillers),
+                            hasMark: marked.contains(i),
+                            highlights: TurnHighlights(
+                                nowPlaying: nowPlaying?.turnIndex == i ? nowPlaying?.range : nil,
+                                searchHits: hitsByTurn[i]?.map(\.range) ?? [],
+                                currentHit: currentHit?.turnIndex == i ? currentHit?.range : nil),
+                            showsSpeaker: showsSpeaker,
+                            isPlayingTurn: playingTurn == i,
+                            flash: flashTurn == i,
+                            canPlay: canPlay,
+                            speakerActions: speakerActions),
                         actions: box)
                     .equatable()
                     .background {

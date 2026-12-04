@@ -16,43 +16,33 @@ import TranscribeKit
 /// On a shared transcript (`speakerActions` false; `sharing-ui.md` "Read-only turns") the speaker's name is plain text
 /// and Change speaker is never offered.
 struct TurnRow: View, Equatable {
-    let index: Int
-    let speaker: TranscriptSpeaker?
-    let timestamp: String
-    /// The turn's start for VoiceOver ("7 seconds").
-    let spokenTime: String
-    let text: String
-    let hasMark: Bool
-    let highlights: TurnHighlights
-    /// Whether the header names the speaker: only when the speaker differs from the previous turn's.
-    let showsSpeaker: Bool
-    /// The turn that holds the playback position: the accent bar in the margin.
-    let isPlayingTurn: Bool
-    /// The 0.25 s pressed flash after a tap.
-    let flash: Bool
-    /// False when the audio is not on this device (not in iCloud, not downloaded yet, or not syncing here) or a
-    /// recording is running: the time is plain text, and a tap does not play.
-    var canPlay: Bool = true
-    /// False on a shared transcript: no speaker button and no Change speaker.
-    var speakerActions: Bool = true
+    /// Every value the row draws (the kit's `TurnRowContent`): the row is built from it and compared by it, so no
+    /// value can be drawn without being part of `==`.
+    let content: TurnRowContent
     let actions: TurnActionsBox
+
+    private var index: Int { content.index }
+    private var speaker: TranscriptSpeaker? { content.speaker }
+    private var timestamp: String { content.timestamp }
+    private var spokenTime: String { content.spokenTime }
+    private var text: String { content.text }
+    private var hasMark: Bool { content.hasMark }
+    private var highlights: TurnHighlights { content.highlights }
+    private var showsSpeaker: Bool { content.showsSpeaker }
+    private var isPlayingTurn: Bool { content.isPlayingTurn }
+    private var flash: Bool { content.flash }
+    private var canPlay: Bool { content.canPlay }
+    private var speakerActions: Bool { content.speakerActions }
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var isHovered = false
-
-    /// Every value the row draws, as the kit compares them.
-    var content: TurnRowContent {
-        TurnRowContent(index: index, speaker: speaker, timestamp: timestamp, spokenTime: spokenTime, text: text,
-                       hasMark: hasMark, highlights: highlights, showsSpeaker: showsSpeaker, isPlayingTurn: isPlayingTurn,
-                       flash: flash, canPlay: canPlay, speakerActions: speakerActions)
-    }
 
     static func == (a: TurnRow, b: TurnRow) -> Bool {
         a.content == b.content && a.actions === b.actions
     }
 
-    /// Change speaker is offered (the user's own transcript, a turn with a speaker).
-    private var offersChangeSpeaker: Bool { speakerActions && speaker != nil && actions.current?.changeSpeaker != nil }
+    /// Change speaker is offered: the kit's rule (the user's own transcript, a turn with a speaker) and an action to run.
+    private var offersChangeSpeaker: Bool { content.offersChangeSpeaker && actions.current?.changeSpeaker != nil }
 
     private func onChip() { actions.current?.chip?(index) }
     private func onPlay() { actions.current?.play(index) }

@@ -59,6 +59,8 @@ struct SharingPrompts: ViewModifier {
             }
             onAccepted(accepted)
         }
+        // Removals that came while no root was mounted (the Mac fetches with no window open) concern no screen.
+        .onAppear { _ = env.sharedWithMe?.takeRemovals() }
         .onChange(of: env.sharedWithMe?.revision) { _, _ in
             guard let shared = env.sharedWithMe else { return }
             announceWithdrawal(shared)
@@ -66,22 +68,23 @@ struct SharingPrompts: ViewModifier {
         }
     }
 
-    /// A server signal took a copy that is on screen (`sharing-ui.md` "Withdrawn"): its audio stops (the file goes
-    /// with it), and the root says why: on the iPhone a toast ("Sam stopped sharing “Weekly sync”."), on the Mac the
-    /// detail column in place ("Sam stopped sharing this recording."), or a toast when the whole sender went (the
-    /// sidebar falls back to All Recordings). Removals of copies not on screen are dropped quietly, as is any other
-    /// disappearance (the user's own Stop Receiving has its own words; an account switch says nothing).
+    /// A server signal took a copy that is on screen (`sharing-ui.md` "Withdrawn"): the root says why: on the iPhone
+    /// a toast ("Sam stopped sharing “Weekly sync”."), on the Mac the detail column in place ("Sam stopped sharing
+    /// this recording."), or a toast when the whole sender went (the sidebar falls back to All Recordings). Its audio
+    /// has already stopped: the coordinator's file delete unloads the player (`onAudioFilesDeleted`). Removals of
+    /// copies not on screen, or back since (`takeRemovals` keeps only copies still gone), are dropped quietly, as is
+    /// any other disappearance (the user's own Stop Receiving has its own words; an account switch says nothing).
     private func announceWithdrawal(_ shared: SharedWithMeCoordinator) {
         let removals = shared.takeRemovals()
         let open = SharedTranscriptCommands.onScreen()
         guard !removals.isEmpty,
               let (removal, key) = SharedTranscriptModel.removal(of: Set(open.keys), in: removals) else { return }
-        if env.player.loadedURL == shared.audioURL(copyKey: key) { env.player.stop() }
         let title = open[key] ?? ""
         #if os(macOS)
         if !removal.wholeSender {
-            SharingNavigation.shared.withdrawnHere = (key, SharedTranscriptModel.withdrawalNotice(removal, title: title,
-                                                                                                  inPlace: true))
+            SharingNavigation.shared.withdrawnHere = .init(
+                key: key, ownerKey: removal.ownerKey,
+                text: SharedTranscriptModel.withdrawalNotice(removal, title: title, inPlace: true))
             return
         }
         #endif

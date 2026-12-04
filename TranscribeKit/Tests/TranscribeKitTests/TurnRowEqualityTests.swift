@@ -28,6 +28,8 @@ import TranscribeCore
         #expect(Self.row(highlights: TurnHighlights(nowPlaying: 0..<2)) != Self.row())
     }
 
+    /// The rule the apps' `TurnRow` uses (with an action to run): `TurnRow` is built from a `TurnRowContent` and
+    /// compares it, so this is the property that decides the row's menu.
     @Test func changeSpeakerOnlyOnTheUsersOwnTurnsWithASpeaker() {
         #expect(Self.row().offersChangeSpeaker)
         #expect(!Self.row(speakerActions: false).offersChangeSpeaker, "a shared transcript is read-only")
@@ -61,5 +63,26 @@ import TranscribeCore
         let found = SharedTranscriptModel.removal(of: ["k2"], in: [one, all])
         #expect(found?.0 == all && found?.1 == "k2")
         #expect(SharedTranscriptModel.removal(of: ["k9"], in: [one, all]) == nil)
+    }
+}
+
+/// When Chat is offered on a shared copy (`SharedTranscriptModel.offersChat`, `sharing-ui.md` "The shared transcript"):
+/// from the transcript level, with turns, and only with a provider that runs on this device. Another person's transcript
+/// never goes to a model server or a hosted model.
+@Suite struct SharedCopyChatOfferTests {
+    @Test(arguments: [ShareLevel.summary, .transcript, .audio])
+    func eachLevelAndProvider(_ level: ShareLevel) {
+        for provider in LanguageProviderKind.allCases {
+            let onDevice = provider == .apple || provider == .fake
+            #expect(SharedTranscriptModel.offersChat(level: level, hasTurns: true, provider: provider)
+                    == (level != .summary && onDevice), "\(level) \(provider)")
+            #expect(!SharedTranscriptModel.offersChat(level: level, hasTurns: false, provider: provider),
+                    "no turns: \(level) \(provider)")
+        }
+        #expect(!SharedTranscriptModel.offersChat(level: level, hasTurns: true, provider: nil), "no model providers")
+    }
+
+    @Test func anUnknownLevelOffersNothing() {
+        #expect(!SharedTranscriptModel.offersChat(level: nil, hasTurns: true, provider: .apple))
     }
 }

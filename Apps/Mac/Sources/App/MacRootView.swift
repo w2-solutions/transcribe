@@ -169,6 +169,7 @@ struct MacRootView: View {
         .onChange(of: router.recordingFocusRequest) { _, _ in openWindow(id: "recording") }
         .onChange(of: router.path) { _, path in absorb(path) }
         .onChange(of: selection.sidebar) { _, _ in router.path = [] }
+        .modifier(WithdrawnNoticeReset(sidebar: selection.sidebar, sharedCopy: selection.sharedCopy))
         .onChange(of: selection.recording) { _, _ in router.path = [] }
         .onChange(of: selection.voice) { _, _ in router.path = [] }
         // `initial`: ⌘O and ⌘N also reopen this window, which then sees the request as it appears.
@@ -282,8 +283,10 @@ struct MacRootView: View {
             // A copy shared with this account, from the sender the sidebar shows: the read-only transcript (M25).
             if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
                 sharedTranscript(key)
-            } else if let key = selection.sharedCopy, let withdrawn = SharingNavigation.shared.withdrawnHere,
-                      withdrawn.key == key {
+            } else if let withdrawn = SharingNavigation.shared.withdrawnHere, withdrawn.ownerKey == owner,
+                      selection.sharedCopy == nil || selection.sharedCopy == withdrawn.key {
+                // `MacSharedList` deselects the gone copy in the same update that removed it, so the notice matches
+                // by its own key and sender, not by the selection.
                 // Withdrawn while it was on screen: said in place ("Sam stopped sharing this recording.").
                 Text(withdrawn.text)
                     .font(DS.Typo.subheadline)
@@ -509,5 +512,22 @@ private struct EmptyDetailText: View {
         } else {
             Color.clear
         }
+    }
+}
+
+/// Ends the Mac's in-place withdrawal notice (`SharingNavigation.withdrawnHere`) once the sidebar moves to another item
+/// or another copy is chosen: it belongs to the sender and the copy it named (M25 review).
+private struct WithdrawnNoticeReset: ViewModifier {
+    let sidebar: SidebarItem
+    let sharedCopy: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: sidebar) { _, _ in SharingNavigation.shared.withdrawnHere = nil }
+            .onChange(of: sharedCopy) { _, key in
+                if let key, key != SharingNavigation.shared.withdrawnHere?.key {
+                    SharingNavigation.shared.withdrawnHere = nil
+                }
+            }
     }
 }

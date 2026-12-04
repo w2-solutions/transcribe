@@ -27,6 +27,15 @@ public struct FakeSharingSetup: Sendable {
     public func withdraw() async {
         for s in senders { await desk.cloud.stopSharing(owner: s.ownerName, zoneName: s.zoneName) }
     }
+
+    /// `TRANSCRIBE_SHARING_WITHDRAW_ONE`: Sam un-shares only D in `recipient` (its `xr.` and `xa.` deleted, as the
+    /// owner's pass does), so the next fetch removes that one copy and Sam stays.
+    public func withdrawOne() async {
+        guard let sam = senders.first(where: { $0.ownerName == FakeCloud.samAccount }) else { return }
+        for name in [ShareRecordName.audio(Seeds.ID.recordingD), .recording(Seeds.ID.recordingD)] {
+            await desk.cloud.injectShareDelete(owner: sam.ownerName, zoneName: sam.zoneName, name: name.name)
+        }
+    }
 }
 
 /// What the fake invitation sheet does (DEBUG test runs): it invites a participant to the owner's zone, and may accept
@@ -263,7 +272,8 @@ public extension FakeCloud {
 
     /// A sender's zone for this account, projected by `ShareProjector` from a seed of their own, with the given
     /// rules, typed titles, dates and summaries (title, overview); `audioOf` adds that recording's `xa.` with the
-    /// seed's audio file in it, as the owner's upload would (`CopyAudioEncoder`: the file as it is).
+    /// seed's audio file in it, as the owner's upload would (`CopyAudioEncoder`: the WAV as it is, labelled
+    /// `pcm-s16le/16000/1`, as the bytes are).
     @MainActor private static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
                                                  seed: SeedName, shares: [(UUID, ShareLevel)],
                                                  summaries: [UUID: (String, String)], titles: [UUID: String],
@@ -311,7 +321,7 @@ public extension FakeCloud {
                 let record = ShareProjector.audioRecord(
                     recordingID: id,
                     audio: SharedAudioFile(url: url, bytes: Int64(data.count), sha256: FakeShareTransport.sha256(data),
-                                           format: AudioFormat.aac16kMono.rawValue, duration: r.duration),
+                                           format: AudioFormat.pcm16kMono.rawValue, duration: r.duration),
                     writer: zone.info.writer)
                 var fields = record.fields
                 fields[ShareKey.audio] = .asset(data)

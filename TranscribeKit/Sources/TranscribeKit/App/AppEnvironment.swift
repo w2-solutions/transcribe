@@ -272,6 +272,11 @@ public final class AppEnvironment {
             sharedWithMe.isInFront = { !activity.inBackground }
             sharedWithMe.background = background
             sharedWithMe.environment = { [weak sync] in sync?.cloudEnvironment }
+            // A shared audio file deleted (withdrawn, lowered below audio, replaced): the player lets it go if it
+            // has it loaded, whatever screen is open (M25 review).
+            sharedWithMe.onAudioFilesDeleted = { [weak player] urls in
+                for url in urls { player?.unload(url: url) }
+            }
             // Sync Now also fetches what others share.
             sync?.onSyncNow = { [weak sharedWithMe] in sharedWithMe?.syncNow() }
             // The recipient's own summaries read the copy through the coordinator.

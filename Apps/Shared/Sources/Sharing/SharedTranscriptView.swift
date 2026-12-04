@@ -117,7 +117,7 @@ struct SharedTranscriptView: View {
                 Button(SharingCopy.cancel, role: .cancel) {}
             }
             .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
-                                       detent: $chatDetent, ready: true,
+                                       detent: $chatDetent, ready: offersChat(copy, state),
                                        citations: ChatCitationContext(
                                            duration: copy.duration,
                                            linked: ChatCitations.isLinked(canPlay: audio.playableURL != nil,
@@ -132,7 +132,17 @@ struct SharedTranscriptView: View {
             #endif
             .onAppear {
                 SharedTranscriptCommands.appeared(copyKey, title: title)
+                // An opened copy's audio downloads by itself whatever its age (the iPhone's 30-day window).
+                shared.transcriptOpened(copyKey: copyKey)
                 loadAudio(url)
+            }
+            // The sender lowered the copy below the transcript (or another provider was chosen): the chat goes, with
+            // the transcript lines it held (the panel hides itself through `ready`).
+            .onChange(of: offersChat(copy, state)) { _, offered in
+                guard !offered else { return }
+                chat?.stop()
+                chat = nil
+                showsChat = false
             }
             .onChange(of: audio.playableURL != nil) { _, canPlay in
                 // The download landed while this screen is open; never cut off another file that is playing.
@@ -554,11 +564,8 @@ struct SharedTranscriptView: View {
     /// Chat about a copy: the transcript level or higher with turns, an on-device provider chosen (another person's
     /// transcript never leaves the device), on a device with model providers. The panel says why when it can't run.
     private func offersChat(_ copy: SharedCopy, _ state: TranscriptViewState) -> Bool {
-        guard let providers = env.providers, copy.level?.includesTranscript == true, !state.turns.isEmpty else { return false }
-        switch providers.chosenKind {
-        case .localServer, .remoteAPI: return false
-        case .apple, .fake: return true
-        }
+        SharedTranscriptModel.offersChat(level: copy.level, hasTurns: !state.turns.isEmpty,
+                                         provider: env.providers?.chosenKind)
     }
 
     private func chatSource(_ copy: SharedCopy) -> ChatTranscript.Source {
@@ -663,6 +670,9 @@ enum SharedTranscriptCommands {
     }
 
     static func isShown(_ key: String) -> Bool { shown[key] != nil }
+
+    /// A shared transcript is on screen (UI tests' `TRANSCRIBE_SHARING_WITHDRAW_WHEN=open`).
+    static var anyShown: Bool { !shown.isEmpty }
 
     /// Copies a copy's transcript (with speakers and times, or the text only; Hide filler words applies), with the
     /// same feedback as the user's own transcripts: VoiceOver hears it, and an open transcript of it shows the toast.

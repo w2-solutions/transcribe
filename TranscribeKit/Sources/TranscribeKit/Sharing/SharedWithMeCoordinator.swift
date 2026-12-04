@@ -11,9 +11,11 @@ public struct SharedRemovalNotice: Equatable, Sendable {
     public var senderName: String?
     public var keys: [String]
     public var wholeSender: Bool
+    /// The sender's owner key (the Mac's in-place notice stays only while the sidebar shows that sender).
+    public var ownerKey: String?
 
-    public init(senderName: String?, keys: [String], wholeSender: Bool) {
-        self.senderName = senderName; self.keys = keys; self.wholeSender = wholeSender
+    public init(senderName: String?, keys: [String], wholeSender: Bool, ownerKey: String? = nil) {
+        self.senderName = senderName; self.keys = keys; self.wholeSender = wholeSender; self.ownerKey = ownerKey
     }
 }
 
@@ -83,6 +85,8 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored public var retryDelays: [Duration] = [.seconds(3), .seconds(15), .seconds(60), .seconds(300)]
     /// The check while in front (`setForeground`).
     @ObservationIgnored public var pollInterval: Duration = .seconds(60)
+    /// Shared audio files were deleted (`deleteFiles`): `AppEnvironment` unloads the player if it holds one of them.
+    @ObservationIgnored public var onAudioFilesDeleted: @MainActor ([URL]) -> Void = { _ in }
 
     @ObservationIgnored let store: LibraryStore
     @ObservationIgnored let sharingStore: SharingStore
@@ -121,6 +125,9 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored var audioFailures: [String: Int] = [:]
     @ObservationIgnored var audioRetryAt: [String: Date] = [:]
     @ObservationIgnored var askedDownloads: [String] = []
+    /// Copies whose shared transcript was opened this launch (`transcriptOpened`): their audio downloads by itself
+    /// whatever their age, as audio sync's opened transcripts do.
+    @ObservationIgnored var openedCopies: Set<String> = []
     /// The iPhone's short background time held for the download in flight, and whether that time ran out (the download
     /// was then cancelled, which counts as no failure: it runs again in front).
     @ObservationIgnored var backgroundToken: BackgroundToken?
@@ -422,7 +429,9 @@ public final class SharedWithMeCoordinator {
         deleteFiles(removal.freedAudioFiles)
         removeExports(removal.copyKeys)
         log.notice("shared \(zone.logName, privacy: .public): removed (\(reason, privacy: .public)), \(removal.copyKeys.count, privacy: .public) copies")
-        if notice { noteRemoval(SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true)) }
+        if notice {
+            noteRemoval(SharedRemovalNotice(senderName: name, keys: removal.copyKeys, wholeSender: true, ownerKey: ownerKey))
+        }
         refreshSenders()
     }
 
@@ -433,19 +442,32 @@ public final class SharedWithMeCoordinator {
         }
     }
 
+    /// How many removals wait for the views at most (`pendingRemovals`): the Mac fetches with no window open, and no
+    /// view takes them then; the oldest go first (a removal only matters while its copy is on screen).
+    static let pendingRemovalsCap = 20
+
     /// Records a removal from a server signal for the views' notice (`recentRemoval`, `pendingRemovals`).
     func noteRemoval(_ notice: SharedRemovalNotice) {
         recentRemoval = notice
         pendingRemovals.append(notice)
+        if pendingRemovals.count > Self.pendingRemovalsCap {
+            pendingRemovals.removeFirst(pendingRemovals.count - Self.pendingRemovalsCap)
+        }
     }
 
-    /// The removals since the views last asked, oldest first, and forgets them (`recentRemoval` too). The views
-    /// announce one only when it holds a copy that is on screen (`sharing-ui.md` "Withdrawn").
+    /// The removals since the views last asked, oldest first, and forgets them (`recentRemoval` too). Only the keys of
+    /// copies that are still gone are kept (a copy withdrawn and shared again since, under the same key, is no
+    /// withdrawal), and a removal with none left is dropped. The views announce one only when it holds a copy that is
+    /// on screen (`sharing-ui.md` "Withdrawn").
     public func takeRemovals() -> [SharedRemovalNotice] {
         let taken = pendingRemovals
         if !pendingRemovals.isEmpty { pendingRemovals = [] }
         if recentRemoval != nil { recentRemoval = nil }
-        return taken
+        return taken.compactMap { removal in
+            var gone = removal
+            gone.keys = removal.keys.filter { copy(key: $0) == nil }
+            return gone.keys.isEmpty ? nil : gone
+        }
     }
 
     /// The text files a removed copy's Share… and Export… wrote (`SharedCopyText.export`): they go with the copy.
@@ -453,9 +475,15 @@ public final class SharedWithMeCoordinator {
         for key in keys { SharedCopyText.removeExports(copyKey: key) }
     }
 
+    /// Deletes shared audio files (a removal, a level below audio, new audio), then tells `onAudioFilesDeleted`, so a
+    /// player that has one of them loaded lets it go (whatever screen is open, and before the same file name is
+    /// downloaded again with other audio).
     func deleteFiles(_ names: [String]) {
+        guard !names.isEmpty else { return }
         let fm = FileManager.default
-        for name in names { try? fm.removeItem(at: paths.sharedAudioURL(fileName: name)) }
+        let urls = names.map { paths.sharedAudioURL(fileName: $0) }
+        for url in urls { try? fm.removeItem(at: url) }
+        onAudioFilesDeleted(urls)
     }
 
     // MARK: Tests

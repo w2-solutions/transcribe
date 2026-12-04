@@ -68,6 +68,11 @@ public enum FakeSharingScenario: String, Sendable, CaseIterable {
 public enum FakeShareInvite: String, Sendable, CaseIterable {
     case pending, ownShare, ended
 }
+/// When the fake sender withdraws (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), instead of a fixed time after launch: a second
+/// after a shared transcript is on screen (`open`), or after playback has started (`playing`).
+public enum FakeSharingWithdrawWhen: String, Sendable, CaseIterable {
+    case open, playing
+}
 /// The network a fake-engine or UI-test run pretends to be on (`TRANSCRIBE_NETWORK`), for audio sync's network rules.
 public enum FakeNetwork: String, Sendable {
     case wifi, cellular, lowData, offline
@@ -194,6 +199,8 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (UI tests only)
     public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (UI tests only)
     public static let envSharingFetchFails = "TRANSCRIBE_SHARING_FETCH_FAILS" // 1 (UI tests only)
+    public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing (UI tests only)
+    public static let envSharingWithdrawOne = "TRANSCRIBE_SHARING_WITHDRAW_ONE" // 1 (UI tests only)
     /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
     /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
     public static let argShowModelProviders = "-showModelProviders"
@@ -314,6 +321,12 @@ public struct LaunchConfig: Sendable, Equatable {
     /// The first shared-database fetch fails as offline (`TRANSCRIBE_SHARING_FETCH_FAILS=1`), so an accept goes through
     /// with no sender yet and the backoff's fetch brings the sender. Read only with `-uiTesting`.
     public var sharingFetchFails = false
+    /// The fake sender withdraws once a shared transcript is open, or once playback started
+    /// (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), rather than a fixed time after launch. Read only with `-uiTesting`.
+    public var sharingWithdrawWhen: FakeSharingWithdrawWhen?
+    /// The withdrawal (`sharingWithdraw` or `sharingWithdrawWhen`) takes only Sam's D, not every sender
+    /// (`TRANSCRIBE_SHARING_WITHDRAW_ONE=1`). Read only with `-uiTesting`.
+    public var sharingWithdrawOne = false
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -361,6 +374,9 @@ public struct LaunchConfig: Sendable, Equatable {
             (1...600).contains($0) ? $0 : nil
         } : nil
         sharingFetchFails = uiTesting && Self.trimmed(environment[Self.envSharingFetchFails]) == "1"
+        sharingWithdrawWhen = uiTesting
+            ? Self.trimmed(environment[Self.envSharingWithdrawWhen]).flatMap(FakeSharingWithdrawWhen.init(rawValue:)) : nil
+        sharingWithdrawOne = uiTesting && Self.trimmed(environment[Self.envSharingWithdrawOne]) == "1"
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
             ?? summarizer?.languageBehaviour) : nil

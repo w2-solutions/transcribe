@@ -84,6 +84,17 @@ struct SharedSummarySection: View {
         }
         .padding(.top, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .topLeading) {
+            // UI tests: the eligibility check has finished, so Summarise shows now if it ever will.
+            if env.config.uiTesting, eligibility != nil {
+                Color.clear
+                    .frame(width: 1, height: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityElement()
+                    .accessibilityLabel("Summary checked")
+                    .accessibilityIdentifier(AX.SharedTranscript.summaryChecked)
+            }
+        }
         .macStateProbe(AX.SharedTranscript.summaryState, value: slug(p))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(SummaryCopy.sectionTitle)

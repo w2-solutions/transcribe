@@ -107,14 +107,29 @@ final class MacSharedWithMeTests: FlowTestCase {
         Wait.label(play, equals: "Play")
     }
 
-    /// Both senders stop sharing while D is open (`TRANSCRIBE_SHARING_WITHDRAW`): the sidebar goes back to All
-    /// Recordings and the notice is worded for a whole sender.
+    /// Both senders stop sharing while A is open (`TRANSCRIBE_SHARING_WITHDRAW_WHEN=open`: a second after a shared
+    /// transcript shows): the sidebar goes back to All Recordings and the notice is worded for a whole sender.
     @MainActor func testWithdrawnWhileOpenSaysSo() {
-        let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW": "25"])
+        let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "open"])
         openSams(app, card: 1)
-        Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 60),
+        Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30),
                    contains: "Recordings from Sam are no longer shared with you.")
         app.waitForGone(AX.SharedTranscript.screen)
         app.waitForGone(AX.SharedWithMe.macSection)
+    }
+
+    /// Sam un-shares only D while it is open (`TRANSCRIBE_SHARING_WITHDRAW_ONE`): the detail column says so in place
+    /// (the list deselects the gone copy in the same update), Sam stays in the sidebar, and no toast shows. Choosing
+    /// another copy ends the notice.
+    @MainActor func testOneCopyWithdrawnWhileOpenSaysSoInPlace() {
+        let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "open", "TRANSCRIBE_SHARING_WITHDRAW_ONE": "1"])
+        openSams(app, card: 4)
+        Wait.label(app.waitFor(AX.SharedTranscript.withdrawn, timeout: 30), equals: "Sam stopped sharing this recording.")
+        app.waitForGone(AX.SharedTranscript.screen)
+        XCTAssertTrue(app.element(AX.SharedWithMe.macSender(1)).exists, "Sam still shares A, B and C")
+        XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).exists, "said in place, not in a toast")
+        app.waitFor(AX.SharedWithMe.card(1)).click()
+        app.waitFor(AX.SharedTranscript.screen)
+        app.waitForGone(AX.SharedTranscript.withdrawn)
     }
 }

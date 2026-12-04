@@ -74,8 +74,9 @@ struct RootView: View {
 }
 
 #if DEBUG
-/// A 1 pt element whose value is "playing" or "stopped" (`AX.Player.state`), for UI tests; only this view observes
-/// the player.
+/// A 1 pt element whose value is "playing", "stopped" (a file loaded, not playing) or "unloaded" (none: a shared
+/// copy's file deleted lets the player go, `PlaybackController.unload`) (`AX.Player.state`), for UI tests; only this
+/// view observes the player.
 private struct PlaybackStateProbe: View {
     @Environment(AppEnvironment.self) private var env
 
@@ -85,7 +86,7 @@ private struct PlaybackStateProbe: View {
             .allowsHitTesting(false)
             .accessibilityElement()
             .accessibilityLabel("Playback state")
-            .accessibilityValue(env.player.isPlaying ? "playing" : "stopped")
+            .accessibilityValue(env.player.isPlaying ? "playing" : env.player.loadedURL == nil ? "unloaded" : "stopped")
             .accessibilityIdentifier(AX.Player.state)
     }
 }

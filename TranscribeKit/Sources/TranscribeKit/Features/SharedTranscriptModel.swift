@@ -40,6 +40,17 @@ public enum SharedTranscriptModel {
         return inPlace ? SharingCopy.removedHere(name) : SharingCopy.removedOne(name, title: title)
     }
 
+    /// Chat is offered on a copy (`sharing-ui.md` "The shared transcript"): at the transcript level or higher, with
+    /// turns to read, and only while the chosen provider runs on this device (another person's transcript never goes
+    /// to a model server or a hosted model; the stubs included). `provider` nil: no model providers on this device.
+    public static func offersChat(level: ShareLevel?, hasTurns: Bool, provider: LanguageProviderKind?) -> Bool {
+        guard level?.includesTranscript == true, hasTurns, let provider else { return false }
+        switch provider {
+        case .apple, .fake: return true
+        case .localServer, .remoteAPI: return false
+        }
+    }
+
     /// The first removal that took a copy now on screen (`open`, by key), with that key.
     public static func removal(of open: Set<String>, in removals: [SharedRemovalNotice]) -> (SharedRemovalNotice, String)? {
         for removal in removals {
