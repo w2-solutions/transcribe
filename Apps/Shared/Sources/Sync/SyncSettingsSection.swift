@@ -11,7 +11,8 @@ extension AppEnvironment {
         DeviceCopy(syncOn: sync != nil && settings.syncEnabled, cloudCopyKept: sync?.keepsCloudCopy ?? false, claudeOn: claudeAccessOn,
                    updatesAvailable: updatesAvailable, audioSyncOn: sync != nil && settings.syncEnabled && settings.syncAudio,
                    macAudio: engine.systemAudioAvailable, alwaysOn: settings.alwaysOn,
-                   modelsDownloaded: modelsDownloaded)
+                   modelsDownloaded: modelsDownloaded, sharingPeople: sync?.sharing?.peopleSharedWithCount ?? 0,
+                   sharesAudio: sync?.sharing?.sharesAudio ?? false, receivesShares: sharedWithMe?.hasSenders ?? false)
     }
 
     /// This engine can record Mac audio (the Mac with a capture that supports it; never the iPhone). While false no
@@ -93,8 +94,12 @@ struct SyncSettingsSection: View {
                             downloadAudioFirstButton(sync)
                             Button("Cancel", role: .cancel) {}
                         } message: {
+                            // Removing the iCloud copy deletes the share zones too: the people invited lose what
+                            // they were sent (`sharing-ui.md` "Removals that ask"); someone never invited loses nothing.
                             Text(SyncCopy.removeMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
-                                                        availability: downloadAvailability(sync)))
+                                                        availability: downloadAvailability(sync),
+                                                        sharingPeople: isConfirmingRemove
+                                                            ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
                         }
                     }
                 }
@@ -112,9 +117,14 @@ struct SyncSettingsSection: View {
                     .accessibilityIdentifier(AX.Sync.Leave.cancel)
             } message: {
                 Text(SyncCopy.leaveMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
-                                           availability: downloadAvailability(sync)))
+                                           availability: downloadAvailability(sync),
+                                           // Only "Also Remove from iCloud" takes the copies away, and only from
+                                           // the people invited.
+                                           sharingPeople: canRemove && isLeaving
+                                               ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
             }
-            Text(SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current))
+            Text(SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current,
+                                      sharesAudio: env.copy.sharesAudio, receivesShares: env.copy.receivesShares))
                 .font(DS.Typo.meta)
                 .lineSpacing(2)
                 .foregroundStyle(DS.Colour.secondary)

@@ -53,6 +53,8 @@ enum AX {
         static let noResults = "library.noResults"
         /// A row's keyword excerpt while searching (round 3; label "Match: …").
         static func cardExcerpt(_ i: Int) -> String { "library.card.\(i).excerpt" }
+        /// A row's line 2 when it is the summary's overview (O1; label "Summary: …").
+        static func cardOverview(_ i: Int) -> String { "library.card.\(i).overview" }
         enum MicDenied {
             static let sheet = "micDenied.sheet"
             static let openSettings = "micDenied.openSettings"
@@ -79,6 +81,8 @@ enum AX {
         static func cardUnseen(_ i: Int) -> String { "library.card.\(i).unseen" }
         /// The row's Tags swipe action.
         static func cardTags(_ i: Int) -> String { "library.card.\(i).tags" }
+        /// The row menu's "Share with…" (M23; ready recordings, while a share transport exists).
+        static let rowMenuShareWith = "library.rowMenu.shareWith"
         static let statusSlot = "library.statusSlot"
         static let importing = "library.importing"
         static let syncCapsule = "library.syncCapsule"
@@ -188,6 +192,30 @@ enum AX {
             static let withSpeakers = "transcript.copy.withSpeakers"
             static let textOnly = "transcript.copy.textOnly"
             static let export = "transcript.copy.export"
+            /// "Copy summary" (only while a ready summary exists).
+            static let summary = "transcript.copy.summary"
+        }
+        /// The Summary section (`summaries-ui.md`), on the ready layout after the tags line. The section's value is its
+        /// slug ("ready", "updating", "stale", "summarising", "declined", "off", "waiting", …).
+        enum Summary {
+            static let section = "transcript.summary"
+            /// Mac Debug builds only: the section's slug again, on a 1 pt static text inside it. macOS publishes no value
+            /// for a group, so `section`'s value is empty there (F2, 2026-12-04); Mac UI tests read this instead.
+            static let state = "transcript.summary.state"
+            /// The header button (only when the summary can expand); value "Collapsed" or "Expanded".
+            static let toggle = "transcript.summary.toggle"
+            static let overview = "transcript.summary.overview"
+            /// The status line, or the header's status: label = its text, value = its slug.
+            static let status = "transcript.summary.status"
+            /// Try Again or Summarise.
+            static let action = "transcript.summary.action"
+            static let madeOn = "transcript.summary.madeOn"
+            static let partial = "transcript.summary.partial"
+            static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
+            static func decision(_ i: Int) -> String { "transcript.summary.decision.\(i)" }
+            static func actionItem(_ i: Int) -> String { "transcript.summary.actionItem.\(i)" }
+            /// The iPhone's "Chat about this recording" at the foot of the section, only while chat is available.
+            static let chat = "transcript.summary.chat"
         }
         enum TurnMenu {
             static func play(_ i: Int) -> String { "transcript.turn.\(i).menu.play" }
@@ -207,7 +235,45 @@ enum AX {
             // Redesign (F0).
             static let tags = "transcript.menu.tags"
             static let hideFillers = "transcript.menu.hideFillers"
+            /// ⋯ Summarise again (this device can make the summary, and it is not being made now).
+            static let summariseAgain = "transcript.menu.summariseAgain"
+            /// ⋯ Chat about this recording (the ready layout with turns).
+            static let chat = "transcript.menu.chat"
         }
+        /// The Mac's toolbar item "Chat" (before Share): shows or hides the chat inspector.
+        static let toolbarChat = "transcript.toolbar.chat"
+        /// M23: the iPhone Copy menu's "Share with…", the Mac toolbar's "Share With…", and the sharing line after the
+        /// tags line ("Shared with Sam · Sending…"; a tap opens the share sheet).
+        static let copyMenuShareWith = "transcript.copyMenu.shareWith"
+        static let toolbarShareWith = "transcript.toolbar.shareWith"
+        static let sharedLine = "transcript.sharedLine"
+    }
+
+    /// The chat panel (`summaries-ui.md` "Decisions: chat UI"): the iPhone's sheet, the Mac's inspector.
+    enum Chat {
+        static let panel = "chat.panel"
+        static let field = "chat.field"
+        static let send = "chat.send"
+        static let stop = "chat.stop"
+        static let newChat = "chat.newChat"
+        /// iPhone only: closes the sheet (the chat is kept until the transcript closes).
+        static let done = "chat.done"
+        /// "Answers are made on this iPhone from this transcript. …" over an empty chat.
+        static let note = "chat.note"
+        /// Why chat can't run here (no input bar then).
+        static let unavailable = "chat.unavailable"
+        /// The Mac's "Open Settings" under `notSetUp`.
+        static let openSettings = "chat.openSettings"
+        /// O2: the iPhone header's play/pause while this recording plays.
+        static let playPause = "chat.playPause"
+        static func suggestion(_ i: Int) -> String { "chat.suggestion.\(i)" }
+        /// A message: label = its text; value `user`, `answering`, `answer`, `stopped`, `declined`, `cutShort` or
+        /// `failed`.
+        static func message(_ i: Int) -> String { "chat.message.\(i)" }
+        /// Mac Debug builds only: the message's value again, on a 1 pt static text beside it. An answer with times that
+        /// play is a group on the Mac (its links are children), and macOS publishes no value for a group (F2,
+        /// 2026-12-04); Mac UI tests read every message's value here.
+        static func messageState(_ i: Int) -> String { "chat.message.\(i).state" }
     }
 
     enum Player {   // hard-coded inside TranscribeDesign.PlayerBar — keep in sync
@@ -216,6 +282,8 @@ enum AX {
         static let scrubber = "player.scrubber"            // value "0:12 of 0:20"
         static let time = "player.time"
         static let speedButton = "player.speedButton"      // label "1×" …
+        /// UI tests (iPhone Debug): "playing" or "stopped", whatever screen is showing (M25).
+        static let state = "player.state"
     }
 
     enum NameSpeaker {
@@ -312,8 +380,208 @@ enum AX {
         static let syncRow = "settings.syncRow"
         static let alwaysOnRow = "settings.alwaysOnRow"
         static let troubleshootingRow = "settings.troubleshootingRow"
-        /// A Mac Settings tab: general | recording | icloud | shortcuts | claude | updates | about.
+        /// The iPhone root's Sharing row (value "None", "1 person", "2 people", "Receiving from Sam").
+        static let sharingRow = "settings.sharingRow"
+        /// A Mac Settings tab: general | recording | summaries | icloud | sharing | shortcuts | claude | updates | about.
         static func tab(_ name: String) -> String { "settings.tab.\(name)" }
+    }
+
+    /// Settings → Sharing (`sharing-ui.md` "Accessibility identifiers"): the page, Add Person and the person detail; the
+    /// share sheet, markers, accepting and the recipient's screens come with M23 to M25.
+    enum Sharing {
+        static let section = "sharing.section"
+        static let syncNeeded = "sharing.syncNeeded"
+        static let openICloud = "sharing.openICloud"
+        static let paused = "sharing.paused"
+        static let quotaPaused = "sharing.quotaPaused"
+        static let accountNotReady = "sharing.accountNotReady"
+        /// A person row, in people order: label is the person's name and subtitle, value the status ("Accepted").
+        static func person(_ i: Int) -> String { "sharing.person.\(i)" }
+        static let addPerson = "sharing.addPerson"
+        /// A sender row of "Shared with me", in sender order, and its Stop Receiving….
+        static func sender(_ i: Int) -> String { "sharing.sender.\(i)" }
+        static func senderLeave(_ i: Int) -> String { "sharing.sender.\(i).leave" }
+        static let leaveConfirm = "sharing.leaveConfirm"
+        static let pasteLink = "sharing.pasteLink"
+        static let footnote = "sharing.footnote"
+        static let toast = "sharing.toast"
+        static let error = "sharing.error"
+
+        /// Add Person (a sheet).
+        enum AddPerson {
+            static let sheet = "sharing.addPerson.sheet"
+            static let name = "sharing.addPerson.name"
+            static let senderName = "sharing.addPerson.senderName"
+            static let create = "sharing.addPerson.create"
+            static let cancel = "sharing.addPerson.cancel"
+            static let error = "sharing.addPerson.error"
+        }
+
+        /// The person detail.
+        enum PersonDetail {
+            static let screen = "sharing.personDetail"
+            static let name = "sharing.personDetail.name"
+            /// "Your name as Sam sees it".
+            static let senderName = "sharing.personDetail.senderName"
+            /// Value: the status ("Not invited", "Invited", "Accepted", "Paused").
+            static let status = "sharing.personDetail.status"
+            /// The status line under it ("Waiting for Sam to accept.").
+            static let statusLine = "sharing.personDetail.statusLine"
+            static let invite = "sharing.personDetail.invite"
+            static let preparing = "sharing.personDetail.preparing"
+            static let copyLink = "sharing.personDetail.copyLink"
+            static let manage = "sharing.personDetail.manage"
+            /// A rule group's row (tags first, then recordings by date): value the level's title.
+            static func item(_ i: Int) -> String { "sharing.personDetail.item.\(i)" }
+            static func itemLevel(_ i: Int) -> String { "sharing.personDetail.item.\(i).level" }
+            static let stopSharing = "sharing.personDetail.stopSharing"
+            static let stopSharingConfirm = "sharing.personDetail.stopSharingConfirm"
+            static let lowerConfirm = "sharing.personDetail.lowerConfirm"
+            static let error = "sharing.personDetail.error"
+        }
+
+        /// Level options in a level menu.
+        static func level(_ raw: String) -> String { "sharing.level.\(raw)" }
+
+        /// The share sheet (`ShareWithSheet`, M23): one row per person in people order. A row's level menu is
+        /// `sheet.person.<i>` (label the person's name, value the level's title: "Not shared" with no rule on this
+        /// target); `.state` is a Mac Debug probe with the same value (a Mac menu publishes none reliably).
+        static let sheet = "sharing.sheet"
+        static func sheetPerson(_ i: Int) -> String { "sharing.sheet.person.\(i)" }
+        static func sheetPersonState(_ i: Int) -> String { "sharing.sheet.person.\(i).state" }
+        /// "Also shared through 💼 Work: …" / "Still shared through 💼 Work."
+        static func sheetPersonVia(_ i: Int) -> String { "sharing.sheet.person.\(i).via" }
+        /// The copy's status line ("Sent", "Waiting for Sam to accept.").
+        static func sheetPersonStatus(_ i: Int) -> String { "sharing.sheet.person.\(i).status" }
+        static func sheetPersonInvite(_ i: Int) -> String { "sharing.sheet.person.\(i).invite" }
+        static let sheetAddPerson = "sharing.sheet.addPerson"
+        static let sheetDone = "sharing.sheet.done"
+        static let sheetSyncNeeded = "sharing.sheet.syncNeeded"
+        static let sheetOpenICloud = "sharing.sheet.openICloud"
+        static let sheetError = "sharing.sheet.error"
+        /// The confirm button of a level change that takes something away ("Stop Sharing" / "Share Less").
+        static let unshareConfirm = "sharing.sheet.unshareConfirm"
+        /// "Remove Tag" in the untag question (the tag picker, the row menu, the transcript's tag chip).
+        static let untagConfirm = "sharing.untagConfirm"
+
+        /// Held removals (`.sharingPrompts()`).
+        static let heldConfirm = "sharing.heldRemovals.confirm"
+        static let heldKeep = "sharing.heldRemovals.keep"
+
+        /// The accept sheet (`AcceptShareSheet`, M24): an invitation from the system or `TRANSCRIBE_SHARE_INVITE`.
+        static let acceptSheet = "sharing.accept.sheet"
+        static let acceptMessage = "sharing.accept.message"
+        static let acceptButton = "sharing.accept.accept"
+        static let acceptNotNow = "sharing.accept.notNow"
+        /// Done on an invitation refused up front (the account's own share, or one that has ended).
+        static let acceptClose = "sharing.accept.close"
+        /// "Couldn't accept" with the reason ("This is your own share.").
+        static let acceptError = "sharing.accept.error"
+        static let acceptSpinner = "sharing.accept.spinner"
+        /// After an accept: "Recordings from Sam appear under Shared with me." (at the root).
+        static let acceptedToast = "sharing.accept.toast"
+        /// Paste Invite Link (a sheet from Settings → Sharing).
+        static let pasteSheet = "sharing.paste.sheet"
+        static let pasteField = "sharing.paste.field"
+        static let pasteButton = "sharing.paste.pasteButton"
+        static let pasteContinue = "sharing.paste.continue"
+        static let pasteCancel = "sharing.paste.cancel"
+        static let pasteError = "sharing.paste.error"
+
+        /// The fake invitation sheet (DEBUG test runs).
+        static let fakeInviteSheet = "sharing.fakeInvite"
+        static let fakeInviteSend = "sharing.fakeInvite.send"
+        static let fakeInviteSendAndAccept = "sharing.fakeInvite.sendAndAccept"
+        static let fakeInviteCancel = "sharing.fakeInvite.cancel"
+    }
+
+    /// The recipient's lists (`sharing-ui.md` "Recipient screens", M24): the iPhone's entry row and Shared with me
+    /// screen, the Mac's sidebar section and list. Senders `<s>` in list order (by name); cards `<i>` counted across
+    /// the senders from 0, as the `shared:<n>` launch route.
+    enum SharedWithMe {
+        /// The Library's entry row (iPhone): label "Shared with me" and "From Sam and Priya", value `unseen` / `seen`.
+        static let entry = "library.sharedEntry"
+        static let screen = "sharedWithMe.screen"
+        /// iCloud gave no account (signed out, offline at launch, or still starting): "Checking iCloud…".
+        static let signedOut = "sharedWithMe.signedOut"
+        static func sender(_ s: Int) -> String { "sharedWithMe.sender.\(s)" }
+        static func senderMenu(_ s: Int) -> String { "sharedWithMe.sender.\(s).menu" }
+        static func senderLeave(_ s: Int) -> String { "sharedWithMe.sender.\(s).leave" }
+        /// "Nothing shared by Sam yet."
+        static func senderEmpty(_ s: Int) -> String { "sharedWithMe.sender.\(s).empty" }
+        static func card(_ i: Int) -> String { "sharedWithMe.card.\(i)" }
+        /// Value `new` or `seen`.
+        static func cardStatus(_ i: Int) -> String { "sharedWithMe.card.\(i).status" }
+        /// The level's short form ("Summary", "Transcript", "Audio") or "Update needed".
+        static func cardLevel(_ i: Int) -> String { "sharedWithMe.card.\(i).level" }
+        static let leaveConfirm = "sharedWithMe.leaveConfirm"
+        /// "You stopped receiving recordings from Sam." and the withdrawal notices.
+        static let removedToast = "sharedWithMe.removedToast"
+        static let error = "sharedWithMe.error"
+        /// Mac: the sidebar's "Shared with Me" section, its sender rows (value `unseen` / `seen`) and their Stop
+        /// Receiving…, and the list column.
+        static let macSection = "mac.sidebar.sharedSection"
+        static func macSender(_ s: Int) -> String { "mac.sidebar.sender.\(s)" }
+        static func macSenderLeave(_ s: Int) -> String { "mac.sidebar.sender.\(s).leave" }
+        static let macList = "mac.list.shared"
+        static let macListHeader = "mac.list.shared.header"
+    }
+
+    /// The shared transcript (`sharing-ui.md` "The shared transcript"; M24 shows its title, sender line and level
+    /// note, M25 the rest).
+    enum SharedTranscript {
+        static let screen = "sharedTranscript.screen"
+        static let title = "sharedTranscript.title"
+        static let from = "sharedTranscript.from"
+        static let levelNote = "sharedTranscript.levelNote"
+        static let newerFormat = "sharedTranscript.newerFormat"
+        /// The Mac's in-place notice for a copy withdrawn while on screen ("Sam stopped sharing this recording.").
+        static let withdrawn = "sharedTranscript.withdrawn"
+        /// The summary section (iPhone value: the notice's slug, or `summaries`); the Mac reads `summaryState`.
+        static let summarySection = "sharedTranscript.summary"
+        static let summaryState = "sharedTranscript.summary.state"
+        /// UI-test runs only: present once the copy's eligibility has been worked out (until then Summarise is never
+        /// offered), so a test checks that Summarise is absent only after it could have appeared.
+        static let summaryChecked = "sharedTranscript.summary.checked"
+        /// The recipient's own summary (open) and the sender's (collapsed under it, or open alone); each's overview.
+        static let summaryOwn = "sharedTranscript.summary.own"
+        static let summarySender = "sharedTranscript.summary.sender"
+        /// The sender's summary's header ("Sam's summary"), a button that opens and closes it below the own one.
+        static let summarySenderToggle = "sharedTranscript.summary.senderToggle"
+        /// The quiet line when there is no summary to read, or why Summarise is not offered (value: its slug,
+        /// `SharedSummaryPresentation.Notice`: "pending", "noSummary", "syncPaused", …).
+        static let summariseNote = "sharedTranscript.summariseNote"
+        /// UI-test runs only: whether the screen holds a chat and shows its panel (value `chat open`, `chat closed`,
+        /// `noChat closed`, …), so a test sees the chat dropped when the copy is lowered below the transcript.
+        static let chatProbe = "sharedTranscript.chatProbe"
+        static let summarise = "sharedTranscript.summarise"
+        static let summarising = "sharedTranscript.summarising"
+        static let moreButton = "sharedTranscript.moreButton"
+        enum Menu {
+            static let find = "sharedTranscript.menu.find"
+            static let hideFillers = "sharedTranscript.menu.hideFillers"
+            static let summariseAgain = "sharedTranscript.menu.summariseAgain"
+            static let chat = "sharedTranscript.menu.chat"
+            static let leave = "sharedTranscript.menu.leave"
+            static let leaveConfirm = "sharedTranscript.menu.leaveConfirm"
+        }
+    }
+
+    /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).
+    enum Summaries {
+        static let section = "settings.summaries.section"
+        /// "Summarise recordings automatically".
+        static let auto = "settings.summaries.auto"
+        /// The Model row: label holds its value ("Apple Intelligence", "Not available on this iPhone", …).
+        static let model = "settings.summaries.model"
+        static let footnote = "settings.summaries.footnote"
+        // The Mac's hidden provider picker (`-showModelProviders`) and the stub fields.
+        static let provider = "settings.summaries.provider"
+        static func providerOption(_ raw: String) -> String { "settings.summaries.providerOption.\(raw)" }
+        static let serverAddress = "settings.summaries.serverAddress"
+        static let modelName = "settings.summaries.modelName"
+        static let apiKey = "settings.summaries.apiKey"
+        static let stubStatus = "settings.summaries.stubStatus"
     }
 
     /// Settings → Recording (Mac only): what New Recording captures.
@@ -584,10 +852,16 @@ enum AX {
         /// A sidebar tag's Change Emoji… (round 2): `TagEmojiPicker` in a popover.
         static func sidebarTagEmoji(_ i: Int) -> String { "mac.sidebar.tag.\(i).emoji" }
         static func sidebarTagDelete(_ i: Int) -> String { "mac.sidebar.tag.\(i).delete" }
+        /// A sidebar tag's "Share…" (M23); a shared tag's row has the value "Shared" and `.shared`, a Debug probe with
+        /// the same value.
+        static func sidebarTagShare(_ i: Int) -> String { "mac.sidebar.tag.\(i).share" }
+        static func sidebarTagShared(_ i: Int) -> String { "mac.sidebar.tag.\(i).shared" }
         static let tagDeleteConfirm = "mac.sidebar.tagDelete.confirm"
         static let tagDeleteCancel = "mac.sidebar.tagDelete.cancel"
         /// "Mac audio needs a one-time OK", after a background start fell back to the microphone.
         static let sidebarMacAudioNote = "mac.sidebar.macAudioNote"
+        /// View → Show Chat / Hide Chat (⌘J).
+        static let menuChat = "mac.menuChat"
     }
 
     /// The tag picker and its rename / merge / delete flows (redesign, F0). `i` is the option's row index.
@@ -598,6 +872,8 @@ enum AX {
         static func option(_ i: Int) -> String { "tags.option.\(i)" }
         static func optionRename(_ i: Int) -> String { "tags.option.\(i).rename" }
         static func optionDelete(_ i: Int) -> String { "tags.option.\(i).delete" }
+        /// Manage mode's "Share…" (context menu and swipe; M23). A shared tag's row reads ", shared" in its value.
+        static func optionShare(_ i: Int) -> String { "tags.option.\(i).share" }
         static let done = "tags.done"
         static let emptyState = "tags.emptyState"
         static let renameField = "tags.renameField"

@@ -674,6 +674,7 @@ extension AudioSync {
         opened.remove(id)
         lowStorage.remove(id)
         revision += 1
+        onAudioLanded?(id)
         log.notice("audio download \(name, privacy: .public): \(Self.mb(got.bytes), privacy: .public) in \(Self.seconds(since: started), privacy: .public) (\(String(describing: self.dependencies.conditions.network), privacy: .public))")
         return .next
     }

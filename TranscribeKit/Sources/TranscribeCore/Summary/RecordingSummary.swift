@@ -1,0 +1,189 @@
+import Foundation
+
+/// A recording's summary and automatic title, with where it came from (schema V8, `summaries.md`). Stored as one JSON
+/// value in `Recording.summaryData` exactly as made or received, and synced as the `Recording` field `summary`, so the
+/// summary and its title always come from the same device.
+///
+/// `encode()` writes sorted keys with no pretty print and applies the limits; `read(_:)` decodes a small header first
+/// so a summary written by a newer build reads as `.newer`, never as something this build may overwrite.
+public struct RecordingSummary: Codable, Sendable, Equatable {
+    /// The format this build writes and reads in full. A stored `v` above it reads as `.newer`.
+    public static let currentVersion = 1
+
+    // Limits, applied by `limited()` and so by `encode()`.
+    public static let titleLimit = 60
+    public static let overviewLimit = 1_200
+    public static let itemsPerListLimit = 8
+    public static let itemLimit = 300
+    public static let ownerLimit = 60
+
+    public enum Status: String, Codable, Sendable, Equatable { case ready, declined }
+
+    /// Why a model declined (`status == .declined` only).
+    public enum DeclineReason: String, Codable, Sendable, Equatable { case refused, guardrail, language }
+
+    /// How the summary was made. Stored as a String so a value from a newer build is kept as it is.
+    public enum Method: String, Sendable, Equatable { case structured, plainText, notesOnly }
+
+    /// Made by an automatic job or asked for by hand (Summarise Again).
+    public enum How: String, Codable, Sendable, Equatable { case auto, asked }
+
+    public struct ActionItem: Codable, Sendable, Equatable {
+        public var text: String
+        public var owner: String?
+        public init(text: String, owner: String? = nil) { self.text = text; self.owner = owner }
+    }
+
+    /// Where the summary was made. `device` is the derived device id (`DeviceRecordID`), never a raw install id.
+    public struct Provenance: Codable, Sendable, Equatable {
+        public var device: UUID
+        public var channel: String          // CaptureChannel of the making device
+        public var provider: String         // provider kind, e.g. "apple"
+        public var model: String            // model id, e.g. "apple.core3"
+        public var inputs: String           // SummaryInput.hash the summary was made from
+        public var inputsVersion: Int       // SummaryInput.version
+        public var promptVersion: Int
+        public var madeAt: Int64            // milliseconds since 1970; display only
+        public var how: How
+
+        public init(device: UUID, channel: String, provider: String, model: String, inputs: String,
+                    inputsVersion: Int = SummaryInput.version, promptVersion: Int, madeAt: Date, how: How) {
+            self.device = device; self.channel = channel; self.provider = provider; self.model = model
+            self.inputs = inputs; self.inputsVersion = inputsVersion; self.promptVersion = promptVersion
+            self.madeAt = Int64((madeAt.timeIntervalSince1970 * 1000).rounded()); self.how = how
+        }
+
+        public var madeAtDate: Date { Date(timeIntervalSince1970: Double(madeAt) / 1000) }
+    }
+
+    public var v: Int
+    public var status: Status
+    public var declined: DeclineReason?
+    public var title: String?
+    public var overview: String
+    public var keyPoints: [String]
+    public var decisions: [String]
+    public var actionItems: [ActionItem]
+    /// True when part of the conversation was skipped.
+    public var partial: Bool?
+    /// A `Method` raw value; unknown values are kept.
+    public var method: String
+    public var by: Provenance
+
+    public init(v: Int = RecordingSummary.currentVersion, status: Status, declined: DeclineReason? = nil,
+                title: String? = nil, overview: String = "", keyPoints: [String] = [], decisions: [String] = [],
+                actionItems: [ActionItem] = [], partial: Bool? = nil, method: String, by: Provenance) {
+        self.v = v; self.status = status; self.declined = declined; self.title = title; self.overview = overview
+        self.keyPoints = keyPoints; self.decisions = decisions; self.actionItems = actionItems; self.partial = partial
+        self.method = method; self.by = by
+    }
+
+    /// A ready summary.
+    public static func ready(title: String?, overview: String, keyPoints: [String] = [], decisions: [String] = [],
+                             actionItems: [ActionItem] = [], partial: Bool? = nil, method: Method,
+                             by: Provenance) -> RecordingSummary {
+        RecordingSummary(status: .ready, title: title, overview: overview, keyPoints: keyPoints, decisions: decisions,
+                         actionItems: actionItems, partial: partial, method: method.rawValue, by: by)
+    }
+
+    /// A declined result: no title and no text, only the reason and the provenance.
+    public static func declined(_ reason: DeclineReason, method: Method, by: Provenance) -> RecordingSummary {
+        RecordingSummary(status: .declined, declined: reason, method: method.rawValue, by: by)
+    }
+
+    /// `method` as a known value; nil for a method this build does not know.
+    public var knownMethod: Method? { Method(rawValue: method) }
+
+    // MARK: Limits and encoding
+
+    /// The summary within the limits: the title on one line and at most 60 characters (empty becomes nil); the
+    /// overview at most 1,200 characters; at most 8 items per list, each on one line and at most 300 characters
+    /// (empty items dropped); an owner at most 60 characters (empty becomes nil). Everything trimmed.
+    public func limited() -> RecordingSummary {
+        var s = self
+        s.title = title.map { Self.cut(Self.oneLine($0), Self.titleLimit) }.flatMap { $0.isEmpty ? nil : $0 }
+        s.overview = Self.cut(overview.trimmingCharacters(in: .whitespacesAndNewlines), Self.overviewLimit)
+        s.keyPoints = Self.limitList(keyPoints)
+        s.decisions = Self.limitList(decisions)
+        s.actionItems = actionItems.compactMap { item -> ActionItem? in
+            let text = Self.cut(Self.oneLine(item.text), Self.itemLimit)
+            guard !text.isEmpty else { return nil }
+            let owner = item.owner.map { Self.cut(Self.oneLine($0), Self.ownerLimit) }.flatMap { $0.isEmpty ? nil : $0 }
+            return ActionItem(text: text, owner: owner)
+        }.prefix(Self.itemsPerListLimit).map { $0 }
+        return s
+    }
+
+    /// The JSON stored in `summaryData`: limited, sorted keys, no pretty print, nil values left out.
+    public func encode() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return try encoder.encode(limited())
+    }
+
+    // MARK: Reading
+
+    private struct Header: Decodable {
+        let v: Int
+        let status: String?
+    }
+
+    /// Reads stored bytes: nil → `.none`; a header whose `v` is above `currentVersion` → `.newer`; bytes that do not
+    /// decode in full → `.unreadable`; else `.ready` or `.declined`.
+    public static func read(_ data: Data?) -> StoredSummary {
+        guard let data else { return .none }
+        let decoder = JSONDecoder()
+        guard let header = try? decoder.decode(Header.self, from: data) else { return .unreadable }
+        if header.v > currentVersion { return .newer }
+        guard let s = try? decoder.decode(RecordingSummary.self, from: data) else { return .unreadable }
+        switch s.status {
+        case .ready: return .ready(s)
+        case .declined: return .declined(s)
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Whitespace runs (line breaks included) collapsed to one space, trimmed.
+    static func oneLine(_ s: String) -> String {
+        s.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+    }
+
+    /// At most `limit` characters, trailing whitespace trimmed again after the cut.
+    static func cut(_ s: String, _ limit: Int) -> String {
+        guard s.count > limit else { return s }
+        return String(s.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func limitList(_ items: [String]) -> [String] {
+        items.map { cut(oneLine($0), itemLimit) }.filter { !$0.isEmpty }.prefix(itemsPerListLimit).map { $0 }
+    }
+}
+
+/// What a recording's stored summary bytes hold. A newer or unreadable summary counts as present and is never replaced
+/// automatically: an older build must never overwrite what it cannot read.
+public enum StoredSummary: Sendable, Equatable {
+    case none
+    case ready(RecordingSummary)
+    case declined(RecordingSummary)
+    case newer
+    case unreadable
+
+    /// The decoded summary, ready or declined.
+    public var summary: RecordingSummary? {
+        switch self {
+        case .ready(let s), .declined(let s): s
+        case .none, .newer, .unreadable: nil
+        }
+    }
+
+    /// Anything is stored, readable or not.
+    public var isPresent: Bool { self != .none }
+
+    /// The automatic title this value gives: a ready summary's title only. A declined, newer or unreadable summary
+    /// gives none (a wrong title is worse than the date).
+    public var autoTitle: String? {
+        guard case .ready(let s) = self, let title = s.title.map(RecordingSummary.oneLine), !title.isEmpty else { return nil }
+        return title
+    }
+}

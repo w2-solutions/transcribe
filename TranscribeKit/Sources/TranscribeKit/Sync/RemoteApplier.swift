@@ -16,7 +16,7 @@ struct SyncCrash: Error {}
 ///
 /// A fetched modification and a `serverRecordChanged` copy go through the same three-way merge. A fetch is applied
 /// in chunks of 100 records, modifications first (folders, profiles, recordings, speakers, samples, negatives, group
-/// labels, dictation words) and
+/// labels, dictation words, devices) and
 /// deletions last, each chunk committing the entity writes and their state rows in one save.
 @MainActor
 final class RemoteApplier {
@@ -40,7 +40,7 @@ final class RemoteApplier {
     let modelKey: String?
     var fault: ((SyncFaultPoint) throws -> Void)?
     var context: ModelContext { store.context }
-    private var projector: RecordProjector { RecordProjector(context: context) }
+    private var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
 
     init(store: LibraryStore, detector: ChangeDetector, clock: AppClock, modelKey: String?) {
         self.store = store; self.detector = detector; self.clock = clock; self.modelKey = modelKey
@@ -89,7 +89,8 @@ final class RemoteApplier {
     ///   fields, is marked must-merge and pending a save, so once the recording is ready it is sent even if processing
     ///   changed nothing; that save meets `serverRecordChanged` and merges then (the fetch token has moved on, so
     ///   nothing else would bring the skipped change back), or `unknownItem` if the record was deleted meanwhile.
-    /// - The entity is gone here but the row knows the server: delete wins, the delete is (re)queued.
+    /// - The entity is gone here but the row knows the server: delete wins, the delete is (re)queued. Except for a
+    ///   received summary whose server copy changed since this device last agreed with it (`remadeElsewhere`).
     /// - Otherwise each group is merged (`MergePolicy`); the new base is the server's hashes, except that applied
     ///   groups take the local re-projection (so an applied value never echoes back).
     func merge(server: SyncRecord, state: SyncRecordState?, effects: inout Effects) {
@@ -108,12 +109,23 @@ final class RemoteApplier {
             let row = state ?? newRow(id)
             var unresolved = row.unresolvedLinks
             let local = RecordProjector.hashes(e, unresolved: unresolved)
-            let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes)
+            var ownDevice = false
+            if case .device(_, let isLocal) = e { ownDevice = isLocal }
+            let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
+                                             ownDevice: ownDevice)
             let tagsBefore = TagsBefore(e, unresolved: unresolved)
             var applied: Set<String> = []
             for g in SyncSchema.groupNames(id.type) {
                 switch actions[g] ?? .same {
                 case .takeServer:
+                    // V8: a summary the server lacks (a record an older build created) is unknown, never a clear, and
+                    // a ready summary beats a declined one for the same inputs. Either way the local summary is kept,
+                    // and leaving the group's base at the server's hash sends it back.
+                    if g == SyncSchema.Group.summary, case .recording(let r) = e,
+                       Self.keepsLocalSummary(local: r.summaryData, server: server.fields["summary"]?.bytesValue) {
+                        touch(e, effects: &effects)
+                        continue
+                    }
                     store.remoteApply(group: g, of: server, to: e, unresolved: &unresolved)
                     // A speaker source the server lacks (a record an older build created) is kept here, not
                     // cleared; leaving the group's base at the server's hash sends it back to the server.
@@ -175,7 +187,11 @@ final class RemoteApplier {
             }
             return
         }
+        var remade = false
         if let row = state, row.pending == .delete || row.pending == .parkedDelete || !row.isFresh {
+            remade = Self.remadeElsewhere(id, row: row, server: serverHashes)
+        }
+        if let row = state, row.pending == .delete || row.pending == .parkedDelete || !row.isFresh, !remade {
             // Deleted on this device after it last agreed with the server: delete wins. A delete already confirmed
             // here is queued again. One not yet confirmed (made while sync was not running, so no scan has counted
             // it) is left to the full scan that follows every fetch, so the mass-delete breaker counts it and can
@@ -200,7 +216,55 @@ final class RemoteApplier {
         row.systemFields = server.systemFields
         row.pending = .none
         row.updatedAt = clock.now
+        // A received summary made again elsewhere (`remadeElsewhere`): its delete may already be queued in the
+        // transport. Queuing a save takes that delete out (both transports drop a pending delete of a record queued
+        // to save), and the save itself is skipped, since nothing is pending (`provide` returns nil).
+        if remade { effects.saves.append(id) }
         touch(e, effects: &effects)
+    }
+
+    // MARK: Received summaries (V9)
+
+    /// A received summary deleted here (its delete pending, parked, held by the breaker or not marked yet) whose server
+    /// copy differs from the one this device last agreed with is a summary another of the user's devices made again
+    /// after a new share of the recording, under the same derived id (`sharing.md` "Decisions: data"). The local delete
+    /// was about the old summary, so it is dropped and the server copy is taken. A received summary is only ever
+    /// deleted because its share was withdrawn, and every device of the recipient sees that withdrawal itself, so a
+    /// summary still due to go is deleted by the device that holds its copy. With no agreed base nothing tells the two
+    /// apart, and delete wins as for every other type.
+    static func remadeElsewhere(_ id: SyncRecordID, row: SyncRecordState, server: [String: String]) -> Bool {
+        id.type == .receivedSummary && !row.baseHashes.isEmpty && server != row.baseHashes
+    }
+
+    /// A received summary written here since this device last agreed with the server (its hashes differ from a
+    /// non-empty base): a summary made again after a new share, over a delete that was never marked (sync was off,
+    /// paused, or the flush had not run). A delete that arrives for it, by fetch or as `unknownItem` when its save goes
+    /// out, was about the old summary: it stays and goes out as new. Every device of the recipient sees a withdrawal
+    /// itself, so a summary whose share is really gone is deleted by the device that holds it (rule 3's reasoning).
+    func changedHere(_ id: SyncRecordID, _ e: SyncEntity, row: SyncRecordState) -> Bool {
+        id.type == .receivedSummary && !row.baseHashes.isEmpty
+            && RecordProjector.hashes(e, unresolved: row.unresolvedLinks) != row.baseHashes
+    }
+
+    // MARK: Summary (V8)
+
+    /// Whether a recording keeps its own summary where the merge would otherwise take the server's (`summaries.md`
+    /// "Decisions: sync"):
+    ///
+    /// - the server's copy has no summary: a missing field is unknown (a record an older build created), never a clear;
+    ///   nothing legitimately clears a summary, a remake replaces it;
+    /// - the local summary is ready and the server's is declined, both made from the same inputs (`by.inputs`): a refusal
+    ///   by one model never replaces a summary another model made of the same text. The declined side then meets the
+    ///   ready copy on the server and takes it, so the devices converge.
+    ///
+    /// In every other case the server's copy wins (the first to reach iCloud is kept); with different inputs too, since
+    /// the declined one may be the remake of newer inputs.
+    static func keepsLocalSummary(local: Data?, server: Data?) -> Bool {
+        guard let local else { return false }
+        guard let server else { return true }
+        guard case .ready(let mine) = RecordingSummary.read(local),
+              case .declined(let theirs) = RecordingSummary.read(server) else { return false }
+        return mine.by.inputs == theirs.by.inputs
     }
 
     // MARK: Tags (V6)
@@ -285,6 +349,8 @@ final class RemoteApplier {
         case .negative(let n): if let p = n.profile { effects.touchedProfiles.insert(p.id) }
         case .folder, .groupLabel: break   // a label changes no profile state: its group is worked out when drawn
         case .dictationWord: break         // the engine reads the list when a dictation starts
+        case .device: break                // the device directory reads the rows when it is asked
+        case .sharePerson, .shareRule, .receivedSummary: break   // sharing reads its rows when it next runs
         }
     }
 
@@ -303,14 +369,17 @@ final class RemoteApplier {
     /// A delete from the server: delete wins over any local edit. An entity whose recording is being processed here
     /// waits as a parked delete, applied once the recording is ready.
     ///
-    /// One exception, for dictation words only: a word this device has never had acknowledged by the server (its row
-    /// has no system fields, or there is no row yet) is this device's own. Its record name is derived from the word,
-    /// so an older delete of another device's copy names it too, but that delete was never about this copy. The word
-    /// stays and goes out as new (its row, when there is one, is pending a save), so the record comes back. Other
-    /// types keep delete wins: their ids are random, so the delete is always of this entity.
+    /// One exception, for the two types with derived ids, dictation words and received summaries (V9): an entity this
+    /// device has never had acknowledged by the server (its row has no system fields, or there is no row yet) is this
+    /// device's own. Its record name is derived (from the word, or from the owner and the recording), so an older
+    /// delete of another device's copy names it too, such as a late delete of a withdrawn summary made again here
+    /// after a new share, but that delete was never about this copy. The entity stays and goes out as new (its row,
+    /// when there is one, is pending a save), so the record comes back. Other types keep delete wins: their ids are
+    /// random, so the delete is always of this entity. A received summary acknowledged before but written here since
+    /// (`changedHere`) stays too and goes out as new.
     func applyDeletion(_ id: SyncRecordID, state: SyncRecordState?, effects: inout Effects) {
         if let e = projector.entity(id) {
-            if id.type == .dictationWord, state?.systemFields == nil {
+            if id.type == .dictationWord || id.type == .receivedSummary, state?.systemFields == nil {
                 if let state {
                     if state.pending != .save {
                         state.pending = .save
@@ -318,6 +387,15 @@ final class RemoteApplier {
                     }
                     effects.saves.append(id)
                 }
+                return
+            }
+            if let state, changedHere(id, e, row: state) {
+                // Sent again as new: the server's record is gone, so the row forgets it.
+                state.systemFields = nil
+                state.baseHashes = [:]
+                state.pending = .save
+                state.updatedAt = clock.now
+                effects.saves.append(id)
                 return
             }
             if e.isProcessingLocally {

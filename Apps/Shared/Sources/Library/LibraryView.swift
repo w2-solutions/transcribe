@@ -44,6 +44,10 @@ struct LibraryView: View {
     @State private var renaming: Renaming?
     @State private var alert: LibraryAlert?
     @State private var tagPicker: TagPickerRequest?
+    /// The row menu's Share with… (`sharing-ui.md` "Share sheet").
+    @State private var shareRequest: ShareRequest?
+    /// A row menu's tag toggle that takes a copy from someone, asked here beside the screen's alerts.
+    @State private var rowUntag: UntagQuestion?
     @State private var isShowingAlwaysOnPanel = false
     @State private var isShowingAlwaysOnConsent = false
     @State private var isShowingSetup = false
@@ -56,7 +60,15 @@ struct LibraryView: View {
     /// `entryID`: the row that asked (in the grouped view a recording has a row in each of its tags' sections), so the
     /// confirmation points at the row the user swiped, which is on screen.
     private struct PendingDelete: Identifiable { let id: UUID; let entryID: String }
-    private struct Renaming: Identifiable { let id: UUID; var title: String }
+    /// The Rename alert's state: the typed title, and what an empty field leaves (the automatic title, else the date)
+    /// as the field's placeholder and in its message (`summaries.md` "Titles").
+    private struct Renaming: Identifiable {
+        let id: UUID
+        var title: String
+        let autoTitle: String?
+        let dateTitle: String
+        var placeholder: String { TranscriptHeading.placeholder(autoTitle: autoTitle, dateTitle: dateTitle) }
+    }
     private struct LibraryAlert: Identifiable { let id = UUID(); let title: String; let message: String }
     private struct TagPickerRequest: Identifiable {
         let mode: TagPicker.Mode
@@ -125,8 +137,16 @@ struct LibraryView: View {
                                       environment: SearchEnvironment(now: env.clock.now))
         let tags = self.tags
         let byID = tagsByID
+        // Who each row is shared with (its marker), read once per redraw; nil without a share transport.
+        let shareIndex = env.sync?.sharing?.index()
         return List {
             audioIntro
+            // What others share with this account (`sharing-ui.md` "Recipient screens"): one row while a sender
+            // exists, not while searching or with a tag chosen.
+            if let shared = env.sharedWithMe, shared.hasSenders, !isSearchPresented, selectedTag == nil {
+                SharedWithMeEntryRow(shared: shared) { router.path.append(.sharedWithMe) }
+                    .plainRow()
+            }
             if recordings.isEmpty {
                 emptyLibrary
             } else if visible.isEmpty {
@@ -148,7 +168,9 @@ struct LibraryView: View {
                 ForEach(Array(sections(visible, tags: tags).enumerated()), id: \.element.id) { s, section in
                     Section {
                         if !section.isCollapsed {
-                            ForEach(section.entries) { entry in row(entry, tags: tags, byID: byID) }
+                            ForEach(section.entries) { entry in
+                                row(entry, tags: tags, byID: byID, shareIndex: shareIndex)
+                            }
                         }
                     } header: {
                         sectionHeader(section, index: s)
@@ -157,7 +179,7 @@ struct LibraryView: View {
             } else {
                 ForEach(Array(visible.enumerated()), id: \.element.id) { i, recording in
                     row(Entry(id: recording.id.uuidString, recording: recording, index: i, isFirst: i == 0,
-                              isLast: i == visible.count - 1), tags: tags, byID: byID)
+                              isLast: i == visible.count - 1), tags: tags, byID: byID, shareIndex: shareIndex)
                 }
             }
         }
@@ -208,14 +230,15 @@ struct LibraryView: View {
         sheets(searchUpkeep(content))
             .alert("Rename recording",
                    isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
+                TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }),
+                          prompt: Text(renaming?.placeholder ?? "Title"))
                     .inputCapitalization(.sentences)
                     .accessibilityIdentifier(AX.Transcript.Menu.renameField)
                 Button("Save") { saveRename() }
                     .accessibilityIdentifier(AX.Transcript.Menu.renameSave)
                 Button("Cancel", role: .cancel) { renaming = nil }
             } message: {
-                Text("Leave it empty to show the date.")
+                Text(TranscriptHeading.emptyFieldNote(autoTitle: renaming?.autoTitle) + ".")
             }
             .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } }),
                    presenting: alert) { _ in
@@ -223,6 +246,10 @@ struct LibraryView: View {
             } message: { alert in
                 Text(alert.message)
             }
+            .untagQuestion($rowUntag) { q in
+                do { try env.store.removeTag(q.tagID, fromRecording: q.recordingID) } catch { show(error) }
+            }
+            .environment(\.untagAsker) { rowUntag = $0 }
             .modifier(RecordHaptics(started: startCount, refused: refusedCount))
             .onChange(of: tagModels.map(\.id)) { _, ids in
                 // A selected tag deleted here or by sync: back to All. A deleted tag's collapsed state is forgotten.
@@ -281,6 +308,7 @@ struct LibraryView: View {
                 MicDeniedSheet { importAfterMicSheet = true }
             }
             .sheet(item: $tagPicker) { TagPicker(mode: $0.mode) }
+            .shareWithSheet($shareRequest)
             .sheet(isPresented: $isShowingSetup) { setupSheet }
             .sheet(isPresented: $isShowingAlwaysOnConsent) { AlwaysOnConsentSheet() }
             .sheet(item: $syncQuestion) { SyncQuestionSheet(question: $0) }
@@ -483,15 +511,15 @@ struct LibraryView: View {
 
     /// A recording deleted while the list still draws its old rows (its other section's row in the grouped view, a
     /// delete by sync) is drawn as nothing: every read of a deleted model traps.
-    @ViewBuilder private func row(_ entry: Entry, tags: [Tag], byID: [UUID: Tag]) -> some View {
+    @ViewBuilder private func row(_ entry: Entry, tags: [Tag], byID: [UUID: Tag], shareIndex: SharingIndex?) -> some View {
         if GoneModels.isGone(entry.recording) {
             Color.clear.frame(height: 0).plainRow()
         } else {
-            liveRow(entry, tags: tags, byID: byID)
+            liveRow(entry, tags: tags, byID: byID, shareIndex: shareIndex)
         }
     }
 
-    private func liveRow(_ entry: Entry, tags: [Tag], byID: [UUID: Tag]) -> some View {
+    private func liveRow(_ entry: Entry, tags: [Tag], byID: [UUID: Tag], shareIndex: SharingIndex?) -> some View {
         let recording = entry.recording
         let i = entry.index
         let rowTags = recording.tags(resolvingIn: byID)
@@ -502,6 +530,7 @@ struct LibraryView: View {
         let keyword = rowKeyword
         return RecordingRow(recording: recording, index: i, tags: rowTags, status: status, metrics: .phone,
                             keyword: keyword,
+                            sharedWith: SharingAsks.sharedNames(shareIndex, recordingID: recording.id),
                             onTagTap: { id in
                                 if isSearchPresented { query.add(.tag(id)) } else { query.filter = .tag(id) }
                             },
@@ -510,6 +539,10 @@ struct LibraryView: View {
                                  onRename: { rename(recording) },
                                  onTagsPicker: { tagPicker = TagPickerRequest(mode: .apply(recordingID: recording.id)) },
                                  onDelete: { pendingDelete = PendingDelete(id: recording.id, entryID: entry.id) },
+                                 onShareWith: {
+                                     shareRequest = ShareRequest(target: .recording(recording.id),
+                                                                 title: recording.displayTitle)
+                                 },
                                  onError: show)
             .listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)
@@ -545,7 +578,10 @@ struct LibraryView: View {
                     .accessibilityIdentifier(AX.Library.deleteConfirm)
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text(env.copy.deleteRecordingMessage)
+                // The people who lose their copy of it (`sharing-ui.md` "Removals that ask").
+                // Read only for the row that asks, not on every row's redraw.
+                Text(env.copy.deleteRecordingMessage
+                     + (pendingDelete?.entryID == entry.id ? SharingAsks.deleteSuffix(env, recordingIDs: [recording.id]) : ""))
             }
     }
 
@@ -888,7 +924,8 @@ struct LibraryView: View {
     /// has no title) or a transcript that never appears.
     private func rename(_ recording: Recording) {
         let id = recording.id
-        let fallback = Renaming(id: id, title: recording.title ?? "")
+        let fallback = Renaming(id: id, title: recording.title ?? "", autoTitle: recording.autoTitle,
+                                dateTitle: DisplayFormat.cardDate(recording.createdAt))
         guard recording.stage != .capturing else { renaming = fallback; return }
         router.showTranscript(id)
         Task { @MainActor in

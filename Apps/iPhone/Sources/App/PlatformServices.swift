@@ -1,5 +1,6 @@
 import Foundation
 import OSLog
+import TranscribeCloudKit
 import TranscribeCore
 import TranscribeKit
 import UIKit
@@ -53,8 +54,18 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
 /// Logs whether push registration worked and every push that arrives, and syncs on a push. Without it a failed
 /// registration is silent. Never logs the token or a push's contents.
 @MainActor final class PushDelegate: NSObject, UIApplicationDelegate {
-    /// Set by the app once its environment exists.
-    static var onPush: (@MainActor () async -> Void)?
+    /// Set by the app once its environment exists. Gets the database the push is about (`CloudPushRouter`):
+    /// `.library`, `.shared`, or `.unknown` (run both).
+    static var onPush: (@MainActor (PushTarget) async -> Void)?
+
+    /// Every window scene gets `ShareSceneDelegate`, which receives share invitations (`sharing-ui.md` "Recipient
+    /// screens"); SwiftUI still builds the scene's window from the app's `WindowGroup`.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = ShareSceneDelegate.self
+        return configuration
+    }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         pushLog.notice("Registered for remote notifications (token of \(deviceToken.count, privacy: .public) bytes)")
@@ -66,8 +77,9 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
     }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public))")
-        await Self.onPush?()
+        let target = CloudPushRouter.target(userInfo: userInfo)
+        pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public), for: \(target.rawValue, privacy: .public))")
+        await Self.onPush?(target)
         return .newData
     }
 }

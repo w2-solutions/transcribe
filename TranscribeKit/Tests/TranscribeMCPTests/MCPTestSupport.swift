@@ -26,16 +26,36 @@ enum Fixture {
     }
 
     static func transcript(_ turns: [Turn], duration: Double? = nil, speakers: [MCPSpeaker] = [liam, karan],
-                           title: String = "Team sync", tags: [String] = ["Work"]) -> MCPTranscript {
-        let summary = MCPRecordingSummary(id: id, title: title, createdAt: created,
+                           title: String = "Team sync", titleIsAuto: Bool = false, tags: [String] = ["Work"],
+                           generated: MCPGeneratedSummary? = nil) -> MCPTranscript {
+        let summary = MCPRecordingSummary(id: id, title: title, titleIsAuto: titleIsAuto, createdAt: created,
                                           duration: duration ?? (turns.last?.range.end ?? 0), tags: tags,
-                                          language: "en", device: "Mac", speakers: speakers)
+                                          language: "en", device: "Mac", speakers: speakers, generated: generated)
         return MCPTranscript(summary: summary, document: TranscriptDocument(words: turns.flatMap(\.words), turns: turns,
                                                                             asrModelID: "test"))
     }
 
+    /// A short ready summary made on a Mac, naming Karan (auto-labelled).
+    static let generated = MCPGeneratedSummary(
+        overview: "Liam and Karan planned the budget review.",
+        keyPoints: ["The review moves to Friday.", "Supplier quotes are late."],
+        decisions: ["Karan sends the report."],
+        actionItems: [MCPActionItem(text: "Send the finance report", owner: "Karan"), MCPActionItem(text: "Book a room")],
+        madeOn: "Mac", autoNames: ["Karan"])
+
+    /// A summary at every format limit (`RecordingSummary`): a 1,200-character overview, 8 items of 300 characters in
+    /// each list, every owner 60 characters, in characters that take two UTF-16 units each.
+    static let longest: MCPGeneratedSummary = {
+        let wide = "😀"   // two UTF-16 units
+        func text(_ n: Int) -> String { String(repeating: wide, count: n) }
+        return MCPGeneratedSummary(overview: text(1_200), keyPoints: (0..<8).map { _ in text(300) },
+                                   decisions: (0..<8).map { _ in text(300) },
+                                   actionItems: (0..<8).map { _ in MCPActionItem(text: text(300), owner: text(60)) },
+                                   madeOn: "iPhone", autoNames: ["Karan", "Priya"])
+    }()
+
     /// About 1,800 turns of about 15 words across three hours.
-    static func threeHours() -> MCPTranscript {
+    static func threeHours(generated: MCPGeneratedSummary? = nil) -> MCPTranscript {
         let vocabulary = ["budget", "review", "Friday", "supplier", "quotes", "client", "report", "photos", "captions",
                           "finance", "rates", "meeting", "Thursday", "safety", "checklist", "Wednesday", "project", "list"]
         var turns: [Turn] = []
@@ -44,7 +64,7 @@ enum Fixture {
             let text = (0..<count).map { vocabulary[($0 * 7 + i) % vocabulary.count] }.joined(separator: " ") + "."
             turns.append(turn(i, i % 3 == 0 ? "S1" : "S2", start, start + 5.5, text))
         }
-        return transcript(turns, duration: 10_800)
+        return transcript(turns, duration: 10_800, generated: generated)
     }
 
     static func page(_ t: MCPTranscript, _ args: JSONValue) throws -> String {

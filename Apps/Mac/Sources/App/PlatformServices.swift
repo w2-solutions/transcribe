@@ -1,6 +1,10 @@
 import AppKit
+// Only to take the invitation the system hands over (`CKShare.Metadata`) and wrap it at once
+// (`CloudKitShareTransport.invitation`); nothing else in the app uses CloudKit.
+import CloudKit
 import Foundation
 import OSLog
+import TranscribeCloudKit
 import TranscribeCore
 import TranscribeKit
 
@@ -29,18 +33,23 @@ import TranscribeKit
     /// when the windows close, and the app keeps running).
     static var activityPhase: (@MainActor () -> AppPhase)? { nil }
 
-    /// While sync is on, iCloud pushes tell `CKSyncEngine` to fetch (§8.4 item 9). The engine handles the pushes itself;
-    /// the app only registers.
+    /// While sync is on, iCloud pushes tell `CKSyncEngine` to fetch (§8.4 item 9), and the app syncs on each one
+    /// (`PushDelegate.onPush`). Called by `AppEnvironment.followSyncSwitchForPushes`, from `App.init`'s task, not from a
+    /// window: at launch when sync is on and whenever it is turned on.
     static func registerForRemoteNotifications() {
         pushLog.notice("Registering for remote notifications")
         NSApplication.shared.registerForRemoteNotifications()
     }
 
-    /// The Mac syncs each time the app becomes active and every 60 s while it stays active, never behind other apps
-    /// (§8.4 item 9; `SyncCoordinator.setForeground`), so a missed push only delays a change. A launch's own sync start
-    /// is never doubled: the coordinator skips a refresh while it starts.
-    static func syncOnActivation(_ env: AppEnvironment, active: Bool) {
-        env.syncForeground(active)
+    /// The Mac syncs each time the app becomes active, and checks every 60 s whenever Transcribe runs, behind other
+    /// apps and with no window too (Liam, 2026-12-03; `SyncCoordinator.pollsWhileRunning`, set by `AppEnvironment`),
+    /// so a missed push only delays a change. Resigning active changes audio's foreground state and makes the check's
+    /// rounds records-only. Followed from `App.init`, not from a window (`AppEnvironment.followAppActivation`), so
+    /// closing the main window while another stays open does not leave sync thinking Transcribe is in front. A
+    /// launch's own sync start is never doubled: the coordinator skips a refresh while it starts.
+    static func followAppActivation(_ env: AppEnvironment) {
+        env.followAppActivation(becameActive: NSApplication.didBecomeActiveNotification,
+                                resignedActive: NSApplication.didResignActiveNotification)
     }
 }
 
@@ -49,8 +58,9 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
 /// Logs whether push registration worked and every push that arrives, and syncs on a push. Without it a failed
 /// registration is silent. Never logs the token or a push's contents.
 @MainActor final class PushDelegate: NSObject, NSApplicationDelegate {
-    /// Set by the app once its environment exists.
-    static var onPush: (@MainActor () async -> Void)?
+    /// Set by the app once its environment exists. Gets the database the push is about (`CloudPushRouter`):
+    /// `.library`, `.shared`, or `.unknown` (run both).
+    static var onPush: (@MainActor (PushTarget) async -> Void)?
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         pushLog.notice("Registered for remote notifications (token of \(deviceToken.count, privacy: .public) bytes)")
@@ -61,8 +71,23 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
         pushLog.error("Registering for remote notifications failed: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
     }
 
+    /// The user opened a share link that macOS routed to Transcribe (`sharing-ui.md` "Recipient screens"): the
+    /// invitation waits in `ShareInviteInbox` for the accept sheet, which asks first; the inbox's hook brings the main
+    /// window forward. Another app's share reads "That isn't a Transcribe invitation link.". Never run on a device
+    /// yet: whether a link reaches a Developer ID build at all is open, hence Paste Invite Link….
+    func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
+        do {
+            ShareInviteInbox.shared.receive(try CloudKitShareTransport.invitation(metadata))
+            pushLog.notice("Share invitation received")
+        } catch {
+            pushLog.notice("Share invitation refused: not this app's")
+            ShareInviteInbox.shared.refuse((error as? ShareAcceptError) ?? .notAShare)
+        }
+    }
+
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
-        pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public))")
-        Task { await Self.onPush?() }
+        let target = CloudPushRouter.target(userInfo: userInfo)
+        pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public), for: \(target.rawValue, privacy: .public))")
+        Task { await Self.onPush?(target) }
     }
 }

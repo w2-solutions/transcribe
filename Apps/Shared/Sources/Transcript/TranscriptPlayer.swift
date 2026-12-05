@@ -7,7 +7,25 @@ import TranscribeKit
 /// audio is here and nothing records, "Playback is off while recording" while a recording runs, or the audio banner
 /// (where the audio is, with Download Now or Try Again) while the audio is not on this device. When the file lands the
 /// slot crossfades to the player. A tap on a turn that cannot play pulses the slot once (`pulse`).
+///
+/// The slot is a recording's (`RecordingAudioState`, audio sync's banner) or a shared copy's (`SharedAudioState`, its
+/// own banner whose Download Now asks the recipient's coordinator; `sharing-ui.md` "Player").
 struct TranscriptPlayer: View {
+    /// Whose audio the slot is about.
+    enum Slot {
+        case recording(RecordingAudioState, UUID)
+        /// A shared copy's audio, by copy key.
+        case shared(SharedAudioState, String)
+
+        /// The audio is here and can play.
+        var canPlay: Bool {
+            switch self {
+            case .recording(let audio, _): audio.canPlay
+            case .shared(let audio, _): audio.playableURL != nil
+            }
+        }
+    }
+
     let audioURL: URL
     let peaks: [Float]
     let duration: TimeInterval
@@ -17,8 +35,7 @@ struct TranscriptPlayer: View {
     /// False while a recording runs (playback would fight capture for the audio session).
     var showsPlayer: Bool = true
     /// The audio's state: anything but `canPlay` shows the audio banner in the slot.
-    let audio: RecordingAudioState
-    let recordingID: UUID
+    let slot: Slot
     /// Bumped when a tapped turn could not play: the slot pulses once (scale 1.03 over 0.2 s; none under Reduce Motion).
     var pulse: Int = 0
     /// The user moved the playhead (drag, tap, skip or VoiceOver adjust) to this time; follow playback scrolls there.
@@ -28,8 +45,8 @@ struct TranscriptPlayer: View {
 
     var body: some View {
         Group {
-            if !audio.canPlay {
-                AudioBanner(state: audio, recordingID: recordingID)
+            if !slot.canPlay {
+                banner
                     .transition(.opacity)
             } else if showsPlayer {
                 // The bar count follows the scrubber's measured width (PlayerBar), so Dynamic Type never
@@ -53,7 +70,7 @@ struct TranscriptPlayer: View {
                     .accessibilityIdentifier("player.offWhileRecording")
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: audio.canPlay)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: slot.canPlay)
         .keyframeAnimator(initialValue: 1.0, trigger: pulse) { content, scale in
             content.scaleEffect(scale)
         } keyframes: { _ in
@@ -67,6 +84,13 @@ struct TranscriptPlayer: View {
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 12)
         .padding(.bottom, 2)
+    }
+
+    @ViewBuilder private var banner: some View {
+        switch slot {
+        case .recording(let audio, let id): AudioBanner(state: audio, recordingID: id)
+        case .shared(let audio, let key): SharedAudioBanner(state: audio, copyKey: key)
+        }
     }
 
     /// Turns stretched to meet each other (first from 0, last to the end), so pauses between turns take the

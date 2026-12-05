@@ -15,6 +15,9 @@ struct MacSettingsWindow: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
     @Environment(MacWindowOpener.self) private var opener
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.openSettings) private var openSettings
     @State private var router = Router()
     @State private var toastText: String?
     @State private var toastIcon = "checkmark"
@@ -27,9 +30,11 @@ struct MacSettingsWindow: View {
         TabView(selection: $navigator.tab) {
             pane(.general) { general }
             pane(.recording) { recording }
+            pane(.summaries) { SummariesSettingsSection().settingsSectionHeaderHidden() }
             // A tab that is one section, or opens with the section of its own name, does not repeat that name as
             // a header under the tab.
             pane(.icloud) { SyncSettingsSection().settingsSectionHeaderHidden() }
+            if Self.hasSharing(env) { sharingPane }
             pane(.shortcuts) { ShortcutsSettingsSection().settingsSectionHeaderHidden() }
             pane(.claude) {
                 ClaudeSettingsSection { showToast($0, systemImage: $1, id: AX.Claude.copiedToast) }
@@ -42,8 +47,14 @@ struct MacSettingsWindow: View {
         .toast(toastText, systemImage: toastIcon, id: toastID)
         // Turning always-on off while Keep going holds audio saves it first: "Saved 1 h 14 min" with Open and Delete.
         .alwaysOnToast(onOpen: openSavedRecording)
+        // Held removals ask here while the main window is closed (an unshare made in Settings → Sharing over the
+        // brake, with no other window): nothing more is removed for that person until they are answered.
+        .heldRemovalsPrompt(isActive: !SharingNavigation.shared.mainWindowShown)
         .task { await env.models.refresh() }
         .onChange(of: router.path) { _, path in absorb(path) }
+        // Settings may be the only window this run (opened from the menu bar item after a launch that restored none):
+        // its actions let `showApp` open the main window, for a link pasted here (M24 review).
+        .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
     }
 
     // MARK: Tabs
@@ -77,6 +88,38 @@ struct MacSettingsWindow: View {
         AboutSettingsSection(expandsPrivacy: true).settingsSectionHeaderHidden()
         TroubleshootingSettingsSection { showToast($0, systemImage: $1) }
         SettingsFooter()
+    }
+
+    /// Sharing is in this build: a share transport made the owner's or the recipient's coordinator.
+    static func hasSharing(_ env: AppEnvironment) -> Bool { env.sync?.sharing != nil || env.sharedWithMe != nil }
+
+    /// The Sharing tab (`sharing-ui.md`): its own `NavigationStack` outside the pane's scroll view, so the person
+    /// detail can be pushed (`MacSettingsNavigator.sharePerson`).
+    private var sharingPane: some View {
+        @Bindable var navigator = navigator
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    SharingSettingsSection().settingsSectionHeaderHidden()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
+                .padding(.bottom, 20)
+            }
+            .screenBackground()
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Settings.screen)
+            .navigationDestination(item: $navigator.sharePerson) { id in
+                SharePersonDetailView(personID: id)
+            }
+        }
+        .frame(width: Self.paneSize.width, height: Self.paneSize.height)
+        .tabItem {
+            Label(MacSettingsTab.sharing.title, systemImage: MacSettingsTab.sharing.systemImage)
+                .accessibilityIdentifier(AX.Settings.tab(MacSettingsTab.sharing.rawValue))
+        }
+        .tag(MacSettingsTab.sharing)
     }
 
     private func pane(_ tab: MacSettingsTab, @ViewBuilder content: () -> some View) -> some View {
@@ -114,8 +157,7 @@ struct MacSettingsWindow: View {
 
     /// An always-on toast's Open: the saved recording, selected in the main window.
     private func openSavedRecording(_ id: UUID) {
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = id
+        selection.showLibraryRecording(id)
         opener.showApp()
     }
 
@@ -129,6 +171,9 @@ struct MacSettingsWindow: View {
         case .modelSettings, .language: navigator.tab = .recording
         case .attributions: navigator.tab = .about
         case .settings: break
+        case .sharePerson(let id):
+            navigator.tab = .sharing
+            navigator.sharePerson = id
         case .voices:
             selection.sidebar = .voices
             opener.showApp()
@@ -137,8 +182,13 @@ struct MacSettingsWindow: View {
             selection.voice = id
             opener.showApp()
         case .transcript(let id):
-            if selection.sidebar == .voices { selection.sidebar = .all }
-            selection.recording = id
+            selection.showLibraryRecording(id)
+            opener.showApp()
+        case .sharedWithMe:
+            MacRootView.showShared(copyKey: nil, ownerKey: nil, selection: selection, env: env)
+            opener.showApp()
+        case .sharedRecording(let key):
+            MacRootView.showShared(copyKey: key, ownerKey: nil, selection: selection, env: env)
             opener.showApp()
         }
     }

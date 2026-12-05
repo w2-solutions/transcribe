@@ -26,7 +26,7 @@ final class MacSyncTests: FlowTestCase {
         XCTAssertFalse(master.isOn, "Sync with iCloud is off until the user turns it on")
         let explanation = app.scrollTo(AX.Sync.explanation)
         // Folders became tags (redesign): the explanation names what syncs now.
-        Wait.label(explanation, contains: "Transcripts, audio, speaker labels, tags and voice profiles sync")
+        Wait.label(explanation, contains: "Transcripts, summaries, audio, speaker labels, tags and voice profiles sync")
         XCTAssertFalse(explanation.textValue.contains("folders"), "No folders any more: \(explanation.textValue)")
         Wait.label(explanation, contains: "Audio moves on Wi-Fi or Ethernet")
         Wait.label(explanation, contains: "asked about first")

@@ -2,10 +2,10 @@ import Observation
 import SwiftUI
 
 /// SwiftUI's window actions, for code that runs outside any view: the meeting shortcut, the HUD's click, and the Stop
-/// Recording menu command. `openWindow`, `dismissWindow` and `openSettings` only exist in a view's environment, so the
-/// main window and the Recording window hand theirs over when they appear. Until one of them has appeared (a launch
-/// that restored no window) every action is nil, and callers carry on without it: the meeting shortcut still starts
-/// and stops the recording and shows the HUD.
+/// Recording menu command, an invite link accepted in Settings. `openWindow`, `dismissWindow` and `openSettings` only
+/// exist in a view's environment, so the main window, the Recording window and the Settings window hand theirs over
+/// when they appear. Until one of them has appeared (a launch that restored no window) every action is nil, and
+/// callers carry on without it: the meeting shortcut still starts and stops the recording and shows the HUD.
 ///
 /// Closing a window through its own environment action matters because the main window may be closed: the Recording
 /// window used to close only through the main window's `onChange` of `router.isRecordingPresented`, so with the main
@@ -16,7 +16,7 @@ final class MacWindowOpener {
     @ObservationIgnored private(set) var dismissWindow: DismissWindowAction?
     @ObservationIgnored private(set) var openSettings: OpenSettingsAction?
 
-    /// Called from `onAppear` of the main window and the Recording window. The actions are the same for every
+    /// Called from `onAppear` of the main window, the Recording window and the Settings window. The actions are the same for every
     /// window of the app, so the last one in wins.
     func fill(open: OpenWindowAction, dismiss: DismissWindowAction, settings: OpenSettingsAction? = nil) {
         openWindow = open

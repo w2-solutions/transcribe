@@ -49,6 +49,11 @@ enum TranscriptText {
         return String(s.map { $0.isNewline || $0 == "\t" ? " " : $0 })
     }
 
+    /// Whitespace runs (line breaks included) as one space, trimmed: summary text, which a model wrote, on one line.
+    static func collapsed(_ s: String) -> String {
+        s.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+    }
+
     /// The label of a turn: its effective speaker's line name, "Unknown speaker" for a key with no speaker, nil when
     /// the turn has no key.
     static func speakerName(_ turn: Turn, _ speakers: [SpeakerKey: MCPSpeaker]) -> String? {

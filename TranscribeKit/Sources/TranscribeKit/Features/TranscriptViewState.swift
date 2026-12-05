@@ -114,7 +114,9 @@ public struct TranscriptViewState: Sendable, Equatable {
     /// `profileNames` resolves `suggestedProfileID` → name for the ask banner and suggested chips.
     @MainActor public init(recording: Recording, document: TranscriptDocument?, profileNames: [UUID: String]) {
         let slots = recording.displaySlots
-        let speakers = recording.speakers.map { s in
+        // By smallest id, so a key two speakers share resolves to `Recording.speaker(_:)`'s one (the first one wins
+        // in `speakerByKey`).
+        let speakers = recording.speakersByID.map { s in
             TranscriptSpeaker(s, suggestedName: s.suggestedProfileID.flatMap { profileNames[$0] }, slot: slots[s.key])
         }
         self.init(stage: recording.stage, document: document, speakers: speakers, marks: recording.marks,

@@ -14,6 +14,17 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
          /// A word of the dictation word list (schema V7). Its record name is derived from the word's key
          /// (`DictationWordRules.id(forKey:)`), so it names the word: logs redact it (`SyncRecordID.logName`).
          dictationWord = "DictationWord",
+         /// A device of this library (schema V8, `LibraryDevice`): what it can do about summaries and when it was last
+         /// active. Its id is derived from the device's install id (`DeviceRecordID`). Each device writes only its own
+         /// record; the others arrive by fetch and are never sent (`SyncEntity.isSyncable`).
+         device = "Device",
+         /// A person the owner shares with (schema V9, `SharePerson`).
+         sharePerson = "SharePerson",
+         /// One share: a person, a recording or tag, a level (schema V9, `ShareRule`, a random id).
+         shareRule = "ShareRule",
+         /// The recipient's own summary of a recording shared with them (schema V9, `ReceivedSummary`). Its id is
+         /// derived from the owner's key and the recording's id (`ReceivedSummaryID`), both opaque, so logs show it.
+         receivedSummary = "ReceivedSummary",
          /// An audio marker: this recording's audio is in iCloud (`AudioFile` in the default zone). Never a SwiftData
          /// entity; `SyncCoordinator` hands these records to `AudioSync` before any generic code sees them.
          audio = "RecordingAudio"
@@ -37,13 +48,18 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
         case .folder: "fd"
         case .groupLabel: "vg"
         case .dictationWord: "dw"
+        case .device: "dv"
+        case .sharePerson: "shp"
+        case .shareRule: "shr"
+        case .receivedSummary: "rsm"
         case .audio: "au"
         }
     }
 
     /// Order in which fetched records are applied, so a link's target usually arrives before the record that names
     /// it (folders and profiles first, then recordings, their speakers, then samples, negatives and group labels;
-    /// dictation words, which name nothing, after them; audio markers last, though they never reach the applier).
+    /// dictation words and devices, which name nothing, after them; then the sharing types (V9: people before the rules
+    /// that name them, then received summaries); audio markers last, though they never reach the applier).
     public var applyOrder: Int {
         switch self {
         case .folder: 0
@@ -54,7 +70,11 @@ public enum SyncRecordType: String, CaseIterable, Sendable, Codable {
         case .negative: 5
         case .groupLabel: 6
         case .dictationWord: 7
-        case .audio: 8
+        case .device: 8
+        case .sharePerson: 9
+        case .shareRule: 10
+        case .receivedSummary: 11
+        case .audio: 12
         }
     }
 
@@ -169,6 +189,21 @@ public enum SyncPending: Int, Sendable {
     case parkedDelete = 3
 }
 
+/// What a sync round did, as `SyncCoordinator.addRoundObserver` reports it at the round's end.
+public struct SyncRoundOutcome: Sendable, Equatable {
+    /// The round fetched from iCloud and the fetch went through (a sync's fetch, or a finished fetch).
+    public var fetched: Bool
+    /// A send went through in the round (a sync's send, or a send result): at least one record was saved or deleted.
+    /// A send whose every record failed (a full iCloud) is not one.
+    public var sent: Bool
+    /// At the round's end sync runs (on, not paused), no fetch is in flight and nothing waits to be sent.
+    public var settled: Bool
+
+    public init(fetched: Bool, sent: Bool, settled: Bool) {
+        self.fetched = fetched; self.sent = sent; self.settled = settled
+    }
+}
+
 /// Who is signed in to iCloud now, as the transport reports it. Hashes are `sha256(userRecordID.recordName)`.
 public enum AccountChange: Sendable, Equatable {
     case signIn(String), signOut, switchAccounts(String)
@@ -181,7 +216,7 @@ public enum ZoneDeletionReason: String, Sendable, Codable {
 
 // MARK: - Typed accessors on the sync models (current schema)
 
-public extension TranscribeSchemaV7.SyncRecordState {
+public extension TranscribeSchemaV9.SyncRecordState {
     var pending: SyncPending {
         get { SyncPending(rawValue: pendingRaw) ?? .none }
         set { pendingRaw = newValue.rawValue }
@@ -232,7 +267,7 @@ public extension TranscribeSchemaV7.SyncRecordState {
     }
 }
 
-public extension TranscribeSchemaV7.SyncAccountState {
+public extension TranscribeSchemaV9.SyncAccountState {
     var pausedReason: SyncPauseReason? {
         get { pausedReasonRaw.flatMap(SyncPauseReason.init(rawValue:)) }
         set { pausedReasonRaw = newValue?.rawValue }

@@ -28,11 +28,20 @@ final class ChangeDetector {
     let store: LibraryStore
     let clock: AppClock
     var context: ModelContext { store.context }
-    private var projector: RecordProjector { RecordProjector(context: context) }
+    private var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
 
     private var observer: (any NSObjectProtocol)?
     private var changedIDs: Set<SyncRecordID> = []
     private var deletedTypes: Set<SyncRecordType> = []
+    /// What was collected from saves this device's user made: not while `isRemote` reads true (sync applying what came
+    /// from iCloud, and what it derives from that, such as a remote tag delete rewriting recordings' tags here, or an
+    /// automatic write such as a summary). The share owner's local intent reads only these (`lastFlushLocal`).
+    private var localIDs: Set<SyncRecordID> = []
+    private var localDeletedTypes: Set<SyncRecordType> = []
+    /// The ids and delete types the last `flush()` collected from this device's user's saves.
+    private(set) var lastFlushLocal: (ids: Set<SyncRecordID>, deletedTypes: Set<SyncRecordType>) = ([], [])
+    /// True while a save is not the user's own (set by `SyncCoordinator`); such saves still sync as usual.
+    var isRemote: () -> Bool = { false }
     /// Called (on the main actor) when a save touched synced data; the coordinator debounces and flushes.
     var onCollected: (() -> Void)?
 
@@ -68,19 +77,24 @@ final class ChangeDetector {
     func discardCollected() {
         changedIDs = []
         deletedTypes = []
+        localIDs = []
+        localDeletedTypes = []
     }
 
     private func collect(changed: [PersistentIdentifier], deleted: [PersistentIdentifier]) {
         var touched = false
+        let local = !isRemote()
         // Read the entity ids now, while the saved objects certainly exist; the flush looks them up again by id.
         for pid in changed where RecordProjector.type(entityName: pid.entityName) != nil {
             guard let e = RecordProjector.entity(for: context.model(for: pid)) else { continue }
             changedIDs.insert(e.recordID)
+            if local { localIDs.insert(e.recordID) }
             touched = true
         }
         for id in deleted {
             guard let type = RecordProjector.type(entityName: id.entityName) else { continue }
             deletedTypes.insert(type)
+            if local { localDeletedTypes.insert(type) }
             touched = true
         }
         if touched { onCollected?() }
@@ -92,7 +106,9 @@ final class ChangeDetector {
     /// hand to the transport.
     @discardableResult
     func flush() throws -> Outcome {
+        lastFlushLocal = ([], [])
         guard hasCollected else { return Outcome() }
+        lastFlushLocal = (localIDs, localDeletedTypes)
         var entities: [SyncRecordID: SyncEntity] = [:]
         for id in changedIDs { if let e = projector.entity(id) { entities[id] = e } }
         var deleteTypes = deletedTypes
@@ -257,13 +273,13 @@ final class ChangeDetector {
     /// A row whose entity is gone: the delete is sent (a parked remote delete just ends). Speaker deletes wait while a
     /// synced recording is being processed again here, since re-separation replaces every speaker of it.
     ///
-    /// A dictation word the server never acknowledged from this device (no system fields) only loses its row: the
-    /// server never had this device's copy, and its record name, derived from the word, may be another device's
-    /// record, which a delete would remove. A save the transport still lists then sends nothing (`provide` finds no
+    /// A dictation word or a received summary (V9) the server never acknowledged from this device (no system fields)
+    /// only loses its row: the server never had this device's copy, and its record name, derived from the word (or from
+    /// the owner and the recording), may be another device's record, which a delete would remove. A save the transport still lists then sends nothing (`provide` finds no
     /// row). A save already in flight lands, so the word can stay in iCloud.
     private func markMissing(_ row: SyncRecordState, into outcome: inout Outcome) -> Bool {
         guard let id = row.recordID else { return false }
-        if id.type == .dictationWord, row.systemFields == nil {   // a parked delete would end the same way
+        if id.type == .dictationWord || id.type == .receivedSummary, row.systemFields == nil {   // a parked delete would end the same way
             context.delete(row)
             return true
         }

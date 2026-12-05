@@ -73,11 +73,14 @@ struct MacAudioFakeTests {
         #expect(!FileManager.default.fileExists(atPath: rig.paths.stems(recordingID: id).mic.path))
     }
 
+    /// Frozen speed queues all 56 ticks at the start, and the recorder takes them on the main actor one turn at a
+    /// time; in a full parallel `swift test` the main actor is shared with every other suite, so 3 s were not enough
+    /// (38 to 53 of the 56 handled, in every full run from M14 on). The wait allows 10 s, as this suite's others do.
     @Test func aBothRecordingFillsTwoMeters() async throws {
         let rig = try rigs.makeRig(speed: .frozen)
         defer { rig.cleanUp() }
         _ = try await rig.recorder.start(sources: .both)
-        #expect(await rigs.wait { rig.recorder.systemLevels.count == RecorderController.levelHistory })
+        #expect(await rigs.wait(timeout: 10) { rig.recorder.systemLevels.count == RecorderController.levelHistory })
         #expect(rig.recorder.levels.count == RecorderController.levelHistory)
         #expect(rig.recorder.levels != rig.recorder.systemLevels)
         #expect(rig.recorder.systemLevels.contains { $0 > 0 })

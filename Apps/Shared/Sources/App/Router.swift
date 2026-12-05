@@ -14,6 +14,15 @@ enum Route: Hashable {
     case modelSettings
     case language
     case attributions
+    /// Settings → Sharing's person detail (`sharing-ui.md` "Owner screens"). The Mac shows it in its Settings window's
+    /// Sharing tab (`MacSettingsNavigator.sharePerson`).
+    case sharePerson(UUID)
+    /// The iPhone's Shared with me screen (`sharing-ui.md` "Recipient screens"). The Mac selects the first sender in
+    /// its sidebar instead (`MacRootView.absorb`).
+    case sharedWithMe
+    /// A copy shared with this account, by its key (`SharedCopy.key`): pushed over Shared with me on the iPhone; the
+    /// Mac selects its sender and it.
+    case sharedRecording(String)
 }
 
 struct NameSpeakerContext: Hashable, Identifiable {
@@ -41,6 +50,9 @@ final class Router {
     /// Mac: bumped to bring the Recording window to the front. It can be open but covered or minimised, which leaves
     /// `isRecordingPresented` true, so setting that flag again would change nothing.
     var recordingFocusRequest = 0
+    /// iPhone: the transcript whose chat should open once it shows (the `chat:<ref>` launch route). The transcript
+    /// clears it.
+    var chatRequest: UUID?
     /// Shows the recording screen (and on the Mac brings its window to the front).
     func presentRecording() { isRecordingPresented = true; recordingFocusRequest += 1 }
     func showTranscript(_ id: UUID, replacingPath: Bool = false) { if replacingPath { path = [.transcript(id)] } else { path.append(.transcript(id)) } }
@@ -73,5 +85,19 @@ final class Router {
         }
         if pruned != path { path = pruned }
         if case .nameSpeaker(let ctx)? = sheet, recordings.contains(ctx.recordingID) { sheet = nil }
+    }
+
+    /// Shared copies that are no longer here (withdrawn, the user stopped receiving, another account): their screens
+    /// pop back to the screen before them, and Shared with me goes too once no sender is left (`sharing-ui.md`
+    /// "Withdrawn"). `live` is every copy key the visible pair holds; `hasSenders` whether it has a sender.
+    func dropGoneShared(live: Set<String>, hasSenders: Bool) {
+        let pruned = GoneModels.prune(path) { route in
+            switch route {
+            case .sharedRecording(let key): !live.contains(key)
+            case .sharedWithMe: !hasSenders
+            default: false
+            }
+        }
+        if pruned != path { path = pruned }
     }
 }

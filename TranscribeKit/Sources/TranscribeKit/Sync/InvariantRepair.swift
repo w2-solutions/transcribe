@@ -41,6 +41,10 @@ enum InvariantRepair {
             }
         }
 
+        // 2b. Share rules (V9): a tag rule takes its tag's current name key. (A rule whose tag another device deleted
+        //     was settled when that delete arrived, `LibraryStore.settleShareRules(ofRemovedTag:)`.)
+        if try store.repairShareRules() { result.changed = true }
+
         // 3. Search text for recordings whose transcript, title or speaker names changed.
         if !touchedRecordings.isEmpty {
             let ids = Array(touchedRecordings)

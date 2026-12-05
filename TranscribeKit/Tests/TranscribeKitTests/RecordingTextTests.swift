@@ -130,6 +130,27 @@ struct RecordingTextTests {
         #expect(export.text.hasPrefix("Wed 18 Nov 2026 · 2:29 pm · 12:48\nSpeakers: Liam, Speaker 2\n\nLiam · 0:01\n"))
     }
 
+    /// An untitled recording with an automatic title exports under it (`summaries.md` "Titles": the effective title).
+    @Test func anAutomaticTitleNamesTheExportOfAnUntitledRecording() throws {
+        let f = try Fixture(title: nil)
+        f.recording.autoTitle = "Testing the app: take 1"
+        let export = RecordingText.export(f.recording, document: Self.document, tags: [], hideFillers: false,
+                                          locale: Self.locale, timeZone: Self.timeZone)
+        #expect(export.fileName == "Testing the app- take 1.txt")
+        #expect(export.text.hasPrefix("Testing the app: take 1\nWed 18 Nov 2026 · 2:29 pm · 12:48\nSpeakers: Liam, Speaker 2\n\n"))
+        #expect(RecordingText.header(f.recording, document: Self.document, tags: []).title == "Testing the app: take 1")
+    }
+
+    /// A typed title wins over the automatic one in the export.
+    @Test func aTypedTitleWinsOverTheAutomaticOneInTheExport() throws {
+        let f = try Fixture()
+        f.recording.autoTitle = "Testing the app"
+        let export = RecordingText.export(f.recording, document: Self.document, tags: [], hideFillers: false,
+                                          locale: Self.locale, timeZone: Self.timeZone)
+        #expect(export.fileName == "Weekly sync.txt")
+        #expect(export.text.hasPrefix("Weekly sync\n") && !export.text.contains("Testing the app"))
+    }
+
     @Test func rowTextAndTagOptionsReadTheStoredModels() throws {
         let f = try Fixture()
         #expect(LibraryRowText.speakers(of: f.recording) == "Liam", "Speaker 2 has no clean speech in the fixture")

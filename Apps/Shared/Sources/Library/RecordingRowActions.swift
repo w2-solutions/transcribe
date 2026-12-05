@@ -17,11 +17,15 @@ extension View {
     ///     Share's header lists them.
     ///   - allTags: every tag; the Tags submenu offers the first 8 in display order.
     ///   - onError: a failed tag or copy write. nil: the modifier shows its own alert.
+    ///   - onShareWith: "Share with…" (`sharing-ui.md`): opens the screen's share sheet for this recording. Offered
+    ///     for ready recordings while a share transport exists; nil leaves it out.
     func recordingRowActions(recording: Recording, tags: [Tag], allTags: [Tag], onRename: @escaping () -> Void,
                              onTagsPicker: @escaping () -> Void, onDelete: @escaping () -> Void,
+                             onShareWith: (() -> Void)? = nil,
                              onError: ((Error) -> Void)? = nil) -> some View {
         modifier(RecordingRowMenu(recording: recording, tags: tags, allTags: allTags, onRename: onRename,
-                                  onTagsPicker: onTagsPicker, onDelete: onDelete, onError: onError))
+                                  onTagsPicker: onTagsPicker, onDelete: onDelete, onShareWith: onShareWith,
+                                  onError: onError))
     }
 }
 
@@ -65,8 +69,12 @@ private struct RecordingRowMenu: ViewModifier {
     let onRename: () -> Void
     let onTagsPicker: () -> Void
     let onDelete: () -> Void
+    let onShareWith: (() -> Void)?
     let onError: ((Error) -> Void)?
     @State private var failure: RowFailure?
+    /// A tag toggled off that takes a copy (or part of one) from someone: asked first (`sharing-ui.md`).
+    @State private var untagging: UntagQuestion?
+    @Environment(\.untagAsker) private var untagAsker
 
     func body(content: Content) -> some View {
         content
@@ -82,6 +90,7 @@ private struct RecordingRowMenu: ViewModifier {
             } message: {
                 Text(failure?.message ?? "")
             }
+            .untagQuestion($untagging) { removeTag($0) }
     }
 
     private var offersActions: Bool { !GoneModels.isGone(recording) && recording.stage != .capturing }
@@ -95,6 +104,10 @@ private struct RecordingRowMenu: ViewModifier {
         if hasText {
             Button(RecordingRowMenuCopy.copyTranscript, systemImage: "doc.on.doc", action: copyTranscript)
             RowShareLink(recording: recording, tags: tags, hideFillers: env.settings.removeFillers)
+        }
+        if let onShareWith, recording.stage == .ready, env.sync?.sharing != nil {
+            Button(SharingCopy(platform: .current).shareWith, systemImage: "person.2", action: onShareWith)
+                .accessibilityIdentifier(AX.Library.rowMenuShareWith)
         }
         Divider()
         Button(RecordingRowMenuCopy.delete, systemImage: "trash", role: .destructive, action: onDelete)
@@ -129,11 +142,31 @@ private struct RecordingRowMenu: ViewModifier {
 
     private func setTag(_ id: UUID, on: Bool) {
         guard !GoneModels.isGone(recording) else { return }
+        if !on {
+            switch UntagQuestion.make(env: env, tagID: id, recording: recording) {
+            case .remove: break
+            case .ask(let question):
+                // From the row's context menu: asked once the menu has gone.
+                if let untagAsker { UntagQuestion.ask(question, untagAsker) } else { UntagQuestion.ask(question) { untagging = $0 } }
+                return
+            case .refuse:
+                // Who would lose a copy cannot be read: the tag stays (a removal never applies without asking).
+                report(StoreError.invariant(SharingCopy.couldntChangeLevel), title: TagCopy.updateFailed)
+                return
+            }
+        }
         do {
             if on { try env.store.addTag(id, toRecording: recording.id) } else {
                 try env.store.removeTag(id, fromRecording: recording.id)
             }
         } catch {
+            report(error, title: TagCopy.updateFailed)
+        }
+    }
+
+    private func removeTag(_ question: UntagQuestion) {
+        guard !GoneModels.isGone(recording) else { return }
+        do { try env.store.removeTag(question.tagID, fromRecording: question.recordingID) } catch {
             report(error, title: TagCopy.updateFailed)
         }
     }

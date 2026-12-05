@@ -16,6 +16,17 @@ import TranscribeCore
 ///   lost to a local recount.
 /// - A dictation word, changed on both sides, is merged whole (`DictationWordRules.merged`): the aliases of both
 ///   sides, and the spelling of the newer edit. A word both devices added independently counts as changed on both.
+/// - The recording's `summary` group (V8), changed on both sides with a summary on the server, takes the server's
+///   copy: the first summary to reach iCloud is kept, so a summary made on two devices settles on one without a clock.
+///   A ready summary still beats a declined one for the same inputs, but that compares values, so it lives in
+///   `RemoteApplier.merge` (`keepsLocalSummary`), beside the rule that a server copy without the field never clears it.
+/// - A device record (V8) that is not this device's own always takes the server's copy: only that device writes it,
+///   and this device never sends it. This device's own record follows the default rules: changed here, it keeps its
+///   values (a stale server copy met after `clearSyncState` never replaces the live row); changed only on the server
+///   (a Mac cloned with Migration Assistant, which shares the install id), it takes the server's, so two clones never
+///   send the record back and forth on every fetch.
+/// - A received summary (V9), changed on two of the recipient's devices, takes the server's copy: the first to reach
+///   iCloud is kept, as for a recording's summary.
 ///
 /// No clocks decide which side wins a group, so the result never depends on clock skew; only a dictation word's
 /// spelling compares its two edit times, and its aliases keep the oldest learned first.
@@ -50,13 +61,16 @@ enum MergePolicy {
 
     /// One decision per group of `type`. `base` empty means the record was never agreed with the server, so every
     /// local group counts as changed (a local entity meeting a server copy it never saw keeps its own values).
+    /// `ownDevice`: for a `.device` record, whether it is this device's own (ignored for every other type).
     static func decide(type: SyncRecordType, local: [String: String], base: [String: String],
-                       server: [String: String]) -> [String: Action] {
+                       server: [String: String], ownDevice: Bool = false) -> [String: Action] {
         var out: [String: Action] = [:]
         for g in SyncSchema.groupNames(type) {
             let l = local[g], s = server[g], b = base[g]
             if l == s {
                 out[g] = .same
+            } else if type == .device, !ownDevice {
+                out[g] = .takeServer
             } else if l == b {
                 out[g] = .takeServer
             } else if g == SyncSchema.Group.rejected, type == .speaker, s != b {
@@ -65,6 +79,10 @@ enum MergePolicy {
                 out[g] = .union
             } else if g == SyncSchema.Group.stats, type == .speaker, s != b {
                 out[g] = .keepLocalJoinSource
+            } else if g == SyncSchema.Group.summary, type == .recording, s != b, s != nil {
+                out[g] = .takeServer
+            } else if type == .receivedSummary, s != b, s != nil {
+                out[g] = .takeServer
             } else if type == .dictationWord, s != b {
                 out[g] = .mergeWord
             } else {

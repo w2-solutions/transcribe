@@ -5,8 +5,10 @@ import XCTest
 /// transcript; and the text follows playback, with "Back to now" after scrolling away. Recording B (`library`, route
 /// `transcript:1`, 0:24): Liam 0:00.5, Karan 0:06.95, Liam 0:14.7, Karan 0:19.75.
 final class MacTranscriptTests: FlowTestCase {
-    @MainActor private func launchB() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "library", route: "transcript:1")
+    /// `summaries` off: an untitled recording then shows its date, not an automatic title made at launch (F2).
+    @MainActor private func launchB(summaries: Bool = true) -> XCUIApplication {
+        let app = UITestApp.launch(seed: "library", route: "transcript:1",
+                                   extraEnvironment: summaries ? [:] : ["TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Transcript.screen, timeout: 20)
         app.waitFor(AX.Transcript.turn(0))
         return app
@@ -121,7 +123,8 @@ final class MacTranscriptTests: FlowTestCase {
     /// One click on the title (the detail toolbar's leading item) edits it in place with all of it selected, so typing
     /// replaces it; Return saves; Esc cancels; an empty field clears the title (B shows its date again).
     @MainActor func testOneClickRenamesTheTitleInPlace() {
-        let app = launchB()
+        // Automatic summaries off: with them on, the fake model titles B at launch, so it never shows its date.
+        let app = launchB(summaries: false)
         app.waitFor(AX.Transcript.title)
         let field = app.waitFor(AX.Transcript.titleField)
         let dateTitle = field.value as? String ?? ""

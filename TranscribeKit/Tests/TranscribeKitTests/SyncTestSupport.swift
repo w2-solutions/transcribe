@@ -20,6 +20,10 @@ final class TestClock: Sendable {
 ///
 /// With `audio`, the coordinator also runs audio sync over a `FakeAudioTransfer`, `CopyAudioEncoder` and
 /// `FakeDeviceConditions` (kept across relaunches); `platform` decides its automatic download window.
+///
+/// With `sharing`, the coordinator also runs the share owner (`sync.sharing`) over a `FakeShareTransport` on the same
+/// cloud and account (install id = the device's name) and an in-memory `Sharing.store` kept across relaunches; each
+/// launch runs `SharingStore.launchCleanUp` first, as the app does.
 @MainActor
 final class FakeDevice {
     let name: String
@@ -44,11 +48,26 @@ final class FakeDevice {
     private(set) var transfer: FakeAudioTransfer?
     /// Wraps each launch's `FakeAudioTransfer` before audio sync gets it (from the next `relaunch()`).
     var wrapTransfer: ((FakeAudioTransfer) -> any AudioTransfer)?
+    /// This device runs the share owner.
+    let sharingOn: Bool
+    /// `Sharing.store`'s container (kept across relaunches) and this launch's store and share transport.
+    private(set) var sharingContainer: ModelContainer?
+    private(set) var sharingStore: SharingStore?
+    private(set) var shareTransport: FakeShareTransport?
+    /// The account this launch's transports start signed in to.
+    private var launchAccount: String?
+    /// This launch's recipient coordinator (`startSharedWithMe`), its `Sharing.store` and share transport (the owner's
+    /// when this device runs one), and the iCloud environment it reads (nil: a fake iCloud's "none").
+    private(set) var recipient: SharedWithMeCoordinator?
+    private(set) var recipientStore: SharingStore?
+    private(set) var recipientTransport: FakeShareTransport?
+    var environment: String?
 
     init(_ name: String, cloud: FakeCloud, channel: String = CaptureChannel.iphone, account: String? = "account-1",
          clock: TestClock = TestClock(), audio: Bool = false, platform: DevicePlatform = .iPhone,
-         encoder: any AudioEncoding = CopyAudioEncoder(), defaults: UserDefaults? = nil) throws {
+         encoder: any AudioEncoding = CopyAudioEncoder(), defaults: UserDefaults? = nil, sharing: Bool = false) throws {
         self.name = name
+        self.sharingOn = sharing
         self.cloud = cloud
         self.channel = channel
         self.clock = clock
@@ -61,36 +80,143 @@ final class FakeDevice {
         store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: FixedDeviceIdentity(name),
                              clock: clock.appClock, localChannel: channel)
         settings = AppSettings(defaults: defaults ?? UserDefaults(suiteName: "sync-test-\(UUID().uuidString)")!)
+        launchAccount = account
         transport = FakeTransport(cloud: cloud, account: account)
         sync = SyncCoordinator(store: store, transport: transport, settings: settings, clock: clock.appClock,
                                modelKey: EmbeddingModelID.fake.key)
+        if sharing { sharingContainer = try SharingContainerFactory.make(inMemory: true, url: nil) }
         configure()
     }
 
+    /// This launch's summary jobs, its device record's heartbeat and its language provider (`startSummaries`).
+    private(set) var summaries: SummaryJobs?
+    private(set) var heartbeat: DeviceHeartbeat?
+    private(set) var provider: FakeLanguageProvider?
+    /// Whether the app is in front (read by the summary jobs; the Mac always counts as in front).
+    var inFront = true
+    /// Automatic summary work is held while this is on, as while the device records or processes (`SummaryJobs.isBusy`).
+    var summariesBusy = false
+
+    /// Starts summaries on this launch as `AppEnvironment` does: the provider (8K scripted replies unless given), the
+    /// jobs on this device's store, settings, sync and clock, and the heartbeat that writes this device's `Device` record
+    /// with what the jobs say it can do. Then the launch steps: the capability, the device record's launch write, and
+    /// `launched()`. The wake task sleeps until the test drains again (`ManualSleeper`, never fired).
+    @discardableResult
+    func startSummaries(_ provider: FakeLanguageProvider? = nil, showsChoice: Bool = false) -> SummaryJobs {
+        let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
+        let providers = LanguageProviders(onDevice: provider, settings: settings, platform: platform,
+                                          showsChoice: showsChoice)
+        let heartbeat = DeviceHeartbeat(store: store, appVersion: "0.5.0")
+        let jobs = SummaryJobs(store: store, settings: settings, providers: providers, sync: sync,
+                               clock: clock.appClock, conditions: FakeAlwaysOnConditions(), platform: platform)
+        jobs.hashes.delay = .zero
+        jobs.retryWait = { _ in }
+        jobs.sleep = ManualSleeper().sleep
+        jobs.isInFront = { [weak self] in self?.inFront ?? false }
+        jobs.isBusy = { [weak self] in self?.summariesBusy ?? false }
+        jobs.onCapabilityChange = { [weak heartbeat] state, model in heartbeat?.setSummarizer(state, model: model) }
+        if let recipient { jobs.sharedSource = { [weak recipient] in recipient?.summarySource(copyKey: $0) } }
+        jobs.refreshCapability(force: true)
+        heartbeat.noteLaunch()
+        jobs.launched()
+        self.provider = provider
+        self.heartbeat = heartbeat
+        summaries = jobs
+        return jobs
+    }
+
+    /// The summary jobs (`startSummaries` first).
+    var jobs: SummaryJobs { summaries! }
+
+    /// Starts the recipient's side on this launch as `AppEnvironment` does: on the owner's `Sharing.store` and share
+    /// transport when this device runs one, else on its own (an in-memory `Sharing.store` kept across relaunches,
+    /// launch clean-up first) and a `FakeShareTransport` on this launch's account; then `launched()`, which fetches when
+    /// the gates allow. The summary jobs, when started, read copies through it.
+    @discardableResult
+    func startSharedWithMe(launch: Bool = true) throws -> SharedWithMeCoordinator {
+        if sharingContainer == nil { sharingContainer = try SharingContainerFactory.make(inMemory: true, url: nil) }
+        let sharing: SharingStore
+        if let sharingStore {
+            sharing = sharingStore
+        } else {
+            sharing = SharingStore(container: sharingContainer!, clock: clock.appClock)
+            sharing.launchCleanUp(paths: paths)
+        }
+        recipientStore = sharing
+        let transport = shareTransport ?? FakeShareTransport(cloud: cloud, account: launchAccount, installID: name)
+        recipientTransport = transport
+        let r = SharedWithMeCoordinator(store: store, sharingStore: sharing, transport: transport, settings: settings,
+                                        clock: clock.appClock, conditions: conditions, platform: platform)
+        r.retryDelays = [.seconds(3600)]   // tests fetch explicitly
+        r.environment = { [weak self] in self?.environment }
+        recipient = r
+        summaries?.sharedSource = { [weak r] in r?.summarySource(copyKey: $0) }
+        if launch { r.launched() }
+        return r
+    }
+
+    /// This launch's recipient coordinator (`startSharedWithMe` first).
+    var shared: SharedWithMeCoordinator { recipient! }
+
+    /// The scripted generator of this launch's provider.
+    var generator: ScriptedTextGenerator { provider!.textGenerator }
+
     /// An app restart: unsaved changes are lost; a new transport restarts from the saved engine state. `audio`
-    /// switches audio sync on or off for the new launch (an update from or to a build without it).
+    /// switches audio sync on or off for the new launch (an update from or to a build without it). Summaries stop
+    /// with the old launch (`startSummaries` again for the new one).
     func relaunch(account: String? = nil, audio: Bool? = nil) async {
+        summaries?.hashes.stopObserving()
+        summaries = nil
+        heartbeat = nil
+        provider = nil
         sync.audio?.stop()
         context.rollback()
         if let audio { audioOn = audio }
         let previous = await transport.signedInAccount
+        sync.sharing?.stop()
+        recipient?.stop()
+        recipient = nil
+        recipientStore?.context.rollback()
+        recipientStore = nil
+        recipientTransport = nil
+        sharingStore?.context.rollback()
+        launchAccount = account ?? previous
         transport = FakeTransport(cloud: cloud, account: account ?? previous)
         sync = SyncCoordinator(store: store, transport: transport, settings: settings, clock: clock.appClock,
                                modelKey: EmbeddingModelID.fake.key)
         configure()
     }
 
-    /// Builds this launch's coordinator (with audio sync when on) and runs the launch steps audio sync relies on.
+    /// Builds this launch's coordinator (with audio sync and the share owner when on) and runs the launch steps they
+    /// rely on.
     private func configure() {
-        if audioOn {
-            let transfer = FakeAudioTransfer(cloud: cloud, transport: transport)
-            self.transfer = transfer
+        var share: ShareDependencies?
+        if sharingOn, let sharingContainer {
+            let shareTransport = FakeShareTransport(cloud: cloud, account: launchAccount, installID: name)
+            let sharingStore = SharingStore(container: sharingContainer, clock: clock.appClock)
+            sharingStore.launchCleanUp(paths: paths)
+            self.shareTransport = shareTransport
+            self.sharingStore = sharingStore
+            share = ShareDependencies(transport: shareTransport, store: sharingStore, encoder: encoder,
+                                      conditions: conditions, platform: platform)
+        }
+        if audioOn || share != nil {
+            var audio: AudioSyncDependencies?
+            if audioOn {
+                let transfer = FakeAudioTransfer(cloud: cloud, transport: transport)
+                self.transfer = transfer
+                audio = AudioSyncDependencies(transfer: wrapTransfer?(transfer) ?? transfer, encoder: encoder,
+                                              conditions: conditions, platform: platform)
+            } else {
+                transfer = nil
+            }
             sync = SyncCoordinator(store: store, transport: transport, settings: settings, clock: clock.appClock,
-                                   modelKey: EmbeddingModelID.fake.key,
-                                   audio: AudioSyncDependencies(transfer: wrapTransfer?(transfer) ?? transfer, encoder: encoder,
-                                                                conditions: conditions, platform: platform))
-            _ = try? store.adoptStrayDownloads()
-            sync.audio?.prepareOnLaunch()
+                                   modelKey: EmbeddingModelID.fake.key, audio: audio, sharing: share)
+            if audioOn {
+                _ = try? store.adoptStrayDownloads()
+                sync.audio?.prepareOnLaunch()
+            }
+            sync.sharing?.retryDelays = [.seconds(3600)]   // tests run passes explicitly
         } else {
             transfer = nil
         }
@@ -100,6 +226,9 @@ final class FakeDevice {
 
     /// This launch's audio sync (the device must have audio on).
     var audio: AudioSync { sync.audio! }
+
+    /// This launch's share owner (the device must have sharing on).
+    var sharing: ShareOwnerCoordinator { sync.sharing! }
 
     func cleanup() { try? FileManager.default.removeItem(at: paths.root) }
 
@@ -149,13 +278,14 @@ final class FakeDevice {
 
     // MARK: Observing
 
-    /// Every syncable entity's projection, by record name (the state the devices must agree on).
+    /// Every syncable entity's projection, by record name (the state the devices must agree on). Every device row
+    /// counts, whichever device it is (V8): only its own device sends it, and every device must hold the same list.
     func projections() -> [String: [String: SyncValue]] {
         let projector = RecordProjector(context: context)
         let rows = Dictionary(stateRows().map { ($0.recordName, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [String: [String: SyncValue]] = [:]
         for type in SyncRecordType.libraryCases {
-            for e in (try? projector.all(type)) ?? [] where e.isSyncable {
+            for e in (try? projector.all(type)) ?? [] where e.isSyncable || type == .device {
                 out[e.recordID.recordName] = RecordProjector.fields(e, unresolved: rows[e.recordID.recordName]?.unresolvedLinks ?? [:])
             }
         }

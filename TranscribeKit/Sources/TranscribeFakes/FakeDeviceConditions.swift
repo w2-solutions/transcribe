@@ -3,19 +3,20 @@ import Synchronization
 import TranscribeKit
 
 /// Device conditions a test sets by hand. Changing a value does not notify; `change()` does, as a network or power
-/// change would.
+/// change would, running every handler added (as `LiveDeviceConditions` does).
 public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
     private struct State {
         var network: NetworkKind
         var lowPowerMode: Bool
         var free: Int64?
-        var onChange: (@Sendable () -> Void)?
+        var freeQueries = 0
+        var onChange: [@Sendable () -> Void] = []
     }
 
     private let state: Mutex<State>
 
     public init(network: NetworkKind = .unmetered, lowPowerMode: Bool = false, free: Int64? = nil) {
-        state = Mutex(State(network: network, lowPowerMode: lowPowerMode, free: free, onChange: nil))
+        state = Mutex(State(network: network, lowPowerMode: lowPowerMode, free: free))
     }
 
     public var network: NetworkKind {
@@ -34,15 +35,20 @@ public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
         set { state.withLock { $0.free = newValue } }
     }
 
-    public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? { free }
-
-    public func setOnChange(_ handler: @escaping @Sendable () -> Void) {
-        state.withLock { $0.onChange = handler }
+    public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? {
+        state.withLock { $0.freeQueries += 1; return $0.free }
     }
 
-    /// Fires the change handler.
+    /// How many times the free space was asked for (a live query can be slow: tests check it is not asked per redraw).
+    public var freeQueries: Int { state.withLock { $0.freeQueries } }
+
+    public func addOnChange(_ handler: @escaping @Sendable () -> Void) {
+        state.withLock { $0.onChange.append(handler) }
+    }
+
+    /// Fires every change handler.
     public func change() {
-        let handler = state.withLock { $0.onChange }
-        handler?()
+        let handlers = state.withLock { $0.onChange }
+        for handler in handlers { handler() }
     }
 }

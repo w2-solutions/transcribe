@@ -13,13 +13,14 @@ import TranscribeKit
 ///    Liam and 1 other                  [💼 Work] [💡 Ideas] +1
 /// ```
 ///
-/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title and the duration. Line 2: the two-line preview. Line 3: the speaker text, or the status while the recording is not
+/// Line 1: the unseen dot (hanging in the leading inset, so titles stay aligned), the title and the duration. Line 2: the two-line preview (the summary's overview when a ready summary exists, O1; else the transcript's start). Line 3: the speaker text, or the status while the recording is not
 /// ready (one indicator, never two), and up to two tag chips that filter by their tag. At accessibility text sizes
 /// the title takes 2 lines, the preview 3, and the chips move to a line of their own.
 ///
 /// VoiceOver reads the row as one element (`LibraryRowText.accessibilitySummary`, the status as its value) followed by
 /// the tag chips as buttons ("Filter by tag Work"). Its custom actions come from `recordingRowActions(...)`, which
-/// the caller applies to the row. Accessibility ids: the row `library.card.<i>`; the summary element
+/// the caller applies to the row. Accessibility ids: the row `library.card.<i>`; the overview `library.card.<i>.overview`
+/// (label "Summary: …"; only when line 2 is the overview); the summary element
 /// `library.card.<i>.status` (value `recording`, `processing`, `waiting`, `failed`, `new` or `ready`), wrapped while
 /// the result is unseen in a container `library.card.<i>.unseen`; the chips `library.card.<i>.tag.<j>`.
 struct RecordingRow: View {
@@ -36,6 +37,9 @@ struct RecordingRow: View {
     /// The search's keyword (round 3): marked in the title, and the transcript's matching excerpt in place of the
     /// preview. Empty when not searching.
     let keyword: String
+    /// The people the recording is shared with, by label (`SharingIndex.sharedNames`): an 11 pt `person.2.fill` after
+    /// the title, and ", shared with Sam" in the row's VoiceOver summary. Empty when it is shared with nobody.
+    let sharedWith: [String]
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -53,12 +57,13 @@ struct RecordingRow: View {
     ///   - onOpen: the row's tap and VoiceOver's default action (open the transcript; the Mac selects). nil when the
     ///     caller handles taps itself.
     ///   - keyword: the search's keyword, trimmed; empty when not searching.
+    ///   - sharedWith: the people it is shared with (the shared marker); empty for none.
     init(recording: Recording, index: Int, tags: [Tag], status: LibraryRowStatus, metrics: Metrics,
-         isSelected: Bool = false, keyword: String = "", onTagTap: @escaping (UUID) -> Void,
+         isSelected: Bool = false, keyword: String = "", sharedWith: [String] = [], onTagTap: @escaping (UUID) -> Void,
          onOpen: (() -> Void)? = nil) {
         self.recording = recording; self.index = index; self.tags = tags; self.status = status
-        self.metrics = metrics; self.isSelected = isSelected; self.keyword = keyword; self.onTagTap = onTagTap
-        self.onOpen = onOpen
+        self.metrics = metrics; self.isSelected = isSelected; self.keyword = keyword; self.sharedWith = sharedWith
+        self.onTagTap = onTagTap; self.onOpen = onOpen
     }
 
     /// The most tag chips a row shows; the rest are "+N".
@@ -111,8 +116,15 @@ struct RecordingRow: View {
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(isLarge ? 2 : 1)
                 .truncationMode(.tail)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(1)
                 .overlay(alignment: .topLeading) { if isUnseen { unseenDot } }
+            // Shared with someone (`sharing-ui.md` "Markers"): the summary element says so to VoiceOver.
+            if !sharedWith.isEmpty {
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.Colour.secondary)
+            }
+            Spacer(minLength: 0)
             if recording.stage != .capturing {
                 Text(DisplayFormat.duration(recording.duration))
                     .font(DS.Typo.mono)
@@ -161,9 +173,13 @@ struct RecordingRow: View {
         }
     }
 
-    private var usualPreview: some View {
-        let preview = LibraryCardPreview.make(previewText: recording.previewText, stage: recording.stage,
-                                              noSpeech: recording.noSpeech,
+    /// The summary's overview when the recording has a ready summary (O1, 2026-12-03 at Liam's request), else the
+    /// transcript's start or a placeholder. The overview is read through `SummaryPreviewCache`, which decodes a stored
+    /// summary once (reading `summaryData` here also redraws the row when a summary is made or arrives).
+    @ViewBuilder private var usualPreview: some View {
+        let overview = recording.stage == .ready ? SummaryPreviewCache.shared.overview(for: recording) : nil
+        let preview = LibraryCardPreview.make(previewText: recording.previewText, overview: overview,
+                                              stage: recording.stage, noSpeech: recording.noSpeech,
                                               queueReason: ProcessingViewState.queueReason(
                                                   snapshot: env.monitor.snapshot(for: recording.id),
                                                   stored: recording.queueReason))
@@ -171,13 +187,23 @@ struct RecordingRow: View {
         // ("Tap to go back to the recording.", "Transcribing…", "No speech found") is a one-line status, so its row
         // closes up instead of showing an empty second line; it grows once, when the transcript arrives. At
         // accessibility sizes three lines, never reserved.
-        return Text(preview.text)
+        let text = Text(preview.text)
             .font(DS.Typo.listBody)
             .foregroundStyle(DS.Colour.secondary)
             .lineLimit(isLarge ? 3 : 2, reservesSpace: !isLarge && !preview.isPlaceholder)
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityHidden(true)
+        if preview.isOverview {
+            // VoiceOver reads the overview after the row (as it does a keyword excerpt); the transcript's start and
+            // the placeholders stay hidden (the status is the row's value).
+            text
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(SummaryCopy.rowOverview(preview.text))
+                .accessibilityIdentifier(AX.Library.cardOverview(index))
+                .accessibilitySortPriority(0.5)
+        } else {
+            text.accessibilityHidden(true)
+        }
     }
 
     // MARK: Line 3
@@ -327,7 +353,7 @@ struct RecordingRow: View {
         return LibraryRowText.accessibilitySummary(title: recording.displayTitle, spokenDuration: duration,
                                                    speakers: middle,
                                                    tags: tags.map { $0.title.isEmpty ? $0.displayEmoji : $0.title },
-                                                   isNew: false)
+                                                   isNew: false, sharedWith: sharedWith)
     }
 }
 

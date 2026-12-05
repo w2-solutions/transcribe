@@ -21,6 +21,11 @@ struct TranscriptView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.transcriptPlaybackStarted) private var playbackStarted
     @Environment(\.transcriptTitleKeyboardEnd) private var titleKeyboardEnd
+    /// The Mac's chat inspector, open across recordings (`MacSelection.chatOpen`); nil on the iPhone, whose sheet is
+    /// this view's own (`showsChat`).
+    @Environment(\.transcriptChatPresented) private var macChatPresented
+    /// The Mac's "Open Settings" under a chat whose model is not set up: Settings at its Summaries tab.
+    @Environment(\.transcriptOpenSummariesSettings) private var openSummariesSettings
     @Query private var matches: [Recording]
     @Query private var profiles: [VoiceProfile]
     @Query private var allTags: [Folder]
@@ -48,6 +53,10 @@ struct TranscriptView: View {
     @State private var isConfirmingDelete = false
     @State private var showsTagSheet = false
     @State private var showsTagPopover = false
+    /// Share with… (`sharing-ui.md` "Share sheet"): the Copy menu (iPhone), the toolbar (Mac) and the sharing line.
+    @State private var shareRequest: ShareRequest?
+    /// A tag chip's Remove Tag that takes a copy from someone, asked first.
+    @State private var untagging: UntagQuestion?
     @State private var isExporting = false
     @State private var exportItem: TranscriptExport?
     // Playback: tap to play, follow, Back to now
@@ -58,6 +67,15 @@ struct TranscriptView: View {
     @State private var flashTurn: Int?
     @State private var flashCount = 0
     @State private var slotPulse = 0
+    // Chat (`summaries-ui.md` "Decisions: chat UI"): made when the panel first opens, kept while this view lives (the
+    // iPhone's sheet can close and open again), never saved.
+    @State private var chat: TranscriptChat?
+    /// iPhone: the chat sheet shows.
+    @State private var showsChat = false
+    /// iPhone: the sheet's height; a time in an answer that plays sets it to medium (O2), so the playing turn shows.
+    @State private var chatDetent: PresentationDetent = .medium
+    /// iPhone: a presentation from the transcript waiting for the chat sheet to close (one sheet at a time).
+    @State private var afterChat: (() -> Void)?
 
     init(recordingID: UUID) {
         self.recordingID = recordingID
@@ -86,7 +104,14 @@ struct TranscriptView: View {
                 }
             }
         }
-        .onDisappear { TranscriptCommands.transcriptDisappeared(recordingID) }
+        .onDisappear {
+            TranscriptCommands.transcriptDisappeared(recordingID)
+            // Leaving the transcript (or, on the Mac, choosing another recording) stops an answer being made.
+            chat?.stop()
+            // A `chat:<ref>` request is used at most once: left before the recording was ready, a later opening never
+            // shows the chat unasked.
+            if router.chatRequest == recordingID { router.chatRequest = nil }
+        }
         .alert("Something went wrong", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -150,15 +175,63 @@ struct TranscriptView: View {
                 .accessibilityIdentifier(AX.Transcript.Menu.deleteConfirm)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(env.copy.deleteTranscriptMessage)
+            // The people who lose their copy of it (`sharing-ui.md` "Removals that ask").
+            Text(env.copy.deleteTranscriptMessage
+                 + (isConfirmingDelete ? SharingAsks.deleteSuffix(env, recordingIDs: [recordingID]) : ""))
         }
         .sheet(isPresented: $showsTagSheet) { TagPicker(mode: .apply(recordingID: recordingID)) }
+        .shareWithSheet($shareRequest)
+        // A tag chip's Remove tag that takes a copy from someone: a dialog, as Delete's.
+        .untagQuestion($untagging, dialog: true) { q in
+            perform { try env.store.removeTag(q.tagID, fromRecording: q.recordingID) }
+        }
+        .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
+                                   detent: $chatDetent, ready: !isProcessingLayout,
+                                   citations: ChatCitationContext(
+                                       duration: recording.duration,
+                                       // Times in answers play only with the audio here and no recording running.
+                                       linked: ChatCitations.isLinked(canPlay: audio.canPlay,
+                                                                      recorderActive: env.recorder.isActive),
+                                       audioURL: audioURL(recording),
+                                       playAt: { t in playAt(t, recording: recording, state: state, audio: audio) }),
+                                   onDismiss: {
+                                       // A presentation that waited for the sheet to go (one sheet at a time).
+                                       if let next = afterChat { afterChat = nil; next() }
+                                   },
+                                   onOpenSettings: openSummariesSettings,
+                                   ensureChat: { ensureChat(recording, state) }))
+        // A launch route asked for this transcript's chat (`chat:<ref>`, iPhone): it opens once the transcript is
+        // ready (now, or when its processing ends).
+        .onChange(of: router.chatRequest, initial: true) { _, _ in
+            takeChatRequest(recording, state, ready: !isProcessingLayout)
+        }
+        // Processed again (Try again on a failed recording): the chat read the transcript as it was, so it goes, and
+        // the panel closes (the chat shows on the ready layout only). Back to ready, a new chat is made when the
+        // panel opens again. Read from the stage, not the layout: the completing hold starts one update after the
+        // recording turns ready, and the layout's brief "ready" between them must not drop a chat just opened.
+        .onChange(of: state.phase == .processing || state.phase == .capturing) { _, processing in
+            if processing { dropChat() }
+        }
+        .onChange(of: isProcessingLayout) { _, processing in
+            // A sheet opened in that brief "ready" waits out the hold (it shows on the ready layout only).
+            if !processing { takeChatRequest(recording, state, ready: true) }
+        }
+        #if os(macOS)
+        // View → Show Chat / Hide Chat (⌘J) is enabled exactly when the toolbar's Chat shows, without the menu bar
+        // decoding the transcript again.
+        .focusedSceneValue(\.transcriptOffersChat, offersChat(state, processing: isProcessingLayout))
+        #endif
+        // Any sheet from elsewhere (Name Speaker's next voice, a gone recording's prune) closes the chat first.
+        .onChange(of: router.sheet) { _, sheet in
+            if sheet != nil, showsChat { showsChat = false }
+        }
         .transcriptExporter(isPresented: $isExporting, export: exportItem) { errorMessage = $0 }
         .onAppear {
             loadAudio(recording)
             markSeenIfNeeded(recording)
-            // Opening a transcript puts its audio first in line (on the automatic network rules).
+            // Opening a transcript puts its audio first in line (on the automatic network rules), and its summary.
             env.sync?.audio?.transcriptOpened(recordingID)
+            env.summaries?.transcriptOpened(recordingID)
         }
         .onChange(of: audio.canPlay) { _, canPlay in
             // The download landed while this screen is open. Never cut off another recording that is playing: the
@@ -172,7 +245,7 @@ struct TranscriptView: View {
             if old.isProcessing, new == .ready {
                 completing = true
                 Task {
-                    try? await Task.sleep(for: .milliseconds(800))
+                    try? await Task.sleep(for: env.config.completingHold.map { .seconds($0) } ?? .milliseconds(800))
                     withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) { completing = false }
                 }
             }
@@ -183,10 +256,12 @@ struct TranscriptView: View {
         #endif
     }
 
-    /// "Wed 18 Nov · 2:29 pm · 12:48"; untitled (the title is the date already): "12:48".
+    /// "Wed 18 Nov · 2:29 pm · 12:48"; with neither a typed nor an automatic title (the heading is the date already):
+    /// "12:48". The same rule as the heading's (`TranscriptHeading`), so the date never shows twice.
     private func subtitle(_ recording: Recording) -> String {
-        let length = DisplayFormat.duration(recording.duration)
-        return recording.title == nil ? length : "\(DisplayFormat.cardDate(recording.createdAt)) · \(length)"
+        TranscriptHeading.subtitle(typedTitle: recording.title, autoTitle: recording.autoTitle,
+                                   dateTitle: DisplayFormat.cardDate(recording.createdAt),
+                                   length: DisplayFormat.duration(recording.duration))
     }
 
     // MARK: Processing (§6.3, redesign §2.3.4)
@@ -376,7 +451,7 @@ struct TranscriptView: View {
         .safeAreaBar(edge: .bottom) {
             TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
                              marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
-                             showsPlayer: !env.recorder.isActive, audio: audio, recordingID: recording.id,
+                             showsPlayer: !env.recorder.isActive, slot: .recording(audio, recording.id),
                              pulse: slotPulse, onScrub: { t in seeked(to: t, state) })
         }
         // The search field sits at the top; keep the player at the bottom behind the keyboard.
@@ -414,6 +489,32 @@ struct TranscriptView: View {
                                                       tags: recording.tags(resolvingIn: tagsByID),
                                                       hideFillers: env.settings.removeFillers)
         #if os(macOS)
+        // Chat (before Share): shows or hides the chat inspector, which stays open across recordings.
+        if offersChat(state, processing: processing) {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    toggleChat(recording, state)
+                } label: {
+                    Label(SummaryCopy.chatToolbar, systemImage: "bubble.left.and.text.bubble.right")
+                }
+                .help(SummaryCopy.chatToolbarHelp)
+                .accessibilityLabel(SummaryCopy.chatToolbar)
+                .accessibilityIdentifier(AX.Transcript.toolbarChat)
+            }
+        }
+        // Share With… (before Share): the share sheet for this recording, ready recordings only.
+        if !processing, recording.stage == .ready, env.sync?.sharing != nil {
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    openShareSheet(recording)
+                } label: {
+                    Label(SharingCopy(platform: .mac).shareWith, systemImage: "person.2")
+                }
+                .help(SharingCopy(platform: .mac).shareWith)
+                .accessibilityLabel(SharingCopy(platform: .mac).shareWith)
+                .accessibilityIdentifier(AX.Transcript.toolbarShareWith)
+            }
+        }
         if let share, !state.turns.isEmpty {
             ToolbarItem(placement: .primaryAction) {
                 ShareLink(item: share, preview: SharePreview(share.fileName)) {
@@ -434,10 +535,14 @@ struct TranscriptView: View {
                 shareTitle: recording.displayTitle,
                 onFind: { openFind() },
                 onRename: { isEditingTitle = true },
-                onTags: { showsTagSheet = true },
+                onTags: { afterClosingChat { showsTagSheet = true } },
                 onNameSpeakers: { nameSpeakers(state) },
+                summaryRecording: processing ? nil : recording,
+                // Chat about this recording: the ready layout with turns (none for no speech). It opens the panel
+                // even when chat can't run here, which then says why.
+                onChat: offersChat(state, processing: processing) ? { openChat(recording, state) } : nil,
                 canDelete: recording.stage != .capturing,
-                onDelete: { isConfirmingDelete = true })
+                onDelete: { afterClosingChat { isConfirmingDelete = true } })
             .tint(DS.Colour.ink)
             // Shown whenever there is text: ready or failed with turns (also while a recording runs elsewhere), and
             // the processing layout once paragraphs exist.
@@ -447,7 +552,13 @@ struct TranscriptView: View {
                                 TranscriptCommands.copy(recording, style: style, hideFillers: env.settings.removeFillers)
                             },
                             share: Self.sharesInCopyMenu ? share : nil,
-                            onExport: processing ? nil : { startExport(recording) })
+                            onExport: processing ? nil : { afterClosingChat { startExport(recording) } },
+                            onCopySummary: processing || readySummary(recording) == nil ? nil : {
+                                copySummary(recording)
+                            },
+                            // iPhone: Share with… is in the Copy menu (the Mac has its own toolbar item).
+                            onShareWith: Self.sharesInCopyMenu && !processing && recording.stage == .ready
+                                && env.sync?.sharing != nil ? { openShareSheet(recording) } : nil)
                     .tint(DS.Colour.ink)
             }
         }
@@ -482,7 +593,10 @@ struct TranscriptView: View {
                        onNo: {
                            perform {
                                try env.store.rejectSuggestion(recordingID: recordingID, key: speaker.key)
-                               router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key))
+                               let key = speaker.key
+                               afterClosingChat {
+                                   router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key))
+                               }
                            }
                        },
                        onDismiss: {
@@ -493,6 +607,12 @@ struct TranscriptView: View {
                     .transition(.opacity)
             }
             tagsLine(recording)
+            // Shared with someone: "Shared with Sam · Sending…"; a tap opens the share sheet.
+            if recording.stage == .ready {
+                TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
+            }
+            // The Summary section (ready layout only; the processing layout and its completing hold have none).
+            SummarySection(recording: recording, onChat: sectionChat(recording, state))
             switch state.banner {
             case .failed(let message):
                 FailedCard(message: message) {
@@ -520,11 +640,23 @@ struct TranscriptView: View {
                                #if os(macOS)
                                showsTagPopover = true
                                #else
-                               showsTagSheet = true
+                               afterClosingChat { showsTagSheet = true }
                                #endif
                            },
                            onShowTag: { router.showLibrary(tag: $0) },
-                           onRemoveTag: { id in perform { try env.store.removeTag(id, fromRecording: recordingID) } },
+                           onRemoveTag: { id in
+                               // Asked first when it takes a copy from someone (`sharing-ui.md`).
+                               switch UntagQuestion.make(env: env, tagID: id, recording: recording) {
+                               case .ask(let question):
+                                   // From the chip's context menu: asked once the menu has gone.
+                                   UntagQuestion.ask(question) { untagging = $0 }
+                               case .refuse:
+                                   // Who would lose a copy cannot be read: the tag stays.
+                                   errorMessage = SharingCopy.couldntChangeLevel
+                               case .remove:
+                                   perform { try env.store.removeTag(id, fromRecording: recordingID) }
+                               }
+                           },
                            addTagPopover: $showsTagPopover,
                            recordingID: recordingID)
     }
@@ -532,6 +664,10 @@ struct TranscriptView: View {
     /// A speaker chip (or a turn's name): a saved voice opens its profile; an unnamed or suggested voice opens naming,
     /// with the other voices still to name after it.
     private func speakerTapped(_ speaker: TranscriptSpeaker, state: TranscriptViewState) {
+        afterClosingChat { showSpeaker(speaker, state: state) }
+    }
+
+    private func showSpeaker(_ speaker: TranscriptSpeaker, state: TranscriptViewState) {
         switch speaker.chipStyle {
         case .unnamed, .suggested:
             let rest = state.speakersNeedingName.map(\.key).filter { $0 != speaker.key }
@@ -550,8 +686,10 @@ struct TranscriptView: View {
     private func nameSpeakers(_ state: TranscriptViewState) {
         let needing = state.speakersNeedingName
         guard let first = needing.first else { return }
-        router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: first.key, mode: .name,
-                                              followUps: needing.dropFirst().map(\.key)))
+        afterClosingChat {
+            router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: first.key, mode: .name,
+                                                  followUps: needing.dropFirst().map(\.key)))
+        }
     }
 
     private func askClipID(_ key: SpeakerKey) -> String { "ask-\(recordingID.uuidString)-\(key)" }
@@ -585,8 +723,10 @@ struct TranscriptView: View {
             play: { i in playFrom(i, recording: recording, state: state, audio: audio) },
             changeSpeaker: { i in
                 guard state.turns.indices.contains(i), let key = state.turns[i].effectiveSpeakerKey else { return }
-                router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key,
-                                                      mode: .correct(turnID: state.turns[i].id)))
+                let turnID = state.turns[i].id
+                afterClosingChat {
+                    router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key, mode: .correct(turnID: turnID)))
+                }
             },
             copyTurn: { i in
                 guard state.turns.indices.contains(i) else { return }
@@ -622,6 +762,38 @@ struct TranscriptView: View {
         apply(.playingTurnVisibility(visible: true, isBelow: false), state)
         player.play()
         playbackStarted?()
+    }
+
+    /// A time in a chat answer (O2): what `playFrom` does, from that time. While a recording runs nothing happens;
+    /// without the audio here the bottom slot pulses and VoiceOver reads where the audio is (the panel shows no links
+    /// then, so this is only a link drawn just before the audio went); `ChatCitations.choice` decides which. A time at
+    /// the very end plays the last second (`ChatCitations.playStart`). The turn at that time comes on screen, and on the
+    /// iPhone the chat sheet goes to its medium height so the transcript shows above it.
+    private func playAt(_ time: TimeInterval, recording: Recording, state: TranscriptViewState,
+                        audio: RecordingAudioState) {
+        switch ChatCitations.choice(canPlay: audio.canPlay, recorderActive: env.recorder.isActive) {
+        case .ignore:
+            return
+        case .cannotPlay:
+            slotPulse += 1
+            if let text = env.copy.audioBanner(audio)?.text { AccessibilityNotification.Announcement(text).post() }
+            return
+        case .play:
+            break
+        }
+        let player = env.player
+        loadAudio(recording)
+        // A time at the very end starts a second before it: the player would take the end itself as finished and
+        // play from 0:00. The file's own length counts when it is the shorter.
+        let end = player.duration > 0 ? Swift.min(recording.duration, player.duration) : recording.duration
+        let start = ChatCitations.playStart(time, duration: end)
+        player.seek(to: start)
+        seeked(to: start, state)
+        player.play()
+        playbackStarted?()
+        #if os(iOS)
+        if showsChat, chatDetent != .medium { chatDetent = .medium }
+        #endif
     }
 
     /// The 0.25 s pressed flash behind a tapped turn, with the selection haptic (iPhone).
@@ -743,18 +915,114 @@ struct TranscriptView: View {
         }
     }
 
+    // MARK: Chat
+
+    /// Chat is offered (the Mac toolbar's Chat, ⋯ Chat about this recording, View → Show Chat): the ready layout
+    /// (ready, or failed with turns) with turns, where this app has model providers. The panel says why when chat
+    /// can't run.
+    private func offersChat(_ state: TranscriptViewState, processing: Bool) -> Bool {
+        !processing && !state.turns.isEmpty && env.providers != nil
+    }
+
+    /// Opens the chat `chat:<ref>` asked for, once this transcript is ready; the request is used then.
+    private func takeChatRequest(_ recording: Recording, _ state: TranscriptViewState, ready: Bool) {
+        guard router.chatRequest == recordingID, ready else { return }
+        router.chatRequest = nil
+        openChat(recording, state)
+    }
+
+    /// Ends the chat and closes its panel (the Mac's inspector closes by itself on the processing layout, and stays
+    /// open across recordings, so its flag is left alone).
+    private func dropChat() {
+        chat?.stop()
+        chat = nil
+        showsChat = false
+    }
+
+    /// Makes the chat once, when its panel first shows, with the provider this device uses now. Only stored values
+    /// are read here, and the turns decoded already tell whether there is text: the chat builds its lines and index
+    /// off the main actor when it prepares (F1).
+    private func ensureChat(_ recording: Recording, _ state: TranscriptViewState) {
+        guard chat == nil, let providers = env.providers else { return }
+        chat = TranscriptChat(recording: recording, turns: state.turns, provider: providers.current,
+                              jobs: env.summaries)
+    }
+
+    /// ⋯ Chat about this recording, the Summary section's button and `chat:<ref>`: the sheet (iPhone) or the
+    /// inspector (Mac).
+    private func openChat(_ recording: Recording, _ state: TranscriptViewState) {
+        ensureChat(recording, state)
+        if let macChatPresented { macChatPresented.wrappedValue = true } else { showsChat = true }
+    }
+
+    /// The Mac's toolbar Chat: shows or hides the inspector.
+    private func toggleChat(_ recording: Recording, _ state: TranscriptViewState) {
+        guard let macChatPresented else { openChat(recording, state); return }
+        if macChatPresented.wrappedValue { macChatPresented.wrappedValue = false } else { openChat(recording, state) }
+    }
+
+    /// The iPhone's chat button at the foot of the Summary section: only when chat can run for this transcript (the
+    /// ⋯ item opens the panel either way, which then says why it can't).
+    private func sectionChat(_ recording: Recording, _ state: TranscriptViewState) -> (() -> Void)? {
+        #if os(iOS)
+        guard let providers = env.providers else { return nil }
+        _ = providers.availabilityRevision
+        // The same input the chat reads (filler-only turns have no text), from the turns decoded already.
+        let availability = TranscriptChat.availability(recording: recording, turns: state.turns,
+                                                       provider: providers.current)
+        return availability == .available ? { openChat(recording, state) } : nil
+        #else
+        return nil
+        #endif
+    }
+
+    /// Runs `present` once the iPhone's chat sheet has closed (at once when it isn't showing, and on the Mac, whose
+    /// chat is an inspector): two sheets never show at once, so the chat closes before any other presentation from
+    /// the transcript. The chat itself is kept.
+    private func afterClosingChat(_ present: @escaping () -> Void) {
+        if showsChat {
+            afterChat = present
+            showsChat = false
+        } else {
+            present()
+        }
+    }
+
+    // MARK: Summary
+
+    /// The stored summary when it is a ready one this build reads (Copy summary is offered only then).
+    private func readySummary(_ recording: Recording) -> RecordingSummary? {
+        if case .ready(let summary) = recording.storedSummary { return summary }
+        return nil
+    }
+
+    /// Copy summary: the title as shown, then the summary as plain text (`SummaryCopy.plainText`); toast "Summary
+    /// copied", which VoiceOver hears too.
+    private func copySummary(_ recording: Recording) {
+        guard let summary = readySummary(recording),
+              let text = SummaryCopy.plainText(summary, title: recording.effectiveTitle) else { return }
+        Pasteboard.copy(text)
+        showToast(SummaryCopy.summaryCopied, announce: true)
+    }
+
     private func startExport(_ recording: Recording) {
         guard let export = TranscriptCommands.export(recording, hideFillers: env.settings.removeFillers) else { return }
         exportItem = export
         isExporting = true
     }
 
-    /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the date shows again.
+    /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the automatic title or the date shows again.
     private func titleView(_ recording: Recording) -> some View {
-        TranscriptTitle(title: recording.title, dateTitle: DisplayFormat.cardDate(recording.createdAt),
+        TranscriptTitle(title: recording.title, autoTitle: recording.autoTitle, dateTitle: DisplayFormat.cardDate(recording.createdAt),
                         subtitle: subtitle(recording), isEditing: $isEditingTitle, onCommit: { title in
             perform { try env.store.rename(id: recordingID, title: title) }
         }, onKeyboardEnd: titleKeyboardEnd)
+    }
+
+    /// The share sheet for this recording (the chat closes first: one sheet at a time).
+    private func openShareSheet(_ recording: Recording) {
+        let request = ShareRequest(target: .recording(recordingID), title: recording.displayTitle)
+        afterClosingChat { shareRequest = request }
     }
 
     private func delete(_ recording: Recording) {
@@ -810,7 +1078,7 @@ struct TranscriptView: View {
 }
 
 
-private extension View {
+extension View {
     /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.
     func readingColumn() -> some View {
         frame(maxWidth: 680, alignment: .leading)
@@ -822,7 +1090,7 @@ private extension View {
 /// Scroll state the follow logic reads but no view draws, kept out of `@State` values so a scroll never re-renders the
 /// screen.
 @MainActor
-private final class ScrollBookkeeping {
+final class ScrollBookkeeping {
     var visibleIDs: Set<UUID> = []
     var viewportHeight: CGFloat = 0
     var playingTurnHeight: CGFloat = 0
@@ -833,7 +1101,7 @@ private final class ScrollBookkeeping {
 
 /// "Back to now" (redesign §4.12): a 36 pt glass capsule 10 pt above the bottom slot, pointing towards the playing
 /// turn. Never shown while VoiceOver runs (`FollowPlayback.showsBackToNow`).
-private struct BackToNowButton: View {
+struct BackToNowButton: View {
     let direction: FollowPlayback.Direction
     let action: () -> Void
 
@@ -864,13 +1132,96 @@ extension EnvironmentValues {
     /// Called after Return or Esc ends an in-place rename of the title (round 2, D1). The Mac's main window puts the
     /// keyboard focus back (the transcript, or the list after a row's Rename…), which the field's end left nowhere.
     @Entry var transcriptTitleKeyboardEnd: (() -> Void)? = nil
+    /// The Mac's chat inspector, shown or hidden across recordings (`MacSelection.chatOpen`). Nil on the iPhone.
+    @Entry var transcriptChatPresented: Binding<Bool>? = nil
+    /// The Mac's Settings at its Summaries tab ("Open Settings" under a chat whose model is not set up).
+    @Entry var transcriptOpenSummariesSettings: (() -> Void)? = nil
 }
 
-/// Per-turn callbacks (by turn index).
+extension FocusedValues {
+    /// Mac: the transcript on screen offers chat (`TranscriptView.offersChat`); View → Show Chat / Hide Chat reads it.
+    @Entry var transcriptOffersChat: Bool?
+}
+
+/// Where the chat panel shows (`summaries-ui.md` "Decisions: chat UI"): on the iPhone a sheet with medium and large
+/// detents that leaves the transcript usable up to medium; on the Mac a trailing inspector, open while
+/// `MacSelection.chatOpen` is and the transcript is ready (a recording still processing shows none). Both show on the
+/// ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when the user opens it, and
+/// on the Mac, arriving at a recording with the inspector open already, only once the selection has rested there a
+/// moment, so arrowing through the list never decodes, indexes and prepares a chat for every row it passes.
+struct ChatPresentation: ViewModifier {
+    let chat: TranscriptChat?
+    @Binding var showsChat: Bool
+    let macPresented: Binding<Bool>?
+    @Binding var detent: PresentationDetent
+    let ready: Bool
+    /// Times in answers that play (O2).
+    let citations: ChatCitationContext
+    let onDismiss: () -> Void
+    let onOpenSettings: (() -> Void)?
+    let ensureChat: () -> Void
+
+    /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
+    static let restDelay: Duration = .milliseconds(400)
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        let shown = ready && (macPresented?.wrappedValue ?? false)
+        content
+            .inspector(isPresented: Binding(get: { shown }, set: { macPresented?.wrappedValue = $0 })) {
+                Group {
+                    if let chat {
+                        ChatPanel(chat: chat, onOpenSettings: onOpenSettings, answerText: citations.answerText,
+                                  onPlayAt: citations.playAt)
+                    }
+                }
+                .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+            }
+            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once.
+            .onChange(of: shown) { _, shown in if shown { ensureChat() } }
+            // Shown on arrival (the inspector stays open across recordings): after the selection rests. Choosing
+            // another recording ends this view, which cancels the wait.
+            .task {
+                guard shown else { return }
+                try? await Task.sleep(for: Self.restDelay)
+                guard !Task.isCancelled else { return }
+                ensureChat()
+            }
+        #else
+        content
+            .sheet(isPresented: Binding(get: { showsChat && ready }, set: { showsChat = $0 }), onDismiss: onDismiss) {
+                Group {
+                    if let chat {
+                        ChatPanel(chat: chat, onDone: { showsChat = false }, answerText: citations.answerText,
+                                  onPlayAt: citations.playAt, playbackURL: citations.audioURL)
+                    }
+                }
+                .presentationDetents([.medium, .large], selection: $detent)
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationDragIndicator(.visible)
+            }
+        #endif
+    }
+}
+
+/// What the chat panel needs for times in answers that play (O2): the recording's length (a time past it stays text),
+/// whether its audio can play here now, its audio file (the iPhone header's play/pause) and what a chosen time does.
+struct ChatCitationContext {
+    let duration: TimeInterval
+    let linked: Bool
+    let audioURL: URL
+    let playAt: (TimeInterval) -> Void
+
+    var answerText: (String) -> AttributedString {
+        { [duration, linked] text in ChatCitations.attributed(text, duration: duration, linked: linked) }
+    }
+}
+
+/// Per-turn callbacks (by turn index). A shared transcript has no `chip` and no `changeSpeaker` (read-only turns).
 struct TurnActions {
-    var chip: (Int) -> Void
+    var chip: ((Int) -> Void)?
     var play: (Int) -> Void
-    var changeSpeaker: (Int) -> Void
+    var changeSpeaker: ((Int) -> Void)?
     var copyTurn: (Int) -> Void
     var copyText: (Int) -> Void
 }
@@ -885,8 +1236,9 @@ final class TurnActionsBox {
 
 /// The ready turn list. It does not read the playback position itself: `NowPlayingProbe` does, and only writes
 /// `nowPlaying` when the highlighted phrase changes (about once per phrase, not 20 times a second);
-/// `PlayingTurnProbe` (in the screen) writes `playingTurn` once per turn.
-private struct TranscriptTurnList: View {
+/// `PlayingTurnProbe` (in the screen) writes `playingTurn` once per turn. The shared transcript uses it too, with
+/// `speakerActions` false (`sharing-ui.md` "Read-only turns").
+struct TranscriptTurnList: View {
     let state: TranscriptViewState
     let removeFillers: Bool
     let audioURL: URL
@@ -897,6 +1249,8 @@ private struct TranscriptTurnList: View {
     let playingTurn: Int?
     let flashTurn: Int?
     let actions: TurnActions
+    /// False on a shared transcript: speaker names are plain text and there is no Change speaker.
+    var speakerActions: Bool = true
     let onPlayingTurnHeight: (CGFloat) -> Void
     @State private var nowPlaying: TranscriptViewState.TextSpan?
     @State private var box = TurnActionsBox()
@@ -910,20 +1264,22 @@ private struct TranscriptTurnList: View {
                 let speaker = state.speaker(forTurn: i)
                 let showsSpeaker = speaker != nil
                     && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey)
-                TurnRow(index: i,
-                        speaker: speaker,
-                        timestamp: state.timestamp(i),
-                        spokenTime: DisplayFormat.spokenDuration(turn.range.start.rounded()),
-                        text: state.displayText(i, removeFillers: removeFillers),
-                        hasMark: marked.contains(i),
-                        highlights: TurnHighlights(
-                            nowPlaying: nowPlaying?.turnIndex == i ? nowPlaying?.range : nil,
-                            searchHits: hitsByTurn[i]?.map(\.range) ?? [],
-                            currentHit: currentHit?.turnIndex == i ? currentHit?.range : nil),
-                        showsSpeaker: showsSpeaker,
-                        isPlayingTurn: playingTurn == i,
-                        flash: flashTurn == i,
-                        canPlay: canPlay,
+                TurnRow(content: TurnRowContent(
+                            index: i,
+                            speaker: speaker,
+                            timestamp: state.timestamp(i),
+                            spokenTime: DisplayFormat.spokenDuration(turn.range.start.rounded()),
+                            text: state.displayText(i, removeFillers: removeFillers),
+                            hasMark: marked.contains(i),
+                            highlights: TurnHighlights(
+                                nowPlaying: nowPlaying?.turnIndex == i ? nowPlaying?.range : nil,
+                                searchHits: hitsByTurn[i]?.map(\.range) ?? [],
+                                currentHit: currentHit?.turnIndex == i ? currentHit?.range : nil),
+                            showsSpeaker: showsSpeaker,
+                            isPlayingTurn: playingTurn == i,
+                            flash: flashTurn == i,
+                            canPlay: canPlay,
+                            speakerActions: speakerActions),
                         actions: box)
                     .equatable()
                     .background {
@@ -965,7 +1321,7 @@ private struct NowPlayingProbe: View {
 
 /// Observes the 20 Hz playback position and publishes the turn that holds it only when that turn changes (about
 /// once a turn), while this recording's file is loaded and playing or paused part-way (a voice clip does not count).
-private struct PlayingTurnProbe: View {
+struct PlayingTurnProbe: View {
     let turns: [Turn]
     let audioURL: URL
     @Binding var playingTurn: Int?
@@ -1013,7 +1369,7 @@ private final class ExportCache {
 
     func export(_ recording: Recording, document: TranscriptDocument?, tags: [Tag], hideFillers: Bool) -> TranscriptExport? {
         guard let document else { return nil }
-        let next = Key(document: document, title: recording.title, tags: tags.map(\.name),
+        let next = Key(document: document, title: recording.effectiveTitle, tags: tags.map(\.name),
                        speakers: recording.sortedSpeakers.map(\.displayName), hideFillers: hideFillers)
         if next != key {
             key = next

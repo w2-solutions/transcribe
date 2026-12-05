@@ -32,10 +32,12 @@ public extension LibraryStore {
         guard let survivor = try existingTag(named: full, excluding: id) else {
             guard tag.name != full else { return }
             tag.name = full
+            try refreshShareRuleKeys(of: tag)   // V9: its rules follow the name
             try context.save()
             return
         }
-        // Merge into the tag that already has the name, as sync's same-name repair would; the survivor keeps its name.
+        // Merge into the tag that already has the name, as sync's same-name repair would; the survivor keeps its name
+        // and the loser's share rules move onto it (`retag`).
         try retag(from: id, to: survivor)
         context.delete(tag)
         try context.save()
@@ -49,11 +51,14 @@ public extension LibraryStore {
         let full = try Self.validTagName(title, emoji: emoji, keepTitleEmoji: false)
         guard tag.name != full else { return }
         tag.name = full
+        try refreshShareRuleKeys(of: tag)   // V9: its rules follow the name
         try context.save()
     }
 
+    /// Deletes the tag, takes it off every recording, and deletes the rules that share it (V9), in one save.
     func deleteTag(id: UUID) throws {
         let tag = try folder(id)
+        try deleteShareRules(for: .tag(id))
         try removeTagEverywhere(id)
         context.delete(tag)
         try context.save()
@@ -269,8 +274,10 @@ extension LibraryStore {
     /// Moves every recording from tag `loserID` to `survivor`, before the loser is deleted: a rename onto a taken name
     /// here, and sync's same-name repair (`InvariantRepair`), so both reach the same lists. An explicit list swaps the
     /// id (de-duplicated) and keeps the survivor as primary where the loser was; a recording whose tags were never
-    /// written here only moves its folder. Does not save.
+    /// written here only moves its folder. The loser's share rules move onto the survivor too (V9,
+    /// `moveShareRules`), so a merge never stops a share. Does not save.
     func retag(from loserID: UUID, to survivor: Folder) throws {
+        try moveShareRules(fromTag: loserID, to: survivor)
         var index = try tagIndex()
         index[loserID] = nil
         index[survivor.id] = survivor

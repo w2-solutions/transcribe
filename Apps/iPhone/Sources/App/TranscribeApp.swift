@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import TranscribeCore
+import TranscribeDesign
 import TranscribeKit
 
 @main struct TranscribeApp: App {
@@ -15,10 +16,15 @@ import TranscribeKit
         WindowGroup {
             RootView()
                 .environment(env)
+                .environment(\.toastDuration, env.config.toastHold.map { .seconds($0) } ?? .seconds(2))
                 .modelContainer(env.container)
-                .onChange(of: env.settings.syncEnabled, initial: true) { _, on in
-                    PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
-                    if on, env.sync != nil, !env.config.uiTesting { PlatformServices.registerForRemoteNotifications() }
+                .onChange(of: env.wantsPushes, initial: true) { _, on in
+                    // A private-database push syncs the library, a shared-database push fetches what others share,
+                    // an unknown one does both. Registration while sync is on or someone shares with this account.
+                    PushDelegate.onPush = { [env] target in await env.pushReceived(target) }
+                    if on, env.sync != nil || env.sharedWithMe != nil, !env.config.uiTesting {
+                        PlatformServices.registerForRemoteNotifications()
+                    }
                 }
         }
         .onChange(of: scenePhase) { _, p in

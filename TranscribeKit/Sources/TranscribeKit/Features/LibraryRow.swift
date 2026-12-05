@@ -99,12 +99,14 @@ public enum LibraryRowText {
     /// Parts that are empty are left out; `tags` are every tag's title (`Folder.title`, no emoji), in display order
     /// (the first two are read out).
     public static func accessibilitySummary(title: String, spokenDuration: String, speakers: String,
-                                            tags: [String], isNew: Bool) -> String {
+                                            tags: [String], isNew: Bool, sharedWith: [String] = []) -> String {
         var parts = [title, spokenDuration, speakers].filter { !$0.isEmpty }
         let chips = self.tags(tags)
         if !chips.shown.isEmpty {
             parts.append("tagged " + chips.shown.joined(separator: ", ") + (chips.more > 0 ? " and \(chips.more) more" : ""))
         }
+        // The row's shared marker (`sharing-ui.md` "Markers"): ", shared with Sam".
+        if !sharedWith.isEmpty { parts.append("shared with " + SharingCopy.names(sharedWith)) }
         var text = parts.joined(separator: ", ")
         if !text.isEmpty { text += "." }
         if isNew { text += (text.isEmpty ? "" : " ") + "New." }

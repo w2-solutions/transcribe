@@ -19,8 +19,9 @@ public protocol DeviceConditions: AnyObject, Sendable {
     var lowPowerMode: Bool { get }
     /// Volume capacity at `url` (opportunistic or important usage); nil when unknown.
     func freeBytes(at url: URL, opportunistic: Bool) -> Int64?
-    /// `handler` runs (any thread) when the network or power state changes.
-    func setOnChange(_ handler: @escaping @Sendable () -> Void)
+    /// Adds `handler`, which runs (any thread) when the network or power state changes. Every handler added runs:
+    /// audio sync and the recipient's downloads share one instance, so adding one never replaces another.
+    func addOnChange(_ handler: @escaping @Sendable () -> Void)
 }
 
 /// NWPathMonitor (status → offline, isConstrained → constrained, isExpensive → metered), ProcessInfo low power and its
@@ -29,7 +30,7 @@ public final class LiveDeviceConditions: DeviceConditions, @unchecked Sendable {
     private struct State {
         var network: NetworkKind
         var lowPower: Bool
-        var onChange: (@Sendable () -> Void)?
+        var onChange: [@Sendable () -> Void] = []
     }
 
     private let monitor: NWPathMonitor
@@ -38,12 +39,12 @@ public final class LiveDeviceConditions: DeviceConditions, @unchecked Sendable {
     private var powerObserver: (any NSObjectProtocol)?
 
     /// Until the monitor's first update (moments after start) the network may read `.offline`; that update then
-    /// calls the change handler.
+    /// calls the change handlers.
     public init() {
         let monitor = NWPathMonitor()
         self.monitor = monitor
         state = Mutex(State(network: Self.kind(of: monitor.currentPath),
-                            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled, onChange: nil))
+                            lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled))
         monitor.pathUpdateHandler = { [weak self] path in self?.update(network: Self.kind(of: path)) }
         monitor.start(queue: queue)
         powerObserver = NotificationCenter.default.addObserver(
@@ -69,8 +70,8 @@ public final class LiveDeviceConditions: DeviceConditions, @unchecked Sendable {
                              : values.volumeAvailableCapacityForImportantUsage
     }
 
-    public func setOnChange(_ handler: @escaping @Sendable () -> Void) {
-        state.withLock { $0.onChange = handler }
+    public func addOnChange(_ handler: @escaping @Sendable () -> Void) {
+        state.withLock { $0.onChange.append(handler) }
     }
 
     /// The kind of a path: unsatisfied → offline, then constrained, then expensive, else unmetered.
@@ -82,12 +83,12 @@ public final class LiveDeviceConditions: DeviceConditions, @unchecked Sendable {
     }
 
     private func update(network: NetworkKind? = nil, lowPower: Bool? = nil) {
-        let handler: (@Sendable () -> Void)? = state.withLock { s in
+        let handlers: [@Sendable () -> Void] = state.withLock { s in
             var changed = false
             if let network, network != s.network { s.network = network; changed = true }
             if let lowPower, lowPower != s.lowPower { s.lowPower = lowPower; changed = true }
-            return changed ? s.onChange : nil
+            return changed ? s.onChange : []
         }
-        handler?()
+        for handler in handlers { handler() }
     }
 }

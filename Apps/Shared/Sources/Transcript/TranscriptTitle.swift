@@ -5,8 +5,10 @@ import TranscribeKit
 
 /// The transcript's title, renamed in place (redesign round 2, D1). One click or tap on the title turns it into a text
 /// field in the same place, focused, with all its text selected, so typing replaces it. Return or clicking away saves;
-/// Esc cancels; an empty field clears the title, so the recording shows its date again. An untitled recording starts
-/// with an empty field whose placeholder is the date title. ⋯ Rename… sets `isEditing` to start the same edit.
+/// Esc cancels; an empty field clears the title, so the recording shows its automatic title (from its summary) or its
+/// date again. An untitled recording starts with an empty field whose placeholder is the automatic title, else the date
+/// title: the automatic title is never put into the field as text, so whatever is typed is saved as the user's title.
+/// ⋯ Rename… sets `isEditing` to start the same edit.
 ///
 /// The title is always a text field drawn as plain text (`TitleTextField`, a UIKit / AppKit field: in the toolbar a
 /// SwiftUI field's focus state does not work), so the system's own tap or click focuses it. iPhone: the navigation bar's
@@ -15,9 +17,12 @@ import TranscribeKit
 struct TranscriptTitle: View {
     /// The recording's own title (nil when untitled).
     let title: String?
+    /// The automatic title from the recording's summary (`Recording.autoTitle`), shown while there is no typed title.
+    let autoTitle: String?
     /// What an untitled recording shows (`DisplayFormat.cardDate`), also the field's placeholder.
     let dateTitle: String
-    /// "Wed 18 Nov · 2:29 pm · 12:48", or the length alone for an untitled recording.
+    /// "Wed 18 Nov · 2:29 pm · 12:48", or the length alone when the heading is the date
+    /// (`TranscriptHeading.subtitle`).
     let subtitle: String
     @Binding var isEditing: Bool
     /// The new title (trimmed; nil to clear it). Called only when it differs from the title the edit started from.
@@ -33,7 +38,8 @@ struct TranscriptTitle: View {
     /// field untouched: only a change from this is saved.
     @State private var original: String?
 
-    private var shown: String { title ?? dateTitle }
+    private var shown: String { TranscriptHeading.title(typedTitle: title, autoTitle: autoTitle, dateTitle: dateTitle) }
+    private var placeholder: String { TranscriptHeading.placeholder(autoTitle: autoTitle, dateTitle: dateTitle) }
 
     var body: some View {
         VStack(alignment: Self.alignment, spacing: Self.lineSpacing) {
@@ -62,8 +68,15 @@ struct TranscriptTitle: View {
             if isFocused { begin() } else { end() }
         }
         .accessibilityElement(children: .contain)
+        // "Automatic title" while the title shown is the summary's (no mark is drawn; UI tests read it here).
+        .accessibilityValue(isAuto ? Self.automaticTitle : "")
         .accessibilityIdentifier(AX.Transcript.title)
     }
+
+    /// The title shown is the automatic one: no typed title, and the summary gave one.
+    private var isAuto: Bool { title == nil && autoTitle != nil }
+
+    static let automaticTitle = "Automatic title"
 
     private var showsSubtitle: Bool {
         #if os(macOS)
@@ -74,7 +87,7 @@ struct TranscriptTitle: View {
     }
 
     private var field: some View {
-        TitleTextField(text: $text, placeholder: dateTitle, isFocused: $focused, onCancel: cancel,
+        TitleTextField(text: $text, placeholder: placeholder, isFocused: $focused, onCancel: cancel,
                        onKeyboardEnd: onKeyboardEnd)
             .padding(.horizontal, focused ? Self.fieldInset : 0)
             #if os(macOS)
@@ -98,13 +111,23 @@ struct TranscriptTitle: View {
                 }
             }
             .accessibilityLabel(focused ? "Title" : shown)
-            .accessibilityHint(focused ? "Leave it empty to show the date" : "Renames the recording")
+            .accessibilityHint(hint)
+    }
+
+    /// VoiceOver's hint: while editing, what an empty field leaves ("Automatic title. Leave it empty to use the
+    /// automatic title" when there is one); otherwise that a tap renames (saying first when the title is automatic).
+    private var hint: String {
+        if focused {
+            let note = TranscriptHeading.emptyFieldNote(autoTitle: autoTitle)
+            return autoTitle == nil ? note : "\(Self.automaticTitle). \(note)"
+        }
+        return isAuto ? "\(Self.automaticTitle). Renames the recording" : "Renames the recording"
     }
 
     // MARK: Editing
 
-    /// The field took the focus (a tap, a click or Rename…): it holds the title alone (empty when untitled, so the
-    /// date shows as the placeholder), all selected.
+    /// The field took the focus (a tap, a click or Rename…): it holds the typed title alone (empty when untitled, so
+    /// the automatic title or the date shows as the placeholder), all selected.
     private func begin() {
         cancelled = false
         if !isEditing { isEditing = true }
@@ -120,15 +143,17 @@ struct TranscriptTitle: View {
             cancelled = false
         }
         guard !cancelled else { text = shown; return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let new: String? = trimmed.isEmpty ? nil : trimmed
-        guard new != original else {
+        // `TitleEdit`: an empty field on an untitled recording changes nothing (the automatic title stays automatic);
+        // typing the automatic title makes it the user's own.
+        let outcome = TitleEdit.outcome(original: original, typed: text)
+        guard outcome != .unchanged else {
             // Nothing typed: show the title as it is now (a rename from another device may have arrived meanwhile).
             text = shown
             return
         }
-        // Until the store's change arrives, show what was typed (or the date for an empty field).
-        text = new ?? dateTitle
+        let new = outcome.newTitle
+        // Until the store's change arrives, show what was typed (or, for an empty field, the automatic title or the date).
+        text = new ?? placeholder
         onCommit(new)
     }
 
@@ -144,7 +169,7 @@ struct TranscriptTitle: View {
     /// The field's width: what it shows (the typed text, else the placeholder) measured in the title font, at least
     /// `minFieldWidth` (`editingMinWidth` while editing, room to type) and at most `fieldWidth`.
     private var macFieldWidth: CGFloat {
-        let shownText = text.isEmpty ? dateTitle : text
+        let shownText = text.isEmpty ? placeholder : text
         let measured = (shownText as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold)]).width
         let inset = focused ? Self.fieldInset * 2 : 0
         let floor = focused ? Self.editingMinWidth : Self.minFieldWidth

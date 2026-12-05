@@ -68,6 +68,35 @@ extension LibraryStore {
                                   now: f["createdAt"]?.dateValue ?? clock.now)
             context.insert(w)
             return .dictationWord(w)
+        case .device:
+            // V8. Another device's row, or this device's own after its store was replaced (a reinstall keeps the
+            // iPhone's Keychain install id): the body group brings every value.
+            let d = LibraryDevice(id: id, kind: f["kind"]?.stringValue ?? "", appVersion: f["appVersion"]?.stringValue ?? "",
+                                  summarizerRaw: f["summarizer"]?.stringValue ?? "", now: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(d)
+            return .device(d, isLocal: id == deviceRecordID)
+        case .sharePerson:
+            // V9. The groups bring every value.
+            let p = SharePerson(id: id, label: f["label"]?.stringValue ?? "", senderName: f["senderName"]?.stringValue ?? "",
+                                createdAt: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(p)
+            return .sharePerson(p)
+        case .shareRule:
+            // V9. A rule whose person, tag or recording has not arrived (or never will) is kept as it is: inactive here,
+            // never cleared on the server (`sharing.md` "Plain ids, never links").
+            let r = ShareRule(id: id, personID: f["personID"]?.uuidValue ?? Self.noID,
+                              targetKindRaw: f["targetKind"]?.stringValue ?? "", targetID: f["targetID"]?.uuidValue ?? Self.noID,
+                              tagNameKey: f["tagNameKey"]?.stringValue, levelRaw: f["level"]?.stringValue ?? "",
+                              createdAt: f["createdAt"]?.dateValue ?? clock.now)
+            context.insert(r)
+            return .shareRule(r)
+        case .receivedSummary:
+            // V9. Kept even while no copy of its recording is here: a summary that arrives before its copy waits.
+            let r = ReceivedSummary(id: id, ownerKey: f["ownerKey"]?.stringValue ?? "",
+                                    recordingID: f["recordingID"]?.uuidValue ?? Self.noID,
+                                    summaryData: f["summary"]?.bytesValue ?? Data(), madeAt: f["madeAt"]?.dateValue ?? clock.now)
+            context.insert(r)
+            return .receivedSummary(r)
         case .audio:
             preconditionFailure("audio markers are handled by AudioSync")
         }
@@ -75,6 +104,8 @@ extension LibraryStore {
 
     /// Replaced by the record's exact vector bytes as soon as the body group is applied.
     private static let placeholderVector = VoiceVector(raw: [1])!
+    /// A plain id field missing from a record (never sent by a build that writes the type): names nothing.
+    static let noID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     // MARK: Apply one group
 
@@ -107,6 +138,13 @@ extension LibraryStore {
             let ids = Self.sortedIDs(list.compactMap(UUID.init(uuidString:)))
             if r.tagIDs != ids { r.tagIDs = ids }
             noteMissingTags(of: r, unresolved: &unresolved)
+        case (.recording(let r), G.summary):
+            // V8. A missing summary is unknown, never a clear (`RemoteApplier.merge` keeps a local one and sends it
+            // back). The bytes are stored exactly as received, so projecting again gives the server's hash and nothing
+            // echoes back; the automatic title is read from them in the same save. The applier rebuilds the search
+            // text once per touched recording after every group is applied, so an arriving title is searchable at once.
+            guard let data = v["summary"]?.bytesValue else { break }
+            r.storeSummaryData(data)
         case (.recording(let r), G.result):
             r.duration = v["duration"]?.doubleValue ?? 0
             r.noSpeech = v["noSpeech"]?.boolValue ?? false
@@ -203,6 +241,39 @@ extension LibraryStore {
             if let d = v["createdAt"]?.dateValue { w.createdAt = d }
             if let d = v["editedAt"]?.dateValue { w.editedAt = d }
             w.learnedAliases = Self.learnedAliases(v, createdAt: w.createdAt)
+
+        case (.device(let d, _), G.body):
+            // Exactly what the server holds, so the row projects back to the server's hash.
+            d.kind = v["kind"]?.stringValue ?? ""
+            d.appVersion = v["appVersion"]?.stringValue ?? ""
+            d.summarizerRaw = v["summarizer"]?.stringValue ?? ""
+            d.summaryModel = v["summaryModel"]?.stringValue
+            if let at = v["activeAt"]?.dateValue { d.activeAt = at }
+            if let at = v["createdAt"]?.dateValue { d.createdAt = at }
+
+        case (.sharePerson(let p), G.name):
+            p.label = v["label"]?.stringValue ?? ""
+        case (.sharePerson(let p), G.sender):
+            p.senderName = v["senderName"]?.stringValue ?? ""
+        case (.sharePerson(let p), G.meta):
+            if let d = v["createdAt"]?.dateValue { p.createdAt = d }
+
+        case (.shareRule(let r), G.meta):
+            // Exactly what the server holds (an unknown kind included), so the rule projects back to its hash.
+            r.personID = v["personID"]?.uuidValue ?? Self.noID
+            r.targetKindRaw = v["targetKind"]?.stringValue ?? ""
+            r.targetID = v["targetID"]?.uuidValue ?? Self.noID
+            if let d = v["createdAt"]?.dateValue { r.createdAt = d }
+        case (.shareRule(let r), G.tagKey):
+            r.tagNameKey = v["tagNameKey"]?.stringValue
+        case (.shareRule(let r), G.level):
+            r.levelRaw = v["level"]?.stringValue ?? ""
+
+        case (.receivedSummary(let r), G.body):
+            r.ownerKey = v["ownerKey"]?.stringValue ?? ""
+            r.recordingID = v["recordingID"]?.uuidValue ?? Self.noID
+            r.summaryData = v["summary"]?.bytesValue ?? Data()
+            if let d = v["madeAt"]?.dateValue { r.madeAt = d }
 
         case (.folder(let f), G.name):
             if let n = v["name"]?.stringValue { f.name = n }
@@ -362,6 +433,9 @@ extension LibraryStore {
             n.profile?.negatives.removeAll { $0.id == n.id }
             context.delete(n)
         case .folder(let f):
+            // Its share rules still here (V9) move to a same-name merge survivor or go with it, decided now
+            // (`settleShareRules(ofRemovedTag:)`).
+            try? settleShareRules(ofRemovedTag: f)
             // A tag deleted elsewhere leaves every list here too (`removeTagEverywhere`), with a new primary inside
             // what is left; recordings are kept.
             if (try? removeTagEverywhere(f.id)) == nil {
@@ -373,6 +447,17 @@ extension LibraryStore {
             context.delete(l)
         case .dictationWord(let w):
             context.delete(w)
+        case .device(let d, _):
+            // Only a removed iCloud copy deletes device records; this device's own row is written again by the
+            // heartbeat when it next finds none.
+            context.delete(d)
+        case .sharePerson(let p):
+            // The device that removed the person deleted its rules in the same save; their deletes arrive too.
+            context.delete(p)
+        case .shareRule(let r):
+            context.delete(r)
+        case .receivedSummary(let r):
+            context.delete(r)
         }
     }
 

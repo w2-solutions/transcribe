@@ -16,7 +16,8 @@ struct CKRecordCodecTests {
     var codec: CKRecordCodec { CKRecordCodec(outgoingDirectory: outgoing) }
 
     /// The seeded library plus a folder, a negative, a group label, two dictation words (one with aliases, one
-    /// without), an audio marker, odd floats and empty lists: every record type and field kind.
+    /// without), two devices (one with a summary model, one without), an audio marker, odd floats and empty lists: every
+    /// record type and field kind.
     func library() throws -> (ModelContainer, [SyncRecord]) {
         let container = try ModelContainerFactory.make(inMemory: true, url: nil)
         let context = container.mainContext
@@ -30,6 +31,7 @@ struct CKRecordCodecTests {
         recording.folder = folder
         recording.marks = []                                   // an empty list of doubles
         recording.peaks = [0, 0.333_333_34, 1, -0.0]
+        recording.summaryData = Data(#"{"by":{"inputs":"h1:ab"},"status":"ready","title":"Plan ✓","v":1}"#.utf8)   // V8
         let negative = VoiceNegative(vector: try #require(VoiceVector(raw: [0.1, -0.2, 0.3])), embeddingModelKey: "k",
                                      addedAt: Date(timeIntervalSince1970: 1_763_500_001.000_9), speechSeconds: 6.5)
         negative.profile = profile
@@ -48,6 +50,28 @@ struct CKRecordCodecTests {
         context.insert(niamh)
         context.insert(DictationWord(id: DictationWordRules.id(forKey: "sinéad"), key: "sinéad", text: "Sinéad",
                                      now: Date(timeIntervalSince1970: 1_763_500_006.5)))   // empty alias lists
+        let mac = LibraryDevice(id: try #require(DeviceRecordID.id(installID: "mac")), kind: CaptureChannel.mac,
+                                appVersion: "0.5.0", summarizerRaw: "ready", now: Date(timeIntervalSince1970: 1_763_500_007.000_3))
+        mac.summaryModel = "apple.core3"
+        mac.activeAt = Date(timeIntervalSince1970: 1_763_503_607.999_7)
+        context.insert(mac)                                    // V8
+        context.insert(LibraryDevice(id: try #require(DeviceRecordID.id(installID: "phone")), kind: CaptureChannel.iphone,
+                                     appVersion: "0.5.0", summarizerRaw: "unsupported",
+                                     now: Date(timeIntervalSince1970: 1_763_500_008.5)))   // no summary model
+        // V9: a person, a rule on a tag (with its name key) and one on a recording (without), a received summary.
+        let sam = SharePerson(label: "Sam ✓", senderName: "Liam", createdAt: Date(timeIntervalSince1970: 1_763_500_009.000_4))
+        context.insert(sam)
+        context.insert(ShareRule(personID: sam.id, targetKindRaw: ShareTarget.Kind.tag.rawValue, targetID: folder.id,
+                                 tagNameKey: Folder.nameKey(folder.name), levelRaw: ShareLevel.transcript.rawValue,
+                                 createdAt: Date(timeIntervalSince1970: 1_763_500_010.000_6)))
+        context.insert(ShareRule(personID: sam.id, targetKindRaw: ShareTarget.Kind.recording.rawValue, targetID: recording.id,
+                                 tagNameKey: nil, levelRaw: ShareLevel.audio.rawValue,
+                                 createdAt: Date(timeIntervalSince1970: 1_763_500_011.5)))
+        let ownerKey = String(repeating: "cd", count: 32), shared = UUID()
+        context.insert(ReceivedSummary(id: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: shared), ownerKey: ownerKey,
+                                       recordingID: shared,
+                                       summaryData: Data(#"{"by":{"inputs":"h1:cd"},"status":"ready","title":"Theirs ✓","v":1}"#.utf8),
+                                       madeAt: Date(timeIntervalSince1970: 1_763_500_012.000_1)))
         let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>())
         speakers.first?.rejectedProfileIDs = [UUID(), UUID()]
         speakers.last?.rejectedProfileIDs = []                 // an empty list of strings
@@ -107,6 +131,15 @@ struct CKRecordCodecTests {
                 #expect(Set(ck.allKeys()).subtracting(encrypted) == [SyncSchema.versionField])
                 #expect(ck.recordType == "RecordingAudio")
                 #expect(ck.recordID.recordName.hasPrefix("au."))
+            }
+            if record.id.type == .device {
+                // A device: every field encrypted (a missing summary model is simply absent), sv plain.
+                let expected: Set<String> = record.fields["summaryModel"] == .null
+                    ? ["kind", "appVersion", "summarizer", "activeAt", "createdAt"]
+                    : ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"]
+                #expect(encrypted == expected)
+                #expect(ck.recordType == "Device")
+                #expect(ck.recordID.recordName.hasPrefix("dv."))
             }
             if record.id.type == .dictationWord, record.fields["aliases"] != .strings([]) {
                 // A word with aliases: every field encrypted, sv plain; the name is derived from the key.
@@ -256,7 +289,7 @@ struct CKRecordCodecTests {
     @Test func tagIDsRoundTrip() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         #expect(CKRecordCodec.kinds(.recording)["tagIDs"] == .strings)
-        #expect(SyncSchema.addedFields(.recording) == ["tagIDs"])
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary"])
         let id = SyncRecordID(type: .recording, entityID: UUID())
         let tags = [UUID(), UUID()].map(\.uuidString).sorted()
         let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("Standup"), "tagIDs": .strings(tags),
@@ -324,6 +357,133 @@ struct CKRecordCodecTests {
         #expect(recording?.fields["tagIDs"] == .strings(["seed"]))
     }
 
+    // MARK: V8 summary
+
+    /// `summary` (V8) is the summary's JSON as encrypted bytes in the recording record, never an asset, and round-trips
+    /// byte for byte, so the receiving device stores exactly what was sent and hashes it alike.
+    @Test func summaryRoundTripsAsEncryptedBytes() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        #expect(CKRecordCodec.kinds(.recording)["summary"] == .bytes)
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let json = Data(#"{"overview":"They agreed.","status":"ready","title":"Plan","v":1}"#.utf8)
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("Standup"), "summary": .bytes(json),
+                                                                 "sv": .int(1)]))
+        #expect(saved.encryptedValues.object(forKey: "summary") as? Data == json)
+        #expect(saved["summary"] == nil)   // never a plain value or an asset
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields["summary"] == .bytes(json))
+        #expect(SyncSchema.hashes(back)[SyncSchema.Group.summary] == SyncSchema.hashes(["summary": .bytes(json)], type: .recording)[SyncSchema.Group.summary])
+        // A record without it reads back as null: missing, so no `summary` group.
+        let absent = try #require(try codec.decode(try overTheWire(try codec.encode(SyncRecord(id: id, fields: ["sv": .int(1)])))))
+        #expect(absent.fields["summary"] == .null)
+        #expect(SyncSchema.hashes(absent)[SyncSchema.Group.summary] == nil)
+    }
+
+    /// A V8 device holds no summary (nil) for a record it fetched before it knew the field (0.4.3, or before the
+    /// backfill). Its update never sends that null as a clear (`SyncSchema.addedFields`): setting nil on a record
+    /// rebuilt from system fields would delete the server's summary. Other nulls still clear, and a value is still sent.
+    /// (What 0.4.3 itself sends is outside this codec: it sets only the keys it knows, `SyncSummaryTests`.)
+    @Test func aNullSummaryIsNeverSentAsAClear() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .recording, entityID: UUID())
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("A"), "summary": .bytes(Data(#"{"v":1}"#.utf8)),
+                                                                 "sv": .int(1)]))
+        let update = try codec.encode(SyncRecord(id: id, fields: ["title": .string("B"), "summary": .null, "folderID": .null,
+                                                                  "sv": .int(1)],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("summary"))
+        #expect(update.changedKeys().contains("title"))
+        #expect(update.changedKeys().contains("folderID"))   // other nulls still clear
+        let remade = try codec.encode(SyncRecord(id: id, fields: ["summary": .bytes(Data(#"{"v":2}"#.utf8))],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(remade.changedKeys().contains("summary"))
+    }
+
+    @Test func theSchemaSeedFillsSummary() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
+        #expect(recording.fields["summary"]?.bytesValue?.isEmpty == false)
+        #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
+    }
+
+    /// A device record (V8) round-trips exactly, its dates as Int64 milliseconds, so a fetched row projects back to the
+    /// hash its device sent and nothing echoes. A summary model it no longer has goes out as a clear: it is no added
+    /// field, the device's own value is the whole truth.
+    @Test func aDeviceRoundTrips() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .device, entityID: try #require(DeviceRecordID.id(installID: "mac")))
+        let fields: [String: SyncValue] = ["kind": .string("mac"), "appVersion": .string("0.5.0"), "summarizer": .string("ready"),
+                                           "summaryModel": .string("apple.core3"), "activeAt": .dateMillis(1_763_503_607_999),
+                                           "createdAt": .dateMillis(1_763_500_007_001), "sv": .int(1)]
+        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
+        #expect(saved.encryptedValues.object(forKey: "activeAt") as? NSNumber == NSNumber(value: Int64(1_763_503_607_999)))
+        #expect(saved["kind"] == nil && saved["sv"] as? NSNumber == 1)
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields == fields)
+        #expect(SyncSchema.hashes(back) == SyncSchema.hashes(fields, type: .device))
+        var cleared = fields
+        cleared["summaryModel"] = .null
+        let update = try codec.encode(SyncRecord(id: id, fields: cleared, systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(update.changedKeys().contains("summaryModel"))
+        #expect(try #require(try codec.decode(try overTheWire(update))).fields == cleared)
+    }
+
+    /// Seeding Development defines the `Device` type with every field and the recording's `summary` (the V8 delta).
+    @Test func theSchemaSeedFillsEveryDeviceAndSummaryField() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let device = try #require(CloudSchemaSeeder.records().first { $0.id.type == .device })
+        let ck = try codec.encode(device)
+        #expect(ck.recordType == "Device")
+        #expect(Set(ck.encryptedValues.allKeys()) == ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"])
+        #expect(Set(ck.allKeys()).subtracting(ck.encryptedValues.allKeys()) == [SyncSchema.versionField])
+        let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
+        #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
+        #expect(Set(CloudSchemaSeeder.records().map(\.id.type)) == Set(SyncRecordType.allCases))
+    }
+
+    /// The three sharing types (V9) in the `Library` zone: every field encrypted, `sv` plain, the record names
+    /// `shp.`, `shr.` and `rsm.`, and each round-trips exactly (dates as Int64 milliseconds, plain ids as strings, the
+    /// summary as bytes), so a fetched row projects back to the hash its device sent.
+    @Test func theSharingTypesRoundTripEncrypted() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let (_, records) = try library()
+        let expected: [SyncRecordType: (type: String, prefix: String, keys: Set<String>)] = [
+            .sharePerson: ("SharePerson", "shp.", ["label", "senderName", "createdAt"]),
+            .shareRule: ("ShareRule", "shr.", ["personID", "targetKind", "targetID", "tagNameKey", "level", "createdAt"]),
+            .receivedSummary: ("ReceivedSummary", "rsm.", ["ownerKey", "recordingID", "summary", "madeAt"]),
+        ]
+        var seen: [SyncRecordType: Int] = [:]
+        for record in records {
+            guard let want = expected[record.id.type] else { continue }
+            seen[record.id.type, default: 0] += 1
+            let ck = try codec.encode(record)
+            #expect(ck.recordType == want.type && ck.recordID.recordName.hasPrefix(want.prefix))
+            #expect(ck.recordID.zoneID.zoneName == "Library")
+            let encrypted = Set(ck.encryptedValues.allKeys())
+            // A rule on a recording has no name key: absent, every other field encrypted.
+            let keys = record.fields["tagNameKey"] == .null ? want.keys.subtracting(["tagNameKey"]) : want.keys
+            #expect(encrypted == keys, "\(record.id.type)")
+            #expect(Set(ck.allKeys()).subtracting(encrypted) == [SyncSchema.versionField])
+            let back = try #require(try codec.decode(try overTheWire(ck)))
+            #expect(back.fields == record.fields, "\(record.id.recordName)")
+            #expect(SyncSchema.hashes(back) == SyncSchema.hashes(record))
+        }
+        #expect(seen == [.sharePerson: 1, .shareRule: 2, .receivedSummary: 1])
+    }
+
+    /// Seeding Development defines the three sharing types of the `Library` zone with every field (the V9 delta's
+    /// `Library` part; the share-zone types are seeded separately).
+    @Test func theSchemaSeedFillsEverySharingField() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        for type in [SyncRecordType.sharePerson, .shareRule, .receivedSummary] {
+            let seed = try #require(CloudSchemaSeeder.records().first { $0.id.type == type })
+            let ck = try codec.encode(seed)
+            #expect(ck.recordType == type.rawValue)
+            #expect(Set(ck.encryptedValues.allKeys()) == Set(CKRecordCodec.kinds(type).keys).subtracting([SyncSchema.versionField]))
+            #expect(Set(ck.allKeys()).subtracting(ck.encryptedValues.allKeys()) == [SyncSchema.versionField])
+        }
+    }
+
     /// Seeding Development defines the `DictationWord` type with every field (an empty list would leave its field out).
     @Test func theSchemaSeedFillsEveryDictationWordField() throws {
         let word = try #require(CloudSchemaSeeder.records().first { $0.id.type == .dictationWord })
@@ -388,9 +548,12 @@ struct CloudKitTransportNoAccountTests {
         await #expect(throws: SyncTransportError.noAccount) { try await transport.sendChanges() }
         await #expect(throws: SyncTransportError.noAccount) { try await transport.deleteZone() }
         await #expect(throws: SyncTransportError.noAccount) { try await transport.refetchAll(.dictationWord) }
+        let ids = [SyncRecordID(type: .recording, entityID: UUID())]
+        await #expect(throws: SyncTransportError.noAccount) { try await transport.fetchFields(ids, keys: ["summary"]) }
         await transport.stop()
         await #expect(throws: SyncTransportError.notStarted) { try await transport.fetchChanges() }
         await #expect(throws: SyncTransportError.notStarted) { try await transport.refetchAll(.dictationWord) }
+        await #expect(throws: SyncTransportError.notStarted) { try await transport.fetchFields(ids, keys: ["summary"]) }
     }
 
     @Test func turningSyncOnWithoutAnAccountPausesAndKeepsTheLibrary() async throws {

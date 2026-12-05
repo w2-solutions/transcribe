@@ -29,12 +29,17 @@ struct MacSidebar: View {
     @State private var emojiEditing: UUID?
     @State private var errorText: String?
     @State private var statusHovered = false
+    /// A tag's Share… (`sharing-ui.md` "Share sheet").
+    @State private var shareRequest: ShareRequest?
+    /// A "Shared with Me" sender whose Stop Receiving… asks.
+    @State private var leaving: SharedSection?
+    @State private var leaveFailed = false
 
     /// Tags in display order (by name), the order of `mac.sidebar.tag.<i>`.
     private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
 
     var body: some View {
-        sidebarList
+        receivingPrompts(sidebarList)
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         .alert(TagCopy.renameTitle, isPresented: present($renaming)) {
@@ -49,7 +54,10 @@ struct MacSidebar: View {
                 .accessibilityIdentifier(AX.Tags.mergeConfirm)
             Button(TagCopy.cancel, role: .cancel) {}
         } message: { merge in
-            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName))
+            // A merge moves the losing tag's shares (the core keeps the higher level): said when it has any.
+            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName)
+                 + SharingAsks.mergeSuffix(env, loser: merge.id, into: merge.intoID,
+                                           loserTitle: TagName.split(merge.fromName).title))
         }
         .confirmationDialog(pendingDelete.map { TagCopy.deleteTitle($0.name) } ?? "", isPresented: present($pendingDelete),
                             titleVisibility: .visible, presenting: pendingDelete) { request in
@@ -58,8 +66,11 @@ struct MacSidebar: View {
             Button(TagCopy.cancel, role: .cancel) {}
                 .accessibilityIdentifier(AX.Mac.tagDeleteCancel)
         } message: { request in
-            Text(TagCopy.deleteMessage(count: request.count, syncOn: env.copy.syncOn))
+            Text(TagCopy.deleteMessage(count: request.count, syncOn: env.copy.syncOn)
+                 + SharingAsks.deleteTagSuffix(env, tagID: request.id))
         }
+        .shareWithSheet($shareRequest)
+
         .alert(TagCopy.updateFailed, isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -103,6 +114,7 @@ struct MacSidebar: View {
             } header: {
                 tagsHeader
             }
+            sharedSection
             Section("People") {
                 Label("Voices", systemImage: "person.2")
                     .tag(SidebarItem.voices)
@@ -111,18 +123,101 @@ struct MacSidebar: View {
         }
     }
 
-    private var tagRows: some View {
-        let sorted = tags
-        let counts = LibraryQuery.tagCounts(recordings)
-        return ForEach(Array(sorted.enumerated()), id: \.element.id) { i, tag in
-            tagRow(tag, index: i, count: counts[tag.id] ?? 0)
+    // MARK: Shared with Me
+
+    /// What others share with this account (`sharing-ui.md` "Recipient screens"): one row per sender by name, with
+    /// the unseen dot while any of their copies is unseen, and Stop Receiving… in the row's menu. Only while a sender
+    /// exists.
+    @ViewBuilder private var sharedSection: some View {
+        if let shared = env.sharedWithMe, shared.hasSenders {
+            let sections = shared.sections()
+            Section {
+                ForEach(Array(sections.enumerated()), id: \.element.id) { s, section in
+                    let unseen = section.items.contains(where: \.isUnseen)
+                    HStack(spacing: 6) {
+                        Label(section.name, systemImage: "person.crop.circle")
+                        Spacer(minLength: 4)
+                        if unseen {
+                            Circle().fill(DS.Colour.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+                        }
+                    }
+                    .tag(SidebarItem.sharedFrom(section.ownerKey))
+                    .contextMenu {
+                        Button(SharingCopy.stopReceivingButton, role: .destructive) { leaving = section }
+                            .accessibilityIdentifier(AX.SharedWithMe.macSenderLeave(s))
+                    }
+                    .accessibilityIdentifier(AX.SharedWithMe.macSender(s))
+                    .accessibilityValue(unseen ? "unseen" : "seen")
+                    .macStateProbe(AX.SharedWithMe.macSender(s) + ".state", value: unseen ? "unseen" : "seen")
+                }
+            } header: {
+                Text(SharingCopy(platform: .mac).sharedWithMe)
+                    .accessibilityIdentifier(AX.SharedWithMe.macSection)
+            }
         }
     }
 
-    private func tagRow(_ tag: Tag, index i: Int, count: Int) -> some View {
-        TagSidebarRow(tag: tag)
+    /// Stop Receiving's question and failure, and the fallback to All Recordings when the selected sender went
+    /// (withdrawn, the user's own Stop Receiving, another account). Split out of `body` for the type-checker.
+    private func receivingPrompts(_ content: some View) -> some View {
+        content
+            .confirmationDialog(leaving.map { SharingCopy.leaveTitle($0.name) } ?? "",
+                                isPresented: present($leaving), titleVisibility: .visible, presenting: leaving) { section in
+                Button(SharingCopy.stopReceiving, role: .destructive) { leave(section) }
+                    .accessibilityIdentifier(AX.SharedWithMe.leaveConfirm)
+                Button(SharingCopy.cancel, role: .cancel) {}
+            } message: { section in
+                Text(SharingCopy(platform: .mac).leaveMessage(section.name))
+            }
+            .alert(SharingCopy.couldntLeave, isPresented: $leaveFailed) { Button("OK", role: .cancel) {} }
+            .onChange(of: env.sharedWithMe?.revision) { _, _ in
+                guard let owner = selection.sidebar.sharedOwnerKey else { return }
+                let owners = Set(env.sharedWithMe?.senders().map(\.ownerKey) ?? [])
+                if !owners.contains(owner) { selection.sidebar = .all }
+            }
+    }
+
+    /// Stop Receiving from every zone of that owner (usually one); the root says "You stopped receiving recordings
+    /// from Sam.", and the sidebar goes back to All Recordings once the sender has gone.
+    private func leave(_ section: SharedSection) {
+        guard let shared = env.sharedWithMe else { return }
+        Task {
+            do {
+                // Only a leave that was sent says "You stopped…" (a sender withdrawn meanwhile was not left).
+                var left = false
+                for zone in section.zoneNames {
+                    if try await shared.leave(ownerKey: section.ownerKey, zoneName: zone) { left = true }
+                }
+                if left { SharingNavigation.shared.showLeft(section.name) }
+            } catch {
+                leaveFailed = true
+            }
+        }
+    }
+
+    private var tagRows: some View {
+        let sorted = tags
+        let counts = LibraryQuery.tagCounts(recordings)
+        // The tags that share recordings with someone (the row's glyph and its value "Shared").
+        let shared: Set<UUID> = env.sync?.sharing?.index().map { index in
+            Set(index.tags.keys.filter { index.tagIsShared($0) })
+        } ?? []
+        return ForEach(Array(sorted.enumerated()), id: \.element.id) { i, tag in
+            tagRow(tag, index: i, count: counts[tag.id] ?? 0, isShared: shared.contains(tag.id))
+        }
+    }
+
+    private func tagRow(_ tag: Tag, index i: Int, count: Int, isShared: Bool) -> some View {
+        TagSidebarRow(tag: tag, isShared: isShared)
             .tag(SidebarItem.tag(tag.id))
             .contextMenu {
+                if env.sync?.sharing != nil {
+                    Button(SharingCopy.tagShare) {
+                        shareRequest = ShareRequest(target: .tag(tag.id), title: tag.displayEmoji + " " + tag.title)
+                    }
+                    .accessibilityIdentifier(AX.Mac.sidebarTagShare(i))
+                    Divider()
+                }
                 Button("Rename…") { renaming = TagNameEdit(id: tag.id, original: tag.name, text: tag.title) }
                     .accessibilityIdentifier(AX.Mac.sidebarTagRename(i))
                 Button("Change Emoji…") { emojiEditing = tag.id }
@@ -142,6 +237,8 @@ struct MacSidebar: View {
                                onPick: { emojiEditing = nil })
             }
             .accessibilityIdentifier(AX.Mac.sidebarTag(i))
+            .accessibilityValue(isShared ? SharingCopy.sharedValue : "")
+            .macStateProbe(AX.Mac.sidebarTagShared(i), value: isShared ? SharingCopy.sharedValue : "")
     }
 
     // MARK: Tags header
@@ -351,11 +448,21 @@ struct MacSidebar: View {
 /// over it, the selected tag chip's ink fill (adding the tag on drop).
 private struct TagSidebarRow: View {
     let tag: Tag
+    /// The tag shares recordings with someone: a `person.2.fill` after its title (`sharing-ui.md` "Markers").
+    var isShared = false
     @State private var isTargeted = false
 
     var body: some View {
         Label {
-            Text(tag.title)
+            HStack(spacing: 5) {
+                Text(tag.title)
+                if isShared {
+                    Image(systemName: "person.2.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .accessibilityHidden(true)
+                }
+            }
         } icon: {
             Text(tag.displayEmoji)
                 .font(.system(size: 13))

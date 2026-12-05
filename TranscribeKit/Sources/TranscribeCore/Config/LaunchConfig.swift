@@ -6,6 +6,7 @@ public enum SeedName: String, Sendable, CaseIterable {
     case karanFromIPhone   // library, with Karan's samples and his source recordings heard on an iPhone (§7)
     case voiceGroups       // library + Tom: three sound groups on this device, one on an iPad, a saved label
     case voiceGroupsCalls  // voiceGroups + a Teams call recorded with Mac audio: Tom's call group, labelled "Teams"
+    case summaries         // library + D and E, summaries of every kind, and a Mac that makes them (`Seeds`)
 }
 public enum FakeScriptName: String, Sendable, CaseIterable {
     case newVoices, knownVoices, askKaran, noSpeech, failSeparation, holdAtSeparating
@@ -18,6 +19,60 @@ public enum FakeSyncScenario: String, Sendable, CaseIterable {
     /// `remoteLibrary` with the iPhone's audio in iCloud too: each recording's blob and its marker.
     case remoteLibraryWithAudio
     case signedOut, accountSwitched, zoneRemoved, duplicateKaran, massDelete
+    /// Run with the `summaries` seed on a device that cannot make summaries (`TRANSCRIBE_LLM=ineligible`): the Mac's
+    /// `Device` record (ready, last active 2 hours ago) is in iCloud and already known here, so a recording without a
+    /// summary waits for the Mac from the first frame.
+    case summaryWaitingForMac
+    /// Run with the `empty` seed, like `remoteLibrary`: the iPhone's library is in iCloud, recording B with a summary
+    /// the Mac made, and the Mac's `Device` record (ready, active 5 minutes ago), so A and C show the Mac making theirs.
+    case summaryFromMac
+}
+/// What this device can do about summaries in a fake-engine or UI-test run (`TRANSCRIBE_SUMMARIZER`): `ready` (the fake
+/// model is available) or `unsupported` (it cannot run here, as on an iPhone 15). `TRANSCRIBE_LLM` wins when both are set.
+public enum FakeSummarizer: String, Sendable, CaseIterable {
+    case ready, unsupported
+
+    /// The fake model's behaviour this state stands for.
+    public var languageBehaviour: FakeLanguageBehaviour {
+        switch self {
+        case .ready: .available
+        case .unsupported: .ineligible
+        }
+    }
+}
+/// A fake sharing scenario for UI tests (`TRANSCRIBE_SHARING`, read only with `-uiTesting`, `sharing-ui.md` "Testing"): the fake
+/// iCloud with share zones, people and senders (`FakeCloud+SharingScenarios.swift`). It brings its own sync scenario
+/// (`TRANSCRIBE_SYNC` is ignored with it). UI tests never touch CloudKit.
+public enum FakeSharingScenario: String, Sendable, CaseIterable {
+    /// The `library` seed with sync on: Sam has accepted, with 💼 Work at the transcript level and A at the audio
+    /// level; Alex is invited and has not accepted, with B at the summary level.
+    case owner
+    /// `owner` with sync off: sharing is paused.
+    case ownerSyncOff
+    /// `owner` with the owner's iCloud full: Sam's copies cannot be written.
+    case ownerQuota
+    /// An empty library and sync off: Sam shares with this account (A at the transcript level, with Sam's summary; B
+    /// at the transcript level, no summary; C at the summary level; D at the audio level, its audio in iCloud) and
+    /// Priya shares "Budget review" (transcript), both accepted before (the sender rows are in `Sharing.store` from
+    /// the start).
+    case recipient
+    /// `recipient` with this account's own summary of Sam's B, and Sam's summary of B made after it: both show, the
+    /// own one first (M25).
+    case recipientBoth
+    /// An empty library and sync off: Sam's share of `recipient` (A, B, C) with this account invited and not accepted,
+    /// and no sender yet: accepting from an invitation (`TRANSCRIBE_SHARE_INVITE=pending`) or a pasted link.
+    case recipientInvited
+}
+/// The invitation a UI-test run finds waiting when it opens (`TRANSCRIBE_SHARE_INVITE`): one from Sam (`pending`), the
+/// account's own share (`ownShare`), or one that has ended (`ended`).
+public enum FakeShareInvite: String, Sendable, CaseIterable {
+    case pending, ownShare, ended
+}
+/// When the fake sender withdraws (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), instead of a fixed time after launch: a second
+/// after a shared transcript is on screen (`open`), after playback has started (`playing`), or after a shared copy's
+/// chat was opened (`chat`); or 8 s after the iPhone Library's Shared with me entry row shows a sender with copies (`listed`).
+public enum FakeSharingWithdrawWhen: String, Sendable, CaseIterable {
+    case open, playing, chat, listed
 }
 /// The network a fake-engine or UI-test run pretends to be on (`TRANSCRIBE_NETWORK`), for audio sync's network rules.
 public enum FakeNetwork: String, Sendable {
@@ -31,12 +86,41 @@ public enum FakeSpeed: String, Sendable, CaseIterable { case instant, demo, froz
 /// (`unavailable`, as on an iPhone).
 public enum FakeMacAudio: String, Sendable, CaseIterable { case granted, silent, muted, lost, unavailable }
 public enum FakeModelState: String, Sendable, CaseIterable { case installed, missing }
+/// How the fake language model behaves (`TRANSCRIBE_LLM`, fake engine and UI tests only; `FakeLanguageProvider` in
+/// TranscribeFakes plays it out).
+public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
+    /// Available, default scripted replies.
+    case available
+    /// Apple's model cannot run on this device (an iPhone 15).
+    case ineligible
+    /// Apple Intelligence is turned off.
+    case notEnabled
+    /// The model is still downloading or getting ready.
+    case notReady
+    /// Every call refuses.
+    case refuse
+    /// Every plain-text call loops (the guard cuts it); every draft fails with `.repetition`; chat loops.
+    case loop
+    /// 1 s per call and per snapshot.
+    case slow
+    /// 8 s per call and 1 s per snapshot: a job still ends, but late enough for a UI test to open a menu while it runs
+    /// (M14 review: with `slow` the remake had usually ended by then). A chat answer takes 3 s a snapshot (M16), so a
+    /// UI test can read part of it and press Stop.
+    case lingering
+    /// Every call fails with a transient error.
+    case fail
+    /// No call ever finishes.
+    case hold
+}
 
 /// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn` and
-/// `troubleshooting` and opens the Settings root for the Mac-only names; the Mac selects the matching tab
-/// (`icloud` → iCloud, `alwaysOn` → Recording, `troubleshooting` → About).
+/// `troubleshooting` and `sharing` and opens the Settings root for the Mac-only names and `summaries` (a section of the
+/// iPhone's root, not a page); the Mac selects the matching tab (`icloud` → iCloud, `alwaysOn` → Recording,
+/// `troubleshooting` → About, `summaries` → Summaries, `sharing` → Sharing).
 public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
-    case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about
+    case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about, summaries
+    /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing tab.
+    case sharing
 }
 
 public enum LaunchRoute: Sendable, Equatable {
@@ -45,8 +129,17 @@ public enum LaunchRoute: Sendable, Equatable {
     case transcript(String)                 // "latest" or library index "0", "1", …
     case nameSpeaker(String, SpeakerKey)    // "latest:S2"
     case voice(String)                      // profile name, case-insensitive
+    /// The transcript with its chat open (`summaries-ui.md` "Decisions: chat UI"): the iPhone's sheet, the Mac's
+    /// inspector. "latest" or a library index, as `transcript`.
+    case chat(String)                       // "chat:latest", "chat:0"
+    /// Shared with me (`sharing-ui.md` "Recipient screens"): the iPhone's screen, the Mac's first sender in the sidebar.
+    case sharedWithMe                       // "shared"
+    /// A copy shared with this account, by its place in the Shared with me lists (senders by name, each newest first,
+    /// counted across senders from 0): the iPhone pushes it over Shared with me, the Mac selects its sender and it.
+    case sharedItem(Int)                    // "shared:1"
     /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | settings:<page> | models | attributions |
-    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name>. An unknown settings page is no route.
+    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n> | shared | shared:<n>. An
+    /// unknown settings page, or a shared item that is not a number from 0, is no route.
     public init?(_ raw: String) {
         let p = raw.split(separator: ":", maxSplits: 2).map(String.init)
         switch p.first {
@@ -62,6 +155,11 @@ public enum LaunchRoute: Sendable, Equatable {
         case "transcript" where p.count == 2: self = .transcript(p[1])
         case "name" where p.count == 3: self = .nameSpeaker(p[1], p[2])
         case "voice" where p.count == 2: self = .voice(p[1])
+        case "chat" where p.count == 2: self = .chat(p[1])
+        case "shared" where p.count == 1: self = .sharedWithMe
+        case "shared" where p.count == 2:
+            guard let n = Int(p[1]), n >= 0 else { return nil }
+            self = .sharedItem(n)
         default: return nil
         }
     }
@@ -91,6 +189,25 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envShortcuts = "TRANSCRIBE_SHORTCUTS"        // sim (fake engine and UI tests only)
     public static let envAlwaysOn = "TRANSCRIBE_ALWAYS_ON"         // on,consent,buffer:<1-120> (fake engine and UI tests only)
     public static let envAlwaysOnFact = "TRANSCRIBE_ALWAYS_ON_FACT" // one of `alwaysOnFacts` (fake engine and UI tests only)
+    public static let envLLM = "TRANSCRIBE_LLM"                    // a `FakeLanguageBehaviour` (fake engine and UI tests only)
+    public static let envLLMContext = "TRANSCRIBE_LLM_CONTEXT"     // the fake model's context in tokens, 1024–65536
+                                                                   // (fake engine and UI tests only)
+    public static let envSummaries = "TRANSCRIBE_SUMMARIES"        // off (fake engine and UI tests only)
+    public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
+    public static let envCompletingHold = "TRANSCRIBE_COMPLETING_HOLD" // seconds, 1–30 (UI tests only)
+    public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
+    public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (UI tests only)
+    public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (UI tests only)
+    public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (UI tests only)
+    public static let envSharingFetchFails = "TRANSCRIBE_SHARING_FETCH_FAILS" // 1 (UI tests only)
+    public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing | chat | listed (UI tests only)
+    public static let envSharingWithdrawOne = "TRANSCRIBE_SHARING_WITHDRAW_ONE" // 1 (UI tests only)
+    public static let envSharingLowerOne = "TRANSCRIBE_SHARING_LOWER_ONE" // 1 (UI tests only)
+    /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
+    /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
+    public static let argShowModelProviders = "-showModelProviders"
+    /// The fake model's context sizes `TRANSCRIBE_LLM_CONTEXT` accepts.
+    public static let llmContextRange = 1_024...65_536
     /// DEBUG only: honour the always-on setting in a Debug build running the real engine.
     public static let argAlwaysOnDebug = "-alwaysOnDebug"
     /// DEBUG only: `-alwaysOnSessionMode measurement|default` forces the iPhone's always-on session mode.
@@ -167,6 +284,54 @@ public struct LaunchConfig: Sendable, Equatable {
     /// `-alwaysOnSessionMode measurement|default`: the iPhone's always-on session tries only that mode. Read only in
     /// DEBUG builds; Release ignores it.
     public var alwaysOnSessionMode: String?
+    /// How the fake language model behaves (`TRANSCRIBE_LLM`); nil = available. Read only with the fake engine or
+    /// `-uiTesting`, like `channel`; the real model ignores it.
+    public var llm: FakeLanguageBehaviour?
+    /// The fake language model's context in tokens (`TRANSCRIBE_LLM_CONTEXT`, `llmContextRange`); nil = 4,096. Read
+    /// only with the fake engine or `-uiTesting`.
+    public var llmContext: Int?
+    /// "Summarise recordings automatically" starts off (`TRANSCRIBE_SUMMARIES=off`): its default while its key is absent
+    /// (`AppSettings.autoSummariesDefault`). Read only with the fake engine or `-uiTesting`, like `channel`; UI tests
+    /// have settings of their own and a plain fake-engine run keeps its summary keys under "fake.", so it never changes
+    /// the installed app's switch.
+    public var summariesOff: Bool
+    /// What this device can do about summaries (`TRANSCRIBE_SUMMARIZER=ready|unsupported`), played by the fake model:
+    /// when `TRANSCRIBE_LLM` is absent, `llm` takes `languageBehaviour` from it. Read only with the fake engine or
+    /// `-uiTesting`, like `channel`.
+    public var summarizer: FakeSummarizer?
+    /// `-showModelProviders`: the Mac shows the hidden model picker and honours the saved provider (Liam,
+    /// 2026-12-03: the stubs stay hidden until they work, reachable for testing only). Read only with the fake engine
+    /// or `-uiTesting`, in DEBUG builds; Release ignores it, so a stray saved choice can never stop summaries there.
+    public var showModelProviders: Bool
+    /// How long, in seconds, a transcript keeps its processing layout after its recording turns ready (the
+    /// "completing" hold, 0.8 s without this) (`TRANSCRIBE_COMPLETING_HOLD`, 1–30, else ignored). UI tests only:
+    /// `SummaryFlowTests.testNoSectionWhileProcessing` needs the hold long enough to look at (M14 review).
+    public var completingHold: Int?
+    /// How long, in seconds, a toast shows (2 s without this) (`TRANSCRIBE_TOAST_HOLD`, 1–30, else ignored). UI tests
+    /// only: a test that reads a toast after a tap whose idle wait can outlast 2 s on a slow simulator (F1,
+    /// `SummaryFlowTests.testCopySummaryFromTheCopyMenu`). Real users always get 2 s.
+    public var toastHold: Int?
+    /// The fake sharing scenario (`TRANSCRIBE_SHARING`); nil = no sharing in a test run. Read only with `-uiTesting`:
+    /// the scenario's people, rules and sender rows are written into the run's own in-memory stores, which a plain
+    /// fake-engine run does not have (its stores and switches persist), so there it would only half work.
+    public var sharing: FakeSharingScenario?
+    /// An invitation waiting at launch (`TRANSCRIBE_SHARE_INVITE`). Read only with `-uiTesting`.
+    public var shareInvite: FakeShareInvite?
+    /// Seconds after launch at which the fake sender withdraws what they share (`TRANSCRIBE_SHARING_WITHDRAW`, 1–600,
+    /// else ignored). Read only with `-uiTesting`.
+    public var sharingWithdraw: Int?
+    /// The first shared-database fetch fails as offline (`TRANSCRIBE_SHARING_FETCH_FAILS=1`), so an accept goes through
+    /// with no sender yet and the backoff's fetch brings the sender. Read only with `-uiTesting`.
+    public var sharingFetchFails = false
+    /// The fake sender withdraws once a shared transcript is open, or once playback started
+    /// (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), rather than a fixed time after launch. Read only with `-uiTesting`.
+    public var sharingWithdrawWhen: FakeSharingWithdrawWhen?
+    /// The withdrawal (`sharingWithdraw` or `sharingWithdrawWhen`) takes only Sam's D, not every sender
+    /// (`TRANSCRIBE_SHARING_WITHDRAW_ONE=1`). Read only with `-uiTesting`.
+    public var sharingWithdrawOne = false
+    /// In place of the withdrawal, Sam lowers only A to the summary level (`TRANSCRIBE_SHARING_LOWER_ONE=1`; with
+    /// `sharingWithdrawWhen=chat`, the chat of A is dropped while open). Read only with `-uiTesting`.
+    public var sharingLowerOne = false
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -199,18 +364,45 @@ public struct LaunchConfig: Sendable, Equatable {
         alwaysOnOn = uiTesting && alwaysOn.on
         alwaysOnConsent = alwaysOn.consent
         alwaysOnBuffer = alwaysOn.buffer
+        summariesOff = testRun && Self.trimmed(environment[Self.envSummaries])?.lowercased() == "off"
+        completingHold = uiTesting ? Self.trimmed(environment[Self.envCompletingHold]).flatMap { Int($0) }.flatMap {
+            (1...30).contains($0) ? $0 : nil
+        } : nil
+        toastHold = uiTesting ? Self.trimmed(environment[Self.envToastHold]).flatMap { Int($0) }.flatMap {
+            (1...30).contains($0) ? $0 : nil
+        } : nil
+        // UI tests only: a scenario's people, rules and sender rows go into the run's own in-memory stores, which a
+        // plain fake-engine run (whose stores and switches persist in `Transcribe-Fake/`) never prepares.
+        sharing = uiTesting ? Self.trimmed(environment[Self.envSharing]).flatMap(FakeSharingScenario.init(rawValue:)) : nil
+        shareInvite = uiTesting ? Self.trimmed(environment[Self.envShareInvite]).flatMap(FakeShareInvite.init(rawValue:)) : nil
+        sharingWithdraw = uiTesting ? Self.trimmed(environment[Self.envSharingWithdraw]).flatMap { Int($0) }.flatMap {
+            (1...600).contains($0) ? $0 : nil
+        } : nil
+        sharingFetchFails = uiTesting && Self.trimmed(environment[Self.envSharingFetchFails]) == "1"
+        sharingWithdrawWhen = uiTesting
+            ? Self.trimmed(environment[Self.envSharingWithdrawWhen]).flatMap(FakeSharingWithdrawWhen.init(rawValue:)) : nil
+        sharingWithdrawOne = uiTesting && Self.trimmed(environment[Self.envSharingWithdrawOne]) == "1"
+        sharingLowerOne = uiTesting && Self.trimmed(environment[Self.envSharingLowerOne]) == "1"
+        summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
+        llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
+            ?? summarizer?.languageBehaviour) : nil
+        llmContext = testRun ? Self.trimmed(environment[Self.envLLMContext]).flatMap { Int($0) }.flatMap {
+            Self.llmContextRange.contains($0) ? $0 : nil
+        } : nil
         #if DEBUG
         alwaysOnFact = testRun ? Self.trimmed(environment[Self.envAlwaysOnFact]).flatMap {
             Self.alwaysOnFacts.contains($0) ? $0 : nil
         } : nil
         alwaysOnDebug = arguments.contains(Self.argAlwaysOnDebug)
         alwaysOnSessionMode = Self.parseSessionMode(arguments)
+        showModelProviders = testRun && arguments.contains(Self.argShowModelProviders)
         #else
         // A Release build has the real engine even with `-useFakeEngine`, so a condition fact or `otherCopy` would
         // only blind real always-on listening to Low Power Mode, heat or storage.
         alwaysOnFact = nil
         alwaysOnDebug = false
         alwaysOnSessionMode = nil
+        showModelProviders = false
         #endif
     }
 

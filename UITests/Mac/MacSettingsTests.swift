@@ -1,7 +1,7 @@
 import XCTest
 
-/// The Settings window (⌘, and the sidebar's Settings row; redesign §3.7, round 2): seven tabs (General, Recording, iCloud, Shortcuts,
-/// Claude, Updates, About), each a pane with its own sections, `settings.screen` on each. Links in the app land on the
+/// The Settings window (⌘, and the sidebar's Settings row; redesign §3.7, round 2): eight tabs (General, Recording,
+/// Summaries, iCloud, Shortcuts, Claude, Updates, About), each a pane with its own sections, `settings.screen` on each. Links in the app land on the
 /// right tab: "Speaker settings" in Voices opens Recording (replacing the old Settings → Voices round trip), the
 /// sidebar status line opens iCloud (`MacSyncTests`), Shortcuts… opens Shortcuts (`MacShortcutsTests`).
 final class MacSettingsTests: FlowTestCase {
@@ -24,6 +24,11 @@ final class MacSettingsTests: FlowTestCase {
         app.scrollTo(AX.Settings.modelRow)
         app.scrollTo(AX.AlwaysOn.settingsToggle)
         XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Appearance is on the General tab")
+
+        app.openSettings(tab: "summaries")
+        app.waitFor(AX.Summaries.auto)
+        app.waitFor(AX.Summaries.model)
+        XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "Always-on is on the Recording tab")
 
         app.openSettings(tab: "icloud")
         app.waitFor(AX.Sync.master)
@@ -120,5 +125,41 @@ final class MacSettingsTests: FlowTestCase {
         }
         app.button(nil, title: "Done").click()
         app.waitForGone(AX.Attributions.screen)
+    }
+    // MARK: Summaries (M14: written and compiled, not run)
+
+    /// Settings → Summaries: the switch (on), the Model row, the footnote; no provider picker without
+    /// `-showModelProviders`. `settings:summaries` opens the tab.
+    @MainActor func testSummariesTab() {
+        let app = UITestApp.launch(seed: "library", route: "settings:summaries")
+        let auto = app.waitFor(AX.Summaries.auto, timeout: 20)
+        Wait.switchState(auto, on: true)
+        Wait.label(app.waitFor(AX.Summaries.model), contains: "Apple Intelligence")
+        Wait.label(app.waitFor(AX.Summaries.footnote), contains: "made on this Mac by Apple's on-device model")
+        XCTAssertFalse(app.element(AX.Summaries.provider).exists, "The provider picker is hidden")
+        auto.flipSwitch()
+        Wait.switchState(auto, on: false)
+        auto.flipSwitch()
+        Wait.switchState(auto, on: true)
+    }
+
+    /// With `-showModelProviders` the Model row is a picker; a stub shows its fields and its fixed status, the hosted
+    /// one an API key field too, and Apple's hides them again.
+    @MainActor func testProviderPickerShowsTheStubFields() {
+        let app = UITestApp.launch(seed: "library", route: "settings:summaries", extraArguments: ["-showModelProviders"])
+        app.waitFor(AX.Summaries.provider, timeout: 20).click()
+        app.chooseMenuItem("Local model server", id: AX.Summaries.providerOption("localServer"))
+        app.waitFor(AX.Summaries.serverAddress)
+        app.waitFor(AX.Summaries.modelName)
+        XCTAssertFalse(app.element(AX.Summaries.apiKey).exists, "No key for a local server")
+        Wait.label(app.waitFor(AX.Summaries.stubStatus), contains: "Connecting to other models isn't available")
+
+        app.waitFor(AX.Summaries.provider).click()
+        app.chooseMenuItem("Hosted model (API key)", id: AX.Summaries.providerOption("remoteAPI"))
+        app.waitFor(AX.Summaries.apiKey)
+
+        app.waitFor(AX.Summaries.provider).click()
+        app.chooseMenuItem("Apple (on this Mac)", id: AX.Summaries.providerOption("apple"))
+        app.waitForGone(AX.Summaries.stubStatus)
     }
 }
