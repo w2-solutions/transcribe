@@ -482,7 +482,7 @@ enum AX {
         static let pasteSheet = "sharing.paste.sheet"
         static let pasteField = "sharing.paste.field"
         static let pasteButton = "sharing.paste.pasteButton"
-        static let pasteAccept = "sharing.paste.accept"
+        static let pasteContinue = "sharing.paste.continue"
         static let pasteCancel = "sharing.paste.cancel"
         static let pasteError = "sharing.paste.error"
 

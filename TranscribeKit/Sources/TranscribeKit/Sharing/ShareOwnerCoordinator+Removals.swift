@@ -53,11 +53,14 @@ extension ShareOwnerCoordinator {
             let mine = pending.values.filter { $0.goesNow && !h.contains($0.name) }.map(\.name)
             if !mine.isEmpty { waitingLocal[personID, default: []].formUnion(mine) }
             let still = h.intersection(dueNames).union(pending.values.filter { !$0.goesNow }.map(\.name))
+            let brake = heldByBrake[personID]?.intersection(still) ?? []
+            heldByBrake[personID] = brake.isEmpty ? nil : brake
             held[personID] = still.isEmpty ? nil : still
             return go
         }
         var local = pending.values.filter(\.goesNow).sorted { $0.name.name < $1.name.name }
         var toHold = Set<ShareRecordName>()
+        var byBrake = Set<ShareRecordName>()
         for removal in pending.values where !removal.goesNow {
             let key = prefix + removal.name.name
             let since = removalDueSince[key] ?? now
@@ -73,13 +76,15 @@ extension ShareOwnerCoordinator {
             log.notice("share \(zone, privacy: .public): \(localRecordings.count, privacy: .public) of \(liveCopies, privacy: .public) copies would go in one pass: held")
             // The copies (and their audio) are held; an audio-only delete is no copy and goes on as below, so a held
             // set never holds audio alone and the prompt's "Stop sharing" is always what happens (final review).
-            toHold.formUnion(local.filter { !$0.onlyAudio }.map(\.name))
+            byBrake = Set(local.filter { !$0.onlyAudio }.map(\.name))
+            toHold.formUnion(byBrake)
             local = local.filter(\.onlyAudio)
         }
         guard toHold.isEmpty else {
             // The user's own removals of this pass, and audio-only ones, wait apart (the brake's are held above).
             if !local.isEmpty { waitingLocal[personID, default: []].formUnion(local.map(\.name)) }
             for name in toHold { removalDueSince[prefix + name.name] = nil }
+            heldByBrake[personID] = byBrake.isEmpty ? nil : byBrake
             held[personID] = toHold
             log.notice("share \(zone, privacy: .public): \(toHold.count, privacy: .public) removals held for the owner")
             return go
@@ -105,6 +110,7 @@ extension ShareOwnerCoordinator {
                 continue
             }
             try? sharingStore.deleteOwnedZone(scope, zoneName: zone.zoneName)
+            heldByBrake[id] = nil
             held[id] = nil
             confirmed[id] = nil
             kept[id] = nil
@@ -189,6 +195,7 @@ extension ShareOwnerCoordinator {
     /// The removal ended (done or failed): passes may run again once sync runs.
     func endRemoval() {
         removing = false
+        heldByBrake = [:]
         held = [:]
         confirmed = [:]
         kept = [:]

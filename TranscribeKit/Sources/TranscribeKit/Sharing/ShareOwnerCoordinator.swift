@@ -4,6 +4,12 @@ import os
 import SwiftData
 import TranscribeCore
 
+/// Why a person's removals are held (`ShareOwnerCoordinator.heldCauses`): the brake held removals this device's user
+/// made, nobody here made them (another device, an older build, or a change made here while sync was off), or both.
+public enum ShareHeldCause: Sendable, Equatable {
+    case brake, notHere, both
+}
+
 /// The owner's side of sharing (`sharing.md` "Decisions: the owner"): keeps each person's share zone equal to the
 /// share projection, from every owner device at once, safely. Owned by `SyncCoordinator` as `sharing` (the `audio`
 /// pattern); it runs only while `Library` sync runs, since people and rules converge only through it.
@@ -23,6 +29,9 @@ public final class ShareOwnerCoordinator {
     /// Removals waiting for the owner to confirm, by person: the recordings whose copies would go (`confirmRemovals`,
     /// `keepRemovals`).
     public internal(set) var heldRemovals: [UUID: Set<UUID>] = [:]
+    /// Why each person's removals are held, for the prompt's words (final review: the brake held the owner's own
+    /// removals, and the prompt said another device made them).
+    public internal(set) var heldCauses: [UUID: ShareHeldCause] = [:]
     /// How many people get at least one ready recording (`SharingIndex.peopleSharedWith`), for the privacy wording
     /// (`DeviceCopy.sharingPeople`). Recounted after local changes, settled rounds and the owner's own actions
     /// (`refreshShareCounts`).
@@ -87,6 +96,8 @@ public final class ShareOwnerCoordinator {
     @ObservationIgnored var removalDueSince: [String: Date] = [:]
     /// Removals held for the owner, confirmed, and kept, by person (record names).
     @ObservationIgnored var held: [UUID: Set<ShareRecordName>] = [:] { didSet { publishHeld() } }
+    /// The held removals this device's user caused, held by the brake (a subset of `held`; set before it).
+    @ObservationIgnored var heldByBrake: [UUID: Set<ShareRecordName>] = [:]
     @ObservationIgnored var confirmed: [UUID: Set<ShareRecordName>] = [:]
     @ObservationIgnored var kept: [UUID: Set<ShareRecordName>] = [:]
     /// Removals this device's user caused while some of the person's removals were held: they wait for the owner's
@@ -275,6 +286,7 @@ public final class ShareOwnerCoordinator {
         intentRecordings = []
         intentTags = []
         removalDueSince = [:]
+        heldByBrake = [:]
         held = [:]
         confirmed = [:]
         kept = [:]
@@ -338,6 +350,7 @@ public final class ShareOwnerCoordinator {
 
     /// The owner confirmed the person's held removals: they go at the next pass.
     public func confirmRemovals(personID: UUID) {
+        heldByBrake[personID] = nil
         guard let names = held.removeValue(forKey: personID) else { return }
         confirmed[personID, default: []].formUnion(names)
         log.notice("share \(ShareZoneName.zoneName(personID: personID), privacy: .public): \(names.count, privacy: .public) held removals confirmed")
@@ -346,6 +359,7 @@ public final class ShareOwnerCoordinator {
 
     /// The owner kept the person's held removals: those copies stay for the rest of this launch.
     public func keepRemovals(personID: UUID) {
+        heldByBrake[personID] = nil
         guard let names = held.removeValue(forKey: personID) else { return }
         kept[personID, default: []].formUnion(names)
         log.notice("share \(ShareZoneName.zoneName(personID: personID), privacy: .public): \(names.count, privacy: .public) held removals kept")
@@ -524,10 +538,14 @@ public final class ShareOwnerCoordinator {
 
     private func publishHeld() {
         var out: [UUID: Set<UUID>] = [:]
+        var causes: [UUID: ShareHeldCause] = [:]
         for (person, names) in held where !names.isEmpty {
             out[person] = Set(names.compactMap(\.recordingID))
+            let brake = heldByBrake[person]?.intersection(names) ?? []
+            causes[person] = brake.isEmpty ? .notHere : brake.count == names.count ? .brake : .both
         }
         if heldRemovals != out { heldRemovals = out }
+        if heldCauses != causes { heldCauses = causes }
     }
 
     // MARK: Tests

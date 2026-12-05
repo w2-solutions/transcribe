@@ -280,14 +280,21 @@ public final class SharedWithMeCoordinator {
         return accepted
     }
 
-    /// A pasted link: its invitation fetched, then accepted as `accept`. Throws `ShareAcceptError`.
+    /// A pasted link's invitation, read without accepting it (Paste Invite Link… then asks in `AcceptShareSheet`, as
+    /// for an invitation from the system: final review). The user's own share is refused here already. Throws
+    /// `ShareAcceptError`. Not an accept under way: no fetch of the shared database may follow from it.
+    public func invitation(forLink text: String) async throws -> ShareInvitation {
+        guard let url = ShareInvitation.link(in: text) else { throw ShareAcceptError.notAShare }
+        let invitation = try await transport.invitation(forLink: url)
+        guard !invitation.isOwnShare else { throw ShareAcceptError.ownShare }
+        return invitation
+    }
+
+    /// A pasted link: its invitation read (`invitation(forLink:)`), then accepted as `accept`. Throws
+    /// `ShareAcceptError`.
     @discardableResult
     public func acceptLink(_ text: String) async throws -> AcceptedShare {
-        guard let url = ShareInvitation.link(in: text) else { throw ShareAcceptError.notAShare }
-        acceptsPending += 1
-        defer { acceptsPending -= 1 }
-        let invitation = try await transport.invitation(forLink: url)
-        return try await accept(invitation)
+        try await accept(try await invitation(forLink: text))
     }
 
     /// Stop Receiving: leaves the sender's share (`leaveShare`), and on success removes the sender, their copies,

@@ -351,6 +351,7 @@ extension SyncSuites {
             f.clock.advance(11 * 60)
             await f.settleSharing()
             #expect(f.a.sharing.heldRemovals == [f.sam: [f.r2]])
+            #expect(f.a.sharing.heldCauses == [f.sam: .notHere], "nobody here made it")
 
             // The owner untags r1 here: it waits for the answer, apart from the held one.
             try f.a.store.removeTag(f.work, fromRecording: f.r1)
@@ -385,11 +386,14 @@ extension SyncSuites {
             await f.settleSharing()
             #expect(await f.names()?.count == 31)
             #expect(f.a.sharing.heldRemovals[f.sam]?.count == 27)
+            // The owner's own removals, held by the brake: the prompt never blames another device (final review).
+            #expect(f.a.sharing.heldCauses == [f.sam: .brake])
 
             f.a.sharing.confirmRemovals(personID: f.sam)
             await f.settleSharing()
             #expect(await f.names()?.count == 4)
             #expect(f.a.sharing.heldRemovals.isEmpty)
+            #expect(f.a.sharing.heldCauses.isEmpty)
         }
 
         @Test func theZoneShareRecordIsNeverDeleted() async throws {
@@ -1128,6 +1132,36 @@ extension SyncSuites {
             #expect(send(26, of: 60) == (26, 0), "under half")
             #expect(send(26, of: 52) == (26, 0), "exactly half")
             #expect(send(26, of: 50) == (0, 26), "over 25 and over half: held")
+        }
+
+        /// The held prompt's words follow why the removals are held (final review): the brake on the owner's own,
+        /// nobody here, or both in one pass; the cause follows what is still held.
+        @Test func theHeldCauseSaysWhoMadeTheRemovals() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            let owner = f.a.sharing
+            let person = UUID()
+            let zone = ShareZoneName.zoneName(personID: person)
+            let remote = ShareRemoval(name: .recording(UUID()), local: false, contested: true)
+            let mine = (0..<26).map { _ in ShareRemoval(name: .recording(UUID()), local: true, contested: false) }
+            // The remote removal waits 10 minutes first.
+            #expect(owner.removalsToSend([remote], personID: person, zone: zone, liveCopies: 50).isEmpty)
+            #expect(owner.heldCauses[person] == nil)
+            f.clock.advance(11 * 60)
+            // Then it is held with 26 of the owner's own over half the copies: both.
+            #expect(owner.removalsToSend([remote] + mine, personID: person, zone: zone, liveCopies: 50).isEmpty)
+            #expect(owner.heldCauses[person] == .both)
+            #expect(owner.heldRemovals[person]?.count == 27)
+            // The remote one is no longer due (re-tagged elsewhere): what is left is the brake's.
+            _ = owner.removalsToSend(mine, personID: person, zone: zone, liveCopies: 50)
+            #expect(owner.heldCauses[person] == .brake)
+            owner.keepRemovals(personID: person)
+            #expect(owner.heldCauses[person] == nil)
+
+            // Brake alone, on a fresh person.
+            let other = UUID()
+            _ = owner.removalsToSend(mine, personID: other, zone: ShareZoneName.zoneName(personID: other), liveCopies: 50)
+            #expect(owner.heldCauses[other] == .brake)
         }
 
         // MARK: Passes and triggers

@@ -15,7 +15,9 @@ import TranscribeKit
 /// Line 1: the unseen dot, the title (the sender's, else the date) and the length. Line 2: the preview
 /// (`SharedListModel.preview`: the sender's overview, the transcript's start, or "Sam shared the summary only.").
 /// Line 3: the level's short form, or "Update needed" for a copy in a newer format. VoiceOver reads the row as one
-/// element, whose default action opens the copy. Ids: `sharedWithMe.card.<i>`, its `.status` (value `new` or `seen`) and `.level`.
+/// element (`summaryElement`), whose default action opens the copy; the visible lines are hidden from it, as in the
+/// Library's `RecordingRow` (final review: each was read again after the summary). Ids: `sharedWithMe.card.<i>`, its
+/// `.status` (value `new` or `seen`) and, in Debug builds only, `.level` (a probe whose label is line 3).
 struct SharedRecordingRow: View {
     enum Metrics { case phone, mac }
 
@@ -48,6 +50,7 @@ struct SharedRecordingRow: View {
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize()
             }
+            .accessibilityHidden(true)
             if !item.preview.isEmpty {
                 Text(item.preview)
                     .font(DS.Typo.listBody)
@@ -56,13 +59,14 @@ struct SharedRecordingRow: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, metrics == .phone ? 4 : 3)
+                    .accessibilityHidden(true)
             }
             Text(levelText)
                 .font(DS.Typo.listMeta)
                 .foregroundStyle(DS.Colour.secondary)
                 .padding(.top, metrics == .phone ? 6 : 5)
-                .accessibilityIdentifier(AX.SharedWithMe.cardLevel(index))
-                .staticTextOnMac()
+                .accessibilityHidden(true)
+                .overlay(alignment: .topLeading) { levelProbe }
         }
         .padding(.horizontal, inset)
         .padding(.vertical, metrics == .phone ? 12 : 10)
@@ -84,6 +88,19 @@ struct SharedRecordingRow: View {
             .frame(width: size, height: size)
             .offset(x: -(inset + size) / 2)
             .accessibilityHidden(true)
+    }
+
+    /// Debug builds: line 3 for the UI tests (`sharedWithMe.card.<i>.level`, its label the level), a 1 pt element, since
+    /// the visible line is hidden from VoiceOver. Nothing in Release builds.
+    @ViewBuilder private var levelProbe: some View {
+        #if DEBUG
+        Color.clear
+            .frame(width: 1, height: 1)
+            .accessibilityElement()
+            .accessibilityLabel(levelText)
+            .accessibilityIdentifier(AX.SharedWithMe.cardLevel(index))
+            .staticTextOnMac()
+        #endif
     }
 
     /// The row for VoiceOver: title, length, preview and level in one element, its value `new` or `seen`.

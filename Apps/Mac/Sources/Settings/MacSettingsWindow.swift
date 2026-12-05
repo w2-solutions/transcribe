@@ -47,6 +47,9 @@ struct MacSettingsWindow: View {
         .toast(toastText, systemImage: toastIcon, id: toastID)
         // Turning always-on off while Keep going holds audio saves it first: "Saved 1 h 14 min" with Open and Delete.
         .alwaysOnToast(onOpen: openSavedRecording)
+        // Held removals ask here while the main window is closed (an unshare made in Settings → Sharing over the
+        // brake, with no other window): nothing more is removed for that person until they are answered.
+        .heldRemovalsPrompt(isActive: !SharingNavigation.shared.mainWindowShown)
         .task { await env.models.refresh() }
         .onChange(of: router.path) { _, path in absorb(path) }
         // Settings may be the only window this run (opened from the menu bar item after a launch that restored none):

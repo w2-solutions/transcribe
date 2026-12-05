@@ -147,6 +147,9 @@ struct MacRootView: View {
         // Copies no open transcript shows (a row's Copy Transcript for a recording other than the selected one).
         .copyFeedbackToast()
         .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
+        // While this window is closed the Settings window asks about held removals (`HeldRemovalsPrompt`).
+        .onAppear { SharingNavigation.shared.mainWindowShown = true }
+        .onDisappear { SharingNavigation.shared.mainWindowShown = false }
         #if DEBUG
         .background { dictationProbes }
         #endif
@@ -299,6 +302,15 @@ struct MacRootView: View {
                     .screenBackground()
                     // The notice belongs to the copy it named: choosing anything else ends it.
                     .onDisappear { SharingNavigation.shared.withdrawnHere = nil }
+            } else if env.sharedWithMe?.sections().first(where: { $0.ownerKey == owner })?.items.isEmpty == false {
+                // No copy chosen yet: the same hint as the library's (final review: the column was blank).
+                Text("Select a recording")
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .screenBackground()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(AX.Mac.detailEmpty)
             } else {
                 Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground()
             }

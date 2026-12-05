@@ -124,8 +124,14 @@ extension SyncSuites {
             let f = try await F.make(accept: false)
             defer { f.cleanup() }
             #expect(f.r.shared.copies().isEmpty && f.r.shared.senders().isEmpty)
-            // R pastes the link (inside a sentence): accepted, and a fetch follows at once.
+            // R pastes the link (inside a sentence): reading its invitation (Paste Invite Link…, before the accept
+            // sheet asks) accepts nothing.
             let url = try #require(await f.o.cloud.share(owner: OwnerFixture.account, zoneName: f.o.zone)?.url)
+            let read = try await f.r.shared.invitation(forLink: "Here you go: \(url.absoluteString).")
+            #expect(read.zone == f.zoneID() && !read.isOwnShare)
+            #expect(await f.o.cloud.sharedSubscriptions(account: F.recipient) == 0)
+            #expect(f.r.shared.copies().isEmpty && f.r.shared.senders().isEmpty, "nothing accepted before Accept")
+            // Accepted, and a fetch follows at once.
             let accepted = try await f.r.shared.acceptLink("Here you go: \(url.absoluteString).")
             #expect(accepted.zone == f.zoneID())
             #expect(f.ids(f.r) == [f.o.r1, f.o.r2])
@@ -152,12 +158,15 @@ extension SyncSuites {
             let owner = try f.o.a.startSharedWithMe()
             let url = try #require(await f.o.cloud.share(owner: OwnerFixture.account, zoneName: f.o.zone)?.url)
             await #expect(throws: ShareAcceptError.ownShare) { try await owner.acceptLink(url.absoluteString) }
+            // Paste Invite Link… refuses it before the accept sheet would ask.
+            await #expect(throws: ShareAcceptError.ownShare) { try await owner.invitation(forLink: url.absoluteString) }
             // An invitation the system marks as the user's own is refused before iCloud is asked.
             let own = ShareInvitation(ownerName: nil, url: url, zone: f.zoneID(), isOwnShare: true, platformHandle: nil,
                                       fakeOwnerAccount: OwnerFixture.account)
             await #expect(throws: ShareAcceptError.ownShare) { try await f.r.shared.accept(own) }
             // Not a link at all; a stranger's link.
             await #expect(throws: ShareAcceptError.notAShare) { try await f.r.shared.acceptLink("see you at 5") }
+            await #expect(throws: ShareAcceptError.notAShare) { try await f.r.shared.invitation(forLink: "see you at 5") }
             await #expect(throws: ShareAcceptError.unavailable) {
                 try await f.r.shared.acceptLink("https://www.icloud.com/share/0nobody")
             }

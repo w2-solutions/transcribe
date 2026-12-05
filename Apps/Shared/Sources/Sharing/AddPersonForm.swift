@@ -94,7 +94,7 @@ struct AddPersonForm: View {
             dismiss()
             onCreated(id)
         } catch {
-            errorText = SharingCopy.nameTooLong(Self.limit)
+            errorText = SharingCopy.addPersonError(error, limit: Self.limit)
         }
     }
 }

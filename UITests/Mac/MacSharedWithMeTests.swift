@@ -65,6 +65,37 @@ final class MacSharedWithMeTests: FlowTestCase {
         XCTAssertFalse(app.menuBars.menuItems["Tags…"].isEnabled, "nothing to tag")
     }
 
+    /// A sender with copies and none chosen shows "Select a recording" in the detail column; after a click the list
+    /// has the keyboard focus, and ↓ and ↑ move through Sam's copies, opening each and marking it seen (final review:
+    /// only a click worked, and the column was blank).
+    @MainActor func testArrowKeysMoveThroughASendersCopies() {
+        let app = launch()
+        app.waitFor(AX.SharedWithMe.macSender(1), timeout: 20).click()
+        app.waitFor(AX.SharedWithMe.macList)
+        Wait.label(app.waitFor(AX.Mac.detailEmpty), contains: "Select a recording")
+        app.waitFor(AX.SharedWithMe.card(1), timeout: 20).click()
+        let title = app.waitFor(AX.SharedTranscript.title)
+        Wait.label(title, equals: "Planning the site visit")
+        Wait.value(app.element(AX.SharedWithMe.cardStatus(2)), equals: "new")
+        app.typeKey(.downArrow, modifierFlags: [])
+        Wait.value(app.element(AX.SharedWithMe.cardStatus(2)), equals: "seen")
+        Wait.check(app.element(AX.SharedTranscript.title), "B's transcript shows") {
+            $0.textValue != "Planning the site visit"
+        }
+        app.typeKey(.upArrow, modifierFlags: [])
+        Wait.label(app.element(AX.SharedTranscript.title), equals: "Planning the site visit")
+    }
+
+    /// Edit → Find (⌘F) after a click on a shared row (the list keeps the focus; a sender's list has no search field)
+    /// opens the find bar of the copy on screen (final review: it did nothing).
+    @MainActor func testFindOpensTheChosenCopysFindBar() {
+        let app = launch()
+        openSams(app, card: 1)
+        app.waitFor(AX.Transcript.turn(0))
+        app.shortcut("f")
+        app.waitFor(AX.Transcript.searchField, timeout: 5)
+    }
+
     /// B has no summary from Sam: Summarise makes this account's own with automatic summaries off; ⋯ then offers
     /// Summarise Again.
     @MainActor func testSummariseMakesYourOwn() {

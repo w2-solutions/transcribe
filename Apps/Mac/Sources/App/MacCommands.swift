@@ -207,10 +207,13 @@ struct MacCommands: Commands {
                                 hideFillers: env.settings.removeFillers)
     }
 
-    /// Find: the transcript's find bar while the transcript has focus, else the list's search field.
+    /// Find: the transcript's find bar while the transcript has focus, else the list's search field. A sender's list
+    /// has no search field ("no search in v1"), so there Find opens the find bar of the copy on screen, focused or
+    /// only chosen in the list (final review: ⌘F did nothing after a click on a shared row).
     private func find() {
         if let id = transcriptHasFocus, TranscriptCommands.requestFind(recordingID: id) { return }
-        if let key = sharedCopyHasFocus, SharedTranscriptCommands.requestFind(key) { return }
+        if selection.sidebar.sharedOwnerKey != nil, let key = sharedCopyHasFocus ?? selection.sharedCopy,
+           SharedTranscriptCommands.requestFind(key) { return }
         selection.searchFocusRequest += 1
     }
 }

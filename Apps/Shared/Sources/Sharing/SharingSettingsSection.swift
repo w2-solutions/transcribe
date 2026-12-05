@@ -209,6 +209,9 @@ private struct PersonRow: View {
     /// The Mac's in-place notice: the copy withdrawn while its transcript was in the detail column, its sender, and
     /// the words. Shown while the sidebar is still that sender and no other copy is chosen; cleared when either moves.
     var withdrawnHere: WithdrawnHere?
+    /// The Mac's main window is open (its root appeared and has not gone): it asks about held removals; while it is
+    /// closed the Settings window asks instead (`HeldRemovalsPrompt`).
+    var mainWindowShown = false
 
     struct WithdrawnHere: Equatable {
         let key: String

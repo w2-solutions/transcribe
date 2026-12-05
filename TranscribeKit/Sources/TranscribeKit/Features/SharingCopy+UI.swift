@@ -133,6 +133,12 @@ public struct SharingCopy: Sendable, Equatable {
     public static let create = "Create"
     public static let cancel = "Cancel"
     public static func nameTooLong(_ max: Int) -> String { "Use \(max) characters or fewer." }
+    public static let couldntAddPerson = "Couldn't add this person. Try again."
+    /// Add Person's error under the fields: a name the store refused (`StoreError.invalidName`) is too long, anything
+    /// else (a failed save) is "Couldn't add this person." (final review: every failure said the name was too long).
+    public static func addPersonError(_ error: any Error, limit: Int) -> String {
+        (error as? StoreError) == .invalidName ? nameTooLong(limit) : couldntAddPerson
+    }
 
     // MARK: Person detail
 
@@ -261,7 +267,18 @@ public struct SharingCopy: Sendable, Equatable {
         "Stop sharing \(count) \(count == 1 ? "recording" : "recordings") with \(name)?"
     }
     public static func heldOneTitle(title: String, name: String) -> String { "Stop sharing “\(title)” with \(name)?" }
-    public static let heldOneMessage = "It was untagged, deleted or merged on another device."
+    /// Why it asks, from `ShareOwnerCoordinator.heldCauses`: the brake held the owner's own removals (they were
+    /// over half of the person's copies at once), nobody here made them (another device, an older build, or a change
+    /// made here while sync was off), or both. `count` picks "It was" or "They were".
+    public static func heldMessage(_ cause: ShareHeldCause, count: Int, name: String) -> String {
+        let notHere = "untagged, deleted or merged on another device or while sync was off."
+        switch cause {
+        case .brake: return "That's more than half of what \(name) can see, so Transcribe checks first."
+        case .notHere: return (count == 1 ? "It was " : "They were ") + notHere
+        case .both:
+            return "Some were \(notHere.dropLast()), and together they're more than half of what \(name) can see."
+        }
+    }
     public static let keepSharing = "Keep Sharing"
 
     // MARK: Accepting
@@ -289,6 +306,8 @@ public struct SharingCopy: Sendable, Equatable {
     public static func accepted(_ name: String) -> String { "Recordings from \(name) appear under Shared with me." }
     public static let pasteTitle = "Paste Invite Link"
     public static let inviteLinkField = "Invite link"
+    /// Paste Invite Link's button: it reads the link, then "Accept shared recordings?" asks (final review).
+    public static let pasteContinue = "Continue"
 
     // MARK: Lists
 

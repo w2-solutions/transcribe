@@ -69,6 +69,11 @@ struct SharingCopyTests {
         #expect(SharingCopy.stopSharingMessage("Sam") == "Sam loses everything you shared, with any summaries Sam made of it. What Sam has already seen or copied can't be taken back.")
         #expect(SharingCopy.stopSharing == "Stop Sharing")
         #expect(SharingCopy.couldntSaveName == "Couldn't save your name. Try again.")
+        // Add Person: only a refused name is "too long"; a failed save says so plainly (final review).
+        #expect(SharingCopy.addPersonError(StoreError.invalidName, limit: 40) == "Use 40 characters or fewer.")
+        #expect(SharingCopy.addPersonError(CocoaError(.fileWriteOutOfSpace), limit: 40)
+                == "Couldn't add this person. Try again.")
+        #expect(SharingCopy.addPersonError(StoreError.notFound("person"), limit: 40) == SharingCopy.couldntAddPerson)
         #expect(SharingCopy.couldntSaveName != SharingCopy.couldntChangeLevel, "a failed name save is not a level change")
     }
 
@@ -135,7 +140,15 @@ struct SharingCopyTests {
         #expect(SharingCopy.heldTitle(count: 40, name: "Sam") == "Stop sharing 40 recordings with Sam?")
         #expect(SharingCopy.heldTitle(count: 1, name: "Sam") == "Stop sharing 1 recording with Sam?")
         #expect(SharingCopy.heldOneTitle(title: "Weekly sync", name: "Sam") == "Stop sharing “Weekly sync” with Sam?")
-        #expect(SharingCopy.heldOneMessage == "It was untagged, deleted or merged on another device.")
+        #expect(SharingCopy.heldMessage(.notHere, count: 1, name: "Sam")
+                == "It was untagged, deleted or merged on another device or while sync was off.")
+        #expect(SharingCopy.heldMessage(.notHere, count: 3, name: "Sam")
+                == "They were untagged, deleted or merged on another device or while sync was off.")
+        // The brake held the owner's own removals: never blamed on another device (final review).
+        #expect(SharingCopy.heldMessage(.brake, count: 30, name: "Sam")
+                == "That's more than half of what Sam can see, so Transcribe checks first.")
+        #expect(SharingCopy.heldMessage(.both, count: 30, name: "Sam")
+                == "Some were untagged, deleted or merged on another device or while sync was off, and together they're more than half of what Sam can see.")
         #expect(SharingCopy.keepSharing == "Keep Sharing")
     }
 
@@ -190,9 +203,9 @@ struct SharingCopyTests {
             SharingCopy.create, SharingCopy.cancel, SharingCopy.sendInviteAgain, SharingCopy.copyInviteLink,
             SharingCopy.linkNote, SharingCopy.preparingInvitation, SharingCopy.linkCopied, SharingCopy.inviteFailed,
             SharingCopy.stopSharing, SharingCopy.couldntStopSharing, SharingCopy.done, SharingCopy.shareLess,
-            SharingCopy.removeTag, SharingCopy.heldOneMessage, SharingCopy.keepSharing, SharingCopy.acceptTitle,
+            SharingCopy.removeTag, SharingCopy.keepSharing, SharingCopy.acceptTitle,
             SharingCopy.accept, SharingCopy.notNow, SharingCopy.couldntAccept, SharingCopy.pasteTitle,
-            SharingCopy.inviteLinkField, SharingCopy.updateNeeded, SharingCopy.signedOut, SharingCopy.stopReceiving,
+            SharingCopy.inviteLinkField, SharingCopy.pasteContinue, SharingCopy.updateNeeded, SharingCopy.signedOut, SharingCopy.stopReceiving,
             SharingCopy.couldntLeave, SharingCopy.yourSummary, SharingCopy.summaryNewer, SharingCopy.ownDeclined,
             SharingCopy.summarise, SharingCopy.summariseAgain, SharingCopy.summarising, SharingCopy.tooShort,
             SharingCopy.audioNotArrived, SharingCopy.newerFormat, SharingCopy.fakeInviteTitle, SharingCopy.fakeSend,
@@ -200,7 +213,8 @@ struct SharingCopyTests {
             SharingCopy.stopSharingMessage("Sam"), SharingCopy.unshareMessage("Sam"), SharingCopy.removeCloudPeople(3),
             SharingCopy.summaryPending("Sam"), SharingCopy.noSenderSummary("Sam"), SharingCopy.senderDeclined("Sam"),
             SharingCopy.couldntChangeLevel, SharingCopy.unshareTagSomeMessage(count: 2, of: 5, tag: "💼 Work", "Sam"),
-            SharingCopy.couldntSaveName,
+            SharingCopy.couldntSaveName, SharingCopy.couldntAddPerson, SharingCopy.heldMessage(.brake, count: 30, name: "Sam"),
+            SharingCopy.heldMessage(.notHere, count: 1, name: "Sam"), SharingCopy.heldMessage(.both, count: 30, name: "Sam"),
         ]
         for copy in [phone, mac] {
             all += [copy.shareWith, copy.audioWaits, copy.sharedWithMe, copy.leaveMessage("Sam"), copy.cannotSummarise,

@@ -99,8 +99,9 @@ final class SharedWithMeFlowTests: FlowTestCase {
         XCTAssertFalse(past.element(AX.SharedTranscript.screen).exists, "no item 9: the list, not a copy")
     }
 
-    /// Settings → Sharing → Paste Invite Link…: text with no link is refused in the sheet; Sam's link accepts, closes
-    /// the sheet, says where the recordings are and opens Shared with me at Sam.
+    /// Settings → Sharing → Paste Invite Link…: text with no link is refused in the sheet; Sam's link asks first
+    /// ("Accept shared recordings?" in the sheet; Return never accepts), then Accept closes the sheet, says where the
+    /// recordings are and opens Shared with me at Sam.
     @MainActor func testPasteInviteLink() {
         let app = launch("recipientInvited", route: "settings:sharing")
         app.waitFor(AX.Sharing.section, timeout: 20)
@@ -109,19 +110,29 @@ final class SharedWithMeFlowTests: FlowTestCase {
 
         let field = app.waitFor(AX.Sharing.pasteField)
         app.waitFor(AX.Sharing.pasteButton)
-        Wait.enabled(app.element(AX.Sharing.pasteAccept), false)
+        Wait.enabled(app.element(AX.Sharing.pasteContinue), false)
         field.press()
         field.typeText("see you at 3")
-        Wait.enabled(app.element(AX.Sharing.pasteAccept), true)
-        app.element(AX.Sharing.pasteAccept).press()
+        Wait.enabled(app.element(AX.Sharing.pasteContinue), true)
+        app.element(AX.Sharing.pasteContinue).press()
         Wait.label(app.waitFor(AX.Sharing.pasteError), contains: "That isn't a Transcribe invitation link.")
         app.waitFor(AX.Sharing.pasteSheet)
 
         field.press()
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20))
         field.typeText("Join me: https://www.icloud.com/share/0fake000001.")
-        app.element(AX.Sharing.pasteAccept).press()
-        app.waitForGone(AX.Sharing.pasteSheet, timeout: 20)
+        // Return in the field adds a line; it never accepts.
+        field.typeText("\n")
+        XCTAssertFalse(app.element(AX.Sharing.acceptSheet).exists, "Return never accepts")
+        // Continue reads the link, then the sheet asks first, as for an invitation from the system (final review):
+        // nothing is shared before Accept.
+        app.element(AX.Sharing.pasteContinue).press()
+        app.waitFor(AX.Sharing.acceptSheet, timeout: 20)
+        Wait.label(app.element(AX.Sharing.acceptMessage), contains: "invited you to see recordings they share from Transcribe.")
+        Wait.label(app.element(AX.Sharing.acceptMessage), contains: "on every device signed in to your Apple Account")
+        XCTAssertFalse(app.element(AX.Sharing.acceptedToast).exists, "nothing is accepted before Accept")
+        app.element(AX.Sharing.acceptButton).press()
+        app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
                    contains: "Recordings from Sam appear under Shared with me.")
         app.waitFor(AX.SharedWithMe.screen)
