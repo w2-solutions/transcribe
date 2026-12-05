@@ -271,8 +271,9 @@ struct ShareProjectorTests {
         #expect(record.fields[ShareKey.sv] == .int(1) && record.fields[ShareKey.pv] == .int(1) && record.pv == 1)
         #expect(record.writer == "w")
         #expect(record.contentHash.count == 64)
-        // The CloudKit delta's field counts (`build-plan.md` "Sharing"), without `sv`.
-        let expectedCount: [ShareRecordType: Int] = [.info: 4, .recording: 11, .audio: 8]
+        // The CloudKit delta's field counts (`build-plan.md` "Sharing"), without `sv`; `SharedAudio` gained `url` (the
+        // record-level audio share's link) on 2026-12-05.
+        let expectedCount: [ShareRecordType: Int] = [.info: 4, .recording: 11, .audio: 9]
         #expect(type.allKeys.filter { $0 != ShareKey.sv }.count == expectedCount[type])
     }
 

@@ -12,7 +12,8 @@ import TranscribeKit
 ///   (`ShareFetchKeys`), database changes, share metadata and accepting. So no engine ever fetches a share zone, and
 ///   no fetch outside `downloadSharedAudio` asks for `audio`.
 /// - Each request carries a `CKOperationGroup` with a fixed name (`share-zone`, `share-write`, `share-audio-upload`,
-///   `share-owned-fetch`, `shared-db`, `shared-zone`, `shared-audio`, `share-accept`, `share-leave`, `share-probe`)
+///   `share-owned-fetch`, `shared-db`, `shared-zone`, `shared-audio`, `share-accept`, `share-leave`, `share-probe`,
+///   and for record-level audio shares `audio-share` and `audio-share-accept`; `CloudKitShareTransport+Audio.swift`)
 ///   and a configuration: `.userInitiated` on any network for metadata, accepting and Download Now; automatic audio at
 ///   `.utility` and only on networks `AudioTransferOptions` allow.
 /// - Without the container entitlement (a Mac build signed to run locally, `swift test`) every call reads as no
@@ -30,7 +31,7 @@ public actor CloudKitShareTransport: ShareTransport {
     /// The `Library` zone (`personExists`).
     public nonisolated let libraryZoneID: CKRecordZone.ID
 
-    private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "cloudkit")
+    static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "cloudkit")
     private var container: CKContainer?
     private var noEntitlement = false
 
@@ -655,7 +656,7 @@ public actor CloudKitShareTransport: ShareTransport {
     // MARK: Container and requests
 
     /// The container, or `.noAccount` without the entitlement (nothing touches CloudKit then).
-    private func openContainer() throws -> CKContainer {
+    func openContainer() throws -> CKContainer {
         if let container { return container }
         guard !noEntitlement, AccountObserver.hasContainerEntitlement(identifier) else {
             if !noEntitlement {
@@ -670,7 +671,7 @@ public actor CloudKitShareTransport: ShareTransport {
     }
 
     /// Runs a request, mapping and logging its failure once.
-    private func run<T: Sendable>(_ what: String, group: String, _ body: () async throws -> T) async throws -> T {
+    func run<T: Sendable>(_ what: String, group: String, _ body: () async throws -> T) async throws -> T {
         do {
             try Task.checkCancellation()
             return try await body()

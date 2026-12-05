@@ -16,14 +16,16 @@ struct CKShareCodecTests {
     /// A new staging folder in the test zone, as each write of the transport makes one.
     func newBatch() -> CKShareCodec.OutgoingBatch { CKShareCodec.OutgoingBatch(zoneName: zoneID.zoneName) }
 
-    /// The schema the lead entered in Development by hand on 2026-12-04. A change here is a change the console needs.
+    /// The schema the lead entered in Development by hand on 2026-12-04, plus `SharedAudio.url` (an encrypted string,
+    /// the link of a record-level audio share; added 2026-12-05, not yet in either environment). A change here is a
+    /// change the console needs.
     static let consoleSchema: [ShareRecordType: [String: CKShareCodec.Kind]] = [
         .info: ["senderName": .string, "contentHash": .string, "writer": .string, "pv": .int, "sv": .int],
         .recording: ["level": .string, "title": .string, "language": .string, "speakers": .string, "contentHash": .string,
                      "writer": .string, "summary": .bytes, "createdAt": .int, "pv": .int, "duration": .double,
                      "transcript": .asset, "sv": .int],
         .audio: ["audio": .asset, "bytes": .int, "pv": .int, "sha256": .string, "format": .string, "contentHash": .string,
-                 "writer": .string, "duration": .double, "sv": .int],
+                 "writer": .string, "duration": .double, "sv": .int, "url": .string],
     ]
 
     @Test(arguments: ShareRecordType.allCases)

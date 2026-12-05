@@ -56,6 +56,9 @@ public enum ShareKey {
     public static let transcript = "transcript"
     // SharedAudio (also `duration`).
     public static let audio = "audio"
+    /// The link of the recording's record-level audio share (`as.<id>`): what the recipient accepts and then reads
+    /// `af.<id>` through. Never logged.
+    public static let url = "url"
     public static let bytes = "bytes"
     public static let sha256 = "sha256"
     public static let format = "format"
@@ -71,7 +74,8 @@ public extension ShareRecordType {
         case .info: [ShareKey.senderName]
         case .recording: [ShareKey.createdAt, ShareKey.duration, ShareKey.language, ShareKey.level, ShareKey.speakers,
                           ShareKey.summary, ShareKey.title, ShareKey.transcript].sorted()
-        case .audio: [ShareKey.audio, ShareKey.bytes, ShareKey.duration, ShareKey.format, ShareKey.sha256].sorted()
+        case .audio: [ShareKey.audio, ShareKey.bytes, ShareKey.duration, ShareKey.format, ShareKey.sha256,
+                      ShareKey.url].sorted()
         }
     }
 

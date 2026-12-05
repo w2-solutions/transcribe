@@ -3,8 +3,14 @@ import Foundation
 import os
 import TranscribeKit
 
-/// The real `AudioTransfer`: `AudioFile` records (`af.<UUID>`) in the private database's default zone of
-/// `iCloud.ai.w2solutions.transcribe`, moved by direct CloudKit operations outside the sync engine (decision 1).
+/// The real `AudioTransfer`: `AudioFile` records (`af.<UUID>`) in two zones of the private database of
+/// `iCloud.ai.w2solutions.transcribe`, the custom zone `Audio` and the default zone (`AudioPlace`), moved by direct
+/// CloudKit operations outside the sync engine (decision 1).
+///
+/// - Metadata reads look in `Audio` first, then in the default zone; a missing `Audio` zone reads as empty, never as an
+///   error. `delete` removes each recording's `as.` share and `af.` in `Audio`, then its `af.` in the default zone;
+///   `deleteLegacy` only the default zone's. The default zone is listed by query, `Audio` by its change feed.
+/// - Every request takes its group name from `group(for:)` and every fetch its keys from `desiredKeys(for:)`.
 ///
 /// - Metadata calls never fetch the asset: `probe` asks for `CKAudioCodec.metadataKeys` and `recordingRecordsExist`
 ///   for no keys at all (`desiredKeys = []`). Only `download` and `probeFully` fetch every key.
@@ -42,6 +48,40 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         self.libraryZoneID = libraryZoneID
     }
 
+    // MARK: Requests and their plans
+
+    /// Every kind of request this transfer makes. `group(for:)` names its `CKOperationGroup` and `desiredKeys(for:)`
+    /// the keys of each fetch; every request takes them from there, so `CloudKitShareTransportTests` pins what is sent.
+    enum Op: CaseIterable {
+        case zoneSave, upload, probe, probeFully, download, delete, deleteLegacy, listLegacy, listAudio, zoneDelete,
+             recordingCheck
+    }
+
+    /// The fixed, non-personal group name of each request.
+    static func group(for op: Op) -> String {
+        switch op {
+        case .zoneSave: "audio-zone"
+        case .upload: "audio-upload"
+        case .probe, .probeFully: "audio-probe"
+        case .download: "audio-download"
+        case .delete, .deleteLegacy, .zoneDelete: "audio-delete"
+        case .listLegacy, .listAudio: "audio-list"
+        case .recordingCheck: "audio-check"
+        }
+    }
+
+    /// The `desiredKeys` of each fetch: nil asks for every key (the download and the full probe only), `[]` for system
+    /// fields only. A request that fetches no record (a save, a delete, a zone change) has none.
+    static func desiredKeys(for op: Op) -> [CKRecord.FieldKey]? {
+        switch op {
+        case .probe: CKAudioCodec.metadataKeys
+        case .probeFully, .download: nil
+        case .listLegacy: [CKAudioCodec.Key.schema]
+        case .listAudio, .recordingCheck: []
+        case .zoneSave, .upload, .delete, .deleteLegacy, .zoneDelete: []
+        }
+    }
+
     // MARK: AudioTransfer
 
     public func probe(_ ids: [UUID]) async throws -> [UUID: AudioPresence] {
@@ -50,11 +90,12 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         guard !ids.isEmpty else { return [:] }
         let start = ContinuousClock.now
         do {
-            let answer = try await Self.probe(ids, codec: codec, in: database)
+            let answer = try await Self.probeBothPlaces(ids, codec: codec, in: database)
             try Self.checkCancelled()
-            let present = answer.values.filter { if case .present = $0 { true } else { false } }.count
+            let inAudio = answer.values.filter { $0.place == .audio }.count
+            let inLegacy = answer.values.filter { $0.place == .legacy }.count
             let unreadable = answer.values.filter { $0 == .unreadable }.count
-            Self.log.notice("audio probe: \(ids.count, privacy: .public) asked, \(present, privacy: .public) present, \(unreadable, privacy: .public) unreadable in \(Self.seconds(since: start), privacy: .public)")
+            Self.log.notice("audio probe: \(ids.count, privacy: .public) asked, \(inAudio + inLegacy, privacy: .public) present (\(inAudio, privacy: .public) in Audio, \(inLegacy, privacy: .public) in the default zone), \(unreadable, privacy: .public) unreadable in \(Self.seconds(since: start), privacy: .public)")
             return answer
         } catch {
             throw Self.failed("audio probe (\(ids.count) asked)", error)
@@ -64,29 +105,44 @@ public actor CloudKitAudioTransfer: AudioTransfer {
     public func probeFully(_ id: UUID) async throws -> AudioPresence {
         let database = try openDatabase()
         try Self.checkCancelled()
-        let recordID = codec.recordID(id)
-        let codec = self.codec
+        let name = "\(CKAudioCodec.prefix).\(id.uuidString)"
         do {
-            let outcome = await Self.fetch(
-                [recordID], desiredKeys: nil, in: database, configuration: Self.configuration(nil),
-                group: Self.group("audio-probe", send: .kilobytes, receive: .unknown, configuration: Self.configuration(nil))
-            ) { record -> AudioPresence in
-                // Only the scalars matter here: the staged asset is discarded at once.
-                if let file = (record[CKAudioCodec.Key.audio] as? CKAsset)?.fileURL { try? FileManager.default.removeItem(at: file) }
-                return codec.decode(record)
-            }
+            let inAudio = try await probeFully(id, in: .audio, database: database)
             let presence: AudioPresence
-            switch outcome.results[recordID] {
-            case .success(let p)?: presence = p
-            case .failure(let error)? where Self.code(error) == .unknownItem: presence = .absent
-            case .failure(let error)?: throw error
-            case nil: throw outcome.operationError ?? AudioTransferError.retryable(retryAfter: nil)
+            if case .present = inAudio {
+                presence = inAudio
+            } else {
+                presence = AudioPresence.preferred(inAudio, try await probeFully(id, in: .legacy, database: database))
             }
             try Self.checkCancelled()
-            Self.log.notice("audio probe (full) \(recordID.recordName, privacy: .public): \(Self.name(presence), privacy: .public)")
+            Self.log.notice("audio probe (full) \(name, privacy: .public): \(Self.name(presence), privacy: .public)")
             return presence
         } catch {
-            throw Self.failed("audio probe (full) \(recordID.recordName)", error)
+            throw Self.failed("audio probe (full) \(name)", error)
+        }
+    }
+
+    /// One full fetch in one place; a missing `Audio` zone reads as absent.
+    private func probeFully(_ id: UUID, in place: AudioPlace, database: CKDatabase) async throws -> AudioPresence {
+        let recordID = codec.recordID(id, in: place)
+        let codec = self.codec
+        let configuration = Self.configuration(nil)
+        let outcome = await Self.fetch(
+            [recordID], desiredKeys: Self.desiredKeys(for: .probeFully), in: database, configuration: configuration,
+            group: Self.group(Self.group(for: .probeFully), send: .kilobytes, receive: .unknown, configuration: configuration)
+        ) { record -> AudioPresence in
+            // Only the scalars matter here: the staged asset is discarded at once.
+            if let file = (record[CKAudioCodec.Key.audio] as? CKAsset)?.fileURL { try? FileManager.default.removeItem(at: file) }
+            return codec.decode(record)
+        }
+        switch outcome.results[recordID] {
+        case .success(let p)?: return p
+        case .failure(let error)? where Self.code(error) == .unknownItem: return .absent
+        case .failure(let error)? where place == .audio && Self.isZoneGone(error): return .absent
+        case .failure(let error)?: throw error
+        case nil:
+            if place == .audio, let error = outcome.operationError, Self.isZoneGone(error) { return .absent }
+            throw outcome.operationError ?? AudioTransferError.retryable(retryAfter: nil)
         }
     }
 
@@ -96,7 +152,7 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         guard !ids.isEmpty else { return [] }
         let chunks = Self.chunks(ids)
         let configuration = Self.configuration(nil)
-        let group = Self.group("audio-check", send: .kilobytes, receive: .kilobytes, quantity: chunks.count,
+        let group = Self.group(Self.group(for: .recordingCheck), send: .kilobytes, receive: .kilobytes, quantity: chunks.count,
                                configuration: configuration)
         do {
             var exist = Set<UUID>()
@@ -105,8 +161,8 @@ public actor CloudKitAudioTransfer: AudioTransfer {
                 let recordIDs = recordingCheckIDs(chunk)
                 let outcome: FetchOutcome<Bool>
                 do {
-                    outcome = await Self.fetch(recordIDs, desiredKeys: [], in: database, configuration: configuration,
-                                                   group: group) { _ in true }
+                    outcome = await Self.fetch(recordIDs, desiredKeys: Self.desiredKeys(for: .recordingCheck), in: database,
+                                               configuration: configuration, group: group) { _ in true }
                     if let error = outcome.operationError, Self.code(error) != .partialFailure { throw error }
                 } catch where Self.isZoneGone(error) {
                     throw AudioTransferError.zoneMissing
@@ -130,26 +186,34 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         }
     }
 
-    public func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
+    public func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
         let database = try openDatabase()
         try Self.checkCancelled()
-        let record = codec.encode(descriptor, file: file)
+        let record = codec.encode(descriptor, file: file, in: place)
         let name = record.recordID.recordName
         let start = ContinuousClock.now
         do {
             let configuration = Self.configuration(options)
-            let saved = try await Self.save(
-                record, in: database, configuration: configuration,
-                group: Self.group("audio-upload", send: CKAudioCodec.transferSize(options.expectedBytes), receive: .kilobytes,
-                                  configuration: configuration),
-                progress: progress)
+            let saved: Result<Void, any Error>
+            do {
+                saved = try await Self.save(
+                    record, in: database, configuration: configuration,
+                    group: Self.group(Self.group(for: .upload), send: CKAudioCodec.transferSize(options.expectedBytes),
+                                      receive: .kilobytes, configuration: configuration),
+                    progress: progress)
+            } catch where place == .audio && Self.isZoneGone(error) {
+                throw AudioTransferError.zoneMissing
+            }
             let outcome: AudioUploadOutcome
             switch saved {
             case .success:
                 outcome = .uploaded
             case .failure(let error) where Self.code(error) == .serverRecordChanged:
-                outcome = .alreadyThere(try await serverDescriptor(error, id: descriptor.recordingID, in: database))
+                outcome = .alreadyThere(try await serverDescriptor(error, id: descriptor.recordingID, in: place,
+                                                                   database: database))
+            case .failure(let error) where place == .audio && Self.isZoneGone(error):
+                throw AudioTransferError.zoneMissing
             case .failure(let error):
                 throw error
             }
@@ -157,34 +221,34 @@ public actor CloudKitAudioTransfer: AudioTransfer {
             progress(1)
             switch outcome {
             case .uploaded:
-                Self.log.notice("audio upload \(name, privacy: .public): \(Self.megabytes(descriptor.bytes), privacy: .public) in \(Self.seconds(since: start), privacy: .public)")
+                Self.log.notice("audio upload \(name, privacy: .public) to \(Self.name(place), privacy: .public): \(Self.megabytes(descriptor.bytes), privacy: .public) in \(Self.seconds(since: start), privacy: .public)")
             case .alreadyThere(let server):
-                Self.log.notice("audio upload \(name, privacy: .public): already in iCloud (\(Self.megabytes(server.bytes), privacy: .public))")
+                Self.log.notice("audio upload \(name, privacy: .public) to \(Self.name(place), privacy: .public): already in iCloud (\(Self.megabytes(server.bytes), privacy: .public))")
             }
             return outcome
         } catch {
-            throw Self.failed("audio upload \(name)", error)
+            throw Self.failed("audio upload \(name) to \(Self.name(place))", error)
         }
     }
 
-    public func download(_ id: UUID, to destination: URL, options: AudioTransferOptions,
+    public func download(_ id: UUID, from place: AudioPlace, to destination: URL, options: AudioTransferOptions,
                          progress: @escaping @Sendable (Double) -> Void) async throws -> AudioDescriptor {
         let database = try openDatabase()
         try Self.checkCancelled()
-        let recordID = codec.recordID(id)
+        let recordID = codec.recordID(id, in: place)
         let codec = self.codec
         let start = ContinuousClock.now
         do {
             let configuration = Self.configuration(options)
             let outcome = await Self.fetch(
-                [recordID], desiredKeys: nil, in: database, configuration: configuration,
-                group: Self.group("audio-download", send: .kilobytes, receive: CKAudioCodec.transferSize(options.expectedBytes),
-                                  configuration: configuration),
+                [recordID], desiredKeys: Self.desiredKeys(for: .download), in: database, configuration: configuration,
+                group: Self.group(Self.group(for: .download), send: .kilobytes,
+                                  receive: CKAudioCodec.transferSize(options.expectedBytes), configuration: configuration),
                 progress: progress
             ) { record -> AudioDescriptor in
                 // Inside the per-record result block: CloudKit's staged file may be gone once the operation ends.
                 let asset = record[CKAudioCodec.Key.audio] as? CKAsset
-                guard case .present(let descriptor) = codec.decode(record) else {
+                guard let descriptor = codec.decode(record).descriptor else {
                     if let file = asset?.fileURL { try? FileManager.default.removeItem(at: file) }
                     throw AudioTransferError.other(code: 0)
                 }
@@ -194,15 +258,21 @@ public actor CloudKitAudioTransfer: AudioTransfer {
             let descriptor: AudioDescriptor
             switch outcome.results[recordID] {
             case .success(let d)?: descriptor = d
+            // No `Audio` zone: the blob is not there.
+            case .failure(let error)? where place == .audio && Self.isZoneGone(error): throw AudioTransferError.notFound
             case .failure(let error)?: throw error
-            case nil: throw outcome.operationError ?? AudioTransferError.retryable(retryAfter: nil)
+            case nil:
+                if place == .audio, let error = outcome.operationError, Self.isZoneGone(error) {
+                    throw AudioTransferError.notFound
+                }
+                throw outcome.operationError ?? AudioTransferError.retryable(retryAfter: nil)
             }
             try Self.checkCancelled()
             progress(1)
-            Self.log.notice("audio download \(recordID.recordName, privacy: .public): \(Self.megabytes(descriptor.bytes), privacy: .public) in \(Self.seconds(since: start), privacy: .public)")
+            Self.log.notice("audio download \(recordID.recordName, privacy: .public) from \(Self.name(place), privacy: .public): \(Self.megabytes(descriptor.bytes), privacy: .public) in \(Self.seconds(since: start), privacy: .public)")
             return descriptor
         } catch {
-            throw Self.failed("audio download \(recordID.recordName)", error)
+            throw Self.failed("audio download \(recordID.recordName) from \(Self.name(place))", error)
         }
     }
 
@@ -210,31 +280,43 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         let database = try openDatabase()
         let ids = Self.unique(ids)
         guard !ids.isEmpty else { return }
-        let chunks = Self.chunks(ids)
-        let configuration = Self.configuration(nil)
-        let group = Self.group("audio-delete", send: .kilobytes, receive: .kilobytes, quantity: chunks.count,
-                               configuration: configuration)
-        var deleted = 0
+        var done = 0
         do {
-            for chunk in chunks {
+            // `Audio` first: each recording's share and blob in one request (≤ 200 records), a missing zone is done.
+            for chunk in Self.chunks(ids, size: AudioPolicy.batch / 2) {
                 try Self.checkCancelled()
-                let recordIDs = chunk.map(codec.recordID)
-                let results = try await database.configuredWith(configuration: configuration, group: group) { db in
-                    try await db.modifyRecords(saving: [], deleting: recordIDs, atomically: false).deleteResults
-                }
-                for recordID in recordIDs {
-                    switch results[recordID] {
-                    case .success?: deleted += 1
-                    case .failure(let error)? where Self.code(error) == .unknownItem: deleted += 1   // already gone
-                    case .failure(let error)?: throw error
-                    case nil: throw AudioTransferError.retryable(retryAfter: nil)
-                    }
-                }
+                let recordIDs = chunk.flatMap { [codec.shareRecordID($0), codec.recordID($0, in: .audio)] }
+                try await Self.deleteRecords(recordIDs, op: .delete, zoneMayBeMissing: true, in: database)
+            }
+            for chunk in Self.chunks(ids) {
+                try Self.checkCancelled()
+                try await Self.deleteRecords(chunk.map { codec.recordID($0, in: .legacy) }, op: .delete,
+                                             zoneMayBeMissing: false, in: database)
+                done += chunk.count
             }
             try Self.checkCancelled()
-            Self.log.notice("audio delete \(ids.count, privacy: .public) af records")
+            Self.log.notice("audio delete \(ids.count, privacy: .public) recordings (as. and af. in Audio, af. in the default zone)")
         } catch {
-            throw Self.failed("audio delete (\(deleted) of \(ids.count) done)", error)
+            throw Self.failed("audio delete (\(done) of \(ids.count) done)", error)
+        }
+    }
+
+    public func deleteLegacy(_ ids: [UUID]) async throws {
+        let database = try openDatabase()
+        let ids = Self.unique(ids)
+        guard !ids.isEmpty else { return }
+        var done = 0
+        do {
+            for chunk in Self.chunks(ids) {
+                try Self.checkCancelled()
+                try await Self.deleteRecords(chunk.map { codec.recordID($0, in: .legacy) }, op: .deleteLegacy,
+                                             zoneMayBeMissing: false, in: database)
+                done += chunk.count
+            }
+            try Self.checkCancelled()
+            Self.log.notice("audio delete \(ids.count, privacy: .public) af records in the default zone")
+        } catch {
+            throw Self.failed("audio delete in the default zone (\(done) of \(ids.count) done)", error)
         }
     }
 
@@ -242,13 +324,13 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         let database = try openDatabase()
         try Self.checkCancelled()
         let configuration = Self.configuration(nil)
-        let group = Self.group("audio-list", send: .kilobytes, receive: .kilobytes, configuration: configuration)
+        let group = Self.group(Self.group(for: .listLegacy), send: .kilobytes, receive: .kilobytes, configuration: configuration)
         let codec = self.codec
         do {
-            let (listings, skipped) = try await database.configuredWith(configuration: configuration, group: group) { db in
-                let keys = [CKAudioCodec.Key.schema]
+            let (legacy, skipped) = try await database.configuredWith(configuration: configuration, group: group) { db in
+                let keys = Self.desiredKeys(for: .listLegacy)
                 let query = CKQuery(recordType: CKAudioCodec.recordType, predicate: NSPredicate(value: true))
-                var page = try await db.records(matching: query, inZoneWith: CKAudioCodec.zoneID, desiredKeys: keys)
+                var page = try await db.records(matching: query, inZoneWith: CKAudioCodec.zoneID(.legacy), desiredKeys: keys)
                 var listings: [AudioListing] = [], skipped = 0
                 while true {
                     for (recordID, result) in page.matchResults {
@@ -257,7 +339,7 @@ public actor CloudKitAudioTransfer: AudioTransfer {
                             continue
                         }
                         // A record always has a creation date once saved; "now" keeps one without it from looking old.
-                        listings.append(AudioListing(recordingID: id, created: record.creationDate ?? Date()))
+                        listings.append(AudioListing(recordingID: id, created: record.creationDate ?? Date(), place: .legacy))
                     }
                     guard let cursor = page.queryCursor else { break }
                     try Task.checkCancellation()
@@ -266,13 +348,94 @@ public actor CloudKitAudioTransfer: AudioTransfer {
                 return (listings, skipped)
             }
             try Self.checkCancelled()
-            Self.log.notice("audio list: \(listings.count, privacy: .public) records, \(skipped, privacy: .public) skipped")
-            return listings
+            let audio = try await listAudioZone(database)
+            try Self.checkCancelled()
+            Self.log.notice("audio list: \(legacy.count, privacy: .public) records in the default zone, \(skipped, privacy: .public) skipped, \(audio.count, privacy: .public) in Audio")
+            return legacy + audio
         } catch where Self.code(error) == .invalidArguments {
             // A TRUEPREDICATE query needs a QUERYABLE recordName index on AudioFile (§2.2 step 2).
             throw Self.failed("audio list", AudioTransferError.indexMissing, cause: error)
         } catch {
             throw Self.failed("audio list", error)
+        }
+    }
+
+    /// Every `af.` in `Audio`, by its change feed from nil with no keys (no index needed); none without the zone.
+    private func listAudioZone(_ database: CKDatabase) async throws -> [AudioListing] {
+        let configuration = Self.configuration(nil)
+        let group = Self.group(Self.group(for: .listAudio), send: .kilobytes, receive: .kilobytes, configuration: configuration)
+        let zoneID = CKAudioCodec.zoneID(.audio)
+        let codec = self.codec
+        var since: CKServerChangeToken?
+        var listings: [UUID: AudioListing] = [:]
+        while true {
+            let from = since
+            let page: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>],
+                       deletions: [CKDatabase.RecordZoneChange.Deletion], changeToken: CKServerChangeToken, moreComing: Bool)
+            do {
+                page = try await database.configuredWith(configuration: configuration, group: group) { db in
+                    try await db.recordZoneChanges(inZoneWith: zoneID, since: from, desiredKeys: Self.desiredKeys(for: .listAudio))
+                }
+            } catch where Self.isZoneGone(error) {
+                return []
+            }
+            for (recordID, result) in page.modificationResultsByID {
+                guard case .success(let m) = result, m.record.recordType == CKAudioCodec.recordType,
+                      let id = codec.recordingID(recordID) else { continue }
+                listings[id] = AudioListing(recordingID: id, created: m.record.creationDate ?? Date(), place: .audio)
+            }
+            for deletion in page.deletions {
+                if let id = codec.recordingID(deletion.recordID) { listings.removeValue(forKey: id) }
+            }
+            since = page.changeToken
+            if !page.moreComing { break }
+            try Task.checkCancellation()
+        }
+        return listings.values.sorted { $0.recordingID.uuidString < $1.recordingID.uuidString }
+    }
+
+    public func ensureAudioZone() async throws {
+        let database = try openDatabase()
+        try Self.checkCancelled()
+        let zoneID = CKAudioCodec.zoneID(.audio)
+        let configuration = Self.configuration(nil)
+        do {
+            let result = try await database.configuredWith(
+                configuration: configuration,
+                group: Self.group(Self.group(for: .zoneSave), send: .kilobytes, receive: .kilobytes, configuration: configuration)
+            ) { db in
+                try await db.modifyRecordZones(saving: [CKRecordZone(zoneID: zoneID)], deleting: [])
+            }
+            if case .failure(let error)? = result.saveResults[zoneID] { throw error }
+            try Self.checkCancelled()
+            Self.log.notice("audio zone saved")
+        } catch {
+            throw Self.failed("audio zone save", error)
+        }
+    }
+
+    public func deleteAudioZone() async throws {
+        let database = try openDatabase()
+        try Self.checkCancelled()
+        let zoneID = CKAudioCodec.zoneID(.audio)
+        let configuration = Self.configuration(nil)
+        do {
+            do {
+                let result = try await database.configuredWith(
+                    configuration: configuration,
+                    group: Self.group(Self.group(for: .zoneDelete), send: .kilobytes, receive: .kilobytes,
+                                      configuration: configuration)
+                ) { db in
+                    try await db.modifyRecordZones(saving: [], deleting: [zoneID])
+                }
+                if case .failure(let error)? = result.deleteResults[zoneID], !Self.isZoneGone(error) { throw error }
+            } catch where Self.isZoneGone(error) {
+                // Already gone: done.
+            }
+            try Self.checkCancelled()
+            Self.log.notice("audio zone deleted")
+        } catch {
+            throw Self.failed("audio zone delete", error)
         }
     }
 
@@ -300,23 +463,44 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         ids.map { CKRecord.ID(recordName: SyncRecordID(type: .recording, entityID: $0).recordName, zoneID: libraryZoneID) }
     }
 
-    /// Metadata probes, 200 ids per operation. A per-record `unknownItem` is `.absent`; a missing answer throws.
-    private static func probe(_ ids: [UUID], codec: CKAudioCodec, in database: CKDatabase) async throws -> [UUID: AudioPresence] {
+    /// Metadata probes in `Audio`, then in the default zone for the ids not readable there; each answer is
+    /// `AudioPresence.preferred` of the two.
+    static func probeBothPlaces(_ ids: [UUID], codec: CKAudioCodec, in database: CKDatabase) async throws
+        -> [UUID: AudioPresence] {
+        let inAudio = try await probe(ids, in: .audio, codec: codec, in: database)
+        let rest = ids.filter { inAudio[$0]?.place == nil }
+        let inLegacy = rest.isEmpty ? [:] : try await probe(rest, in: .legacy, codec: codec, in: database)
+        var answer: [UUID: AudioPresence] = [:]
+        for id in ids { answer[id] = AudioPresence.preferred(inAudio[id] ?? .absent, inLegacy[id] ?? .absent) }
+        return answer
+    }
+
+    /// Metadata probes in one place, 200 ids per operation. A per-record `unknownItem` is `.absent`, and so is every id
+    /// in a missing `Audio` zone; a missing answer throws.
+    static func probe(_ ids: [UUID], in place: AudioPlace, codec: CKAudioCodec,
+                      in database: CKDatabase) async throws -> [UUID: AudioPresence] {
         let chunks = chunks(ids)
         let configuration = configuration(nil)
-        let group = group("audio-probe", send: .kilobytes, receive: .kilobytes, quantity: chunks.count,
+        let group = group(group(for: .probe), send: .kilobytes, receive: .kilobytes, quantity: chunks.count,
                           configuration: configuration)
         var answer: [UUID: AudioPresence] = [:]
         for chunk in chunks {
             try checkCancelled()
-            let recordIDs = chunk.map(codec.recordID)
-            let outcome = await fetch(recordIDs, desiredKeys: CKAudioCodec.metadataKeys, in: database,
-                                          configuration: configuration, group: group) { codec.decode($0) }
-            if let error = outcome.operationError, code(error) != .partialFailure { throw error }
+            let recordIDs = chunk.map { codec.recordID($0, in: place) }
+            let outcome = await fetch(recordIDs, desiredKeys: desiredKeys(for: .probe), in: database,
+                                      configuration: configuration, group: group) { codec.decode($0) }
+            if let error = outcome.operationError, code(error) != .partialFailure {
+                if place == .audio, isZoneGone(error) {
+                    for id in ids { answer[id] = .absent }
+                    return answer
+                }
+                throw error
+            }
             for (id, recordID) in zip(chunk, recordIDs) {
                 switch outcome.results[recordID] {
                 case .success(let presence)?: answer[id] = presence
                 case .failure(let error)? where code(error) == .unknownItem: answer[id] = .absent
+                case .failure(let error)? where place == .audio && isZoneGone(error): answer[id] = .absent
                 case .failure(let error)?: throw error
                 case nil: throw AudioTransferError.retryable(retryAfter: nil)
                 }
@@ -325,16 +509,42 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         return answer
     }
 
-    /// The descriptor of the blob a create-only save collided with: from the conflict's server copy (its scalars are
-    /// there; only its asset has no file), else from a metadata probe.
-    private func serverDescriptor(_ error: any Error, id: UUID, in database: CKDatabase) async throws -> AudioDescriptor {
-        if let server = (error as? CKError)?.serverRecord, case .present(let d) = codec.decode(server) { return d }
-        switch try await Self.probe([id], codec: codec, in: database)[id] {
-        case .present(let d)?: return d
+    /// The descriptor of the blob a create-only save in `place` collided with: from the conflict's server copy (its
+    /// scalars are there; only its asset has no file), else from a metadata probe of that place.
+    private func serverDescriptor(_ error: any Error, id: UUID, in place: AudioPlace,
+                                  database: CKDatabase) async throws -> AudioDescriptor {
+        if let server = (error as? CKError)?.serverRecord, let d = codec.decode(server).descriptor { return d }
+        switch try await Self.probe([id], in: place, codec: codec, in: database)[id] {
+        case .present(let d, _)?: return d
         // Deleted since the collision: saving again later creates it.
         case .absent?, nil: throw AudioTransferError.retryable(retryAfter: nil)
         // The blob there cannot be read (CloudKit's serverRecordChanged code): the caller confirms and replaces it.
         case .unreadable?: throw AudioTransferError.other(code: CKError.Code.serverRecordChanged.rawValue)
+        }
+    }
+
+    /// One non-atomic delete request; a missing record counts as deleted, and with `zoneMayBeMissing` so does a
+    /// missing zone. A missing answer throws (retryable).
+    static func deleteRecords(_ recordIDs: [CKRecord.ID], op: Op, zoneMayBeMissing: Bool,
+                              in database: CKDatabase) async throws {
+        let configuration = configuration(nil)
+        let group = group(group(for: op), send: .kilobytes, receive: .kilobytes, configuration: configuration)
+        let results: [CKRecord.ID: Result<Void, any Error>]
+        do {
+            results = try await database.configuredWith(configuration: configuration, group: group) { db in
+                try await db.modifyRecords(saving: [], deleting: recordIDs, atomically: false).deleteResults
+            }
+        } catch where zoneMayBeMissing && isZoneGone(error) {
+            return
+        }
+        for recordID in recordIDs {
+            switch results[recordID] {
+            case .success?: continue
+            case .failure(let error)? where code(error) == .unknownItem: continue   // already gone
+            case .failure(let error)? where zoneMayBeMissing && isZoneGone(error): continue
+            case .failure(let error)?: throw error
+            case nil: throw AudioTransferError.retryable(retryAfter: nil)
+            }
         }
     }
 
@@ -445,8 +655,8 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         return configuration
     }
 
-    /// A group with a fixed, non-personal name (`audio-upload`, `audio-download`, `audio-delete`, `audio-list`,
-    /// `audio-probe`, `audio-check`) and the expected transfer sizes.
+    /// A group with a fixed, non-personal name (`audio-zone`, `audio-upload`, `audio-download`, `audio-delete`,
+    /// `audio-list`, `audio-probe`, `audio-check`, and the share transport's) and the expected transfer sizes.
     static func group(_ name: String, send: CKOperationGroup.TransferSize, receive: CKOperationGroup.TransferSize,
                       quantity: Int = 1, configuration: CKOperation.Configuration) -> CKOperationGroup {
         let group = CKOperationGroup()
@@ -465,8 +675,8 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         return ids.filter { seen.insert($0).inserted }
     }
 
-    static func chunks(_ ids: [UUID]) -> [[UUID]] {
-        stride(from: 0, to: ids.count, by: AudioPolicy.batch).map { Array(ids[$0 ..< min($0 + AudioPolicy.batch, ids.count)]) }
+    static func chunks(_ ids: [UUID], size: Int = AudioPolicy.batch) -> [[UUID]] {
+        stride(from: 0, to: ids.count, by: size).map { Array(ids[$0 ..< min($0 + size, ids.count)]) }
     }
 
     static func checkCancelled() throws {
@@ -509,9 +719,17 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         }
     }
 
+    /// "Audio" or "the default zone", for the log.
+    static func name(_ place: AudioPlace) -> String {
+        switch place {
+        case .audio: "Audio"
+        case .legacy: "the default zone"
+        }
+    }
+
     static func name(_ presence: AudioPresence) -> String {
         switch presence {
-        case .present: "present"
+        case .present(_, let place): "present in \(name(place))"
         case .absent: "absent"
         case .unreadable: "unreadable"
         }

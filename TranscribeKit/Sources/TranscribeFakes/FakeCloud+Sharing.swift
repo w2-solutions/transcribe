@@ -16,6 +16,9 @@ extension FakeCloud {
         case ensureZone, ensureShare, shareStatus, setReadOnly, systemHandle, fetchOwned, write, uploadAudio
         case deleteZone, listZones, personExists, invitation, accept, fetchSharedDatabase, fetchSharedZone, probe
         case downloadAudio, fetchAudioScalars, leave, subscribe
+        // Record-level audio shares (`FakeCloud+AudioShares.swift`).
+        case ensureAudioShare, setAudioParticipants, deleteAudioShare, fetchAudioShares, acceptAudioShare
+        case downloadOwnerAudio, leaveAudioShares
     }
 
     /// One participant of a fake share (the owner is implied).
@@ -34,11 +37,13 @@ extension FakeCloud {
         public var publicPermission: SharePermission
         public var participants: [String: FakeShareParticipant]
 
-        /// The share as `ShareStatus` reports it: the owner first, then each participant by account.
+        /// The share as `ShareStatus` reports it: the owner first, then each participant by account, with the account
+        /// as its identity (the owner's is not reported).
         public var status: ShareStatus {
             let owner = ShareParticipantInfo(role: .owner, acceptance: .accepted, permission: .readWrite)
             let others = participants.sorted { $0.key < $1.key }.map {
-                ShareParticipantInfo(role: .privateUser, acceptance: $0.value.acceptance, permission: $0.value.permission)
+                ShareParticipantInfo(role: .privateUser, acceptance: $0.value.acceptance, permission: $0.value.permission,
+                                     identity: ShareParticipantIdentity(userRecordName: $0.key))
             }
             return ShareStatus(url: url, publicPermission: publicPermission, participants: [owner] + others)
         }
@@ -716,7 +721,7 @@ struct FakeShareZone {
 
 /// The fake's change token: which feed, the account's token epoch, the zone's incarnation and the sequence seen.
 struct FakeShareToken: Codable, Equatable {
-    enum Kind: String, Codable { case zone, database }
+    enum Kind: String, Codable { case zone, database, audio }
     var kind: Kind
     var epoch: Int
     var incarnation: Int

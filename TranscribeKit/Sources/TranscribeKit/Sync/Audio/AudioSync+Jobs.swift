@@ -340,7 +340,7 @@ extension AudioSync {
             probed.insert(id)
             clearFailure(id)
             switch answers[id] ?? .absent {
-            case .present(let d):
+            case .present(let d, _):
                 present += 1
                 if rows[id] == nil {
                     insertRow(AudioRowFacts(descriptor: d, marker: .onServer, recordingSeen: true, firstSeenAt: now))
@@ -410,7 +410,7 @@ extension AudioSync {
                 return uploadFailed(id, Self.transferError(error), epoch: e, staged: nil)
             }
         }
-        if case .present(let d)? = presence {
+        if case .present(let d, _)? = presence {
             log.notice("audio upload \(name, privacy: .public): already in iCloud, adopted")
             return await finishUpload(id, d, epoch: e, staged: nil, uploadedHere: false)
         }
@@ -470,7 +470,8 @@ extension AudioSync {
         let outcome: AudioUploadOutcome
         let sent = ContinuousClock.now
         do {
-            outcome = try await transfer.upload(staged, descriptor: descriptor,
+            // M1: still the default zone (`.legacy`); M2 uploads to `Audio` and drops the argument.
+            outcome = try await transfer.upload(staged, descriptor: descriptor, to: .legacy,
                                                 options: AudioTransferOptions(userInitiated: userInitiated,
                                                                               allowsMetered: userInitiated,
                                                                               expectedBytes: descriptor.bytes),
@@ -552,7 +553,7 @@ extension AudioSync {
         let transfer = dependencies.transfer
         let answer = await Task { try? await transfer.probe([id]) }.value
         guard e == epoch, !crashed else { return .endLoop }
-        if case .present(let d)? = answer?[id] {
+        if case .present(let d, _)? = answer?[id] {
             log.notice("audio upload af.\(id.uuidString, privacy: .public): stored before Sync audio went off; writing its marker")
             uploadsThisLaunch[id, default: 0] += 1
             return await finishUpload(id, d, epoch: e, staged: staged, uploadedHere: true)
@@ -603,7 +604,8 @@ extension AudioSync {
         let started = ContinuousClock.now
         let got: AudioDescriptor
         do {
-            got = try await dependencies.transfer.download(id, to: part, options: options, progress: { [weak self] f in
+            // M1: blobs are only in the default zone; M2 downloads from the row's place.
+            got = try await dependencies.transfer.download(id, from: .legacy, to: part, options: options, progress: { [weak self] f in
                 Task { @MainActor in self?.setProgress(id, f, token: token) }
             })
         } catch {

@@ -113,7 +113,8 @@ struct SharingProbeTests {
         #expect(record.recordType == ShareRecordType.audio.rawValue)
         #expect(record.recordID.zoneID.zoneName == SharingProbe.zoneName)
         let keys = Set(record.allKeys()).union(record.encryptedValues.allKeys())
-        #expect(keys == Set(CKShareCodec.kinds(.audio).keys))
+        // Every `SharedAudio` field deployed when the probe was written; `url` (2026-12-05) is in neither environment.
+        #expect(keys == Set(CKShareCodec.kinds(.audio).keys).subtracting([ShareKey.url]))
         for key in keys where !CKShareCodec.isPlain(key, of: .audio) {
             #expect(record.encryptedValues[key] != nil, "\(key) is encrypted, as deployed")
         }

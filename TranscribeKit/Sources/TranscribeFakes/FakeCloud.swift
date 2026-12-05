@@ -11,8 +11,9 @@ import TranscribeKit
 /// - `zoneNotFound`, zone delete and purge, and `encryptedDataReset`
 /// - account switching (each account has its own database)
 /// - quota and network-failure injection, and the 250-record batch limit
-/// - audio blobs (`af.<id>`) per account in the default zone, which no change feed sees, moved only by
-///   `FakeAudioTransfer` (`FakeCloud+Audio.swift`)
+/// - audio blobs (`af.<id>`) per account in two places, the `Audio` zone and the default zone, which no change feed
+///   sees, moved only by `FakeAudioTransfer` (`FakeCloud+Audio.swift`), and the record-level shares of the `Audio`
+///   zone (`as.<id>`, `FakeCloud+AudioShares.swift`), moved only by `FakeShareTransport`
 /// - share zones, shares, participants and each account's shared database (`FakeCloud+Sharing.swift`), moved only by
 ///   `FakeShareTransport`; no `Library` change feed sees them
 public actor FakeCloud {
@@ -56,9 +57,13 @@ public actor FakeCloud {
     /// Record names whose next save fails with `.retryable` once.
     private var retryOnce: Set<String> = []
 
-    // Audio (`FakeCloud+Audio.swift`). The blobs are in each account's default zone: they survive a `Library` zone
-    // delete, go with a purge, and become unreadable after an encrypted-data reset.
-    var audioStore: [String: [UUID: StoredAudio]] = [:]
+    // Audio (`FakeCloud+Audio.swift`). The blobs are in each account's `Audio` zone or default zone, by place: they
+    // survive a `Library` zone delete, go with a purge, and become unreadable after an encrypted-data reset.
+    var audioStore: [String: [AudioPlace: [UUID: StoredAudio]]] = [:]
+    /// The accounts whose `Audio` zone exists.
+    var audioZones: Set<String> = []
+    // Record-level audio shares (`FakeCloud+AudioShares.swift`).
+    var audioShareState = FakeAudioShareState()
     var audioQuota: Int64?
     var audioFailures: [AudioOp: [UUID: AudioTransferError]] = [:]
     var corruptDownloads: Set<UUID> = []
@@ -93,9 +98,10 @@ public actor FakeCloud {
             }
             dbs[account] = db
         }
-        var blobs: [String: [UUID: StoredAudio]] = [:]
+        var blobs: [String: [AudioPlace: [UUID: StoredAudio]]] = [:]
         for (account, stored) in audio {
-            blobs[account] = Dictionary(stored.map { ($0.descriptor.recordingID, $0) }, uniquingKeysWith: { _, b in b })
+            // Scenarios hold audio as earlier builds stored it: in the default zone.
+            blobs[account] = [.legacy: Dictionary(stored.map { ($0.descriptor.recordingID, $0) }, uniquingKeysWith: { _, b in b })]
         }
         for (account, reason) in removed {
             var db = dbs[account] ?? Database()
@@ -105,7 +111,7 @@ public actor FakeCloud {
             db.generation += 1
             db.deletionReason = reason
             dbs[account] = db
-            blobs[account] = Self.audio(blobs[account] ?? [:], afterZoneRemoval: reason)
+            blobs[account] = (blobs[account] ?? [:]).mapValues { Self.audio($0, afterZoneRemoval: reason) }
         }
         databases = dbs
         audioStore = blobs
@@ -118,8 +124,8 @@ public actor FakeCloud {
     public func failOnce(_ recordName: String) { retryOnce.insert(recordName) }
 
     /// Deletes (or purges, or resets the encrypted data of) an account's zone, as another device or iCloud would.
-    /// Audio blobs live in the default zone: `.deleted` keeps them, `.purged` drops them, `.encryptedDataReset`
-    /// makes them unreadable.
+    /// Audio blobs live outside `Library` (in `Audio` and the default zone): `.deleted` keeps them, `.purged` drops
+    /// them (and the `Audio` zone with its shares), `.encryptedDataReset` makes them unreadable.
     public func removeZone(account: String, reason: ZoneDeletionReason) {
         var db = databases[account] ?? Database()
         db.zoneExists = false
@@ -128,7 +134,10 @@ public actor FakeCloud {
         db.generation += 1
         db.deletionReason = reason
         databases[account] = db
-        if let blobs = audioStore[account] { audioStore[account] = Self.audio(blobs, afterZoneRemoval: reason) }
+        if let places = audioStore[account] {
+            audioStore[account] = places.mapValues { Self.audio($0, afterZoneRemoval: reason) }
+        }
+        if reason == .purged { dropAudioZone(account: account) }
     }
 
     /// The current records of an account, by record name (fields only).
@@ -180,6 +189,9 @@ public actor FakeCloud {
         db.changed[id.recordName] = db.seq
         databases[account] = db
     }
+
+    /// The account has a database here (it has synced or been written to).
+    func hasDatabase(_ account: String) -> Bool { databases[account] != nil }
 
     // MARK: Transport API
 

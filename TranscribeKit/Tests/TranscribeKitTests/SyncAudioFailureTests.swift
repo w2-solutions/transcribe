@@ -42,18 +42,21 @@ final class AfterDownloadTransfer: AudioTransfer, @unchecked Sendable {
     func probe(_ ids: [UUID]) async throws -> [UUID: AudioPresence] { try await inner.probe(ids) }
     func probeFully(_ id: UUID) async throws -> AudioPresence { try await inner.probeFully(id) }
     func recordingRecordsExist(_ ids: [UUID]) async throws -> Set<UUID> { try await inner.recordingRecordsExist(ids) }
-    func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
+    func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
                 progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
-        try await inner.upload(file, descriptor: descriptor, options: options, progress: progress)
+        try await inner.upload(file, descriptor: descriptor, to: place, options: options, progress: progress)
     }
-    func download(_ id: UUID, to destination: URL, options: AudioTransferOptions,
+    func download(_ id: UUID, from place: AudioPlace, to destination: URL, options: AudioTransferOptions,
                   progress: @escaping @Sendable (Double) -> Void) async throws -> AudioDescriptor {
-        let d = try await inner.download(id, to: destination, options: options, progress: progress)
+        let d = try await inner.download(id, from: place, to: destination, options: options, progress: progress)
         await afterDownload(id)
         return d
     }
     func delete(_ ids: [UUID]) async throws { try await inner.delete(ids) }
+    func deleteLegacy(_ ids: [UUID]) async throws { try await inner.deleteLegacy(ids) }
     func listAll() async throws -> [AudioListing] { try await inner.listAll() }
+    func ensureAudioZone() async throws { try await inner.ensureAudioZone() }
+    func deleteAudioZone() async throws { try await inner.deleteAudioZone() }
 }
 
 extension AudioScenario {
