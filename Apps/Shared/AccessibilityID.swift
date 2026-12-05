@@ -386,6 +386,24 @@ enum AX {
         static func tab(_ name: String) -> String { "settings.tab.\(name)" }
     }
 
+    /// Settings → Troubleshooting → Sharing test (testers only, temporary: `sharing-status.md`, 2026-12-05).
+    enum SharingProbe {
+        static let row = "sharingProbe.row"
+        static let screen = "sharingProbe.screen"
+        static let done = "sharingProbe.done"
+        static let readPeople = "sharingProbe.readPeople"
+        static let personPicker = "sharingProbe.personPicker"
+        static let shareFiles = "sharingProbe.shareFiles"
+        static let removeFromFiles = "sharingProbe.removeFromFiles"
+        static let storageA = "sharingProbe.storageA"
+        static let storageB = "sharingProbe.storageB"
+        static let cleanUp = "sharingProbe.cleanUp"
+        static let check = "sharingProbe.check"
+        static let log = "sharingProbe.log"
+        static let copyLog = "sharingProbe.copyLog"
+        static let running = "sharingProbe.running"
+    }
+
     /// Settings → Sharing (`sharing-ui.md` "Accessibility identifiers"): the page, Add Person and the person detail; the
     /// share sheet, markers, accepting and the recipient's screens come with M23 to M25.
     enum Sharing {

@@ -1,12 +1,13 @@
 import Foundation
 import OSLog
 
-/// The app's own sync, iCloud, push and audio sync log lines since it was launched, as text for Settings → Copy sync
-/// log. These lines carry record types, record ids, counts, rounded sizes, times and error codes only (never names,
-/// text, voice data, a recording's duration or an audio hash), so the text may go through the normal clipboard,
-/// including to another of the user's devices.
+/// The app's own sync, iCloud, push, audio sync, sharing, summary and device-record log lines since it was launched, as
+/// text for Settings → Copy sync log. These lines carry record types, record ids, zone names, counts, rounded sizes,
+/// times, states and error codes only (never names, titles, text, voice data, a recording's duration or an audio
+/// hash), so the text may go through the normal clipboard, including to another of the user's devices. A line logged
+/// in one of these categories must keep to that (checked for `sharing`, `summary` and `devices` on 2026-12-05).
 nonisolated enum SyncLogExport {
-    static let categories: Set<String> = ["sync", "cloudkit", "push", "audio"]
+    static let categories: Set<String> = ["sync", "cloudkit", "push", "audio", "sharing", "summary", "devices"]
 
     static func text(now: Date = .now) -> String {
         var lines = ["Transcribe sync log, \(platform), \(now.formatted(.iso8601))",

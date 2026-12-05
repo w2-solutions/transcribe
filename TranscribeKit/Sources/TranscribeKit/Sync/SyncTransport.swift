@@ -44,6 +44,9 @@ public enum SyncEvent: Sendable {
     case fetchFinished
     case sent(saved: [SyncRecord], deleted: [SyncRecordID], failures: [SendFailure])
     case zoneDeleted(ZoneDeletionReason)         // .deleted, .purged, .encryptedDataReset
+    /// The engine saw these share zones (`Share-<person id>`) of the private database change: the share owner reads
+    /// their participants sooner (`ShareOwnerCoordinator.shareZonesChanged`).
+    case shareZonesChanged([String])
 }
 
 public enum SendFailure: Sendable, Equatable {

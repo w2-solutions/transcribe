@@ -513,6 +513,9 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
 
         case .fetchedDatabaseChanges(let changes):
             log.notice("Engine fetched database changes: \(changes.modifications.count, privacy: .public) zones changed, \(changes.deletions.count, privacy: .public) deleted")
+            // A person added to or accepting a share changes its zone: the share owner reads its participants sooner.
+            let shareZones = changes.modifications.map(\.zoneID.zoneName).filter(ShareZoneName.isShareZone)
+            if !shareZones.isEmpty { await deliver(.shareZonesChanged(shareZones)) }
             for deletion in changes.deletions where deletion.zoneID == codec.zoneID && zoneDeletion.engineReports() {
                 let reason: ZoneDeletionReason
                 switch deletion.reason {

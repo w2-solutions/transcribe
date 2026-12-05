@@ -409,6 +409,88 @@ extension SyncSuites {
             #expect(await f.cloud.share(owner: F.account, zoneName: f.zone) != nil)
         }
 
+        // MARK: The sharing test (temporary, `sharing-status.md` 2026-12-05)
+
+        /// The sharing test's names: `SharingProbe.zoneName` and `.pointerName` (pinned in `SharingProbeTests`).
+        static let probeZone = "Probe-Audio"
+        static let probePointer = "probe.pointer"
+        static let probePointerFields: [String: ShareValue] = [
+            ShareKey.senderName: .string("{\"items\":[{\"added\":true,\"method\":\"uid\",\"root\":\"probe.uid.1\"}],\"v\":1}"),
+            ShareKey.contentHash: .string("probe"), ShareKey.writer: .string("probe"), ShareKey.pv: .int(1),
+            ShareKey.sv: .int(1),
+        ]
+
+        /// The sharing test's `probe.pointer` (a `ShareInfo` in the person's zone) is never taken into either owner
+        /// device's cache, rewritten, deleted, counted as contested or held, from a token or from nil; and it makes no
+        /// pass write anything.
+        @Test func theSharingTestPointerIsNeverTouched() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try await shareWork(f)
+            await f.cloud.injectShareRecord(owner: F.account, zoneName: f.zone, name: Self.probePointer,
+                                            type: ShareRecordType.info.rawValue, fields: Self.probePointerFields)
+            let seq = await f.sequence()
+            let writes = await f.writes(f.a) + f.writes(f.b)
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(await f.sequence() == seq, "the pointer made no pass write")
+            #expect(await f.writes(f.a) + f.writes(f.b) == writes)
+
+            // The owner's own rename and removal: written and deleted, never the pointer.
+            try f.a.store.rename(id: f.r1, title: "Renamed")
+            try f.a.store.removeTag(f.work, fromRecordings: [f.r2])
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), Self.probePointer])
+            #expect(await f.record(Self.probePointer)?.fields == Self.probePointerFields)
+            #expect(await f.record(Self.probePointer)?.type == ShareRecordType.info.rawValue)
+
+            // B reads the zone again from nil (a complete fetch, the server's truth): still left alone.
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            try f.b.sharingStore!.updateOwnedZone(scope, zoneName: f.zone) { $0.token = nil }
+            await f.b.relaunch()
+            await f.settleSharing()
+            #expect(await f.record(Self.probePointer)?.fields == Self.probePointerFields)
+            for d in f.devices {
+                let cached = try d.sharingStore!.ownedCopies(scope, zoneName: f.zone).map(\.recordName)
+                #expect(!cached.contains(Self.probePointer), "\(d.name)")
+                #expect(cached.allSatisfy { ShareRecordName($0) != nil }, "\(d.name)")
+                #expect(d.sharing.heldRemovals.isEmpty, "\(d.name)")
+            }
+            #expect(try f.contested(f.a, Self.probePointer) == 0)
+            #expect(try f.contested(f.b, Self.probePointer) == 0)
+
+            // Deleted by the test's clean-up: nothing follows on either device.
+            await f.cloud.injectShareDelete(owner: F.account, zoneName: f.zone, name: Self.probePointer)
+            let afterDelete = await f.sequence()
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1)])
+            #expect(await f.sequence() == afterDelete)
+        }
+
+        /// The sharing test's own zone is never a share zone: never listed, swept or deleted by Remove iCloud Copy.
+        @Test func theSharingTestZoneIsNeverListedSweptOrRemoved() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            let transport = try #require(f.a.shareTransport)
+            try await transport.ensureZone(Self.probeZone)
+            await f.cloud.injectShareRecord(owner: F.account, zoneName: Self.probeZone, name: "probe.uid.1",
+                                            type: ShareRecordType.audio.rawValue, fields: [ShareKey.sv: .int(1)])
+            #expect(try await transport.listOwnedShareZones().map(\.zoneName) == [f.zone])
+
+            // The sweep, due, long after, with nobody here: the test zone stays (Sam's stays too: on the server).
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            f.clock.advance(25 * 3600)
+            f.a.settings.shareOwnerLastSweep = nil
+            await f.a.sharing.sweepIfDue(scope, people: [], epoch: f.a.sharing.epoch)
+            #expect(Set(await f.cloud.shareZoneNames(owner: F.account)) == [f.zone, Self.probeZone])
+
+            // Remove iCloud Copy deletes every share zone, and leaves the test zone for the test's own clean-up.
+            try await f.a.sync.disable(removeCloudCopy: true)
+            #expect(await f.cloud.shareZoneNames(owner: F.account) == [Self.probeZone])
+            #expect(await f.cloud.shareRecords(owner: F.account, zoneName: Self.probeZone)?["probe.uid.1"] != nil)
+        }
+
         // MARK: Two devices, stale and skewed
 
         @Test func aStaleDeviceNeverRecreatesARemovedCopy() async throws {
@@ -663,6 +745,125 @@ extension SyncSuites {
             try await f.invite()
             await f.settleSharing()
             #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Not sent"))
+        }
+
+        // MARK: Participants after the system UI (first real use, 2026-12-05)
+
+        final class Count: Sendable {
+            let value = Mutex(0)
+            var now: Int { value.withLock { $0 } }
+        }
+
+        /// Counts the share-status reads of the zone that reach the cloud (with `bSharing: false`, A's only).
+        func countStatusReads(_ f: OwnerFixture) async -> Count {
+            let reads = Count()
+            let zone = f.zone
+            await f.cloud.setShareHook { op, name in
+                if op == .shareStatus, name == zone { reads.value.withLock { $0 += 1 } }
+            }
+            return reads
+        }
+
+        /// The system UI added the person but reported no save (the iPhone) or an error (the Mac): the next pass reads
+        /// the participants and writes the copies, with no clock moved (before: only after 10 minutes).
+        @Test(arguments: [InviteOutcome.cancelled, .failed])
+        func aPersonAddedInTheSystemUIGetsCopiesWhateverItReported(_ outcome: InviteOutcome) async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .transcript)
+            await f.settleSharing()
+            _ = try await f.a.sharing.prepareInvite(personID: f.sam)
+            await f.cloud.invite(owner: F.account, zoneName: f.zone, participant: F.recipient)
+            f.a.sharing.inviteFinished(personID: f.sam, outcome: outcome)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
+            #expect(f.a.sharing.personStatus(personID: f.sam) == .invited)
+        }
+
+        /// A person added a little after the UI closed gets the copies within the short interval, and their
+        /// acceptance shows as quickly; the interval is short only within an hour of the invitation.
+        @Test func aPersonAddedAfterTheUIClosedGetsCopiesWithinTheShortInterval() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .transcript)
+            await f.settleSharing()
+            _ = try await f.a.sharing.prepareInvite(personID: f.sam)
+            f.a.sharing.inviteFinished(personID: f.sam, outcome: .cancelled)
+            await f.settleSharing()
+            #expect(await f.names() == [], "nobody on the share yet")
+
+            await f.cloud.invite(owner: F.account, zoneName: f.zone, participant: F.recipient)
+            f.clock.advance(ShareOwnerCoordinator.participantsIntervalWhileWaiting / 2)
+            await f.settleSharing()
+            #expect(await f.names() == [], "not read again before the short interval")
+            f.clock.advance(ShareOwnerCoordinator.participantsIntervalWhileWaiting / 2 + 1)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
+            #expect(f.a.sharing.personStatus(personID: f.sam) == .invited)
+
+            await f.cloud.acceptShare(participant: F.recipient, owner: F.account, zoneName: f.zone)
+            f.clock.advance(ShareOwnerCoordinator.participantsIntervalWhileWaiting + 1)
+            await f.settleSharing()
+            #expect(f.a.sharing.personStatus(personID: f.sam) == .accepted, "Invited turns Accepted within the interval")
+        }
+
+        @Test func theShortIntervalEndsAnHourAfterTheInvitation() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .transcript)
+            await f.settleSharing()
+            _ = try await f.a.sharing.prepareInvite(personID: f.sam)
+            f.a.sharing.inviteFinished(personID: f.sam, outcome: .cancelled)
+            await f.settleSharing()
+            f.clock.advance(ShareOwnerCoordinator.inviteWatchWindow + 1)
+            await f.settleSharing()   // read again (over 10 minutes old)
+            let reads = await countStatusReads(f)
+            await f.cloud.invite(owner: F.account, zoneName: f.zone, participant: F.recipient)
+            f.clock.advance(ShareOwnerCoordinator.participantsIntervalWhileWaiting + 1)
+            await f.settleSharing()
+            #expect(reads.now == 0)
+            #expect(await f.names() == [], "an hour after the invitation, back to every 10 minutes")
+            f.clock.advance(ShareOwnerCoordinator.participantsInterval)
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
+        }
+
+        /// A person whose share has an accepted participant is read no more often than before: not after the short
+        /// interval, not when the engine says the zone changed (this device's own writes change it), and again after
+        /// 10 minutes.
+        @Test func anAcceptedShareIsNotReadMoreOftenThanBefore() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            #expect(f.a.sharing.personStatus(personID: f.sam) == .accepted)
+            let reads = await countStatusReads(f)
+            f.clock.advance(ShareOwnerCoordinator.participantsIntervalWhileWaiting + 1)
+            await f.a.sync.handle(.shareZonesChanged([f.zone]))
+            try f.a.store.rename(id: f.r1, title: "Renamed")
+            await f.settleSharing()
+            #expect(await f.record(f.xr(f.r1))?.fields[ShareKey.title] == .string("Renamed"))
+            #expect(reads.now == 0)
+            f.clock.advance(ShareOwnerCoordinator.participantsInterval)
+            await f.settleSharing()
+            #expect(reads.now == 1)
+        }
+
+        /// The engine saw the person's zone change (a participant added): the participants are read at the next pass
+        /// with no clock moved. Other zones' names are ignored.
+        @Test func aShareZoneChangeReadsTheParticipantsAtTheNextPass() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .transcript)
+            await f.settleSharing()
+            _ = try await f.a.sharing.prepareInvite(personID: f.sam)
+            f.a.sharing.inviteFinished(personID: f.sam, outcome: .cancelled)
+            await f.settleSharing()
+            await f.cloud.invite(owner: F.account, zoneName: f.zone, participant: F.recipient)
+            await f.settleSharing()
+            #expect(await f.names() == [])
+            await f.a.sync.handle(.shareZonesChanged(["Library", "Share-not-a-uuid", f.zone]))
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), f.xr(f.r2)])
         }
 
         // MARK: Failures
