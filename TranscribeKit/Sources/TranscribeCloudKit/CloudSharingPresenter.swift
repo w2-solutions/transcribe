@@ -1,5 +1,6 @@
 import CloudKit
 import Foundation
+import os
 import TranscribeKit
 #if os(iOS)
 import UIKit
@@ -15,10 +16,15 @@ import AppKit
 /// - macOS: `NSSharingService(named: .cloudSharing)` with an `NSItemProvider` holding the share
 ///   (`registerCKShare(_:container:allowedSharingOptions:)`: specified recipients only, read-only).
 /// - The outcome: `stoppedSharing` if the owner stopped sharing, else `saved` if the share was saved (people added or
-///   changed), else `failed` if a save failed, else `cancelled`. A handle without a `CKShare` (a fake) is `failed`:
-///   UI-test runs with a fake sharing scenario use an in-app sheet instead (`sharing-ui.md`).
-/// - Logs nothing: participants and links are personal.
+///   changed), else `failed` if a save failed, else `cancelled` (also when the UI ended with the user's cancel,
+///   `NSCocoaErrorDomain` / `NSUserCancelledError`). A handle without a `CKShare` (a fake) is `failed`: UI-test runs
+///   with a fake sharing scenario use an in-app sheet instead (`sharing-ui.md`). The owner reads the participants
+///   after any outcome but Stop Sharing, since the UI can add a person and report no save or an error.
+/// - Logs only an error's domain and code (and its underlying error's), category `sharing`: never its description,
+///   participants or links, which are personal.
 @MainActor public final class CloudSharingPresenter {
+    nonisolated static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "sharing")
+
     public nonisolated let containerIdentifier: String
     /// The delegates of presentations still open (the system holds them weakly).
     private var open: [ObjectIdentifier: AnyObject] = [:]
@@ -32,6 +38,25 @@ import AppKit
         if stopped { return .stoppedSharing }
         if saved { return .saved }
         return failed ? .failed : .cancelled
+    }
+
+    /// The outcome from what the UI reported, with the error it ended with: the user's cancel is no failure.
+    nonisolated static func outcomeAtEnd(saved: Bool, stopped: Bool, error: (any Error)?) -> InviteOutcome {
+        outcome(saved: saved, stopped: stopped, failed: error.map { !isUserCancel($0) } ?? false)
+    }
+
+    /// The error is the user cancelling (`NSCocoaErrorDomain` / `NSUserCancelledError`).
+    nonisolated static func isUserCancel(_ error: any Error) -> Bool {
+        let e = error as NSError
+        return e.domain == NSCocoaErrorDomain && e.code == NSUserCancelledError
+    }
+
+    /// What may be logged of an error: its domain and code, and its underlying error's; never its description.
+    nonisolated static func logCode(_ error: any Error) -> String {
+        let e = error as NSError
+        var out = "\(e.domain) \(e.code)"
+        if let under = e.userInfo[NSUnderlyingErrorKey] as? NSError { out += " (underlying \(under.domain) \(under.code))" }
+        return out
     }
 
     /// Whether a controller whose view just disappeared has left for good (so the wait ends): it is being dismissed,
@@ -95,7 +120,8 @@ import AppKit
         var finish: ((InviteOutcome) -> Void)?
 
         func cloudSharingController(_ csc: UICloudSharingController, failedToSaveShareWithError error: any Error) {
-            failed = true
+            CloudSharingPresenter.log.notice("sharing UI: saving the share failed: \(CloudSharingPresenter.logCode(error), privacy: .public)")
+            if !CloudSharingPresenter.isUserCancel(error) { failed = true }
         }
         func itemTitle(for csc: UICloudSharingController) -> String? { CKShareCodec.shareTitle }
         func cloudSharingControllerDidSaveShare(_ csc: UICloudSharingController) { saved = true }
@@ -156,9 +182,12 @@ import AppKit
         init(anchor: NSView?) { self.anchor = anchor }
 
         func sharingService(_ sharingService: NSSharingService, didCompleteForItems items: [Any], error: (any Error)?) {
+            if let error {
+                CloudSharingPresenter.log.notice("sharing UI: ended with an error: \(CloudSharingPresenter.logCode(error), privacy: .public)")
+            }
             let finish = self.finish
             self.finish = nil
-            finish?(CloudSharingPresenter.outcome(saved: saved, stopped: stopped, failed: error != nil))
+            finish?(CloudSharingPresenter.outcomeAtEnd(saved: saved, stopped: stopped, error: error))
         }
 
         func options(for cloudKitSharingService: NSSharingService, share provider: NSItemProvider) -> NSSharingService.CloudKitOptions {

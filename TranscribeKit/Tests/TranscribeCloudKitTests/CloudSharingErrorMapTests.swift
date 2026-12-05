@@ -134,6 +134,26 @@ struct CloudSharingErrorMapTests {
         #expect(outcome(false, false, false) == .cancelled)
     }
 
+    /// The Mac's `didCompleteForItems` error: the user's cancel is `.cancelled`, any other error `.failed`, a save or
+    /// Stop Sharing wins over either; the log line holds the domain and code only (2026-12-05).
+    @Test func theUsersCancelIsNoFailure() {
+        let cancel = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError,
+                             userInfo: [NSLocalizedDescriptionKey: "Sam Person"])
+        let other = NSError(domain: CKError.errorDomain, code: CKError.Code.networkFailure.rawValue,
+                            userInfo: [NSLocalizedDescriptionKey: "Sam Person",
+                                       NSUnderlyingErrorKey: NSError(domain: NSURLErrorDomain, code: -1009)])
+        #expect(CloudSharingPresenter.isUserCancel(cancel))
+        #expect(!CloudSharingPresenter.isUserCancel(other))
+        #expect(CloudSharingPresenter.outcomeAtEnd(saved: false, stopped: false, error: cancel) == .cancelled)
+        #expect(CloudSharingPresenter.outcomeAtEnd(saved: false, stopped: false, error: other) == .failed)
+        #expect(CloudSharingPresenter.outcomeAtEnd(saved: false, stopped: false, error: nil) == .cancelled)
+        #expect(CloudSharingPresenter.outcomeAtEnd(saved: true, stopped: false, error: other) == .saved)
+        #expect(CloudSharingPresenter.outcomeAtEnd(saved: false, stopped: true, error: cancel) == .stoppedSharing)
+        let line = CloudSharingPresenter.logCode(other)
+        #expect(line == "\(CKError.errorDomain) \(CKError.Code.networkFailure.rawValue) (underlying \(NSURLErrorDomain) -1009)")
+        #expect(!line.contains("Sam"))
+    }
+
     /// The iOS controller's wait ends whenever it has left for good, never while a sheet it presented covers it.
     @Test func theSharingControllerIsGoneOnlyWhenNoLongerPresented() {
         let gone = CloudSharingPresenter.isGone

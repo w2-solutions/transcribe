@@ -49,8 +49,20 @@ public final class ShareOwnerCoordinator {
     /// Waits before a pass after a retryable failure, one per failure in a row; the last repeats.
     @ObservationIgnored public var retryDelays: [Duration] = [.seconds(3), .seconds(15), .seconds(60), .seconds(300)]
 
-    /// Participants are read again at most this often (and at once after an invite was saved, or when asked).
+    /// Participants are read again at most this often (and at once after the system sharing UI closed, whatever it
+    /// reported, after the engine saw the zone change while nobody had accepted, or when asked).
     static let participantsInterval: TimeInterval = 600
+    /// How often they are read instead while nobody has accepted the person's share yet (nobody but the owner on it, or
+    /// only a pending invitee), within `inviteWatchWindow` of this device's last invitation for the person. The system
+    /// sharing UI does not reliably report a save (first real use, 2026-12-05: the iPhone reported none and the Mac an
+    /// error, though the person was added), and a person can be added after it closed, so copies must not wait for
+    /// `participantsInterval`; a quick read also turns "Invited" into "Accepted" soon after the invitee accepts. Passes
+    /// run with every settled sync round, so in front (the iPhone's 60 s check; the Mac's runs whenever sync runs) the
+    /// read comes within about a minute.
+    static let participantsIntervalWhileWaiting: TimeInterval = 30
+    /// How long after this device's last invitation for a person (`prepareInvite`, `inviteFinished`) the shorter
+    /// interval may apply: bounded, so a share nobody is ever added to is not read every minute for good.
+    static let inviteWatchWindow: TimeInterval = 3600
     /// A removal this device's user did not cause waits this long before it is checked again (then held).
     static let remoteRemovalWait: TimeInterval = 600
     /// The sweep runs at most this often, and never deletes a zone younger than `sweepMinimumAge`.
@@ -106,6 +118,8 @@ public final class ShareOwnerCoordinator {
     @ObservationIgnored var waitingLocal: [UUID: Set<ShareRecordName>] = [:]
     /// People whose participants are read at the next pass whatever their age.
     @ObservationIgnored var participantsDue: Set<UUID> = []
+    /// When this device last opened or closed the system sharing UI for each person (`participantsReadInterval`).
+    @ObservationIgnored var lastInviteAt: [UUID: Date] = [:]
     /// Shared audio uploads that failed, in a row, and when the next try may run, by recording.
     @ObservationIgnored var audioFailures: [UUID: Int] = [:]
     @ObservationIgnored var audioRetryAt: [UUID: Date] = [:]
@@ -292,6 +306,7 @@ public final class ShareOwnerCoordinator {
         kept = [:]
         waitingLocal = [:]
         participantsDue = []
+        lastInviteAt = [:]
         audioFailures = [:]
         audioRetryAt = [:]
         retryAttempt = 0
@@ -314,18 +329,22 @@ public final class ShareOwnerCoordinator {
         try await transport.ensureZone(zone)
         let status = try await transport.ensureZoneShare(zone)
         try recordParticipants(scope, zone: zone, status: status)
+        lastInviteAt[personID] = clock.now
         log.notice("share \(zone, privacy: .public): invitation prepared")
         return try await transport.systemShareHandle(zone)
     }
 
-    /// What the system sharing UI reported for the person's invitation.
+    /// What the system sharing UI reported for the person's invitation. Whatever it reported short of Stop Sharing, the
+    /// participants are read at the next pass and one runs: the UI can add a person and report no save (the iPhone)
+    /// or an error (the Mac), as on the first real use (2026-12-05), and copies go only once someone is on the share.
     public func inviteFinished(personID: UUID, outcome: InviteOutcome) {
         let zone = ShareZoneName.zoneName(personID: personID)
         log.notice("share \(zone, privacy: .public): invitation \(outcome.rawValue, privacy: .public)")
         switch outcome {
-        case .saved:
+        case .saved, .cancelled, .failed:
             // Read the participants at the next pass, also after a relaunch (a pass may not run before it).
             participantsDue.insert(personID)
+            lastInviteAt[personID] = clock.now
             if let scope { try? sharingStore.updateOwnedZone(scope, zoneName: zone) { $0.participantsCheckedAt = nil } }
             pump()
         case .stoppedSharing:
@@ -337,8 +356,20 @@ public final class ShareOwnerCoordinator {
                 $0.participantsCheckedAt = clock.now
             }
             revision += 1
-        case .cancelled, .failed:
-            break
+        }
+    }
+
+    /// The engine saw these zones of the private database change (`SyncEvent.shareZonesChanged`): a person added to
+    /// or accepting a share changes its zone. The participants of each share zone nobody has accepted yet (as this
+    /// device last saw it) are read at the next pass; the round the fetch ends starts one. Zones with an accepted
+    /// participant keep `participantsInterval`, so this device's own writes there cost no extra read.
+    func shareZonesChanged(_ zoneNames: [String]) {
+        guard let scope else { return }
+        for name in zoneNames {
+            guard let person = ShareZoneName.personID(zoneName: name) else { continue }
+            let row = try? sharingStore.ownedZone(scope, zoneName: name)
+            guard (OwnedShareParticipants.read(row?.participantsData)?.accepted ?? 0) == 0 else { continue }
+            participantsDue.insert(person)
         }
     }
 

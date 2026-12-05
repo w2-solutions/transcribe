@@ -242,14 +242,14 @@ extension ShareOwnerCoordinator {
     // MARK: Steps 1 and 2: the share and its participants
 
     /// Whether copies may be written to the person's zone: a share exists here (invited from some owner device),
-    /// participants read at most every 10 minutes (read-write ones set read-only), not changed outside Transcribe,
-    /// someone besides the owner in it, and no quota pause.
+    /// participants read when due (`participantsReadInterval`; read-write ones set read-only), not changed outside
+    /// Transcribe, someone besides the owner in it, and no quota pause.
     func zoneIsReady(_ projection: ShareZoneProjection, scope: SharingScope, epoch e: Int) async -> Bool {
         let zone = projection.zoneName, person = projection.personID
         let row = try? sharingStore.ownedZone(scope, zoneName: zone)
         let checked = row?.participantsCheckedAt
         let due = participantsDue.contains(person) || checked == nil
-            || clock.now.timeIntervalSince(checked ?? .distantPast) >= Self.participantsInterval
+            || clock.now.timeIntervalSince(checked ?? .distantPast) >= participantsReadInterval(person, row: row)
         if due {
             do {
                 let status = try await transport.shareStatus(zone)
@@ -261,6 +261,8 @@ extension ShareOwnerCoordinator {
                         guard alive(e) else { return false }
                         log.notice("share \(zone, privacy: .public): a participant was set read-only")
                     }
+                    let read = OwnedShareParticipants(status)
+                    log.notice("share \(zone, privacy: .public): participants read, \(read.others, privacy: .public) besides the owner, \(read.accepted, privacy: .public) accepted")
                     try recordParticipants(scope, zone: zone, status: status)
                 } else {
                     try markNotShared(scope, zone: zone)
@@ -284,6 +286,17 @@ extension ShareOwnerCoordinator {
         guard OwnedShareParticipants.read(current.participantsData)?.hasOthers == true else { return false }
         if let until = current.quotaBlockedUntil, until > clock.now { return false }
         return true
+    }
+
+    /// How old the person's cached participants may be before a pass reads them again: `participantsIntervalWhileWaiting`
+    /// while their share exists, is not changed outside Transcribe, nobody has accepted it yet, and this device opened
+    /// or closed the system sharing UI for them within `inviteWatchWindow`; else `participantsInterval`.
+    func participantsReadInterval(_ person: UUID, row: OwnedZone?) -> TimeInterval {
+        guard let row, row.shareExists, row.problem == nil,
+              let invited = lastInviteAt[person], clock.now.timeIntervalSince(invited) < Self.inviteWatchWindow,
+              (OwnedShareParticipants.read(row.participantsData)?.accepted ?? 0) == 0
+        else { return Self.participantsInterval }
+        return Self.participantsIntervalWhileWaiting
     }
 
     func markNotShared(_ scope: SharingScope, zone: String) throws {

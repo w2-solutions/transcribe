@@ -1115,6 +1115,9 @@ public final class SyncCoordinator {
         case .sent(let saved, let deleted, let failures):
             guard running else { return }
             await handleSent(saved, deleted, failures)
+        case .shareZonesChanged(let zoneNames):
+            guard running else { return }
+            sharing?.shareZonesChanged(zoneNames)
         case .zoneDeleted(let reason):
             guard running else { return }
             // Blobs uploaded here whose markers never reached the server, and the upload in flight (its blob may be
