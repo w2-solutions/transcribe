@@ -197,8 +197,7 @@ final class FakeDevice {
             sharingStore.launchCleanUp(paths: paths)
             self.shareTransport = shareTransport
             self.sharingStore = sharingStore
-            share = ShareDependencies(transport: shareTransport, store: sharingStore, encoder: encoder,
-                                      conditions: conditions, platform: platform)
+            share = ShareDependencies(transport: shareTransport, store: sharingStore, conditions: conditions)
         }
         if audioOn || share != nil {
             var audio: AudioSyncDependencies?

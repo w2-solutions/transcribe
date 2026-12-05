@@ -74,8 +74,8 @@ extension SharedWithMeCoordinator {
         var toFetch: [SharedZoneID] = []
         func want(_ zone: SharedZoneID) { if !toFetch.contains(zone) { toFetch.append(zone) } }
 
-        // Only `Share-` zones are senders: any other zone the shared database lists (a tester's `Probe-Audio`, whose
-        // record-level shares a sharing test accepts; `sharing-status.md`, 2026-12-05) is never fetched, probed or removed.
+        // Only `Share-` zones are senders: any other zone the shared database lists (an owner's `Audio` zone, listed once
+        // this account accepted one of its audio shares) is never fetched, probed or removed.
         for deletion in changes.deleted where ShareZoneName.isShareZone(deletion.zone.zoneName) {
             if deletion.reason.removes {
                 do { try removeSender(scope, zone: deletion.zone, reason: deletion.reason.rawValue) } catch {
