@@ -1203,10 +1203,29 @@ extension AudioSync {
                 }
                 save()
             }
-            // A default-zone blob with a twin in `Audio` (a move stopped before its last step): its copy goes.
+            // A default-zone blob with a twin in `Audio` (a move stopped before its last step): its copy goes only
+            // once a probe confirms the `Audio` copy readable and the marker's bytes (size and sha256). An unreadable
+            // or different `Audio` copy, or no marker known here, leaves both.
             let inAudio = Set(listing.filter { $0.place == .audio }.map(\.recordingID))
-            let twins = Set(listing.filter { $0.place == .legacy && inAudio.contains($0.recordingID) }.map(\.recordingID))
+            let listedTwins = Set(listing.filter { $0.place == .legacy && inAudio.contains($0.recordingID) }.map(\.recordingID))
                 .subtracting(orphans).sorted { $0.uuidString < $1.uuidString }
+            var twins: [UUID] = []
+            start = 0
+            while start < listedTwins.count {
+                let chunk = Array(listedTwins[start..<min(start + AudioPolicy.batch, listedTwins.count)])
+                let answers = try await transfer.probe(chunk)
+                guard alive(e) else { return .endLoop }
+                let rows = audioRows(chunk)
+                twins += chunk.filter { id in
+                    guard case .present(let d, .audio)? = answers[id], let marker = rows[id]?.audioFacts?.descriptor
+                    else { return false }
+                    return d.bytes == marker.bytes && d.sha256 == marker.sha256
+                }
+                start += AudioPolicy.batch
+            }
+            if twins.count < listedTwins.count {
+                log.notice("audio sweep: \(listedTwins.count - twins.count, privacy: .public) default-zone copies kept: their Audio copy is unreadable, differs or has no marker here")
+            }
             start = 0
             while start < twins.count {
                 try await transfer.deleteLegacy(Array(twins[start..<min(start + AudioPolicy.batch, twins.count)]))

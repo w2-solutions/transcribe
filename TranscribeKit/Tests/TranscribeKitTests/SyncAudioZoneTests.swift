@@ -207,6 +207,37 @@ extension SyncSuites {
             #expect(await marker(cloud, id) == markerBefore)
         }
 
+        @Test func theSweepKeepsADefaultBlobWhoseAudioTwinIsUnreadableOrDifferent() async throws {
+            let (cloud, clock, a, _) = try await S.pair()
+            defer { a.cleanup() }
+            let unreadable = try a.record([], audioSeconds: 2)
+            let different = try a.record([], audioSeconds: 2)
+            let matching = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            // Each has a default-zone twin with the marker's bytes, as a move stopped before its last step leaves.
+            for id in [unreadable, different, matching] {
+                let blob = try #require(await cloud.audio(account: account, place: .audio)[id])
+                await cloud.injectAudio(account: account, blob.descriptor, data: blob.data, created: blob.created,
+                                        place: .legacy)
+            }
+            await cloud.setAudioUnreadable(account: account, unreadable, place: .audio)
+            let other = Data("other bytes".utf8)
+            var otherDescriptor = try #require(await cloud.audio(account: account, place: .audio)[different]).descriptor
+            otherDescriptor.sha256 = String(repeating: "f", count: 64)
+            otherDescriptor.bytes = Int64(other.count)
+            await cloud.injectAudio(account: account, otherDescriptor, data: other, created: clock.date, place: .audio)
+            clock.advance(AudioPolicy.sweepInterval + 1)
+            await a.sync.syncNow()
+            await settleAudio([a])
+            #expect(await a.transfer?.listings == 1)
+            let legacy = await cloud.audio(account: account, place: .legacy)
+            #expect(legacy[unreadable] != nil, "an unreadable Audio twin never costs the default-zone copy")
+            #expect(legacy[different] != nil, "an Audio twin with other bytes never costs the default-zone copy")
+            #expect(legacy[matching] == nil, "a confirmed twin's default-zone copy goes")
+            #expect(await cloud.audio(account: account, place: .audio)[matching] != nil)
+        }
+
         // MARK: G. Downloads across both places
 
         @Test func aDownloadThatMeetsAMoveFindsTheAudioZoneAndDeletesNothing() async throws {

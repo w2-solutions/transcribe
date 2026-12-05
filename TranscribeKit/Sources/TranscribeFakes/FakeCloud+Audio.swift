@@ -54,6 +54,11 @@ extension FakeCloud {
             StoredAudio(descriptor: descriptor, data: data, created: created)
     }
 
+    /// Makes one stored blob's encrypted fields unreadable (in one place only), as an encrypted-data reset would.
+    public func setAudioUnreadable(account: String, _ id: UUID, place: AudioPlace) {
+        audioStore[account]?[place]?[id]?.unreadable = true
+    }
+
     /// Whether the account's `Audio` zone exists.
     public func audioZoneExists(account: String) -> Bool { audioZones.contains(account) }
 
