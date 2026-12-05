@@ -22,10 +22,10 @@ struct CloudKitAudioTransferTests {
             await #expect(throws: AudioTransferError.noAccount) { try await transfer.probe([id]) }
             await #expect(throws: AudioTransferError.noAccount) { try await transfer.probeFully(id) }
             await #expect(throws: AudioTransferError.noAccount) { try await transfer.recordingRecordsExist([id]) }
+            await #expect(throws: AudioTransferError.noAccount) {
+                try await transfer.upload(file, descriptor: descriptor, options: options) { _ in }
+            }
             for place in AudioPlace.allCases {
-                await #expect(throws: AudioTransferError.noAccount) {
-                    try await transfer.upload(file, descriptor: descriptor, to: place, options: options) { _ in }
-                }
                 await #expect(throws: AudioTransferError.noAccount) {
                     try await transfer.download(id, from: place, to: file, options: options) { _ in }
                 }

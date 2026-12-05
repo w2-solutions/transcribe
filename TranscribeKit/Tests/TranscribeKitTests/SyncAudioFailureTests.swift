@@ -42,9 +42,9 @@ final class AfterDownloadTransfer: AudioTransfer, @unchecked Sendable {
     func probe(_ ids: [UUID]) async throws -> [UUID: AudioPresence] { try await inner.probe(ids) }
     func probeFully(_ id: UUID) async throws -> AudioPresence { try await inner.probeFully(id) }
     func recordingRecordsExist(_ ids: [UUID]) async throws -> Set<UUID> { try await inner.recordingRecordsExist(ids) }
-    func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
+    func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
                 progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
-        try await inner.upload(file, descriptor: descriptor, to: place, options: options, progress: progress)
+        try await inner.upload(file, descriptor: descriptor, options: options, progress: progress)
     }
     func download(_ id: UUID, from place: AudioPlace, to destination: URL, options: AudioTransferOptions,
                   progress: @escaping @Sendable (Double) -> Void) async throws -> AudioDescriptor {

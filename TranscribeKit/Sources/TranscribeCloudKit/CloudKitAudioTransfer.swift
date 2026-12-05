@@ -186,8 +186,10 @@ public actor CloudKitAudioTransfer: AudioTransfer {
         }
     }
 
-    public func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
+    public func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
+        // Every upload goes to `Audio`: the default zone is only read, moved from and deleted.
+        let place = AudioPlace.audio
         let database = try openDatabase()
         try Self.checkCancelled()
         let record = codec.encode(descriptor, file: file, in: place)

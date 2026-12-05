@@ -83,6 +83,14 @@ public actor FakeAudioTransfer: AudioTransfer {
         return try answer.get()
     }
 
+    /// Every upload of audio sync goes to `Audio`.
+    public func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
+                       progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
+        try await upload(file, descriptor: descriptor, to: .audio, options: options, progress: progress)
+    }
+
+    /// Tests only (not part of `AudioTransfer`): an upload to either place, as an earlier build stored audio in the
+    /// default zone.
     public func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
         let id = descriptor.recordingID

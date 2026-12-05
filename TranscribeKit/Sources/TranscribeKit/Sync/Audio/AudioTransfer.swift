@@ -17,10 +17,10 @@ public protocol AudioTransfer: AnyObject, Sendable {
     /// Which of `ids` have a `rec.<id>` record in the `Library` zone (metadata only, `desiredKeys = []`, ≤ 200 per
     /// request; per-record `unknownItem` = absent). Throws `.zoneMissing` when the zone is gone. Used only by the sweep.
     func recordingRecordsExist(_ ids: [UUID]) async throws -> Set<UUID>
-    /// Create-only save of `af.<id>` from `file` (a staged copy the caller owns) in `place`. `.audio` throws
-    /// `.zoneMissing` when the `Audio` zone is gone. `place` is temporary: until audio sync moves to `Audio` (M2) it
-    /// passes `.legacy`; afterwards every upload goes to `Audio` and the argument goes.
-    func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
+    /// Create-only save of `af.<id>` from `file` (a staged copy the caller owns) in the `Audio` zone, the only place
+    /// this build writes. Throws `.zoneMissing` when the `Audio` zone is gone (the caller asks `recordingRecordsExist`
+    /// before recreating it).
+    func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
                 progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome
     /// Downloads `af.<id>` from `place` and moves the asset to `destination` before returning; returns the record's
     /// descriptor. A blob not in `place` is `.notFound` (a missing `Audio` zone too).

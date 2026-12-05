@@ -45,10 +45,10 @@ extension FakeCloud {
     public func audio(account: String, place: AudioPlace) -> [UUID: StoredAudio] { audioStore[account]?[place] ?? [:] }
 
     /// Stores a blob as another device (or an earlier build, in the default zone) would, replacing one with the same
-    /// id in that place. `.audio` creates the account's `Audio` zone if needed. (M1: the default is the default zone,
-    /// where audio sync still uploads; M2 makes `.audio` the default.)
+    /// id in that place. `.audio` (the default, where this build uploads) creates the account's `Audio` zone if needed;
+    /// `.legacy` stands for an earlier build's upload, which the move job takes to `Audio`.
     public func injectAudio(account: String, _ descriptor: AudioDescriptor, data: Data, created: Date,
-                            place: AudioPlace = .legacy) {
+                            place: AudioPlace = .audio) {
         if place == .audio { audioZones.insert(account) }
         audioStore[account, default: [:]][place, default: [:]][descriptor.recordingID] =
             StoredAudio(descriptor: descriptor, data: data, created: created)
@@ -56,6 +56,17 @@ extension FakeCloud {
 
     /// Whether the account's `Audio` zone exists.
     public func audioZoneExists(account: String) -> Bool { audioZones.contains(account) }
+
+    /// Takes an account's blob from `Audio` back to the default zone, bytes and descriptor unchanged (tests: a blob an
+    /// earlier build uploaded). Its record-level share goes, as it would not exist on a default-zone blob. Returns
+    /// whether there was one.
+    @discardableResult
+    public func moveAudioToLegacy(account: String, _ id: UUID) -> Bool {
+        guard let stored = audioStore[account]?[.audio]?.removeValue(forKey: id) else { return false }
+        audioStore[account, default: [:]][.legacy, default: [:]][id] = stored
+        dropAudioShare(owner: account, recordingID: id)
+        return true
+    }
 
     /// The account's `Audio` zone is deleted, as another device's Remove iCloud Copy would: every blob in it and every
     /// record-level share go.

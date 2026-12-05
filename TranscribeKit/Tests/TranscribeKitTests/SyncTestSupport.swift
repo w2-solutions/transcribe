@@ -313,13 +313,19 @@ func settle(_ devices: [FakeDevice], account: String = "account-1", rounds: Int 
 /// pending count stop changing.
 @MainActor
 func settleAudio(_ devices: [FakeDevice], account: String = "account-1", rounds: Int = 12) async {
-    var last: (Int, [UUID: String], Int)?
+    var last: (Int, [String: String], Int)?
     for _ in 0..<rounds {
         await settle(devices, account: account)
         for d in devices where d.audioOn { await d.audio.drain() }
         let cloud = devices[0].cloud
         let seq = await cloud.sequence(account: account)
-        let blobs = await cloud.audio(account: account).mapValues(\.descriptor.sha256)
+        // Per place, so a move (same bytes, other zone) counts as a change.
+        var blobs: [String: String] = [:]
+        for place in AudioPlace.allCases {
+            for (id, b) in await cloud.audio(account: account, place: place) {
+                blobs["\(place.rawValue).\(id.uuidString)"] = b.descriptor.sha256
+            }
+        }
         let pending = devices.map(\.pending).reduce(0, +)
         if let last, last.0 == seq, last.1 == blobs, last.2 == pending, pending == 0 { return }
         last = (seq, blobs, pending)
@@ -332,7 +338,8 @@ func settleAudio(_ devices: [FakeDevice], account: String = "account-1", rounds:
 /// With `complete` (a settled run where every device has sync and Sync audio on), also: every ready recording that
 /// every device holds has its marker and its blob in iCloud, the blob's sha256 is the marker's, and every audio device
 /// holds its audio (an iPhone within its 30-day window; recordings too long to upload excepted). So audio that never
-/// reached iCloud, or never came down, is caught too.
+/// reached iCloud, or never came down, is caught too. And every blob is in the `Audio` zone, none in the default zone
+/// (every move finished, its default-zone copy deleted): one blob per recording.
 @MainActor
 func expectAudioConverged(_ devices: [FakeDevice], account: String = "account-1", complete: Bool = false,
                           sourceLocation: SourceLocation = #_sourceLocation) async {
@@ -358,6 +365,9 @@ func expectAudioConverged(_ devices: [FakeDevice], account: String = "account-1"
         }
     }
     guard complete else { return }
+    let legacy = await cloud.audio(account: account, place: .legacy)
+    #expect(legacy.isEmpty, "\(legacy.count) blobs left in the default zone", sourceLocation: sourceLocation)
+    #expect(Set(await cloud.audio(account: account, place: .audio).keys) == blobs, sourceLocation: sourceLocation)
     var readyEverywhere: Set<UUID>?
     for d in devices {
         let ready = Set(((try? d.context.fetch(FetchDescriptor<Recording>())) ?? []).filter { $0.stage == .ready }.map(\.id))

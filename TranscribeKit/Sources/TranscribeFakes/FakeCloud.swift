@@ -100,8 +100,8 @@ public actor FakeCloud {
         }
         var blobs: [String: [AudioPlace: [UUID: StoredAudio]]] = [:]
         for (account, stored) in audio {
-            // Scenarios hold audio as earlier builds stored it: in the default zone.
-            blobs[account] = [.legacy: Dictionary(stored.map { ($0.descriptor.recordingID, $0) }, uniquingKeysWith: { _, b in b })]
+            // Scenarios hold audio as this build uploads it: in each account's `Audio` zone.
+            blobs[account] = [.audio: Dictionary(stored.map { ($0.descriptor.recordingID, $0) }, uniquingKeysWith: { _, b in b })]
         }
         for (account, reason) in removed {
             var db = dbs[account] ?? Database()
@@ -115,6 +115,7 @@ public actor FakeCloud {
         }
         databases = dbs
         audioStore = blobs
+        audioZones = Set(blobs.filter { $0.value[.audio]?.isEmpty == false }.keys)
     }
 
     // MARK: Test controls

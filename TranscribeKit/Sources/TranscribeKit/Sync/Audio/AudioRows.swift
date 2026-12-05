@@ -39,6 +39,10 @@ struct AudioRowFacts: Codable, Equatable {
     var recordingSeen: Bool
     /// Logging only; rows are never forgotten for age.
     var firstSeenAt: Date
+    /// Where the blob is: learnt from this device's upload (`Audio`), a probe, a download or a move; nil = not known
+    /// (a fetched marker, or a row from before the `Audio` zone). An optional key, so `v` stays 1 and older rows read
+    /// nil. Local only: `clearSyncState()` forgets it with the row.
+    var place: AudioPlace?
 }
 
 /// How an audio row reads.

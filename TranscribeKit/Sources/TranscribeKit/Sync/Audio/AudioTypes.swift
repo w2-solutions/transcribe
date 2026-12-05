@@ -117,7 +117,7 @@ public struct AudioListing: Equatable, Sendable {
 /// Every failure an `AudioTransfer` reports.
 public enum AudioTransferError: Error, Equatable, Sendable {
     case noAccount, networkUnavailable, quotaExceeded, notFound, tooLarge, cancelled, indexMissing
-    /// `recordingRecordsExist`: the `Library` zone is gone (zoneNotFound/userDeletedZone). `upload(_:to: .audio)`: the
+    /// `recordingRecordsExist`: the `Library` zone is gone (zoneNotFound/userDeletedZone). `upload`: the
     /// `Audio` zone is gone (the caller asks `recordingRecordsExist` before recreating it). Never the default zone,
     /// which always exists.
     case zoneMissing
