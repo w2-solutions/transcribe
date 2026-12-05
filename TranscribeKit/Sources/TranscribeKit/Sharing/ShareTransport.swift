@@ -236,9 +236,10 @@ public struct AcceptedShare: Sendable, Equatable {
     public init(zone: SharedZoneID) { self.zone = zone }
 }
 
-/// What the system sharing UI reported (`CloudSharingPresenter`, `sharing-ui.md`).
+/// What the system sharing UI reported (`CloudSharingPresenter`, `sharing-ui.md`). Every outcome but `stoppedSharing`
+/// reads the participants and runs a pass at once: the UI can add a person and report `cancelled` or `failed`.
 public enum InviteOutcome: String, Sendable, Equatable {
-    /// The share was saved (people added or changed): refresh participants and run a pass at once.
+    /// The share was saved (people added or changed).
     case saved
     /// The owner stopped sharing in the system UI: the share is gone; the person shows "Not invited".
     case stoppedSharing
