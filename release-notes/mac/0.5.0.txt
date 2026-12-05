@@ -1,0 +1,9 @@
+Summaries and titles. A finished recording gets a short summary and a title, made on your device by Apple Intelligence. Nothing is sent anywhere to make them. A device that can't make them gets them through iCloud from one that can, such as your Mac, when Sync with iCloud is on. A title you type always wins.
+
+Ask about a recording. Open a transcript and ask a question about it. Answers are made on your device from that transcript, and chats aren't saved.
+
+Share with people you choose. With Sync with iCloud on, share one recording, or every recording with a tag, with someone who uses Transcribe on their own Apple Account. Choose what they get: the summary only, the transcript and summary, or the audio as well. Add people in Settings → Sharing. What others share with you appears under Shared with me, and goes when they stop sharing it.
+
+With Claude access on, Claude can also read the summaries of your own recordings. It never reads recordings other people shared with you.
+
+Update Transcribe on every device that syncs with iCloud before you share anything. Once a device has 0.5.0, its library can't be opened by an older version.
