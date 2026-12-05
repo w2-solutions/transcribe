@@ -25,9 +25,9 @@ struct OwnerFixture {
 
     /// `bSharing` false: B is an owner device that runs no share owner (an older build, as far as sharing goes).
     /// `aEncoder`: A's audio encoder, `CopyAudioEncoder` by default. `audio`: both devices run audio sync (shared audio
-    /// is the one copy audio sync keeps in the `Audio` zone).
+    /// is the one copy audio sync keeps in the `Audio` zone). `syncAudio`: both devices' Sync audio switch.
     static func make(bSharing: Bool = true, aEncoder: any AudioEncoding = CopyAudioEncoder(),
-                     audio: Bool = false) async throws -> OwnerFixture {
+                     audio: Bool = false, syncAudio: Bool = true) async throws -> OwnerFixture {
         let cloud = FakeCloud()
         let clock = TestClock()
         await cloud.setNow { clock.date }
@@ -43,6 +43,8 @@ struct OwnerFixture {
         let work = try a.store.createTag(name: "Work", emoji: nil)
         try a.store.addTag(work, toRecordings: [r1, r2])
         let sam = try a.store.createPerson(label: "Sam", senderName: "Liam")
+        a.settings.syncAudio = syncAudio
+        b.settings.syncAudio = syncAudio
         await a.sync.enable()
         await b.sync.enable()
         await settle([a, b])

@@ -48,6 +48,7 @@ extension ShareOwnerCoordinator {
     func noteIdentity(_ scope: SharingScope, zone: String, status: ShareStatus?) {
         resetAudioMemoryIfNeeded(scope)
         identityRead.insert(zone)
+        identityFresh.insert(zone)
         zoneIdentities[zone] = Self.identity(of: status)
     }
 
@@ -60,6 +61,7 @@ extension ShareOwnerCoordinator {
 
     func forgetAudioMemory() {
         identityRead = []
+        identityFresh = []
         zoneIdentities = [:]
         audioShares = nil
         audioSharesToken = nil
@@ -118,34 +120,19 @@ extension ShareOwnerCoordinator {
                         scope: SharingScope, sweep: Bool, mustRead: Bool, epoch e: Int) async -> AudioStep {
         resetAudioMemoryIfNeeded(scope)
         var step = AudioStep()
-        let fullRead = projections.allSatisfy { identityRead.contains($0.zoneName) }
-        var wanted: [UUID: [ShareZoneProjection]] = [:]   // recording → people with an identity who get its audio
-        var keep: [UUID: Set<ShareParticipantIdentity>] = [:]
-        var add: [UUID: Set<ShareParticipantIdentity>] = [:]
-        var anyLive = false
-        for p in projections {
-            let live = livePointers(scope, p.zoneName)
-            if !live.isEmpty { anyLive = true }
-            guard let id = identity(zone: p.zoneName) else { continue }
-            for r in p.audioRecordingIDs {
-                wanted[r, default: []].append(p)
-                keep[r, default: []].insert(id)
-                if ready.contains(p.personID) { add[r, default: []].insert(id) }
-            }
-            for r in live.keys where leaving[p.personID]?.contains(r) != true { keep[r, default: []].insert(id) }
-        }
-        step.keep = keep
-
+        var fullRead = projections.allSatisfy { identityRead.contains($0.zoneName) }
+        var sets = audioSets(projections, ready: ready, leaving: leaving, scope: scope)
+        step.keep = sets.keep
         // Sharing's demand: the recordings someone with an identity gets at the audio level, not yet in `Audio`.
         if let audio = sync?.audio {
-            let ids = Set(wanted.keys)
+            let ids = Set(sets.wanted.keys)
             audio.removeSharingDemand(audio.sharingDemand.subtracting(ids))
             let missing = ids.filter { !audio.isInAudioZone($0) }
             if !missing.isEmpty { audio.addSharingDemand(missing) }
         }
 
-        let relevant = mustRead || sweep || !wanted.isEmpty || anyLive || leaving.values.contains { !$0.isEmpty }
-            || !(audioShares ?? [:]).isEmpty
+        let relevant = mustRead || sweep || !sets.wanted.isEmpty || sets.anyLive
+            || leaving.values.contains { !$0.isEmpty } || !(audioShares ?? [:]).isEmpty
         guard relevant else {
             step.complete = fullRead && audioShares != nil
             return step
@@ -156,6 +143,36 @@ extension ShareOwnerCoordinator {
             return step
         }
         step.read = true
+        // An add, or a removal of someone not leaving, rests on identities read in this pass: the zones it depends on
+        // that were read earlier this launch are read again first (another owner device may have seen an acceptance
+        // or a removal since). A read that fails leaves its person out of the adds and stops such removals.
+        let removing = shares.contains { r, share in
+            !share.identities.subtracting(sets.keep[r] ?? []).isEmpty
+                || (share.hasUnreadableIdentity && share.others.count > (sets.keep[r]?.count ?? 0))
+        }
+        var stale = Set<String>()
+        for p in projections where !identityFresh.contains(p.zoneName) {
+            let adding = identity(zone: p.zoneName).map { id in p.audioRecordingIDs.contains { r in
+                sets.add[r]?.contains(id) == true && shares[r]?.identities.contains(id) != true
+            } } ?? false
+            if adding || removing { stale.insert(p.zoneName) }
+        }
+        if !stale.isEmpty {
+            for p in projections where stale.contains(p.zoneName) {
+                guard alive(e) else { return step }
+                if await readParticipants(zone: p.zoneName, person: p.personID, scope: scope, epoch: e) == .failed {
+                    fullRead = false
+                }
+            }
+            guard alive(e) else { return step }
+            sets = audioSets(projections, ready: ready, leaving: leaving, scope: scope)
+            for p in projections where !identityFresh.contains(p.zoneName) {
+                guard let id = identity(zone: p.zoneName) else { continue }
+                for r in p.audioRecordingIDs { sets.add[r]?.remove(id) }
+            }
+            step.keep = sets.keep
+        }
+        let wanted = sets.wanted, keep = sets.keep, add = sets.add
         var failed = false
         let leavers = Dictionary(grouping: projections.filter { !(leaving[$0.personID] ?? []).isEmpty }
             .flatMap { p in (leaving[p.personID] ?? []).map { ($0, p) } }, by: \.0).mapValues { $0.map(\.1) }
@@ -279,6 +296,32 @@ extension ShareOwnerCoordinator {
     private func blobGone(_ r: UUID, _ audio: AudioSync) -> Bool {
         guard let row = audio.audioRow(r) else { return true }
         return row.audioFacts?.marker == .deleting
+    }
+
+    /// Who gets what, from the identities as read: `wanted` (recording → people with an identity who get its audio),
+    /// the keep set K and the add set D (`one-copy` design, section 2 K), and whether any zone holds a live pointer.
+    struct AudioSets {
+        var wanted: [UUID: [ShareZoneProjection]] = [:]
+        var keep: [UUID: Set<ShareParticipantIdentity>] = [:]
+        var add: [UUID: Set<ShareParticipantIdentity>] = [:]
+        var anyLive = false
+    }
+
+    func audioSets(_ projections: [ShareZoneProjection], ready: Set<UUID>, leaving: [UUID: Set<UUID>],
+                   scope: SharingScope) -> AudioSets {
+        var sets = AudioSets()
+        for p in projections {
+            let live = livePointers(scope, p.zoneName)
+            if !live.isEmpty { sets.anyLive = true }
+            guard let id = identity(zone: p.zoneName) else { continue }
+            for r in p.audioRecordingIDs {
+                sets.wanted[r, default: []].append(p)
+                sets.keep[r, default: []].insert(id)
+                if ready.contains(p.personID) { sets.add[r, default: []].insert(id) }
+            }
+            for r in live.keys where leaving[p.personID]?.contains(r) != true { sets.keep[r, default: []].insert(id) }
+        }
+        return sets
     }
 
     /// Adds `identities` to `as.<r>`: all in one save, or one at a time once the share is full (the rest are left

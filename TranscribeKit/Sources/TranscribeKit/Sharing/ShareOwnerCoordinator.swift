@@ -120,6 +120,9 @@ public final class ShareOwnerCoordinator {
     /// Shared audio (`ShareOwnerCoordinator+Audio.swift`), in memory only, for `audioMemoryScope`: never stored, never
     /// logged. The zones whose share was read this launch, and the identity each read gave (nil: nobody to trust).
     @ObservationIgnored var identityRead: Set<String> = []
+    /// The zones whose share was read in the pass under way: an add, or a removal of someone not leaving, rests only
+    /// on these (another owner device may have seen an acceptance or a removal since an earlier read).
+    @ObservationIgnored var identityFresh: Set<String> = []
     @ObservationIgnored var zoneIdentities: [String: ShareParticipantIdentity?] = [:]
     /// The `Audio` zone's record-level shares as last read (nil: not read this launch) and the feed's token.
     @ObservationIgnored var audioShares: [UUID: AudioShareState]?

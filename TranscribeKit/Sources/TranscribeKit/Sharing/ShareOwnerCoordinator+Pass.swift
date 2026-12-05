@@ -140,6 +140,7 @@ extension ShareOwnerCoordinator {
         passCount += 1
         ruleTargets = currentRuleTargets()
         resetAudioMemoryIfNeeded(scope)
+        identityFresh = []
         let sweep = sweepDue
 
         let isLocal = localCheck(recordings: intent.0, tags: intent.1)
@@ -290,31 +291,9 @@ extension ShareOwnerCoordinator {
         let due = participantsDue.contains(person) || checked == nil || !identityRead.contains(zone)
             || clock.now.timeIntervalSince(checked ?? .distantPast) >= participantsReadInterval(person, row: row)
         if due {
-            do {
-                let status = try await transport.shareStatus(zone)
-                guard alive(e) else { return false }
-                participantsDue.remove(person)
-                if var status {
-                    if status.needsReadOnly {
-                        status = try await transport.setParticipantsReadOnly(zone)
-                        guard alive(e) else { return false }
-                        log.notice("share \(zone, privacy: .public): a participant was set read-only")
-                    }
-                    let read = OwnedShareParticipants(status)
-                    log.notice("share \(zone, privacy: .public): participants read, \(read.others, privacy: .public) besides the owner, \(read.accepted, privacy: .public) accepted")
-                    try recordParticipants(scope, zone: zone, status: status)
-                } else {
-                    try markNotShared(scope, zone: zone)
-                }
-            } catch ShareTransportError.zoneMissing {
-                // Nobody invited the person from any owner device yet (or the zone was deleted): nothing to write.
-                participantsDue.remove(person)
-                try? sharingStore.deleteOwnedZone(scope, zoneName: zone)
-                try? markNotShared(scope, zone: zone)
-                return false
-            } catch {
-                noteFailure(error, zone: zone, what: "participants")
-                return false
+            switch await readParticipants(zone: zone, person: person, scope: scope, epoch: e) {
+            case .read: break
+            case .zoneMissing, .failed: return false
             }
         }
         guard let current = try? sharingStore.ownedZone(scope, zoneName: zone), current.shareExists else { return false }
@@ -325,6 +304,40 @@ extension ShareOwnerCoordinator {
         guard OwnedShareParticipants.read(current.participantsData)?.hasOthers == true else { return false }
         if let until = current.quotaBlockedUntil, until > clock.now { return false }
         return true
+    }
+
+    enum ParticipantsRead { case read, zoneMissing, failed }
+
+    /// Reads the person's zone share now (read-write participants set read-only) into the zone's cache and the
+    /// identity memory. A missing zone forgets its cache (nobody invited the person from any owner device yet, or the
+    /// zone was deleted).
+    func readParticipants(zone: String, person: UUID, scope: SharingScope, epoch e: Int) async -> ParticipantsRead {
+        do {
+            let status = try await transport.shareStatus(zone)
+            guard alive(e) else { return .failed }
+            participantsDue.remove(person)
+            if var status {
+                if status.needsReadOnly {
+                    status = try await transport.setParticipantsReadOnly(zone)
+                    guard alive(e) else { return .failed }
+                    log.notice("share \(zone, privacy: .public): a participant was set read-only")
+                }
+                let read = OwnedShareParticipants(status)
+                log.notice("share \(zone, privacy: .public): participants read, \(read.others, privacy: .public) besides the owner, \(read.accepted, privacy: .public) accepted")
+                try recordParticipants(scope, zone: zone, status: status)
+            } else {
+                try markNotShared(scope, zone: zone)
+            }
+            return .read
+        } catch ShareTransportError.zoneMissing {
+            participantsDue.remove(person)
+            try? sharingStore.deleteOwnedZone(scope, zoneName: zone)
+            try? markNotShared(scope, zone: zone)
+            return .zoneMissing
+        } catch {
+            noteFailure(error, zone: zone, what: "participants")
+            return .failed
+        }
     }
 
     /// How old the person's cached participants may be before a pass reads them again: `participantsIntervalWhileWaiting`
