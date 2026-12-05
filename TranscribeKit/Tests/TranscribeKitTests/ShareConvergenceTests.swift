@@ -163,7 +163,7 @@ struct ShareConvergenceRun {
             }
         case 12:
             let op = pick([FakeCloud.ShareOp.write, .fetchOwned, .fetchSharedDatabase, .fetchSharedZone, .downloadAudio,
-                           .uploadAudio, .probe])
+                           .probe])
             log.append("\(step) fail \(op)")
             await cloud.failNextShare(op, with: .networkUnavailable)
         case 14:
@@ -217,6 +217,7 @@ struct ShareConvergenceRun {
         var last: [Int]?
         for round in 0..<16 {
             await settle(owners)
+            for d in owners where d.settings.syncEnabled { await d.audio.drain() }
             for d in owners where d.settings.syncEnabled { await d.sharing.drain() }
             f.o.clock.advance(11 * 60)
             for d in owners where d.settings.syncEnabled {
@@ -242,6 +243,11 @@ struct ShareConvergenceRun {
         }
         out.append(await cloud.sequence(account: Self.owner))
         out.append(await cloud.sequence(account: Self.recipient))
+        // Audio shares and blobs: who is on each share, and how many blobs (one per recording).
+        for (_, share) in await cloud.audioShares(owner: Self.owner).sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+            out.append(share.participants.count)
+        }
+        out.append(await cloud.audio(account: Self.owner).count)
         return out
     }
 
@@ -267,8 +273,20 @@ struct ShareConvergenceRun {
                 let audio = Set(records.keys.compactMap { name -> UUID? in
                     if case .audio(let id)? = ShareRecordName(name) { id } else { nil }
                 })
-                #expect(audio == p.audioRecordingIDs, "\(d.name) \(p.zoneName): audio (seed \(seed))",
+                // One stored copy: a pointer (no asset) for every recording at the audio level once the person
+                // accepted their zone share, and they are on that recording's audio share exactly then.
+                let accepted = await cloud.share(owner: Self.owner, zoneName: p.zoneName)?.participants
+                    .filter { $0.value.acceptance == .accepted }.keys.first
+                let expectedAudio = accepted == nil ? [] : p.audioRecordingIDs
+                #expect(audio == expectedAudio, "\(d.name) \(p.zoneName): audio (seed \(seed))",
                         sourceLocation: sourceLocation)
+                #expect(records.values.allSatisfy { $0.fields[ShareKey.audio] == nil },
+                        "\(d.name) \(p.zoneName): an xa. with an asset (seed \(seed))", sourceLocation: sourceLocation)
+                if let accepted {
+                    let on = Set(await cloud.audioShares(owner: Self.owner).filter { $0.value.participants[accepted] != nil }.keys)
+                    #expect(on == expectedAudio, "\(d.name) \(p.zoneName): audio shares (seed \(seed))",
+                            sourceLocation: sourceLocation)
+                }
             }
         }
         // The recipients' copies equal Sam's zone.
@@ -306,6 +324,7 @@ struct ShareConvergenceRun {
         let copies = f.devices.map { $0.shared.copies().map { "\($0.key)|\($0.contentHash)|\($0.updatedAt)" } }
         for _ in 0..<rounds {
             await settle(owners)
+            for d in owners where d.settings.syncEnabled { await d.audio.drain() }
             for d in owners where d.settings.syncEnabled { await d.sharing.drain() }
             await f.fetch()
             await settle(f.devices, account: Self.recipient)

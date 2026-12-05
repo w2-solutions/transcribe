@@ -8,13 +8,13 @@ import TranscribeKit
 /// owner's private database of `iCloud.ai.w2solutions.transcribe`, read by participants through their shared database.
 ///
 /// - Hand-written operations only, never `CKSyncEngine`: zone saves and deletes, `.changedKeys` record saves with no
-///   system fields, create-only audio uploads, change fetches and record fetches always with `desiredKeys`
+///   system fields, change fetches and record fetches always with `desiredKeys`
 ///   (`ShareFetchKeys`), database changes, share metadata and accepting. So no engine ever fetches a share zone, and
 ///   no fetch outside `downloadSharedAudio` asks for `audio`.
-/// - Each request carries a `CKOperationGroup` with a fixed name (`share-zone`, `share-write`, `share-audio-upload`,
-///   `share-owned-fetch`, `shared-db`, `shared-zone`, `shared-audio`, `share-accept`, `share-leave`, `share-probe`,
-///   and for record-level audio shares `audio-share` and `audio-share-accept`; `CloudKitShareTransport+Audio.swift`)
-///   and a configuration: `.userInitiated` on any network for metadata, accepting and Download Now; automatic audio at
+/// - Each request carries a `CKOperationGroup` with a fixed name (`share-zone`, `share-write`, `share-owned-fetch`,
+///   `shared-db`, `shared-zone`, `shared-audio`, `share-accept`, `share-leave`, `share-probe`, and for
+///   record-level audio shares `audio-share` and `audio-share-accept`; `CloudKitShareTransport+Audio.swift`) and a
+///   configuration: `.userInitiated` on any network for metadata, accepting and Download Now; automatic audio at
 ///   `.utility` and only on networks `AudioTransferOptions` allow.
 /// - Without the container entitlement (a Mac build signed to run locally, `swift test`) every call reads as no
 ///   account (`.noAccount`, accepting `.notSignedIn`) and nothing touches CloudKit.
@@ -266,48 +266,6 @@ public actor CloudKitShareTransport: ShareTransport {
         }
     }
 
-    public func uploadAudio(_ zoneName: String, record: ShareCopyRecord, options: AudioTransferOptions,
-                            progress: @escaping @Sendable (Double) -> Void) async throws -> ShareAudioUploadOutcome {
-        let database = try openContainer().privateCloudDatabase
-        guard record.type == .audio else { throw ShareTransportError.other(code: 0) }
-        let zoneID = CKShareCodec.ownedZoneID(zoneName)
-        let codec = self.codec
-        let name = record.name.name
-        let start = ContinuousClock.now
-        // An `xa.` stages nothing (its audio file goes as it is); the batch is removed anyway.
-        let batch = CKShareCodec.OutgoingBatch(zoneName: zoneName)
-        defer { codec.removeOutgoing(batch) }
-        return try await run("share audio upload \(zoneName)/\(name)", group: "share-audio-upload") {
-            let ck = try codec.encode(record, zoneID: zoneID, batch: batch)
-            let configuration = Self.configuration(options)
-            let saved = try await CloudKitAudioTransfer.save(
-                ck, in: database, configuration: configuration,
-                group: Self.group("share-audio-upload", send: CKAudioCodec.transferSize(options.expectedBytes),
-                                  configuration: configuration),
-                progress: progress)
-            switch saved {
-            case .success:
-                progress(1)
-                Self.log.notice("share audio upload \(zoneName, privacy: .public)/\(name, privacy: .public): \(CloudKitAudioTransfer.megabytes(options.expectedBytes), privacy: .public) in \(CloudKitAudioTransfer.seconds(since: start), privacy: .public)")
-                return .uploaded
-            case .failure(let error) where (error as? CKError)?.code == .serverRecordChanged:
-                if let server = (error as? CKError)?.serverRecord {
-                    return .alreadyThere(try codec.decode(server, keys: Self.desiredKeys(for: .audioScalars)))
-                }
-                let outcome = await CloudKitAudioTransfer.fetch(
-                    [ck.recordID], desiredKeys: Self.desiredKeys(for: .audioScalars), in: database,
-                    configuration: Self.configuration(nil), group: Self.group("share-audio-upload")
-                ) { try codec.decode($0, keys: Self.desiredKeys(for: .audioScalars)) }
-                guard case .success(let existing)? = outcome.results[ck.recordID] else {
-                    throw ShareTransportError.retryable(retryAfter: nil)
-                }
-                return .alreadyThere(existing)
-            case .failure(let error):
-                throw error
-            }
-        }
-    }
-
     public func deleteShareZone(_ zoneName: String) async throws {
         let database = try openContainer().privateCloudDatabase
         let zoneID = CKShareCodec.ownedZoneID(zoneName)
@@ -545,32 +503,52 @@ public actor CloudKitShareTransport: ShareTransport {
         let recordID = CKRecord.ID(recordName: ShareRecordName.audio(recordingID).name, zoneID: CKShareCodec.sharedZoneID(zone))
         let codec = self.codec
         let start = ContinuousClock.now
-        return try await run("shared audio download \(zone.logName)/\(recordID.recordName)", group: "shared-audio") {
+        /// What the `xa.` record held: its audio (adopted and checked), or a pointer's link.
+        enum Fetched: Sendable { case file(SharedAudioDownload), pointer(URL?) }
+        let fetched: Fetched = try await run("shared audio download \(zone.logName)/\(recordID.recordName)",
+                                             group: "shared-audio") {
             let configuration = Self.configuration(options)
             let outcome = await CloudKitAudioTransfer.fetch(
                 [recordID], desiredKeys: Self.desiredKeys(for: .audioDownload), in: database, configuration: configuration,
                 group: Self.group("shared-audio", receive: CKAudioCodec.transferSize(options.expectedBytes),
                                   configuration: configuration),
                 progress: progress
-            ) { record -> SharedAudioDownload in
+            ) { record -> Fetched in
                 // Inside the per-record block: the staged asset file may be gone once the operation ends.
                 let fields = try codec.decode(record, keys: Self.desiredKeys(for: .audioDownload)).fields
+                guard let asset = record[ShareKey.audio] as? CKAsset else {
+                    // A pointer (`one-copy` design): the audio is read from the owner's `Audio` zone below.
+                    return .pointer(fields[ShareKey.url]?.string.flatMap(URL.init(string:)))
+                }
                 let download = SharedAudioDownload(
                     bytes: fields[ShareKey.bytes]?.int ?? -1, sha256: fields[ShareKey.sha256]?.string ?? "",
                     format: fields[ShareKey.format]?.string ?? "",
                     duration: { if case .double(let d)? = fields[ShareKey.duration] { d } else { 0 } }())
                 // Its `AudioTransferError`s are mapped by `CKShareCodec.transportError` (a vanished file retries).
-                try CloudKitAudioTransfer.adopt(asset: record[ShareKey.audio] as? CKAsset, to: destination)
+                try CloudKitAudioTransfer.adopt(asset: asset, to: destination)
                 try Self.verify(destination, against: download)
-                return download
+                return .file(download)
             }
             switch outcome.results[recordID] {
-            case .success(let download)?:
+            case .success(.file(let download))?:
                 progress(1)
                 Self.log.notice("shared audio download \(recordID.recordName, privacy: .public): \(CloudKitAudioTransfer.megabytes(download.bytes), privacy: .public) in \(CloudKitAudioTransfer.seconds(since: start), privacy: .public)")
-                return download
+                return .file(download)
+            case .success(let pointer)?: return pointer
             case .failure(let error)?: throw error
             case nil: throw outcome.operationError ?? ShareTransportError.retryable(retryAfter: nil)
+            }
+        }
+        switch fetched {
+        case .file(let download): return download
+        case .pointer(let url):
+            // Until the recipient does both itself (M4): accepted silently, then read by id from the owner's `Audio`
+            // zone. The link is never logged.
+            return try await SharedAudioPointer.follow(url) { url in
+                try await self.acceptAudioShare(url: url, owner: zone)
+            } download: {
+                try await self.downloadAudioFromOwner(zone, recordingID: recordingID, to: destination, options: options,
+                                                      progress: progress)
             }
         }
     }

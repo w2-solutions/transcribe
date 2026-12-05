@@ -275,13 +275,6 @@ public final class AppEnvironment {
             audioSync.isInFront = { !activity.inBackground }
             audioSync.background = background
         }
-        // Sharing: shared audio waits while a recording is captured or processed; the iPhone transfers in front only.
-        if let owner = sync?.sharing {
-            owner.isBusy = { [weak recorder, weak monitor] in
-                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
-            }
-            owner.isInFront = { !activity.inBackground }
-        }
         if let sharedWithMe {
             sharedWithMe.isBusy = { [weak recorder, weak monitor] in
                 (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)

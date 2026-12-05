@@ -229,7 +229,7 @@ extension SyncSuites {
             await f.o.settleSharing()
             f.r.conditions.network = .metered   // nothing goes by itself yet
             try await f.accept(on: f.r)
-            await f.fetch([f.r])
+            await f.pointersAfterAccept([f.r])
             #expect(f.copy(f.r, recent)?.audioInCloud == true && f.copy(f.r, recent)?.audioFileName == nil)
             let old = try #require(f.copy(f.r, f.o.r1))
             #expect(old.audioInCloud && old.audioFileName == nil)

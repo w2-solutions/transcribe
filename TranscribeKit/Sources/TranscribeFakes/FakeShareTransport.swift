@@ -4,7 +4,7 @@ import TranscribeKit
 
 /// One device's sharing connection to a `FakeCloud` (`FakeCloud+Sharing.swift`), behaving as `CloudKitShareTransport`
 /// does: the owner's zones in its account's private database, other people's zones through its account's shared
-/// database. It counts what it writes, deletes, uploads and downloads, and logs the `desiredKeys` it sends the fake
+/// database. It counts what it writes, deletes and downloads, and logs the `desiredKeys` it sends the fake
 /// cloud for each fetch (`ShareFetchKeys`; the cloud returns only those keys). That log shows which kinds of fetch a
 /// coordinator made (no audio outside an audio download); what the real transport asks is pinned separately
 /// (`CloudKitShareTransport.desiredKeys(for:)` and its test).
@@ -30,7 +30,6 @@ public actor FakeShareTransport: ShareTransport {
     public private(set) var writeRequests = 0
     public private(set) var recordsWritten = 0
     public private(set) var recordsDeleted = 0
-    public private(set) var uploads = 0
     public private(set) var downloads = 0
     /// The recordings whose shared audio downloaded, in order.
     public private(set) var downloadedRecordingIDs: [UUID] = []
@@ -124,21 +123,6 @@ public actor FakeShareTransport: ShareTransport {
         return out
     }
 
-    public func uploadAudio(_ zoneName: String, record: ShareCopyRecord, options: AudioTransferOptions,
-                            progress: @escaping @Sendable (Double) -> Void) async throws -> ShareAudioUploadOutcome {
-        let owner = try reach()
-        guard record.type == .audio else { throw ShareTransportError.other(code: 0) }
-        if case .file(let url)? = record.fields[ShareKey.audio], !FileManager.default.fileExists(atPath: url.path) {
-            throw ShareTransportError.other(code: 0)
-        }
-        let outcome = try await call(.uploadAudio, zoneName) {
-            try await $0.ownedUploadAudio(owner: owner, zoneName: zoneName, name: record.name.name, fields: record.fields)
-        }
-        if outcome == .uploaded { uploads += 1 }
-        progress(1)
-        return outcome
-    }
-
     public func deleteShareZone(_ zoneName: String) async throws {
         let owner = try reach()
         try await call(.deleteZone, zoneName) { try await $0.ownedDeleteZone(owner: owner, zoneName: zoneName) }
@@ -227,8 +211,22 @@ public actor FakeShareTransport: ShareTransport {
                                     progress: @escaping @Sendable (Double) -> Void) async throws -> SharedAudioDownload {
         let me = try reach()
         fetches.append(FetchLog(op: .downloadAudio, keys: ShareFetchKeys.audioDownload))
-        let (data, fields) = try await call(.downloadAudio, zone.zoneName) {
+        let (asset, fields) = try await call(.downloadAudio, zone.zoneName) {
             try await $0.sharedAudio(account: me, zone: zone, recordingID: recordingID)
+        }
+        guard let data = asset else {
+            // A pointer (`one-copy` design): accepted silently, then read from the owner's `Audio` zone, as the real
+            // transport does until the recipient does both itself (M4).
+            let link = fields[ShareKey.url]?.string.flatMap(URL.init(string:))
+            let download = try await SharedAudioPointer.follow(link) { url in
+                try await self.acceptAudioShare(url: url, owner: zone)
+            } download: {
+                try await self.downloadAudioFromOwner(zone, recordingID: recordingID, to: destination, options: options,
+                                                      progress: progress)
+            }
+            downloads += 1
+            downloadedRecordingIDs.append(recordingID)
+            return download
         }
         let download = SharedAudioDownload(bytes: fields[ShareKey.bytes]?.int ?? -1,
                                            sha256: fields[ShareKey.sha256]?.string ?? "",

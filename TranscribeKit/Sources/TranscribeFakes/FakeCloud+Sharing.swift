@@ -13,7 +13,7 @@ import TranscribeKit
 extension FakeCloud {
     /// The share operations, for failure injection, the hook and `FakeShareTransport`'s log.
     public enum ShareOp: String, Sendable, CaseIterable {
-        case ensureZone, ensureShare, shareStatus, setReadOnly, systemHandle, fetchOwned, write, uploadAudio
+        case ensureZone, ensureShare, shareStatus, setReadOnly, systemHandle, fetchOwned, write
         case deleteZone, listZones, personExists, invitation, accept, fetchSharedDatabase, fetchSharedZone, probe
         case downloadAudio, fetchAudioScalars, leave, subscribe
         // Record-level audio shares (`FakeCloud+AudioShares.swift`).
@@ -384,27 +384,6 @@ extension FakeCloud {
         return results
     }
 
-    /// Create-only: a record already there answers `.alreadyThere` with its scalars (never the audio).
-    func ownedUploadAudio(owner: String, zoneName: String, name: String, fields: [String: ShareValue]) throws
-        -> ShareAudioUploadOutcome {
-        try shareGate(.uploadAudio)
-        guard var zone = sharing.zones[owner]?[zoneName] else { throw ShareTransportError.zoneMissing }
-        if let error = takeRecordFailure(name) { throw error }
-        if let existing = zone.records[name] {
-            var scalars = existing.fields
-            scalars.removeValue(forKey: ShareKey.audio)
-            return .alreadyThere(ShareFetchedRecord(recordName: name, recordType: existing.type, fields: scalars,
-                                                    created: existing.created))
-        }
-        if quotaFull || exceedsShareQuota(owner: owner, adding: Self.size(fields)) {
-            throw ShareTransportError.quotaExceeded
-        }
-        zone.save(name: name, type: ShareRecordType.audio.rawValue, fields: fields, now: audioNow())
-        sharing.zones[owner]?[zoneName] = zone
-        markShared(owner: owner, zoneName: zoneName)
-        return .uploaded
-    }
-
     func ownedDeleteZone(owner: String, zoneName: String) throws {
         try shareGate(.deleteZone)
         deleteShareZone(owner: owner, zoneName: zoneName)
@@ -510,11 +489,15 @@ extension FakeCloud {
     }
 
     /// The `xa.` record's scalars and audio bytes (one byte flipped after `corruptNextShareDownload`).
-    func sharedAudio(account: String, zone id: SharedZoneID, recordingID: UUID) throws -> (Data, [String: ShareValue]) {
+    /// The `xa.` record's audio and fields; nil data for a pointer (no asset, a `url`), which the transport follows.
+    func sharedAudio(account: String, zone id: SharedZoneID, recordingID: UUID) throws -> (Data?, [String: ShareValue]) {
         try shareGate(.downloadAudio)
         guard let zone = readableZone(account: account, id) else { throw ShareTransportError.zoneMissing }
-        guard let record = zone.records[ShareRecordName.audio(recordingID).name],
-              case .asset(var data)? = record.fields[ShareKey.audio] else { throw ShareTransportError.notFound }
+        guard let record = zone.records[ShareRecordName.audio(recordingID).name] else { throw ShareTransportError.notFound }
+        guard case .asset(var data)? = record.fields[ShareKey.audio] else {
+            guard record.fields[ShareKey.url]?.string != nil else { throw ShareTransportError.notFound }
+            return (nil, record.fields)
+        }
         if sharing.corruptDownloads.remove(recordingID) != nil, !data.isEmpty {
             let i = data.startIndex + data.count / 2
             data[i] ^= 0xFF

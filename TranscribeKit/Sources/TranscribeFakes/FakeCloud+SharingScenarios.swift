@@ -334,11 +334,14 @@ public extension FakeCloud {
                 // The seed's file is gone once this returns: read into the record now.
                 let url = paths.audioURL(fileName: r.audioFileName)
                 let data = try Data(contentsOf: url)
-                let record = ShareProjector.audioRecord(
-                    recordingID: id,
-                    audio: SharedAudioFile(url: url, bytes: Int64(data.count), sha256: FakeShareTransport.sha256(data),
-                                           format: AudioFormat.pcm16kMono.rawValue, duration: r.duration),
-                    writer: zone.info.writer)
+                // An `xa.` as builds before one stored copy wrote it: the audio as an asset, no link.
+                let record = ShareCopyRecord.make(.audio(id), content: [
+                    ShareKey.audio: .file(url),
+                    ShareKey.bytes: .int(Int64(data.count)),
+                    ShareKey.sha256: .string(FakeShareTransport.sha256(data)),
+                    ShareKey.format: .string(AudioFormat.pcm16kMono.rawValue),
+                    ShareKey.duration: .double(r.duration),
+                ], writer: zone.info.writer)
                 var fields = record.fields
                 fields[ShareKey.audio] = .asset(data)
                 out.append(FakeZoneRecord(record, fields: fields))

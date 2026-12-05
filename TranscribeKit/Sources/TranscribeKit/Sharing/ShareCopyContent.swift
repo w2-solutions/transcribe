@@ -119,10 +119,11 @@ public struct ShareCopyRecord: Sendable, Equatable {
         return ShareCopyRecord(name: name, fields: fields)
     }
 
-    /// SHA-256 over `{key: SyncValue}` JSON with sorted keys, leaving out `contentHash`, `writer` and files.
+    /// SHA-256 over `{key: SyncValue}` JSON with sorted keys, leaving out `contentHash`, `writer`, files and the `audio`
+    /// key whatever it holds (a pointer's null too), as the recipient's check does (`computedHash`).
     static func hash(_ fields: [String: ShareValue]) -> String {
         var canonical: [String: SyncValue] = [:]
-        for (key, value) in fields where key != ShareKey.contentHash && key != ShareKey.writer {
+        for (key, value) in fields where key != ShareKey.contentHash && key != ShareKey.writer && key != ShareKey.audio {
             if let v = value.canonical { canonical[key] = v }
         }
         let encoder = JSONEncoder()

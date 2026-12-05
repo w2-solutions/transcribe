@@ -338,36 +338,19 @@ struct FakeShareTransportTests {
 
     // MARK: Audio
 
-    @Test func audioUploadIsCreateOnlyAndADownloadIsChecked() async throws {
+    /// An `xa.` as builds before one stored copy wrote it (the audio as an asset; the owner no longer uploads one):
+    /// the recipient's download is checked against its `sha256` and `bytes`.
+    @Test func aLegacyAudioDownloadIsChecked() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         try await sharedWithSam()
         let data = Data((0..<1_000).map { UInt8(truncatingIfNeeded: $0) })
-        let file = dir.appendingPathComponent("up.m4a")
-        try data.write(to: file)
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        let audio = SharedAudioFile(url: file, bytes: 1_000, sha256: sha, format: "aac16kMono", duration: 61.5)
-        let record = ShareProjector.audioRecord(recordingID: Self.recording, audio: audio, writer: "w-owner-A")
-        // The quota counts the audio file itself (sent as a file), so an upload past it is refused.
-        await cloud.setShareQuota(bytes: 500)
-        await #expect(throws: ShareTransportError.quotaExceeded) {
-            try await ownerDevice.uploadAudio(zone, record: record, options: Self.asked) { _ in }
-        }
-        await cloud.setShareQuota(bytes: nil)
-        // A failure injected for the record fails that upload only.
-        await cloud.failNextShareRecord(record.name.name, with: .retryable(retryAfter: 15))
-        await #expect(throws: ShareTransportError.retryable(retryAfter: 15)) {
-            try await ownerDevice.uploadAudio(zone, record: record, options: Self.asked) { _ in }
-        }
-        #expect(await cloud.shareRecords(owner: Self.owner, zoneName: zone)?[record.name.name] == nil)
-        #expect(try await ownerDevice.uploadAudio(zone, record: record, options: Self.asked) { _ in } == .uploaded)
-        // A second upload (another owner device) is adopted, never overwritten; its answer has no audio.
-        let other = ShareProjector.audioRecord(recordingID: Self.recording, audio: audio, writer: "w-owner-B")
-        guard case .alreadyThere(let existing) = try await ownerDevice.uploadAudio(zone, record: other, options: Self.asked, progress: { _ in }) else {
-            Issue.record("expected alreadyThere"); return
-        }
-        #expect(existing.writer == "w-owner-A")
-        #expect(existing.fields[ShareKey.audio] == nil)
-        #expect(await ownerDevice.uploads == 1)
+        await cloud.injectShareRecord(owner: Self.owner, zoneName: zone, name: ShareRecordName.audio(Self.recording).name,
+                                      type: ShareRecordType.audio.rawValue,
+                                      fields: [ShareKey.audio: .asset(data), ShareKey.bytes: .int(1_000),
+                                               ShareKey.sha256: .string(sha), ShareKey.format: .string("aac16kMono"),
+                                               ShareKey.duration: .double(61.5), ShareKey.pv: .int(1),
+                                               ShareKey.contentHash: .string("h"), ShareKey.writer: .string("w-owner-A")])
         // The recipient downloads it, checked against sha256 and bytes.
         let destination = dir.appendingPathComponent("down.m4a")
         let download = try await samDevice.downloadSharedAudio(samZone, recordingID: Self.recording, to: destination,

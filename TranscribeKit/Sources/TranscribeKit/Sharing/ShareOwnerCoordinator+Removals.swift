@@ -94,40 +94,61 @@ extension ShareOwnerCoordinator {
 
     // MARK: Removed people
 
-    /// Zones of people no longer here, once their `shp.` delete has been acknowledged (no state row left; a held or
-    /// parked delete keeps its row, so Restore still finds the zone): the zone goes (`zoneNotFound` counts as done).
-    func deleteZonesOfRemovedPeople(_ scope: SharingScope, epoch e: Int) async {
-        guard let sync else { return }
+    /// The zones of people no longer here whose `shp.` delete has been acknowledged (no state row left; a held or
+    /// parked delete keeps its row, so Restore still finds the zone).
+    func removedPeoplesZones(_ scope: SharingScope) -> [String] {
+        guard let sync else { return [] }
         let people = Set(((try? store.people()) ?? []).map(\.id))
-        for zone in (try? sharingStore.ownedZones(scope)) ?? [] {
-            guard let id = ShareZoneName.personID(zoneName: zone.zoneName), !people.contains(id) else { continue }
+        return ((try? sharingStore.ownedZones(scope)) ?? []).compactMap { zone in
+            guard let id = ShareZoneName.personID(zoneName: zone.zoneName), !people.contains(id) else { return nil }
             let name = SyncRecordID(type: .sharePerson, entityID: id).recordName
-            if (try? sync.detector.stateRow(named: name)) != nil { continue }
-            do {
-                try await transport.deleteShareZone(zone.zoneName)
-            } catch {
-                noteFailure(error, zone: zone.zoneName, what: "zone delete")
+            return (try? sync.detector.stateRow(named: name)) == nil ? zone.zoneName : nil
+        }
+    }
+
+    /// The zones of removed people (`removedPeoplesZones`) go (`zoneNotFound` counts as done), each only once the
+    /// person left every audio share (`removeFromAudioShares`): their pointers go with the zone.
+    func deleteZonesOfRemovedPeople(_ zones: [String], scope: SharingScope, audio: AudioStep, epoch e: Int) async {
+        for zone in zones {
+            guard let id = ShareZoneName.personID(zoneName: zone) else { continue }
+            guard await removeFromAudioShares(zone: zone, step: audio, epoch: e) else {
+                guard alive(e) else { return }
                 continue
             }
-            try? sharingStore.deleteOwnedZone(scope, zoneName: zone.zoneName)
+            guard alive(e) else { return }
+            do {
+                try await transport.deleteShareZone(zone)
+            } catch {
+                noteFailure(error, zone: zone, what: "zone delete")
+                continue
+            }
+            try? sharingStore.deleteOwnedZone(scope, zoneName: zone)
             heldByBrake[id] = nil
             held[id] = nil
             confirmed[id] = nil
             kept[id] = nil
             waitingLocal[id] = nil
             revision += 1
-            log.notice("share \(zone.zoneName, privacy: .public): deleted, the person was removed")
+            log.notice("share \(zone, privacy: .public): deleted, the person was removed")
             guard alive(e) else { return }
         }
     }
 
     // MARK: Sweep
 
+    /// The daily sweep is due (it also reads every audio share from nil, `reconcileAudio`).
+    var sweepDue: Bool {
+        let now = clock.now
+        guard let last = settings.shareOwnerLastSweep, last <= now else { return true }
+        return now.timeIntervalSince(last) >= Self.sweepInterval
+    }
+
     /// At most daily: share zones over a day old whose person is not here are deleted only when the server has no
-    /// `shp.<id>` either (a by-id check); a missing `Library` zone aborts the sweep.
+    /// `shp.<id>` either (a by-id check); a missing `Library` zone aborts the sweep. (The same pass's audio step read
+    /// every audio share from nil and deleted those nobody is kept on, or whose blob is gone.)
     func sweepIfDue(_ scope: SharingScope, people: Set<UUID>, epoch e: Int) async {
         let now = clock.now
-        if let last = settings.shareOwnerLastSweep, last <= now, now.timeIntervalSince(last) < Self.sweepInterval { return }
+        guard sweepDue else { return }
         do {
             let zones = try await transport.listOwnedShareZones()
             guard alive(e) else { return }
@@ -155,13 +176,15 @@ extension ShareOwnerCoordinator {
     // MARK: Remove iCloud Copy
 
     /// Remove iCloud Copy, before the `Library` zone goes (`SyncCoordinator.disable(removeCloudCopy:)`): no pass starts,
-    /// the pass in flight ends, then every `Share-` zone is deleted. A failure throws (the caller leaves the `Library`
-    /// zone and the switch as they are) and ends the removal.
+    /// the pass in flight ends, every audio share is deleted (so nobody keeps the audio once their pointer goes), then
+    /// every `Share-` zone. A failure throws (the caller leaves the `Library` zone and the switch as they are) and ends
+    /// the removal.
     func beginRemoval() async throws {
         removing = true
         await stopAndWait()
         let scope = self.scope
         do {
+            try await deleteEveryAudioShare()
             let zones = try await transport.listOwnedShareZones()
             for zone in zones {
                 try await transport.deleteShareZone(zone.zoneName)

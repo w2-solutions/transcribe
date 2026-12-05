@@ -20,7 +20,7 @@ struct RecipientFixture {
 
     static func make(level: ShareLevel = .transcript, accept: Bool = true, recipientSync: Bool = false,
                      share: ((OwnerFixture) throws -> Void)? = nil) async throws -> RecipientFixture {
-        let o = try await OwnerFixture.make()
+        let o = try await OwnerFixture.make(audio: true)
         if let share { try share(o) } else { try o.a.store.setShare(personID: o.sam, target: .tag(o.work), level: level) }
         try await o.invite(accept: false)
         await o.settleSharing()
@@ -50,9 +50,14 @@ struct RecipientFixture {
     func zoneID(_ zone: String? = nil) -> SharedZoneID { SharedZoneID(zoneName: zone ?? o.zone, ownerName: OwnerFixture.account) }
     func invitation(_ zone: String? = nil) -> ShareInvitation { .fake(ownerAccount: OwnerFixture.account, zoneName: zone ?? o.zone) }
 
+    /// Accepts on `d`; the owner devices then hear of it as from iCloud (`SyncEvent.shareZonesChanged`: an acceptance
+    /// changes the zone), so their next pass reads the participants: who accepted is what puts a person on audio shares.
     func accept(on d: FakeDevice, zone: String? = nil) async throws {
         try await d.shared.accept(invitation(zone))
         await d.shared.drain()
+        for owner in o.devices where owner.sharingOn && owner.settings.syncEnabled {
+            await owner.sync.handle(.shareZonesChanged([zone ?? o.zone]))
+        }
     }
 
     /// Each recipient device fetches and downloads until nothing is left.
@@ -61,6 +66,13 @@ struct RecipientFixture {
             await d.shared.fetchNow()
             await d.shared.drain()
         }
+    }
+
+    /// After an accept: the owner's passes read who accepted and write the audio pointers (`one-copy` design: a person
+    /// gets audio only once they accepted), then `devices` fetch.
+    func pointersAfterAccept(_ devices: [FakeDevice]) async {
+        await o.settleSharing()
+        await fetch(devices)
     }
 
     /// The owner settles its passes, then the recipients fetch.
@@ -275,6 +287,10 @@ extension SyncSuites {
         @Test func anAudioRecordBeforeItsCopyIsKeptForIt() async throws {
             let f = try await F.make(level: .audio, accept: false)
             defer { f.cleanup() }
+            // Sam accepted on another device already: the owner wrote the audio pointers before the rename.
+            await f.o.cloud.acceptShare(participant: F.recipient, owner: OwnerFixture.account, zoneName: f.o.zone)
+            f.o.a.sharing.refreshParticipants(personID: f.o.sam)
+            await f.o.settleSharing()
             try f.o.a.store.rename(id: f.o.r1, title: "Renamed after its audio")
             await f.o.a.sync.syncNow()
             await f.o.settleSharing()
@@ -1120,6 +1136,7 @@ extension SyncSuites {
             defer { f.cleanup() }
             f.s.conditions.network = .metered
             try await f.accept(on: f.s)
+            await f.pointersAfterAccept([f.s])
             #expect(f.s.shared.copies().count == 2 && f.s.shared.copies().allSatisfy { $0.audioFileName == nil })
             f.s.conditions.network = .unmetered
             func pump() async {
@@ -1153,6 +1170,7 @@ extension SyncSuites {
             var front = false
             f.r.conditions.network = .metered
             try await f.accept(on: f.r)
+            await f.pointersAfterAccept([f.r])
             f.r.shared.isInFront = { front }
             f.r.conditions.network = .unmetered
             f.r.shared.pumpDownloads()
@@ -1179,6 +1197,7 @@ extension SyncSuites {
             defer { f.cleanup() }
             f.s.conditions.network = .metered
             try await f.accept(on: f.s)
+            await f.pointersAfterAccept([f.s])
             let key = try #require(f.copy(f.s, f.o.r1)).key
             let store = try #require(f.s.recipientStore)
             await f.o.cloud.setShareHook { op, _ in
@@ -1271,6 +1290,7 @@ extension SyncSuites {
             defer { f.cleanup() }
             f.r.conditions.network = .metered
             try await f.accept(on: f.r)
+            await f.pointersAfterAccept([f.r])
             let bridge = ExpiringShortTasks()
             let shared = f.r.shared
             shared.background = bridge

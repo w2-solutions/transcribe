@@ -160,12 +160,6 @@ public enum ShareWriteResult: Sendable, Equatable {
     case failed(ShareTransportError)
 }
 
-/// A create-only audio upload: stored, or a record was already there (its metadata: `sha256`, `bytes`, `writer` …).
-public enum ShareAudioUploadOutcome: Sendable, Equatable {
-    case uploaded
-    case alreadyThere(ShareFetchedRecord)
-}
-
 /// A share zone in the owner's private database.
 public struct OwnedShareZone: Sendable, Equatable {
     public var zoneName: String
@@ -287,6 +281,32 @@ public struct SharedAudioDownload: Sendable, Equatable {
     }
 }
 
+/// Until the recipient accepts and downloads shared audio itself (`one-copy` design, milestone M4), both transports'
+/// `downloadSharedAudio` follow an `xa.` pointer (a `url`, no asset) with this.
+public enum SharedAudioPointer {
+    /// Follows an `xa.` pointer: accepts its link (pending only), then downloads. Errors read as a download's would: a
+    /// link that cannot be accepted, or a share this account is not on, is `.notFound` (the copy backs off and asks
+    /// for a fetch; nothing is removed), so a missing link never reads as a missing zone.
+    public static func follow(_ url: URL?, accept: @Sendable (URL) async throws -> Void,
+                              download: @Sendable () async throws -> SharedAudioDownload) async throws -> SharedAudioDownload {
+        guard let url else { throw ShareTransportError.notFound }
+        do {
+            try await accept(url)
+        } catch let error as ShareAcceptError {
+            switch error {
+            case .notSignedIn: throw ShareTransportError.noAccount
+            case .offline: throw ShareTransportError.networkUnavailable
+            case .notAShare, .unavailable, .ownShare: throw ShareTransportError.notFound
+            }
+        }
+        do {
+            return try await download()
+        } catch ShareTransportError.zoneMissing {
+            throw ShareTransportError.notFound
+        }
+    }
+}
+
 /// A share accepted on this device.
 public struct AcceptedShare: Sendable, Equatable {
     public var zone: SharedZoneID
@@ -387,9 +407,6 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// `deletes`. Throws `.zoneMissing` when the zone is gone, `.tooLarge` for a request over the limit.
     func write(_ zoneName: String, saves: [ShareCopyRecord], deletes: [ShareRecordName]) async throws
         -> [ShareRecordName: ShareWriteResult]
-    /// A create-only save of an `xa.` record with its file.
-    func uploadAudio(_ zoneName: String, record: ShareCopyRecord, options: AudioTransferOptions,
-                     progress: @escaping @Sendable (Double) -> Void) async throws -> ShareAudioUploadOutcome
     /// Deletes the zone with everything in it, its share included; a zone already gone counts as done.
     func deleteShareZone(_ zoneName: String) async throws
     /// Every `Share-` zone in the owner's private database.
