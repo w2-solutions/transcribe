@@ -35,8 +35,7 @@ struct AlwaysOnSidebarChip: View {
         .help(line)
         .popover(isPresented: $selection.alwaysOnPanelOpen, arrowEdge: .trailing) {
             AlwaysOnPanel(onOpen: { id in
-                if selection.sidebar == .voices { selection.sidebar = .all }
-                selection.recording = id
+                selection.showLibraryRecording(id)
             })
         }
         .accessibilityLabel(line)

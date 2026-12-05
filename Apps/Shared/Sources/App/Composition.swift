@@ -3,6 +3,7 @@ import SwiftUI
 import TranscribeCore
 import TranscribeKit
 import TranscribeFluid
+import TranscribeAppleModel
 import TranscribeCloudKit
 #if DEBUG
 import TranscribeFakes
@@ -38,19 +39,31 @@ import TranscribeFakes
         let identity = PlatformServices.deviceIdentity(uiTesting: config.uiTesting)
         let background = PlatformServices.backgroundBridge(uiTesting: config.uiTesting)
         #if DEBUG
-        let fakeSync = (config.uiTesting || config.useFakeEngine) ? FakeCloud.scenario(config.sync, clock: config.clock) : nil
+        // A fake sharing scenario (`TRANSCRIBE_SHARING`, UI tests only: `LaunchConfig.sharing`) brings its own cloud and
+        // sync scenario, and a share transport on it.
+        let fakeSharing = config.uiTesting ? config.sharing.map { FakeCloud.sharingScenario($0, clock: config.clock) } : nil
+        let fakeSync = fakeSharing?.sync
+            ?? ((config.uiTesting || config.useFakeEngine) ? FakeCloud.scenario(config.sync, clock: config.clock) : nil)
+        let shareTransport: (any ShareTransport)? = fakeSharing?.shareTransport ?? Self.shareTransport(config: config, paths: paths)
         let transport: (any SyncTransport)? = fakeSync?.transport ?? Self.syncTransport(config: config)
         let audio = fakeSync.map { Self.fakeAudioSync($0, config: config) } ?? Self.audioSync(config: config)
         #else
         let transport = Self.syncTransport(config: config)
         let audio = Self.audioSync(config: config)
+        let shareTransport = Self.shareTransport(config: config, paths: paths)
         #endif
         let env = try! AppEnvironment(config: config, engine: engine, background: background, deviceIdentity: identity, seeder: seeder,
                                       syncTransport: transport, audio: audio,
                                       syncAudioDefault: Self.syncAudioDefault(config: config), activity: activity,
                                       activityPhase: PlatformServices.activityPhase,
                                       alwaysOnInThisBuild: Self.alwaysOnInThisBuild(config: config),
-                                      alwaysOnSeeder: alwaysOnSeeder)
+                                      alwaysOnSeeder: alwaysOnSeeder,
+                                      appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0",
+                                      // The Mac's 60 s check runs whenever Transcribe runs (`syncPollsWhileRunning`).
+                                      platform: PlatformServices.platform,
+                                      languageProvider: Self.languageProvider(config: config),
+                                      autoSummariesDefault: Self.autoSummariesDefault(config: config),
+                                      shareTransport: shareTransport)
         // The iPhone's always-on notices (none on the Mac or in UI tests).
         env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.
@@ -70,6 +83,57 @@ import TranscribeFakes
             // with iCloud" notice shows only in the tests that ask for it.
             if config.syncAudioOff { env.settings.syncAudio = false }
             env.settings.syncAudioIntroShown = !config.syncAudioIntro
+        }
+        // The fake sharing scenario: the recipient's sender rows (in memory), the fake invitation sheet's desk, a
+        // waiting invitation (`TRANSCRIBE_SHARE_INVITE`), and `TRANSCRIBE_SHARING_WITHDRAW` (the sender stops sharing after that many seconds).
+        if config.uiTesting, let fakeSharing {
+            if let store = env.sharingStore {
+                do { try fakeSharing.prepare(sharingStore: store) } catch {
+                    assertionFailure("Preparing the fake sharing scenario failed: \(error)")
+                }
+            }
+            FakeInvitePresenter.shared.desk = fakeSharing.desk
+            // `TRANSCRIBE_SHARE_INVITE`: an invitation waiting at launch, as the scene or app delegate would leave
+            // one (the accept sheet shows once launch has finished).
+            if let invite = config.shareInvite { ShareInviteInbox.shared.receive(FakeCloud.fakeInvitation(invite)) }
+            // `TRANSCRIBE_SHARING_FETCH_FAILS`: the first shared-database fetch (an accept's) fails as offline.
+            if config.sharingFetchFails {
+                let cloud = fakeSharing.desk.cloud
+                Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
+            }
+            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 8 s
+            // after the Library's entry row shows a sender with copies), instead of a fixed time after launch, so a test never
+            // races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D; `TRANSCRIBE_SHARING_LOWER_ONE`:
+            // Sam lowers A to the summary level instead.
+            if config.sharingWithdraw != nil || config.sharingWithdrawWhen != nil {
+                let seconds = config.sharingWithdraw, when = config.sharingWithdrawWhen, one = config.sharingWithdrawOne
+                let lower = config.sharingLowerOne, clock = config.clock
+                Task { [weak env] in
+                    if let seconds { try? await Task.sleep(for: .seconds(seconds)) }
+                    if let when {
+                        for _ in 0..<2400 {
+                            guard let env else { return }
+                            let reached = switch when {
+                            case .open: SharedTranscriptCommands.anyShown
+                            case .playing: env.player.isPlaying
+                            case .chat: SharingTestStates.chatMade
+                            case .listed: SharingTestStates.entrySenders > 0
+                            }
+                            if reached { break }
+                            try? await Task.sleep(for: .milliseconds(250))
+                        }
+                        try? await Task.sleep(for: .seconds(when == .listed ? 8 : 1))
+                    }
+                    if lower {
+                        await fakeSharing.lowerOne(clock: clock)
+                    } else if one {
+                        await fakeSharing.withdrawOne()
+                    } else {
+                        await fakeSharing.withdraw()
+                    }
+                    env?.sharedWithMe?.requestFetch()
+                }
+            }
         }
         // Mac audio test hooks. The output route the headphones hint reads (`TRANSCRIBE_OUTPUT_ROUTE`) with the fake
         // engine or UI tests; the recording source (`TRANSCRIBE_SOURCE`) and whether the explainer was already seen
@@ -132,11 +196,34 @@ import TranscribeFakes
         #endif
     }
 
+    /// The on-device language model (`summaries-engine.md` "Choosing a provider"): Apple's model, or, in DEBUG
+    /// fake-engine and UI-test runs, the scripted fake as `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` say (a Release
+    /// build has the real model even with `-useFakeEngine`, as it has the real engine). The two stub providers are
+    /// made by `LanguageProviders` and used only on the Mac with `-showModelProviders`.
+    static func languageProvider(config: LaunchConfig) -> any LanguageProviding {
+        #if DEBUG
+        if config.useFakeEngine || config.uiTesting {
+            return FakeLanguageProvider(behaviour: config.llm ?? .available, contextSize: config.llmContext ?? 4_096)
+        }
+        #endif
+        return AppleLanguageProvider()
+    }
+
+    /// "Summarise recordings automatically" is on by default, except in a Debug build running the real engine outside
+    /// UI tests (`AppSettings.autoSummariesDefault`), which on the Mac shares the installed app's container.
+    static func autoSummariesDefault(config: LaunchConfig) -> Bool {
+        #if DEBUG
+        AppSettings.autoSummariesDefault(config: config, debugBuild: true)
+        #else
+        AppSettings.autoSummariesDefault(config: config, debugBuild: false)
+        #endif
+    }
+
     /// Always-on is off in a Debug build unless launched with `-alwaysOnDebug` (design §12), as Sync audio's default
     /// is decided: a team-signed Debug Mac build shares its container and defaults with /Applications/Transcribe.app,
     /// whose buffer and Keep going it must never touch. UI tests have it: their settings are a defaults suite of their
     /// own and their buffer is in their own root. A plain fake-engine run keeps its buffer in `Transcribe-Fake/` and its
-    /// always-on keys under "fake." (`AppSettings.fakeAlwaysOnKeyPrefix`), so its switch and Keep going never change
+    /// always-on keys under "fake." (`AppSettings.fakeKeyPrefix`, with the summary keys), so its switch and Keep going never change
     /// the installed app's; it still needs `-alwaysOnDebug`, like every Debug run. Release builds always have it.
     static func alwaysOnInThisBuild(config: LaunchConfig) -> Bool {
         #if DEBUG
@@ -153,6 +240,16 @@ import TranscribeFakes
     static func syncTransport(config: LaunchConfig) -> (any SyncTransport)? {
         if config.uiTesting || config.useFakeEngine { return nil }
         return CloudKitTransport()
+    }
+
+    /// Sharing's transport (`sharing.md`): `CloudKitShareTransport`, staging transcript assets in `ShareOutgoing/` (so
+    /// the launch clean-up and the iPhone's file protection cover them). Like the sync transport it touches nothing in
+    /// iCloud until sync is on, someone shares with this account, or the user accepts an invitation. Nil for UI tests
+    /// and fake-engine runs (they never reach CloudKit): those get a `FakeShareTransport` only with a fake sharing
+    /// scenario (`TRANSCRIBE_SHARING`), so every other test run has no sharing at all.
+    static func shareTransport(config: LaunchConfig, paths: AppPaths) -> (any ShareTransport)? {
+        if config.uiTesting || config.useFakeEngine { return nil }
+        return CloudKitShareTransport(codec: CKShareCodec(outgoingDirectory: paths.shareOutgoingDirectory))
     }
 
     /// The speech models ship read-only in the app bundle (`BundledModels/`). DEBUG builds may point the real

@@ -50,6 +50,10 @@ public enum Seeds {
         public static let tagWork = UUID(uuidString: "F0000000-0000-4000-8000-000000000001")!
         public static let tagPersonal = UUID(uuidString: "F0000000-0000-4000-8000-000000000002")!
         public static let tagIdeas = UUID(uuidString: "F0000000-0000-4000-8000-000000000003")!
+        // `summaries`
+        /// The `Device` record of the Mac that made the seeded summaries (`summaries`, `summaryWaitingForMac`,
+        /// `summaryFromMac`). Never this device's own id, which is derived from its install id.
+        public static let macDevice = UUID(uuidString: "E0000000-0000-4000-8000-000000000001")!
     }
 
     // MARK: Dates (Calendar.current, device time zone)
@@ -93,7 +97,8 @@ public enum Seeds {
     public static func expectedTagNames(_ seed: SeedName) -> [String] {
         switch seed {
         case .firstRun, .empty, .twoSpeakersUnnamed, .processingHeld, .failedProcessing: []
-        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls: ["💡 Ideas", "Personal", "💼 Work"]
+        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls, .summaries:
+            ["💡 Ideas", "Personal", "💼 Work"]
         }
     }
 
@@ -109,6 +114,7 @@ public enum Seeds {
         case .failedProcessing: (1, 0, 0)
         case .voiceGroups: (5, 3, 15)
         case .voiceGroupsCalls: (6, 3, 18)
+        case .summaries: (5, 2, 5)
         }
     }
 
@@ -153,6 +159,9 @@ public enum Seeds {
             try s.library()
             try s.tomGroups()
             try s.tomCallGroup()
+        case .summaries:
+            try s.library()
+            try s.summaries(now: clock.now)
         }
         s.linkSamplesToSpeakers()
         try context.save()
@@ -166,6 +175,7 @@ public enum Seeds {
         for recording in try context.fetch(FetchDescriptor<Recording>()) { context.delete(recording) }
         for profile in try context.fetch(FetchDescriptor<VoiceProfile>()) { context.delete(profile) }
         for folder in try context.fetch(FetchDescriptor<Folder>()) { context.delete(folder) }
+        for device in try context.fetch(FetchDescriptor<LibraryDevice>()) { context.delete(device) }
         try context.save()
     }
 }
@@ -496,6 +506,77 @@ struct SeedBuilder {
         return r
     }
 
+    /// `summaries` (`summaries-ui.md` "Seeds and hooks"), on top of `library`. The summaries were made on the Mac whose
+    /// `Device` row is seeded too (ready, last active 2 hours before `now`; with sync on it counts only once its
+    /// `dv.` state row holds system fields, which `summaryWaitingForMac` writes):
+    /// - A: a ready summary made from A's current inputs, titled "Testing the transcription app", with 3 key points,
+    ///   1 decision and 2 action items (one with an owner); untitled, so the automatic title shows.
+    /// - B: none.
+    /// - C: a typed title and a stale summary (made from other inputs).
+    /// - D (Thu 19 Nov 10:05): B's content and speakers, declined (refused) for its current inputs.
+    /// - E (Fri 20 Nov 11:15): B's content and speakers, a summary of format version 2 (from a newer build).
+    mutating func summaries(now: Date) throws {
+        let recordings = Dictionary(uniqueKeysWithValues: try context.fetch(FetchDescriptor<Recording>()).map { ($0.id, $0) })
+        func by(_ r: Recording, inputs: String? = nil, madeAt: Date) -> RecordingSummary.Provenance {
+            RecordingSummary.Provenance(device: Seeds.ID.macDevice, channel: CaptureChannel.mac, provider: "apple",
+                                        model: "apple.coreAdvanced3", inputs: inputs ?? SummaryInputs.make(r).hash,
+                                        promptVersion: 1, madeAt: madeAt, how: .auto)
+        }
+        if let a = recordings[Seeds.ID.recordingA] {
+            try setSummary(a, .ready(
+                title: "Testing the transcription app",
+                overview: "Liam and Karan checked whether the app remembers who is speaking.",
+                keyPoints: ["The app labelled both voices by itself.", "Karan started speaking near the end.",
+                            "The recording was short, about twenty seconds."],
+                decisions: ["Keep testing with longer conversations."],
+                actionItems: [RecordingSummary.ActionItem(text: "Try a longer recording", owner: "Karan"),
+                              RecordingSummary.ActionItem(text: "Check the speaker labels")],
+                method: .structured, by: by(a, madeAt: Seeds.Dates.a.addingTimeInterval(120))))
+        }
+        if let c = recordings[Seeds.ID.recordingC] {
+            c.title = "Planning the week"
+            try setSummary(c, .ready(title: "Weekly list review", overview: "Liam went through last week's list.",
+                                     keyPoints: ["Most items are done."], method: .structured,
+                                     by: by(c, inputs: "h1:00000000000000000000000000000000",
+                                            madeAt: Seeds.Dates.c.addingTimeInterval(900))))
+        }
+        let d = try contentOfB(id: Seeds.ID.recordingD, createdAt: Seeds.Dates.d)
+        try setSummary(d, .declined(.refused, method: .structured, by: by(d, madeAt: Seeds.Dates.d.addingTimeInterval(60))))
+        let e = try contentOfB(id: Seeds.ID.recordingE, createdAt: Seeds.Dates.g)
+        e.storeSummaryData(Data(#"{"by":{"channel":"mac","device":"E0000000-0000-4000-8000-000000000001","how":"auto","inputs":"h2:0","inputsVersion":2,"madeAt":1795000000000,"model":"apple.next","promptVersion":2,"provider":"apple"},"method":"outline","status":"ready","title":"From a newer version","v":2}"#.utf8))
+        finish(e)
+        macDevice(activeAt: now.addingTimeInterval(-2 * 3600))
+    }
+
+    /// The Mac that makes summaries (`Seeds.ID.macDevice`): ready, Apple's larger model, last active at `activeAt`.
+    @discardableResult
+    func macDevice(activeAt: Date) -> LibraryDevice {
+        let row = LibraryDevice(id: Seeds.ID.macDevice, kind: CaptureChannel.mac, appVersion: "0.5.0",
+                                summarizerRaw: SummarizerState.ready.rawValue, now: Seeds.Dates.tagWork)
+        row.summaryModel = "apple.coreAdvanced3"
+        row.activeAt = activeAt
+        context.insert(row)
+        return row
+    }
+
+    /// A recording with B's content and B's named speakers (Liam and Karan).
+    private func contentOfB(id: UUID, createdAt: Date) throws -> Recording {
+        let r = try makeRecording(id: id, createdAt: createdAt, turns: SeedContent.conversationB,
+                                  duration: SeedContent.conversationBDuration, stage: .ready, speakers: true)
+        addSpeaker(r, key: "S1", ordinal: 1, slot: 0, clean: 11.0, total: 11.4,
+                   vector: SyntheticVoices.vector(near: .liam, cosine: 0.90, variant: 1), label: .named, profile: liam)
+        addSpeaker(r, key: "S2", ordinal: 2, slot: 1, clean: 11.5, total: 13.0,
+                   vector: SyntheticVoices.vector(near: .karan, cosine: 0.90, variant: 2), label: .named, profile: karan)
+        finish(r)
+        return r
+    }
+
+    /// Stores a summary as `writeSummary` does: the limited JSON, its automatic title, and the search text again.
+    func setSummary(_ r: Recording, _ summary: RecordingSummary) throws {
+        r.storeSummaryData(try summary.encode())
+        finish(r)
+    }
+
     /// E: B's date and content, held at `.separating` with speaker-less paragraphs.
     mutating func processingHeldE() throws {
         let r = try makeRecording(id: Seeds.ID.recordingE, createdAt: Seeds.Dates.b, turns: SeedContent.conversationB,
@@ -577,7 +658,7 @@ struct SeedBuilder {
     /// searchText = lowercased title + transcript + speaker names.
     func finish(_ r: Recording) {
         var parts: [String] = []
-        if let title = r.title { parts.append(title) }
+        if let title = r.effectiveTitle { parts.append(title) }
         if let doc = r.transcript { parts.append(doc.plainText) }
         parts.append(contentsOf: r.sortedSpeakers.filter(\.hasName).map(\.displayName))
         r.searchText = parts.joined(separator: "\n").lowercased()

@@ -19,6 +19,9 @@ struct RootView: View {
                     case .modelSettings: ModelSettingsView()
                     case .language: LanguagePickerView()
                     case .attributions: AttributionsView()
+                    case .sharePerson(let id): SharePersonDetailView(personID: id)
+                    case .sharedWithMe: SharedWithMeView()
+                    case .sharedRecording(let key): SharedTranscriptView(copyKey: key)
                     }
                 }
         }
@@ -29,6 +32,12 @@ struct RootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
+        // After an accept (an invitation or a pasted link): Shared with me, where that sender's recordings are, once a
+        // sender is here. With none yet (the fetch after the accept failed, or iCloud does not list the zone yet) the
+        // Library stays, and its entry row comes when the sender does, as the Mac falls back to All Recordings.
+        .sharingPrompts(onAccepted: { _ in
+            if env.sharedWithMe?.hasSenders == true { router.path = [.sharedWithMe] }
+        })
         // A system end while the recording screen is minimised: the recorder has already stopped and saved.
         // With the screen showing, RecordingView presents this alert instead.
         .alert(env.recorder.systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",
@@ -43,6 +52,11 @@ struct RootView: View {
         } message: { stop in
             Text(RecordingStatus.systemStopMessage(stop.reason))
         }
+        #if DEBUG
+        // UI tests only: whether anything plays, after the screen that played it has gone (M25: a withdrawn copy's
+        // audio stops).
+        .overlay(alignment: .topLeading) { if env.config.uiTesting { PlaybackStateProbe() } }
+        #endif
         .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
         .tint(DS.Colour.accent)
         .environment(router)
@@ -58,3 +72,22 @@ struct RootView: View {
         }
     }
 }
+
+#if DEBUG
+/// A 1 pt element whose value is "playing", "stopped" (a file loaded, not playing) or "unloaded" (none: a shared
+/// copy's file deleted lets the player go, `PlaybackController.unload`) (`AX.Player.state`), for UI tests; only this
+/// view observes the player.
+private struct PlaybackStateProbe: View {
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        Color.clear
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityElement()
+            .accessibilityLabel("Playback state")
+            .accessibilityValue(env.player.isPlaying ? "playing" : env.player.loadedURL == nil ? "unloaded" : "stopped")
+            .accessibilityIdentifier(AX.Player.state)
+    }
+}
+#endif

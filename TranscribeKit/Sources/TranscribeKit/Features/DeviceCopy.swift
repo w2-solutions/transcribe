@@ -59,10 +59,21 @@ public struct DeviceCopy: Sendable, Equatable {
     /// iPhone only: this build's speech models are not files in the app but a download from Apple (the asset pack,
     /// `.claude/rules/iphone-models-pack.md`), so no line may say that nothing is downloaded. Ignored on the Mac.
     public var modelsDownloaded: Bool
+    /// How many people this account shares recordings with (`ShareOwnerCoordinator.peopleSharedWithCount`): each gets a
+    /// copy on their own devices, so no privacy line may say nothing is shared. Counted while sync is on or an iCloud
+    /// copy was kept (sharing needs sync; shares stay while a copy is kept); 0 otherwise.
+    public var sharingPeople: Int
+    /// Some recording is shared at the audio level (`ShareOwnerCoordinator.sharesAudio`): its audio goes through iCloud
+    /// to those people even with Sync audio off. Only counted with `sharingPeople`.
+    public var sharesAudio: Bool
+    /// Someone shares recordings with this account (`SharedWithMeCoordinator.hasSenders`): the privacy wording says
+    /// they are kept apart and download through iCloud.
+    public var receivesShares: Bool
 
     public init(platform: DevicePlatform = .current, syncOn: Bool = false, cloudCopyKept: Bool = false, claudeOn: Bool = false,
                 updatesAvailable: Bool = false, audioSyncOn: Bool = false, macAudio: Bool = false, alwaysOn: Bool = false,
-                modelsDownloaded: Bool = false) {
+                modelsDownloaded: Bool = false, sharingPeople: Int = 0, sharesAudio: Bool = false,
+                receivesShares: Bool = false) {
         self.platform = platform
         self.syncOn = syncOn
         self.cloudCopyKept = cloudCopyKept && !syncOn
@@ -72,6 +83,9 @@ public struct DeviceCopy: Sendable, Equatable {
         self.audioSyncOn = audioSyncOn && syncOn
         self.alwaysOn = alwaysOn
         self.modelsDownloaded = modelsDownloaded
+        self.sharingPeople = syncOn || self.cloudCopyKept ? max(0, sharingPeople) : 0
+        self.sharesAudio = sharesAudio && self.sharingPeople > 0
+        self.receivesShares = receivesShares
     }
 
     private var noun: String { platform.noun }
@@ -178,7 +192,7 @@ public struct DeviceCopy: Sendable, Equatable {
         if cloudCopyKept {
             return claudeOn ? "Not syncing · a copy remains in iCloud · Claude can read" : "Not syncing. A copy remains in your iCloud."
         }
-        return claudeOn ? "On-device. Claude can read transcripts." : "On-device. Nothing is uploaded."
+        return claudeOn ? "On-device. Claude can read transcripts and summaries." : "On-device. Nothing is uploaded."
     }
 
     /// Asking about a voice that was named on another device.
@@ -261,11 +275,68 @@ public struct DeviceCopy: Sendable, Equatable {
         return other == platform ? "Audio is on your other \(other.noun)" : "Audio is on your \(other.noun)"
     }
 
+    // MARK: Summaries
+
+    /// Another device as the summary wording names it: "your other Mac" when it is of this device's kind, else "your
+    /// iPhone".
+    private func yourOther(_ other: DevicePlatform) -> String {
+        other == platform ? "your other \(other.noun)" : "your \(other.noun)"
+    }
+
+    /// The Summary section's line while another device makes the summary, or none can (`SummaryWait`). `now` is the
+    /// app's clock; "last active" is relative to it ("2 hours ago", "yesterday") and left out when the device's clock ran
+    /// ahead of this one. `.here` (never shown: this device then reports its own hold) reads as the in-line hold.
+    public func summaryWait(_ wait: SummaryWait, now: Date, locale: Locale = .current) -> String {
+        switch wait {
+        case .here:
+            return SummaryCopy(platform: platform).hold(.inLine)
+        case .making(let info):
+            return "Transcribe is open on \(yourOther(info.platform)), so it will make the summary soon."
+        case .waiting(let info):
+            let start = "Waiting for \(yourOther(info.platform)) to make the summary. It does when Transcribe is open there"
+            guard info.activeAt < now else { return start + "." }
+            let f = RelativeDateTimeFormatter()
+            f.locale = locale
+            f.dateTimeStyle = .named
+            f.unitsStyle = .full
+            return start + "; last active \(f.localizedString(for: info.activeAt, relativeTo: now))."
+        case .offElsewhere(let info):
+            return "Summaries are off on \(yourOther(info.platform)). Turn them on in Transcribe's Settings there."
+        case .aiOffElsewhere(let info):
+            let other = yourOther(info.platform)
+            return other.prefix(1).uppercased() + other.dropFirst()
+                + " can make the summary once Apple Intelligence is turned on there."
+        case .preparingElsewhere(let info):
+            return "Apple Intelligence is still getting ready on \(yourOther(info.platform)). The summary is made when it's done."
+        case .needsSync:
+            return "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can."
+        case .noDevice:
+            return "This \(noun) can't make summaries. A Mac with Transcribe, or an iPhone with Apple Intelligence, can make them and sync them here."
+        }
+    }
+
+    /// The provenance line under an expanded summary: "Made on this Mac." when `device` is this device's id
+    /// (`selfDeviceID`, the derived device id), "Made on your other Mac." for another device of this kind, "Made on your
+    /// iPhone." otherwise (its `channel`), "Made on another device." for a channel this build does not know; then
+    /// " Check important details in the transcript."
+    public func summaryMadeOn(device: UUID, channel: String, selfDeviceID: UUID?) -> String {
+        let place: String
+        if device == selfDeviceID {
+            place = "this \(noun)"
+        } else if let other = DevicePlatform(channel: channel) {
+            place = yourOther(other)
+        } else {
+            place = "another device"
+        }
+        return "Made on \(place)." + SummaryCopy.checkDetails
+    }
+
     /// Settings → Acknowledgements, first line.
     public var attributionsIntro: String { "Transcribe runs these models and libraries on your \(noun)." }
 
     /// Settings → Privacy row value.
     public var privacyValue: String {
+        if sharingPeople > 0 { return "This \(noun), your iCloud and people you share with" }
         if audioSyncOn || cloudCopyKept { return "This \(noun) and your iCloud" }
         return syncOn || claudeOn ? "Audio on this \(noun) only" : "On this \(noun) only"
     }
@@ -295,29 +366,63 @@ public struct DeviceCopy: Sendable, Equatable {
         return " With always-on, the built-in microphone stays on and the last hour of sound is kept on this \(noun) only. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it. Unsaved sound is never transcribed, synced or shared; what you save, including what Keep going saves, becomes a normal recording."
     }
 
+    /// The summaries sentence of the privacy explanation, in every branch, right after the always-on sentence and before
+    /// any closing statement: summaries, automatic titles and chat answers are made on a device, and chats are not kept.
+    private var summaryLine: String {
+        " Summaries, automatic titles and chat answers are made on-device; chats are never saved."
+    }
+
+    /// The sharing sentence of the privacy explanation (`sharing-ui.md` "Wording"), right after the always-on sentence:
+    /// who gets copies, and, while sync is off with the iCloud copy kept, that earlier shares stay.
+    private var sharingLine: String {
+        guard sharingPeople > 0 else { return "" }
+        let people = sharingPeople == 1 ? "1 person" : "\(sharingPeople) people"
+        let line = " You share some recordings with \(people): each gets a copy on their own devices through iCloud. Stopping removes those copies, but they may keep what they've already seen or copied."
+        if cloudCopyKept {
+            return line + " Recordings you shared earlier stay with those people until you stop sharing or remove the iCloud copy."
+        }
+        // With Sync audio off the base sentence says new audio stays on this device: not for audio-level shares.
+        return sharesAudio && !audioSyncOn
+            ? line + " Recordings you share with their audio send it through your iCloud too, even with Sync audio off."
+            : line
+    }
+
+    /// The receiving sentence of the privacy explanation, after the sharing sentence.
+    private var receivingLine: String {
+        receivesShares
+            ? " Recordings others share with you are kept apart from your own and never read by Claude; they download through iCloud."
+            : ""
+    }
+
+    /// The first statement of the privacy explanation while nothing syncs and no iCloud copy was kept.
+    private var localOnly: String { "Audio, transcripts, summaries and voice profiles are stored only on this \(noun)." }
+
     /// Settings → Privacy explanation.
     public var privacyDetail: String {
-        let claudeLine = " Claude on this Mac can read your transcripts, tags and speaker names, and what it reads is sent to Anthropic."
+        let claudeLine = " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic."
         if syncOn {
             let base = (audioSyncOn
-                ? "Audio, transcripts, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
-                : "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
-                + macAudioLine + alwaysOnLine
+                ? "Audio, transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
+                : "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device.")
+                + macAudioLine + alwaysOnLine + sharingLine + receivingLine + summaryLine
             if claudeOn { return base + claudeLine + updateLine + " Transcribe shares nothing else." }
-            if isMac { return base + updateLine + " Nothing is shared with anyone else." }
+            if isMac {
+                return base + updateLine + (sharingPeople > 0 ? " Nothing else is shared." : " Nothing is shared with anyone else.")
+            }
             // The iPhone cannot see the Mac's switch, and synced transcripts can be read there.
-            return base + " If you let Claude read transcripts on your Mac, synced transcripts can be read there too."
+            return base + " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."
         }
         if cloudCopyKept {
-            return "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
-                + macAudioLine + alwaysOnLine + (claudeOn ? claudeLine : "") + updateLine
+            return "Sync is off. Transcripts, summaries, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
+                + macAudioLine + alwaysOnLine + sharingLine + receivingLine + summaryLine + (claudeOn ? claudeLine : "")
+                + updateLine
         }
         if claudeOn {
-            return "Audio, transcripts and voice profiles are stored only on this \(noun)." + macAudioLine + alwaysOnLine + claudeLine
+            return localOnly + macAudioLine + alwaysOnLine + receivingLine + summaryLine + claudeLine
                 + updateLine
                 + " Audio and voice samples are never shared."
         }
-        return "Audio, transcripts and voice profiles are stored only on this \(noun)." + macAudioLine + alwaysOnLine + updateLine
+        return localOnly + macAudioLine + alwaysOnLine + receivingLine + summaryLine + updateLine
             + " Voice profiles are never synced or shared."
     }
 
@@ -349,10 +454,10 @@ public struct DeviceCopy: Sendable, Equatable {
     /// Processing panel footnote.
     public var nothingLeaves: String { syncOn || claudeOn ? "Processed on this \(noun)" : "Nothing leaves this \(noun)" }
 
-    /// Microphone denied sheet. While audio syncs, or audio synced earlier is still in iCloud, it does not claim that
-    /// audio stays here.
+    /// Microphone denied sheet. While audio syncs, audio synced earlier is still in iCloud, or a recording is shared
+    /// with its audio (a tag rule shares new recordings too; final review), it does not claim that audio stays here.
     public var micDeniedBody: String {
-        audioSyncOn || cloudCopyKept
+        audioSyncOn || cloudCopyKept || sharesAudio
             ? "Transcribe needs the microphone to record. Speech is processed on this \(noun)."
             : "Transcribe needs the microphone to record. Audio stays on this \(noun)."
     }

@@ -23,11 +23,24 @@ struct SeededRNG: RandomNumberGenerator {
 /// With `audio`, the devices also run audio sync (A and C iPhones, B a Mac) and a fifth of the steps are audio
 /// operations: Sync audio switched, a drain, a transcript opened, a relaunch while a transfer is held, an audio request
 /// failed once. Without it the run, and its random sequence, is exactly as before.
+///
+/// With `summaries`, every device runs summary jobs and writes its `Device` record (`FakeDevice.startSummaries`): A an
+/// iPhone with a 4K model, B a Mac with an 8K model, C an iPhone whose model cannot run. Automatic summary work is held
+/// (`summariesBusy`) except inside a summary operation, so summaries are written only at the steps the seed chose. A
+/// fifth of the steps are summary operations: the jobs run, Summarise Again by hand, a speaker renamed (an input
+/// change), or time passes past the remake waits and the jobs run. At the end every device's jobs run, a round at a
+/// time half an hour apart, until a round makes nothing (`summaryRounds`, `endJobs`). Without it the run, and its
+/// random sequence, is exactly as before.
 @MainActor
 struct SyncRandomRun {
     let seed: UInt64
     let operations: Int
     let audio: Bool
+    let summaries: Bool
+    /// With `summaries`: the end's rounds of summary jobs, the jobs they ran, and whether the last round made nothing.
+    var summaryRounds = 0
+    var endJobs = 0
+    var summariesQuiet = false
     var rng: SeededRNG
     let cloud = FakeCloud()
     let devices: [FakeDevice]
@@ -37,10 +50,11 @@ struct SyncRandomRun {
     /// With `audio`: relaunches that caught an upload or download in flight.
     var heldRelaunches = 0
 
-    init(seed: UInt64, operations: Int = 200, audio: Bool = false) throws {
+    init(seed: UInt64, operations: Int = 200, audio: Bool = false, summaries: Bool = false) throws {
         self.seed = seed
         self.operations = operations
         self.audio = audio
+        self.summaries = summaries
         rng = SeededRNG(seed: seed)
         let clock = TestClock()
         devices = [try FakeDevice("A", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, audio: audio,
@@ -49,6 +63,12 @@ struct SyncRandomRun {
                                   platform: .mac),
                    try FakeDevice("C", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, audio: audio,
                                   platform: .iPhone)]
+        if summaries {
+            devices[0].startSummaries(FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 4096)))
+            devices[1].startSummaries(FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192)))
+            devices[2].startSummaries(FakeLanguageProvider(behaviour: .ineligible))
+            for d in devices { d.summariesBusy = true }
+        }
     }
 
     func cleanup() { for d in devices { d.cleanup() } }
@@ -72,6 +92,15 @@ struct SyncRandomRun {
             if audio, Int.random(in: 0..<5, using: &rng) == 0 {
                 let op = await audioOperation(on: d)
                 log.append("\(step) \(d.name) \(op)")
+                continue
+            }
+            if summaries, Int.random(in: 0..<5, using: &rng) == 0 {
+                let op = await summaryOperation(on: d)
+                log.append("\(step) \(d.name) \(op)")
+                if d.sync.running {
+                    let misses = await Self.flushAndCheck(d)
+                    if !misses.isEmpty { undetected.append("\(step) \(d.name) \(op): \(misses)") }
+                }
                 continue
             }
             let roll = Int.random(in: 0..<100, using: &rng)
@@ -106,6 +135,7 @@ struct SyncRandomRun {
         }
         guard audio else {
             await settle(devices, rounds: 16)
+            if summaries { await finishSummaries() }
             return
         }
         await cloud.setAudioHook(nil)
@@ -162,6 +192,70 @@ struct SyncRandomRun {
             guard let r = pick(ready) else { return "fail audio (none)" }
             await cloud.failNextAudio(op, r.id, with: error)
             return "fail next \(op) of \(r.id.uuidString.prefix(4)) with \(error)"
+        }
+    }
+
+    // MARK: Summary operations
+
+    /// One summary operation on `d` (only with `summaries`).
+    private mutating func summaryOperation(on d: FakeDevice) async -> String {
+        let ready = ((try? d.context.fetch(FetchDescriptor<Recording>())) ?? [])
+            .filter { $0.stage == .ready }.sorted { $0.id.uuidString < $1.id.uuidString }
+        switch Int.random(in: 0..<4, using: &rng) {
+        case 0:
+            let ran = await Self.runSummaryJobs(d)
+            return "summarise (\(ran) jobs)"
+        case 1:
+            guard let r = pick(ready) else { return "summarise again (none)" }
+            d.jobs.summariseNow(r.id)
+            await d.jobs.drain()
+            return "summarise again \(r.id.uuidString.prefix(4))"
+        case 2:
+            guard let r = pick(ready), let s = pick(r.sortedSpeakers) else { return "rename speaker (none)" }
+            let name = pick(["Karan", "Liam", "Sam", "Ana"])!
+            do {
+                _ = try d.store.nameSpeaker(recordingID: r.id, key: s.key, as: .newPerson(name: name), remember: false)
+            } catch {
+                d.context.rollback()
+                return "rename speaker failed: \(error)"
+            }
+            return "rename speaker \(s.key) \(name)"
+        default:
+            // Long enough for a remake after a change from another device (10 minutes) to come due.
+            devices[0].clock.advance(SummaryPolicy.remoteRemakeDelay + Double(Int.random(in: 1...300, using: &rng)))
+            let ran = await Self.runSummaryJobs(d)
+            return "remake (\(ran) jobs)"
+        }
+    }
+
+    /// Lets automatic summary work run on `d` until its loop has nothing left; returns how many jobs ran.
+    static func runSummaryJobs(_ d: FakeDevice) async -> Int {
+        let before = d.jobs.jobsRun
+        d.summariesBusy = false
+        await d.jobs.drain()
+        d.summariesBusy = true
+        return d.jobs.jobsRun - before
+    }
+
+    /// The end of a run with summaries. First a week passes and the devices settle, so a speaker's link to a voice
+    /// deleted on another device is dropped (`RemoteApplier.unresolvedLinkLifetime`): until then the recording is not
+    /// settled and its summary waits, by design. Then, a round at a time, half an hour passes (every handoff and remake
+    /// wait ends), every device's jobs run, and the devices settle, until a round runs no job (at most 8 rounds).
+    private mutating func finishSummaries() async {
+        devices[0].clock.advance(RemoteApplier.unresolvedLinkLifetime + 60)
+        await settle(devices, rounds: 16)
+        for _ in 0..<8 {
+            summaryRounds += 1
+            devices[0].clock.advance(SummaryPolicy.handoffWait + 60)
+            var ran = 0
+            for d in devices { ran += await Self.runSummaryJobs(d) }
+            await settle(devices, rounds: 16)
+            endJobs += ran
+            log.append("end summaries round \(summaryRounds): \(ran) jobs")
+            if ran == 0 {
+                summariesQuiet = true
+                return
+            }
         }
     }
 
@@ -396,5 +490,59 @@ struct SyncRandomRun {
             return "\(label) failed: \(error)"
         }
         return label
+    }
+}
+
+extension SyncSuites {
+    @Suite("Sync: random runs with summaries")
+    @MainActor
+    struct SyncRandomRunTests {
+        /// Eight seeded runs of 200 random operations on three devices (`SyncRandomRun` with `summaries`): the
+        /// library's operations mixed with summary operations (the jobs run, Summarise Again, a speaker renamed, time
+        /// past the remake waits). After quiescence every device holds the same projections, so the same summary bytes
+        /// for every recording; every eligible ready recording has a summary made from its current inputs on every
+        /// device, and the hash each device's jobs cached is the real one; the end's rounds of jobs stop making
+        /// summaries within a few rounds (no device keeps remaking what another one made), and run at most a couple of
+        /// jobs per recording; the iPhone without the model never made one; and the fast path missed nothing.
+        @Test(arguments: Array(UInt64(1)...UInt64(8)))
+        func randomRunWithSummariesConverges(seed: UInt64) async throws {
+            var run = try SyncRandomRun(seed: seed, summaries: true)
+            defer { run.cleanup() }
+            await run.run()
+            expectConverged(run.devices)
+            #expect(run.undetected.isEmpty, "fast path missed: \(run.undetected.prefix(5))")
+            #expect(run.summariesQuiet, "summaries were still being made after \(run.summaryRounds) rounds")
+            let ready = ((try? run.devices[0].context.fetch(FetchDescriptor<Recording>())) ?? []).filter { $0.stage == .ready }
+            #expect(run.endJobs <= 2 * ready.count, "\(run.endJobs) jobs at the end for \(ready.count) recordings")
+            #expect(run.devices.map(\.jobs.jobsRun).reduce(0, +) > 0, "no summary was ever made")
+            #expect(run.devices[2].jobs.jobsRun == 0, "the iPhone without the model made a summary")
+            for d in run.devices {
+                #expect(d.sync.status == .idle(lastSync: d.clock.date), "\(d.name) \(d.sync.status)")
+                for r in (try? d.context.fetch(FetchDescriptor<Recording>())) ?? [] where r.stage == .ready {
+                    let input = SummaryInputs.make(r)
+                    guard SummaryEligibility.check(noSpeech: r.noSpeech, input: input) == .eligible else { continue }
+                    guard let s = r.storedSummary.summary else {
+                        Issue.record("\(d.name) \(r.id) has no summary")
+                        continue
+                    }
+                    #expect(s.by.inputs == input.hash, "\(d.name) \(r.id) keeps a stale summary")
+                    // What the device's jobs believe the inputs are is what they are.
+                    #expect(d.jobs.hashes.entry(r.id).map { $0.hash == input.hash } ?? true, "\(d.name) \(r.id) caches another hash")
+                    #expect(r.autoTitle == r.storedSummary.autoTitle)
+                }
+            }
+            if !run.summariesQuiet {
+                // Each recording's hash, the cached one and the summary's, with its speakers, per device.
+                for d in run.devices {
+                    for r in (try? d.context.fetch(FetchDescriptor<Recording>())) ?? [] where r.stage == .ready {
+                        let keys = r.speakers.map(\.key)
+                        print("seed \(seed) summary \(d.name) \(r.id.uuidString.prefix(4)) hash \(SummaryInputs.make(r).hash.suffix(6)) cached \(d.jobs.hashes.entry(r.id)?.hash.suffix(6) ?? "-") by \(r.storedSummary.summary?.by.inputs.suffix(6) ?? "-") dup \(keys.count != Set(keys).count) speakers \(r.speakers.map { "\($0.key):\($0.displayName):\($0.id.uuidString.prefix(4))" })")
+                    }
+                }
+            }
+            if !run.undetected.isEmpty || !run.summariesQuiet || run.devices.contains(where: { $0.pending > 0 }) {
+                print("seed \(seed) log:\n" + run.log.suffix(40).joined(separator: "\n"))
+            }
+        }
     }
 }

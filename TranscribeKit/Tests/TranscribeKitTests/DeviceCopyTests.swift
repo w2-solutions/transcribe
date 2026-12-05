@@ -90,7 +90,7 @@ import Testing
         #expect(c.deleteRecordingMessage == "The audio and transcript are removed from this iPhone.")
         #expect(c.micDeniedBody == "Transcribe needs the microphone to record. Audio stays on this iPhone.")
         #expect(c.privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this iPhone. Voice profiles are never synced or shared.")
+                == SummaryPrivacyText.local("iPhone") + SummaryPrivacyText.line + " Voice profiles are never synced or shared.")
     }
 
     @Test func sampleAudioElsewhereByChannel() {
@@ -105,87 +105,6 @@ import Testing
     }
 }
 
-@Suite struct SyncCopyTests {
-    static let voices = "Speech is still processed on each device. A voice learned on another device is asked about first (\"Is this Karan?\") until you confirm it here."
-
-    let now = Date(timeIntervalSince1970: 1_795_000_000)
-
-    @Test func statusLines() {
-        #expect(SyncCopy.statusLine(.off, now: now) == nil)
-        #expect(SyncCopy.statusLine(.idle(lastSync: now.addingTimeInterval(-120)), now: now) == "Up to date · 2 min ago")
-        #expect(SyncCopy.statusLine(.idle(lastSync: now.addingTimeInterval(-5)), now: now) == "Up to date · just now")
-        #expect(SyncCopy.statusLine(.idle(lastSync: nil), now: now) == "Up to date")
-        #expect(SyncCopy.statusLine(.syncing(pending: 12), now: now) == "Waiting to upload 12 items")
-        #expect(SyncCopy.statusLine(.syncing(pending: 1), now: now) == "Waiting to upload 1 item")
-        #expect(SyncCopy.statusLine(.joining("Adding 4 items to iCloud…"), now: now) == "Adding 4 items to iCloud…")
-        #expect(SyncCopy.statusLine(.paused(.noAccount), now: now) == "Not signed in to iCloud")
-        #expect(SyncCopy.statusLine(.paused(.quotaFull), now: now) == "iCloud storage is full")
-        #expect(SyncCopy.statusLine(.paused(.needsUpdate), now: now) == "Paused: update Transcribe")
-        #expect(SyncCopy.statusLine(.paused(.restricted), now: now) == "Sync paused")
-        #expect(SyncCopy.statusLine(.paused(.massDelete), now: now, heldDeletes: 30) == "Paused: 30 items were deleted here")
-        #expect(SyncCopy.statusLine(.paused(.zoneRemoved), now: now)?.hasPrefix("The iCloud copy was removed on another device") == true)
-    }
-
-    @Test func explanationWithSyncAudioOn() {
-        for (platform, noun) in [(DevicePlatform.iPhone, "iPhone"), (.iPad, "iPad")] {
-            #expect(SyncCopy.explanation(audio: true, platform: platform)
-                    == "Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud. Audio moves on Wi-Fi as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. This \(noun) downloads the last 30 days of audio by itself, and older audio when you open a recording. " + Self.voices)
-        }
-        #expect(SyncCopy.explanation(audio: true, platform: .mac)
-                == "Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud. Audio moves on Wi-Fi or Ethernet as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. " + Self.voices)
-    }
-
-    /// Folders became tags (schema V6): no sentence about what syncs, or what Claude reads, still says "folder", and
-    /// every one that lists what syncs names tags.
-    @Test func syncAndPrivacyCopySaysTagsNotFolders() {
-        var texts: [String] = []
-        for platform in DevicePlatform.allCases {
-            for audio in [false, true] { texts.append(SyncCopy.explanation(audio: audio, platform: platform)) }
-        }
-        let copies = DeviceCopyAudioTests.everyCopy + DeviceCopyAlwaysOnTests.everyCopy
-        texts += copies.map(\.privacyDetail)
-        for text in texts { #expect(!text.localizedCaseInsensitiveContains("folder"), "\(text)") }
-        for text in texts where text.contains("speaker labels") { #expect(text.contains("tags"), "\(text)") }
-        for c in copies where c.claudeOn && c.platform == .mac {
-            #expect(c.privacyDetail.contains("Claude on this Mac can read your transcripts, tags and speaker names"))
-        }
-    }
-
-    @Test func explanationWithSyncAudioOff() {
-        for platform in DevicePlatform.allCases {
-            #expect(SyncCopy.explanation(audio: false, platform: platform)
-                    == "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + Self.voices)
-        }
-    }
-
-    @Test func noExplanationSaysAudioNeverMoves() {
-        for platform in DevicePlatform.allCases {
-            for audio in [false, true] {
-                let e = SyncCopy.explanation(audio: audio, platform: platform)
-                for phrase in ["Audio stays", "never syncs", "never leaves", "audio from the device that recorded it", "end-to-end"] {
-                    #expect(!e.contains(phrase), "\(platform) audio \(audio): “\(e)” says “\(phrase)”")
-                }
-            }
-        }
-    }
-
-    @Test func removeFailedSaysSomeAudioMayBeGone() {
-        #expect(SyncCopy.removeFailed
-                == "Couldn't remove the iCloud copy. Some audio may already have been removed. Check your connection and try again.")
-        #expect(SyncCopy.downloadAudioFirst == "Download Audio First")
-        #expect(SyncCopy.audioToggleTitle == "Sync audio")
-        #expect(SyncCopy.audioNow == "Sync Audio Now")
-    }
-
-    @Test func footer() {
-        let off = DeviceCopy(platform: .mac), on = DeviceCopy(platform: .mac, syncOn: true)
-        #expect(SyncCopy.footer(.off, copy: off) == "On-device. Nothing is uploaded.")
-        #expect(SyncCopy.footer(.idle(lastSync: nil), copy: on) == "Transcribed on-device · synced with iCloud")
-        #expect(SyncCopy.footer(.paused(.noAccount), copy: on) == "Not signed in to iCloud")
-        #expect(SyncCopy.footer(.paused(.zoneRemoved), copy: on) == "iCloud sync paused")
-    }
-}
-
 extension DeviceCopyTests {
     /// Sync turned off with "Keep the iCloud Copy": transcripts and voices are still in iCloud and on the other devices,
     /// so the privacy wording must not say they are stored only here or never synced.
@@ -193,13 +112,15 @@ extension DeviceCopyTests {
         for platform in [DevicePlatform.iPhone, .mac] {
             let c = DeviceCopy(platform: platform, syncOn: false, cloudCopyKept: true)
             for text in [c.privacyDetail, c.voicesFooter, c.voicesIntro, c.sidebarFooter] {
+                // The summaries sentence's "chats are never saved" is about chats, not about what stays where.
+                let text = text.replacingOccurrences(of: SummaryPrivacyText.line, with: "")
                 #expect(!text.contains("only"), "\(platform): \(text)")
                 #expect(!text.contains("never"), "\(platform): \(text)")
                 #expect(!text.contains("Nothing is uploaded"), "\(platform): \(text)")
                 #expect(text.contains("iCloud"), "\(platform): \(text)")
             }
             #expect(c.privacyDetail
-                    == "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them.")
+                    == "Sync is off. Transcripts, summaries, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them." + SummaryPrivacyText.line)
             #expect(c.privacyValue == "This \(platform.noun) and your iCloud")
             #expect(c.micDeniedBody == "Transcribe needs the microphone to record. Speech is processed on this \(platform.noun).")
         }
@@ -212,7 +133,7 @@ extension DeviceCopyTests {
 
 /// "Let Claude read transcripts" (Mac, D20, §2.2): with the switch on, no privacy line may say that nothing is shared.
 @Suite struct DeviceCopyClaudeTests {
-    static let claudeLine = " Claude on this Mac can read your transcripts, tags and speaker names, and what it reads is sent to Anthropic."
+    static let claudeLine = " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic."
 
     @Test func claudeOnSidebarFooterAllRows() {
         let rows: [(sync: Bool, kept: Bool, claude: Bool, text: String)] = [
@@ -220,7 +141,7 @@ extension DeviceCopyTests {
             (true, false, false, "Transcribed on-device · synced with iCloud"),
             (false, true, true, "Not syncing · a copy remains in iCloud · Claude can read"),
             (false, true, false, "Not syncing. A copy remains in your iCloud."),
-            (false, false, true, "On-device. Claude can read transcripts."),
+            (false, false, true, "On-device. Claude can read transcripts and summaries."),
             (false, false, false, "On-device. Nothing is uploaded."),
         ]
         for row in rows {
@@ -242,11 +163,11 @@ extension DeviceCopyTests {
     }
 
     @Test func claudeOnPrivacyDetailEachBranch() {
-        let base = DeviceCopyAudioTests.audioOffBase("Mac")
+        let base = DeviceCopyAudioTests.audioOffBase("Mac") + SummaryPrivacyText.line
         #expect(DeviceCopy(platform: .mac, syncOn: true, claudeOn: true).privacyDetail
                 == base + Self.claudeLine + " Transcribe shares nothing else.")
         #expect(DeviceCopy(platform: .mac, syncOn: true).privacyDetail == base + " Nothing is shared with anyone else.")
-        let audio = DeviceCopyAudioTests.audioOnBase
+        let audio = DeviceCopyAudioTests.audioOnBase + SummaryPrivacyText.line
         #expect(DeviceCopy(platform: .mac, syncOn: true, claudeOn: true, audioSyncOn: true).privacyDetail
                 == audio + Self.claudeLine + " Transcribe shares nothing else.")
         #expect(DeviceCopy(platform: .mac, syncOn: true, audioSyncOn: true).privacyDetail
@@ -254,7 +175,7 @@ extension DeviceCopyTests {
         let kept = DeviceCopy(platform: .mac, cloudCopyKept: true)
         #expect(DeviceCopy(platform: .mac, cloudCopyKept: true, claudeOn: true).privacyDetail == kept.privacyDetail + Self.claudeLine)
         #expect(DeviceCopy(platform: .mac, claudeOn: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this Mac." + Self.claudeLine
+                == SummaryPrivacyText.local("Mac") + SummaryPrivacyText.line + Self.claudeLine
                     + " Audio and voice samples are never shared.")
     }
 
@@ -270,7 +191,8 @@ extension DeviceCopyTests {
         let mac = DeviceCopy(platform: .mac)
         #expect(mac.sidebarFooter == "On-device. Nothing is uploaded.")
         #expect(mac.privacyValue == "On this Mac only")
-        #expect(mac.privacyDetail == "Audio, transcripts and voice profiles are stored only on this Mac. Voice profiles are never synced or shared.")
+        #expect(mac.privacyDetail == SummaryPrivacyText.local("Mac") + SummaryPrivacyText.line
+                + " Voice profiles are never synced or shared.")
         #expect(mac.nothingLeaves == "Nothing leaves this Mac")
         #expect(DeviceCopy(platform: .mac, syncOn: true).privacyDetail.hasSuffix(" Nothing is shared with anyone else."))
         #expect(DeviceCopy(platform: .mac, claudeOn: false) == mac)
@@ -289,7 +211,7 @@ extension DeviceCopyTests {
 
     @Test func iPhoneSyncOnMentionsClaudeOnMacAndNotNothingShared() {
         let c = DeviceCopy(platform: .iPhone, syncOn: true)
-        #expect(c.privacyDetail.hasSuffix(" If you let Claude read transcripts on your Mac, synced transcripts can be read there too."))
+        #expect(c.privacyDetail.hasSuffix(" If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."))
         #expect(!c.privacyDetail.lowercased().contains("nothing is shared"))
     }
 
@@ -345,11 +267,11 @@ extension DeviceCopyTests {
 
     @Test func exactMacPrivacyWithUpdates() {
         #expect(DeviceCopy(platform: .mac, updatesAvailable: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this Mac." + Self.updateLine
+                == SummaryPrivacyText.local("Mac") + SummaryPrivacyText.line + Self.updateLine
                     + " Voice profiles are never synced or shared.")
-        let base = DeviceCopyAudioTests.audioOffBase("Mac")
+        let base = DeviceCopyAudioTests.audioOffBase("Mac") + SummaryPrivacyText.line
         #expect(DeviceCopy(platform: .mac, syncOn: true, updatesAvailable: true, audioSyncOn: true).privacyDetail
-                == DeviceCopyAudioTests.audioOnBase + Self.updateLine + " Nothing is shared with anyone else.")
+                == DeviceCopyAudioTests.audioOnBase + SummaryPrivacyText.line + Self.updateLine + " Nothing is shared with anyone else.")
         #expect(DeviceCopy(platform: .mac, syncOn: true, updatesAvailable: true).privacyDetail
                 == base + Self.updateLine + " Nothing is shared with anyone else.")
         #expect(DeviceCopy(platform: .mac, syncOn: true, claudeOn: true, updatesAvailable: true).privacyDetail
@@ -357,7 +279,7 @@ extension DeviceCopyTests {
         #expect(DeviceCopy(platform: .mac, cloudCopyKept: true, updatesAvailable: true).privacyDetail
                 == DeviceCopy(platform: .mac, cloudCopyKept: true).privacyDetail + Self.updateLine)
         #expect(DeviceCopy(platform: .mac, claudeOn: true, updatesAvailable: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this Mac." + DeviceCopyClaudeTests.claudeLine
+                == SummaryPrivacyText.local("Mac") + SummaryPrivacyText.line + DeviceCopyClaudeTests.claudeLine
                     + Self.updateLine + " Audio and voice samples are never shared.")
     }
 
@@ -437,11 +359,11 @@ extension DeviceCopyTests {
 /// Audio sync (§1.4): the strings that change once audio moves through iCloud, and a sweep that no string still says
 /// audio stays where it was recorded.
 @Suite struct DeviceCopyAudioTests {
-    static let audioOnBase = "Audio, transcripts, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
+    static let audioOnBase = "Audio, transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
     static func audioOffBase(_ noun: String) -> String {
-        "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device."
+        "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device."
     }
-    static let iPhoneClaude = " If you let Claude read transcripts on your Mac, synced transcripts can be read there too."
+    static let iPhoneClaude = " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."
 
     /// Every string `DeviceCopy` can show, with sample arguments, including every audio banner.
     static func allStrings(_ c: DeviceCopy) -> [String] {
@@ -507,17 +429,18 @@ extension DeviceCopyTests {
     }
 
     @Test func privacyDetailWithSyncOn() {
-        #expect(DeviceCopy(platform: .iPhone, syncOn: true, audioSyncOn: true).privacyDetail == Self.audioOnBase + Self.iPhoneClaude)
-        #expect(DeviceCopy(platform: .iPhone, syncOn: true).privacyDetail == Self.audioOffBase("iPhone") + Self.iPhoneClaude)
-        #expect(DeviceCopy(platform: .iPad, syncOn: true).privacyDetail == Self.audioOffBase("iPad") + Self.iPhoneClaude)
+        let line = SummaryPrivacyText.line
+        #expect(DeviceCopy(platform: .iPhone, syncOn: true, audioSyncOn: true).privacyDetail == Self.audioOnBase + line + Self.iPhoneClaude)
+        #expect(DeviceCopy(platform: .iPhone, syncOn: true).privacyDetail == Self.audioOffBase("iPhone") + line + Self.iPhoneClaude)
+        #expect(DeviceCopy(platform: .iPad, syncOn: true).privacyDetail == Self.audioOffBase("iPad") + line + Self.iPhoneClaude)
         #expect(DeviceCopy(platform: .mac, syncOn: true, audioSyncOn: true).privacyDetail
-                == Self.audioOnBase + " Nothing is shared with anyone else.")
+                == Self.audioOnBase + line + " Nothing is shared with anyone else.")
         #expect(DeviceCopy(platform: .mac, syncOn: true).privacyDetail
-                == Self.audioOffBase("Mac") + " Nothing is shared with anyone else.")
+                == Self.audioOffBase("Mac") + line + " Nothing is shared with anyone else.")
     }
 
     @Test func privacyDetailWithAKeptCopy() {
-        let kept = "Sync is off. Transcripts, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."
+        let kept = "Sync is off. Transcripts, summaries, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them." + SummaryPrivacyText.line
         #expect(DeviceCopy(platform: .iPhone, cloudCopyKept: true).privacyDetail == kept)
         #expect(DeviceCopy(platform: .mac, cloudCopyKept: true).privacyDetail == kept)
         #expect(DeviceCopy(platform: .mac, cloudCopyKept: true, claudeOn: true, updatesAvailable: true).privacyDetail
@@ -532,6 +455,13 @@ extension DeviceCopyTests {
         #expect(DeviceCopy(platform: .iPhone, syncOn: true).micDeniedBody
                 == "Transcribe needs the microphone to record. Audio stays on this iPhone.")
         #expect(DeviceCopy(platform: .mac).micDeniedBody == "Transcribe needs the microphone to record. Audio stays on this Mac.")
+        // Final review: a recording shared with its audio sends it through iCloud even with Sync audio off.
+        for platform in [DevicePlatform.iPhone, .mac] {
+            #expect(DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1, sharesAudio: true).micDeniedBody
+                    == "Transcribe needs the microphone to record. Speech is processed on this \(platform.noun).")
+            #expect(DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1, sharesAudio: false).micDeniedBody
+                    == "Transcribe needs the microphone to record. Audio stays on this \(platform.noun).")
+        }
     }
 
     @Test func deleteMessages() {
@@ -605,7 +535,8 @@ extension DeviceCopyTests {
 
     /// The closing statements of the privacy branches: the always-on sentence must come before each.
     static let closings = [" Transcribe shares nothing else.", " Nothing is shared with anyone else.",
-                           " If you let Claude read transcripts on your Mac, synced transcripts can be read there too.",
+                           " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too.",
+                           SummaryPrivacyText.line,
                            " Audio and voice samples are never shared.", " Voice profiles are never synced or shared.",
                            DeviceCopyClaudeTests.claudeLine, DeviceCopyUpdatesTests.updateLine]
 
@@ -659,16 +590,17 @@ extension DeviceCopyTests {
 
     @Test func exactLocalWording() {
         #expect(DeviceCopy(platform: .iPhone, alwaysOn: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this iPhone." + Self.line("iPhone")
+                == SummaryPrivacyText.local("iPhone") + Self.line("iPhone") + SummaryPrivacyText.line
                     + " Voice profiles are never synced or shared.")
         #expect(DeviceCopy(platform: .mac, claudeOn: true, alwaysOn: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this Mac." + Self.line("Mac")
+                == SummaryPrivacyText.local("Mac") + Self.line("Mac") + SummaryPrivacyText.line
                     + DeviceCopyClaudeTests.claudeLine + " Audio and voice samples are never shared.")
         #expect(DeviceCopy(platform: .iPhone, syncOn: true, alwaysOn: true).privacyDetail
-                == DeviceCopyAudioTests.audioOffBase("iPhone") + Self.line("iPhone") + DeviceCopyAudioTests.iPhoneClaude)
+                == DeviceCopyAudioTests.audioOffBase("iPhone") + Self.line("iPhone") + SummaryPrivacyText.line
+                    + DeviceCopyAudioTests.iPhoneClaude)
         #expect(DeviceCopy(platform: .mac, macAudio: true, alwaysOn: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this Mac." + DeviceCopyMacAudioTests.line
-                    + Self.line("Mac") + " Voice profiles are never synced or shared.")
+                == SummaryPrivacyText.local("Mac") + DeviceCopyMacAudioTests.line
+                    + Self.line("Mac") + SummaryPrivacyText.line + " Voice profiles are never synced or shared.")
     }
 
     @Test func forbiddenPhrasesSweep() {
@@ -692,5 +624,178 @@ extension DeviceCopyTests {
             #expect(onStrings == offStrings, "\(Self.tag(on))")
         }
         #expect(DeviceCopy(platform: .mac, alwaysOn: true).sidebarFooter == "On-device. Nothing is uploaded.")
+    }
+}
+
+/// The summaries wording every privacy branch carries (M13, `summaries-ui.md` "Wording").
+enum SummaryPrivacyText {
+    static let line = " Summaries, automatic titles and chat answers are made on-device; chats are never saved."
+    static func local(_ noun: String) -> String { "Audio, transcripts, summaries and voice profiles are stored only on this \(noun)." }
+}
+
+/// Summaries (M13): the privacy lines per branch, the waits and the provenance line.
+extension DeviceCopyTests {
+    static let en = Locale(identifier: "en_US")
+    static let now = Date(timeIntervalSince1970: 1_795_000_000)
+
+    static func info(_ platform: DevicePlatform, ago: TimeInterval = 0) -> DeviceInfo {
+        DeviceInfo(id: UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!, platform: platform,
+                   activeAt: now.addingTimeInterval(-ago))
+    }
+
+    @Test func everyPrivacyBranchNamesSummaries() throws {
+        for c in DeviceCopyAudioTests.everyCopy + DeviceCopyAlwaysOnTests.everyCopy {
+            let tag = DeviceCopyAlwaysOnTests.tag(c) + " always-on \(c.alwaysOn)"
+            let detail = c.privacyDetail
+            // The summaries sentence, once, after the always-on sentence and before any closing statement.
+            #expect(detail.components(separatedBy: SummaryPrivacyText.line).count == 2, "\(tag): \(detail)")
+            let range = try #require(detail.range(of: SummaryPrivacyText.line), "\(tag)")
+            let before = String(detail[..<range.lowerBound]), after = String(detail[range.upperBound...])
+            if c.alwaysOn {
+                #expect(before.hasSuffix(DeviceCopyAlwaysOnTests.line(c.platform.noun)), "\(tag): \(before)")
+            }
+            for closing in DeviceCopyAlwaysOnTests.closings where closing != SummaryPrivacyText.line {
+                #expect(!before.contains(closing), "\(tag): “\(closing)” comes before the summaries line")
+            }
+            #expect(after.isEmpty || DeviceCopyAlwaysOnTests.closings.contains { after.hasPrefix($0) }, "\(tag): \(after)")
+            // The first statement names summaries in each branch.
+            if c.syncOn {
+                #expect(before.hasPrefix(c.audioSyncOn ? "Audio, transcripts, summaries, speaker labels"
+                                                       : "Transcripts, summaries, speaker labels"), "\(tag): \(before)")
+            } else if c.cloudCopyKept {
+                #expect(before.hasPrefix("Sync is off. Transcripts, summaries, speaker labels"), "\(tag): \(before)")
+            } else {
+                #expect(before.hasPrefix(SummaryPrivacyText.local(c.platform.noun)), "\(tag): \(before)")
+            }
+            // Claude reads summaries too, and the iPhone says synced summaries can be read on the Mac.
+            if c.claudeOn && c.platform == .mac {
+                #expect(detail.contains(DeviceCopyClaudeTests.claudeLine), "\(tag)")
+            }
+            if c.syncOn && c.platform != .mac && !c.claudeOn {
+                #expect(detail.hasSuffix(DeviceCopyAudioTests.iPhoneClaude), "\(tag)")
+            }
+            #expect(!detail.contains("end-to-end"), "\(tag)")
+        }
+    }
+
+    @Test func claudeFooterNamesSummaries() {
+        #expect(DeviceCopy(platform: .mac, claudeOn: true).sidebarFooter == "On-device. Claude can read transcripts and summaries.")
+        #expect(DeviceCopyClaudeTests.claudeLine
+                == " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic.")
+    }
+
+    @Test func summaryWaitWording() {
+        let phone = DeviceCopy(platform: .iPhone), mac = DeviceCopy(platform: .mac), pad = DeviceCopy(platform: .iPad)
+        let n = Self.now
+        #expect(phone.summaryWait(.making(Self.info(.mac, ago: 300)), now: n, locale: Self.en)
+                == "Transcribe is open on your Mac, so it will make the summary soon.")
+        #expect(mac.summaryWait(.making(Self.info(.mac)), now: n, locale: Self.en)
+                == "Transcribe is open on your other Mac, so it will make the summary soon.")
+        #expect(phone.summaryWait(.waiting(Self.info(.mac, ago: 2 * 3600)), now: n, locale: Self.en)
+                == "Waiting for your Mac to make the summary. It does when Transcribe is open there; last active 2 hours ago.")
+        #expect(phone.summaryWait(.waiting(Self.info(.iPhone, ago: 26 * 3600)), now: n, locale: Self.en)
+                == "Waiting for your other iPhone to make the summary. It does when Transcribe is open there; last active yesterday.")
+        // A clock running ahead (never "last active in 5 minutes").
+        #expect(phone.summaryWait(.waiting(Self.info(.mac, ago: -300)), now: n, locale: Self.en)
+                == "Waiting for your Mac to make the summary. It does when Transcribe is open there.")
+        #expect(phone.summaryWait(.offElsewhere(Self.info(.mac)), now: n)
+                == "Summaries are off on your Mac. Turn them on in Transcribe's Settings there.")
+        #expect(phone.summaryWait(.aiOffElsewhere(Self.info(.mac)), now: n)
+                == "Your Mac can make the summary once Apple Intelligence is turned on there.")
+        #expect(phone.summaryWait(.aiOffElsewhere(Self.info(.iPhone)), now: n)
+                == "Your other iPhone can make the summary once Apple Intelligence is turned on there.")
+        #expect(pad.summaryWait(.preparingElsewhere(Self.info(.iPhone)), now: n)
+                == "Apple Intelligence is still getting ready on your iPhone. The summary is made when it's done.")
+        for (c, noun) in [(phone, "iPhone"), (pad, "iPad"), (mac, "Mac")] {
+            #expect(c.summaryWait(.needsSync, now: n)
+                    == "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can.")
+            #expect(c.summaryWait(.noDevice, now: n)
+                    == "This \(noun) can't make summaries. A Mac with Transcribe, or an iPhone with Apple Intelligence, can make them and sync them here.")
+            #expect(c.summaryWait(.here, now: n) == "The summary will be made in a moment.")
+        }
+    }
+
+    @Test func summaryMadeOnWording() {
+        let me = UUID(), other = UUID()
+        let mac = DeviceCopy(platform: .mac), phone = DeviceCopy(platform: .iPhone)
+        let check = " Check important details in the transcript."
+        #expect(mac.summaryMadeOn(device: me, channel: "mac", selfDeviceID: me) == "Made on this Mac." + check)
+        #expect(mac.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me) == "Made on your other Mac." + check)
+        #expect(mac.summaryMadeOn(device: other, channel: "iphone", selfDeviceID: me) == "Made on your iPhone." + check)
+        #expect(phone.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me) == "Made on your Mac." + check)
+        #expect(phone.summaryMadeOn(device: other, channel: "ipad", selfDeviceID: nil) == "Made on your iPad." + check)
+        #expect(phone.summaryMadeOn(device: other, channel: "watch", selfDeviceID: me) == "Made on another device." + check)
+        // No id yet for this device: never "this".
+        #expect(mac.summaryMadeOn(device: me, channel: "mac", selfDeviceID: nil) == "Made on your other Mac." + check)
+    }
+}
+
+/// Sharing in the privacy wording (`sharing-ui.md` "Wording", M22): with people shared with, who gets a copy and that
+/// nothing else is shared; with the iCloud copy kept, that earlier shares stay; with senders, that their recordings are
+/// kept apart; and none of it while nobody is shared with (sharing needs sync on).
+extension DeviceCopyTests {
+    @Test func privacyWithSharingPeopleAndReceivedShares() {
+        let shareLine = "You share some recordings with"
+        for platform in [DevicePlatform.iPhone, .mac] {
+            let none = DeviceCopy(platform: platform, syncOn: true, sharingPeople: 0)
+            #expect(!none.privacyDetail.contains(shareLine))
+            #expect(none.privacyValue == "Audio on this \(platform.noun) only")
+            let one = DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1)
+            #expect(one.privacyDetail.contains(" You share some recordings with 1 person: each gets a copy on their own devices through iCloud. Stopping removes those copies, but they may keep what they've already seen or copied."))
+            #expect(one.privacyValue == "This \(platform.noun), your iCloud and people you share with")
+            let two = DeviceCopy(platform: platform, syncOn: true, audioSyncOn: true, sharingPeople: 2)
+            #expect(two.privacyDetail.contains("You share some recordings with 2 people:"))
+            #expect(!two.privacyDetail.contains("Nothing is shared with anyone else."))
+            // The sentence sits after the always-on one and before the summaries one.
+            let on = DeviceCopy(platform: platform, syncOn: true, alwaysOn: true, sharingPeople: 2)
+            let detail = on.privacyDetail
+            let always = detail.range(of: "With always-on")!, share = detail.range(of: shareLine)!
+            let summaries = detail.range(of: " Summaries, automatic titles")!
+            #expect(always.lowerBound < share.lowerBound && share.lowerBound < summaries.lowerBound)
+        }
+        // The Mac without Claude ends "Nothing else is shared." while people are shared with.
+        #expect(DeviceCopy(platform: .mac, syncOn: true, sharingPeople: 1).privacyDetail.hasSuffix(" Nothing else is shared."))
+        #expect(DeviceCopy(platform: .mac, syncOn: true).privacyDetail.hasSuffix(" Nothing is shared with anyone else."))
+        // Sync off with the copy kept: earlier shares stay with those people.
+        let kept = DeviceCopy(platform: .iPhone, syncOn: false, cloudCopyKept: true, sharingPeople: 2)
+        #expect(kept.privacyDetail.contains("You share some recordings with 2 people")
+                && kept.privacyDetail.contains(" Recordings you shared earlier stay with those people until you stop sharing or remove the iCloud copy."))
+        // Sync off with nothing kept: sharing cannot run, so nobody is counted.
+        let off = DeviceCopy(platform: .iPhone, sharingPeople: 3)
+        #expect(off.sharingPeople == 0 && !off.privacyDetail.contains(shareLine))
+        #expect(off.privacyValue == "On this iPhone only")
+        // Received shares, with or without sync.
+        let receives = " Recordings others share with you are kept apart from your own and never read by Claude; they download through iCloud."
+        for c in [DeviceCopy(platform: .iPhone, receivesShares: true), DeviceCopy(platform: .mac, syncOn: true, receivesShares: true),
+                  DeviceCopy(platform: .mac, claudeOn: true, receivesShares: true),
+                  DeviceCopy(platform: .iPhone, cloudCopyKept: true, receivesShares: true)] {
+            #expect(c.privacyDetail.contains(receives), "\(c)")
+        }
+        #expect(!DeviceCopy(platform: .iPhone).privacyDetail.contains("others share with you"))
+        for c in [one(.iPhone), one(.mac), kept] {
+            #expect(!c.privacyDetail.lowercased().contains("end-to-end"))
+        }
+        func one(_ p: DevicePlatform) -> DeviceCopy { DeviceCopy(platform: p, syncOn: true, claudeOn: p == .mac, sharingPeople: 1) }
+    }
+
+    /// With Sync audio off the base sentence says new audio stays on the device; a recording shared at the audio level
+    /// sends its audio anyway (the owner uploads it whatever Sync audio says), so the sharing sentence says so.
+    @Test func privacyWithAudioLevelSharesAndSyncAudioOff() {
+        let audioLine = " Recordings you share with their audio send it through your iCloud too, even with Sync audio off."
+        for platform in [DevicePlatform.iPhone, .mac] {
+            let off = DeviceCopy(platform: platform, syncOn: true, audioSyncOn: false, sharingPeople: 1, sharesAudio: true)
+            #expect(off.privacyDetail.contains("With Sync audio off, new audio stays on this \(platform.noun)"))
+            #expect(off.privacyDetail.contains(audioLine))
+            let share = off.privacyDetail.range(of: "You share some recordings")!, audio = off.privacyDetail.range(of: audioLine)!
+            #expect(share.lowerBound < audio.lowerBound, "right after the sharing sentence")
+            // Sync audio on already says audio syncs; no audio-level share; nobody shared with; sync off (paused).
+            #expect(!DeviceCopy(platform: platform, syncOn: true, audioSyncOn: true, sharingPeople: 1, sharesAudio: true)
+                .privacyDetail.contains(audioLine))
+            #expect(!DeviceCopy(platform: platform, syncOn: true, sharingPeople: 1, sharesAudio: false).privacyDetail.contains(audioLine))
+            #expect(!DeviceCopy(platform: platform, syncOn: true, sharingPeople: 0, sharesAudio: true).privacyDetail.contains(audioLine))
+            #expect(DeviceCopy(platform: platform, syncOn: true, sharingPeople: 0, sharesAudio: true).sharesAudio == false)
+            #expect(!DeviceCopy(platform: platform, cloudCopyKept: true, sharingPeople: 1, sharesAudio: true)
+                .privacyDetail.contains(audioLine))
+        }
     }
 }

@@ -37,6 +37,24 @@ public final class AppEnvironment {
     public let alwaysOn: AlwaysOnController
     /// iCloud sync (§8.4); nil when the app was built without a transport.
     public let sync: SyncCoordinator?
+    /// This device's own `Device` record (`summaries.md` "Cadence"): written at launch, on coming to the front and at
+    /// a tick of the 60 s check, each on its age rule.
+    public let heartbeat: DeviceHeartbeat
+    /// The language-model providers (`summaries-engine.md` "Choosing a provider"); nil when the app was built without
+    /// an on-device provider (tests that do not summarise).
+    public let providers: LanguageProviders?
+    /// The summary jobs (`summaries-engine.md` "Decisions: the jobs"); nil without `providers`.
+    public let summaries: SummaryJobs?
+    /// `Sharing.store` (`sharing.md`): the owner's zone caches and the recipient's copies; nil without a share
+    /// transport.
+    public let sharingStore: SharingStore?
+    /// The recipient's side of sharing (`sharing.md` "Decisions: the recipient"); nil without a share transport. The
+    /// owner's side is `sync?.sharing`.
+    public let sharedWithMe: SharedWithMeCoordinator?
+    /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
+    @ObservationIgnored private var pushRegistration: PushRegistration?
+    /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
+    @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
     /// The launch's sync start (fetch, scan, send). It runs beside the rest of the launch, so a slow network never
     /// delays the library or the models.
     public private(set) var syncLaunch: Task<Void, Never>?
@@ -54,6 +72,11 @@ public final class AppEnvironment {
     @ObservationIgnored public var otherCopyRunning: @MainActor () -> Bool = { false }
     public private(set) var isLaunched = false
     public private(set) var launchError: String?
+    /// `Sharing.store` would not open on disk, even fresh: this run keeps it in memory (sharing runs, and Remove iCloud
+    /// Copy still deletes the share zones; what it holds is fetched again at the next launch). `launchError` says so.
+    public let sharingInMemoryOnly: Bool
+    /// `Sharing.store` would not open even in memory: sharing is off for this run (`launchError` says so).
+    public let sharingUnavailable: Bool
 
     /// Whether the app is in front, shared with the engine and `ModelManager` (§ background prepare). Only the iPhone
     /// app moves it (`activityPhase`); on the Mac it always reads as in front.
@@ -71,11 +94,17 @@ public final class AppEnvironment {
                 audio: AudioSyncDependencies? = nil, syncAudioDefault: Bool = true,
                 activity: AppActivity = AppActivity(), activityPhase: (@MainActor () -> AppPhase)? = nil,
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
-                alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil) throws {
+                alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
+                appVersion: String = "0", platform: DevicePlatform = .iPhone,
+                languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true,
+                summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
+                shareTransport: (any ShareTransport)? = nil) throws {
         self.config = config
         self.activity = activity
         self.activityPhase = activityPhase
-        self.clock = config.clock
+        // `clock` is for tests (a clock they move); the app passes none and reads the launch's.
+        let clock = clock ?? config.clock
+        self.clock = clock
         // `paths` and `defaults` are for tests: a folder and a defaults suite of their own, where UI-test runs would
         // otherwise share one per process.
         let paths = paths ?? AppPaths(config: config)
@@ -92,12 +121,13 @@ public final class AppEnvironment {
         let defaults = defaults ?? (config.uiTesting
             ? (UserDefaults(suiteName: "uitest-\(ProcessInfo.processInfo.processIdentifier)") ?? .standard)
             : .standard)
-        // A plain fake-engine run keeps its always-on keys apart ("fake."): it shares this Mac's defaults with the
-        // installed app but has a buffer of its own, so its switch, consent and Keep going must never change the
-        // installed app's. UI tests have a suite of their own.
+        // A plain fake-engine run keeps its always-on and summary keys apart ("fake."): it shares this Mac's defaults
+        // with the installed app but has a buffer and a library of its own, so its switches, choices, consent and
+        // Keep going must never change the installed app's. UI tests have a suite of their own.
         let fakeKeys = config.useFakeEngine && !config.uiTesting
         let settings = AppSettings(defaults: defaults, syncAudioDefault: syncAudioDefault,
-                                   alwaysOnKeyPrefix: fakeKeys ? AppSettings.fakeAlwaysOnKeyPrefix : "")
+                                   autoSummariesDefault: autoSummariesDefault,
+                                   fakeKeyPrefix: fakeKeys ? AppSettings.fakeKeyPrefix : "")
         // Always-on test hooks (§16), in UI tests only, whose settings are a fresh suite of their own: `on` starts with
         // the switch on and the consent seen, `consent` with both off. A plain fake-engine run never changes them.
         if config.uiTesting, config.alwaysOnOn || config.alwaysOnConsent {
@@ -109,7 +139,7 @@ public final class AppEnvironment {
         self.collapsedTagSections = CollapsedTagSections(defaults: defaults)
         let monitor = ProcessingMonitor()
         self.monitor = monitor
-        let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: config.clock,
+        let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: clock,
                                  localChannel: config.channel ?? CaptureChannel.current)
         store.keepsStems = UserDefaults.standard.bool(forKey: LibraryStore.keepStemsKey)
         self.store = store
@@ -122,8 +152,11 @@ public final class AppEnvironment {
         self.coordinator = coordinator
         // The recorder is made after the models (it reads them), so onReady reaches it through this box.
         let readyRecorder = RecorderBox()
+        let readySummaries = SummariesBox()
         let models = ModelManager(engine: engine, background: background, activity: activity, onReady: {
             Task { await coordinator.modelsBecameReady() }
+            // The speech models' setup held the summary jobs (it counts as busy).
+            readySummaries.summaries?.pump()
             // A recording started during setup gets its live text now.
             if let recorder = readyRecorder.recorder { Task { await recorder.modelsBecameReady() } }
         })
@@ -131,7 +164,7 @@ public final class AppEnvironment {
         let captureGate = CaptureGate()
         self.captureGate = captureGate
         let recorder = RecorderController(engine: engine, store: store, coordinator: coordinator, models: models,
-                                          paths: paths, settings: settings, clock: config.clock, gate: captureGate)
+                                          paths: paths, settings: settings, clock: clock, gate: captureGate)
         readyRecorder.recorder = recorder
         self.recorder = recorder
         let player = PlaybackController()
@@ -143,7 +176,7 @@ public final class AppEnvironment {
         // The other-copy check is the Mac app's (`otherCopyRunning`, set after init), reached through this box.
         let otherCopy = OtherCopyBox()
         let alwaysOn = AlwaysOnController(
-            engine: engine, store: store, coordinator: coordinator, paths: paths, settings: settings, clock: config.clock,
+            engine: engine, store: store, coordinator: coordinator, paths: paths, settings: settings, clock: clock,
             gate: captureGate, background: background, conditions: conditions, timers: LiveAlwaysOnTimers(),
             platform: .current, inThisBuild: alwaysOnInThisBuild, sessionModeOverride: config.alwaysOnSessionMode,
             inFront: { !activity.inBackground },
@@ -160,10 +193,75 @@ public final class AppEnvironment {
             (recorder?.isActive ?? false) || (alwaysOn?.holdsSession ?? false)
         }
         let modelKey = engine.info.embeddingModel.key
-        self.sync = syncTransport.map {
-            SyncCoordinator(store: store, transport: $0, settings: settings, clock: config.clock, modelKey: modelKey,
-                            audio: audio)
+        // Sharing (`sharing.md`): `Sharing.store` and both coordinators, with a share transport and audio sync's
+        // encoder and conditions (shared audio rides them; `DeviceConditions` keeps every change handler added, so the
+        // recipient's never replaces audio sync's). The owner runs inside sync; the recipient beside it.
+        var sharingStore: SharingStore?
+        var shareDependencies: ShareDependencies?
+        var sharingUnavailable = false, sharingInMemoryOnly = false
+        if let shareTransport, let audio {
+            // A store that cannot be opened is moved aside and made fresh (everything in it can be fetched again); if
+            // even that fails, it is kept in memory for this run, so the owner's coordinator exists and Remove iCloud
+            // Copy still deletes every share zone; the library opens either way (final review: a `try` here ended
+            // every launch in `Composition`'s `try!`).
+            if let sharingContainer = SharingContainerFactory.openOrReplace(inMemory: config.uiTesting,
+                                                                            url: paths.sharingStoreURL) {
+                sharingInMemoryOnly = sharingContainer.inMemoryOnly && !config.uiTesting
+                let opened = SharingStore(container: sharingContainer.container, clock: clock)
+                sharingStore = opened
+                shareDependencies = ShareDependencies(transport: shareTransport, store: opened, encoder: audio.encoder,
+                                                      conditions: audio.conditions, platform: platform)
+            } else {
+                sharingUnavailable = true
+            }
         }
+        self.sharingStore = sharingStore
+        self.sharingUnavailable = sharingUnavailable
+        self.sharingInMemoryOnly = sharingInMemoryOnly
+        self.sync = syncTransport.map {
+            SyncCoordinator(store: store, transport: $0, settings: settings, clock: clock, modelKey: modelKey,
+                            audio: audio, sharing: shareDependencies)
+        }
+        self.sharedWithMe = shareDependencies.map {
+            SharedWithMeCoordinator(store: store, sharingStore: $0.store, transport: $0.transport, settings: settings,
+                                    clock: clock, conditions: $0.conditions, platform: platform)
+        }
+        let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
+        self.heartbeat = heartbeat
+        // The Mac honours the saved provider only with `-showModelProviders` (DEBUG test runs); the iPhone never.
+        self.providers = languageProvider.map {
+            LanguageProviders(onDevice: $0, settings: settings, platform: platform, showsChoice: config.showModelProviders)
+        }
+        // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
+        // in fake-engine and UI-test runs.
+        let sync = self.sync
+        let jobConditions = summaryConditions ?? Self.alwaysOnConditions(config: config)
+        let summaries = self.providers.map {
+            SummaryJobs(store: store, settings: settings, providers: $0, sync: sync, clock: clock,
+                        conditions: jobConditions, platform: platform)
+        }
+        self.summaries = summaries
+        readySummaries.summaries = summaries
+        if let summaries {
+            summaries.isBusy = { [weak recorder, weak monitor, weak captureGate, weak models] in
+                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false) || captureGate?.owner != nil
+                    || models?.status == .preparing
+            }
+            summaries.captureOwner = { [weak captureGate] in captureGate?.owner }
+            summaries.isInFront = { !activity.inBackground }
+            summaries.background = background
+            summaries.onCapabilityChange = { [weak heartbeat] state, model in
+                heartbeat?.setSummarizer(state, model: model)
+            }
+            monitor.onSettled = { [weak summaries] _ in summaries?.pump() }
+            captureGate.onClaim = { [weak summaries] _ in summaries?.captureClaimed() }
+            captureGate.onRelease = { [weak summaries] _ in summaries?.pump() }
+        }
+        // The 60 s check's tick (the Mac's, whenever it runs) writes the device record when it is over an hour old.
+        sync?.onPollTick = { [weak heartbeat] in heartbeat?.tick() }
+        // The Mac checks iCloud every 60 s whenever Transcribe runs, with or without a window (Liam, 2026-12-03); the
+        // iPhone only while in front. UI tests never run the check (they never call `setForeground` either).
+        sync?.pollsWhileRunning = Self.syncPollsWhileRunning(platform: platform, config: config)
         // Real iCloud only: UI tests and fake-engine runs use a fake iCloud, which has no environment to change.
         if !config.uiTesting && !config.useFakeEngine {
             sync?.cloudEnvironment = Bundle.main.object(forInfoDictionaryKey: "TranscribeICloudEnvironment") as? String
@@ -177,7 +275,37 @@ public final class AppEnvironment {
             audioSync.isInFront = { !activity.inBackground }
             audioSync.background = background
         }
+        // Sharing: shared audio waits while a recording is captured or processed; the iPhone transfers in front only.
+        if let owner = sync?.sharing {
+            owner.isBusy = { [weak recorder, weak monitor] in
+                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
+            }
+            owner.isInFront = { !activity.inBackground }
+        }
+        if let sharedWithMe {
+            sharedWithMe.isBusy = { [weak recorder, weak monitor] in
+                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
+            }
+            sharedWithMe.isInFront = { !activity.inBackground }
+            sharedWithMe.background = background
+            sharedWithMe.environment = { [weak sync] in sync?.cloudEnvironment }
+            // A shared audio file deleted (withdrawn, lowered below audio, replaced): the player lets it go if it
+            // has it loaded, whatever screen is open (M25 review).
+            sharedWithMe.onAudioFilesDeleted = { [weak player] urls in
+                for url in urls { player?.unload(url: url) }
+            }
+            // Sync Now also fetches what others share.
+            sync?.onSyncNow = { [weak sharedWithMe] in sharedWithMe?.syncNow() }
+            // The recipient's own summaries read the copy through the coordinator.
+            summaries?.sharedSource = { [weak sharedWithMe] key in sharedWithMe?.summarySource(copyKey: key) }
+        }
         otherCopy.check = { [weak self] in self?.alwaysOnOtherCopy(otherCopyRunning: self?.otherCopyRunning() ?? false) ?? false }
+    }
+
+    /// Whether sync's 60 s check runs whenever sync runs (`SyncCoordinator.pollsWhileRunning`): the Mac, except in UI
+    /// tests.
+    static func syncPollsWhileRunning(platform: DevicePlatform, config: LaunchConfig) -> Bool {
+        platform == .mac && !config.uiTesting
     }
 
     /// The conditions always-on reads: nominal ones playing the run's fact in a DEBUG fake-engine or UI-test run, the
@@ -202,7 +330,7 @@ public final class AppEnvironment {
     /// store.stampCaptureChannels → store.adoptStrayDownloads → store.sweepOrphanAudio →
     /// sync.audio.prepareOnLaunch (audio sync's scratch folders, the first sweep date) → models.refresh →
     /// coordinator.recoverOnLaunch → alwaysOn.launched (arms: the Mac at every launch, the iPhone in front only) →
-    /// sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
+    /// heartbeat.noteLaunch (the device record, before sync's first scan) → sync.start (its own task, when the switch is on) → models.prepareIfInstalled (detached;
     /// it waits for the front when the app launched in the background) → isLaunched = true. Runs once: a second caller
     /// (the Mac app's DEBUG Claude session start, beside the window's task) waits for the same run instead of starting
     /// another.
@@ -217,6 +345,16 @@ public final class AppEnvironment {
         guard !isLaunched else { return }
         if activityPhase?() == .background { activity.enterBackground() }
         do { try paths.prepare() } catch { launchError = "Couldn't prepare storage: \(error.localizedDescription)" }
+        // Sharing's folders, then its launch clean-up (scratch emptied, shared audio no copy names, the contested
+        // counts reset), before any pass, fetch or transfer.
+        if sharingUnavailable { launchError = "Couldn't open sharing's store. Sharing is off until Transcribe is opened again." }
+        if sharingInMemoryOnly {
+            launchError = "Couldn't save sharing's store on this device. Shared recordings are fetched again each time Transcribe opens."
+        }
+        if let sharingStore {
+            do { try paths.prepareSharing() } catch { launchError = "Couldn't prepare sharing's folders: \(error.localizedDescription)" }
+            sharingStore.launchCleanUp(paths: paths)
+        }
         // Dictation audio left by a crash or a quit mid-dictation. This process cannot dictate before `isLaunched` (the
         // Mac's shortcuts wait for it); another running copy can, into the same folder, so then only old files go.
         // Asked once: the answer serves the dictation files and always-on's buffer alike.
@@ -260,10 +398,18 @@ public final class AppEnvironment {
         // `onPhase(.active)` leaves always-on alone until `isLaunched`: tell it now, so it arms and drops the
         // "Always-on is off" notice of a background launch.
         if launchedInBackground, !activity.inBackground { alwaysOn.appPhase(.active) }
+        // What this device can do about summaries goes into the device record before its launch write.
+        summaries?.refreshCapability(force: true)
+        heartbeat.noteLaunch()
         if settings.syncEnabled, let sync { syncLaunch = Task { await sync.start() } }
+        // What others share: a fetch (only with sync on, a sender, or an accept), and the downloads left waiting; the
+        // check while in front starts now when the app is in front (an activation during launch came too early).
+        sharedWithMe?.launched()
+        if !config.uiTesting, !activity.inBackground { sharedWithMe?.setForeground(true) }
         let models = self.models
         Task { await models.prepareIfInstalled() }
         isLaunched = true
+        summaries?.launched()
     }
 
     /// background: sync leaves the front, recorder.appDidEnterBackground; active: sync comes to the front (it fetches
@@ -277,12 +423,17 @@ public final class AppEnvironment {
         switch phase {
         case .background:
             sync?.setForeground(false)
+            if !config.uiTesting { sharedWithMe?.setForeground(false) }
+            summaries?.appPhase(.background)
             alwaysOn.appPhase(.background)
             await recorder.appDidEnterBackground()
         case .active:
             if !config.uiTesting { sync?.setForeground(true) }
             if activityPhase != nil { await models.appBecameActive() }
             guard isLaunched else { return }
+            heartbeat.noteForeground()
+            if !config.uiTesting { sharedWithMe?.setForeground(true) }
+            summaries?.appPhase(.active)
             alwaysOn.appPhase(.active)
             await models.prepareIfInstalled()
             await recorder.appWillEnterForeground()
@@ -303,16 +454,100 @@ public final class AppEnvironment {
         }
     }
 
-    /// The Mac app became (true) or resigned (false) active: sync fetches in front only.
+    /// The Mac app became (true) or resigned (false) active. Becoming active fetches at once (and writes the device
+    /// record when it is over 15 minutes old); the 60 s check runs whenever sync runs (`pollsWhileRunning`), so
+    /// resigning changes only audio's foreground state.
     public func syncForeground(_ active: Bool) {
+        if active, isLaunched {
+            heartbeat.noteForeground()
+            summaries?.pump()
+        }
         guard !config.uiTesting else { return }
         sync?.setForeground(active)
+        if isLaunched || !active { sharedWithMe?.setForeground(active) }
+    }
+
+    /// The Mac: follows the app becoming (`becameActive`) and resigning (`resignedActive`) active through
+    /// `syncForeground`, whichever windows are open. Called once, from `App.init`, not from a window: with the main
+    /// window closed and Settings or the recording window open, a window's observers are gone and the scene phase
+    /// only moves to `.inactive`, so sync would think Transcribe was still in front and its 60 s check would pump
+    /// audio behind other apps (M06 review). A second call adds nothing. The names are AppKit's
+    /// `NSApplication.didBecomeActiveNotification` and `didResignActiveNotification`, passed in by the app (the kit
+    /// does not import AppKit); AppKit posts them on the main thread.
+    public func followAppActivation(center: NotificationCenter = .default, becameActive: Notification.Name,
+                                    resignedActive: Notification.Name) {
+        guard activationObservers.isEmpty else { return }
+        for (name, active) in [(becameActive, true), (resignedActive, false)] {
+            activationObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.syncForeground(active) }
+            })
+        }
+    }
+
+    /// Registers for iCloud pushes whenever "Sync with iCloud" is on or someone shares with this account
+    /// (`wantsPushes`): now when it holds, and each time it comes to hold later, whichever windows are open (the
+    /// Mac's main window may never appear). Nothing registers while it does not, without a sync or recipient
+    /// coordinator, or in UI tests. Called once, by the Mac app, after launch has begun.
+    public func followSyncSwitchForPushes(register: @escaping @MainActor () -> Void) {
+        guard pushRegistration == nil, sync != nil || sharedWithMe != nil, !config.uiTesting else { return }
+        let registration = PushRegistration(wanted: { [weak self] in self?.wantsPushes ?? false }, register: register)
+        pushRegistration = registration
+        registration.start()
+    }
+
+    /// iCloud pushes are wanted: "Sync with iCloud" is on, or the visible account has a sender (`sharing.md`
+    /// "Decisions: transport, pushes, wiring": registration while sync is on or the recipient has senders).
+    public var wantsPushes: Bool { settings.syncEnabled || (sharedWithMe?.hasSenders ?? false) }
+
+    /// An iCloud push, routed by database (`CloudPushRouter`): the private database syncs the library, the shared
+    /// database fetches what others share, an unknown one does both.
+    public func pushReceived(_ target: PushTarget) async {
+        if target.includesShared { sharedWithMe?.remoteChangeNotified() }
+        if target.includesLibrary { await sync?.remoteChangeNotified() }
+    }
+}
+
+/// Calls `register` whenever `wanted` holds: at `start` if it does, then at every change to true. It follows what
+/// `wanted` reads (the sync switch, the recipient's senders) with `withObservationTracking`, so it needs no view or
+/// window.
+@MainActor final class PushRegistration {
+    private let wanted: @MainActor () -> Bool
+    private let register: @MainActor () -> Void
+    private var wasOn = false
+    private var started = false
+
+    init(wanted: @escaping @MainActor () -> Bool, register: @escaping @MainActor () -> Void) {
+        self.wanted = wanted
+        self.register = register
+    }
+
+    convenience init(settings: AppSettings, register: @escaping @MainActor () -> Void) {
+        self.init(wanted: { settings.syncEnabled }, register: register)
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+        follow()
+    }
+
+    private func follow() {
+        let on = withObservationTracking { wanted() } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+        if on, !wasOn { register() }
+        wasOn = on
     }
 }
 
 /// Lets `ModelManager.onReady` reach the recorder, which is made after it.
 @MainActor private final class RecorderBox {
     weak var recorder: RecorderController?
+}
+
+/// Lets `ModelManager.onReady` reach the summary jobs, which are made after it.
+@MainActor private final class SummariesBox {
+    weak var summaries: SummaryJobs?
 }
 
 /// Lets always-on's other-copy check reach the environment, which is not finished when the controller is made.

@@ -159,7 +159,8 @@ private struct CopyFeedbackToast: ViewModifier {
 }
 
 /// The Copy control at the top right of a transcript (redesign §4.11): a click or tap copies with speakers and times;
-/// a long press (iPhone) or the menu arrow (Mac) offers Copy text only, Share… and (Mac) Export….
+/// a long press (iPhone) or the menu arrow (Mac) offers Copy text only, Copy summary (with a ready summary), Share…
+/// and (Mac) Export….
 struct CopyControl: View {
     enum Layout { case ready, processing }
 
@@ -171,6 +172,11 @@ struct CopyControl: View {
     let share: TranscriptExport?
     /// Export… (Mac only).
     let onExport: (() -> Void)?
+    /// Copy summary: nil hides it (no ready summary).
+    var onCopySummary: (() -> Void)? = nil
+    /// Share with… (iPhone; `sharing-ui.md`): the share sheet for this recording. nil hides it (the Mac has a toolbar
+    /// item of its own).
+    var onShareWith: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -180,7 +186,11 @@ struct CopyControl: View {
                 .accessibilityIdentifier(AX.Transcript.CopyMenu.withSpeakers)
             Button(Self.title("Copy text only", mac: "Copy Text Only"), systemImage: "text.alignleft") { onCopy(.textOnly) }
                 .accessibilityIdentifier(AX.Transcript.CopyMenu.textOnly)
-            if share != nil || onExport != nil {
+            if let onCopySummary {
+                Button(SummaryCopy().copySummary, systemImage: "text.append", action: onCopySummary)
+                    .accessibilityIdentifier(AX.Transcript.CopyMenu.summary)
+            }
+            if share != nil || onExport != nil || onShareWith != nil {
                 Divider()
             }
             if let share {
@@ -188,6 +198,10 @@ struct CopyControl: View {
                     Label("Share…", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+            }
+            if let onShareWith {
+                Button(SharingCopy(platform: .current).shareWith, systemImage: "person.2", action: onShareWith)
+                    .accessibilityIdentifier(AX.Transcript.copyMenuShareWith)
             }
             #if os(macOS)
             if let onExport {
@@ -201,7 +215,11 @@ struct CopyControl: View {
         } primaryAction: {
             onCopy(.withSpeakersAndTimes)
         }
+        #if os(iOS)
+        // The Mac shows the menu arrow (a click on the body copies, the arrow opens the menu): with it hidden the menu
+        // opened only on a press and hold, which nothing on screen suggests (F2, 2026-12-04).
         .menuIndicator(.hidden)
+        #endif
         .help(Self.title("Copy with speakers and times", mac: "Copy with Speakers and Times (⇧⌘C)"))
         .accessibilityLabel("Copy transcript")
         .accessibilityIdentifier(AX.Transcript.copyButton)

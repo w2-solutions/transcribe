@@ -122,6 +122,73 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Settings.autoCopyRow), contains: "Text only")
     }
 
+    // MARK: Summaries
+
+    /// The Summaries section sits after Transcripts: its switch is on by default and switches, the Model row names
+    /// Apple Intelligence, and the footnote says nothing is sent anywhere.
+    @MainActor func testSummariesSwitchAndFootnote() {
+        let app = launchSettings()
+        let auto = app.scrollTo(AX.Summaries.auto)
+        Wait.label(auto, contains: "Summarise recordings automatically")
+        Wait.switchState(auto, on: true)
+        XCTAssertTrue(auto.toggleControl.isEnabled)
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple Intelligence")
+        Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "nothing is sent anywhere to make them")
+        XCTAssertGreaterThan(app.element(AX.Summaries.auto).frame.minY, app.element(AX.Settings.removeFillers).frame.minY,
+                             "After Transcripts")
+        XCTAssertFalse(app.element(AX.Summaries.provider).exists, "No model picker on the iPhone")
+        auto.flipSwitch()
+        Wait.switchState(auto, on: false)
+        auto.flipSwitch()
+        Wait.switchState(auto, on: true)
+    }
+
+    /// The switch is what drives automatic summaries (M14 review): turned off here, a recording without a summary says
+    /// so (`off`, with Summarise), and a ready summary stays (turning it off deletes nothing). The `summaries` seed
+    /// (Library order E, D, A, B, C) with `TRANSCRIBE_LLM=hold`, so the automatic job that starts at launch never ends
+    /// on its own; turning the switch off drops it.
+    @MainActor func testTurningSummariesOffKeepsTheSummaries() {
+        let app = UITestApp.launch(seed: "summaries", route: "settings", extraEnvironment: ["TRANSCRIBE_LLM": "hold"])
+        app.waitFor(AX.Settings.screen, timeout: 20)
+        let auto = app.scrollTo(AX.Summaries.auto)
+        Wait.switchState(auto, on: true)
+        auto.flipSwitch()
+        Wait.switchState(auto, on: false)
+        app.goBack()
+        app.waitFor(AX.Library.card(4), timeout: 20)
+        app.openCard(3)   // B: no summary
+        app.waitFor(AX.Transcript.screen)
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "off")
+        Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Automatic summaries are off.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.action), equals: "Summarise")
+        app.goBack()
+        app.waitFor(AX.Library.screen)
+        app.openCard(2)   // A: its ready summary is still there
+        app.waitFor(AX.Transcript.screen)
+        Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "ready")
+        Wait.label(app.waitFor(AX.Transcript.Summary.overview),
+                   equals: "Liam and Karan checked whether the app remembers who is speaking.")
+    }
+
+    /// An iPhone that can't run Apple's model: the switch is disabled and the footnote says summaries come by sync.
+    @MainActor func testSwitchDisabledOnAnIneligiblePhone() {
+        let app = UITestApp.launch(seed: "library", route: "settings", extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
+        app.waitFor(AX.Settings.screen, timeout: 20)
+        let auto = app.scrollTo(AX.Summaries.auto)
+        Wait.check(auto, "the switch is disabled") { !$0.toggleControl.isEnabled }
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Not available on this iPhone")
+        Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can't run Apple's on-device model.")
+    }
+
+    /// The privacy text says how summaries, automatic titles and chat answers are made.
+    @MainActor func testPrivacyMentionsSummaries() {
+        let app = launchSettings()
+        app.scrollTo(AX.Settings.privacyRow).press()
+        Wait.label(app.scrollTo(AX.Settings.privacyDetail),
+                   contains: "Summaries, automatic titles and chat answers are made on-device; chats are never saved.")
+        XCTAssertTrue(app.element(AX.Settings.privacyDetail).label.contains("Audio, transcripts, summaries and voice profiles are stored only on this iPhone."))
+    }
+
     @MainActor func testAppearanceDark() {
         let app = launchSettings()
         let row = app.scrollTo(AX.Settings.appearanceRow)
@@ -154,13 +221,17 @@ final class SettingsFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.ModelSettings.removeButton).exists, "No remove button")
     }
 
-    /// First launch: the Speech models screen shows setup at once (no reveal delay), then the ready text.
+    /// First launch: the Speech models screen shows setup at once (no reveal delay), then the ready text. The screen
+    /// is opened by its route in a second launch (setup starts again with the `firstRun` seed): scrolling the root down
+    /// to its row, past the Summaries section (M14), took long enough for the demo-speed setup to finish first.
     @MainActor func testSpeechModelsShowSetupOnFirstLaunch() {
-        let app = UITestApp.launch(seed: "firstRun", speed: "demo", route: "settings")
-        app.waitFor(AX.Settings.screen, timeout: 20)
-        Wait.label(app.waitFor(AX.Settings.modelRow), contains: "Getting ready…")
-        app.scrollTo(AX.Settings.modelRow).press()
-        app.waitFor(AX.ModelSettings.screen)
+        let root = UITestApp.launch(seed: "firstRun", speed: "demo", route: "settings")
+        root.waitFor(AX.Settings.screen, timeout: 20)
+        Wait.label(root.waitFor(AX.Settings.modelRow), contains: "Getting ready…")
+        root.terminate()
+
+        let app = UITestApp.launch(seed: "firstRun", speed: "demo", route: "models")
+        app.waitFor(AX.ModelSettings.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Setup.id(AX.Setup.modelSettings, .headline)), contains: "Getting ready on this iPhone")
         Wait.label(app.waitFor(AX.Setup.id(AX.Setup.modelSettings, .step)), contains: "Setting up")
         app.waitFor(AX.Setup.id(AX.Setup.modelSettings, .progress))

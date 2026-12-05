@@ -27,6 +27,7 @@ struct TagPicker: View {
 
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @Environment(Router.self) private var router
     @Query private var allTags: [Tag]
     @Query private var recordings: [Recording]
 
@@ -48,6 +49,10 @@ struct TagPicker: View {
     /// The emoji chosen for the tag about to be created (`createEmojiChosen`; nil there means "Default").
     @State private var createEmoji: String?
     @State private var createEmojiChosen = false
+    /// Manage mode's Share… (`sharing-ui.md` "Share sheet"), and a tag taken off the recording that takes a copy from
+    /// someone (asked first).
+    @State private var shareRequest: ShareRequest?
+    @State private var untagging: UntagQuestion?
 
     // MARK: Model
 
@@ -84,6 +89,15 @@ struct TagPicker: View {
     private func isApplied(_ id: UUID) -> Bool { recording?.hasTag(id) ?? false }
 
     private var title: String { recordingID == nil ? TagCopy.manageTitle : TagCopy.title }
+
+    /// The tags that share recordings with someone (their rows show the shared glyph), read once per redraw.
+    private var sharedTagIDs: Set<UUID> {
+        guard let index = env.sync?.sharing?.index() else { return [] }
+        return Set(index.tags.keys.filter { index.tagIsShared($0) })
+    }
+
+    /// Manage mode offers Share… while a share transport exists.
+    private var offersShare: Bool { recordingID == nil && env.sync?.sharing != nil }
 
     // MARK: Body
 
@@ -142,14 +156,21 @@ struct TagPicker: View {
                     .accessibilityIdentifier(AX.Tags.mergeConfirm)
                 Button(TagCopy.cancel, role: .cancel) { merging = nil }
             } message: {
-                Text(merging.map { TagCopy.mergeMessage(from: $0.fromName, into: $0.intoName) } ?? "")
+                // A merge moves the losing tag's shares (the core keeps the higher level): said when it has any.
+                Text(merging.map {
+                    TagCopy.mergeMessage(from: $0.fromName, into: $0.intoName)
+                        + SharingAsks.mergeSuffix(env, loser: $0.id, into: $0.intoID, loserTitle: TagName.split($0.fromName).title)
+                } ?? "")
             }
             .alert(deleting.map { TagCopy.deleteTitle($0.name) } ?? "", isPresented: present($deleting)) {
                 Button(TagCopy.deleteButton, role: .destructive) { commitDelete() }
                     .accessibilityIdentifier(AX.Tags.deleteConfirm)
                 Button(TagCopy.cancel, role: .cancel) { deleting = nil }
             } message: {
-                Text(deleting.map { TagCopy.deleteMessage(count: $0.count, syncOn: env.settings.syncEnabled) } ?? "")
+                Text(deleting.map {
+                    TagCopy.deleteMessage(count: $0.count, syncOn: env.settings.syncEnabled)
+                        + SharingAsks.deleteTagSuffix(env, tagID: $0.id)
+                } ?? "")
             }
             .alert(TagCopy.updateFailed, isPresented: Binding(get: { errorMessage != nil },
                                                              set: { if !$0 { errorMessage = nil } })) {
@@ -159,6 +180,20 @@ struct TagPicker: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.Tags.sheet)
+            // Open iCloud Settings from the tag's share sheet: the picker (itself a sheet) closes too, so the page is
+            // not pushed under it.
+            .shareWithSheet($shareRequest, onOpenICloud: {
+                dismiss()
+                router.path.append(.settingsPage(.icloud))
+            })
+            .untagQuestion($untagging) { q in
+                do {
+                    try env.store.removeTag(q.tagID, fromRecording: q.recordingID)
+                    feedback += 1
+                } catch {
+                    errorMessage = LibraryErrors.message(for: error)
+                }
+            }
     }
 
     private func present<T>(_ item: Binding<T?>) -> Binding<Bool> {
@@ -211,6 +246,7 @@ struct TagPicker: View {
 
     private var macList: some View {
         let rows = rows
+        let shared = sharedTagIDs
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text(title)
@@ -237,7 +273,7 @@ struct TagPicker: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
-                                rowView(row, highlighted: highlight == i).id(row.id)
+                                rowView(row, highlighted: highlight == i, shared: shared).id(row.id)
                             }
                         }
                         .padding(.horizontal, 6)
@@ -294,7 +330,7 @@ struct TagPicker: View {
         highlight = Swift.min(Swift.max(current + step, 0), count - 1)
     }
 
-    @ViewBuilder private func rowView(_ row: PickerRow, highlighted: Bool) -> some View {
+    @ViewBuilder private func rowView(_ row: PickerRow, highlighted: Bool, shared: Set<UUID>) -> some View {
         Group {
             switch row {
             case .create(let name):
@@ -320,14 +356,14 @@ struct TagPicker: View {
                 }
                 .macPickerRow(highlighted: highlighted)
             case .option(let option, let i):
-                optionRow(option, index: i, highlighted: highlighted)
+                optionRow(option, index: i, highlighted: highlighted, shared: shared.contains(option.id))
             }
         }
         .frame(height: Self.macRowHeight)
         .accessibilityAddTraits(highlighted ? .isSelected : [])
     }
 
-    @ViewBuilder private func optionRow(_ option: TagOption, index i: Int, highlighted: Bool) -> some View {
+    @ViewBuilder private func optionRow(_ option: TagOption, index i: Int, highlighted: Bool, shared: Bool) -> some View {
         let applied = isApplied(option.id)
         let label = HStack(spacing: 8) {
             if recordingID != nil {
@@ -343,13 +379,14 @@ struct TagPicker: View {
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if shared { sharedGlyph }
             Spacer(minLength: 8)
             Text("\(option.count)")
                 .font(DS.Typo.listMeta.monospacedDigit())
                 .foregroundStyle(DS.Colour.tertiary)
         }
         .macPickerRow(highlighted: highlighted)
-        optionContainer(option, index: i, label: label)
+        optionContainer(option, index: i, label: label, shared: shared)
     }
 
     #else
@@ -357,7 +394,8 @@ struct TagPicker: View {
     // MARK: iPhone (sheet)
 
     private var content: some View {
-        NavigationStack {
+        let shared = sharedTagIDs
+        return NavigationStack {
             VStack(spacing: 0) {
                 field
                     .padding(.horizontal, 16)
@@ -367,7 +405,7 @@ struct TagPicker: View {
                     ForEach(rows) { row in
                         switch row {
                         case .create(let name): createRow(name)
-                        case .option(let option, let i): optionRow(option, index: i)
+                        case .option(let option, let i): optionRow(option, index: i, shared: shared.contains(option.id))
                         }
                     }
                     .listRowBackground(Color.clear)
@@ -467,7 +505,7 @@ struct TagPicker: View {
         }
     }
 
-    @ViewBuilder private func optionRow(_ option: TagOption, index i: Int) -> some View {
+    @ViewBuilder private func optionRow(_ option: TagOption, index i: Int, shared: Bool) -> some View {
         let applied = isApplied(option.id)
         let label = HStack(spacing: 12) {
             if recordingID != nil {
@@ -482,6 +520,7 @@ struct TagPicker: View {
                 .font(DS.Typo.rowTitle)
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(2)
+            if shared { sharedGlyph }
             Spacer(minLength: 8)
             Text("\(option.count)")
                 .font(DS.Typo.subheadline.monospacedDigit())
@@ -489,11 +528,13 @@ struct TagPicker: View {
         }
         .frame(minHeight: 44)
         .contentShape(Rectangle())
-        optionContainer(option, index: i, label: label)
+        optionContainer(option, index: i, label: label, shared: shared)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button(role: .destructive) { askDelete(option) } label: {
                     Label("Delete…", systemImage: "trash")
                 }
+                // Red, as the Library rows' Delete: inside the sheet the destructive role alone took the accent tint.
+                .tint(DS.Colour.destructive)
                 .accessibilityIdentifier(AX.Tags.optionDelete(i))
                 Button { askRename(option) } label: {
                     Label("Rename…", systemImage: "pencil")
@@ -505,6 +546,14 @@ struct TagPicker: View {
                 }
                 .tint(DS.Colour.ink)
                 .accessibilityIdentifier(AX.Tags.optionEmoji(i))
+                if offersShare {
+                    Button { share(option) } label: {
+                        Label(SharingCopy.tagShare, systemImage: "person.2")
+                    }
+                    // Accent is only for playing, selected, links and the unseen dot (`ui-redesign.md`).
+                    .tint(DS.Colour.secondary)
+                    .accessibilityIdentifier(AX.Tags.optionShare(i))
+                }
             }
     }
 
@@ -514,8 +563,10 @@ struct TagPicker: View {
 
     /// The row as a toggle (apply mode) or plain (manage mode), with Change emoji…, Rename… and Delete… in its
     /// context menu. Its emoji is a button of its own (the rest of the row toggles), so the row is not one Button.
-    @ViewBuilder private func optionContainer(_ option: TagOption, index i: Int, label: some View) -> some View {
-        let countText = option.count == 1 ? "1 recording" : "\(option.count) recordings"
+    @ViewBuilder private func optionContainer(_ option: TagOption, index i: Int, label: some View, shared: Bool) -> some View {
+        let count = option.count == 1 ? "1 recording" : "\(option.count) recordings"
+        // A shared tag says so after its count ("2 recordings, shared"; `sharing-ui.md` "Markers").
+        let countText = shared ? count + ", " + SharingCopy.sharedValue.lowercased() : count
         let name = option.title.isEmpty ? option.displayEmoji : option.title
         Group {
             if recordingID != nil {
@@ -540,13 +591,32 @@ struct TagPicker: View {
                 .accessibilityIdentifier(AX.Tags.optionRename(i))
             Button("Delete…", systemImage: "trash", role: .destructive) { askDelete(option) }
                 .accessibilityIdentifier(AX.Tags.optionDelete(i))
+            if offersShare {
+                Divider()
+                Button(SharingCopy.tagShare, systemImage: "person.2") { share(option) }
+                    .accessibilityIdentifier(AX.Tags.optionShare(i))
+            }
         }
         .accessibilityActions {
             Button(emojiMenuTitle) { emojiTarget = .tag(option.id) }
             Button("Rename…") { askRename(option) }
             Button("Delete…") { askDelete(option) }
+            if offersShare { Button(SharingCopy.tagShare) { share(option) } }
         }
         .accessibilityIdentifier(AX.Tags.option(i))
+    }
+
+    /// The 11 pt `person.2.fill` of a tag that shares recordings (decorative: the row's value says it).
+    private var sharedGlyph: some View {
+        Image(systemName: "person.2.fill")
+            .font(.system(size: 11))
+            .foregroundStyle(DS.Colour.secondary)
+            .accessibilityHidden(true)
+    }
+
+    /// Manage mode's Share…: the share sheet for the tag.
+    private func share(_ option: TagOption) {
+        shareRequest = ShareRequest(target: .tag(option.id), title: option.displayEmoji + " " + option.title)
     }
 
     #if os(macOS)
@@ -688,7 +758,20 @@ struct TagPicker: View {
 
     /// Applies or removes the tag at once; with a query typed, the field clears so the next name can be typed.
     private func toggle(_ id: UUID) {
-        guard let recordingID, recording != nil else { return }
+        guard let recordingID, let recording else { return }
+        // Taking off a tag that shares the recording with someone asks first (`sharing-ui.md`).
+        if isApplied(id) {
+            switch UntagQuestion.make(env: env, tagID: id, recording: recording) {
+            case .remove: break
+            case .ask(let question):
+                untagging = question
+                return
+            case .refuse:
+                // Who would lose a copy cannot be read: the tag stays (a removal never applies without asking).
+                errorMessage = SharingCopy.couldntChangeLevel
+                return
+            }
+        }
         do {
             if isApplied(id) {
                 try env.store.removeTag(id, fromRecording: recordingID)

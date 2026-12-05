@@ -13,6 +13,8 @@ import TranscribeKit
 /// - quota and network-failure injection, and the 250-record batch limit
 /// - audio blobs (`af.<id>`) per account in the default zone, which no change feed sees, moved only by
 ///   `FakeAudioTransfer` (`FakeCloud+Audio.swift`)
+/// - share zones, shares, participants and each account's shared database (`FakeCloud+Sharing.swift`), moved only by
+///   `FakeShareTransport`; no `Library` change feed sees them
 public actor FakeCloud {
     public struct Stored: Sendable, Equatable {
         public var fields: [String: SyncValue]
@@ -67,6 +69,8 @@ public actor FakeCloud {
     var audioNow: @Sendable () -> Date = { Date() }
     var injectedAudioFailuresTaken = 0
     var audioBlobsDeleted = 0
+    // Sharing (`FakeCloud+Sharing.swift`): share zones per owner account, shares, participants and shared feeds.
+    var sharing = FakeSharingState()
 
     public init() {}
 
@@ -75,7 +79,8 @@ public actor FakeCloud {
     /// another device would. `audio` holds each account's blobs (a removed zone treats them as `removeZone` does).
     /// Synchronous, so the app can build it before its first frame.
     init(accounts: [String: [SyncRecord]], removed: [String: ZoneDeletionReason] = [:],
-         audio: [String: [StoredAudio]] = [:]) {
+         audio: [String: [StoredAudio]] = [:], sharing: FakeSharingState = FakeSharingState()) {
+        self.sharing = sharing
         var dbs: [String: Database] = [:]
         for (account, records) in accounts {
             var db = Database()
@@ -194,6 +199,17 @@ public actor FakeCloud {
     func deleteZone(account: String) throws {
         if networkDown { throw SyncTransportError.networkUnavailable }
         removeZone(account: account, reason: .deleted)
+    }
+
+    /// The records of `names` the zone holds now, by id (a missing one is left out), as `CKDatabase.records(for:)`
+    /// returns them. A zone that is gone fails, as CloudKit's `zoneNotFound` does for every item.
+    func records(account: String, names: [String]) throws -> [SyncRecord] {
+        if networkDown { throw SyncTransportError.networkUnavailable }
+        guard let db = databases[account], db.zoneExists else { throw SyncTransportError.incomplete }
+        return names.compactMap { name in
+            guard let stored = db.records[name], let id = SyncRecordID(recordName: name) else { return nil }
+            return SyncRecord(id: id, fields: stored.fields, systemFields: Self.systemFields(stored.tag))
+        }
     }
 
     func fetch(account: String, token: FakeToken?) throws -> FetchResult {

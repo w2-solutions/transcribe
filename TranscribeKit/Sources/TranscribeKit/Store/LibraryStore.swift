@@ -10,6 +10,20 @@ public final class LibraryStore: LibraryStoring {
     public let context: ModelContext
     let paths: AppPaths
     let deviceIdentity: any DeviceIdentity
+    /// `deviceRecordID` once the install id was known.
+    var cachedDeviceRecordID: UUID?
+    /// Automatic writes in progress (`saveAutomatically`): not the user's own action, so the share owner never counts
+    /// them as local intent (`ChangeDetector.isRemote`).
+    var automaticWriteDepth = 0
+    var isWritingAutomatically: Bool { automaticWriteDepth > 0 }
+
+    /// The save of an automatic write (a summary and its automatic title, a declined retry noted here): it syncs as
+    /// usual, but the change detector, which hears the save synchronously inside it, files it as not the user's own.
+    func saveAutomatically() throws {
+        automaticWriteDepth += 1
+        defer { automaticWriteDepth -= 1 }
+        try context.save()
+    }
     let clock: AppClock
     let policy: MatchPolicy
     let alignment: AlignmentConfig
@@ -117,10 +131,10 @@ public final class LibraryStore: LibraryStoring {
 
     static func trimmed(_ name: String) -> String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
-    /// lowercased title + transcript + speaker names
+    /// lowercased title (the typed one, else the automatic one) + transcript + speaker names
     func rebuildSearchText(_ recording: Recording) {
         var parts: [String] = []
-        if let title = recording.title { parts.append(title) }
+        if let title = recording.effectiveTitle { parts.append(title) }
         if let doc = recording.transcript { parts.append(doc.plainText) }
         parts.append(contentsOf: recording.sortedSpeakers.filter(\.hasName).map(\.displayName))
         recording.searchText = parts.joined(separator: "\n").lowercased()
@@ -716,10 +730,14 @@ public final class LibraryStore: LibraryStoring {
         try context.save()
     }
 
-    /// Row, speakers (cascade) and audio file. Samples keep their vectors: they hold plain ids only.
+    /// Row, speakers (cascade) and audio file. Samples keep their vectors: they hold plain ids only. The rules that
+    /// share this recording on its own go in the same save (V9, `sharing.md`); a delete that arrives from another device
+    /// leaves them to that device's own rule deletes (`remoteDelete`).
     /// The caller cancels any processing job first (`ProcessingCoordinator.cancel`).
     public func delete(id: UUID) throws {
-        removeRecordingRow(try recording(id))
+        let r = try recording(id)
+        try deleteShareRules(for: .recording(id))
+        removeRecordingRow(r)
         try context.save()
     }
 

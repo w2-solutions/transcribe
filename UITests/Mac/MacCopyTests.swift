@@ -81,12 +81,15 @@ final class MacCopyTests: FlowTestCase {
         XCTAssertFalse(text.contains("0:07") || text.contains("0:15"), "No times: \(text)", file: file, line: line)
     }
 
+    /// The toast shows for 2 s, and each XCUITest query takes about a second on the Mac, so it is found by its words in
+    /// one query (its text is its `value` on the Mac, its `label` on iOS), and before the pasteboard is read. Found
+    /// first and read after, it was gone on the first Mac run (2026-12-04).
     @MainActor private func assertToast(_ app: XCUIApplication, _ words: String,
                                         file: StaticString = #filePath, line: UInt = #line) {
-        let toast = app.waitFor(AX.Transcript.copiedToast, timeout: 5, file: file, line: line)
-        Wait.check(toast, "the toast to say “\(words)”", file: file, line: line) {
-            $0.label.contains(words) || $0.textValue.contains(words)
-        }
+        let toast = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ AND (label CONTAINS %@ OR value CONTAINS %@)",
+            AX.Transcript.copiedToast, words, words)).firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 5), "No toast saying “\(words)”", file: file, line: line)
     }
 
     // MARK: The Copy control
@@ -95,11 +98,11 @@ final class MacCopyTests: FlowTestCase {
     @MainActor func testCopyButtonCopiesWithSpeakersAndTimes() {
         let app = launchB()
         let marker = markPasteboard()
-        let copy = app.waitFor(AX.Transcript.copyButton)
+        let copy = app.primaryActionButton(AX.Transcript.copyButton)
         XCTAssertTrue(copy.isHittable, "Copy is in the toolbar, on screen")
         copy.click()
-        assertWithSpeakersAndTimes(copied(replacing: marker))
         assertToast(app, "Copied with speakers and times")
+        assertWithSpeakersAndTimes(copied(replacing: marker))
     }
 
     /// The Copy control's menu: Copy Text Only gives the words alone, Copy with Speakers and Times the headings, and
@@ -108,11 +111,11 @@ final class MacCopyTests: FlowTestCase {
         let app = launchB()
         var marker = markPasteboard()
         app.chooseFromMenu(AX.Transcript.copyButton, item: "Copy Text Only", id: AX.Transcript.CopyMenu.textOnly)
-        assertTextOnly(copied(replacing: marker))
         assertToast(app, "Copied as text")
+        assertTextOnly(copied(replacing: marker))
 
         marker = markPasteboard()
-        app.waitFor(AX.Transcript.copyButton).press(forDuration: 1.0)
+        app.openPrimaryActionMenu(AX.Transcript.copyButton)
         let export = app.menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@",
                                                         AX.Transcript.CopyMenu.export, "Export…")).firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 5), "The Copy menu offers Export…")
@@ -131,13 +134,13 @@ final class MacCopyTests: FlowTestCase {
         let app = launchB()
         var marker = markPasteboard()
         app.shortcut("c", [.command, .shift])
-        assertWithSpeakersAndTimes(copied(replacing: marker))
         assertToast(app, "Copied with speakers and times")
+        assertWithSpeakersAndTimes(copied(replacing: marker))
 
         marker = markPasteboard()
         app.shortcut("c", [.command, .option, .shift])
-        assertTextOnly(copied(replacing: marker))
         assertToast(app, "Copied as text")
+        assertTextOnly(copied(replacing: marker))
 
         // The same commands from the Edit menu, by name.
         marker = markPasteboard()
@@ -160,7 +163,7 @@ final class MacCopyTests: FlowTestCase {
         app.closeSettingsWindow()
 
         let marker = markPasteboard()
-        app.waitFor(AX.Transcript.copyButton).click()
+        app.primaryActionButton(AX.Transcript.copyButton).click()
         assertWithSpeakersAndTimes(copied(replacing: marker))
     }
 
@@ -169,7 +172,7 @@ final class MacCopyTests: FlowTestCase {
         let app = launchB()
         app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Hide Filler Words", id: AX.Transcript.Menu.hideFillers)
         let marker = markPasteboard()
-        app.waitFor(AX.Transcript.copyButton).click()
+        app.primaryActionButton(AX.Transcript.copyButton).click()
         let text = copied(replacing: marker)
         XCTAssertTrue(text.hasPrefix("Liam · 0:01\nHey, Karan. I just want to test out"), "No “Um”: \(text)")
         XCTAssertTrue(text.contains("Karan · 0:07\nYes, testing the transcription app."), "No “Uh”: \(text)")
@@ -184,8 +187,8 @@ final class MacCopyTests: FlowTestCase {
         app.waitFor(AX.Mac.detailEmpty)
         let marker = markPasteboard()
         app.contextMenu(on: app.waitFor(AX.Library.card(1)), choose: ["Copy Transcript"])
-        assertWithSpeakersAndTimes(copied(replacing: marker))
         assertToast(app, "Copied with speakers and times")
+        assertWithSpeakersAndTimes(copied(replacing: marker))
         XCTAssertTrue(app.element(AX.Mac.detailEmpty).exists, "Copying from a row opens nothing")
     }
 }

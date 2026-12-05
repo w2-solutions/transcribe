@@ -8,13 +8,13 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV7() {
+    @Test func migrationPlanListsV1ToV9() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 7)
+        #expect(schemas.count == 9)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
                 && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self
-                && schemas[6] == TranscribeSchemaV7.self)
-        #expect(TranscribeMigrationPlan.stages.count == 6)
+                && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self && schemas[8] == TranscribeSchemaV9.self)
+        #expect(TranscribeMigrationPlan.stages.count == 8)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -39,13 +39,58 @@ struct SchemaTests {
         #expect(TranscribeSchemaV7.versionIdentifier == Schema.Version(7, 0, 0))
         #expect(TranscribeSchemaV7.models.count == 10)
         #expect(Set(TranscribeSchemaV7.models.map { String(describing: $0) }) == v4Names.union(["DictationWord"]))
+        // V8 adds the device list (and summary fields on existing models).
+        #expect(TranscribeSchemaV8.versionIdentifier == Schema.Version(8, 0, 0))
+        #expect(TranscribeSchemaV8.models.count == 11)
+        #expect(Set(TranscribeSchemaV8.models.map { String(describing: $0) }) == v4Names.union(["DictationWord", "LibraryDevice"]))
+        // V9 adds sharing: people, rules and the recipient's own summaries.
+        #expect(TranscribeSchemaV9.versionIdentifier == Schema.Version(9, 0, 0))
+        #expect(TranscribeSchemaV9.models.count == 14)
+        #expect(Set(TranscribeSchemaV9.models.map { String(describing: $0) })
+                == v4Names.union(["DictationWord", "LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV7.Recording.self && VoiceNegative.self == TranscribeSchemaV7.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV7.SyncRecordState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV7.RecordingSpeaker.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV7.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV7.VoiceGroupLabel.self)
-        #expect(Folder.self == TranscribeSchemaV7.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV7.Folder.self)
-        #expect(DictationWord.self == TranscribeSchemaV7.DictationWord.self)
+        #expect(Recording.self == TranscribeSchemaV9.Recording.self && VoiceNegative.self == TranscribeSchemaV9.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV9.SyncRecordState.self)
+        #expect(SyncAccountState.self == TranscribeSchemaV9.SyncAccountState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV9.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV9.VoiceSample.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV9.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV9.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV9.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV9.Folder.self)
+        #expect(DictationWord.self == TranscribeSchemaV9.DictationWord.self && LibraryDevice.self == TranscribeSchemaV9.LibraryDevice.self)
+        #expect(SharePerson.self == TranscribeSchemaV9.SharePerson.self && ShareRule.self == TranscribeSchemaV9.ShareRule.self)
+        #expect(ReceivedSummary.self == TranscribeSchemaV9.ReceivedSummary.self)
+    }
+
+    /// V8's `summary` is a group of its own made only of an added field, so every recording without a summary (all of
+    /// them right after the upgrade, and any record an older build wrote) has exactly the hash map a V7 build agreed:
+    /// no `summary` entry, every other group unchanged. A summary adds the group and changes nothing else.
+    @Test func aRecordingWithoutASummaryHashesAsBefore() throws {
+        typealias G = SyncSchema.Group
+        #expect(SyncSchema.groups(.recording)[G.summary] == ["summary"])
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary"])
+        #expect(SyncSchema.groupNames(.recording) == ["fav", "folder", "meta", "result", "summary", "tags", "title"])
+
+        let v7: [String: SyncValue] = ["title": .string("Standup"), "isFavourite": .int(0), "folderID": .null,
+                                       "tagIDs": .strings(["none"]), "sv": .int(1)]
+        let before = SyncSchema.hashes(v7, type: .recording)
+        #expect(before[G.summary] == nil)
+        #expect(Set(before.keys) == ["meta", "title", "fav", "folder", "result", "tags"])
+        #expect(SyncSchema.hashes(v7.merging(["summary": .null]) { $1 }, type: .recording) == before)
+
+        let summary = SyncValue.bytes(Data(#"{"status":"ready","v":1}"#.utf8))
+        let with = SyncSchema.hashes(v7.merging(["summary": summary]) { $1 }, type: .recording)
+        #expect(with[G.summary] != nil)
+        #expect(with.filter { $0.key != G.summary } == before)
+
+        // A real recording with no summary projects `summary: .null` and so hashes without the group.
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        let id = try h.readyRecording(turns: SeedContent.conversationB, drafts: [])
+        let r = try h.recording(id)
+        #expect(RecordProjector.fields(.recording(r))["summary"] == .null)
+        #expect(RecordProjector.hashes(.recording(r))[G.summary] == nil)
+        r.summaryData = Data(#"{"status":"ready","v":1}"#.utf8)
+        #expect(RecordProjector.fields(.recording(r))["summary"]?.bytesValue == r.summaryData)
+        #expect(RecordProjector.hashes(.recording(r))[G.summary] == with[G.summary])
     }
 
     /// Samples added at the same moment (a seed, a merge) keep one order on every draw: by id.

@@ -183,6 +183,185 @@ struct LaunchConfigTests {
         }
     }
 
+    /// `TRANSCRIBE_COMPLETING_HOLD` (M14 review): whole seconds 1–30, read only with `-uiTesting`.
+    @Test func completingHoldHook() {
+        #expect(LaunchConfig.envCompletingHold == "TRANSCRIBE_COMPLETING_HOLD")
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [:]).completingHold == nil)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_COMPLETING_HOLD": " 8 "]).completingHold == 8)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_COMPLETING_HOLD": "30"]).completingHold == 30)
+        for bad in ["", "0", "31", "-1", "1.5", "long"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_COMPLETING_HOLD": bad]).completingHold
+                    == nil, "\(bad)")
+        }
+        for args in [[], ["-useFakeEngine"]] {
+            #expect(LaunchConfig(arguments: args, environment: ["TRANSCRIBE_COMPLETING_HOLD": "8"]).completingHold == nil,
+                    "\(args)")
+        }
+    }
+
+    /// `TRANSCRIBE_TOAST_HOLD` (F1): whole seconds 1–30, read only with `-uiTesting`, so real users always get 2 s.
+    @Test func toastHoldHook() {
+        #expect(LaunchConfig.envToastHold == "TRANSCRIBE_TOAST_HOLD")
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [:]).toastHold == nil)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_TOAST_HOLD": " 10 "]).toastHold == 10)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_TOAST_HOLD": "30"]).toastHold == 30)
+        for bad in ["", "0", "31", "-1", "1.5", "long"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_TOAST_HOLD": bad]).toastHold == nil,
+                    "\(bad)")
+        }
+        for args in [[], ["-useFakeEngine"]] {
+            #expect(LaunchConfig(arguments: args, environment: ["TRANSCRIBE_TOAST_HOLD": "10"]).toastHold == nil,
+                    "\(args)")
+        }
+    }
+
+    /// The sharing hooks of the UI scenarios (M22): `TRANSCRIBE_SHARING`, `TRANSCRIBE_SHARE_INVITE` and
+    /// `TRANSCRIBE_SHARING_WITHDRAW`, read only with the fake engine or `-uiTesting`; unknown values and a withdrawal
+    /// outside 1–600 s are none.
+    @Test func sharingHooks() {
+        #expect(LaunchConfig.envSharing == "TRANSCRIBE_SHARING" && LaunchConfig.envShareInvite == "TRANSCRIBE_SHARE_INVITE"
+                && LaunchConfig.envSharingWithdraw == "TRANSCRIBE_SHARING_WITHDRAW")
+        let env = ["TRANSCRIBE_SHARING": "ownerSyncOff", "TRANSCRIBE_SHARE_INVITE": "ended", "TRANSCRIBE_SHARING_WITHDRAW": "30"]
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(real.sharing == nil && real.shareInvite == nil && real.sharingWithdraw == nil, "the real app ignores the hooks")
+        // A plain fake-engine run ignores them too: it never prepares a scenario's stores, so sharing would half work.
+        let fake = LaunchConfig(arguments: ["-useFakeEngine"], environment: env)
+        #expect(fake.sharing == nil && fake.shareInvite == nil && fake.sharingWithdraw == nil, "UI tests only")
+        for args in [["-uiTesting"], ["-useFakeEngine", "-uiTesting"]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.sharing == .ownerSyncOff && c.shareInvite == .ended && c.sharingWithdraw == 30, "\(args)")
+        }
+        let none = LaunchConfig(arguments: ["-uiTesting"], environment: [:])
+        #expect(none.sharing == nil && none.shareInvite == nil && none.sharingWithdraw == nil)
+        // `TRANSCRIBE_SHARING_FETCH_FAILS=1` (M24 review): UI tests only.
+        let fails = [LaunchConfig.envSharingFetchFails: "1"]
+        #expect(LaunchConfig.envSharingFetchFails == "TRANSCRIBE_SHARING_FETCH_FAILS")
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: fails).sharingFetchFails)
+        #expect(!LaunchConfig(arguments: ["-useFakeEngine"], environment: fails).sharingFetchFails)
+        #expect(!LaunchConfig(arguments: [], environment: fails).sharingFetchFails)
+        #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingFetchFails: "yes"]).sharingFetchFails)
+        #expect(!none.sharingFetchFails)
+        for scenario in FakeSharingScenario.allCases {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING": " \(scenario.rawValue) "]).sharing
+                    == scenario)
+        }
+        for invite in FakeShareInvite.allCases {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARE_INVITE": invite.rawValue]).shareInvite
+                    == invite)
+        }
+        for bad in ["", "Owner", "sending", "fake:owner"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING": bad]).sharing == nil, "\(bad)")
+        }
+        for bad in ["0", "601", "-1", "x", ""] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING_WITHDRAW": bad]).sharingWithdraw == nil,
+                    "\(bad)")
+        }
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SHARING_WITHDRAW": "600"]).sharingWithdraw == 600)
+        // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` and `TRANSCRIBE_SHARING_WITHDRAW_ONE` (M25 review): UI tests only.
+        #expect(LaunchConfig.envSharingWithdrawWhen == "TRANSCRIBE_SHARING_WITHDRAW_WHEN"
+                && LaunchConfig.envSharingWithdrawOne == "TRANSCRIBE_SHARING_WITHDRAW_ONE")
+        let when = [LaunchConfig.envSharingWithdrawWhen: "playing", LaunchConfig.envSharingWithdrawOne: "1"]
+        let ui = LaunchConfig(arguments: ["-uiTesting"], environment: when)
+        #expect(ui.sharingWithdrawWhen == .playing && ui.sharingWithdrawOne)
+        for args in [[], ["-useFakeEngine"]] {
+            let c = LaunchConfig(arguments: args, environment: when)
+            #expect(c.sharingWithdrawWhen == nil && !c.sharingWithdrawOne, "\(args)")
+        }
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: " open "])
+            .sharingWithdrawWhen == .open)
+        for bad in ["", "Open", "later", "5"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: bad])
+                .sharingWithdrawWhen == nil, "\(bad)")
+        }
+        #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawOne: "yes"])
+            .sharingWithdrawOne)
+        #expect(none.sharingWithdrawWhen == nil && !none.sharingWithdrawOne)
+        // `chat` and `listed`, and `TRANSCRIBE_SHARING_LOWER_ONE` (M25 review): UI tests only.
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: "chat"])
+            .sharingWithdrawWhen == .chat)
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingWithdrawWhen: "listed"])
+            .sharingWithdrawWhen == .listed)
+        #expect(LaunchConfig.envSharingLowerOne == "TRANSCRIBE_SHARING_LOWER_ONE")
+        let lower = [LaunchConfig.envSharingLowerOne: "1"]
+        #expect(LaunchConfig(arguments: ["-uiTesting"], environment: lower).sharingLowerOne)
+        for args in [[], ["-useFakeEngine"]] {
+            #expect(!LaunchConfig(arguments: args, environment: lower).sharingLowerOne, "\(args)")
+        }
+        #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envSharingLowerOne: "yes"])
+            .sharingLowerOne)
+        #expect(!none.sharingLowerOne)
+    }
+
+    /// The summaries hooks of the UI scenarios (M11): `TRANSCRIBE_SUMMARIES=off` and `TRANSCRIBE_SUMMARIZER`, read only
+    /// with the fake engine or `-uiTesting`; the summarizer state is played by the fake model, `TRANSCRIBE_LLM` winning.
+    @Test func summaryHooks() {
+        #expect(LaunchConfig.envSummaries == "TRANSCRIBE_SUMMARIES" && LaunchConfig.envSummarizer == "TRANSCRIBE_SUMMARIZER")
+        let none = LaunchConfig(arguments: ["-uiTesting"], environment: [:])
+        #expect(!none.summariesOff && none.summarizer == nil && none.llm == nil)
+        let env = ["TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_SUMMARIZER": "unsupported"]
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(!real.summariesOff && real.summarizer == nil && real.llm == nil, "the real app ignores the hooks")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.summariesOff && c.summarizer == .unsupported && c.llm == .ineligible, "\(args)")
+        }
+        for raw in ["off", " OFF ", "Off"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIES": raw]).summariesOff, "\(raw)")
+        }
+        for bad in ["", "on", "no", "0"] {
+            #expect(!LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIES": bad]).summariesOff, "\(bad)")
+        }
+        let ready = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIZER": " ready "])
+        #expect(ready.summarizer == .ready && ready.llm == .available)
+        let both = LaunchConfig(arguments: ["-uiTesting"],
+                                environment: ["TRANSCRIBE_SUMMARIZER": "unsupported", "TRANSCRIBE_LLM": "notEnabled"])
+        #expect(both.summarizer == .unsupported && both.llm == .notEnabled, "TRANSCRIBE_LLM wins")
+        for bad in ["", "Ready", "off", "ineligible"] {
+            let c = LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_SUMMARIZER": bad])
+            #expect(c.summarizer == nil && c.llm == nil, "\(bad)")
+        }
+        #expect(FakeSummarizer.allCases.map(\.rawValue) == ["ready", "unsupported"])
+    }
+
+    /// The summaries hooks (M09): `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` read only with the fake engine or
+    /// `-uiTesting`; `-showModelProviders` too, in DEBUG builds.
+    @Test func languageModelHooks() {
+        let defaults = LaunchConfig(arguments: [], environment: [:])
+        #expect(defaults.llm == nil && defaults.llmContext == nil && !defaults.showModelProviders)
+        #expect(LaunchConfig.envLLM == "TRANSCRIBE_LLM" && LaunchConfig.envLLMContext == "TRANSCRIBE_LLM_CONTEXT")
+        let env = ["TRANSCRIBE_LLM": "ineligible", "TRANSCRIBE_LLM_CONTEXT": "8192"]
+        let real = LaunchConfig(arguments: [], environment: env)
+        #expect(real.llm == nil && real.llmContext == nil, "the real model ignores the hooks")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            let c = LaunchConfig(arguments: args, environment: env)
+            #expect(c.llm == .ineligible && c.llmContext == 8_192, "\(args)")
+        }
+        for behaviour in FakeLanguageBehaviour.allCases {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM": " \(behaviour.rawValue) "]).llm
+                    == behaviour)
+        }
+        #expect(FakeLanguageBehaviour.allCases.map(\.rawValue)
+                == ["available", "ineligible", "notEnabled", "notReady", "refuse", "loop", "slow", "lingering", "fail", "hold"])
+        for bad in ["", "on", "Slow", "unavailable"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM": bad]).llm == nil, "\(bad)")
+        }
+        for (raw, expected) in [("1024", 1_024), ("65536", 65_536), (" 4096 ", 4_096)] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM_CONTEXT": raw]).llmContext == expected)
+        }
+        for bad in ["0", "1023", "65537", "-4096", "4k", ""] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM_CONTEXT": bad]).llmContext == nil,
+                    "\(bad)")
+        }
+        #expect(!LaunchConfig(arguments: ["-showModelProviders"], environment: [:]).showModelProviders,
+                "never with the real engine")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            #expect(LaunchConfig(arguments: args + ["-showModelProviders"], environment: [:]).showModelProviders,
+                    "a DEBUG test run: \(args)")
+            #expect(!LaunchConfig(arguments: args, environment: [:]).showModelProviders)
+        }
+        #expect(LaunchConfig.argShowModelProviders == "-showModelProviders")
+    }
+
     @Test func mcpTestPortValidated() {
         func config(port: String? = nil) -> LaunchConfig {
             var env: [String: String] = [:]

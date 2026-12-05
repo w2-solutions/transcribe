@@ -151,8 +151,7 @@ final class MacRecordingStarter {
         router.isRecordingPresented = false
         // The main window's `onChange` closes the Recording window, but only while the main window is open.
         opener.dismiss("recording")
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = id
+        selection.showLibraryRecording(id)
         return id
     }
 

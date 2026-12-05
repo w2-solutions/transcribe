@@ -331,6 +331,64 @@ struct LibraryReaderTests {
         }
     }
 
+    /// Recordings others share stay out of Claude's reach (`sharing.md`, Liam 2026-12-03): a copy in `Sharing.store`
+    /// and the recipient's own summary in `Library.store` (one of a shared recording, one whose recording id is one of
+    /// the user's own) never show in either tool, searching for their words finds nothing, and the reader's store has
+    /// no sharing model at all.
+    @Test func sharedNeverReachesClaude() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.library)
+        let context = container.mainContext
+        let words = "Wombat harbour", sharedID = UUID(), ownerKey = String(repeating: "cd", count: 32)
+        // The copy, in its own store.
+        let sharingContainer = try SharingContainerFactory.make(inMemory: true, url: nil)
+        let sharing = SharingStore(container: sharingContainer, clock: .frozen(Seeds.Dates.a))
+        let scope = SharingScope(accountHash: "recipient", environment: nil)
+        try sharing.updateCopy(scope, ownerKey: ownerKey, zoneName: "Share-\(UUID().uuidString)", recordingID: sharedID,
+                               level: .transcript, createdAt: Seeds.Dates.a, duration: 60, contentHash: "h") {
+            $0.title = words
+            $0.transcriptData = Data("\(words) minutes".utf8)
+            $0.summaryData = Data("{\"overview\":\"\(words)\"}".utf8)
+        }
+        #expect(try sharing.copies(scope).count == 1)
+        // The recipient's own summaries, in the library's store.
+        let by = RecordingSummary.Provenance(device: UUID(), channel: CaptureChannel.mac, provider: "apple", model: "m",
+                                             inputs: "h", promptVersion: 1, madeAt: Seeds.Dates.a, how: .asked)
+        let summary = try RecordingSummary.ready(title: words, overview: "\(words) overview", keyPoints: [words],
+                                                 method: .structured, by: by).encode()
+        for id in [sharedID, Seeds.ID.recordingB] {
+            context.insert(ReceivedSummary(id: ReceivedSummaryID.id(ownerKey: ownerKey, recordingID: id), ownerKey: ownerKey,
+                                           recordingID: id, summaryData: summary, madeAt: Seeds.Dates.a))
+        }
+        try context.save()
+        // (The shared id itself is asked for below, so a reply may echo it.)
+        let forbidden = [words, "Wombat", "wombat", "harbour", ownerKey]
+
+        // Structurally: no sharing model is in the store Claude reads.
+        let entities = Set(container.schema.entities.map(\.name))
+        #expect(entities.isDisjoint(with: ["SharedCopy", "SharedSender", "OwnedZone", "OwnedCopy"]))
+
+        let page = try await all(MCPRecordingQuery(limit: 50))
+        #expect(page.items.map(\.id) == [Seeds.ID.recordingA, Seeds.ID.recordingB, Seeds.ID.recordingC])
+        #expect(try await reader.transcript(id: sharedID) == nil)
+        #expect(try await all(MCPRecordingQuery(terms: ["wombat"])).total == 0)
+        let server = MCPServer(version: "1", library: reader, timeZone: { TimeZone(identifier: "Australia/Sydney")! })
+        var replies = [await Self.reply(server, 1, "tools/list")]
+        replies.append(await Self.reply(server, 2, "tools/call", ["name": "list_recordings", "arguments": ["limit": 50]]))
+        replies.append(await Self.reply(server, 3, "tools/call",
+                                        ["name": "list_recordings", "arguments": ["query": "wombat"]]))
+        for (i, id) in ([sharedID] + page.items.map(\.id)).enumerated() {
+            replies.append(await Self.reply(server, Int64(10 + i), "tools/call",
+                                            ["name": "get_transcript", "arguments": ["recording_id": .string(id.uuidString)]]))
+        }
+        // The user's own recordings were read (not vacuous), and only the asking reply names the shared id.
+        #expect(replies.contains { $0.contains(Seeds.ID.recordingB.uuidString) })
+        #expect(replies.filter { $0.contains(sharedID.uuidString) }.count == 1)
+        for reply in replies {
+            for word in forbidden { #expect(!reply.contains(word), "a reply contains \(word)") }
+        }
+    }
+
     /// Audio and audio sync stay out of Claude's reach: with a downloaded `.m4a` copy, audio rows for every kind of
     /// marker and transfers in progress, no reply of either tool names a file, a marker or blob, the audio's hash or
     /// bytes, or any audio or iCloud status, and searching for them finds nothing.
@@ -412,5 +470,168 @@ struct LibraryReaderTests {
             return text + "\n" + raw
         }
         return raw
+    }
+
+    // MARK: Summaries
+
+    /// A ready summary reaches Claude with its device and the auto-labelled names; the automatic title shows and is
+    /// marked until the user types one. The `summaries` seed: A ready (made on the Mac, Liam and Karan auto-labelled),
+    /// B none, C a typed title and a stale but ready summary.
+    @Test func summaryAndAutoTitleFilled() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        let expected = MCPGeneratedSummary(
+            overview: "Liam and Karan checked whether the app remembers who is speaking.",
+            keyPoints: ["The app labelled both voices by itself.", "Karan started speaking near the end.",
+                        "The recording was short, about twenty seconds."],
+            decisions: ["Keep testing with longer conversations."],
+            actionItems: [MCPActionItem(text: "Try a longer recording", owner: "Karan"),
+                          MCPActionItem(text: "Check the speaker labels")],
+            madeOn: "Mac", autoNames: ["Liam", "Karan"])
+        let a = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(a.summary.title == "Testing the transcription app" && a.summary.titleIsAuto)
+        #expect(a.summary.generated == expected)
+        let items = try await all().items
+        let listed = try #require(items.first { $0.id == Seeds.ID.recordingA })
+        #expect(listed.title == "Testing the transcription app" && listed.titleIsAuto && listed.generated == expected)
+        // B has none; C's typed title wins and is not marked, its summary still reads.
+        let b = try #require(items.first { $0.id == Seeds.ID.recordingB })
+        #expect(b.generated == nil && !b.titleIsAuto)
+        let c = try #require(try await reader.transcript(id: Seeds.ID.recordingC))
+        #expect(c.summary.title == "Planning the week" && !c.summary.titleIsAuto)
+        #expect(c.summary.generated?.overview == "Liam went through last week's list.")
+        // C's summary was made from other inputs: it reads, marked out of date, in the list too. A's is current.
+        #expect(c.summary.generated?.outOfDate == true && a.summary.generated?.outOfDate == false)
+        #expect(items.first { $0.id == Seeds.ID.recordingC }?.generated?.outOfDate == true)
+
+        // Only auto-labelled speakers are named. Confirming a name changes no input (the same name is printed), so
+        // the summary is still current.
+        let context = container.mainContext
+        let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        try #require(recording.speaker("S1")).label = .named
+        recording.title = "Typed"
+        try context.save()
+        let renamed = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(renamed.summary.generated?.autoNames == ["Karan"] && renamed.summary.generated?.outOfDate == false)
+        #expect(renamed.summary.title == "Typed" && !renamed.summary.titleIsAuto)
+
+        // Correcting the auto-labelled Karan to Priya after the summary was written: the summary still says Karan,
+        // so it is out of date, in get_transcript and in the list, and no automatic name is left.
+        let s2 = try #require(recording.speaker("S2"))
+        s2.profile = nil
+        s2.nameSnapshot = "Priya"
+        s2.label = .named
+        try context.save()
+        let corrected = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(corrected.summary.generated?.outOfDate == true && corrected.summary.generated?.autoNames == [])
+        #expect(corrected.summary.generated?.overview == expected.overview)
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.outOfDate == true)
+        let doc = TranscriptDocument(words: [], turns: [
+            turn(0, "S1", "We should test it."), turn(1, "S2", "um uh"), turn(2, nil, "Nobody"), turn(3, "S3", " "),
+        ], asrModelID: "test")
+        #expect(LibraryReader.spokenKeys(doc) == ["S1"])
+        #expect(LibraryReader.spokenKeys(nil).isEmpty)
+    }
+
+    /// A declined summary, one from a newer build and bytes that do not decode never reach Claude, and give no
+    /// automatic title (D is declined, E holds a format-2 summary).
+    @Test func declinedNewerAndUnreadableReadAsNone() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        for id in [Seeds.ID.recordingD, Seeds.ID.recordingE] {
+            let t = try #require(try await reader.transcript(id: id))
+            #expect(t.summary.generated == nil && !t.summary.titleIsAuto, "\(id)")
+        }
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        #expect(a.autoTitle == "Testing the transcription app")
+        // Unreadable bytes stored the way every writer stores them (`storeSummaryData`, as sync and the jobs do):
+        // the automatic title A had goes with them.
+        a.storeSummaryData(Data("{not json".utf8))
+        try context.save()
+        let t = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(t.summary.generated == nil && !t.summary.titleIsAuto)
+        #expect(t.summary.title != "Testing the transcription app")
+        let items = try await all().items
+        #expect(items.filter { $0.generated != nil }.map(\.id) == [Seeds.ID.recordingC])
+    }
+
+    /// get_transcript and the list name an auto-labelled speaker only when it has a line in the summary inputs: one
+    /// who said only filler words is left out of the names line.
+    @Test func autoNamesNeedALineInTheInputs() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        let turns = [turn(0, "S1", "We should test it."), turn(1, "S2", "um uh"), turn(2, "S1", "Right."),
+                     turn(3, "S2", "  ")]
+        a.transcriptData = try TranscriptDocument(words: turns.flatMap(\.words), turns: turns, asrModelID: "test").encoded()
+        try context.save()
+        #expect(a.speaker("S2")?.label == .autoLabelled)
+        let t = try #require(try await reader.transcript(id: Seeds.ID.recordingA))
+        #expect(t.summary.generated?.autoNames == ["Liam"])
+        // The speakers line still lists Karan; only the summary's names line leaves him out.
+        #expect(t.summary.speakers.map(\.name) == ["Liam", "Karan"])
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.autoNames == ["Liam"])
+        // With the speech back, both are named again.
+        a.transcriptData = try TranscriptDocument(words: [], turns: [turn(0, "S1", "Hello."), turn(1, "S2", "Hi there.")],
+                                                  asrModelID: "test").encoded()
+        try context.save()
+        #expect(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated?.autoNames == ["Liam", "Karan"])
+    }
+
+    /// When two speakers share a key, the one with the smallest id names it, as in the summary inputs: the names
+    /// line and the out-of-date check follow that speaker, never the other one.
+    @Test func autoNamesFollowTheSpeakerWithTheSmallestID() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        func addS2(id: String, label: SpeakerLabelState) throws -> RecordingSpeaker {
+            let s = RecordingSpeaker(id: try #require(UUID(uuidString: id)), key: "S2", ordinal: 2, colourSlot: 1)
+            context.insert(s)
+            s.recording = a
+            s.nameSnapshot = "Priya"
+            s.label = label
+            try context.save()
+            return s
+        }
+        // A named Priya with a smaller id than Karan names S2: no automatic name for S2, and the inputs now print
+        // Priya, so the summary (made with Karan) is out of date.
+        let smaller = try addS2(id: "00000000-0000-4000-8000-000000000001", label: .named)
+        var g = try #require(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated)
+        #expect(g.autoNames == ["Liam"] && g.outOfDate)
+        context.delete(smaller)
+        try context.save()
+        // An auto-labelled Priya with a larger id is not the one that names S2: Karan is, and the inputs are the
+        // ones the summary was made from.
+        _ = try addS2(id: "FFFFFFFF-FFFF-4FFF-BFFF-FFFFFFFFFFFF", label: .autoLabelled)
+        g = try #require(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated)
+        #expect(g.autoNames == ["Liam", "Karan"] && !g.outOfDate)
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.autoNames == ["Liam", "Karan"])
+    }
+
+    /// A summary that left part of the conversation out reaches Claude marked partial.
+    @Test func aPartialSummaryIsMarked() async throws {
+        defer { try? FileManager.default.removeItem(at: paths.root) }
+        try seed(.summaries)
+        #expect(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated?.partial == false)
+        let context = container.mainContext
+        let a = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == Seeds.ID.recordingA })
+        guard case .ready(var s) = a.storedSummary else { Issue.record("A has no ready summary"); return }
+        s.partial = true
+        a.storeSummaryData(try s.encode())
+        try context.save()
+        let g = try #require(try await reader.transcript(id: Seeds.ID.recordingA)?.summary.generated)
+        #expect(g.partial && !g.outOfDate)
+        #expect(try await all().items.first { $0.id == Seeds.ID.recordingA }?.generated?.partial == true)
+    }
+
+    private func turn(_ index: Int, _ key: SpeakerKey?, _ text: String) -> Turn {
+        let words = text.split(separator: " ").enumerated().map { i, w in
+            TimedWord(text: String(w), range: TimeRange(start: Double(index) + Double(i) * 0.1, end: Double(index) + Double(i + 1) * 0.1))
+        }
+        return Turn(id: Turn.stableID(index: index), speakerKey: key, range: TimeRange(start: Double(index), end: Double(index) + 1),
+                    words: words.isEmpty ? [TimedWord(text: text, range: TimeRange(start: Double(index), end: Double(index) + 1))] : words)
     }
 }

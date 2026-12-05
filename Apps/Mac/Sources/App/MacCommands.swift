@@ -10,6 +10,11 @@ extension FocusedValues {
     /// The transcript, only while keyboard focus is inside the detail column: Find then opens the transcript's find
     /// bar instead of focusing the list's search field.
     @Entry var macTranscriptFocused: UUID?
+    /// The shared copy (`SharedCopy.key`) showing in the detail column while the sidebar is a "Shared with Me" sender:
+    /// Copy, Copy as Text, Export, Find and Play/Pause act on it (`sharing-ui.md` "Mac selection").
+    @Entry var macSharedCopyKey: String?
+    /// The shared copy, only while keyboard focus is inside the detail column (Find opens its find bar).
+    @Entry var macSharedCopyFocused: String?
 }
 
 /// The Mac menu commands (redesign §3.8):
@@ -21,7 +26,8 @@ extension FocusedValues {
 ///
 /// Copy, Export and Find go through `TranscriptCommands`, the path the transcript's own Copy control uses, so the text,
 /// the glyph, the toast and what VoiceOver hears are the same however the user asked.
-/// - View: Group by Tag ⌃⌘G, Hide Filler Words, Sync Now ⌘R.
+/// - View: Group by Tag ⌃⌘G, Hide Filler Words, Show Chat / Hide Chat ⌘J (while the transcript on screen offers
+///   chat), Sync Now ⌘R.
 /// - Playback: Play / Pause.
 ///
 /// Every start goes through `MacRecordingStarter`. Space plays and pauses from the transcript itself (`onKeyPress` in
@@ -37,10 +43,16 @@ struct MacCommands: Commands {
     @Environment(\.openSettings) private var openSettings
     @FocusedValue(\.macTranscriptID) private var focusedTranscript
     @FocusedValue(\.macTranscriptFocused) private var transcriptHasFocus
+    /// The transcript on screen offers chat: its toolbar's Chat shows (the ready layout, failed with turns included,
+    /// with turns). Published by the transcript from the turns it decoded, so the menu bar decodes nothing.
+    @FocusedValue(\.transcriptOffersChat) private var transcriptOffersChat
+    @FocusedValue(\.macSharedCopyKey) private var focusedSharedCopy
+    @FocusedValue(\.macSharedCopyFocused) private var sharedCopyHasFocus
 
-    /// The recording a command acts on: the transcript on screen, else the list's selection.
+    /// The recording a command acts on: the transcript on screen, else the list's selection (none while the sidebar
+    /// shows Voices or a "Shared with Me" sender, whose list holds no recording of the user's).
     private var recordingID: UUID? {
-        focusedTranscript ?? (selection.sidebar == .voices ? nil : selection.recording)
+        focusedTranscript ?? (selection.sidebar.libraryFilter == nil ? nil : selection.recording)
     }
 
     var body: some Commands {
@@ -86,15 +98,15 @@ struct MacCommands: Commands {
                 .disabled(taggable == nil)
             Button("Export Transcript…") { export() }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
-                .disabled(readyRecording == nil)
+                .disabled(readyRecording == nil && sharedCopy == nil)
         }
         CommandGroup(after: .pasteboard) {
             Button("Copy Transcript") { copy(textOnly: false) }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
-                .disabled(readyRecording == nil)
+                .disabled(readyRecording == nil && sharedCopy == nil)
             Button("Copy Transcript as Text") { copy(textOnly: true) }
                 .keyboardShortcut("c", modifiers: [.command, .option, .shift])
-                .disabled(readyRecording == nil)
+                .disabled(readyRecording == nil && sharedCopy == nil)
             // The last dictation's text, kept in memory for 10 minutes: a paste into an app that ignored ⌘V, or a
             // clipboard replaced since, can be recovered, and a misheard word fixed first (LastDictationPanel).
             Button(ShortcutCopy.copyLastDictation) { openWindow(id: LastDictationPanel.windowID) }
@@ -110,6 +122,10 @@ struct MacCommands: Commands {
                 .keyboardShortcut("g", modifiers: [.command, .control])
             Toggle("Hide Filler Words", isOn: Binding(get: { env.settings.removeFillers },
                                                       set: { env.settings.removeFillers = $0 }))
+            Button(selection.chatOpen ? SummaryCopy.hideChat : SummaryCopy.showChat) { selection.chatOpen.toggle() }
+                .keyboardShortcut("j")
+                .disabled(transcriptOffersChat != true)
+                .accessibilityIdentifier(AX.Mac.menuChat)
             Divider()
         }
         CommandGroup(after: .toolbar) {
@@ -119,9 +135,13 @@ struct MacCommands: Commands {
         }
         CommandMenu("Playback") {
             Button(env.player.isPlaying ? "Pause" : "Play") {
-                if let id = focusedTranscript { env.togglePlayback(of: id) }
+                if let id = focusedTranscript {
+                    env.togglePlayback(of: id)
+                } else if let key = focusedSharedCopy {
+                    env.toggleSharedPlayback(of: key)
+                }
             }
-            .disabled(!env.hasLocalAudio(focusedTranscript))
+            .disabled(!env.hasLocalAudio(focusedTranscript) && !sharedCopyHasAudio)
         }
     }
 
@@ -131,6 +151,19 @@ struct MacCommands: Commands {
     private var taggable: Recording? {
         guard let id = recordingID, let r = env.libraryRecording(id), r.stage != .capturing else { return nil }
         return r
+    }
+
+    /// The shared copy on screen, when it has a transcript to copy or export (the sidebar is its sender).
+    private var sharedCopy: SharedCopy? {
+        guard selection.sidebar.sharedOwnerKey != nil, let key = focusedSharedCopy ?? selection.sharedCopy,
+              let copy = env.sharedWithMe?.copy(key: key), copy.transcriptData != nil else { return nil }
+        return copy
+    }
+
+    /// The shared copy on screen has its audio here.
+    private var sharedCopyHasAudio: Bool {
+        guard let key = focusedSharedCopy, let shared = env.sharedWithMe else { return false }
+        return shared.audioState(copyKey: key).playableURL != nil
     }
 
     /// A recording with a transcript to copy or export.
@@ -145,14 +178,17 @@ struct MacCommands: Commands {
         guard let r = taggable else { return }
         if TranscriptCommands.requestTags(recordingID: r.id) { return }
         openWindow(id: "main")
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = r.id
+        selection.showLibraryRecording(r.id)
         selection.tagPickerRequest = r.id
     }
 
     /// Export Transcript… (⇧⌘E): the transcript on screen opens its save panel (as Copy ▸ Export…); with no transcript
     /// of it showing (the main window was closed), the main window's own exporter writes the same file.
     private func export() {
+        if readyRecording == nil, let copy = sharedCopy {
+            SharedTranscriptCommands.requestExport(copy.key)
+            return
+        }
         guard let r = readyRecording else { return }
         if TranscriptCommands.requestExport(recordingID: r.id) { return }
         openWindow(id: "main")
@@ -161,14 +197,23 @@ struct MacCommands: Commands {
 
     /// Copy Transcript always copies with speakers and times; as Text, the words only. Hide filler words applies.
     private func copy(textOnly: Bool) {
+        if readyRecording == nil, let copy = sharedCopy {
+            SharedTranscriptCommands.copy(copy, style: textOnly ? .textOnly : .withSpeakersAndTimes,
+                                          hideFillers: env.settings.removeFillers)
+            return
+        }
         guard let r = readyRecording else { return }
         TranscriptCommands.copy(r, style: textOnly ? .textOnly : .withSpeakersAndTimes,
                                 hideFillers: env.settings.removeFillers)
     }
 
-    /// Find: the transcript's find bar while the transcript has focus, else the list's search field.
+    /// Find: the transcript's find bar while the transcript has focus, else the list's search field. A sender's list
+    /// has no search field ("no search in v1"), so there Find opens the find bar of the copy on screen, focused or
+    /// only chosen in the list (final review: ⌘F did nothing after a click on a shared row).
     private func find() {
         if let id = transcriptHasFocus, TranscriptCommands.requestFind(recordingID: id) { return }
+        if selection.sidebar.sharedOwnerKey != nil, let key = sharedCopyHasFocus ?? selection.sharedCopy,
+           SharedTranscriptCommands.requestFind(key) { return }
         selection.searchFocusRequest += 1
     }
 }

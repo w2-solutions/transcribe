@@ -35,6 +35,16 @@ final class FakeAlwaysOnCaptureTests {
         }
     }
 
+    /// Polls (real time, at most `timeout`) until `condition` holds.
+    static func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+
     static func closed(_ events: [AlwaysOnEvent]) -> [BufferSegment] {
         events.compactMap { if case .segmentClosed(let s) = $0 { s } else { nil } }
     }
@@ -337,8 +347,14 @@ final class FakeAlwaysOnCaptureTests {
     @Test func nothingIsWrittenAfterTheFakeCaptureStops() async throws {
         let engine = Self.engine()                                     // instant speed: a tick every 0.1 s
         for _ in 0 ..< 3 {
+            let earlierRuns = Set(BufferIndex.scan(dir).segments.map(\.run))
             let capture = try await engine.startAlwaysOn(AlwaysOnRequest(directory: dir, now: { Date() }))
             try await Task.sleep(for: .milliseconds(350))
+            // Stop only once a tick has written this capture's audio: in a full parallel `swift test` the ticker can
+            // go without a turn for longer than the 350 ms (the stop() below would then rightly return nil).
+            #expect(await Self.waitUntil {
+                BufferIndex.scan(self.dir).segments.contains { !earlierRuns.contains($0.run) && $0.frames > 0 }
+            }, "the capture wrote audio")
             let last = try #require(await capture.stop())
             let atStop = BufferIndex.scan(dir).segments.sorted()
             #expect(atStop.contains(last), "the last tick's audio is in the segment stop() returns")

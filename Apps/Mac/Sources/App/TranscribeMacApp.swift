@@ -101,7 +101,20 @@ import TranscribeMCPHost
         _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
         let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() })
         _callDetection = State(initialValue: callDetection)
+        // iCloud pushes sync whichever windows are open (a background launch may open none): a private-database push
+        // syncs the library, a shared-database push fetches what others share, an unknown one does both.
+        PushDelegate.onPush = { [env] target in await env.pushReceived(target) }
+        // An invitation from a share link brings Transcribe forward with its main window (activating alone does not
+        // open a closed `Window`); the main window's `.sharingPrompts()` then asks.
+        ShareInviteInbox.onReceive = { [opener = shortcuts.opener] in opener.showApp() }
+        // Sync follows the app becoming and resigning active from here, not from a window: with the main window closed
+        // and another window open, a window's observers are gone (M06 review).
+        PlatformServices.followAppActivation(env)
         Task { @MainActor in
+            // Registration follows "Sync with iCloud" and the senders from here, not from a window: either now
+            // registers, and so does either coming later; nothing registers while neither holds. The app delegate
+            // exists by now.
+            env.followSyncSwitchForPushes { PlatformServices.registerForRemoteNotifications() }
             // After Relaunch Transcribe (the Accessibility setup): wait for the old copy to quit first, so this one
             // registers shortcuts and binds Claude's ports without meeting it.
             await AppRelauncher.waitForPreviousCopy()
@@ -133,16 +146,10 @@ import TranscribeMCPHost
                     if ProcessInfo.processInfo.arguments.contains("-seedCloudSchema") { await CloudSchemaSeeder.seed() }
                 }
                 #endif
-                .onChange(of: env.settings.syncEnabled, initial: true) { _, on in
-                    PushDelegate.onPush = { [env] in await env.sync?.remoteChangeNotified() }
-                    if on, env.sync != nil, !env.config.uiTesting { PlatformServices.registerForRemoteNotifications() }
-                }
+                // Sync follows activation from `App.init` (`PlatformServices.followAppActivation`), whichever windows
+                // are open.
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                    PlatformServices.syncOnActivation(env, active: true)
                     updater.startIfNeeded()
-                }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-                    PlatformServices.syncOnActivation(env, active: false)
                 }
         }
         .defaultSize(width: 1280, height: 820)
@@ -243,6 +250,7 @@ private struct SceneEnvironment: ViewModifier {
             .environment(shortcuts.opener)
             .environment(shortcuts.starter)
             .environment(shortcuts.navigator)
+            .environment(\.toastDuration, env.config.toastHold.map { .seconds($0) } ?? .seconds(2))
             .modelContainer(env.container)
             .tint(DS.Colour.accent)
             .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)

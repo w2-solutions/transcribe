@@ -7,8 +7,14 @@ import TranscribeKit
 enum ResolvedRoute: Equatable {
     case library, recording, voices, settings, models, attributions
     case transcript(UUID)
+    /// The transcript with its chat open.
+    case chat(UUID)
     case name(UUID, SpeakerKey)
     case voice(UUID)
+    /// Shared with me (the iPhone's screen; the Mac's first sender).
+    case sharedWithMe
+    /// A shared copy by its key (`SharedCopy.key`).
+    case sharedItem(String)
 }
 
 /// Applies `TRANSCRIBE_ROUTE` once, after launch (§4.10). `resolve` is shared by both apps; each app then
@@ -31,6 +37,17 @@ enum ResolvedRoute: Equatable {
         case .nameSpeaker(let ref, let key):
             guard let id = recordingID(ref, env: env) else { return .library }
             return .name(id, key)
+        case .chat(let ref):
+            guard let id = recordingID(ref, env: env) else { return .library }
+            return .chat(id)
+        case .sharedWithMe:
+            return env.sharedWithMe == nil ? .library : .sharedWithMe
+        case .sharedItem(let n):
+            // The launch's first fetch may still run: its copies are what `n` counts.
+            guard let shared = env.sharedWithMe else { return .library }
+            await shared.fetchNow()
+            let items = shared.sections().allItems
+            return items.indices.contains(n) ? .sharedItem(items[n].key) : .sharedWithMe
         case .voice(let name):
             let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
             guard let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
@@ -66,6 +83,10 @@ enum ResolvedRoute: Equatable {
             router.path = [.settings, .attributions]
         case .transcript(let id):
             router.showTranscript(id, replacingPath: true)
+        case .chat(let id):
+            // The transcript opens its sheet once it is on screen and ready.
+            router.chatRequest = id
+            router.showTranscript(id, replacingPath: true)
         case .name(let id, let key):
             router.showTranscript(id, replacingPath: true)
             Task {
@@ -75,6 +96,11 @@ enum ResolvedRoute: Equatable {
             }
         case .voice(let id):
             router.path = [.voices, .voice(id)]
+        case .sharedWithMe:
+            router.path = [.sharedWithMe]
+        case .sharedItem(let key):
+            env.sharedWithMe?.markSeen(key: key)
+            router.path = [.sharedWithMe, .sharedRecording(key)]
         }
     }
 
@@ -86,8 +112,8 @@ enum ResolvedRoute: Equatable {
     }
 
     #if os(iOS)
-    /// iPhone: iCloud, Always-on and Troubleshooting push their page over the Settings root; the Mac-only names open
-    /// the root (redesign §5.11).
+    /// iPhone: iCloud, Always-on and Troubleshooting push their page over the Settings root; the Mac-only names and
+    /// Summaries (a section of the root) open the root (redesign §5.11).
     static func apply(page: SettingsPage, router: Router) {
         router.path = SettingsPageView.title(page) == nil ? [.settings] : [.settings, .settingsPage(page)]
     }

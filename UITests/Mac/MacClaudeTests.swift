@@ -141,6 +141,13 @@ final class MacClaudeTests: FlowTestCase {
         XCTAssertEqual(XCTWaiter().wait(for: [copied], timeout: 5), .completed, "No new command on the clipboard", file: file, line: line)
         return NSPasteboard.general.string(forType: .string) ?? ""
     }
+
+    /// The explanation says Claude reads summaries too (M14: written and compiled, not run).
+    @MainActor func testExplanationMentionsSummaries() {
+        let app = UITestApp.launch(seed: "library", route: "settings:claude")
+        Wait.label(app.waitFor(AX.Claude.explanation, timeout: 20),
+                   contains: "read their transcripts and summaries, with times and speaker names")
+    }
 }
 
 /// What a Claude app's helper sends to `POST /pair`, commit then reveal (written out here, as the helper's code is not

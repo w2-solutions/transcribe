@@ -22,6 +22,12 @@ import TranscribeKit
 ///   without asking the server when no push had arrived (2026-11-24), so a missed push left a device stale. Records
 ///   reach the coordinator through the same events either way; one older than a copy already seen this session is
 ///   dropped, so the catch-up never undoes a newer save or fetch.
+/// - The engine's fetches (its own and `fetchChanges`) are scoped to the `Library` zone (V8, `libraryScoped`), so zones
+///   a later build keeps in the private database (share zones) never download through the engine. A scoped fetch may
+///   not report the zone's deletion, so the catch-up reports a `zoneNotFound` as `.zoneDeleted(.deleted)`, but only
+///   for a zone it has read before and with no zone save waiting (`catchUpMissingZoneIsDeletion`), once per start.
+/// - `refetchAll` and `fetchFields` read straight from the database for the one-off catch-ups; neither moves the engine
+///   state, its pending changes or the catch-up token.
 /// - Every send and fetch outcome is logged (subsystem `ai.w2solutions.transcribe`, category `cloudkit`) with record
 ///   types, record names (a type prefix and a UUID) and CKError codes as public. Field values never are.
 public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
@@ -48,6 +54,9 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
     /// The newest server modification date seen this session, by record name (fetched, saved or conflict copies).
     private var newestSeen: [String: Date] = [:]
     private var catchingUp = false
+    /// Whether this engine's `Library` zone deletion was reported (by the engine or by the catch-up) since `start`, so
+    /// the other path does not report it again.
+    private var zoneDeletion = ZoneDeletionReport()
     private var catchUpTokenKey: String { "sync.cloudkit.catchUpToken.\(identifier).\(codec.zoneID.zoneName)" }
 
     public init(containerIdentifier: String = CloudKitTransport.containerIdentifier, codec: CKRecordCodec = CKRecordCodec()) {
@@ -65,6 +74,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         // A fresh engine fetches everything again; so does the catch-up.
         if self.state == nil { saveCatchUpToken(nil) }
         newestSeen = [:]
+        zoneDeletion.reset()
         log.notice("Started (\(self.state == nil ? "fresh" : "saved state", privacy: .public))")
         if let database = container?.privateCloudDatabase {
             let zoneID = codec.zoneID
@@ -119,7 +129,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         log.notice("Fetch requested")
         var engineError: (any Error)?
         do {
-            try await engine.fetchChanges()
+            try await engine.fetchChanges(Self.libraryScoped(.init(), zoneID: codec.zoneID))
         } catch {
             engineError = error
             log.error("Engine fetch failed: \(Self.describe(error), privacy: .public)")
@@ -170,6 +180,57 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         }
         log.notice("Refetched \(total, privacy: .public) \(type.rawValue, privacy: .public) records from the start of the zone (\(pages, privacy: .public) pages)")
     }
+
+    /// `SyncTransport.fetchFields`: the records by id, straight from the database (never through the engine), asking
+    /// only for `keys`, in batches of 200 (`CKDatabase.records(for:desiredKeys:)`). Each record comes back holding only
+    /// `keys` (decoded by the codec's kinds, so a key the record lacks reads as its absent value) and without system
+    /// fields, so nothing the caller keeps can move a record's change tag past fields it did not read. A record the
+    /// server no longer has (`unknownItem`) is left out. Nothing else moves: the engine, its state, its pending changes
+    /// and the catch-up token stay as they were. Errors are logged here and thrown as `SyncTransportError.incomplete`.
+    public func fetchFields(_ ids: [SyncRecordID], keys: [String]) async throws -> [SyncRecord] {
+        guard started else { throw SyncTransportError.notStarted }
+        guard let container = openContainer(), await currentAccount(container) != nil else { throw SyncTransportError.noAccount }
+        let database = container.privateCloudDatabase
+        let wanted = Set(keys)
+        var out: [SyncRecord] = []
+        var start = 0, gone = 0
+        while start < ids.count {
+            let batch = ids[start..<min(start + Self.fetchFieldsBatch, ids.count)].map(codec.recordID)
+            let results: [CKRecord.ID: Result<CKRecord, any Error>]
+            do {
+                results = try await database.records(for: batch, desiredKeys: keys)
+            } catch {
+                log.error("Reading \(keys.sorted().joined(separator: ","), privacy: .public) of \(batch.count, privacy: .public) records failed: \(Self.describe(error), privacy: .public)")
+                throw SyncTransportError.incomplete
+            }
+            for recordID in batch {
+                switch results[recordID] {
+                case .success(let ck)?:
+                    do {
+                        guard let decoded = try codec.decode(ck) else { continue }
+                        out.append(SyncRecord(id: decoded.id, fields: decoded.fields.filter { wanted.contains($0.key) }))
+                    } catch {
+                        log.error("Could not read fields of \(SyncRecordID.logName(recordID.recordName), privacy: .public): \(String(describing: error), privacy: .public)")
+                        throw SyncTransportError.incomplete
+                    }
+                case .failure(let error)?:
+                    if (error as? CKError)?.code == .unknownItem { gone += 1; continue }
+                    log.error("Could not read fields of \(SyncRecordID.logName(recordID.recordName), privacy: .public): \(Self.describe(error), privacy: .public)")
+                    throw SyncTransportError.incomplete
+                case nil:
+                    log.error("No result for \(SyncRecordID.logName(recordID.recordName), privacy: .public) when reading fields")
+                    throw SyncTransportError.incomplete
+                }
+            }
+            guard started else { throw SyncTransportError.notStarted }
+            start += Self.fetchFieldsBatch
+        }
+        log.notice("Read \(keys.sorted().joined(separator: ","), privacy: .public) of \(out.count, privacy: .public) records (\(gone, privacy: .public) gone)")
+        return out
+    }
+
+    /// Records per `fetchFields` request.
+    static let fetchFieldsBatch = 200
 
     public func sendChanges() async throws {
         guard started else { throw SyncTransportError.notStarted }
@@ -231,6 +292,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         catchingUp = true
         defer { catchingUp = false }
         var token = loadCatchUpToken()
+        let hadToken = token != nil
         var pages = 0, total = 0, removed = 0, stale = 0
         while started {
             let page: (modificationResultsByID: [CKRecord.ID: Result<CKDatabase.RecordZoneChange.Modification, any Error>],
@@ -243,9 +305,17 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
                 saveCatchUpToken(nil)
                 continue
             } catch let error as CKError where error.code == .zoneNotFound || error.code == .userDeletedZone {
-                // The engine reports a deleted zone itself (`fetchedDatabaseChanges`); nothing to catch up.
                 log.notice("Catch-up: zone not found (\(Self.describe(error), privacy: .public))")
                 saveCatchUpToken(nil)
+                // The engine's fetch is scoped to `Library` (V8) and may no longer report the zone's deletion itself, so
+                // the catch-up does, but only for a zone known to have existed: one it has read before (a token), with
+                // no zone save waiting (a first sync, or sync on again after Remove iCloud Copy, fetches before the
+                // queued save goes out, and must not read as a deletion).
+                if zoneDeletion.catchUpReports(hadToken: hadToken, pendingDatabaseChanges: engine?.state.pendingDatabaseChanges,
+                                               wantsZone: wantsZone, zoneID: codec.zoneID) {
+                    log.notice("Catch-up: reporting the zone as deleted")
+                    await deliver(.zoneDeleted(.deleted))
+                }
                 return
             } catch {
                 log.error("Catch-up fetch failed: \(Self.describe(error), privacy: .public)")
@@ -443,7 +513,7 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
 
         case .fetchedDatabaseChanges(let changes):
             log.notice("Engine fetched database changes: \(changes.modifications.count, privacy: .public) zones changed, \(changes.deletions.count, privacy: .public) deleted")
-            for deletion in changes.deletions where deletion.zoneID == codec.zoneID {
+            for deletion in changes.deletions where deletion.zoneID == codec.zoneID && zoneDeletion.engineReports() {
                 let reason: ZoneDeletionReason
                 switch deletion.reason {
                 case .deleted: reason = .deleted
@@ -547,7 +617,63 @@ public actor CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
     public func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext,
                                         syncEngine: CKSyncEngine) async -> CKSyncEngine.FetchChangesOptions {
         log.notice("Engine fetch starting (\(String(describing: context.reason), privacy: .public))")
-        return context.options
+        return Self.libraryScoped(context.options, zoneID: codec.zoneID)
+    }
+
+    /// The engine's fetch options limited to the `Library` zone (V8, `summaries.md`): share zones that a later build
+    /// keeps in the private database are never fetched by the engine, so their records and assets never download to
+    /// the owner's devices. Everything else in `options` is kept.
+    static func libraryScoped(_ options: CKSyncEngine.FetchChangesOptions, zoneID: CKRecordZone.ID) -> CKSyncEngine.FetchChangesOptions {
+        var o = options
+        o.scope = .zoneIDs([zoneID])
+        return o
+    }
+
+    /// Whether the catch-up's `zoneNotFound` (or `userDeletedZone`) means the zone was deleted: only when it is known to
+    /// have existed (the catch-up read it before, so it had a token) and no zone save is waiting to make it.
+    static func catchUpMissingZoneIsDeletion(hadToken: Bool, saveZonePending: Bool) -> Bool {
+        hadToken && !saveZonePending
+    }
+
+    /// The whole catch-up decision for a `zoneNotFound`. `hadToken`: the catch-up held a token when it began (taken
+    /// before a `changeTokenExpired` retry clears it, so a known zone stays known). `pendingDatabaseChanges`: the
+    /// engine's, or nil with no engine, when `wantsZone` (a zone save was asked for) stands in for them.
+    /// `alreadyReported`: the engine or an earlier catch-up reported it since `start`.
+    static func catchUpReportsDeletion(hadToken: Bool, pendingDatabaseChanges: [CKSyncEngine.PendingDatabaseChange]?,
+                                       wantsZone: Bool, alreadyReported: Bool, zoneID: CKRecordZone.ID) -> Bool {
+        guard !alreadyReported else { return false }
+        let saveZonePending = pendingDatabaseChanges.map { savesZone($0, zoneID: zoneID) } ?? wantsZone
+        return catchUpMissingZoneIsDeletion(hadToken: hadToken, saveZonePending: saveZonePending)
+    }
+
+    /// The `Library` zone's deletion is reported once per `start`, by whichever path sees it first: the engine
+    /// (`fetchedDatabaseChanges`, with its reason) or the catch-up (`zoneNotFound`, as `.deleted`).
+    struct ZoneDeletionReport {
+        private(set) var reported = false
+
+        mutating func reset() { reported = false }
+
+        /// The engine saw the zone deleted: true (and now reported) unless it was reported already.
+        mutating func engineReports() -> Bool {
+            guard !reported else { return false }
+            reported = true
+            return true
+        }
+
+        /// The catch-up met `zoneNotFound`: true (and now reported) when `catchUpReportsDeletion` says so.
+        mutating func catchUpReports(hadToken: Bool, pendingDatabaseChanges: [CKSyncEngine.PendingDatabaseChange]?,
+                                     wantsZone: Bool, zoneID: CKRecordZone.ID) -> Bool {
+            guard CloudKitTransport.catchUpReportsDeletion(hadToken: hadToken, pendingDatabaseChanges: pendingDatabaseChanges,
+                                                           wantsZone: wantsZone, alreadyReported: reported, zoneID: zoneID)
+            else { return false }
+            reported = true
+            return true
+        }
+    }
+
+    /// Whether `changes` hold a save of the zone `zoneID`.
+    static func savesZone(_ changes: [CKSyncEngine.PendingDatabaseChange], zoneID: CKRecordZone.ID) -> Bool {
+        changes.contains { if case .saveZone(let zone) = $0 { zone.zoneID == zoneID } else { false } }
     }
 
     // MARK: Mapping send results

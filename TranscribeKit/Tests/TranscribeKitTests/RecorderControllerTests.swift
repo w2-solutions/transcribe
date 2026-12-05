@@ -32,6 +32,31 @@ actor ScriptedLiveRecording: LiveRecording {
     func discard() { continuation.finish() }
 }
 
+/// The fake engine, keeping the `FakeLiveRecording` it starts so a test can read the session's own clock.
+final class SessionKeepingEngine: SpeechEngine, @unchecked Sendable {
+    let base: FakeSpeechEngine
+    var session: FakeLiveRecording?
+    init(base: FakeSpeechEngine) { self.base = base }
+    var info: EngineInfo { base.info }
+    var systemAudioAvailable: Bool { base.systemAudioAvailable }
+    func modelStatus() async -> ModelStatus { await base.modelStatus() }
+    func prepareModels() async throws { try await base.prepareModels() }
+    func microphonePermission() async -> MicPermission { await base.microphonePermission() }
+    func requestMicrophonePermission() async -> Bool { await base.requestMicrophonePermission() }
+    func startRecording(_ request: RecordingRequest) async throws -> any LiveRecording {
+        let s = try await base.startRecording(request)
+        session = s as? FakeLiveRecording
+        return s
+    }
+    func transcribe(_ audio: URL, language: LanguageHint, progress: @escaping @Sendable (Double) -> Void) async throws -> [TimedWord] {
+        try await base.transcribe(audio, language: language, progress: progress)
+    }
+    func separateSpeakers(_ audio: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> SpeakerSeparation {
+        try await base.separateSpeakers(audio, progress: progress)
+    }
+    func embedVoice(_ audio: URL, spans: [TimeRange]) async throws -> [VoiceVector] { try await base.embedVoice(audio, spans: spans) }
+}
+
 /// The fake engine, except that capture uses a `ScriptedLiveRecording`.
 final class ScriptedCaptureEngine: SpeechEngine, @unchecked Sendable {
     let base: FakeSpeechEngine
@@ -117,6 +142,18 @@ struct RecorderControllerTests {
     func makeScriptedRig(failStop: Bool) throws -> (Rig, ScriptedCaptureEngine) {
         let base = try makeRig()
         let engine = ScriptedCaptureEngine(base: base.engine, failStop: failStop)
+        let settings = AppSettings(defaults: UserDefaults(suiteName: "recorder-\(UUID().uuidString)")!)
+        let recorder = RecorderController(engine: engine, store: base.store, coordinator: base.coordinator, models: base.models,
+                                          paths: base.paths, settings: settings, clock: .frozen(base.now))
+        let rig = Rig(container: base.container, store: base.store, monitor: base.monitor, coordinator: base.coordinator,
+                      models: base.models, paths: base.paths, engine: base.engine, recorder: recorder, now: base.now)
+        return (rig, engine)
+    }
+
+    /// A rig whose recorder runs the plain fake session through a `SessionKeepingEngine`.
+    func makeSessionKeepingRig() throws -> (Rig, SessionKeepingEngine) {
+        let base = try makeRig()
+        let engine = SessionKeepingEngine(base: base.engine)
         let settings = AppSettings(defaults: UserDefaults(suiteName: "recorder-\(UUID().uuidString)")!)
         let recorder = RecorderController(engine: engine, store: base.store, coordinator: base.coordinator, models: base.models,
                                           paths: base.paths, settings: settings, clock: .frozen(base.now))
@@ -234,22 +271,27 @@ struct RecorderControllerTests {
     }
 
     @Test func elapsedExcludesPauses() async throws {
-        let rig = try makeRig()
+        let (rig, engine) = try makeSessionKeepingRig()
         defer { rig.cleanUp() }
         let recorder = rig.recorder
         try await recorder.start()
+        let session = try #require(engine.session)
         #expect(await wait { recorder.elapsed >= 0.2 })
         await recorder.pause()
-        try await Task.sleep(for: .milliseconds(120))   // let any in-flight tick land
+        // The session's clock stopped when pause() returned, but ticks it sent before that may still be on their way
+        // to the recorder (handled on the main actor, late on a busy machine). Wait until the recorder has caught up
+        // with the session rather than for a fixed time, so pausedAt is where the session really paused.
+        let sessionPausedAt = await session.elapsed
+        #expect(await wait(timeout: 10) { recorder.elapsed == sessionPausedAt })
         let pausedAt = recorder.elapsed
         try await Task.sleep(for: .milliseconds(400))
         #expect(recorder.elapsed == pausedAt)
         let resumedAt = Date()
         await recorder.resume()
         #expect(await wait { recorder.elapsed >= pausedAt + 0.15 })
-        // Wall time ≥ 0.2 + 0.52 + 0.15 s, but elapsed only counts the unpaused part: at most the wall time since
-        // resuming plus one 50 ms tick, never the 0.52 s pause. (Measured against the wall time, not a fixed 0.4 s, so
-        // a busy machine that polls late cannot fail it.)
+        // Wall time ≥ 0.2 + 0.4 + 0.15 s, but elapsed only counts the unpaused part: at most the wall time since
+        // resuming plus one 50 ms tick (the one whose sleep began before the resume), never the 0.4 s pause.
+        // (Measured against the wall time, not a fixed 0.4 s, so a busy machine that polls late cannot fail it.)
         let sinceResume = Date().timeIntervalSince(resumedAt)
         #expect(recorder.elapsed < pausedAt + sinceResume + 0.1)
         await recorder.discard()

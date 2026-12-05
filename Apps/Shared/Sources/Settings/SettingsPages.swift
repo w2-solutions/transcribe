@@ -9,7 +9,9 @@ import TranscribeKit
 ///   Troubleshooting);
 /// - Always-on: `AlwaysOnSettingsSection` unchanged (the switch with the consent sheet the first time, the status,
 ///   the footnotes, the toast after a Keep going save);
-/// - Troubleshooting: Copy voice matching log and Copy sync log.
+/// - Troubleshooting: Copy voice matching log and Copy sync log;
+/// - Sharing: `SharingSettingsSection` (people, Add Person…, Shared with me, the footnotes), whose person rows push
+///   `Route.sharePerson`.
 /// The Mac-only pages (General, Recording, Shortcuts, Claude, Updates, About) are tabs of the Mac's Settings window
 /// (`MacSettingsWindow`); here they show the Settings root.
 struct SettingsPageView: View {
@@ -51,6 +53,9 @@ struct SettingsPageView: View {
         case .troubleshooting:
             TroubleshootingSettingsSection { toast.show($0, systemImage: $1) }
                 .settingsSectionHeaderHidden()
+        case .sharing:
+            SharingSettingsSection()
+                .settingsSectionHeaderHidden()
         default:
             EmptyView()
         }
@@ -62,7 +67,9 @@ struct SettingsPageView: View {
         case .icloud: "iCloud"
         case .alwaysOn: "Always-on"
         case .troubleshooting: "Troubleshooting"
-        case .general, .recording, .shortcuts, .claude, .updates, .about: nil
+        case .sharing: SharingCopy.settingsTitle
+        // Summaries is a section of the root, not a page.
+        case .general, .recording, .shortcuts, .claude, .updates, .about, .summaries: nil
         }
     }
 }

@@ -147,12 +147,21 @@ struct MacRootView: View {
         // Copies no open transcript shows (a row's Copy Transcript for a recording other than the selected one).
         .copyFeedbackToast()
         .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
+        // While this window is closed the Settings window asks about held removals (`HeldRemovalsPrompt`).
+        .onAppear { SharingNavigation.shared.mainWindowShown = true }
+        .onDisappear { SharingNavigation.shared.mainWindowShown = false }
         #if DEBUG
         .background { dictationProbes }
         #endif
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
+        // After an accept (an invitation or a pasted link): that sender in the sidebar, once its row exists, else
+        // All Recordings; the main window comes forward too (a paste from the Settings window).
+        .sharingPrompts(onAccepted: { accepted in
+            Self.showShared(copyKey: nil, ownerKey: accepted.ownerKey, selection: selection, env: env)
+            opener.showApp()
+        })
         // Always-on's toasts (saves from the menu bar while Transcribe is in front, Keep going's parts): Open selects
         // the saved recording. Quiet while the sidebar chip's panel is open: it shows its own.
         .alwaysOnToast(isSuppressed: selection.alwaysOnPanelOpen, onOpen: { show(recording: $0) })
@@ -163,6 +172,7 @@ struct MacRootView: View {
         .onChange(of: router.recordingFocusRequest) { _, _ in openWindow(id: "recording") }
         .onChange(of: router.path) { _, path in absorb(path) }
         .onChange(of: selection.sidebar) { _, _ in router.path = [] }
+        .modifier(WithdrawnNoticeReset(sidebar: selection.sidebar, sharedCopy: selection.sharedCopy))
         .onChange(of: selection.recording) { _, _ in router.path = [] }
         .onChange(of: selection.voice) { _, _ in router.path = [] }
         // `initial`: ⌘O and ⌘N also reopen this window, which then sees the request as it appears.
@@ -264,13 +274,47 @@ struct MacRootView: View {
     @ViewBuilder private var contentColumn: some View {
         if selection.sidebar == .voices {
             MacVoiceList()
+        } else if let ownerKey = selection.sidebar.sharedOwnerKey {
+            MacSharedList(ownerKey: ownerKey)
         } else {
             MacRecordingList(onImport: { urls in Task { await runImport(urls) } })
         }
     }
 
     @ViewBuilder private var detailRoot: some View {
-        if selection.sidebar == .voices, let id = selection.voice {
+        if let owner = selection.sidebar.sharedOwnerKey {
+            // A copy shared with this account, from the sender the sidebar shows: the read-only transcript (M25).
+            if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
+                sharedTranscript(key)
+            } else if let withdrawn = SharingNavigation.shared.withdrawnHere, withdrawn.ownerKey == owner,
+                      selection.sharedCopy == nil || selection.sharedCopy == withdrawn.key {
+                // `MacSharedList` deselects the gone copy in the same update that removed it, so the notice matches
+                // by its own key and sender, not by the selection.
+                // Withdrawn while it was on screen: said in place ("Sam stopped sharing this recording.").
+                Text(withdrawn.text)
+                    .font(DS.Typo.subheadline)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(24)
+                    .accessibilityIdentifier(AX.SharedTranscript.withdrawn)
+                    .staticTextOnMac()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .screenBackground()
+                    // The notice belongs to the copy it named: choosing anything else ends it.
+                    .onDisappear { SharingNavigation.shared.withdrawnHere = nil }
+            } else if env.sharedWithMe?.sections().first(where: { $0.ownerKey == owner })?.items.isEmpty == false {
+                // No copy chosen yet: the same hint as the library's (final review: the column was blank).
+                Text("Select a recording")
+                    .font(DS.Typo.listTitle)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .screenBackground()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(AX.Mac.detailEmpty)
+            } else {
+                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground()
+            }
+        } else if selection.sidebar == .voices, let id = selection.voice {
             VoiceDetailView(profileID: id).id(id)
         } else if selection.sidebar != .voices, let id = selection.recording {
             TranscriptView(recordingID: id).id(id)
@@ -290,6 +334,14 @@ struct MacRootView: View {
                         transcriptFocused = true
                     }
                 })
+                // The chat inspector stays open across recordings; "Open Settings" under a model not set up lands on
+                // the Summaries tab.
+                .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
+                                                               set: { selection.chatOpen = $0 }))
+                .environment(\.transcriptOpenSummariesSettings, {
+                    navigator.tab = .summaries
+                    openSettings()
+                })
                 .focusedSceneValue(\.macTranscriptID, id)
                 .focusedValue(\.macTranscriptFocused, id)
                 .focusable()
@@ -303,6 +355,29 @@ struct MacRootView: View {
         } else {
             emptyDetail
         }
+    }
+
+    /// A shared copy's transcript in the detail column, wired as the user's own (`TranscriptView` above): a click on
+    /// a turn gives it keyboard focus, Space plays and pauses its audio, the chat inspector stays open across
+    /// transcripts, and the menu commands find it through `macSharedCopyKey` (`MacCommands`).
+    private func sharedTranscript(_ key: String) -> some View {
+        SharedTranscriptView(copyKey: key).id(key)
+            .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
+            .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
+                                                           set: { selection.chatOpen = $0 }))
+            .environment(\.transcriptOpenSummariesSettings, {
+                navigator.tab = .summaries
+                openSettings()
+            })
+            .focusedSceneValue(\.macSharedCopyKey, key)
+            .focusedValue(\.macSharedCopyFocused, key)
+            .focusable()
+            .focused($transcriptFocused)
+            .focusEffectDisabled()
+            .onKeyPress(.space) {
+                if Self.textFieldHasFocus { return .ignored }
+                return env.toggleSharedPlayback(of: key) ? .handled : .ignored
+            }
     }
 
     /// The key window's first responder is a text field's editor (or a text view): keys are typing there.
@@ -328,6 +403,9 @@ struct MacRootView: View {
         case .modelSettings: ModelSettingsView()
         case .language: LanguagePickerView()
         case .attributions: AttributionsView()
+        // The person detail lives in the Settings window's Sharing tab, and Shared with me is a sidebar section:
+        // `absorb` turns these pushes into them.
+        case .sharePerson, .sharedWithMe, .sharedRecording: EmptyView()
         }
     }
 
@@ -352,6 +430,17 @@ struct MacRootView: View {
             router.path = []
             navigator.tab = MacSettingsTab(page)
             openSettings()
+        case .sharePerson(let id):
+            router.path = []
+            navigator.tab = .sharing
+            navigator.sharePerson = id
+            openSettings()
+        case .sharedWithMe:
+            router.path = []
+            showShared(copyKey: nil)
+        case .sharedRecording(let key):
+            router.path = []
+            showShared(copyKey: key)
         case .settings, .modelSettings, .language, .attributions:
             router.path = []
             if first == .modelSettings || first == .language { navigator.tab = .recording }
@@ -363,9 +452,28 @@ struct MacRootView: View {
     }
 
     private func show(recording id: UUID) {
-        if selection.sidebar == .voices { selection.sidebar = .all }
-        selection.recording = id
+        selection.showLibraryRecording(id)
         router.path = []
+    }
+
+    /// "Shared with Me": a copy's sender with that copy selected (and marked seen), or with no copy the first sender
+    /// (by name); All Recordings when there is no such sender.
+    private func showShared(copyKey: String?) {
+        Self.showShared(copyKey: copyKey, ownerKey: nil, selection: selection, env: env)
+    }
+
+    static func showShared(copyKey: String?, ownerKey: String?, selection: MacSelection, env: AppEnvironment) {
+        guard let shared = env.sharedWithMe else { selection.sidebar = .all; return }
+        let sections = shared.sections()
+        if let copyKey, let copy = shared.copy(key: copyKey) {
+            selection.sidebar = .sharedFrom(copy.ownerKey)
+            selection.sharedCopy = copyKey
+            shared.markSeen(key: copyKey)
+        } else if let owner = ownerKey ?? sections.first?.ownerKey, sections.contains(where: { $0.ownerKey == owner }) {
+            selection.sidebar = .sharedFrom(owner)
+        } else {
+            selection.sidebar = .all
+        }
     }
 
     // MARK: Record dock
@@ -416,5 +524,22 @@ private struct EmptyDetailText: View {
         } else {
             Color.clear
         }
+    }
+}
+
+/// Ends the Mac's in-place withdrawal notice (`SharingNavigation.withdrawnHere`) once the sidebar moves to another item
+/// or another copy is chosen: it belongs to the sender and the copy it named (M25 review).
+private struct WithdrawnNoticeReset: ViewModifier {
+    let sidebar: SidebarItem
+    let sharedCopy: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: sidebar) { _, _ in SharingNavigation.shared.withdrawnHere = nil }
+            .onChange(of: sharedCopy) { _, key in
+                if let key, key != SharingNavigation.shared.withdrawnHere?.key {
+                    SharingNavigation.shared.withdrawnHere = nil
+                }
+            }
     }
 }

@@ -62,6 +62,67 @@ struct SkeletonSeedTests {
         #expect(liam.samples.allSatisfy { $0.sourceSpeakerID != nil })
     }
 
+    /// `summaries` (`summaries-ui.md` "Seeds and hooks"): every kind of stored summary, each as the views and the
+    /// planner read it, after the launch stamp on the iPhone.
+    @Test func summariesSeedHoldsEveryKindOfSummary() throws {
+        let h = try WP3Harness(channel: CaptureChannel.iphone)
+        defer { h.cleanup() }
+        try h.seed(.summaries)
+        let a = try h.recording(Seeds.ID.recordingA), b = try h.recording(Seeds.ID.recordingB)
+        let c = try h.recording(Seeds.ID.recordingC), d = try h.recording(Seeds.ID.recordingD)
+        let e = try h.recording(Seeds.ID.recordingE)
+
+        guard case .ready(let sa) = a.storedSummary else { Issue.record("A has no ready summary"); return }
+        #expect(sa.title == "Testing the transcription app" && sa.knownMethod == .structured)
+        #expect(sa.keyPoints.count == 3 && sa.decisions.count == 1 && sa.actionItems.count == 2)
+        #expect(sa.actionItems.compactMap(\.owner) == ["Karan"])
+        #expect(sa.by.channel == CaptureChannel.mac && sa.by.device == Seeds.ID.macDevice && sa.by.how == .auto)
+        #expect(!SummaryPlanner.isStale(sa, currentHash: SummaryInputs.make(a).hash, changeSeen: true), "A's is current")
+        #expect(a.title == nil && a.autoTitle == "Testing the transcription app" && a.isTitleAuto)
+        #expect(a.displayTitle == "Testing the transcription app")
+        #expect(a.searchText.contains("testing the transcription app"), "the automatic title is searchable")
+
+        #expect(b.storedSummary == .none && b.autoTitle == nil)
+
+        guard case .ready(let sc) = c.storedSummary else { Issue.record("C has no summary"); return }
+        #expect(c.title == "Planning the week" && !c.isTitleAuto && c.displayTitle == "Planning the week")
+        #expect(SummaryPlanner.isStale(sc, currentHash: SummaryInputs.make(c).hash, changeSeen: false), "C's is stale")
+
+        guard case .declined(let sd) = d.storedSummary else { Issue.record("D is not declined"); return }
+        #expect(sd.declined == .refused && sd.by.inputs == SummaryInputs.make(d).hash && d.autoTitle == nil)
+        #expect(d.transcript?.plainText == b.transcript?.plainText)
+        #expect(d.sortedSpeakers.map(\.displayName) == ["Liam", "Karan"])
+
+        #expect(e.storedSummary == .newer && e.autoTitle == nil)
+        #expect(e.transcript?.plainText == b.transcript?.plainText)
+        for r in [a, b, c, d, e] {
+            #expect(SummaryInputs.eligibility(r) == .eligible, "\(r.id)")
+            #expect(r.captureChannel == CaptureChannel.iphone, "stamped as this device's")
+        }
+
+        // The Mac that made them: ready, last active 2 hours before the seed's clock.
+        let mac = try #require(try h.context.fetch(FetchDescriptor<LibraryDevice>()).first)
+        #expect(try h.count(LibraryDevice.self) == 1)
+        #expect(mac.id == Seeds.ID.macDevice && mac.kind == CaptureChannel.mac && mac.summarizerRaw == "ready")
+        #expect(mac.activeAt == Seeds.Dates.d.addingTimeInterval(-2 * 3600))
+        let info = DeviceInfo(id: Seeds.ID.macDevice, platform: .mac, activeAt: mac.activeAt)
+        // With sync off every row counts; with sync on only once its record came from the zone (its `dv.` state row
+        // holds system fields: `summaryWaitingForMac` writes it).
+        #expect(try h.store.summaryWait(here: .unsupported, syncOn: false) == .needsSync)
+        #expect(try h.store.summaryWait(here: .unsupported, syncOn: true) == .noDevice)
+        let row = SyncRecordState(recordName: SyncRecordID(type: .device, entityID: mac.id).recordName, type: .device,
+                                  entityID: mac.id, now: Seeds.Dates.d)
+        row.systemFields = Data("tag:1".utf8)
+        h.context.insert(row)
+        try h.context.save()
+        #expect(try h.store.summaryWait(here: .unsupported, syncOn: true) == .waiting(info))
+        #expect(try h.store.readySummarizerChannels(syncOn: true) == [CaptureChannel.mac])
+
+        // Applying another seed leaves no device row behind.
+        try h.seed(.library)
+        #expect(try h.count(LibraryDevice.self) == 0)
+    }
+
     /// The numbers the samples card and the voice-groups UI tests rely on, checked through the real grouping, resolver
     /// and view model after the launch stamp, on both channels the UI tests run on.
     @Test(arguments: [CaptureChannel.iphone, CaptureChannel.mac])

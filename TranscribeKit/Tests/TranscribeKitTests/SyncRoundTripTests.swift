@@ -58,6 +58,26 @@ extension SyncSuites {
             let niamh = try #require(try d.context.fetch(FetchDescriptor<DictationWord>()).first { $0.id == word.id })
             niamh.createdAt = Date(timeIntervalSince1970: 1_763_500_003.000_7)
             niamh.learnedAliases = niamh.learnedAliases.map { LearnedAlias(text: $0.text, learnedAt: $0.learnedAt.addingTimeInterval(0.000_3)) }
+            // This device's own row (V8), with a summary model and a sub-millisecond time.
+            DeviceHeartbeat(store: d.store, appVersion: "0.5.0").setSummarizer(.ready, model: "apple.core3")
+            let deviceID = try #require(d.store.deviceRecordID)
+            try #require(try d.store.deviceRow(deviceID)).activeAt = Date(timeIntervalSince1970: 1_763_500_004.000_6)
+            // Sharing (V9): a person, a rule on a tag and one on a recording, and a received summary, with
+            // sub-millisecond dates.
+            let sam = try d.store.createPerson(label: "Sam ✓", senderName: "Liam")
+            try d.store.person(sam).createdAt = Date(timeIntervalSince1970: 1_763_500_005.000_8)
+            let tag = try d.store.createTag(name: "Clients", emoji: "💼")
+            try d.store.setShare(personID: sam, target: .tag(tag), level: .transcript)
+            try d.store.setShare(personID: sam, target: .recording(r2), level: .audio)
+            for rule in try d.store.shareRules() { rule.createdAt = Date(timeIntervalSince1970: 1_763_500_006.000_2) }
+            let by = RecordingSummary.Provenance(device: deviceID, channel: d.channel, provider: "apple", model: "apple.core3",
+                                                 inputs: "h1:ab", promptVersion: 1, madeAt: Date(timeIntervalSince1970: 1_763_500_007),
+                                                 how: .asked)
+            #expect(try d.store.writeReceivedSummary(.ready(title: "Their plan ✓", overview: "Dates.", method: .structured, by: by),
+                                                     ownerKey: String(repeating: "cd", count: 32), recordingID: UUID(),
+                                                     expected: nil))
+            try #require(try d.context.fetch(FetchDescriptor<ReceivedSummary>()).first).madeAt =
+                Date(timeIntervalSince1970: 1_763_500_007.000_9)
             // A recording with no transcript, title or folder.
             let r3 = try d.record([])
             _ = try d.store.finishWithoutMatching(id: r3, document: nil, noSpeech: true)

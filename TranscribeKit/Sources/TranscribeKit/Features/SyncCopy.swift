@@ -6,13 +6,25 @@ public enum SyncCopy {
     public static let toggleTitle = "Sync with iCloud"
 
     /// Under the iCloud card, whether sync is on or off: what syncs, how audio moves, and how voices behave. `audio` is
-    /// this device's "Sync audio" switch (its stored value, also while sync is off).
-    public static func explanation(audio: Bool, platform: DevicePlatform) -> String {
+    /// this device's "Sync audio" switch (its stored value, also while sync is off). Sharing ignores that switch
+    /// (`sharing-ui.md` "Wording"): `sharesAudio` (`DeviceCopy.sharesAudio`) and `receivesShares`
+    /// (`DeviceCopy.receivesShares`) keep the Sync audio off wording from saying no audio moves (final review).
+    public static func explanation(audio: Bool, platform: DevicePlatform, sharesAudio: Bool = false,
+                                   receivesShares: Bool = false) -> String {
         let speech = "Speech is still processed on each device. A voice learned on another device is asked about first (\"Is this Karan?\") until you confirm it here."
         guard audio else {
-            return "Transcripts, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + speech
+            let base = "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud."
+            guard sharesAudio || receivesShares else {
+                return base + " With Sync audio off, this \(platform.noun) doesn't upload or download audio, and audio already in iCloud stays there. " + speech
+            }
+            let sharing = switch (sharesAudio, receivesShares) {
+            case (true, true): "Audio of recordings you share with their audio, and audio others share with you, still goes through iCloud."
+            case (true, false): "Audio of recordings you share with their audio still goes through iCloud."
+            default: "Audio others share with you still downloads through iCloud."
+            }
+            return base + " With Sync audio off, this \(platform.noun) doesn't sync its audio, and audio already in iCloud stays there. " + sharing + " " + speech
         }
-        let start = "Transcripts, audio, speaker labels, tags and voice profiles sync through your private iCloud."
+        let start = "Transcripts, summaries, audio, speaker labels, tags and voice profiles sync through your private iCloud."
         if platform == .mac {
             return start + " Audio moves on Wi-Fi or Ethernet as a compressed copy, about 15 MB an hour, and counts towards your iCloud storage. " + speech
         }
@@ -150,8 +162,18 @@ public enum SyncCopy {
     /// (`AudioSync.cloudOnlyCount`), which "Also Remove from iCloud" would delete. `availability`
     /// (`AudioSync.downloadAvailability`): with Sync audio off the count is not known, so it says audio may be only in
     /// iCloud; while sync is paused, Download Audio First is not offered, so it says when the audio can download.
+    /// `sharingPeople`: the people this account shares recordings with (`ShareOwnerCoordinator.peopleSharedWithCount`),
+    /// who lose them when "Also Remove from iCloud" deletes the share zones (`SharingCopy.removeCloudPeople`); pass 0
+    /// when that button is not offered.
     public static func leaveMessage(cloudOnly: Int, platform: DevicePlatform,
-                                    availability: AudioDownloadAvailability = .available) -> String {
+                                    availability: AudioDownloadAvailability = .available,
+                                    sharingPeople: Int = 0) -> String {
+        leaveBody(cloudOnly: cloudOnly, platform: platform, availability: availability)
+            + SharingCopy.removeCloudPeople(sharingPeople)
+    }
+
+    private static func leaveBody(cloudOnly: Int, platform: DevicePlatform,
+                                  availability: AudioDownloadAvailability) -> String {
         let others = "Your other devices keep syncing with the iCloud copy unless you remove it."
         if availability == .syncAudioOff {
             return "This device keeps its library and its audio either way. " + audioOffHere(platform) + " " + others
@@ -165,9 +187,11 @@ public enum SyncCopy {
     public static let removeConfirm = "Remove iCloud Copy"
 
     /// The remove dialog's message; names the audio that is only in iCloud (`cloudOnly`), which the removal deletes.
-    /// `availability` as for `leaveMessage`.
+    /// `availability` and `sharingPeople` as for `leaveMessage`: removing the iCloud copy deletes every share zone, so
+    /// the people shared with lose what they were sent.
     public static func removeMessage(cloudOnly: Int, platform: DevicePlatform,
-                                     availability: AudioDownloadAvailability = .available) -> String {
+                                     availability: AudioDownloadAvailability = .available,
+                                     sharingPeople: Int = 0) -> String {
         let keeps: String
         if availability == .syncAudioOff {
             keeps = "This device keeps its library and its audio. " + audioOffHere(platform)
@@ -177,8 +201,9 @@ public enum SyncCopy {
         } else {
             keeps = "This device keeps its library and its audio."
         }
-        return "Transcripts, audio and voices are deleted from iCloud, and sync turns off on this device. " + keeps
+        return "Transcripts, summaries, audio and voices are deleted from iCloud, and sync turns off on this device. " + keeps
             + " Your other devices keep theirs but stop syncing until sync is turned on there again."
+            + SharingCopy.removeCloudPeople(sharingPeople)
     }
 
     /// Sync audio is off here: what this device does not know about, and how to fetch it.

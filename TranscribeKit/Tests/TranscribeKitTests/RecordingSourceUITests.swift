@@ -136,7 +136,7 @@ struct DeviceCopyMacAudioTests {
 
     @Test func exactLocalMacPrivacy() {
         #expect(DeviceCopy(platform: .mac, macAudio: true).privacyDetail
-                == "Audio, transcripts and voice profiles are stored only on this Mac." + Self.line
+                == SummaryPrivacyText.local("Mac") + Self.line + SummaryPrivacyText.line
                     + " Voice profiles are never synced or shared.")
     }
 

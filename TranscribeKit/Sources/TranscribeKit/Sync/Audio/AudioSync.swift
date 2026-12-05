@@ -71,10 +71,18 @@ public final class AudioSync {
         }
     }
 
+    /// An upload or a download is in flight (sharing reads it to stay out of the way).
+    public var isTransferring: Bool {
+        _ = revision
+        return current?.job.isTransfer ?? false
+    }
+
     /// Set by `AppEnvironment` (defaults suit tests).
     @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }      // recording or processing
     @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
     @ObservationIgnored public var background: (any BackgroundTaskBridge)?
+    /// Called when a download put a recording's audio here (sharing's owner may now upload its shared copy).
+    @ObservationIgnored var onAudioLanded: (@MainActor (UUID) -> Void)?
 
     @ObservationIgnored let store: LibraryStore
     @ObservationIgnored let settings: AppSettings
@@ -146,7 +154,7 @@ public final class AudioSync {
         self.clock = clock
         self.dependencies = dependencies
         self.coordinator = coordinator
-        dependencies.conditions.setOnChange { [weak self] in
+        dependencies.conditions.addOnChange { [weak self] in
             Task { @MainActor in self?.conditionsChanged() }
         }
     }

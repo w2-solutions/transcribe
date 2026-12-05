@@ -1,0 +1,130 @@
+import Foundation
+
+// The language-model protocols (`summaries-engine.md` "Protocols in TranscribeCore"). Foundation only: Apple's model
+// lives in `TranscribeAppleModel`, the stubs in TranscribeKit and the scripted fakes in TranscribeFakes, so chunking,
+// prompts, retries and parsing are tested in `swift test`, as `SpeechEngine` is.
+
+/// Which kind of model makes a summary or answers a chat. The raw value is stored in `RecordingSummary.by.provider`
+/// and in the `languageProvider` setting.
+public enum LanguageProviderKind: String, Sendable, Codable, CaseIterable {
+    /// Apple's on-device model (Foundation Models).
+    case apple
+    /// A model server the user runs (stub only: never available, never generates).
+    case localServer
+    /// A hosted model with an API key (stub only: never available, never generates).
+    case remoteAPI
+    /// The scripted fake (tests, fake-engine and UI-test runs).
+    case fake
+}
+
+/// Why a provider cannot run here now.
+public enum LanguageUnavailableReason: String, Sendable, Codable, CaseIterable {
+    /// The device cannot run the model (Apple: `deviceNotEligible`, an iPhone 15).
+    case deviceNotEligible
+    /// Apple Intelligence is turned off.
+    case appleIntelligenceOff
+    /// The model is still downloading or getting ready.
+    case modelNotReady
+    /// A provider that needs setting up (the stubs).
+    case notSetUp
+    /// The model does not support the input's language.
+    case unsupportedLanguage
+}
+
+public enum LanguageAvailability: Sendable, Equatable {
+    case available
+    case unavailable(LanguageUnavailableReason)
+
+    public var isAvailable: Bool { self == .available }
+
+    public var unavailableReason: LanguageUnavailableReason? {
+        if case .unavailable(let reason) = self { return reason }
+        return nil
+    }
+}
+
+/// The model a generator or chat session runs. `modelID` goes into `RecordingSummary.by.model` ("apple.core3").
+public struct LanguageModelInfo: Sendable, Equatable {
+    public var kind: LanguageProviderKind
+    public var modelID: String
+    /// The model's context window in tokens (never hard-coded by callers: the budget reads it from here).
+    public var contextSize: Int
+    /// Whether `generateDraft` can run (guided generation); without it the summariser uses the labelled plain text.
+    public var supportsGuidedGeneration: Bool
+
+    public init(kind: LanguageProviderKind, modelID: String, contextSize: Int, supportsGuidedGeneration: Bool) {
+        self.kind = kind; self.modelID = modelID; self.contextSize = contextSize
+        self.supportsGuidedGeneration = supportsGuidedGeneration
+    }
+}
+
+/// A source of language models: Apple's on-device model, a stub, or the fake.
+public protocol LanguageProviding: AnyObject, Sendable {
+    var kind: LanguageProviderKind { get }
+    /// Whether the provider can run now.
+    func availability() -> LanguageAvailability
+    /// Whether the model supports a language (ISO 639-1).
+    func supports(languageCode: String) -> Bool
+    /// Called (on any thread) whenever `availability()` may have changed. One handler; a new one replaces the old.
+    func setOnAvailabilityChange(_ handler: @escaping @Sendable () -> Void)
+    /// A generator for one summary job. Throws `LanguageError.unavailable` when the provider cannot run.
+    func generator() throws -> any TextGenerating
+    /// A chat session over one transcript. `toolbox` is nil when the whole transcript is in the instructions;
+    /// `history` holds earlier questions and answers carried into a rebuilt session. Throws
+    /// `LanguageError.unavailable` when the provider cannot run.
+    func chatSession(instructions: String, toolbox: (any ChatToolbox)?,
+                     history: [ChatExchange]) throws -> any ChatSessioning
+}
+
+public extension LanguageProviding {
+    /// A chat session with no carried history.
+    func chatSession(instructions: String, toolbox: (any ChatToolbox)?) throws -> any ChatSessioning {
+        try chatSession(instructions: instructions, toolbox: toolbox, history: [])
+    }
+}
+
+/// Makes text for the summariser. Every call runs in a fresh session (nothing carries over between calls) and
+/// throws only `LanguageError`.
+public protocol TextGenerating: Sendable {
+    var info: LanguageModelInfo { get }
+    /// Tokens the instructions take.
+    func countTokens(instructions: String) async throws -> Int
+    /// Tokens a prompt takes.
+    func countTokens(prompt: String) async throws -> Int
+    /// Plain text, always streamed, with `repetitionGuard` run on every snapshot: when it trips, the stream is
+    /// cancelled and the result holds the text up to the first repeat with `repetition` set (never an error).
+    func generate(_ request: GenerationRequest, guard repetitionGuard: RepetitionGuard) async throws -> GenerationResult
+    /// The structured draft (guided generation). Throws `.unsupportedCapability` when the model has none, and
+    /// `.repetition`, `.decoding`, `.guardrail` or `.refusal` when the summariser should fall back to plain text.
+    func generateDraft(_ request: GenerationRequest) async throws -> SummaryDraftValue
+}
+
+/// One live chat over a transcript. Nothing is saved: dropping the session ends it.
+public protocol ChatSessioning: AnyObject, Sendable {
+    var info: LanguageModelInfo { get }
+    /// Loads the model ahead of the first question.
+    func prewarm()
+    /// Tokens a piece of text takes (a question, a passage).
+    func countTokens(_ text: String) async throws -> Int
+    /// Tokens the session holds now: instructions, tools, carried history and every exchange so far.
+    func transcriptTokens() async throws -> Int
+    /// The answer as snapshots, each the whole answer so far. The stream fails with a `LanguageError`; cancelling
+    /// the consuming task (or dropping the stream) stops the answer.
+    func respond(to question: String, maxResponseTokens: Int?) -> AsyncThrowingStream<String, any Error>
+}
+
+/// An earlier question and its answer, carried into a rebuilt chat session.
+public struct ChatExchange: Sendable, Equatable {
+    public var question: String
+    public var answer: String
+    public init(question: String, answer: String) { self.question = question; self.answer = answer }
+}
+
+/// The two tools a chat over a long transcript gets (`summaries-ui.md` "Whole transcript or retrieval"). Each answer
+/// is cut to what remains of the turn's retrieval budget by the implementation.
+public protocol ChatToolbox: Sendable {
+    /// Passages that match a query, in time order.
+    func searchTranscript(query: String) async -> String
+    /// The transcript between two times written "m:ss" or "h:mm:ss".
+    func readTranscript(from: String, to: String) async -> String
+}

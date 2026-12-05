@@ -434,13 +434,15 @@ struct FakeAudioTransferTests {
         let conditions = FakeDeviceConditions()
         #expect(conditions.network == .unmetered && !conditions.lowPowerMode && conditions.free == nil)
         let fired = Mutex(0)
-        conditions.setOnChange { fired.withLock { $0 += 1 } }
+        conditions.addOnChange { fired.withLock { $0 += 1 } }
+        // A second handler is added beside the first, never in its place.
+        conditions.addOnChange { fired.withLock { $0 += 10 } }
         conditions.network = .metered
         conditions.lowPowerMode = true
         conditions.free = 42
         #expect(fired.withLock { $0 } == 0)                    // setting a value does not notify
         conditions.change()
-        #expect(fired.withLock { $0 } == 1)
+        #expect(fired.withLock { $0 } == 11)
         #expect(conditions.network == .metered && conditions.lowPowerMode)
         #expect(conditions.freeBytes(at: dir, opportunistic: true) == 42)
         #expect(conditions.freeBytes(at: dir, opportunistic: false) == 42)
@@ -451,7 +453,7 @@ struct FakeAudioTransferTests {
         let temp = FileManager.default.temporaryDirectory
         #expect((conditions.freeBytes(at: temp, opportunistic: false) ?? 0) > 0)
         #expect(conditions.freeBytes(at: temp, opportunistic: true) != nil)
-        conditions.setOnChange {}
+        conditions.addOnChange {}
         _ = conditions.network
         _ = conditions.lowPowerMode
     }

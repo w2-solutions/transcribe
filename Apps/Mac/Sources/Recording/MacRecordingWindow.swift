@@ -21,8 +21,7 @@ struct MacRecordingWindow: View {
             // The shared view finishes with `showTranscript`; on the Mac that selects the recording in the list.
             .onChange(of: router.path) { _, path in
                 if case .transcript(let id)? = path.first, path.count == 1 {
-                    if selection.sidebar == .voices { selection.sidebar = .all }
-                    selection.recording = id
+                    selection.showLibraryRecording(id)
                     router.path = []
                 }
             }

@@ -59,6 +59,28 @@ struct PlaybackControllerTests {
         #expect(player.currentTime == 1.25)
     }
 
+    /// A deleted or replaced file (a shared copy's audio): `unload` stops it and lets it go, so the next `load` of
+    /// the same path reads the file there now instead of keeping the old one; another file is left alone.
+    @Test func unloadStopsAndForgetsOnlyThatFile() throws {
+        var made: [ScriptedBackend] = []
+        let player = PlaybackController(backend: { _ in
+            let b = ScriptedBackend(duration: 20); made.append(b); return b
+        })
+        try player.load(url: url)
+        player.play()
+        #expect(player.isPlaying && made.count == 1)
+
+        player.unload(url: URL(fileURLWithPath: "/tmp/other.wav"))
+        #expect(player.isPlaying && player.loadedURL == url, "another file: nothing changes")
+
+        player.unload(url: url)
+        #expect(!player.isPlaying && !made[0].isPlaying)
+        #expect(player.loadedURL == nil && player.duration == 0 && player.currentTime == 0)
+        try player.load(url: url)
+        #expect(made.count == 2, "the same path is read again, not the old file's player")
+        #expect(player.loadedURL == url)
+    }
+
     @Test func sessionFollowsCaptureNotTheLeftoverCategory() throws {
         let (player, _) = scripted(duration: 10)
         var log: [String] = []
