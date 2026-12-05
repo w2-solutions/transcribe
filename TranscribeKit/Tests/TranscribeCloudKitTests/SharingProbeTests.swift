@@ -161,4 +161,20 @@ struct SharingProbeTests {
         #expect(after.contains("— the app was opened again —"))
         #expect(after.last?.hasPrefix("Sharing test log.") == true)
     }
+
+    @Test func anObjectiveCExceptionIsCaughtAndLoggedWithoutIdentities() throws {
+        #expect(SharingProbe.guarded { } == nil)
+        let caught = SharingProbe.guarded {
+            NSException(name: .invalidArgumentException,
+                        reason: "Cannot remove <CKShareParticipant: 0x1234; email=someone@example.com> for someone@example.com +61400123456 from share",
+                        userInfo: nil).raise()
+        }
+        let text = try #require(caught)
+        #expect(text.hasPrefix("exception NSInvalidArgumentException: "))
+        #expect(!text.contains("@"))
+        #expect(!text.contains("61400123456"))
+        #expect(text.contains("Cannot remove <object> for <address> <number> from share"))
+        #expect(SharingProbe.safeReason(nil) == "no reason given")
+        #expect(SharingProbe.safeReason(String(repeating: "a ", count: 400)).count == 200)
+    }
 }

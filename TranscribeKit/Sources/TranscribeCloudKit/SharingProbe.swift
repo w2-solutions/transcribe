@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import os
 import TranscribeKit
+import TranscribeObjCGuard
 
 /// TEMPORARY, testers only (`sharing-status.md`, "Sharing test (2026-12-05)"): answers three questions about
 /// record-level shares on real iCloud before "one stored copy of shared audio" is built. Remove it, and review the skip
@@ -297,13 +298,22 @@ public actor SharingProbe {
             log("[reuse] adding the zone share's participant as it is: \(Self.describe(copy))")
             participant = copy
         case .onetime:
-            participant = CKShare.Participant.oneTimeURLParticipant()
+            var made: CKShare.Participant?
+            if let raised = Self.guarded({ made = CKShare.Participant.oneTimeURLParticipant() }) {
+                log("[onetime] making the one-time participant raised \(raised)")
+            }
+            guard let made else { return item }
+            participant = made
             log("[onetime] one-time participant made: \(Self.describe(participant))")
         }
-        participant.permission = .readOnly
-        // Logged first: if CloudKit raises an exception here the app stops, and only the system log keeps this line.
         log("[\(method.rawValue)] adding the participant to the share")
-        savedShare.addParticipant(participant)
+        if let raised = Self.guarded({
+            participant.permission = .readOnly
+            savedShare.addParticipant(participant)
+        }) {
+            log("[\(method.rawValue)] adding the participant raised \(raised); not added")
+            return item
+        }
         log("[\(method.rawValue)] added locally; the share now lists \(savedShare.participants.count) participants")
         let second = await modify(save: [savedShare], delete: [], policy: .ifServerRecordUnchanged, atomic: false, in: db)
         log("[\(method.rawValue)] save share with the person: \(second.summary(names: [savedShare.recordID: "share"]))")
@@ -317,7 +327,10 @@ public actor SharingProbe {
         if method == .onetime {
             // The id of the participant made here, then any other non-owner participant of the saved share.
             let ids = [participant.participantID] + again.participants.filter { $0.role != .owner }.map(\.participantID)
-            let link = ids.lazy.compactMap { again.oneTimeURL(for: $0) }.first
+            var link: URL?
+            if let raised = Self.guarded({ link = ids.lazy.compactMap { again.oneTimeURL(for: $0) }.first }) {
+                log("[onetime] asking for the one-time link raised \(raised)")
+            }
             log("[onetime] one-time link: \(Self.describe(url: link))")
             item.url = link?.absoluteString
         } else {
@@ -420,9 +433,21 @@ public actor SharingProbe {
             log("O3: \(label) before: \(others.count) participants besides the owner")
             for (i, p) in others.enumerated() { log("O3:   \(i + 1): \(Self.describe(p))") }
             guard !others.isEmpty else { continue }
-            for p in others { share.removeParticipant(p) }
+            var removedLocally = 0
+            for (i, p) in others.enumerated() {
+                log("O3: \(label): removing participant \(i + 1)")
+                if let raised = Self.guarded({ share.removeParticipant(p) }) {
+                    log("O3: \(label): removing participant \(i + 1) raised \(raised)")
+                } else {
+                    removedLocally += 1
+                }
+            }
+            guard removedLocally > 0 else {
+                log("O3: \(label): nobody could be removed; share not saved")
+                continue
+            }
             let outcome = await modify(save: [share], delete: [], policy: .ifServerRecordUnchanged, atomic: false, in: db)
-            log("O3: \(label) save after removing \(others.count): \(outcome.summary(names: [share.recordID: "share"]))")
+            log("O3: \(label) save after removing \(removedLocally) of \(others.count): \(outcome.summary(names: [share.recordID: "share"]))")
             if case .success(let savedRecord)? = outcome.saved[share.recordID], let saved = savedRecord as? CKShare {
                 let after = saved.participants.filter { $0.role != .owner }
                 log("O3: \(label) after: \(after.count) participants besides the owner")
@@ -891,6 +916,26 @@ public actor SharingProbe {
         lines.append(line)
         Self.append([line], to: logFile)
         Self.osLog.notice("\(line, privacy: .public)")
+    }
+
+    /// Runs one framework call; an Objective-C exception it raises comes back as words for the log (its name, and its
+    /// reason with anything that could identify a person taken out), and the app carries on. Nil when none was raised.
+    static func guarded(_ call: () -> Void) -> String? {
+        guard let exception = TRCatchException(call) else { return nil }
+        return "exception \(exception.name.rawValue): \(safeReason(exception.reason))"
+    }
+
+    /// An exception's reason for the log: object descriptions (`<…>`), anything with an `@`, and long digit runs are
+    /// replaced, and it is cut to 200 characters.
+    static func safeReason(_ reason: String?) -> String {
+        guard var text = reason, !text.isEmpty else { return "no reason given" }
+        text = text.replacing(/<[^>]*>/, with: "<object>")
+        text = text.split(separator: " ", omittingEmptySubsequences: true).map { word -> String in
+            if word.contains("@") { return "<address>" }
+            if word.filter(\.isNumber).count >= 6 { return "<number>" }
+            return String(word)
+        }.joined(separator: " ")
+        return String(text.prefix(200))
     }
 
     // MARK: Pure helpers (tested)
