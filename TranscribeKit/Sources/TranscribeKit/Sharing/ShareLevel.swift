@@ -19,6 +19,6 @@ public enum ShareLevel: String, CaseIterable, Sendable, Codable, Comparable {
 
     /// The copy carries the transcript and the speakers (transcript level or higher).
     public var includesTranscript: Bool { self >= .transcript }
-    /// The copy carries a second copy of the audio.
+    /// The copy carries the audio: a pointer to the owner's one copy in the `Audio` zone.
     public var includesAudio: Bool { self == .audio }
 }

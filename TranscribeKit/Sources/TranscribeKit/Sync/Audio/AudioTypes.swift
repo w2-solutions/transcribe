@@ -48,12 +48,38 @@ public struct AudioDescriptor: Codable, Equatable, Sendable {
     }
 }
 
+/// Where an `af.<id>` blob is in the owner's private database: the custom zone `Audio` (every upload from this build,
+/// and the only place a record-level share can be made), or the default zone, where builds before it stored audio and
+/// from which the move job takes it (`one-copy` design, sections 1 and 3).
+public enum AudioPlace: String, Codable, Sendable, CaseIterable {
+    /// The custom zone `Audio`.
+    case audio
+    /// The default zone (read, moved from and deleted, never written by this build's audio sync).
+    case legacy
+}
+
 /// What iCloud holds for one recording's audio blob.
 public enum AudioPresence: Equatable, Sendable {
-    case present(AudioDescriptor)
+    /// A readable blob, and where it was found.
+    case present(AudioDescriptor, AudioPlace)
     case absent
-    /// The blob exists but its encrypted fields cannot be read (after an encrypted-data reset, say).
+    /// The blob exists but its encrypted fields cannot be read (after an encrypted-data reset, say). A probe reports
+    /// it only when neither place holds a readable blob, so deleting by id in both places never loses a readable one.
     case unreadable
+
+    /// The descriptor of a `.present` blob.
+    public var descriptor: AudioDescriptor? { if case .present(let d, _) = self { d } else { nil } }
+    /// Where a `.present` blob is.
+    public var place: AudioPlace? { if case .present(_, let p) = self { p } else { nil } }
+
+    /// Two answers for one id from the two places, the readable one first: present (`Audio` before the default zone),
+    /// then unreadable, then absent.
+    public static func preferred(_ audio: AudioPresence, _ legacy: AudioPresence) -> AudioPresence {
+        if case .present = audio { return audio }
+        if case .present = legacy { return legacy }
+        if audio == .unreadable || legacy == .unreadable { return .unreadable }
+        return .absent
+    }
 }
 
 public enum AudioUploadOutcome: Equatable, Sendable {
@@ -77,17 +103,23 @@ public struct AudioTransferOptions: Equatable, Sendable {
     }
 }
 
-/// One blob in iCloud and when it was created (the listing the orphan sweep and Remove iCloud Copy use).
+/// One blob in iCloud, when it was created and where it is (the listing the orphan sweep and Remove iCloud Copy use).
+/// A recording whose blob is in both places is listed twice, once per place.
 public struct AudioListing: Equatable, Sendable {
     public var recordingID: UUID
     public var created: Date
-    public init(recordingID: UUID, created: Date) { self.recordingID = recordingID; self.created = created }
+    public var place: AudioPlace
+    public init(recordingID: UUID, created: Date, place: AudioPlace) {
+        self.recordingID = recordingID; self.created = created; self.place = place
+    }
 }
 
 /// Every failure an `AudioTransfer` reports.
 public enum AudioTransferError: Error, Equatable, Sendable {
     case noAccount, networkUnavailable, quotaExceeded, notFound, tooLarge, cancelled, indexMissing
-    /// `recordingRecordsExist`: the `Library` zone is gone (zoneNotFound/userDeletedZone).
+    /// `recordingRecordsExist`: the `Library` zone is gone (zoneNotFound/userDeletedZone). `upload`: the
+    /// `Audio` zone is gone (the caller asks `recordingRecordsExist` before recreating it). Never the default zone,
+    /// which always exists.
     case zoneMissing
     /// The staged file vanished or changed under the operation (assetFileNotFound / assetFileModified): stage again.
     case sourceChanged

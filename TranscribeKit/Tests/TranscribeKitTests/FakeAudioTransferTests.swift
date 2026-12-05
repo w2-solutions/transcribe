@@ -38,17 +38,63 @@ struct FakeAudioTransferTests {
     }
 
     @discardableResult
-    func upload(_ file: URL, _ d: AudioDescriptor, _ options: AudioTransferOptions = automatic) async throws -> AudioUploadOutcome {
-        try await transfer.upload(file, descriptor: d, options: options, progress: { _ in })
+    func upload(_ file: URL, _ d: AudioDescriptor, _ options: AudioTransferOptions = automatic,
+                to place: AudioPlace = .legacy) async throws -> AudioUploadOutcome {
+        try await transfer.upload(file, descriptor: d, to: place, options: options, progress: { _ in })
     }
 
-    func download(_ id: UUID, _ options: AudioTransferOptions = automatic) async throws -> (URL, AudioDescriptor) {
+    func download(_ id: UUID, _ options: AudioTransferOptions = automatic,
+                  from place: AudioPlace = .legacy) async throws -> (URL, AudioDescriptor) {
         let to = dir.appendingPathComponent("in").appendingPathComponent("\(id.uuidString).wav.part")
-        let d = try await transfer.download(id, to: to, options: options, progress: { _ in })
+        let d = try await transfer.download(id, from: place, to: to, options: options, progress: { _ in })
         return (to, d)
     }
 
     // MARK: Upload, download, probe
+
+    /// A blob is in the `Audio` zone or the default zone: probes look in `Audio` first and prefer a readable blob, an
+    /// upload to `Audio` needs the zone, a download reads one place, `delete` empties both and `deleteLegacy` only
+    /// the default zone, and the listing names each blob's place.
+    @Test func theTwoPlacesProbeAudioFirstAndDeleteBoth() async throws {
+        defer { cleanup() }
+        let (file, d) = try staged(count: 1_500)
+        await #expect(throws: AudioTransferError.zoneMissing) { try await upload(file, d, to: .audio) }
+        try await transfer.ensureAudioZone()
+        #expect(await cloud.audioZoneExists(account: account))
+        #expect(await transfer.audioZoneSaves == 1)
+        #expect(try await upload(file, d, to: .audio) == .uploaded)
+        #expect(try await upload(file, d, to: .legacy) == .uploaded)     // the same bytes in both places (a move)
+        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d, .audio)])
+        #expect(try await transfer.probeFully(d.recordingID) == .present(d, .audio))
+        #expect(try await download(d.recordingID, from: .audio).1 == d)
+        #expect(await transfer.calls.map(\.place) == [.audio, .audio, .legacy, .audio])
+        let listed = try await transfer.listAll()
+        #expect(listed.map(\.place) == [.audio, .legacy] && Set(listed.map(\.recordingID)) == [d.recordingID])
+        // The move's last step: only the default zone.
+        try await transfer.deleteLegacy([d.recordingID])
+        #expect(await cloud.audio(account: account, place: .legacy).isEmpty)
+        #expect(await cloud.audio(account: account, place: .audio)[d.recordingID] != nil)
+        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d, .audio)])
+        // A readable blob in the default zone wins over an unreadable one in `Audio`.
+        let (file2, d2) = try staged(count: 900, seed: 7)
+        #expect(try await upload(file2, d2, to: .legacy) == .uploaded)
+        await cloud.injectAudio(account: account, d2, data: Data([1]), created: Date(), place: .audio)
+        await cloud.removeZone(account: account, reason: .encryptedDataReset)
+        await cloud.injectAudio(account: account, d2, data: try Data(contentsOf: file2), created: Date(), place: .legacy)
+        #expect(try await transfer.probe([d2.recordingID]) == [d2.recordingID: .present(d2, .legacy)])
+        await #expect(throws: AudioTransferError.notFound) { try await download(UUID(), from: .audio) }
+        // `delete` empties both places; the zone stays until `deleteAudioZone`.
+        try await transfer.delete([d.recordingID, d2.recordingID])
+        #expect(await cloud.audio(account: account).isEmpty)
+        #expect(await cloud.audioZoneExists(account: account))
+        try await transfer.deleteAudioZone()
+        try await transfer.deleteAudioZone()                               // already gone: done
+        #expect(await !cloud.audioZoneExists(account: account))
+        #expect(await transfer.audioZoneDeletes == 2)
+        // The hook and injected failures name the move's delete.
+        await cloud.failNextAudio(.moveDelete, d.recordingID, with: .networkUnavailable)
+        await #expect(throws: AudioTransferError.networkUnavailable) { try await transfer.deleteLegacy([d.recordingID]) }
+    }
 
     @Test func anUploadIsStoredOnceAndDownloadsByteForByte() async throws {
         defer { cleanup() }
@@ -78,8 +124,8 @@ struct FakeAudioTransferTests {
         try await upload(file, d)
         let missing = UUID()
         let answer = try await transfer.probe([d.recordingID, missing])
-        #expect(answer == [d.recordingID: .present(d), missing: .absent])
-        #expect(try await transfer.probeFully(d.recordingID) == .present(d))
+        #expect(answer == [d.recordingID: .present(d, .legacy), missing: .absent])
+        #expect(try await transfer.probeFully(d.recordingID) == .present(d, .legacy))
         #expect(try await transfer.probeFully(missing) == .absent)
         #expect(await transfer.probes == 3)
         _ = try await transfer.probe((0..<450).map { _ in UUID() })
@@ -95,9 +141,9 @@ struct FakeAudioTransferTests {
         try await upload(file, d)
         await cloud.failProbeAsUnreadable(d.recordingID)
         #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .unreadable])
-        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d)])
+        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d, .legacy)])
         await cloud.failProbeAsUnreadable(d.recordingID)
-        #expect(try await transfer.probeFully(d.recordingID) == .present(d))   // a full fetch reads it
+        #expect(try await transfer.probeFully(d.recordingID) == .present(d, .legacy))   // a full fetch reads it
         #expect(await cloud.audio(account: account)[d.recordingID]?.unreadable == false)
     }
 
@@ -133,8 +179,8 @@ struct FakeAudioTransferTests {
         let (f2, d2) = try staged()
         try await upload(f2, d2)
         let listed = try await transfer.listAll()
-        let expected = [AudioListing(recordingID: d1.recordingID, created: Seeds.Dates.d),
-                        AudioListing(recordingID: d2.recordingID, created: Seeds.Dates.d.addingTimeInterval(3_600))]
+        let expected = [AudioListing(recordingID: d1.recordingID, created: Seeds.Dates.d, place: .legacy),
+                        AudioListing(recordingID: d2.recordingID, created: Seeds.Dates.d.addingTimeInterval(3_600), place: .legacy)]
         #expect(listed == expected.sorted { $0.recordingID.uuidString < $1.recordingID.uuidString })
         #expect(await transfer.listings == 1)
 
@@ -245,7 +291,7 @@ struct FakeAudioTransferTests {
 
         await cloud.failNextAudio(.probe, id, with: .other(code: 7))
         await #expect(throws: AudioTransferError.other(code: 7)) { try await transfer.probe([UUID(), id]) }
-        #expect(try await transfer.probe([id]) == [id: .present(d)])
+        #expect(try await transfer.probe([id]) == [id: .present(d, .legacy)])
 
         await cloud.failNextAudio(.probeFully, id, with: .networkUnavailable)
         await #expect(throws: AudioTransferError.networkUnavailable) { try await transfer.probeFully(id) }
@@ -297,7 +343,7 @@ struct FakeAudioTransferTests {
         await #expect(throws: AudioTransferError.retryable(retryAfter: nil)) { try await upload(file, d) }
         #expect(await cloud.audio(account: account)[d.recordingID]?.descriptor == d)   // stored all the same
         #expect(await transfer.bytesUp == 1_500)
-        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d)])
+        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d, .legacy)])
         #expect(try await upload(file, d) == .alreadyThere(d))
         #expect(await transfer.bytesUp == 1_500)
     }
@@ -312,7 +358,7 @@ struct FakeAudioTransferTests {
         try await transport.deleteZone()
         #expect(await cloud.audio(account: account).count == 1)
         await cloud.removeZone(account: account, reason: .deleted)
-        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d)])
+        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d, .legacy)])
     }
 
     @Test func aPurgeDropsTheBlobs() async throws {
@@ -337,7 +383,7 @@ struct FakeAudioTransferTests {
         await #expect(throws: AudioTransferError.other(code: 14)) { try await upload(file, d) }
         try await transfer.delete([d.recordingID])
         #expect(try await upload(file, d) == .uploaded)
-        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d)])
+        #expect(try await transfer.probe([d.recordingID]) == [d.recordingID: .present(d, .legacy)])
     }
 
     @Test func aCloudBuiltWithAudioAppliesItsZoneRemovals() async throws {
@@ -364,7 +410,7 @@ struct FakeAudioTransferTests {
         await cloud.setAudioHook { op, id in if op == .upload { await gate.hold(id) } }
         let transfer = self.transfer
         let upload = Task {
-            try await transfer.upload(file, descriptor: d, options: Self.automatic, progress: { _ in })
+            try await transfer.upload(file, descriptor: d, to: .legacy, options: Self.automatic, progress: { _ in })
         }
         await gate.waitForArrival()
         #expect(await cloud.audio(account: account)[d.recordingID] != nil)     // stored while the reply is held
@@ -382,7 +428,7 @@ struct FakeAudioTransferTests {
         // Cancelled before: nothing reaches the cloud.
         let early = Task {
             while !Task.isCancelled { await Task.yield() }
-            return try await transfer.upload(file, descriptor: d, options: Self.automatic, progress: { _ in })
+            return try await transfer.upload(file, descriptor: d, to: .legacy, options: Self.automatic, progress: { _ in })
         }
         early.cancel()
         await #expect(throws: AudioTransferError.cancelled) { try await early.value }
@@ -393,7 +439,7 @@ struct FakeAudioTransferTests {
         let gate = HookGate()
         await cloud.setAudioHook { op, id in if op == .upload { await gate.hold(id) } }
         let held = Task {
-            try await transfer.upload(file, descriptor: d, options: Self.automatic, progress: { _ in })
+            try await transfer.upload(file, descriptor: d, to: .legacy, options: Self.automatic, progress: { _ in })
         }
         await gate.waitForArrival()
         held.cancel()
@@ -406,7 +452,7 @@ struct FakeAudioTransferTests {
         let downloadGate = HookGate()
         await cloud.setAudioHook { op, id in if op == .download { await downloadGate.hold(id) } }
         let download = Task {
-            try await transfer.download(d.recordingID, to: to, options: Self.automatic, progress: { _ in })
+            try await transfer.download(d.recordingID, from: .legacy, to: to, options: Self.automatic, progress: { _ in })
         }
         await downloadGate.waitForArrival()
         download.cancel()

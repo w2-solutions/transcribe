@@ -172,6 +172,8 @@ public final class SyncCoordinator {
             // A settled round, and audio landing here (its shared copy may upload now), start a pass.
             addRoundObserver { [weak owner] outcome in if outcome.settled { owner?.roundSettled() } }
             self.audio?.onAudioLanded = { [weak owner] _ in owner?.pump() }
+            // A row reaching the `Audio` zone (an upload, a probe, a move) may let a shared recording's audio go out.
+            self.audio?.onAudioPlaced = { [weak owner] _ in owner?.pump() }
         }
     }
 

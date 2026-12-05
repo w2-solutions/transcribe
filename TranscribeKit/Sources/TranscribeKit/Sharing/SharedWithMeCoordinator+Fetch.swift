@@ -74,8 +74,8 @@ extension SharedWithMeCoordinator {
         var toFetch: [SharedZoneID] = []
         func want(_ zone: SharedZoneID) { if !toFetch.contains(zone) { toFetch.append(zone) } }
 
-        // Only `Share-` zones are senders: any other zone the shared database lists (a tester's `Probe-Audio`, whose
-        // record-level shares a sharing test accepts; `sharing-status.md`, 2026-12-05) is never fetched, probed or removed.
+        // Only `Share-` zones are senders: any other zone the shared database lists (an owner's `Audio` zone, listed once
+        // this account accepted one of its audio shares) is never fetched, probed or removed.
         for deletion in changes.deleted where ShareZoneName.isShareZone(deletion.zone.zoneName) {
             if deletion.reason.removes {
                 do { try removeSender(scope, zone: deletion.zone, reason: deletion.reason.rawValue) } catch {
@@ -451,8 +451,11 @@ extension SharedWithMeCoordinator {
         return .applied(try sharingStore.releaseAudio(copyKey: key))
     }
 
-    /// An `xa.` record: the copy's audio is in iCloud, with its size, sha256 and format; a different sha256 than the
-    /// file here releases the file (the new audio downloads again).
+    /// An `xa.` record (a pointer: the owner's audio share link `url`, with the audio's size, sha256 and format): the
+    /// copy's audio is in iCloud when it has a link. One with no link (an earlier build's `xa.`, an asset and no
+    /// `url`, until the owner rewrites it) says the audio is not in iCloud yet. Only a different sha256 than the file
+    /// here releases the file (the new audio downloads again): a file whose sha256 matches is kept whatever the
+    /// pointer's link or shape.
     func applyAudio(_ r: ShareFetchedRecord, id: UUID, zone: SharedZoneID, scope: SharingScope) throws -> Applied {
         guard r.sv <= ShareCopyRecord.schemaVersion else { return .applied(nil) }
         guard r.contentHash == Self.computedHash(r) else { return .mismatch }
@@ -463,8 +466,9 @@ extension SharedWithMeCoordinator {
         let bytes = r.fields[ShareKey.bytes]?.int ?? 0
         let format = r.fields[ShareKey.format]?.string
         var freed: String?
+        let inCloud = r.fields[ShareKey.url]?.string.flatMap(URL.init(string:)) != nil
         if copy.audioFileName != nil, copy.audioSHA256 != sha { freed = try sharingStore.releaseAudio(copyKey: key) }
-        if !copy.audioInCloud { copy.audioInCloud = true }
+        if copy.audioInCloud != inCloud { copy.audioInCloud = inCloud }
         if copy.audioSHA256 != sha { copy.audioSHA256 = sha }
         if copy.audioBytes != bytes { copy.audioBytes = bytes }
         if copy.audioFormat != format { copy.audioFormat = format }

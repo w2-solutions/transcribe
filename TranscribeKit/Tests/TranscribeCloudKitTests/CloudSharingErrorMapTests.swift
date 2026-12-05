@@ -187,7 +187,7 @@ struct CloudSharingErrorMapTests {
             await #expect(throws: ShareTransportError.noAccount) { try await transport.fetchSharedDatabase(since: nil) }
             await #expect(throws: ShareTransportError.noAccount) { try await transport.fetchSharedZone(shared, since: nil) }
             await #expect(throws: ShareTransportError.noAccount) {
-                try await transport.downloadSharedAudio(shared, recordingID: UUID(), to: file, options: options) { _ in }
+                try await transport.downloadAudioFromOwner(shared, recordingID: UUID(), to: file, options: options) { _ in }
             }
             await #expect(throws: ShareTransportError.noAccount) { try await transport.leaveShare(shared) }
             await #expect(throws: ShareAcceptError.notSignedIn) {

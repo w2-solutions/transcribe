@@ -131,6 +131,9 @@ public final class SharedWithMeCoordinator {
     @ObservationIgnored var audioFailures: [String: Int] = [:]
     @ObservationIgnored var audioRetryAt: [String: Date] = [:]
     @ObservationIgnored var askedDownloads: [String] = []
+    /// The audio share link each copy's download accepted (or found accepted) this launch, so the next download of
+    /// that copy skips the metadata read; a download the server refuses forgets it. Never stored or logged.
+    @ObservationIgnored var acceptedAudioLinks: [String: URL] = [:]
     /// Copies whose shared transcript was opened this launch (`transcriptOpened`): their audio downloads by itself
     /// whatever their age, as audio sync's opened transcripts do.
     @ObservationIgnored var openedCopies: Set<String> = []
@@ -298,7 +301,9 @@ public final class SharedWithMeCoordinator {
         try await accept(try await invitation(forLink: text))
     }
 
-    /// Stop Receiving: leaves the sender's share (`leaveShare`), and on success removes the sender, their copies,
+    /// Stop Receiving: first leaves every record-level audio share of that owner (`leaveAudioShares`, best effort: a
+    /// failure is logged and does not stop the leave; the owner's next pass removes this account from them anyway),
+    /// then leaves the sender's share (`leaveShare`), and on success removes the sender, their copies,
     /// their files and the recipient's own summaries no other copy keeps, as for a deleted zone; the recipient's other
     /// devices see the zone deleted. On failure nothing changes and the error is thrown.
     /// Returns whether a leave was sent: false only when the sender has already gone, before the call or in the fetch
@@ -322,8 +327,15 @@ public final class SharedWithMeCoordinator {
         // this sender (nothing to leave; its own notice says so). Neither sends a leave.
         guard self.scope == scope else { throw ShareTransportError.noAccount }
         guard try sharingStore.sender(scope, ownerKey: ownerKey, zoneName: zoneName) != nil else { return false }
+        do {
+            try await transport.leaveAudioShares(owner: zone)
+        } catch {
+            let e = (error as? ShareTransportError) ?? .other(code: (error as NSError).code)
+            log.error("shared \(zone.logName, privacy: .public): leaving the audio shares failed: \(String(describing: e), privacy: .public)")
+        }
         try await transport.leaveShare(zone)
         acceptedZones[zone] = nil
+        acceptedAudioLinks = acceptedAudioLinks.filter { copy(key: $0.key).map { $0.ownerKey != ownerKey } ?? false }
         log.notice("shared \(zone.logName, privacy: .public): left")
         // The user's own leave is no server signal: no `recentRemoval`, so no "Sam stopped sharing" notice (the views
         // say "You stopped receiving recordings from Sam." themselves; `sharing-ui.md` "Withdrawn").

@@ -173,6 +173,7 @@ extension AudioSync {
         guard !ids.isEmpty else { return effects }
         var rows = audioRows(ids)
         var changed = false
+        var placed: [UUID] = []
         let now = clock.now
 
         for record in saved {
@@ -186,6 +187,7 @@ extension AudioSync {
                     f.marker = .onServer
                     row.audioFacts = f
                     changed = true
+                    if f.place == .audio { placed.append(id) }
                 case .malformed:
                     guard let d = AudioMarker.descriptor(record) else { continue }
                     row.audioFacts = AudioRowFacts(descriptor: d, marker: .onServer, recordingSeen: true, firstSeenAt: now)
@@ -249,15 +251,26 @@ extension AudioSync {
             save()
             revision += 1
         }
+        // The marker of a blob in `Audio` is on the server now: sharing may share it.
+        notePlaced(placed)
         return effects
     }
 
     // MARK: Remove iCloud Copy
 
-    /// Remove iCloud Copy, before deleteZone: deletes the blob of every recording this device knows of (audio rows,
-    /// recordings, `rec.` rows) and every blob the listing finds. Any delete error throws. It ignores `audioMayRun`
-    /// and `removing` (it is the removal). Local files are never touched.
+    /// Remove iCloud Copy, before deleteZone (P): deletes the `Audio` zone (every blob in it and every record-level
+    /// share, which cuts all shared audio), then the default-zone blob of every recording this device knows of (audio
+    /// rows, recordings, `rec.` rows) and every blob the listing finds. Any delete error throws. It ignores
+    /// `audioMayRun` and `removing` (it is the removal). Local files are never touched.
     func removeAllFromICloud() async throws {
+        do {
+            try await dependencies.transfer.deleteAudioZone()
+            audioZoneReady = false
+            log.notice("audio: the Audio zone was deleted: the iCloud copy is being removed")
+        } catch {
+            log.error("audio: deleting the Audio zone failed while removing the iCloud copy: \(Self.describe(error), privacy: .public)")
+            throw error
+        }
         var ids = Set(allAudioRows().map(\.entityID))
         ids.formUnion(((try? context.fetch(FetchDescriptor<Recording>())) ?? []).map(\.id))
         let rec = SyncRecordType.recording.rawValue
@@ -288,8 +301,15 @@ extension AudioSync {
     /// Remove iCloud Copy, after deleteZone: deletes every blob one more listing finds (another device's upload whose
     /// marker was saved after `removeAllFromICloud` listed and before the zone went). Best effort: errors are logged.
     func removeListedAfterZoneDelete() async {
+        // Another device's upload may have made the `Audio` zone again meanwhile.
         do {
-            let ids = try await dependencies.transfer.listAll().map(\.recordingID)
+            try await dependencies.transfer.deleteAudioZone()
+            audioZoneReady = false
+        } catch {
+            log.error("audio: deleting the Audio zone again after removing the iCloud copy failed: \(Self.describe(error), privacy: .public)")
+        }
+        do {
+            let ids = Array(Set(try await dependencies.transfer.listAll().map(\.recordingID)))
             guard !ids.isEmpty else { return }
             try await dependencies.transfer.delete(ids)
             log.notice("audio delete \(ids.count, privacy: .public) af records: uploaded while the iCloud copy was removed")

@@ -24,14 +24,17 @@ struct OwnerFixture {
     let sam: UUID
 
     /// `bSharing` false: B is an owner device that runs no share owner (an older build, as far as sharing goes).
-    /// `aEncoder`: A's audio encoder (shared audio), `CopyAudioEncoder` by default.
-    static func make(bSharing: Bool = true, aEncoder: any AudioEncoding = CopyAudioEncoder()) async throws -> OwnerFixture {
+    /// `aEncoder`: A's audio encoder, `CopyAudioEncoder` by default. `audio`: both devices run audio sync (shared audio
+    /// is the one copy audio sync keeps in the `Audio` zone). `syncAudio`: both devices' Sync audio switch.
+    static func make(bSharing: Bool = true, aEncoder: any AudioEncoding = CopyAudioEncoder(),
+                     audio: Bool = false, syncAudio: Bool = true) async throws -> OwnerFixture {
         let cloud = FakeCloud()
         let clock = TestClock()
         await cloud.setNow { clock.date }
-        let a = try FakeDevice("A", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, encoder: aEncoder,
-                               sharing: true)
-        let b = try FakeDevice("B", cloud: cloud, channel: CaptureChannel.mac, clock: clock, sharing: bSharing)
+        let a = try FakeDevice("A", cloud: cloud, channel: CaptureChannel.iphone, clock: clock, audio: audio,
+                               encoder: aEncoder, sharing: true)
+        let b = try FakeDevice("B", cloud: cloud, channel: CaptureChannel.mac, clock: clock, audio: audio,
+                               sharing: bSharing)
         let r1 = try a.record([SyncVoices.karan(30)])
         clock.advance(60)
         let r2 = try a.record([SyncVoices.liam(31)])
@@ -40,6 +43,8 @@ struct OwnerFixture {
         let work = try a.store.createTag(name: "Work", emoji: nil)
         try a.store.addTag(work, toRecordings: [r1, r2])
         let sam = try a.store.createPerson(label: "Sam", senderName: "Liam")
+        a.settings.syncAudio = syncAudio
+        b.settings.syncAudio = syncAudio
         await a.sync.enable()
         await b.sync.enable()
         await settle([a, b])
@@ -63,17 +68,24 @@ struct OwnerFixture {
         device.sharing.inviteFinished(personID: person, outcome: .saved)
     }
 
-    /// Settles `Library` sync and runs every share owner's passes until no share zone changes.
+    /// Settles `Library` sync and runs every share owner's passes (and audio sync's jobs) until no share zone, audio
+    /// share or blob changes.
     func settleSharing(_ devices: [FakeDevice]? = nil) async {
         let devices = devices ?? self.devices
-        var last: [Int]?
+        var last: [String]?
         for _ in 0..<10 {
             await settle(devices)
+            for d in devices where d.audioOn && d.settings.syncEnabled { await d.audio.drain() }
             for d in devices where d.sharingOn && d.settings.syncEnabled { await d.sharing.drain() }
-            var seqs: [Int] = []
+            var seqs: [String] = []
             for zone in await cloud.shareZoneNames(owner: Self.account) {
-                seqs.append(await cloud.shareZoneSequence(owner: Self.account, zoneName: zone))
+                seqs.append("\(zone) \(await cloud.shareZoneSequence(owner: Self.account, zoneName: zone))")
             }
+            for (id, share) in await cloud.audioShares(owner: Self.account) {
+                seqs.append("as.\(id) \(share.url) \(share.participants.mapValues(\.acceptance.rawValue).sorted { $0.key < $1.key })")
+            }
+            for (id, blob) in await cloud.audio(account: Self.account) { seqs.append("af.\(id) \(blob.descriptor.sha256)") }
+            seqs.sort()
             if seqs == last { return }
             last = seqs
         }
@@ -108,28 +120,6 @@ struct OwnerFixture {
     }
 }
 
-/// `CopyAudioEncoder` that first runs `box.work` on the main actor, once (work that lands while audio is encoded).
-struct HookedEncoder: AudioEncoding {
-    final class Box: @unchecked Sendable {
-        @MainActor var work: (@MainActor () -> Void)?
-    }
-    let box = Box()
-    let inner = CopyAudioEncoder()
-
-    func encode(wav: URL, to destination: URL, recordingID: UUID) async throws -> AudioDescriptor {
-        await MainActor.run {
-            let work = box.work
-            box.work = nil
-            work?()
-        }
-        return try await inner.encode(wav: wav, to: destination, recordingID: recordingID)
-    }
-
-    func describe(_ file: URL, recordingID: UUID) async throws -> AudioDescriptor {
-        try await inner.describe(file, recordingID: recordingID)
-    }
-}
-
 /// Runs `work` on the main actor from a share hook (which runs off it) once, the first time `op` reaches the cloud for
 /// `zone`; later calls (the work's own requests included) pass through.
 func onceOnMain(_ op: FakeCloud.ShareOp, zone: String, _ work: @escaping @MainActor @Sendable () async -> Void)
@@ -150,7 +140,7 @@ extension SyncSuites {
     /// The owner coordinator (`sharing.md` "Decisions: the owner"): copies go only to people who were invited and are
     /// in the share; two owner devices converge on the projection without fighting; a stale device never recreates or
     /// deletes what another wrote; removals nobody here caused wait and are held; quota, a missing zone, a share changed
-    /// outside Transcribe and Stop Sharing in the system UI each stop the writes; shared audio is create-only.
+    /// outside Transcribe and Stop Sharing in the system UI each stop the writes. Shared audio: `ShareOwnerAudioTests`.
     @Suite("Sync: share owner")
     @MainActor
     struct ShareOwnerTests {
@@ -221,7 +211,7 @@ extension SyncSuites {
         }
 
         @Test func aLevelDropLeavesNoTranscriptOnTheServer() async throws {
-            let f = try await F.make()
+            let f = try await F.make(audio: true)
             defer { f.cleanup() }
             try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
             try await f.invite()
@@ -269,13 +259,15 @@ extension SyncSuites {
             // The delete of `shp.` cannot go out (sync sends nothing): the zone stays.
             try f.a.store.deletePerson(id: f.sam)
             let scope = SharingScope(accountHash: F.account, environment: nil)
-            await f.a.sharing.deleteZonesOfRemovedPeople(scope, epoch: f.a.sharing.epoch)
+            await f.a.sharing.deleteZonesOfRemovedPeople(f.a.sharing.removedPeoplesZones(scope), scope: scope,
+                                                         audio: .init(), epoch: f.a.sharing.epoch)
             #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone], "the delete is not acknowledged yet")
             // Flushed and pending, not acknowledged (nothing sent yet): still kept.
             await f.a.sync.flushAndEnqueue()
             let name = SyncRecordID(type: .sharePerson, entityID: f.sam).recordName
             #expect(try f.a.sync.detector.stateRow(named: name)?.pending == .delete)
-            await f.a.sharing.deleteZonesOfRemovedPeople(scope, epoch: f.a.sharing.epoch)
+            await f.a.sharing.deleteZonesOfRemovedPeople(f.a.sharing.removedPeoplesZones(scope), scope: scope,
+                                                         audio: .init(), epoch: f.a.sharing.epoch)
             #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone], "a pending delete keeps the zone")
             await f.settleSharing()
             #expect(await f.cloud.shareZoneNames(owner: F.account).isEmpty)
@@ -294,7 +286,8 @@ extension SyncSuites {
             await f.a.sync.start()
             #expect(f.a.sync.status == .paused(.massDelete))
             let scope = SharingScope(accountHash: F.account, environment: nil)
-            await f.a.sharing.deleteZonesOfRemovedPeople(scope, epoch: f.a.sharing.epoch)
+            await f.a.sharing.deleteZonesOfRemovedPeople(f.a.sharing.removedPeoplesZones(scope), scope: scope,
+                                                         audio: .init(), epoch: f.a.sharing.epoch)
             #expect(await f.cloud.shareZoneNames(owner: F.account) == [f.zone], "held: Restore must still find the zone")
             // Confirmed and acknowledged: the zone goes.
             await f.a.sync.resolveMassDelete(confirm: true)
@@ -407,88 +400,6 @@ extension SyncSuites {
             let all = Set(await f.cloud.shareRecords(owner: F.account, zoneName: f.zone)?.keys.map { $0 } ?? [])
             #expect(all == [FakeCloud.zoneShareName, "info", "zz.later"])
             #expect(await f.cloud.share(owner: F.account, zoneName: f.zone) != nil)
-        }
-
-        // MARK: The sharing test (temporary, `sharing-status.md` 2026-12-05)
-
-        /// The sharing test's names: `SharingProbe.zoneName` and `.pointerName` (pinned in `SharingProbeTests`).
-        static let probeZone = "Probe-Audio"
-        static let probePointer = "probe.pointer"
-        static let probePointerFields: [String: ShareValue] = [
-            ShareKey.senderName: .string("{\"items\":[{\"added\":true,\"method\":\"uid\",\"root\":\"probe.uid.1\"}],\"v\":1}"),
-            ShareKey.contentHash: .string("probe"), ShareKey.writer: .string("probe"), ShareKey.pv: .int(1),
-            ShareKey.sv: .int(1),
-        ]
-
-        /// The sharing test's `probe.pointer` (a `ShareInfo` in the person's zone) is never taken into either owner
-        /// device's cache, rewritten, deleted, counted as contested or held, from a token or from nil; and it makes no
-        /// pass write anything.
-        @Test func theSharingTestPointerIsNeverTouched() async throws {
-            let f = try await F.make()
-            defer { f.cleanup() }
-            try await shareWork(f)
-            await f.cloud.injectShareRecord(owner: F.account, zoneName: f.zone, name: Self.probePointer,
-                                            type: ShareRecordType.info.rawValue, fields: Self.probePointerFields)
-            let seq = await f.sequence()
-            let writes = await f.writes(f.a) + f.writes(f.b)
-            f.clock.advance(11 * 60)
-            await f.settleSharing()
-            #expect(await f.sequence() == seq, "the pointer made no pass write")
-            #expect(await f.writes(f.a) + f.writes(f.b) == writes)
-
-            // The owner's own rename and removal: written and deleted, never the pointer.
-            try f.a.store.rename(id: f.r1, title: "Renamed")
-            try f.a.store.removeTag(f.work, fromRecordings: [f.r2])
-            await f.settleSharing()
-            #expect(await f.names() == ["info", f.xr(f.r1), Self.probePointer])
-            #expect(await f.record(Self.probePointer)?.fields == Self.probePointerFields)
-            #expect(await f.record(Self.probePointer)?.type == ShareRecordType.info.rawValue)
-
-            // B reads the zone again from nil (a complete fetch, the server's truth): still left alone.
-            let scope = SharingScope(accountHash: F.account, environment: nil)
-            try f.b.sharingStore!.updateOwnedZone(scope, zoneName: f.zone) { $0.token = nil }
-            await f.b.relaunch()
-            await f.settleSharing()
-            #expect(await f.record(Self.probePointer)?.fields == Self.probePointerFields)
-            for d in f.devices {
-                let cached = try d.sharingStore!.ownedCopies(scope, zoneName: f.zone).map(\.recordName)
-                #expect(!cached.contains(Self.probePointer), "\(d.name)")
-                #expect(cached.allSatisfy { ShareRecordName($0) != nil }, "\(d.name)")
-                #expect(d.sharing.heldRemovals.isEmpty, "\(d.name)")
-            }
-            #expect(try f.contested(f.a, Self.probePointer) == 0)
-            #expect(try f.contested(f.b, Self.probePointer) == 0)
-
-            // Deleted by the test's clean-up: nothing follows on either device.
-            await f.cloud.injectShareDelete(owner: F.account, zoneName: f.zone, name: Self.probePointer)
-            let afterDelete = await f.sequence()
-            await f.settleSharing()
-            #expect(await f.names() == ["info", f.xr(f.r1)])
-            #expect(await f.sequence() == afterDelete)
-        }
-
-        /// The sharing test's own zone is never a share zone: never listed, swept or deleted by Remove iCloud Copy.
-        @Test func theSharingTestZoneIsNeverListedSweptOrRemoved() async throws {
-            let f = try await F.make(bSharing: false)
-            defer { f.cleanup() }
-            try await shareWork(f)
-            let transport = try #require(f.a.shareTransport)
-            try await transport.ensureZone(Self.probeZone)
-            await f.cloud.injectShareRecord(owner: F.account, zoneName: Self.probeZone, name: "probe.uid.1",
-                                            type: ShareRecordType.audio.rawValue, fields: [ShareKey.sv: .int(1)])
-            #expect(try await transport.listOwnedShareZones().map(\.zoneName) == [f.zone])
-
-            // The sweep, due, long after, with nobody here: the test zone stays (Sam's stays too: on the server).
-            let scope = SharingScope(accountHash: F.account, environment: nil)
-            f.clock.advance(25 * 3600)
-            f.a.settings.shareOwnerLastSweep = nil
-            await f.a.sharing.sweepIfDue(scope, people: [], epoch: f.a.sharing.epoch)
-            #expect(Set(await f.cloud.shareZoneNames(owner: F.account)) == [f.zone, Self.probeZone])
-
-            // Remove iCloud Copy deletes every share zone, and leaves the test zone for the test's own clean-up.
-            try await f.a.sync.disable(removeCloudCopy: true)
-            #expect(await f.cloud.shareZoneNames(owner: F.account) == [Self.probeZone])
-            #expect(await f.cloud.shareRecords(owner: F.account, zoneName: Self.probeZone)?["probe.uid.1"] != nil)
         }
 
         // MARK: Two devices, stale and skewed
@@ -1051,73 +962,6 @@ extension SyncSuites {
 
         // MARK: Audio
 
-        @Test func audioUploadIsCreateOnlyAndAdopted() async throws {
-            let f = try await F.make(bSharing: false)
-            defer { f.cleanup() }
-            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
-            // Not on Wi-Fi: no upload.
-            f.a.conditions.network = .metered
-            try await f.invite()
-            await f.settleSharing()
-            #expect(await f.names() == ["info", f.xr(f.r3)])
-            f.a.conditions.network = .unmetered
-            await f.settleSharing()
-            #expect(await f.names() == ["info", f.xr(f.r3), f.xa(f.r3)])
-            #expect(await f.a.shareTransport?.uploads == 1)
-            let audio = await f.record(f.xa(f.r3))
-            #expect(audio?.fields[ShareKey.bytes] == .int(4))
-            #expect(audio?.fields[ShareKey.audio] == .asset(Data("RIFF".utf8)))
-
-            // Priya: another device's upload lands between A's write and its upload: adopted, not sent again.
-            let priya = try f.a.store.createPerson(label: "Priya", senderName: "Liam")
-            try f.a.store.setShare(personID: priya, target: .recording(f.r3), level: .audio)
-            let priyaZone = ShareZoneName.zoneName(personID: priya)
-            await f.cloud.setShareHook(onceOnMain(.write, zone: priyaZone) {
-                await f.cloud.injectShareRecord(owner: F.account, zoneName: priyaZone, name: f.xa(f.r3), type: "SharedAudio",
-                                                fields: [ShareKey.audio: .asset(Data("RIFF".utf8)), ShareKey.pv: .int(1),
-                                                         ShareKey.contentHash: .string("theirs"),
-                                                         ShareKey.writer: .string("0000111122223333")])
-            })
-            try await f.invite(priya, participant: "priya-account")
-            await f.settleSharing()
-            await f.cloud.setShareHook(nil)
-            #expect(await f.a.shareTransport?.uploads == 1, "adopted")
-            let scope = SharingScope(accountHash: F.account, environment: nil)
-            let row = try f.a.sharingStore!.ownedCopies(scope, zoneName: priyaZone).first { $0.recordName == f.xa(f.r3) }
-            #expect(row?.writer == "0000111122223333")
-            #expect(await f.record(f.xa(f.r3), zone: priyaZone)?.fields[ShareKey.contentHash] == .string("theirs"))
-        }
-
-        @Test func noOwnerDeviceWithTheAudioUploadsNothing() async throws {
-            let f = try await F.make(bSharing: false)
-            defer { f.cleanup() }
-            let r = try #require(f.a.recording(f.r3))
-            let file = f.a.paths.audioURL(fileName: r.audioFileName)
-            let moved = file.appendingPathExtension("away")
-            try FileManager.default.moveItem(at: file, to: moved)
-            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
-            try await f.invite()
-            await f.settleSharing()
-            #expect(await f.names() == ["info", f.xr(f.r3)])
-            try FileManager.default.moveItem(at: moved, to: file)
-            await f.settleSharing()
-            #expect(await f.names() == ["info", f.xr(f.r3), f.xa(f.r3)])
-        }
-
-        @Test func aLevelDropDuringTheEncodeUploadsNothing() async throws {
-            let encoder = HookedEncoder()
-            let f = try await F.make(bSharing: false, aEncoder: encoder)
-            defer { f.cleanup() }
-            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
-            // While r3's audio is encoded for Sam, the owner drops Sam to the transcript level.
-            encoder.box.work = { try? f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .transcript) }
-            try await f.invite()
-            await f.settleSharing()
-            #expect(await f.a.shareTransport?.uploads == 0, "read again after the encode")
-            #expect(await f.names() == ["info", f.xr(f.r3)])
-            #expect(await f.record(f.xr(f.r3))?.fields[ShareKey.level] == .string("transcript"))
-        }
-
         /// Final review: an `xa.` removal nobody here caused, whose recording the person still gets at a lower level,
         /// goes at once and is never held: deleting it removes neither a copy nor the person's own summary, and the
         /// copy's level already says the audio went. This is what a level drop made on another owner device while this
@@ -1125,7 +969,7 @@ extension SyncSuites {
         /// another rule still shares the recording below the audio level. B runs no share owner here, so the drop is
         /// nobody's local intent on A.
         @Test func anAudioOnlyRemovalNobodyHereCausedGoesAtOnce() async throws {
-            let f = try await F.make(bSharing: false)
+            let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
             try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
             try await f.invite()
@@ -1151,7 +995,7 @@ extension SyncSuites {
         /// another device untags Work. Only R's audio is due, and it goes: no "Stop sharing R" prompt for a change that
         /// only takes the audio away.
         @Test func anUntagThatOnlyTakesTheAudioIsNeverHeld() async throws {
-            let f = try await F.make(bSharing: false)
+            let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
             try f.a.store.setShare(personID: f.sam, target: .recording(f.r1), level: .transcript)
             try await shareWork(f, level: .audio)

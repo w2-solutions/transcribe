@@ -16,7 +16,7 @@ struct SharingCopyTests {
         #expect(SharingCopy.level(.audio) == "Audio, transcript and summary")
         #expect(ShareLevel.allCases.map(SharingCopy.levelShort) == ["Summary", "Transcript", "Audio"])
         #expect(SharingCopy.defaultLevel == .transcript)
-        #expect(SharingCopy.audioNote == "Audio is a second copy in your iCloud storage.")
+        #expect(SharingCopy.audioNote == "Audio is kept once in your iCloud, however many people you share it with.")
         #expect(phone.shareWith == "Share with…" && mac.shareWith == "Share With…")
         #expect(SharingCopy.tagShare == "Share…" && SharingCopy.settingsTitle == "Sharing")
     }

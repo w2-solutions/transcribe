@@ -19,9 +19,6 @@ struct TroubleshootingSettingsSection: View {
             SettingsCard {
                 CopyMatchLogRow(showToast: showToast)
                 if env.sync != nil { CopySyncLogRow(showToast: showToast) }
-                // Temporary, testers only (`sharing-status.md`, 2026-12-05): absent in fake-engine and UI-test runs
-                // and without a share transport.
-                if SharingProbeModel.isAvailable(env) { SharingProbeRow() }
             }
         }
     }

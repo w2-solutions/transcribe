@@ -4,8 +4,11 @@ import TranscribeKit
 
 /// Converts between an audio blob's `AudioDescriptor` and its `AudioFile` record (§3.1, decision 1).
 ///
-/// - The record is `af.<recording UUID>` in the private database's **default zone**, which no `CKSyncEngine` and no
-///   database subscription sees, so only `CloudKitAudioTransfer` ever moves it.
+/// - The record is `af.<recording UUID>` in one of two zones of the owner's private database (`AudioPlace`): the custom
+///   zone `Audio` (`.audio`), where uploads go and record-level shares (`as.<UUID>`) are made, or the **default zone**
+///   (`.legacy`), where earlier builds stored it. No `CKSyncEngine` sees either (the engine is scoped to `Library`), so
+///   only `CloudKitAudioTransfer` ever moves them. A participant reads `af.` from the owner's `Audio` zone through
+///   their shared database (the same zone name, the owner's user record name as owner).
 /// - `audio` is a plain `CKAsset` pointing at the caller's staged transfer file, as it is (never copied or
 ///   compressed: AAC does not compress). CloudKit cannot hold an asset in `encryptedValues`; it encrypts asset files
 ///   itself.
@@ -23,22 +26,55 @@ public struct CKAudioCodec: Sendable {
 
     /// Every key but the asset: what a metadata probe asks for.
     public static let metadataKeys: [CKRecord.FieldKey] = [Key.bytes, Key.sha256, Key.format, Key.duration, Key.schema]
+    /// Every key, the asset included: what a participant's download of `af.` asks for.
+    public static let allKeys: [CKRecord.FieldKey] = [Key.audio] + metadataKeys
 
     /// The private database's default zone.
-    static let zoneID = CKRecordZone.ID(zoneName: CKRecordZone.ID.defaultZoneName, ownerName: CKCurrentUserDefaultName)
+    static let defaultZoneID = CKRecordZone.ID(zoneName: CKRecordZone.ID.defaultZoneName, ownerName: CKCurrentUserDefaultName)
+
+    /// The owner's zone of a place: `Audio` or the default zone, owned by the current user.
+    public static func zoneID(_ place: AudioPlace) -> CKRecordZone.ID {
+        switch place {
+        case .audio: CKRecordZone.ID(zoneName: AudioZoneName.zoneName, ownerName: CKCurrentUserDefaultName)
+        case .legacy: defaultZoneID
+        }
+    }
+
+    /// The owner's `Audio` zone as a participant reaches it in their shared database.
+    public static func sharedAudioZoneID(ownerName: String) -> CKRecordZone.ID {
+        CKRecordZone.ID(zoneName: AudioZoneName.zoneName, ownerName: ownerName)
+    }
+
+    /// The place a zone is: `Audio` (any owner: the owner's own, or as a participant reads it) or the owner's default
+    /// zone; nil for any other zone.
+    public static func place(of zoneID: CKRecordZone.ID) -> AudioPlace? {
+        if zoneID.zoneName == AudioZoneName.zoneName { return .audio }
+        if zoneID == Self.defaultZoneID { return .legacy }
+        return nil
+    }
 
     public init() {}
 
     // MARK: Record ids
 
-    /// "af.<UUID>" in the default zone.
-    public func recordID(_ id: UUID) -> CKRecord.ID {
-        CKRecord.ID(recordName: "\(Self.prefix).\(id.uuidString)", zoneID: Self.zoneID)
+    /// "af.<UUID>" in the owner's zone of `place`.
+    public func recordID(_ id: UUID, in place: AudioPlace) -> CKRecord.ID {
+        CKRecord.ID(recordName: "\(Self.prefix).\(id.uuidString)", zoneID: Self.zoneID(place))
     }
 
-    /// The recording id an `AudioFile` record id names; nil for another zone or another kind of name.
+    /// "af.<UUID>" in a zone given whole (the owner's `Audio` zone in a participant's shared database).
+    public func recordID(_ id: UUID, zoneID: CKRecordZone.ID) -> CKRecord.ID {
+        CKRecord.ID(recordName: "\(Self.prefix).\(id.uuidString)", zoneID: zoneID)
+    }
+
+    /// The record-level share of a recording's audio: "as.<UUID>" in the owner's `Audio` zone.
+    public func shareRecordID(_ id: UUID) -> CKRecord.ID {
+        CKRecord.ID(recordName: AudioZoneName.shareName(id), zoneID: Self.zoneID(.audio))
+    }
+
+    /// The recording id an `AudioFile` record id names; nil for a zone that is no place or another kind of name.
     public func recordingID(_ id: CKRecord.ID) -> UUID? {
-        guard id.zoneID == Self.zoneID else { return nil }
+        guard Self.place(of: id.zoneID) != nil else { return nil }
         let name = id.recordName
         let head = Self.prefix + "."
         guard name.hasPrefix(head) else { return nil }
@@ -47,9 +83,9 @@ public struct CKAudioCodec: Sendable {
 
     // MARK: Encode and decode
 
-    /// A new `AudioFile` record (no system fields: saved create-only) whose asset is `file`.
-    public func encode(_ d: AudioDescriptor, file: URL) -> CKRecord {
-        let ck = CKRecord(recordType: Self.recordType, recordID: recordID(d.recordingID))
+    /// A new `AudioFile` record in `place` (no system fields: saved create-only) whose asset is `file`.
+    public func encode(_ d: AudioDescriptor, file: URL, in place: AudioPlace) -> CKRecord {
+        let ck = CKRecord(recordType: Self.recordType, recordID: recordID(d.recordingID, in: place))
         ck[Key.audio] = CKAsset(fileURL: file)
         ck.encryptedValues.setObject(NSNumber(value: d.bytes), forKey: Key.bytes)
         ck.encryptedValues.setObject(d.sha256 as NSString, forKey: Key.sha256)
@@ -59,17 +95,18 @@ public struct CKAudioCodec: Sendable {
         return ck
     }
 
-    /// `.present` when the record is an `AudioFile` of ours and all four scalars read; otherwise `.unreadable`. The
-    /// asset is not looked at (a metadata probe has none).
+    /// `.present` (with the place its zone is) when the record is an `AudioFile` of ours and all four scalars read;
+    /// otherwise `.unreadable`. The asset is not looked at (a metadata probe has none).
     public func decode(_ ck: CKRecord) -> AudioPresence {
         guard ck.recordType == Self.recordType, let id = recordingID(ck.recordID),
+              let place = Self.place(of: ck.recordID.zoneID),
               let bytes = ck.encryptedValues.object(forKey: Key.bytes) as? NSNumber,
               let sha = ck.encryptedValues.object(forKey: Key.sha256) as? String,
               let format = ck.encryptedValues.object(forKey: Key.format) as? String,
               let duration = ck.encryptedValues.object(forKey: Key.duration) as? NSNumber
         else { return .unreadable }
         return .present(AudioDescriptor(recordingID: id, format: AudioFormat(rawValue: format), bytes: bytes.int64Value,
-                                        sha256: sha, duration: duration.doubleValue))
+                                        sha256: sha, duration: duration.doubleValue), place)
     }
 
     // MARK: Errors

@@ -291,7 +291,11 @@ extension SyncSuites {
             }
             #expect(await cloud.zoneExists(account: account))
             #expect(await S.markerIDs(cloud) == Set(ids))
-            #expect(await S.blobIDs(cloud) == Set(ids))
+            // The `Audio` zone goes first (P), so its blobs are gone although the removal failed; the markers, the
+            // zone and the switch stay ("some audio may already have been removed"), and local audio is kept.
+            #expect(await S.blobIDs(cloud).isEmpty)
+            #expect(await !cloud.audioZoneExists(account: account))
+            for id in ids { #expect(a.store.hasLocalAudio(try #require(a.recording(id)))) }
             #expect(a.stateRows().count == rowsBefore)
             #expect(a.settings.syncEnabled)
             #expect(a.audio.summary.wait == .removalFailed)
@@ -344,10 +348,12 @@ extension SyncSuites {
             await cloud.setAudioHook { op, _ in if op == .upload { await hold.wait() } }
             await b.sync.syncNow()
             await waitUntil("B's upload") { await hold.arrived == 1 }
-            // A has not heard of B's recording, and without the index its removal cannot list B's blob.
+            // A has not heard of B's recording, and without the index its removal cannot list B's blob: deleting the
+            // `Audio` zone takes it all the same.
             await cloud.setAudioIndexExists(false)
             try await a.sync.disable(removeCloudCopy: true)
-            #expect(await S.blobIDs(cloud) == [id])
+            #expect(await S.blobIDs(cloud).isEmpty)
+            #expect(await !cloud.audioZoneExists(account: account))
             await hold.release()
             await b.audio.drain()
             await cloud.setAudioHook(nil)
@@ -355,10 +361,11 @@ extension SyncSuites {
             #expect(b.sync.status == .paused(.zoneRemoved))
             #expect(b.stateRows().isEmpty)
             #expect(b.store.hasLocalAudio(try #require(b.recording(id))))
+            #expect(await !cloud.audioZoneExists(account: account), "B never makes the Audio zone again")
         }
 
         /// The other order: B learns of the removal (its fetch meets the deleted zone) while its upload's blob is stored
-        /// but its row is not yet written. The cancelled upload's blob is deleted by B all the same.
+        /// but its row is not yet written. Deleting the `Audio` zone took the blob, and B's abandoned upload leaves nothing.
         @Test func aDeviceLearningOfTheRemovalMidUploadDeletesItsBlob() async throws {
             let (cloud, _, a, b) = try await S.pair()
             defer { a.cleanup(); b.cleanup() }
@@ -371,7 +378,7 @@ extension SyncSuites {
             await waitUntil("B's upload") { await hold.arrived == 1 }
             await cloud.setAudioIndexExists(false)
             try await a.sync.disable(removeCloudCopy: true)
-            #expect(await S.blobIDs(cloud) == [id])
+            #expect(await S.blobIDs(cloud).isEmpty)     // the `Audio` zone went with it
             await b.sync.syncNow()
             #expect(b.sync.status == .paused(.zoneRemoved))
             await cloud.setAudioHook(nil)
@@ -380,6 +387,7 @@ extension SyncSuites {
             #expect(await S.markerIDs(cloud).isEmpty)
             #expect(b.stateRows().isEmpty)
             #expect(b.store.hasLocalAudio(try #require(b.recording(id))))
+            #expect(await !cloud.audioZoneExists(account: account), "B never makes the Audio zone again")
         }
 
         /// B uploads and its marker is acknowledged after A's removal listed the blobs and before A deleted the zone:

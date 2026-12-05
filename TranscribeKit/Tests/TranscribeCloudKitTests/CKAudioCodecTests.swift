@@ -29,13 +29,58 @@ struct CKAudioCodecTests {
 
     @Test func recordIDIsAfInTheDefaultZone() {
         let id = UUID()
-        let recordID = codec.recordID(id)
+        let recordID = codec.recordID(id, in: .legacy)
         #expect(recordID.recordName == "af.\(id.uuidString)")
         #expect(recordID.zoneID == CKRecordZone.default().zoneID)
         #expect(recordID.zoneID != CKRecordCodec.zoneID)
         #expect(codec.recordingID(recordID) == id)
         #expect(CKAudioCodec.recordType == "AudioFile")
         #expect(CKAudioCodec.prefix == "af")
+    }
+
+    /// `af.` is in the owner's `Audio` zone or the default zone by place; a participant reads `Audio` under the
+    /// owner's name; the record-level share is `as.<UUID>` in `Audio`. Each decodes with its place.
+    @Test func zoneIDsByPlace() throws {
+        let id = UUID()
+        let audio = codec.recordID(id, in: .audio)
+        #expect(audio.recordName == "af.\(id.uuidString)")
+        #expect(audio.zoneID == CKRecordZone.ID(zoneName: "Audio", ownerName: CKCurrentUserDefaultName))
+        #expect(CKAudioCodec.zoneID(.audio).zoneName == "Audio")
+        #expect(CKAudioCodec.zoneID(.legacy) == CKRecordZone.default().zoneID)
+        #expect(codec.recordID(id, in: .legacy).zoneID == CKRecordZone.default().zoneID)
+        #expect(CKAudioCodec.place(of: audio.zoneID) == .audio)
+        #expect(CKAudioCodec.place(of: CKRecordZone.default().zoneID) == .legacy)
+        #expect(CKAudioCodec.place(of: CKRecordCodec.zoneID) == nil)
+        #expect(codec.recordingID(audio) == id)
+        // As a participant reaches it: the owner's `Audio` zone in the shared database.
+        let shared = CKAudioCodec.sharedAudioZoneID(ownerName: "_owner")
+        #expect(shared == CKRecordZone.ID(zoneName: "Audio", ownerName: "_owner"))
+        #expect(CKAudioCodec.place(of: shared) == .audio)
+        #expect(codec.recordingID(codec.recordID(id, zoneID: shared)) == id)
+        // The share: `as.<UUID>` in `Audio`; its name names no blob.
+        let share = codec.shareRecordID(id)
+        #expect(share.recordName == "as.\(id.uuidString)" && share.zoneID == audio.zoneID)
+        #expect(codec.recordingID(share) == nil)
+        #expect(AudioZoneName.recordingID(shareName: share.recordName) == id)
+        #expect(AudioZoneName.recordingID(shareName: "as.\(id.uuidString.lowercased())") == nil)
+        #expect(!ShareZoneName.isShareZone("Audio"))
+        // A blob in each place decodes with that place.
+        let file = try stagedFile()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        for place in AudioPlace.allCases {
+            let ck = codec.encode(descriptor, file: file, in: place)
+            #expect(ck.recordID == codec.recordID(descriptor.recordingID, in: place))
+            #expect(codec.decode(try overTheWire(ck)) == .present(descriptor, place))
+        }
+        let fromOwner = CKRecord(recordType: CKAudioCodec.recordType,
+                                 recordID: codec.recordID(descriptor.recordingID, zoneID: shared))
+        for (key, value) in [("bytes", NSNumber(value: descriptor.bytes)), ("duration", NSNumber(value: descriptor.duration))] {
+            fromOwner.encryptedValues[key] = value
+        }
+        fromOwner.encryptedValues["sha256"] = descriptor.sha256 as NSString
+        fromOwner.encryptedValues["format"] = descriptor.format.rawValue as NSString
+        #expect(codec.decode(fromOwner) == .present(descriptor, .audio))
+        #expect(CKAudioCodec.allKeys == ["audio", "bytes", "sha256", "format", "duration", "sv"])
     }
 
     @Test func anotherZoneOrAForeignNameHasNoRecordingID() {
@@ -53,9 +98,9 @@ struct CKAudioCodecTests {
         let bytes = Data((0 ..< 4_096).map { UInt8($0 % 251) })
         let file = try stagedFile(bytes)
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let ck = codec.encode(descriptor, file: file)
+        let ck = codec.encode(descriptor, file: file, in: .legacy)
         #expect(ck.recordType == "AudioFile")
-        #expect(ck.recordID == codec.recordID(descriptor.recordingID))
+        #expect(ck.recordID == codec.recordID(descriptor.recordingID, in: .legacy))
         #expect(ck.recordChangeTag == nil)                    // new: saved create-only
         // The asset is the staged file itself: not copied, not compressed.
         let asset = try #require(ck[CKAudioCodec.Key.audio] as? CKAsset)
@@ -74,42 +119,42 @@ struct CKAudioCodecTests {
     @Test func aRoundTripThroughTheArchiveDecodesPresent() throws {
         let file = try stagedFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let back = try overTheWire(codec.encode(descriptor, file: file))
-        #expect(codec.decode(back) == .present(descriptor))
+        let back = try overTheWire(codec.encode(descriptor, file: file, in: .legacy))
+        #expect(codec.decode(back) == .present(descriptor, .legacy))
         // An exact whole number of bytes and a fractional duration keep their kinds.
         let d2 = AudioDescriptor(recordingID: UUID(), format: AudioFormat(rawValue: "opus/48000/2"), bytes: 4,
                                  sha256: "00", duration: 2)
-        #expect(codec.decode(try overTheWire(codec.encode(d2, file: file))) == .present(d2))
+        #expect(codec.decode(try overTheWire(codec.encode(d2, file: file, in: .legacy))) == .present(d2, .legacy))
     }
 
     @Test func aMissingOrMistypedEncryptedFieldIsUnreadable() throws {
         let file = try stagedFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         for key in [CKAudioCodec.Key.bytes, CKAudioCodec.Key.sha256, CKAudioCodec.Key.format, CKAudioCodec.Key.duration] {
-            let ck = codec.encode(descriptor, file: file)
+            let ck = codec.encode(descriptor, file: file, in: .legacy)
             ck.encryptedValues.setObject(nil, forKey: key)
             #expect(codec.decode(ck) == .unreadable, "without \(key)")
         }
-        let mistyped = codec.encode(descriptor, file: file)
+        let mistyped = codec.encode(descriptor, file: file, in: .legacy)
         mistyped.encryptedValues.setObject(NSNumber(value: 1), forKey: CKAudioCodec.Key.sha256)
         #expect(codec.decode(mistyped) == .unreadable)
         // A plain copy of a field (an encrypted one could not be read) does not count.
-        let plain = codec.encode(descriptor, file: file)
+        let plain = codec.encode(descriptor, file: file, in: .legacy)
         plain.encryptedValues.setObject(nil, forKey: CKAudioCodec.Key.bytes)
         plain[CKAudioCodec.Key.bytes] = NSNumber(value: descriptor.bytes)
         #expect(codec.decode(plain) == .unreadable)
         // Another record type under the same name is not a blob.
-        let other = CKRecord(recordType: "Recording", recordID: codec.recordID(descriptor.recordingID))
+        let other = CKRecord(recordType: "Recording", recordID: codec.recordID(descriptor.recordingID, in: .legacy))
         #expect(codec.decode(other) == .unreadable)
     }
 
     @Test func aMetadataProbeWithoutTheAssetAndANewerSchemaStillDecode() throws {
         let file = try stagedFile()
         defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-        let ck = codec.encode(descriptor, file: file)
+        let ck = codec.encode(descriptor, file: file, in: .legacy)
         ck[CKAudioCodec.Key.audio] = nil                       // desiredKeys left the asset out
         ck[CKAudioCodec.Key.schema] = NSNumber(value: 2)
-        #expect(codec.decode(try overTheWire(ck)) == .present(descriptor))
+        #expect(codec.decode(try overTheWire(ck)) == .present(descriptor, .legacy))
     }
 
     @Test func cloudKitErrorsMapToAudioTransferErrors() {
@@ -144,8 +189,8 @@ struct CKAudioCodecTests {
     }
 
     @Test func aPartialFailureReportsItsItemsError() {
-        let id = CKAudioCodec().recordID(UUID())
-        let other = CKAudioCodec().recordID(UUID())
+        let id = CKAudioCodec().recordID(UUID(), in: .legacy)
+        let other = CKAudioCodec().recordID(UUID(), in: .legacy)
         let partial = CKError(.partialFailure, userInfo: [
             CKPartialErrorsByItemIDKey: [id: CKError(.quotaExceeded) as NSError, other: CKError(.batchRequestFailed) as NSError],
         ])
