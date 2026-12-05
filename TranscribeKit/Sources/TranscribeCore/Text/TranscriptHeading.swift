@@ -15,6 +15,12 @@ public enum TranscriptHeading {
         autoTitle ?? dateTitle
     }
 
+    /// What an empty field leaves, for the title field's VoiceOver hint and the Rename alert's message: the automatic
+    /// title when there is one, else the date (an empty field clears the typed title only).
+    public static func emptyFieldNote(autoTitle: String?) -> String {
+        autoTitle == nil ? "Leave it empty to show the date" : "Leave it empty to use the automatic title"
+    }
+
     /// "Wed 18 Nov · 2:29 pm · 12:48" under a typed or automatic title; the length alone under the date, which is the
     /// heading already.
     public static func subtitle(typedTitle: String?, autoTitle: String?, dateTitle: String, length: String) -> String {

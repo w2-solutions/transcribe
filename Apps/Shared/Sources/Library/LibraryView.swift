@@ -60,7 +60,15 @@ struct LibraryView: View {
     /// `entryID`: the row that asked (in the grouped view a recording has a row in each of its tags' sections), so the
     /// confirmation points at the row the user swiped, which is on screen.
     private struct PendingDelete: Identifiable { let id: UUID; let entryID: String }
-    private struct Renaming: Identifiable { let id: UUID; var title: String }
+    /// The Rename alert's state: the typed title, and what an empty field leaves (the automatic title, else the date)
+    /// as the field's placeholder and in its message (`summaries.md` "Titles").
+    private struct Renaming: Identifiable {
+        let id: UUID
+        var title: String
+        let autoTitle: String?
+        let dateTitle: String
+        var placeholder: String { TranscriptHeading.placeholder(autoTitle: autoTitle, dateTitle: dateTitle) }
+    }
     private struct LibraryAlert: Identifiable { let id = UUID(); let title: String; let message: String }
     private struct TagPickerRequest: Identifiable {
         let mode: TagPicker.Mode
@@ -222,14 +230,15 @@ struct LibraryView: View {
         sheets(searchUpkeep(content))
             .alert("Rename recording",
                    isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-                TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
+                TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }),
+                          prompt: Text(renaming?.placeholder ?? "Title"))
                     .inputCapitalization(.sentences)
                     .accessibilityIdentifier(AX.Transcript.Menu.renameField)
                 Button("Save") { saveRename() }
                     .accessibilityIdentifier(AX.Transcript.Menu.renameSave)
                 Button("Cancel", role: .cancel) { renaming = nil }
             } message: {
-                Text("Leave it empty to show the date.")
+                Text(TranscriptHeading.emptyFieldNote(autoTitle: renaming?.autoTitle) + ".")
             }
             .alert(alert?.title ?? "", isPresented: Binding(get: { alert != nil }, set: { if !$0 { alert = nil } }),
                    presenting: alert) { _ in
@@ -915,7 +924,8 @@ struct LibraryView: View {
     /// has no title) or a transcript that never appears.
     private func rename(_ recording: Recording) {
         let id = recording.id
-        let fallback = Renaming(id: id, title: recording.title ?? "")
+        let fallback = Renaming(id: id, title: recording.title ?? "", autoTitle: recording.autoTitle,
+                                dateTitle: DisplayFormat.cardDate(recording.createdAt))
         guard recording.stage != .capturing else { renaming = fallback; return }
         router.showTranscript(id)
         Task { @MainActor in

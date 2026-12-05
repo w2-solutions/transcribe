@@ -51,7 +51,15 @@ struct MacRecordingList: View {
     /// The list holds keyboard focus after a click on a row, so ⌫ and the arrow keys act on the selection.
     @FocusState private var listFocused: Bool
 
-    private struct Renaming: Identifiable { let id: UUID; var title: String }
+    /// The Rename alert's state: the typed title, and what an empty field leaves (the automatic title, else the date)
+    /// as the field's placeholder and in its message (`summaries.md` "Titles").
+    private struct Renaming: Identifiable {
+        let id: UUID
+        var title: String
+        let autoTitle: String?
+        let dateTitle: String
+        var placeholder: String { TranscriptHeading.placeholder(autoTitle: autoTitle, dateTitle: dateTitle) }
+    }
 
     /// One displayed row: grouped view shows a recording once under each of its tags.
     private struct DisplayRow: Identifiable {
@@ -223,13 +231,14 @@ struct MacRecordingList: View {
         }
         .shareWithSheet($shareRequest)
         .alert("Rename recording", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }))
+            TextField("Title", text: Binding(get: { renaming?.title ?? "" }, set: { renaming?.title = $0 }),
+                          prompt: Text(renaming?.placeholder ?? "Title"))
                 .accessibilityIdentifier(AX.Transcript.Menu.renameField)
             Button("Save") { saveRename() }
                 .accessibilityIdentifier(AX.Transcript.Menu.renameSave)
             Button("Cancel", role: .cancel) { renaming = nil }
         } message: {
-            Text("Leave it empty to show the date.")
+            Text(TranscriptHeading.emptyFieldNote(autoTitle: renaming?.autoTitle) + ".")
         }
         .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) {}
@@ -619,7 +628,8 @@ struct MacRecordingList: View {
         // Return or Esc in the title gives the keyboard focus back to this list (MacRootView).
         selection.renameFromList = id
         if TranscriptCommands.requestRename(recordingID: id) { return }
-        let fallback = Renaming(id: id, title: recording.title ?? "")
+        let fallback = Renaming(id: id, title: recording.title ?? "", autoTitle: recording.autoTitle,
+                                dateTitle: DisplayFormat.cardDate(recording.createdAt))
         guard recording.stage != .capturing else { selection.renameFromList = nil; renaming = fallback; return }
         selection.recording = id
         Task { @MainActor in

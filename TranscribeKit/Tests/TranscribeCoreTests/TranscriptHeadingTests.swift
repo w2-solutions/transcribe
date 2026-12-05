@@ -36,4 +36,11 @@ struct TranscriptHeadingTests {
         #expect(TranscriptHeading.placeholder(autoTitle: "Launch plan", dateTitle: Self.date) == "Launch plan")
         #expect(TranscriptHeading.placeholder(autoTitle: nil, dateTitle: Self.date) == Self.date)
     }
+
+    /// The Rename alert and the field's hint say what an empty field leaves: the automatic title when there is one
+    /// (final review: the alert said "the date" for a recording with an automatic title).
+    @Test func theEmptyFieldNoteNamesWhatAnEmptyFieldLeaves() {
+        #expect(TranscriptHeading.emptyFieldNote(autoTitle: "Launch plan") == "Leave it empty to use the automatic title")
+        #expect(TranscriptHeading.emptyFieldNote(autoTitle: nil) == "Leave it empty to show the date")
+    }
 }

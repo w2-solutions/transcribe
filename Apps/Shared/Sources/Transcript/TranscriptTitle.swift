@@ -118,8 +118,8 @@ struct TranscriptTitle: View {
     /// automatic title" when there is one); otherwise that a tap renames (saying first when the title is automatic).
     private var hint: String {
         if focused {
-            return autoTitle == nil ? "Leave it empty to show the date"
-                : "\(Self.automaticTitle). Leave it empty to use the automatic title"
+            let note = TranscriptHeading.emptyFieldNote(autoTitle: autoTitle)
+            return autoTitle == nil ? note : "\(Self.automaticTitle). \(note)"
         }
         return isAuto ? "\(Self.automaticTitle). Renames the recording" : "Renames the recording"
     }
