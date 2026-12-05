@@ -114,8 +114,8 @@ extension ShareOwnerCoordinator {
     }
 
     /// The audio step (`one-copy` design, section 2 C to L, and K every pass). `projections` are every person's;
-    /// `ready` the people whose zone this pass writes to; `leaving` the recordings whose pointer delete goes now, by
-    /// person; `sweep` reads every share from nil and deletes those whose blob is gone.
+    /// `ready` the people whose zone this pass writes to; `leaving` the recordings whose pointer delete the removal
+    /// rules let go, by person (for a zone not written to, the delete waits but the place on the share goes); `sweep` reads every share from nil and deletes those whose blob is gone.
     func reconcileAudio(_ projections: [ShareZoneProjection], ready: Set<UUID>, leaving: [UUID: Set<UUID>],
                         scope: SharingScope, sweep: Bool, mustRead: Bool, epoch e: Int) async -> AudioStep {
         resetAudioMemoryIfNeeded(scope)
@@ -319,6 +319,7 @@ extension ShareOwnerCoordinator {
                 sets.keep[r, default: []].insert(id)
                 if ready.contains(p.personID) { sets.add[r, default: []].insert(id) }
             }
+            // A live pointer keeps its place while its delete does not go (held, kept, waiting, or its removal not due).
             for r in live.keys where leaving[p.personID]?.contains(r) != true { sets.keep[r, default: []].insert(id) }
         }
         return sets

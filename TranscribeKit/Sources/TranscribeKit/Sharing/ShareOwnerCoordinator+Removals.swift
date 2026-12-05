@@ -92,6 +92,50 @@ extension ShareOwnerCoordinator {
         return go + local
     }
 
+    /// For a zone this pass does not write to (paused for a full iCloud, its fetch failed): the recordings whose `xa.`
+    /// delete `removalsToSend` would let go now, from the zone's cache, starting no timer and holding nothing. Their
+    /// person leaves those audio shares now and the pointer delete waits for the zone: less access, never more. A
+    /// removal that is kept, held, waiting for the owner's answer, nobody here caused, or that the brake would hold
+    /// keeps its place.
+    func audioRemovalsThatWouldGo(_ projection: ShareZoneProjection, scope: SharingScope,
+                                  isLocal: (UUID) -> Bool) -> Set<UUID> {
+        let zone = projection.zoneName, person = projection.personID, prefix = zone + "|", now = clock.now
+        let cache = copies(scope, zone)
+        let keptNames = kept[person] ?? [], confirmedNames = confirmed[person] ?? []
+        let waiting = waitingLocal[person] ?? []
+        var pending: [ShareRemoval] = []
+        var go: [ShareRemoval] = []
+        for var removal in ShareOwnerDiff.plan(projection, copies: cache, isLocal: isLocal).removals
+        where !keptNames.contains(removal.name) {
+            if confirmedNames.contains(removal.name) {
+                removal.contested = false
+                go.append(removal)
+            } else {
+                if waiting.contains(removal.name) { removal.local = true }
+                pending.append(removal)
+            }
+        }
+        if held[person] == nil {
+            let local = pending.filter(\.goesNow)
+            let wouldHold = pending.contains { r in
+                !r.goesNow && removalDueSince[prefix + r.name.name].map { now.timeIntervalSince($0) >= Self.remoteRemovalWait } == true
+            }
+            let localRecordings = Set(local.compactMap { r -> UUID? in
+                guard r.local, case .recording(let id) = r.name else { return nil }
+                return id
+            })
+            let liveCopies = cache.filter { !$0.value.tombstone && $0.key.hasPrefix("xr.") }.count
+            let brake = localRecordings.count > Self.brakeMinimum
+                && Double(localRecordings.count) > Self.brakeFraction * Double(liveCopies)
+            if !wouldHold, !brake { go += local }
+        }
+        return Set(go.compactMap { r -> UUID? in
+            guard case .audio(let id) = r.name,
+                  !r.contested || (cache[r.name.name]?.contested ?? 0) < Self.contestedCap else { return nil }
+            return id
+        })
+    }
+
     // MARK: Removed people
 
     /// The zones of people no longer here whose `shp.` delete has been acknowledged (no state row left; a held or

@@ -192,11 +192,15 @@ extension ShareOwnerCoordinator {
         }
         guard alive(e) else { return }
         // 2. Shared audio: who is on each recording's audio share (removals before adds), and the pointers that follow.
+        // Who leaves which audio share: the pointer deletes the removal rules let go, for every zone, written to or
+        // not. A zone this pass does not write to (paused, a failed fetch or write) still loses those places now; its
+        // pointer deletes wait for the zone (review: lowering a level while a zone is paused must still cut the audio).
         let ready = Set(sends.keys).subtracting(stopped)
         var leaving: [UUID: Set<UUID>] = [:]
-        for person in ready {
-            let ids = Set(sends[person]?.audioDeletes.compactMap(\.recordingID) ?? [])
-            if !ids.isEmpty { leaving[person] = ids }
+        for projection in projections {
+            let ids = sends[projection.personID].map { Set($0.audioDeletes.compactMap(\.recordingID)) }
+                ?? audioRemovalsThatWouldGo(projection, scope: scope, isLocal: isLocal)
+            if !ids.isEmpty { leaving[projection.personID] = ids }
         }
         let removed = removedPeoplesZones(scope)
         let audio = await reconcileAudio(projections, ready: ready, leaving: leaving, scope: scope, sweep: sweep,

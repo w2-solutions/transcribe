@@ -32,6 +32,22 @@ extension OwnerFixture {
         try await invite(id, participant: account)
         return id
     }
+
+    /// Sam's zone paused for a full iCloud, as a refused write leaves it.
+    func pauseForQuota() throws {
+        let scope = try #require(a.sharing.scope)
+        try a.sharing.sharingStore.updateOwnedZone(scope, zoneName: zone) {
+            $0.quotaBlockedUntil = clock.date.addingTimeInterval(AudioPolicy.quotaRetry)
+        }
+    }
+
+    /// Ordinary rounds on both devices and A's passes, never Sync Now (which ends a quota pause).
+    func quietRounds(_ count: Int = 3) async {
+        for _ in 0..<count {
+            for d in devices { await d.sync.sync(fullScan: false) }
+            await a.sharing.drain()
+        }
+    }
 }
 
 /// Watches every share request the fake cloud answers and records each moment the privacy line was crossed:
@@ -268,6 +284,141 @@ extension SyncSuites {
             await f.settleSharing()
             #expect(await f.pointer(f.r3) == nil)
             #expect(await f.audioShare(f.r3) == nil)
+            #expect(watch.found.isEmpty, "\(watch.found)")
+        }
+
+        /// Review: a level drop whose write meets a full iCloud (the zone pauses in that pass) still takes Sam off the
+        /// audio share at once; the pointer delete waits for the zone, and goes once the pause ends.
+        @Test func levelDropWhileQuotaPausedStillCutsTheAudio() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            #expect(await f.onShare(f.r3) == [F.recipient])
+            let watch = await PrivacyWatch(f, people: [F.recipient: f.sam])
+
+            await f.cloud.failNextShare(.write, with: .quotaExceeded)
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .transcript)
+            await f.quietRounds()
+            #expect(f.a.sharing.isQuotaPaused(personID: f.sam))
+            #expect(await f.onShare(f.r3).isEmpty, "off the share while the zone is paused")
+            #expect(await f.pointer(f.r3) != nil, "the pointer delete waits for the zone")
+
+            await f.a.sync.syncNow()   // ends the pause
+            await f.settleSharing()
+            #expect(await f.pointer(f.r3) == nil)
+            #expect(await f.audioShare(f.r3) == nil)
+            #expect(watch.found.isEmpty, "\(watch.found)")
+        }
+
+        /// Review: an untag here while the zone is paused takes Sam off that recording's audio share at once; an untag
+        /// nobody here caused keeps its place (it would wait, then be held), even past the 10 minutes.
+        @Test func untagWhileQuotaPausedStillCutsTheAudio() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            #expect(await f.onShare(f.r1) == [F.recipient])
+            #expect(await f.onShare(f.r2) == [F.recipient])
+            let watch = await PrivacyWatch(f, people: [F.recipient: f.sam])
+
+            try f.pauseForQuota()
+            try f.a.store.removeTag(f.work, fromRecording: f.r2)
+            try f.b.store.removeTag(f.work, fromRecording: f.r1)
+            await f.quietRounds()
+            f.clock.advance(11 * 60)
+            await f.quietRounds()
+            #expect(f.a.sharing.isQuotaPaused(personID: f.sam))
+            #expect(await f.onShare(f.r2).isEmpty, "the owner's own untag cuts the audio")
+            #expect(await f.pointer(f.r2) != nil, "its pointer waits for the zone")
+            #expect(await f.onShare(f.r1) == [F.recipient], "an untag nobody here caused keeps access")
+            #expect(await f.pointer(f.r1) != nil)
+            #expect(watch.found.isEmpty, "\(watch.found)")
+        }
+
+        /// Review: the rule removed here while the zone is paused takes Sam off every audio share it gave.
+        @Test func ruleRemovedWhileQuotaPausedStillCutsTheAudio() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            let watch = await PrivacyWatch(f, people: [F.recipient: f.sam])
+
+            try f.pauseForQuota()
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: nil)
+            await f.quietRounds()
+            for id in [f.r1, f.r2] {
+                #expect(await f.onShare(id).isEmpty)
+                #expect(await f.pointer(id) != nil, "the pointer delete waits for the zone")
+            }
+
+            await f.a.sync.syncNow()
+            await f.settleSharing()
+            for id in [f.r1, f.r2] {
+                #expect(await f.pointer(id) == nil)
+                #expect(await f.audioShare(id) == nil)
+            }
+            #expect(watch.found.isEmpty, "\(watch.found)")
+        }
+
+        /// Review: a held removal keeps access while the zone is paused; once the owner confirms it, Sam leaves the
+        /// audio share at once and the pointer delete waits for the zone.
+        @Test func heldRemovalWhileQuotaPausedKeepsAccessUntilConfirmed() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            let watch = await PrivacyWatch(f, people: [F.recipient: f.sam])
+            try f.b.store.setShare(personID: f.sam, target: .recording(f.r3), level: nil)
+            await f.settleSharing()
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(f.a.sharing.heldRemovals == [f.sam: [f.r3]])
+
+            try f.pauseForQuota()
+            await f.quietRounds()
+            #expect(await f.onShare(f.r3) == [F.recipient], "held: access kept")
+            #expect(await f.pointer(f.r3) != nil)
+
+            f.a.sharing.confirmRemovals(personID: f.sam)
+            await f.quietRounds()
+            #expect(f.a.sharing.isQuotaPaused(personID: f.sam))
+            #expect(await f.onShare(f.r3).isEmpty, "confirmed: off the share at once")
+            #expect(await f.pointer(f.r3) != nil, "the pointer delete waits for the zone")
+
+            await f.a.sync.syncNow()
+            await f.settleSharing()
+            #expect(await f.pointer(f.r3) == nil)
+            #expect(await f.audioShare(f.r3) == nil)
+            #expect(watch.found.isEmpty, "\(watch.found)")
+        }
+
+        /// Review: the pass whose fetch of Sam's zone fails still takes Sam off the audio share after a level drop (the
+        /// removal rests on the zone's cache), before any later fetch of the zone; the pointer delete goes in a later
+        /// pass. (A failed request reaches no hook, so the first fetch the log shows is the next pass's.)
+        @Test func levelDropInAPassWhoseZoneFetchFailsStillCutsTheAudio() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            let taken = await f.cloud.shareFailuresTaken
+            let watch = await PrivacyWatch(f, people: [F.recipient: f.sam])
+
+            await f.cloud.failNextShare(.fetchOwned, with: .other(code: 1))
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .transcript)
+            await f.settleSharing()
+            #expect(await f.cloud.shareFailuresTaken == taken + 1, "one pass's fetch failed")
+            #expect(await f.pointer(f.r3) == nil)
+            #expect(await f.audioShare(f.r3) == nil)
+            let log = watch.log
+            let removal = try #require(log.firstIndex(of: "setAudioParticipants Audio"))
+            let fetch = try #require(log.firstIndex(of: "fetchOwned \(f.zone)"))
+            #expect(removal < fetch, "the removal came in the pass whose fetch failed")
             #expect(watch.found.isEmpty, "\(watch.found)")
         }
 
