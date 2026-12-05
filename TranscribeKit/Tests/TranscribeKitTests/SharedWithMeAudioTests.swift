@@ -191,10 +191,10 @@ extension SyncSuites {
             #expect(await f.s.recipientTransport!.downloads == downloads, "the kept file is not downloaded again")
         }
 
-        /// The owner's share of a recording is deleted and made again (a rebuild: a new link). The pointer's link and
-        /// content hash change, its sha256 does not: the file here is kept, nothing downloads again. The other copy,
-        /// not yet here, accepts the new share and downloads.
-        @Test func aNewURLWithTheSameSha256KeepsTheFile() async throws {
+        /// The owner's share of a recording is deleted and made again (a rebuild). Its link is the same (`CKShare.URL`
+        /// is stable per root record), so the pointer does not change: the file here is kept, nothing downloads again.
+        /// The other copy, not yet here, accepts the new share (Sam pending on it) and downloads.
+        @Test func aRebuiltShareKeepsItsLinkAndTheFile() async throws {
             let f = try await F.make(level: .audio, accept: false)
             defer { f.cleanup() }
             f.s.conditions.network = .metered
@@ -206,13 +206,15 @@ extension SyncSuites {
             let kept = try #require(f.file(f.s, f.o.r1))
             let downloads = await f.s.recipientTransport!.downloads
             let oldLinks = [await f.o.audioShare(f.o.r1)?.url, await f.o.audioShare(f.o.r2)?.url]
+            let oldPointer = try #require(await f.o.pointer(f.o.r1))
 
             let owner = try #require(f.o.a.shareTransport)
             for id in [f.o.r1, f.o.r2] { try await owner.deleteAudioShare(id) }
             await f.ownerPasses()
             let newLinks = [await f.o.audioShare(f.o.r1)?.url, await f.o.audioShare(f.o.r2)?.url]
-            #expect(newLinks.allSatisfy { $0 != nil } && Set(newLinks).isDisjoint(with: Set(oldLinks)))
-            #expect(await f.o.pointer(f.o.r1)?.fields[ShareKey.url] == .string(try #require(newLinks[0]).absoluteString))
+            #expect(newLinks.allSatisfy { $0 != nil } && newLinks == oldLinks, "the same link")
+            #expect(await f.o.pointer(f.o.r1)?.fields == oldPointer.fields, "the pointer did not change")
+            #expect(await f.samOnShare(f.o.r2) == .pending)
 
             await f.fetch([f.s])
             #expect(f.file(f.s, f.o.r1) == kept && FileManager.default.fileExists(atPath: kept.path))
@@ -224,6 +226,34 @@ extension SyncSuites {
             #expect(f.file(f.s, f.o.r2) != nil)
             #expect(await f.samOnShare(f.o.r2) == .accepted, "the new share accepted")
             #expect(f.file(f.s, f.o.r1) == kept)
+        }
+
+        /// Review: Sam's place on a share is pending again under the same link (the share rebuilt; the same with Sam
+        /// removed and added again), while this device remembers that link as accepted. New audio comes: the download
+        /// finds no place, the device accepts again and tries once more at once, and the audio arrives with no backoff.
+        @Test func aPlacePendingAgainUnderTheSameLinkIsAcceptedAgainAtOnce() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            try await f.accept(on: f.s)
+            await f.pointersAfterAccept([f.s])
+            #expect(f.file(f.s, f.o.r1) != nil, "downloaded, its link remembered as accepted")
+            let link = await f.o.audioShare(f.o.r1)?.url
+            let k1 = try #require(f.copy(f.s, f.o.r1)).key
+
+            let owner = try #require(f.o.a.shareTransport)
+            try await owner.deleteAudioShare(f.o.r1)
+            await f.ownerPasses()
+            #expect(await f.o.audioShare(f.o.r1)?.url == link)
+            #expect(await f.samOnShare(f.o.r1) == .pending, "pending again under the same link")
+
+            let accepts = await f.s.recipientTransport!.audioShareAccepts
+            try await f.replaceAudio(f.o.r1, with: Data("newer audio".utf8))
+            await f.fetch([f.s])
+            #expect(try Data(contentsOf: try #require(f.file(f.s, f.o.r1))) == Data("newer audio".utf8))
+            #expect(await f.samOnShare(f.o.r1) == .accepted)
+            #expect(await f.s.recipientTransport!.audioShareAccepts == accepts + 1, "accepted again")
+            #expect(f.s.shared.audioState(copyKey: k1) != .failed)
+            #expect(f.s.shared.audioRetryAt[k1] == nil, "no backoff")
         }
 
         /// Stop Receiving leaves every audio share of that owner first, then the zone share. The owner's pass then

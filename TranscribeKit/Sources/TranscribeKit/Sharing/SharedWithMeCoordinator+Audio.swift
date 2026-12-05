@@ -15,8 +15,9 @@ import TranscribeCore
 /// The audio itself is the owner's one copy (`one-copy` design, sections 2 R to T): the copy's `xa.` is a pointer whose
 /// `url` is the link of a record-level share on `af.<id>` in the owner's `Audio` zone. Before each download the `xa.`
 /// is read by id for that link (never stored, never logged), the share is accepted silently if this account's
-/// participation is pending (once per link and copy a launch), and `af.<id>` is read from the owner's `Audio` zone in
-/// the shared database. A link that cannot be accepted, or a share this account is not on, backs the copy off and asks
+/// participation is pending (once per link and copy a launch; again, with one more try at once, when a download after
+/// a skipped accept finds no place, since a link outlives its share), and `af.<id>` is read from the owner's `Audio`
+/// zone in the shared database. A link that cannot be accepted, or a share this account is not on, backs the copy off and asks
 /// for a fetch; it never removes anything (only a pointer or zone delete does).
 extension SharedWithMeCoordinator {
     /// Download Now: the copy's audio on any network, first in line.
@@ -203,16 +204,31 @@ extension SharedWithMeCoordinator {
                 return
             }
             expected = c.audioSHA256
-            if acceptedAudioLinks[key] != link {
+            let skippedAccept = acceptedAudioLinks[key] == link
+            if !skippedAccept {
                 try await acceptAudio(link, zone: zone)
                 acceptedAudioLinks[key] = link
             }
             try fm.createDirectory(at: paths.sharedIncomingDirectory, withIntermediateDirectories: true)
-            result = try await transport.downloadAudioFromOwner(
-                zone, recordingID: id, to: incoming,
-                options: AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated,
-                                              expectedBytes: c.audioBytes),
-                progress: { [weak self] p in Task { @MainActor in self?.setDownloadProgress(p, key: key) } })
+            let fetch = { [transport] in
+                try await transport.downloadAudioFromOwner(
+                    zone, recordingID: id, to: incoming,
+                    options: AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated,
+                                                  expectedBytes: c.audioBytes),
+                    progress: { [weak self] p in Task { @MainActor in self?.setDownloadProgress(p, key: key) } })
+            }
+            do {
+                result = try await fetch()
+            } catch let e as ShareTransportError
+                        where skippedAccept && (e == .notFound || e == .permissionFailure || e == .zoneMissing) {
+                // A share's link is stable across a rebuilt share and a re-add (`CKShare.URL`), so a place pending
+                // again looks accepted here: accept again and try once more at once (a second failure backs off).
+                log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): \(String(describing: e), privacy: .public); accepting again")
+                acceptedAudioLinks[key] = nil
+                try await acceptAudio(link, zone: zone)
+                acceptedAudioLinks[key] = link
+                result = try await fetch()
+            }
         } catch {
             downloadProgress[key] = nil
             let e = (error as? ShareTransportError) ?? .other(code: (error as NSError).code)

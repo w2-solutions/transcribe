@@ -107,6 +107,25 @@ struct FakeAudioSharesTests {
         #expect(await cloud.audio(account: Self.owner, place: .audio)[d.recordingID] != nil)
     }
 
+    /// As `CKShare.URL` ("stable and persists across shares and reshares of the same root record"): a share deleted
+    /// and made again on the same root has the same link, empty; another root's link differs.
+    @Test func aRootKeepsItsLinkAcrossShares() async throws {
+        defer { cleanup() }
+        let samID = try await acceptedZoneShare(Self.samPerson, Self.sam)
+        let d = try await uploadToAudioZone()
+        let first = try #require(try await ownerShares.ensureAudioShare(d.recordingID).url)
+        _ = try await ownerShares.setAudioShareParticipants(d.recordingID, add: [samID], remove: [])
+        try await samDevice.acceptAudioShare(url: first, owner: sharedZone(Self.samPerson))
+        try await ownerShares.deleteAudioShare(d.recordingID)
+        let again = try await ownerShares.ensureAudioShare(d.recordingID)
+        #expect(again.url == first && again.others.isEmpty)
+        let other = try await uploadToAudioZone(seed: 2)
+        #expect(try await ownerShares.ensureAudioShare(other.recordingID).url != first)
+        // Sam added again is pending under the same link: not readable until accepted again.
+        _ = try await ownerShares.setAudioShareParticipants(d.recordingID, add: [samID], remove: [])
+        await #expect(throws: ShareTransportError.zoneMissing) { try await download(samDevice, d.recordingID) }
+    }
+
     @Test func removedParticipantGetsZoneMissing() async throws {
         defer { cleanup() }
         let samID = try await acceptedZoneShare(Self.samPerson, Self.sam)

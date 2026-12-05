@@ -53,8 +53,9 @@ extension OwnerFixture {
 /// Watches every share request the fake cloud answers and records each moment the privacy line was crossed:
 /// - a person on a recording's audio share who has neither the right to its audio (A's projection) nor a pointer to
 ///   it in their zone (a removal that did not reach the server before the pointer went, or a re-add);
-/// - a pointer whose link is a live share's while its person, who has the right to it, is not on that share (a pointer
-///   that went out before its participant).
+/// - a pointer written (new or changed since the last request) whose link is a live share's while its person, who has
+///   the right to it, is not on that share (a pointer that went out before its participant). A pointer left as it was
+///   while its person is briefly off the share (a rebuilt share keeps its link, as `CKShare.URL` does) is less access.
 @MainActor
 final class PrivacyWatch {
     /// Lines appended from the hook (off the main actor).
@@ -74,6 +75,14 @@ final class PrivacyWatch {
         self.people = people
         let cloud = f.cloud, owner = f.a
         let violations = self.violations, ops = self.ops
+        // Each person's pointers as last seen (account|record name → fields).
+        var initial: [String: [String: ShareValue]] = [:]
+        for (account, person) in people {
+            let zone = ShareZoneName.zoneName(personID: person)
+            for (name, record) in await cloud.shareRecords(owner: OwnerFixture.account, zoneName: zone) ?? [:]
+            where name.hasPrefix("xa.") { initial[account + "|" + name] = record.fields }
+        }
+        let seen = Mutex(initial)
         await cloud.setShareHook { op, zone in
             ops.append("\(op.rawValue) \(zone)")
             let entitled: [UUID: Set<UUID>] = await MainActor.run {
@@ -85,13 +94,22 @@ final class PrivacyWatch {
                 let zone = ShareZoneName.zoneName(personID: person)
                 let records = await cloud.shareRecords(owner: OwnerFixture.account, zoneName: zone) ?? [:]
                 let rights = entitled[person] ?? []
+                seen.withLock { seen in   // a pointer deleted and written again counts as written
+                    for key in seen.keys where key.hasPrefix(account + "|")
+                        && records[String(key.dropFirst(account.count + 1))] == nil { seen[key] = nil }
+                }
                 for (id, share) in shares where share.participants[account] != nil {
                     if !rights.contains(id), records[ShareRecordName.audio(id).name] == nil {
                         violations.append("after \(op.rawValue): \(account) on as.\(id) with no right and no pointer")
                     }
                 }
                 for (name, record) in records {
-                    guard case .audio(let id)? = ShareRecordName(name), rights.contains(id),
+                    guard case .audio(let id)? = ShareRecordName(name) else { continue }
+                    let written = seen.withLock { seen in
+                        defer { seen[account + "|" + name] = record.fields }
+                        return seen[account + "|" + name] != record.fields
+                    }
+                    guard written, rights.contains(id),
                           let link = record.fields[ShareKey.url]?.string, let share = shares[id],
                           share.url.absoluteString == link, share.participants[account] == nil else { continue }
                     violations.append("after \(op.rawValue): \(account)'s pointer to as.\(id) before them")
@@ -527,12 +545,14 @@ extension SyncSuites {
             await f.settleSharing()
             #expect(await f.cloud.audio(account: F.account, place: .audio)[f.r3] != nil, "uploaded again")
             let after = try #require(await f.audioShare(f.r3))
-            #expect(after.url != before.url && Set(after.participants.keys) == [F.recipient])
+            #expect(after.url == before.url, "the root's link (`CKShare.URL` is stable per root)")
+            #expect(Set(after.participants.keys) == [F.recipient])
             #expect(await f.pointer(f.r3)?.fields[ShareKey.url] == .string(after.url.absoluteString))
         }
 
         /// A share whose participants cannot be identified is never changed one person at a time: Priya's drop rebuilds
-        /// it (a new link) with Sam alone, whose pointer is rewritten to the new link; Priya's pointer goes.
+        /// it (the same link, as `CKShare.URL` is stable per root) with Sam alone, whose pointer keeps that link;
+        /// Priya's pointer goes.
         @Test func unreadableIdentityRebuildsTheShare() async throws {
             let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
@@ -549,7 +569,8 @@ extension SyncSuites {
             try f.a.store.setShare(personID: priya, target: .recording(f.r3), level: .transcript)
             await f.settleSharing()
             let after = try #require(await f.audioShare(f.r3))
-            #expect(after.url != before.url, "rebuilt")
+            #expect(await f.a.shareTransport?.audioShareEnsures == 2, "rebuilt")
+            #expect(after.url == before.url, "its link stable")
             #expect(Set(after.participants.keys) == [F.recipient])
             #expect(await f.pointer(f.r3)?.fields[ShareKey.url] == .string(after.url.absoluteString))
             #expect(await f.pointer(f.r3, zone: ShareZoneName.zoneName(personID: priya)) == nil)

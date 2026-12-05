@@ -165,6 +165,7 @@ public extension FakeCloud {
                 // (pending: its device accepts silently before the first download).
                 audio[samAccount] = [blob]
                 audioShares.urlCounter = 1
+                audioShares.links[samAccount] = [blob.descriptor.recordingID: samAudioLink]
                 audioShares.shares[samAccount] = [blob.descriptor.recordingID: FakeRecordShare(
                     url: samAudioLink,
                     participants: [account: .init(acceptance: .pending, permission: .readOnly)],

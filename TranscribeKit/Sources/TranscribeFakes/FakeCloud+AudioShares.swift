@@ -3,7 +3,8 @@ import TranscribeKit
 
 /// The fake cloud's record-level audio shares (`one-copy` design, section 5): per owner account, one share per
 /// recording (`as.<id>` on `af.<id>` in the owner's `Audio` zone) with a link (`https://www.icloud.com/share/0fakeaudio-<n>`)
-/// and participants by account. A participant's identity is their account string, as zone shares report it too.
+/// and participants by account. As `CKShare.URL` is ("stable and persists across shares and reshares of the same root
+/// record"), a recording's link never changes: a share deleted and made again on the same root has the same one. A participant's identity is their account string, as zone shares report it too.
 ///
 /// - The owner's adds look each account up and fail `.notFound` for an account the fake does not know (no database,
 ///   no feed, no zone share listing it, no audio).
@@ -101,9 +102,13 @@ extension FakeCloud {
             return Self.state(share, owner: owner, recordingID: recordingID)
         }
         if quotaFull { throw ShareTransportError.quotaExceeded }
-        audioShareState.urlCounter += 1
-        let share = FakeRecordShare(url: URL(string: Self.audioShareLinkPrefix + "\(audioShareState.urlCounter)")!,
-                                    participants: [:], identityUnreadable: false)
+        let url = audioShareState.links[owner]?[recordingID] ?? {
+            audioShareState.urlCounter += 1
+            let url = URL(string: Self.audioShareLinkPrefix + "\(audioShareState.urlCounter)")!
+            audioShareState.links[owner, default: [:]][recordingID] = url
+            return url
+        }()
+        let share = FakeRecordShare(url: url, participants: [:], identityUnreadable: false)
         audioShareState.shares[owner, default: [:]][recordingID] = share
         bumpAudioShare(owner: owner, recordingID: recordingID)
         return Self.state(share, owner: owner, recordingID: recordingID)
@@ -241,6 +246,8 @@ struct FakeAudioShareState {
     /// owner → which creation of the `Audio` zone's feed this is.
     var incarnations: [String: Int] = [:]
     var urlCounter = 0
+    /// owner → recording → its root's link, kept for every share made on it (`CKShare.URL` is stable per root).
+    var links: [String: [UUID: URL]] = [:]
     var participantLimit = 100
     var accepts = 0
 }
