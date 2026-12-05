@@ -763,6 +763,80 @@ extension SyncSuites {
             #expect(fixed.title == "Fixed" && !fixed.newerFormat)
         }
 
+        // MARK: The sharing test (temporary, `sharing-status.md` 2026-12-05)
+
+        /// The sharing test's `probe.pointer`, a `ShareInfo` whose hash never matches, in the sender's zone: it never
+        /// changes the sender's name, never counts as a mismatch (the page's token is saved), and neither it nor its
+        /// deletion removes or changes a copy, from a token or from nil.
+        @Test func theSharingTestPointerIsIgnored() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            let before = f.r.shared.copies().map(\.contentHash).sorted()
+            let tokenBefore = try #require(f.r.shared.senders().first?.token)
+            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: "probe.pointer",
+                                              type: ShareRecordType.info.rawValue,
+                                              fields: [ShareKey.senderName: .string("{\"items\":[],\"v\":1}"),
+                                                       ShareKey.contentHash: .string("probe"),
+                                                       ShareKey.writer: .string("probe"), ShareKey.pv: .int(1),
+                                                       ShareKey.sv: .int(1)])
+            let zonePages = await f.counting(.fetchSharedZone)
+            await f.fetch([f.r])
+            #expect(f.r.shared.senders().map(\.senderName) == ["Liam"])
+            let tokenAfter = try #require(f.r.shared.senders().first?.token)
+            #expect(tokenAfter != tokenBefore, "the page with the pointer was applied and its token saved")
+            #expect(f.r.shared.copies().map(\.contentHash).sorted() == before)
+            await f.fetch([f.r])
+            #expect(zonePages.value == 1, "read once, never again for a mismatch")
+            #expect(f.r.shared.senders().first?.token == tokenAfter)
+            await f.o.cloud.setShareHook(nil)
+
+            // From nil (tokens expired): the complete listing keeps every copy and the name.
+            await f.o.cloud.expireSharedTokens(account: F.recipient)
+            await f.fetch([f.r])
+            #expect(f.r.shared.senders().map(\.senderName) == ["Liam"])
+            #expect(f.r.shared.copies().map(\.contentHash).sorted() == before)
+
+            // The test's clean-up deletes it: nothing is removed.
+            await f.o.cloud.injectShareDelete(owner: OwnerFixture.account, zoneName: f.o.zone, name: "probe.pointer")
+            await f.fetch()
+            for d in f.devices {
+                #expect(d.shared.copies().map(\.contentHash).sorted() == before, "\(d.name)")
+                #expect(d.shared.senders().map(\.senderName) == ["Liam"], "\(d.name)")
+                #expect(d.shared.takeRemovals().isEmpty, "\(d.name)")
+            }
+        }
+
+        /// A zone that is not a `Share-` zone in the shared database (the sharing test's `Probe-Audio`, whose
+        /// record-level shares the test accepts) is never fetched, probed, made a sender or removed.
+        @Test func aZoneThatIsNotAShareZoneIsNeverFetched() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            let probeZone = "Probe-Audio"
+            let transport = try #require(f.o.a.shareTransport)
+            try await transport.ensureZone(probeZone)
+            _ = try await transport.ensureZoneShare(probeZone)
+            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: probeZone, name: "probe.uid.1",
+                                              type: ShareRecordType.audio.rawValue, fields: [ShareKey.sv: .int(1)])
+            await f.o.cloud.invite(owner: OwnerFixture.account, zoneName: probeZone, participant: F.recipient)
+            await f.o.cloud.acceptShare(participant: F.recipient, owner: OwnerFixture.account, zoneName: probeZone)
+            #expect(await f.o.cloud.sharedZones(account: F.recipient).map(\.zoneName).contains(probeZone),
+                    "the fake's shared database lists it, as CloudKit's would")
+            let touched = Mutex(0)
+            await f.o.cloud.setShareHook { _, zone in if zone == probeZone { touched.withLock { $0 += 1 } } }
+            let copies = f.r.shared.copies().map(\.contentHash).sorted()
+            await f.fetch([f.r])
+            // From nil too: the from-nil listing names it, and it is still left out.
+            await f.o.cloud.expireSharedTokens(account: F.recipient)
+            await f.fetch([f.r])
+            await f.o.cloud.deleteShareZone(owner: OwnerFixture.account, zoneName: probeZone)
+            await f.fetch([f.r])
+            await f.o.cloud.setShareHook(nil)
+            #expect(touched.withLock { $0 } == 0, "no request ever named the zone")
+            #expect(f.r.shared.senders().map(\.zoneName) == [f.o.zone])
+            #expect(f.r.shared.copies().map(\.contentHash).sorted() == copies)
+            #expect(f.r.shared.takeRemovals().isEmpty)
+        }
+
         // MARK: Gates
 
         @Test func noSharedFetchWithSyncOffAndNoSenders() async throws {
