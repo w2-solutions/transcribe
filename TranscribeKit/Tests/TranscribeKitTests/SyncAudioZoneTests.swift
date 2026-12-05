@@ -175,6 +175,34 @@ extension SyncSuites {
             #expect(await cloud.audio(account: account, place: .audio)[id]?.data == blob.data)
         }
 
+        @Test func aStoppedMoveWhoseAudioCopyDiffersKeepsTheDefaultCopy() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let id = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            let blob = try #require(await cloud.audio(account: account)[id])
+            try await makeLegacy(cloud, [a], [id])
+            a.audio.fault = { if $0 == .afterZoneMoveUploadBeforeRowSave { throw AudioFault() } }
+            await a.sync.start()
+            await settleAudio([a])
+            #expect(a.audio.crashed)
+            // The `Audio` copy is now other bytes than the marker names.
+            let other = Data("other bytes".utf8)
+            var otherDescriptor = blob.descriptor
+            otherDescriptor.sha256 = String(repeating: "f", count: 64)
+            otherDescriptor.bytes = Int64(other.count)
+            await cloud.injectAudio(account: account, otherDescriptor, data: other, created: clock.date, place: .audio)
+
+            await a.relaunch()
+            await a.sync.start()
+            await settleAudio([a])
+            #expect(await a.transfer?.legacyDeletes == 0)
+            #expect(await cloud.audio(account: account, place: .legacy)[id]?.data == blob.data,
+                    "the default-zone copy stays when the Audio copy does not match the marker")
+        }
+
         @Test func aMoveStoppedBeforeTheLegacyDeleteIsSwept() async throws {
             let (cloud, clock) = await cloudAndClock()
             let a = try aacDevice(cloud, clock)

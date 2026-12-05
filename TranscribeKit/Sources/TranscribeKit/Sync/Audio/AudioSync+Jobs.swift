@@ -470,12 +470,17 @@ extension AudioSync {
         var placed: [UUID] = []
         for id in ids {
             placeAsked.insert(id)
-            guard case .present(_, let place)? = answers[id] else { other += 1; continue }
+            guard case .present(let d, let place)? = answers[id] else { other += 1; continue }
             if place == .audio { inAudio += 1 } else { inDefault += 1 }
             guard let row = rows[id], var f = row.audioFacts, f.place != place else { continue }
             if f.place == .legacy, place == .audio {
-                // A move stopped after its upload: the default-zone copy may still be there.
-                legacyLeft.insert(id)
+                // A move stopped after its upload: the default-zone copy may still be there. It goes only when the
+                // `Audio` copy has the marker's bytes (size and sha256), as the sweep requires; otherwise both stay.
+                if d.bytes == f.descriptor.bytes, d.sha256 == f.descriptor.sha256 {
+                    legacyLeft.insert(id)
+                } else {
+                    log.notice("audio place af.\(id.uuidString, privacy: .public): the Audio copy differs from the marker; the default-zone copy is kept")
+                }
             }
             f.place = place
             row.audioFacts = f
