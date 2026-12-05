@@ -92,8 +92,8 @@ struct FakeAudioSharesTests {
         try await samSecondDevice.acceptAudioShare(url: url, owner: sharedZone(Self.samPerson))
         #expect(await cloud.audioShareAccepts == 1)
         _ = try await download(samSecondDevice, d.recordingID)
-        #expect(await samDevice.ownerAudioDownloads == 1)
-        #expect(await samSecondDevice.ownerAudioDownloads == 1)
+        #expect(await samDevice.downloads == 1)
+        #expect(await samSecondDevice.downloads == 1)
         // The owner's feed: from nil, every share with Sam accepted; then only what changed.
         let all = try await ownerShares.fetchAudioShares(since: nil)
         #expect(all.complete && all.deleted.isEmpty)

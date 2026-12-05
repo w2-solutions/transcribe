@@ -336,41 +336,6 @@ struct FakeShareTransportTests {
         #expect(try await ownerDevice.listOwnedShareZones().isEmpty)
     }
 
-    // MARK: Audio
-
-    /// An `xa.` as builds before one stored copy wrote it (the audio as an asset; the owner no longer uploads one):
-    /// the recipient's download is checked against its `sha256` and `bytes`.
-    @Test func aLegacyAudioDownloadIsChecked() async throws {
-        defer { try? FileManager.default.removeItem(at: dir) }
-        try await sharedWithSam()
-        let data = Data((0..<1_000).map { UInt8(truncatingIfNeeded: $0) })
-        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-        await cloud.injectShareRecord(owner: Self.owner, zoneName: zone, name: ShareRecordName.audio(Self.recording).name,
-                                      type: ShareRecordType.audio.rawValue,
-                                      fields: [ShareKey.audio: .asset(data), ShareKey.bytes: .int(1_000),
-                                               ShareKey.sha256: .string(sha), ShareKey.format: .string("aac16kMono"),
-                                               ShareKey.duration: .double(61.5), ShareKey.pv: .int(1),
-                                               ShareKey.contentHash: .string("h"), ShareKey.writer: .string("w-owner-A")])
-        // The recipient downloads it, checked against sha256 and bytes.
-        let destination = dir.appendingPathComponent("down.m4a")
-        let download = try await samDevice.downloadSharedAudio(samZone, recordingID: Self.recording, to: destination,
-                                                               options: Self.asked) { _ in }
-        #expect(download.sha256 == sha && download.bytes == 1_000)
-        #expect(try Data(contentsOf: destination) == data)
-        // A corrupted delivery leaves nothing at the destination.
-        let second = dir.appendingPathComponent("down2.m4a")
-        await cloud.corruptNextShareDownload(Self.recording)
-        await #expect(throws: ShareTransportError.corrupt) {
-            try await samDevice.downloadSharedAudio(samZone, recordingID: Self.recording, to: second, options: Self.asked) { _ in }
-        }
-        #expect(!FileManager.default.fileExists(atPath: second.path))
-        // Audio only ever travels in a download: the zone fetch never asks for it.
-        _ = try await page(samDevice)
-        let fetches = await samDevice.fetches
-        #expect(fetches.filter { $0.op != .downloadAudio }.allSatisfy { !$0.keys.contains(ShareKey.audio) })
-        #expect(fetches.filter { $0.op == .downloadAudio }.allSatisfy { $0.keys.contains(ShareKey.audio) })
-    }
-
     // MARK: Recipient
 
     @Test func acceptingByLinkRefusesTheOwnerAndStrangers() async throws {

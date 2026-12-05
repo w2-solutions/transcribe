@@ -159,7 +159,7 @@ extension FakeCloud {
     /// `af.<id>` from the owner's `Audio` zone, as `account` reads it: its bytes (one byte flipped after
     /// `corruptNextShareDownload`) and descriptor.
     func recipientOwnerAudio(account: String, zone: SharedZoneID, recordingID: UUID) throws -> (Data, AudioDescriptor) {
-        try shareGate(.downloadOwnerAudio)
+        try shareGate(.downloadAudio)
         let owner = zone.ownerName
         let shares = audioShareState.shares[owner] ?? [:]
         guard shares.values.contains(where: { $0.participants[account]?.acceptance == .accepted }) else {

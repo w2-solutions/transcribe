@@ -270,7 +270,8 @@ public enum SharedZoneProbe: String, Sendable, Equatable {
     case present, gone, unknown
 }
 
-/// A downloaded `xa.` audio file, checked against the record's `sha256` and `bytes`.
+/// A downloaded shared audio file (`af.<id>` from the owner's `Audio` zone), checked against the record's `sha256`
+/// and `bytes`.
 public struct SharedAudioDownload: Sendable, Equatable {
     public var bytes: Int64
     public var sha256: String
@@ -278,32 +279,6 @@ public struct SharedAudioDownload: Sendable, Equatable {
     public var duration: Double
     public init(bytes: Int64, sha256: String, format: String, duration: Double) {
         self.bytes = bytes; self.sha256 = sha256; self.format = format; self.duration = duration
-    }
-}
-
-/// Until the recipient accepts and downloads shared audio itself (`one-copy` design, milestone M4), both transports'
-/// `downloadSharedAudio` follow an `xa.` pointer (a `url`, no asset) with this.
-public enum SharedAudioPointer {
-    /// Follows an `xa.` pointer: accepts its link (pending only), then downloads. Errors read as a download's would: a
-    /// link that cannot be accepted, or a share this account is not on, is `.notFound` (the copy backs off and asks
-    /// for a fetch; nothing is removed), so a missing link never reads as a missing zone.
-    public static func follow(_ url: URL?, accept: @Sendable (URL) async throws -> Void,
-                              download: @Sendable () async throws -> SharedAudioDownload) async throws -> SharedAudioDownload {
-        guard let url else { throw ShareTransportError.notFound }
-        do {
-            try await accept(url)
-        } catch let error as ShareAcceptError {
-            switch error {
-            case .notSignedIn: throw ShareTransportError.noAccount
-            case .offline: throw ShareTransportError.networkUnavailable
-            case .notAShare, .unavailable, .ownShare: throw ShareTransportError.notFound
-            }
-        }
-        do {
-            return try await download()
-        } catch ShareTransportError.zoneMissing {
-            throw ShareTransportError.notFound
-        }
     }
 }
 
@@ -449,13 +424,10 @@ public protocol ShareTransport: AnyObject, Sendable {
     func fetchSharedZone(_ zone: SharedZoneID, since token: ShareChangeToken?) async throws -> SharedZoneFetchResult
     /// A second call that says whether a shared zone is really gone.
     func probeSharedZone(_ zone: SharedZoneID) async -> SharedZoneProbe
-    /// The `xa.` record's audio, fetched by id with its scalars, moved to `destination` and checked against its
-    /// `sha256` and `bytes` (`.corrupt` otherwise, with nothing left at `destination`).
-    func downloadSharedAudio(_ zone: SharedZoneID, recordingID: UUID, to destination: URL, options: AudioTransferOptions,
-                             progress: @escaping @Sendable (Double) -> Void) async throws -> SharedAudioDownload
     /// The `xa.` records of `recordingIDs`, fetched by id with their scalars only (never `audio`); an id with no `xa.`
-    /// is left out. Used when an `xr.` raised a copy back to the audio level and no `xa.` came in that fetch: an `xa.`
-    /// that stayed in the zone through the drop is not in the feed again.
+    /// is left out. Used when an `xr.` raised a copy back to the audio level and no `xa.` came in that fetch (an `xa.`
+    /// that stayed in the zone through the drop is not in the feed again), and before each audio download, for the
+    /// pointer's `url` (never stored).
     func fetchSharedAudioScalars(_ zone: SharedZoneID, recordingIDs: [UUID]) async throws -> [UUID: ShareFetchedRecord]
     /// Leaves the share: deletes `cloudkit.zoneshare` from the shared database. Already gone counts as done.
     func leaveShare(_ zone: SharedZoneID) async throws
@@ -471,7 +443,7 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// `af.<id>` from the owner's `Audio` zone in this account's shared database, fetched by id with its asset and
     /// scalars, moved to `destination` and checked against its `sha256` and `bytes` (`.corrupt` otherwise, with nothing
     /// left at `destination`). `.zoneMissing` while this account is on none of that owner's audio shares, `.notFound`
-    /// when the record is not readable. (The download from the `xa.` record, `downloadSharedAudio`, goes in M4.)
+    /// when the record is not readable. The recipient accepts the pointer's link (`acceptAudioShare`) first.
     func downloadAudioFromOwner(_ zone: SharedZoneID, recordingID: UUID, to destination: URL,
                                 options: AudioTransferOptions,
                                 progress: @escaping @Sendable (Double) -> Void) async throws -> SharedAudioDownload
@@ -515,6 +487,4 @@ public enum ShareFetchKeys {
     /// The recipient's zone fetch: every key of every type, the transcript included, never `audio`.
     public static let recipient: [String] = Array(Set(ShareRecordType.allCases.flatMap(\.allKeys))
         .subtracting([ShareKey.audio])).sorted()
-    /// An audio download by id: every key of `SharedAudio`, `audio` included.
-    public static let audioDownload: [String] = ShareRecordType.audio.allKeys
 }

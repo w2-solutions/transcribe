@@ -15,10 +15,12 @@ extension FakeCloud {
     public enum ShareOp: String, Sendable, CaseIterable {
         case ensureZone, ensureShare, shareStatus, setReadOnly, systemHandle, fetchOwned, write
         case deleteZone, listZones, personExists, invitation, accept, fetchSharedDatabase, fetchSharedZone, probe
-        case downloadAudio, fetchAudioScalars, leave, subscribe
+        /// The recipient's audio download: `af.<id>` from the owner's `Audio` zone (`FakeCloud+AudioShares.swift`).
+        case downloadAudio
+        case fetchAudioScalars, leave, subscribe
         // Record-level audio shares (`FakeCloud+AudioShares.swift`).
         case ensureAudioShare, setAudioParticipants, deleteAudioShare, fetchAudioShares, acceptAudioShare
-        case downloadOwnerAudio, leaveAudioShares
+        case leaveAudioShares
     }
 
     /// One participant of a fake share (the owner is implied).
@@ -486,23 +488,6 @@ extension FakeCloud {
     func sharedProbe(account: String, zone id: SharedZoneID) -> SharedZoneProbe {
         if (try? shareGate(.probe)) == nil { return .unknown }
         return readableZone(account: account, id) == nil ? .gone : .present
-    }
-
-    /// The `xa.` record's scalars and audio bytes (one byte flipped after `corruptNextShareDownload`).
-    /// The `xa.` record's audio and fields; nil data for a pointer (no asset, a `url`), which the transport follows.
-    func sharedAudio(account: String, zone id: SharedZoneID, recordingID: UUID) throws -> (Data?, [String: ShareValue]) {
-        try shareGate(.downloadAudio)
-        guard let zone = readableZone(account: account, id) else { throw ShareTransportError.zoneMissing }
-        guard let record = zone.records[ShareRecordName.audio(recordingID).name] else { throw ShareTransportError.notFound }
-        guard case .asset(var data)? = record.fields[ShareKey.audio] else {
-            guard record.fields[ShareKey.url]?.string != nil else { throw ShareTransportError.notFound }
-            return (nil, record.fields)
-        }
-        if sharing.corruptDownloads.remove(recordingID) != nil, !data.isEmpty {
-            let i = data.startIndex + data.count / 2
-            data[i] ^= 0xFF
-        }
-        return (data, record.fields)
     }
 
     /// The `xa.` records of `recordingIDs` with `keys` only (never `audio`); ids with no `xa.` are left out.

@@ -149,7 +149,7 @@ public struct CKShareCodec: Sendable {
 
     /// A fetched record: its raw name and type, and each key of `keys` its type has (absent reads `.null`; `sv`
     /// absent reads 1). The transcript asset is read and decompressed (inside the fetch's lifetime of the staged
-    /// file); the audio asset is never read here (`downloadSharedAudio` moves it). The system share record and
+    /// file); an `xa.` holds no audio asset (a pointer: the audio is `af.` in the owner's `Audio` zone). The system share record and
     /// unknown types come through with no fields.
     ///
     /// `sv` is read first. A record of a newer format (`sv` above `ShareCopyRecord.schemaVersion`) never has its

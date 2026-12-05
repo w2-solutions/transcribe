@@ -62,17 +62,8 @@ extension SyncSuites {
                 deleted += urls
                 for url in urls { player.unload(url: url) }
             }
-            let name = f.o.xa(f.o.r1)
-            let record = try #require(await f.o.cloud.shareRecords(owner: OwnerFixture.account, zoneName: f.o.zone)?[name])
             let data = Data("other audio bytes".utf8)
-            var fields = record.fields
-            fields[ShareKey.audio] = .asset(data)
-            fields[ShareKey.sha256] = .string(FakeShareTransport.sha256(data))
-            fields[ShareKey.bytes] = .int(Int64(data.count))
-            fields[ShareKey.contentHash] = .string(SharedWithMeCoordinator.computedHash(
-                ShareFetchedRecord(recordName: name, recordType: record.type, fields: fields)))
-            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: name,
-                                              type: record.type, fields: fields)
+            try await f.replaceAudio(f.o.r1, with: data)
             await f.fetch([f.s])
             #expect(deleted == [oldURL])
             #expect(!player.isPlaying && player.loadedURL == nil)

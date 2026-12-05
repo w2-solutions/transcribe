@@ -172,23 +172,21 @@ struct CKShareCodecTests {
         #expect(ShareFetchKeys.recipient.contains("transcript"))
         let everyKey = Set(ShareRecordType.allCases.flatMap { CKShareCodec.kinds($0).keys })
         #expect(Set(ShareFetchKeys.recipient) == everyKey.subtracting(["audio"]))
-        #expect(Set(ShareFetchKeys.audioDownload) == Set(CKShareCodec.kinds(.audio).keys))
         // No owner key is an asset.
         for type in ShareRecordType.allCases {
             for key in ShareFetchKeys.owner { #expect(CKShareCodec.kinds(type)[key] != .asset) }
         }
     }
 
-    /// Every fetch of the real transport takes its keys from `desiredKeys(for:)`: only an audio download asks for
-    /// `audio`, and the owner's diff asks for no asset at all.
-    @Test func theRealTransportsFetchesAskForAudioOnlyInADownload() {
+    /// Every share-zone fetch of the real transport takes its keys from `desiredKeys(for:)`: none asks for `audio` (an
+    /// `xa.` is a pointer; the audio is read from the owner's `Audio` zone), and the owner's diff asks for no asset.
+    @Test func theRealTransportsShareZoneFetchesNeverAskForAudio() {
         typealias T = CloudKitShareTransport
         #expect(T.desiredKeys(for: .ownedZone) == ShareFetchKeys.owner)
         #expect(T.desiredKeys(for: .sharedZone) == ShareFetchKeys.recipient)
         #expect(T.desiredKeys(for: .audioScalars) == ShareFetchKeys.recipient)
-        #expect(T.desiredKeys(for: .audioDownload) == ShareFetchKeys.audioDownload)
         for kind in T.FetchKind.allCases {
-            #expect(T.desiredKeys(for: kind).contains("audio") == (kind == .audioDownload), "\(kind)")
+            #expect(!T.desiredKeys(for: kind).contains("audio"), "\(kind)")
         }
         for type in ShareRecordType.allCases {
             for key in T.desiredKeys(for: .ownedZone) { #expect(CKShareCodec.kinds(type)[key] != .asset) }

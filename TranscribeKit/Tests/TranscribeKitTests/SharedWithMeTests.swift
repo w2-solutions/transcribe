@@ -103,6 +103,25 @@ struct RecipientFixture {
         (try? d.store.receivedSummary(ownerKey: ownerKey, recordingID: id)) != nil
     }
 
+    /// New audio for a recording, as the owner's devices would make it (no owner pass runs): the blob in the owner's
+    /// `Audio` zone replaced and its `xa.` pointer rewritten with the new size and sha256, the same link.
+    func replaceAudio(_ id: UUID, with data: Data) async throws {
+        let account = OwnerFixture.account
+        let old = try #require(await o.cloud.audio(account: account, place: .audio)[id])
+        var descriptor = old.descriptor
+        descriptor.bytes = Int64(data.count)
+        descriptor.sha256 = FakeShareTransport.sha256(data)
+        await o.cloud.injectAudio(account: account, descriptor, data: data, created: old.created)
+        let name = o.xa(id)
+        let record = try #require(await o.cloud.shareRecords(owner: account, zoneName: o.zone)?[name])
+        var fields = record.fields
+        fields[ShareKey.sha256] = .string(descriptor.sha256)
+        fields[ShareKey.bytes] = .int(descriptor.bytes)
+        fields[ShareKey.contentHash] = .string(SharedWithMeCoordinator.computedHash(
+            ShareFetchedRecord(recordName: name, recordType: record.type, fields: fields)))
+        await o.cloud.injectShareRecord(owner: account, zoneName: o.zone, name: name, type: record.type, fields: fields)
+    }
+
     /// Counts the share requests of `op` that reach the cloud from now on (one hook at a time).
     func counting(_ op: FakeCloud.ShareOp) async -> OpCounter {
         let count = OpCounter()
@@ -1223,17 +1242,8 @@ extension SyncSuites {
             let old = try #require(f.copy(f.s, f.o.r1)?.audioFileName)
             let oldURL = f.s.paths.sharedAudioURL(fileName: old)
             let oldData = try Data(contentsOf: oldURL)
-            let name = f.o.xa(f.o.r1)
-            let record = try #require(await f.o.cloud.shareRecords(owner: OwnerFixture.account, zoneName: f.o.zone)?[name])
             let data = Data("new audio bytes".utf8)
-            var fields = record.fields
-            fields[ShareKey.audio] = .asset(data)
-            fields[ShareKey.sha256] = .string(FakeShareTransport.sha256(data))
-            fields[ShareKey.bytes] = .int(Int64(data.count))
-            fields[ShareKey.contentHash] = .string(SharedWithMeCoordinator.computedHash(
-                ShareFetchedRecord(recordName: name, recordType: record.type, fields: fields)))
-            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: name,
-                                              type: record.type, fields: fields)
+            try await f.replaceAudio(f.o.r1, with: data)
             await f.fetch([f.s])
             let copy = try #require(f.copy(f.s, f.o.r1))
             #expect(copy.audioSHA256 == FakeShareTransport.sha256(data))
@@ -1279,8 +1289,9 @@ extension SyncSuites {
             let raised = try #require(f.copy(f.s, f.o.r1))
             #expect(raised.level == .audio && raised.audioInCloud && raised.audioSHA256 != nil)
             #expect(raised.audioFileName != nil, "downloaded again")
-            // One look-up that went through (a failed one never reaches the hook); a fetch from nil lists the xa. itself.
-            #expect(lookUps.value == (lookUpFails ? 0 : 1))
+            // One look-up that went through (a failed one never reaches the hook; a fetch from nil lists the xa. itself),
+            // and the download's own read of the pointer's link.
+            #expect(lookUps.value == (lookUpFails ? 1 : 2))
         }
 
         /// iPhone: a download in flight when the app leaves the front holds a short background task; when that ends

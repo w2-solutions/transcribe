@@ -45,7 +45,7 @@ public struct FakeSharingSetup: Sendable {
         let name = ShareRecordName.recording(Seeds.ID.recordingA).name
         guard let record = FakeCloud.samRecords(clock: clock, withAudio: true, summaryOfB: false,
                                                 lowered: [Seeds.ID.recordingA])
-            .first(where: { $0.name == name }) else { return }
+            .records.first(where: { $0.name == name }) else { return }
         await desk.cloud.injectShareRecord(owner: sam.ownerName, zoneName: sam.zoneName, name: name, type: record.type,
                                            fields: record.fields)
     }
@@ -120,6 +120,8 @@ public extension FakeCloud {
     @MainActor static func sharingScenario(_ scenario: FakeSharingScenario, clock: AppClock) -> FakeSharingSetup {
         let account = uiTestAccount
         var state = FakeSharingState()
+        var audio: [String: [StoredAudio]] = [:]
+        var audioShares = FakeAudioShareState()
         var senders: [(ownerName: String, zoneName: String)] = []
         let now = clock.now
         let startsOn: Bool
@@ -154,8 +156,19 @@ public extension FakeCloud {
             var z = shareZone(incarnation: 1, now: now, url: 1,
                               participants: [account: .init(acceptance: accepted ? .accepted : .pending,
                                                             permission: .readOnly)])
-            for record in samRecords(clock: clock, withAudio: accepted, summaryOfB: scenario == .recipientBoth) {
+            let sam = samRecords(clock: clock, withAudio: accepted, summaryOfB: scenario == .recipientBoth)
+            for record in sam.records {
                 z.save(name: record.name, type: record.type, fields: record.fields, now: now)
+            }
+            if let blob = sam.audio {
+                // D's audio is Sam's one copy: in Sam's `Audio` zone, with a record-level share this account is on
+                // (pending: its device accepts silently before the first download).
+                audio[samAccount] = [blob]
+                audioShares.urlCounter = 1
+                audioShares.shares[samAccount] = [blob.descriptor.recordingID: FakeRecordShare(
+                    url: samAudioLink,
+                    participants: [account: .init(acceptance: .pending, permission: .readOnly)],
+                    identityUnreadable: false)]
             }
             if scenario == .recipientBoth {
                 prepareStore = { context, now in try Self.insertOwnSummaryOfB(context, now: now) }
@@ -167,7 +180,7 @@ public extension FakeCloud {
                 let priyaZone = ShareZoneName.zoneName(personID: priyaRecipientPersonID)
                 var p = shareZone(incarnation: 2, now: now, url: 2,
                                   participants: [account: .init(acceptance: .accepted, permission: .readOnly)])
-                for record in priyaRecords(clock: clock) {
+                for record in priyaRecords(clock: clock).records {
                     p.save(name: record.name, type: record.type, fields: record.fields, now: now)
                 }
                 state.zones[priyaAccount] = [priyaZone: p]
@@ -179,7 +192,7 @@ public extension FakeCloud {
             }
             startsOn = false
         }
-        let cloud = FakeCloud(accounts: [account: []], sharing: state)
+        let cloud = FakeCloud(accounts: [account: []], audio: audio, sharing: state, audioShares: audioShares)
         let sync = FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: startsOn,
                                  prepareStore: prepareStore)
         return FakeSharingSetup(sync: sync,
@@ -229,16 +242,20 @@ public extension FakeCloud {
     static let samSummaryOfBTitle = "Sam's notes on the budget"
     /// The title of this account's own summary of Sam's B (`recipientBoth`).
     static let ownSummaryOfBTitle = "My notes on the budget"
+    /// The link of Sam's audio share of D (`recipient`), which D's `xa.` pointer carries.
+    static var samAudioLink: URL { URL(string: audioShareLinkPrefix + "1")! }
+
     /// When Sam's D was made, as the scenario shows it (older than C, so the lists keep A, B, C before it).
     static var samDCreatedAt: Date { Seeds.Dates.c.addingTimeInterval(-86_400) }
 
     /// What Sam's iPhone wrote into the zone it shares with this account: `info`, A's `xr.` at the transcript level
     /// with Sam's summary, B's at the transcript level with no summary (with `summaryOfB`, Sam's later one) and C's at
     /// the summary level (no summary yet), projected from Sam's own library (the `library` seed, with `askKaran`'s D)
-    /// as the owner coordinator would; `withAudio`, also D at the audio level with its `xa.` (the seed's audio file).
-    /// `lowered`: those recordings at the summary level instead (`FakeSharingSetup.lowerOne`).
+    /// as the owner coordinator would; `withAudio`, also D at the audio level with its `xa.` pointer (`samAudioLink`)
+    /// and its blob (the seed's audio file). `lowered`: those recordings at the summary level instead
+    /// (`FakeSharingSetup.lowerOne`).
     @MainActor fileprivate static func samRecords(clock: AppClock, withAudio: Bool, summaryOfB: Bool,
-                                                  lowered: Set<UUID> = []) -> [FakeZoneRecord] {
+                                                  lowered: Set<UUID> = []) -> SenderRecords {
         var shares: [(UUID, ShareLevel)] = [(Seeds.ID.recordingA, .transcript), (Seeds.ID.recordingB, .transcript),
                                             (Seeds.ID.recordingC, .summary)]
         shares = shares.map { lowered.contains($0.0) ? ($0.0, .summary) : $0 }
@@ -250,7 +267,7 @@ public extension FakeCloud {
         return senderRecords(senderName: "Sam", personID: recipientPersonID, device: "sam-iphone", clock: clock,
                              seed: withAudio ? .askKaran : .library, shares: shares, summaries: summaries, titles: [:],
                              createdAt: withAudio ? [Seeds.ID.recordingD: samDCreatedAt] : [:],
-                             audioOf: withAudio ? Seeds.ID.recordingD : nil)
+                             audioOf: withAudio ? (Seeds.ID.recordingD, samAudioLink) : nil)
     }
 
     /// `recipientBoth`: this account's own summary of Sam's B, made before Sam's (it stays first; Liam, 2026-12-03).
@@ -269,13 +286,19 @@ public extension FakeCloud {
 
     /// What Priya's iPhone wrote into the zone she shares with this account: `info` and one recording (her C, titled
     /// "Budget review") at the transcript level, no summary.
-    @MainActor private static func priyaRecords(clock: AppClock) -> [FakeZoneRecord] {
+    @MainActor private static func priyaRecords(clock: AppClock) -> SenderRecords {
         senderRecords(senderName: "Priya", personID: priyaRecipientPersonID, device: "priya-iphone", clock: clock,
                       seed: .library, shares: [(Seeds.ID.recordingC, .transcript)], summaries: [:],
                       titles: [Seeds.ID.recordingC: priyaRecordingTitle], createdAt: [:], audioOf: nil)
     }
 
-    /// One record as a share zone stores it (the audio file read into an asset).
+    /// A sender's zone records, and the blob in their `Audio` zone the zone's `xa.` points to.
+    struct SenderRecords {
+        var records: [FakeZoneRecord] = []
+        var audio: StoredAudio?
+    }
+
+    /// One record as a share zone stores it.
     struct FakeZoneRecord {
         let name: String
         let type: String
@@ -287,13 +310,13 @@ public extension FakeCloud {
     }
 
     /// A sender's zone for this account, projected by `ShareProjector` from a seed of their own, with the given
-    /// rules, typed titles, dates and summaries (title, overview); `audioOf` adds that recording's `xa.` with the
-    /// seed's audio file in it, as the owner's upload would (`CopyAudioEncoder`: the WAV as it is, labelled
-    /// `pcm-s16le/16000/1`, as the bytes are).
+    /// rules, typed titles, dates and summaries (title, overview); `audioOf` adds that recording's `xa.` pointer with
+    /// the given link, and its blob: the seed's audio file (the WAV as it is, labelled `pcm-s16le/16000/1`, as the
+    /// bytes are), as the owner's one copy in their `Audio` zone.
     @MainActor private static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
                                                  seed: SeedName, shares: [(UUID, ShareLevel)],
                                                  summaries: [UUID: (String, String)], titles: [UUID: String],
-                                                 createdAt: [UUID: Date], audioOf: UUID?) -> [FakeZoneRecord] {
+                                                 createdAt: [UUID: Date], audioOf: (UUID, URL)?) -> SenderRecords {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("transcribe-fake-\(device)-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -327,29 +350,23 @@ public extension FakeCloud {
             try container.mainContext.save()
             let input = try store.shareProjectionInput()
             guard let zone = ShareProjector.project(input, installID: device, salt: "fake")?
-                .first(where: { $0.personID == personID }) else { return [] }
+                .first(where: { $0.personID == personID }) else { return SenderRecords() }
             var out = [FakeZoneRecord(zone.info)]
                 + zone.recordings.values.sorted { $0.name.name < $1.name.name }.map { FakeZoneRecord($0) }
-            if let id = audioOf, let r = recordings.first(where: { $0.id == id }) {
-                // The seed's file is gone once this returns: read into the record now.
-                let url = paths.audioURL(fileName: r.audioFileName)
-                let data = try Data(contentsOf: url)
-                // An `xa.` as builds before one stored copy wrote it: the audio as an asset, no link.
-                let record = ShareCopyRecord.make(.audio(id), content: [
-                    ShareKey.audio: .file(url),
-                    ShareKey.bytes: .int(Int64(data.count)),
-                    ShareKey.sha256: .string(FakeShareTransport.sha256(data)),
-                    ShareKey.format: .string(AudioFormat.pcm16kMono.rawValue),
-                    ShareKey.duration: .double(r.duration),
-                ], writer: zone.info.writer)
-                var fields = record.fields
-                fields[ShareKey.audio] = .asset(data)
-                out.append(FakeZoneRecord(record, fields: fields))
+            var audio: StoredAudio?
+            if let (id, link) = audioOf, let r = recordings.first(where: { $0.id == id }) {
+                // The seed's file is gone once this returns: read now.
+                let data = try Data(contentsOf: paths.audioURL(fileName: r.audioFileName))
+                let descriptor = AudioDescriptor(recordingID: id, format: .pcm16kMono, bytes: Int64(data.count),
+                                                 sha256: FakeShareTransport.sha256(data), duration: r.duration)
+                out.append(FakeZoneRecord(ShareProjector.audioPointer(recordingID: id, url: link, descriptor: descriptor,
+                                                                      writer: zone.info.writer)))
+                audio = StoredAudio(descriptor: descriptor, data: data, created: clock.now)
             }
-            return out
+            return SenderRecords(records: out, audio: audio)
         } catch {
             assertionFailure("Building \(senderName)'s shared records failed: \(error)")
-            return []
+            return SenderRecords()
         }
     }
 }

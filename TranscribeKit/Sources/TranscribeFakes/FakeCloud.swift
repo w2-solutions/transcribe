@@ -81,11 +81,14 @@ public actor FakeCloud {
 
     /// A cloud that already holds records, for the UI-test scenarios (`FakeCloud+Scenarios.swift`): each account's
     /// records are saved in order as `inject` would (change tags 1, 2, 3 …), then the zones in `removed` are deleted as
-    /// another device would. `audio` holds each account's blobs (a removed zone treats them as `removeZone` does).
+    /// another device would. `audio` holds each account's blobs (a removed zone treats them as `removeZone` does), and
+    /// `audioShares` their record-level shares.
     /// Synchronous, so the app can build it before its first frame.
     init(accounts: [String: [SyncRecord]], removed: [String: ZoneDeletionReason] = [:],
-         audio: [String: [StoredAudio]] = [:], sharing: FakeSharingState = FakeSharingState()) {
+         audio: [String: [StoredAudio]] = [:], sharing: FakeSharingState = FakeSharingState(),
+         audioShares: FakeAudioShareState = FakeAudioShareState()) {
         self.sharing = sharing
+        self.audioShareState = audioShares
         var dbs: [String: Database] = [:]
         for (account, records) in accounts {
             var db = Database()
