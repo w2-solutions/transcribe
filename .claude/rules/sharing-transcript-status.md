@@ -65,6 +65,12 @@ Tests and hooks only; no behaviour changed.
 - An own share or an invitation known to have ended (`ShareInvitation.refusal`; the real one reads `CKShare.Metadata.participantStatus == .removed`, unverified on devices) is said up front in `AcceptShareSheet` under "Couldn't accept", with only Done (`sharing.accept.close`); the buttons are the scroll view's bottom inset and the sheet opens at full height at accessibility sizes.
 - Stop Receiving's dialogs (iPhone and Mac): title `SharingCopy.leaveTitle`, message `leaveMessage`. Several whole senders withdrawn at once are all named (`withdrawalNotice(alongside:)`). The "Summarising…" spinner is secondary, not accent.
 
+## Mac run at the final head (2026-12-05, 02bb787, fake engine, Liam's OK)
+
+- `MacSharingTests` 4 of 4 (again after 9c901c5, the Mac-only VoiceOver label of the share sheet's level menu). `MacSharedWithMeTests` 9 of 10: `testFindOpensTheChosenCopysFindBar` (final review) passes.
+- `testArrowKeysMoveThroughASendersCopies` (final review) FAILS, and the app is at fault, not the test: after a click in the sidebar and then on a card, the sidebar keeps the keyboard focus, so ↓ never reaches `MacSharedList`'s `onMoveCommand` (`listFocused = true` set inside the row's tap handler does not take). `MacRecordingList` has the same pattern and the same fault at f5fb7e3 (a probe run showed it), so arrow keys after a click work in neither Mac list. Not fixed: it needs a focus change in both lists and a Mac run to prove it.
+- Not run on the Mac after this: the iPhone check commits 135f81b and 2b7cd27 (the Mac sidebar's Stop Receiving dialog with a title and a message, the accept sheet, the prompts on their rows, the chat note, `testWithdrawnWhileOpenSaysSo` expecting "Recordings from Sam and Priya are no longer shared with you."). Compiled only.
+
 ## Not yet verified (M25)
 
 - The Mac's shared transcript, its menus, Space and the in-place withdrawal text: driven only by `MacSharedWithMeTests` with the fake engine (8 of 8, 2026-12-05); its chat inspector never run on a copy.
