@@ -10,14 +10,16 @@ extension SyncSuites {
     @Suite("Sync: audio convergence")
     @MainActor
     struct SyncAudioConvergenceTests {
-        /// Per seed: relaunches that held a transfer, injected failures thrown, blobs deleted.
-        static let audioEffects = Mutex<[UInt64: (Int, Int, Int)]>([:])
+        /// Per seed: relaunches that held a transfer, injected failures thrown, blobs deleted, blobs put back in the
+        /// default zone (and so moved).
+        static let audioEffects = Mutex<[UInt64: (Int, Int, Int, Int)]>([:])
 
         /// Five seeded runs of 100 random operations per device on three devices with audio sync (two iPhones and a
         /// Mac), mixed with audio operations: Sync audio switched, drains, transcripts opened, relaunches with a
-        /// transfer held, audio requests failed once. After quiescence the libraries converge, every ready recording
-        /// has its marker and its blob, every audio device holds its audio, the blobs are exactly the markers, no marker names a
-        /// recording that is gone, and no device keeps an audio file of a recording it no longer has.
+        /// transfer held, audio requests failed once, blobs put back in the default zone. After quiescence the libraries
+        /// converge, every ready recording has its marker and its blob, every audio device holds its audio, the blobs
+        /// are exactly the markers and all in the `Audio` zone (every move finished, none left in the default zone), no
+        /// marker names a recording that is gone, and no device keeps an audio file of a recording it no longer has.
         @Test(arguments: Array(UInt64(1)...UInt64(5)))
         func randomRunWithAudioConverges(seed: UInt64) async throws {
             var run = try SyncRandomRun(seed: seed, operations: 300, audio: true)
@@ -29,15 +31,17 @@ extension SyncSuites {
             // caught a transfer in flight, injected failures were thrown and blobs were deleted. How many in each run
             // depends on how far the devices' audio loops got between operations, so it is not checked per seed.
             let failures = await run.cloud.audioFailuresTaken, deletes = await run.cloud.audioDeletesDone
+            let legacy = run.log.filter { $0.contains("to the default zone ") && !$0.contains("(none)") }.count
             let totals = Self.audioEffects.withLock { effects in
-                effects[seed] = (run.heldRelaunches, failures, deletes)
+                effects[seed] = (run.heldRelaunches, failures, deletes, legacy)
                 return effects.count == 5
-                    ? effects.values.reduce((0, 0, 0)) { ($0.0 + $1.0, $0.1 + $1.1, $0.2 + $1.2) } : nil
+                    ? effects.values.reduce((0, 0, 0, 0)) { ($0.0 + $1.0, $0.1 + $1.1, $0.2 + $1.2, $0.3 + $1.3) } : nil
             }
             if let totals {
                 #expect(totals.0 > 0, "no relaunch in five seeds caught a transfer in flight")
                 #expect(totals.1 > 0, "no injected audio failure was thrown in five seeds")
                 #expect(totals.2 > 0, "no blob was deleted in five seeds")
+                #expect(totals.3 > 0, "no blob was put back in the default zone in five seeds")
             }
             #expect(run.undetected.isEmpty, "fast path missed: \(run.undetected.prefix(5))")
             let fm = FileManager.default
