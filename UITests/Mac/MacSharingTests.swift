@@ -44,7 +44,8 @@ final class MacSharingTests: FlowTestCase {
         app.waitFor(AX.Sharing.sheet)
         Wait.value(app.waitFor(AX.Sharing.sheetPersonState(0)), equals: "Not shared")
         Wait.value(app.waitFor(AX.Sharing.sheetPersonState(1)), equals: "Not shared")
-        Wait.label(app.element(AX.Sharing.sheetPerson(0)), contains: "Sam")
+        // The label, not `textValue`: macOS may publish the menu's value ("Not shared") in its place (final review).
+        Wait.check(app.element(AX.Sharing.sheetPerson(0)), "Sam's row") { $0.label.contains("Sam") }
 
         pickLevel(app, person: 0, "Summary only", raw: "summary")
         Wait.value(app.element(AX.Sharing.sheetPersonState(0)), equals: "Summary only")
@@ -52,7 +53,11 @@ final class MacSharingTests: FlowTestCase {
 
         app.button(AX.Sharing.sheetDone, title: "Done").click()
         app.waitForGone(AX.Sharing.sheet)
-        Wait.label(app.element(AX.Library.cardStatus(2)), contains: "shared with Sam.")
+        // The row's summary is its label; its value is the status ("ready" or "new"), which `Wait.label` would read
+        // on the Mac (final review).
+        Wait.check(app.element(AX.Library.cardStatus(2)), "C's row says it is shared with Sam") {
+            $0.label.contains("shared with Sam.")
+        }
     }
 
     /// 💼 Work's sidebar row is marked shared; its Share… opens the sheet for the tag, where Not shared for Sam asks,
