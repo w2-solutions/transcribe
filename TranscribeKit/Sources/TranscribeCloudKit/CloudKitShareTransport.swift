@@ -399,7 +399,8 @@ public actor CloudKitShareTransport: ShareTransport {
         let name = metadata.ownerIdentity.nameComponents.map { PersonNameComponentsFormatter().string(from: $0) }
         return ShareInvitation(ownerName: name?.isEmpty == false ? name : nil, url: url ?? metadata.share.url,
                                zone: SharedZoneID(zoneName: zoneID.zoneName, ownerName: zoneID.ownerName),
-                               isOwnShare: metadata.participantRole == .owner, platformHandle: metadata)
+                               isOwnShare: metadata.participantRole == .owner,
+                               isEnded: metadata.participantStatus == .removed, platformHandle: metadata)
     }
 
     public func accept(_ invitation: ShareInvitation) async throws -> AcceptedShare {

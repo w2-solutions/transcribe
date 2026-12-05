@@ -32,10 +32,21 @@ public enum SharedTranscriptModel {
     /// ("Sam stopped sharing “Weekly sync”."); a whole sender gone reads "Recordings from Sam are no longer shared with
     /// you.", never "Sam stopped sharing", since the user's own Stop Receiving on another of their devices reaches this
     /// one as the same signal (`sharing-recipient.md` "Leave"). `inPlace`: the Mac's detail column, which already shows
-    /// the recording ("Sam stopped sharing this recording.").
-    public static func withdrawalNotice(_ removal: SharedRemovalNotice, title: String, inPlace: Bool = false) -> String {
+    /// the recording ("Sam stopped sharing this recording."). `alongside`: every removal that came with this one; other
+    /// whole senders gone at the same time are named too ("Recordings from Sam and Priya are no longer shared with
+    /// you.", "…from Sam, Priya and 1 other…", as `SharingCopy.names` words lists), so the notice never names only one
+    /// of them (iPhone check, 2026-12-05).
+    public static func withdrawalNotice(_ removal: SharedRemovalNotice, title: String, inPlace: Bool = false,
+                                        alongside: [SharedRemovalNotice] = []) -> String {
         let sent = removal.senderName.flatMap { $0.isEmpty ? nil : $0 }
-        if removal.wholeSender { return SharingCopy.removedAll(sent ?? SharingCopy.someone.lowercased()) }
+        if removal.wholeSender {
+            var names = [sent ?? SharingCopy.someone.lowercased()]
+            for other in alongside where other.wholeSender && other != removal {
+                let name = other.senderName.flatMap { $0.isEmpty ? nil : $0 } ?? SharingCopy.someone.lowercased()
+                if !names.contains(name) { names.append(name) }
+            }
+            return SharingCopy.removedAll(SharingCopy.names(names))
+        }
         let name = sent ?? SharingCopy.someone
         return inPlace ? SharingCopy.removedHere(name) : SharingCopy.removedOne(name, title: title)
     }

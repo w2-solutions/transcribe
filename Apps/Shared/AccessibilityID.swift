@@ -258,7 +258,7 @@ enum AX {
         static let newChat = "chat.newChat"
         /// iPhone only: closes the sheet (the chat is kept until the transcript closes).
         static let done = "chat.done"
-        /// "Answers come from this transcript, …" over an empty chat.
+        /// "Answers are made on this iPhone from this transcript. …" over an empty chat.
         static let note = "chat.note"
         /// Why chat can't run here (no input bar then).
         static let unavailable = "chat.unavailable"
@@ -473,6 +473,8 @@ enum AX {
         static let acceptMessage = "sharing.accept.message"
         static let acceptButton = "sharing.accept.accept"
         static let acceptNotNow = "sharing.accept.notNow"
+        /// Done on an invitation refused up front (the account's own share, or one that has ended).
+        static let acceptClose = "sharing.accept.close"
         /// "Couldn't accept" with the reason ("This is your own share.").
         static let acceptError = "sharing.accept.error"
         static let acceptSpinner = "sharing.accept.spinner"

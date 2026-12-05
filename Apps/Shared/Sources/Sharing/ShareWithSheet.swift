@@ -120,15 +120,6 @@ struct ShareWithSheet: View {
             .padding(.bottom, 24)
         }
         .screenBackground()
-        .confirmationDialog(lowering?.prompt.title ?? "",
-                            isPresented: Binding(get: { lowering != nil }, set: { if !$0 { lowering = nil } }),
-                            titleVisibility: .visible, presenting: lowering) { l in
-            Button(l.prompt.confirm, role: .destructive) { apply(owner, personID: l.personID, level: l.to) }
-                .accessibilityIdentifier(AX.Sharing.unshareConfirm)
-            Button(SharingCopy.cancel, role: .cancel) {}
-        } message: { l in
-            Text(l.prompt.message)
-        }
     }
 
     private var syncNeeded: some View {
@@ -237,6 +228,17 @@ struct ShareWithSheet: View {
         .disabled(!syncOn)
         .accessibilityIdentifier(AX.Sharing.sheetPerson(i))
         .accessibilityValue(SharingCopy.level(rule))
+        // Asked from the person's own row, so the iPhone's popover points at that row.
+        .confirmationDialog(lowering?.prompt.title ?? "",
+                            isPresented: Binding(get: { lowering?.personID == person.id },
+                                                 set: { if !$0, lowering?.personID == person.id { lowering = nil } }),
+                            titleVisibility: .visible, presenting: lowering) { l in
+            Button(l.prompt.confirm, role: .destructive) { apply(owner, personID: l.personID, level: l.to) }
+                .accessibilityIdentifier(AX.Sharing.unshareConfirm)
+            Button(SharingCopy.cancel, role: .cancel) {}
+        } message: { l in
+            Text(l.prompt.message)
+        }
     }
 
     /// For a recording: the tags that share it with the person too. With a rule on the recording itself, "Also shared

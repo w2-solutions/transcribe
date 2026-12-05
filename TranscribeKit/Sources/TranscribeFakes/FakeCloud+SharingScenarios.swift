@@ -95,7 +95,8 @@ public extension FakeCloud {
 
     /// The invitation a UI-test run finds waiting (`TRANSCRIBE_SHARE_INVITE`, `sharing-ui.md` "Testing"): Sam's share
     /// with this account (`pending`; accepting works in `recipientInvited`, and changes nothing in `recipient`), this
-    /// account's own share (`ownShare`: the transport refuses it), or a share that has ended (`ended`).
+    /// account's own share (`ownShare`, known up front as the system's metadata says it), or a share that has ended
+    /// (`ended`, likewise known up front): the accept sheet says so with no Accept button.
     static func fakeInvitation(_ invite: FakeShareInvite) -> ShareInvitation {
         switch invite {
         case .pending:
@@ -103,10 +104,10 @@ public extension FakeCloud {
                   ownerName: "Sam", url: samShareLink)
         case .ownShare:
             .fake(ownerAccount: uiTestAccount, zoneName: ShareZoneName.zoneName(personID: samPersonID),
-                  ownerName: ownerSenderName)
+                  ownerName: ownerSenderName, isOwnShare: true)
         case .ended:
             .fake(ownerAccount: samAccount, zoneName: ShareZoneName.zoneName(personID: UUID(uuidString:
-                "E0000000-0000-4000-8000-0000000000EE")!), ownerName: "Sam")
+                "E0000000-0000-4000-8000-0000000000EE")!), ownerName: "Sam", isEnded: true)
         }
     }
 

@@ -329,8 +329,10 @@ public struct SharingCopy: Sendable, Equatable {
     /// reaches this one as the same signal (M25; `sharing-recipient.md` "Leave").
     public static func removedAll(_ name: String) -> String { "Recordings from \(name) are no longer shared with you." }
     public static func removedHere(_ name: String) -> String { "\(name) stopped sharing this recording." }
+    /// Stop Receiving's question (the dialog's title; `leaveMessage` is its message).
+    public static func leaveTitle(_ name: String) -> String { "Stop receiving recordings from \(name)?" }
     public func leaveMessage(_ name: String) -> String {
-        "Stop receiving recordings from \(name)? They're removed from this \(noun) and your other devices, with any summaries you made of them."
+        "They're removed from this \(noun) and your other devices, with any summaries you made of them."
     }
     public static let stopReceiving = "Stop Receiving"
     public static func left(_ name: String) -> String { "You stopped receiving recordings from \(name)." }

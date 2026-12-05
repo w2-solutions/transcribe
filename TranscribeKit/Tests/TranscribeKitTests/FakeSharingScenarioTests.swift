@@ -423,6 +423,10 @@ struct FakeSharingScenarioTests {
         shared.retryDelays = [.seconds(3600)]
         await shared.fetchNow()
         #expect(shared.senders().isEmpty && shared.copies().isEmpty)
+        // Both are known up front (the accept sheet then offers no Accept); the pending one is not.
+        #expect(FakeCloud.fakeInvitation(.ownShare).refusal == .ownShare)
+        #expect(FakeCloud.fakeInvitation(.ended).refusal == .unavailable)
+        #expect(FakeCloud.fakeInvitation(.pending).refusal == nil)
         await #expect(throws: ShareAcceptError.ownShare) { try await shared.accept(FakeCloud.fakeInvitation(.ownShare)) }
         await #expect(throws: ShareAcceptError.unavailable) { try await shared.accept(FakeCloud.fakeInvitation(.ended)) }
         #expect(shared.senders().isEmpty)

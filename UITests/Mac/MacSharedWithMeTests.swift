@@ -146,7 +146,7 @@ final class MacSharedWithMeTests: FlowTestCase {
         let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "open"])
         openSams(app, card: 1, waitForScreen: false)
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30),
-                   contains: "Recordings from Sam are no longer shared with you.")
+                   contains: "Recordings from Sam and Priya are no longer shared with you.")   // both senders, both named
         app.waitForGone(AX.SharedTranscript.screen)
         app.waitForGone(AX.SharedWithMe.macSection)
     }

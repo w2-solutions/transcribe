@@ -173,7 +173,9 @@ struct SharingCopyTests {
         #expect(SharingCopy.removedAll("Sam") == "Recordings from Sam are no longer shared with you.")
         #expect(SharingCopy.removedHere("Sam") == "Sam stopped sharing this recording.")
         #expect(SharingCopy.stopReceivingFrom("Sam") == "Stop Receiving from Sam…")
-        #expect(phone.leaveMessage("Sam") == "Stop receiving recordings from Sam? They're removed from this iPhone and your other devices, with any summaries you made of them.")
+        // The question is the dialog's title, the rest its message (iPhone check, 2026-12-05).
+        #expect(SharingCopy.leaveTitle("Sam") == "Stop receiving recordings from Sam?")
+        #expect(phone.leaveMessage("Sam") == "They're removed from this iPhone and your other devices, with any summaries you made of them.")
         #expect(mac.leaveMessage("Sam").contains("from this Mac"))
         #expect(SharingCopy.left("Sam") == "You stopped receiving recordings from Sam.")
         let date = ISO8601DateFormatter().date(from: "2026-11-18T14:29:00+11:00")!
@@ -217,7 +219,7 @@ struct SharingCopyTests {
             SharingCopy.heldMessage(.notHere, count: 1, name: "Sam"), SharingCopy.heldMessage(.both, count: 30, name: "Sam"),
         ]
         for copy in [phone, mac] {
-            all += [copy.shareWith, copy.audioWaits, copy.sharedWithMe, copy.leaveMessage("Sam"), copy.cannotSummarise,
+            all += [copy.shareWith, copy.audioWaits, copy.sharedWithMe, copy.leaveMessage("Sam"), SharingCopy.leaveTitle("Sam"), copy.cannotSummarise,
                     copy.notReadyYet]
             all.append(SharingCopy.summarySyncPaused)
         }

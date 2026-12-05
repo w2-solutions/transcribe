@@ -76,7 +76,8 @@ struct SharingPrompts: ViewModifier {
             return
         }
         #endif
-        SharingNavigation.shared.showWithdrawn(SharedTranscriptModel.withdrawalNotice(removal, title: title))
+        SharingNavigation.shared.showWithdrawn(SharedTranscriptModel.withdrawalNotice(removal, title: title,
+                                                                                      alongside: removals))
     }
 }
 

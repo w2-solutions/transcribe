@@ -181,27 +181,27 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.assertCount(3, of: AX.SharedWithMe.card)
     }
 
-    /// The account's own share is refused in the sheet with its own words, and Not Now closes it with nothing
-    /// shared. An invitation that has ended says so too.
+    /// The account's own share is refused up front, under "Couldn't accept" with its own words and only Done (no
+    /// Accept, no invitation wording), and Done closes it with nothing shared. An invitation that has ended says so
+    /// up front too (iPhone check, 2026-12-05).
     @MainActor func testOwnShareIsRefused() {
         let app = launch("recipientInvited", invite: "ownShare")
         app.waitFor(AX.Sharing.acceptSheet, timeout: 30)
-        app.element(AX.Sharing.acceptButton).press()
-        let error = app.waitFor(AX.Sharing.acceptError, timeout: 15)
-        Wait.label(error, contains: "Couldn't accept")
-        Wait.label(error, contains: "This is your own share.")
-        app.waitFor(AX.Sharing.acceptSheet)
-        Wait.enabled(app.element(AX.Sharing.acceptButton), true)   // kept for a retry after an error
-        app.element(AX.Sharing.acceptNotNow).press()
+        XCTAssertTrue(app.staticTexts["Couldn't accept"].waitForExistence(timeout: 5), "the title says it is refused")
+        Wait.label(app.waitFor(AX.Sharing.acceptError, timeout: 15), contains: "This is your own share.")
+        XCTAssertFalse(app.element(AX.Sharing.acceptButton).exists, "nothing to accept")
+        XCTAssertFalse(app.element(AX.Sharing.acceptMessage).exists, "no invitation wording")
+        app.waitFor(AX.Sharing.acceptClose).press()
         app.waitForGone(AX.Sharing.acceptSheet)
         XCTAssertFalse(app.element(AX.SharedWithMe.entry).exists, "nothing was accepted")
         app.terminate()
 
         let ended = launch("recipientInvited", invite: "ended")
         ended.waitFor(AX.Sharing.acceptSheet, timeout: 30)
-        ended.element(AX.Sharing.acceptButton).press()
         Wait.label(ended.waitFor(AX.Sharing.acceptError, timeout: 15),
                    contains: "This invitation has ended, or it's for another Apple Account.")
+        XCTAssertFalse(ended.element(AX.Sharing.acceptButton).exists, "nothing to accept")
+        ended.waitFor(AX.Sharing.acceptClose)
     }
 
     /// Stop Receiving from Sam asks with the device's own words, then Sam's section goes and the notice is the
@@ -216,9 +216,13 @@ final class SharedWithMeFlowTests: FlowTestCase {
         let byID = app.element(AX.SharedWithMe.senderLeave(1))
         (byID.waitForExistence(timeout: 3) ? byID : app.buttons["Stop Receiving…"].firstMatch).press()
         // An identifier query is limited to 128 characters: the dialog's text is matched by its label.
-        let question = "Stop receiving recordings from Sam? They're removed from this iPhone and your other devices, with any summaries you made of them."
+        // The question is the dialog's title, the rest its message.
+        let question = "Stop receiving recordings from Sam?"
+        let detail = "They're removed from this iPhone and your other devices, with any summaries you made of them."
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", question)).firstMatch
-            .waitForExistence(timeout: 5), "the dialog names Sam and this iPhone")
+            .waitForExistence(timeout: 5), "the dialog's title names Sam")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", detail)).firstMatch
+            .waitForExistence(timeout: 5), "its message names this iPhone")
         app.waitFor(AX.SharedWithMe.leaveConfirm).press()
 
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 15),
@@ -376,7 +380,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         open(app, card: 4)
         app.waitFor(AX.Player.playButton, timeout: 20).press()   // on Wi-Fi it downloads by itself
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30),
-                   equals: "Recordings from Sam are no longer shared with you.")
+                   equals: "Recordings from Sam and Priya are no longer shared with you.")   // both senders, both named
         app.waitForGone(AX.SharedTranscript.screen)
         XCTAssertFalse(app.element(AX.Player.playButton).exists, "the player went with the copy")
         Wait.value(app.element(AX.Player.state), equals: "unloaded")

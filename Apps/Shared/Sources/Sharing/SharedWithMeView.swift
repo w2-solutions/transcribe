@@ -74,12 +74,14 @@ struct SharedWithMeView: View {
         .scrollContentBackground(.hidden)
         .environment(\.defaultMinListRowHeight, 0)
         .refreshable { await shared.fetchNow() }
-        .confirmationDialog(leaving.map { SharingCopy(platform: .current).leaveMessage($0.name) } ?? "",
+        .confirmationDialog(leaving.map { SharingCopy.leaveTitle($0.name) } ?? "",
                             isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
                             titleVisibility: .visible, presenting: leaving) { section in
             Button(SharingCopy.stopReceiving, role: .destructive) { leave(section, shared) }
                 .accessibilityIdentifier(AX.SharedWithMe.leaveConfirm)
             Button(SharingCopy.cancel, role: .cancel) {}
+        } message: { section in
+            Text(SharingCopy(platform: .current).leaveMessage(section.name))
         }
     }
 

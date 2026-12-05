@@ -254,12 +254,15 @@ struct SummarySection: View {
 /// The small spinner beside a line of `DS.Typo.meta` text in a `.firstTextBaseline` stack ("Summarising…"). A
 /// `ProgressView` has no text baseline, so its bottom edge would sit on the text's baseline and the spinner hang below
 /// the words; this centres it on the text's capitals instead (about half the footnote's cap height above the baseline).
+/// Drawn in the line's secondary colour, not the accent (`ui-redesign.md`: accent only for playing, selected, links and
+/// the unseen dot).
 struct MetaLineSpinner: View {
     @ScaledMetric(relativeTo: .footnote) private var lift: CGFloat = 4.5
 
     var body: some View {
         ProgressView()
             .controlSize(.mini)
+            .tint(DS.Colour.secondary)
             .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }
     }
 }

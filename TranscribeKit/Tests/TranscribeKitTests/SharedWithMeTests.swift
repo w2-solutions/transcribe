@@ -164,6 +164,12 @@ extension SyncSuites {
             let own = ShareInvitation(ownerName: nil, url: url, zone: f.zoneID(), isOwnShare: true, platformHandle: nil,
                                       fakeOwnerAccount: OwnerFixture.account)
             await #expect(throws: ShareAcceptError.ownShare) { try await f.r.shared.accept(own) }
+            // One the system marks as ended (this participant removed) is refused before iCloud is asked too, and the
+            // accept sheet reads why from `refusal` before offering Accept (iPhone check, 2026-12-05).
+            let ended = ShareInvitation(ownerName: "Sam", url: url, zone: f.zoneID(), isOwnShare: false, isEnded: true,
+                                        platformHandle: nil, fakeOwnerAccount: OwnerFixture.account)
+            #expect(own.refusal == .ownShare && ended.refusal == .unavailable)
+            await #expect(throws: ShareAcceptError.unavailable) { try await f.r.shared.accept(ended) }
             // Not a link at all; a stranger's link.
             await #expect(throws: ShareAcceptError.notAShare) { try await f.r.shared.acceptLink("see you at 5") }
             await #expect(throws: ShareAcceptError.notAShare) { try await f.r.shared.invitation(forLink: "see you at 5") }

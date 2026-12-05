@@ -161,11 +161,13 @@ struct MacSidebar: View {
     /// (withdrawn, the user's own Stop Receiving, another account). Split out of `body` for the type-checker.
     private func receivingPrompts(_ content: some View) -> some View {
         content
-            .confirmationDialog(leaving.map { SharingCopy(platform: .mac).leaveMessage($0.name) } ?? "",
+            .confirmationDialog(leaving.map { SharingCopy.leaveTitle($0.name) } ?? "",
                                 isPresented: present($leaving), titleVisibility: .visible, presenting: leaving) { section in
                 Button(SharingCopy.stopReceiving, role: .destructive) { leave(section) }
                     .accessibilityIdentifier(AX.SharedWithMe.leaveConfirm)
                 Button(SharingCopy.cancel, role: .cancel) {}
+            } message: { section in
+                Text(SharingCopy(platform: .mac).leaveMessage(section.name))
             }
             .alert(SharingCopy.couldntLeave, isPresented: $leaveFailed) { Button("OK", role: .cancel) {} }
             .onChange(of: env.sharedWithMe?.revision) { _, _ in

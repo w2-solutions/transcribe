@@ -60,6 +60,16 @@ import TranscribeCore
                 == "Recordings from Sam are no longer shared with you.")
         #expect(SharedTranscriptModel.withdrawalNotice(SharedRemovalNotice(senderName: nil, keys: [], wholeSender: true),
                                                        title: "x") == "Recordings from someone are no longer shared with you.")
+        // Two whole senders gone at once: both named; three or more as `SharingCopy.names` words lists; a one-copy
+        // removal alongside is not a sender gone (iPhone check, 2026-12-05).
+        let priya = SharedRemovalNotice(senderName: "Priya", keys: ["k3"], wholeSender: true)
+        let alex = SharedRemovalNotice(senderName: "Alex", keys: ["k4"], wholeSender: true)
+        #expect(SharedTranscriptModel.withdrawalNotice(all, title: "x", alongside: [all, priya])
+                == "Recordings from Sam and Priya are no longer shared with you.")
+        #expect(SharedTranscriptModel.withdrawalNotice(all, title: "x", alongside: [priya, all, alex])
+                == "Recordings from Sam, Priya and 1 other are no longer shared with you.")
+        #expect(SharedTranscriptModel.withdrawalNotice(all, title: "x", alongside: [all, one])
+                == "Recordings from Sam are no longer shared with you.")
         let found = SharedTranscriptModel.removal(of: ["k2"], in: [one, all])
         #expect(found?.0 == all && found?.1 == "k2")
         #expect(SharedTranscriptModel.removal(of: ["k9"], in: [one, all]) == nil)

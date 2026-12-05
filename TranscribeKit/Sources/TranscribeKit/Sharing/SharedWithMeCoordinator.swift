@@ -265,11 +265,12 @@ public final class SharedWithMeCoordinator {
 
     // MARK: Accept and leave
 
-    /// Accepts an invitation from the system or a fake (`sharing.md` "Accept"): the owner's own share is refused,
+    /// Accepts an invitation from the system or a fake (`sharing.md` "Accept"): the owner's own share, and one known to
+    /// have ended, are refused (`ShareInvitation.refusal`),
     /// accepting again changes nothing, and a fetch follows at once. Throws `ShareAcceptError`.
     @discardableResult
     public func accept(_ invitation: ShareInvitation) async throws -> AcceptedShare {
-        guard !invitation.isOwnShare else { throw ShareAcceptError.ownShare }
+        if let refusal = invitation.refusal { throw refusal }
         acceptsPending += 1
         defer { acceptsPending -= 1 }
         let accepted = try await transport.accept(invitation)
@@ -286,7 +287,7 @@ public final class SharedWithMeCoordinator {
     public func invitation(forLink text: String) async throws -> ShareInvitation {
         guard let url = ShareInvitation.link(in: text) else { throw ShareAcceptError.notAShare }
         let invitation = try await transport.invitation(forLink: url)
-        guard !invitation.isOwnShare else { throw ShareAcceptError.ownShare }
+        if let refusal = invitation.refusal { throw refusal }
         return invitation
     }
 

@@ -111,11 +111,13 @@ struct SharedTranscriptView: View {
             .toolbar { toolbar(copy, state, sender: sender, hasTranscript: hasTranscript, audio: audio, url: url) }
             .overlay(alignment: .topLeading) { if env.config.uiTesting { chatProbe } }
             .transcriptExporter(isPresented: $isExporting, export: exportItem) { errorMessage = $0 }
-            .confirmationDialog(SharingCopy(platform: .current).leaveMessage(sender), isPresented: $confirmingLeave,
+            .confirmationDialog(SharingCopy.leaveTitle(sender), isPresented: $confirmingLeave,
                                 titleVisibility: .visible) {
                 Button(SharingCopy.stopReceiving, role: .destructive) { leave(copy, sender: sender, shared) }
                     .accessibilityIdentifier(AX.SharedTranscript.Menu.leaveConfirm)
                 Button(SharingCopy.cancel, role: .cancel) {}
+            } message: {
+                Text(SharingCopy(platform: .current).leaveMessage(sender))
             }
             .modifier(ChatPresentation(chat: chat, showsChat: $showsChat, macPresented: macChatPresented,
                                        detent: $chatDetent, ready: offersChat(copy, state),
@@ -261,6 +263,7 @@ struct SharedTranscriptView: View {
     private func header(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
                         hasTranscript: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
+            #if os(macOS)
             VStack(alignment: .leading, spacing: 4) {
                 Text(Self.title(copy))
                     .font(DS.Typo.panelTitle)
@@ -269,12 +272,13 @@ struct SharedTranscriptView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier(AX.SharedTranscript.title)
                     .staticTextOnMac()
-                Text(SharingCopy.fromLine(sender, date: copy.createdAt) + " · " + DisplayFormat.duration(copy.duration))
+                Text(Self.fromLine(copy, sender: sender))
                     .font(DS.Typo.meta)
                     .foregroundStyle(DS.Colour.secondary)
                     .accessibilityIdentifier(AX.SharedTranscript.from)
                     .staticTextOnMac()
             }
+            #endif
             if copy.newerFormat {
                 Text(SharingCopy.newerFormat)
                     .font(DS.Typo.meta)
@@ -330,6 +334,13 @@ struct SharedTranscriptView: View {
                 .accessibilityIdentifier(AX.Transcript.Menu.shareText)
             }
         }
+        #else
+        // The title and "From Sam · date · length" in the bar's middle, as the user's own transcript has its title and
+        // "date · length" there; the header below does not repeat them.
+        ToolbarItem(placement: .principal) {
+            barTitle(copy, sender: sender)
+        }
+        .sharedBackgroundVisibility(.hidden)
         #endif
         ToolbarItemGroup(placement: .trailingBar) {
             SharedTranscriptMenu(
@@ -352,6 +363,41 @@ struct SharedTranscriptView: View {
                     .tint(DS.Colour.ink)
             }
         }
+    }
+
+    #if os(iOS)
+    /// The iPhone bar's title: the copy's title over "From Sam · Wed 18 Nov · 2:29 pm" (`sharing-ui.md`'s header line;
+    /// the length is left out, since beside ⋯ and Copy the bar has no room for it), centred, in the fonts of the user's
+    /// own transcript title (`TranscriptTitle`), read-only.
+    private func barTitle(_ copy: SharedCopy, sender: String) -> some View {
+        VStack(spacing: 0) {
+            Text(Self.title(copy))
+                .font(.headline)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(AX.SharedTranscript.title)
+            Text(barSubtitle(copy, sender: sender))
+                .font(.caption)
+                .foregroundStyle(DS.Colour.secondary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .accessibilityIdentifier(AX.SharedTranscript.from)
+        }
+    }
+
+    /// "From Sam · Wed 18 Nov · 2:29 pm" under a title; under a copy with none (the bar then shows the date as the
+    /// title) "From Sam · 0:24", so the date never shows twice, as `TranscriptHeading.subtitle` does for the user's own.
+    private func barSubtitle(_ copy: SharedCopy, sender: String) -> String {
+        if copy.title?.isEmpty == false { return SharingCopy.fromLine(sender, date: copy.createdAt) }
+        return SharingCopy.from([sender]) + " · " + DisplayFormat.duration(copy.duration)
+    }
+    #endif
+
+    /// "From Sam · Wed 18 Nov · 2:29 pm · 0:20" (the Mac's header).
+    private static func fromLine(_ copy: SharedCopy, sender: String) -> String {
+        SharingCopy.fromLine(sender, date: copy.createdAt) + " · " + DisplayFormat.duration(copy.duration)
     }
 
     #if os(macOS)

@@ -117,7 +117,7 @@ public struct SummaryCopy: Sendable, Equatable {
     public var newChat: String { isMac ? "New Chat" : "New chat" }
     public static let done = "Done"
     /// The note at the top of an empty chat.
-    public var chatNote: String { "Answers come from this transcript, made on this \(noun). Chats aren't saved." }
+    public var chatNote: String { "Answers are made on this \(noun) from this transcript. Chats aren't saved." }
     /// The two suggestions of an empty chat.
     public static let suggestions = ["What was decided?", "Who agreed to do what?"]
     public static let notSetUp = "This model isn't set up yet."

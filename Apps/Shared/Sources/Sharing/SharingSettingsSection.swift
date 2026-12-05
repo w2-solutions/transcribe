@@ -142,12 +142,14 @@ struct SharingSettingsSection: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier(AX.Sharing.pasteLink)
         }
-        .confirmationDialog(leaving.map { SharingCopy(platform: .current).leaveMessage($0.shownName) } ?? "",
+        .confirmationDialog(leaving.map { SharingCopy.leaveTitle($0.shownName) } ?? "",
                             isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
                             titleVisibility: .visible, presenting: leaving) { sender in
             Button(SharingCopy.stopReceiving, role: .destructive) { leave(shared, sender) }
                 .accessibilityIdentifier(AX.Sharing.leaveConfirm)
             Button(SharingCopy.cancel, role: .cancel) {}
+        } message: { sender in
+            Text(SharingCopy(platform: .current).leaveMessage(sender.shownName))
         }
     }
 
@@ -363,16 +365,17 @@ struct SharePersonDetailView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(AX.Sharing.PersonDetail.stopSharing)
+                    // On the button itself, so the iPhone's popover points at it (not at the row above).
+                    .confirmationDialog(SharingCopy.stopSharingTitle(name), isPresented: $confirmingStop,
+                                        titleVisibility: .visible) {
+                        Button(SharingCopy.stopSharing, role: .destructive) { stop(owner) }
+                            .accessibilityIdentifier(AX.Sharing.PersonDetail.stopSharingConfirm)
+                        Button(SharingCopy.cancel, role: .cancel) {}
+                    } message: {
+                        Text(SharingCopy.stopSharingMessage(name))
+                    }
                 }
                 .padding(.top, 20)
-                .confirmationDialog(SharingCopy.stopSharingTitle(name), isPresented: $confirmingStop,
-                                    titleVisibility: .visible) {
-                    Button(SharingCopy.stopSharing, role: .destructive) { stop(owner) }
-                        .accessibilityIdentifier(AX.Sharing.PersonDetail.stopSharingConfirm)
-                    Button(SharingCopy.cancel, role: .cancel) {}
-                } message: {
-                    Text(SharingCopy.stopSharingMessage(name))
-                }
             }
             .padding(.horizontal, DS.Space.screenInset)
             .padding(.bottom, 24)
@@ -383,17 +386,6 @@ struct SharePersonDetailView: View {
         .inlineNavigationTitle()
         .screenBackground()
         .toast(toast.text, systemImage: toast.icon, id: AX.Sharing.toast)
-        .confirmationDialog(lowering?.prompt.title ?? "",
-                            isPresented: Binding(get: { lowering != nil }, set: { if !$0 { lowering = nil } }),
-                            titleVisibility: .visible, presenting: lowering) { l in
-            Button(l.prompt.confirm, role: .destructive) {
-                apply(owner, target: l.target, level: l.to)
-            }
-            .accessibilityIdentifier(AX.Sharing.PersonDetail.lowerConfirm)
-            Button(SharingCopy.cancel, role: .cancel) {}
-        } message: { l in
-            Text(l.prompt.message)
-        }
         .onDisappear { saveSenderName(owner) }
         // A name changed on another device (or by this detail's save) replaces the field unless it holds an edit.
         .onChange(of: person.senderName) { _, stored in
@@ -521,6 +513,19 @@ struct SharePersonDetailView: View {
         .disabled(!syncOn)
         .accessibilityIdentifier(AX.Sharing.PersonDetail.item(i))
         .accessibilityValue(SharingCopy.level(level))
+        // Asked from the row whose menu chose the lower level, so the iPhone's popover points at that row.
+        .confirmationDialog(lowering?.prompt.title ?? "",
+                            isPresented: Binding(get: { lowering?.target == target },
+                                                 set: { if !$0, lowering?.target == target { lowering = nil } }),
+                            titleVisibility: .visible, presenting: lowering) { l in
+            Button(l.prompt.confirm, role: .destructive) {
+                apply(owner, target: l.target, level: l.to)
+            }
+            .accessibilityIdentifier(AX.Sharing.PersonDetail.lowerConfirm)
+            Button(SharingCopy.cancel, role: .cancel) {}
+        } message: { l in
+            Text(l.prompt.message)
+        }
     }
 
     /// A change that takes nothing away from the person applies at once; one that does asks first, saying what the
