@@ -18,12 +18,14 @@ final class MacSharedWithMeTests: FlowTestCase {
         return app
     }
 
-    /// Sam in the sidebar, then card `i` in the list: its transcript in the detail column.
-    @MainActor private func openSams(_ app: XCUIApplication, card i: Int) {
+    /// Sam in the sidebar, then card `i` in the list: its transcript in the detail column. With `waitForScreen` off
+    /// (the withdrawal hooks, which take the transcript away a second after it shows: a Mac query under load can take
+    /// longer than that, so the test would miss it) the caller waits for what follows instead.
+    @MainActor private func openSams(_ app: XCUIApplication, card i: Int, waitForScreen: Bool = true) {
         app.waitFor(AX.SharedWithMe.macSender(1), timeout: 20).click()
         app.waitFor(AX.SharedWithMe.macList)
         app.waitFor(AX.SharedWithMe.card(i), timeout: 20).click()
-        app.waitFor(AX.SharedTranscript.screen)
+        if waitForScreen { app.waitFor(AX.SharedTranscript.screen) }
     }
 
     /// C (summary only): the level note and "Summary pending…", no Summarise, no Copy, no turns.
@@ -142,7 +144,7 @@ final class MacSharedWithMeTests: FlowTestCase {
     /// transcript shows): the sidebar goes back to All Recordings and the notice is worded for a whole sender.
     @MainActor func testWithdrawnWhileOpenSaysSo() {
         let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "open"])
-        openSams(app, card: 1)
+        openSams(app, card: 1, waitForScreen: false)
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30),
                    contains: "Recordings from Sam are no longer shared with you.")
         app.waitForGone(AX.SharedTranscript.screen)
@@ -180,7 +182,7 @@ final class MacSharedWithMeTests: FlowTestCase {
     /// D open on Sam, then withdrawn alone (`TRANSCRIBE_SHARING_WITHDRAW_WHEN=open`, `_ONE`): the in-place notice.
     @MainActor private func withdrawDInPlace() -> XCUIApplication {
         let app = launch(extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "open", "TRANSCRIBE_SHARING_WITHDRAW_ONE": "1"])
-        openSams(app, card: 4)
+        openSams(app, card: 4, waitForScreen: false)
         Wait.label(app.waitFor(AX.SharedTranscript.withdrawn, timeout: 30), equals: "Sam stopped sharing this recording.")
         app.waitForGone(AX.SharedTranscript.screen)
         XCTAssertTrue(app.element(AX.SharedWithMe.macSender(1)).exists, "Sam still shares A, B and C")
