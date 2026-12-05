@@ -32,26 +32,42 @@ public enum SharingContainerFactory {
         return container
     }
 
+    /// What `openOrReplace` opened.
+    public struct Opened {
+        public let container: ModelContainer
+        /// True when neither the store nor a fresh one would open on disk, so this run keeps sharing's state in memory
+        /// only (forgotten at quit, fetched again at the next launch).
+        public let inMemoryOnly: Bool
+    }
+
     /// The app's open (final review): `make`, and when that throws (a damaged file after a crash with a full disk, a
     /// store from a later build after going back to an older one), the store and its `-wal` and `-shm` are moved aside
     /// (`<file>.aside`, replacing an older aside copy; never deleted) and a fresh store is opened once, since
     /// everything in it can be fetched again (the next launch clean-up frees the shared audio no copy names, and both
-    /// coordinators fetch from nil). Nil when that fails too: sharing is then off for the run, and the library still
-    /// opens. Logs the error's type and code only (never a path).
-    @MainActor public static func openOrReplace(inMemory: Bool, url: URL?) -> ModelContainer? {
+    /// coordinators fetch from nil). When that fails too (a full disk, a folder that cannot be written), the store is
+    /// opened in memory for the run, so sharing still runs, and above all Remove iCloud Copy still deletes every share
+    /// zone (a run without the owner's coordinator would leave them readable; final review). Nil only when even an
+    /// in-memory store will not open. Logs the error's type and code only (never a path).
+    @MainActor public static func openOrReplace(inMemory: Bool, url: URL?) -> Opened? {
         do {
-            return try make(inMemory: inMemory, url: url)
+            return Opened(container: try make(inMemory: inMemory, url: url), inMemoryOnly: inMemory || url == nil)
         } catch {
             log.error("Could not open the sharing store: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public)")
         }
-        guard !inMemory, let url else { return nil }
-        moveAside(storeURL: url)
+        if !inMemory, let url {
+            moveAside(storeURL: url)
+            do {
+                let container = try make(inMemory: false, url: url)
+                log.notice("The sharing store was moved aside and opened fresh: its copies are fetched again")
+                return Opened(container: container, inMemoryOnly: false)
+            } catch {
+                log.error("Could not open a fresh sharing store either: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public). Keeping it in memory for this run")
+            }
+        }
         do {
-            let container = try make(inMemory: false, url: url)
-            log.notice("The sharing store was moved aside and opened fresh: its copies are fetched again")
-            return container
+            return Opened(container: try make(inMemory: true, url: nil), inMemoryOnly: true)
         } catch {
-            log.error("Could not open a fresh sharing store either: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public). Sharing is off for this run")
+            log.error("Could not open the sharing store even in memory: \(String(describing: type(of: error)), privacy: .public) \((error as NSError).code, privacy: .public). Sharing is off for this run")
             return nil
         }
     }

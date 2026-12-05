@@ -72,7 +72,10 @@ public final class AppEnvironment {
     @ObservationIgnored public var otherCopyRunning: @MainActor () -> Bool = { false }
     public private(set) var isLaunched = false
     public private(set) var launchError: String?
-    /// `Sharing.store` could not be opened, even fresh: sharing is off for this run (`launchError` says so).
+    /// `Sharing.store` would not open on disk, even fresh: this run keeps it in memory (sharing runs, and Remove iCloud
+    /// Copy still deletes the share zones; what it holds is fetched again at the next launch). `launchError` says so.
+    public let sharingInMemoryOnly: Bool
+    /// `Sharing.store` would not open even in memory: sharing is off for this run (`launchError` says so).
     public let sharingUnavailable: Bool
 
     /// Whether the app is in front, shared with the engine and `ModelManager` (§ background prepare). Only the iPhone
@@ -195,14 +198,16 @@ public final class AppEnvironment {
         // recipient's never replaces audio sync's). The owner runs inside sync; the recipient beside it.
         var sharingStore: SharingStore?
         var shareDependencies: ShareDependencies?
-        var sharingUnavailable = false
+        var sharingUnavailable = false, sharingInMemoryOnly = false
         if let shareTransport, let audio {
             // A store that cannot be opened is moved aside and made fresh (everything in it can be fetched again); if
-            // even that fails, sharing is off for this run and the library still opens (final review: a `try` here
-            // ended every launch in `Composition`'s `try!`).
+            // even that fails, it is kept in memory for this run, so the owner's coordinator exists and Remove iCloud
+            // Copy still deletes every share zone; the library opens either way (final review: a `try` here ended
+            // every launch in `Composition`'s `try!`).
             if let sharingContainer = SharingContainerFactory.openOrReplace(inMemory: config.uiTesting,
                                                                             url: paths.sharingStoreURL) {
-                let opened = SharingStore(container: sharingContainer, clock: clock)
+                sharingInMemoryOnly = sharingContainer.inMemoryOnly && !config.uiTesting
+                let opened = SharingStore(container: sharingContainer.container, clock: clock)
                 sharingStore = opened
                 shareDependencies = ShareDependencies(transport: shareTransport, store: opened, encoder: audio.encoder,
                                                       conditions: audio.conditions, platform: platform)
@@ -212,6 +217,7 @@ public final class AppEnvironment {
         }
         self.sharingStore = sharingStore
         self.sharingUnavailable = sharingUnavailable
+        self.sharingInMemoryOnly = sharingInMemoryOnly
         self.sync = syncTransport.map {
             SyncCoordinator(store: store, transport: $0, settings: settings, clock: clock, modelKey: modelKey,
                             audio: audio, sharing: shareDependencies)
@@ -342,6 +348,9 @@ public final class AppEnvironment {
         // Sharing's folders, then its launch clean-up (scratch emptied, shared audio no copy names, the contested
         // counts reset), before any pass, fetch or transfer.
         if sharingUnavailable { launchError = "Couldn't open sharing's store. Sharing is off until Transcribe is opened again." }
+        if sharingInMemoryOnly {
+            launchError = "Couldn't save sharing's store on this device. Shared recordings are fetched again each time Transcribe opens."
+        }
         if let sharingStore {
             do { try paths.prepareSharing() } catch { launchError = "Couldn't prepare sharing's folders: \(error.localizedDescription)" }
             sharingStore.launchCleanUp(paths: paths)

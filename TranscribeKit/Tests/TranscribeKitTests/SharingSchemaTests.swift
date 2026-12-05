@@ -87,8 +87,9 @@ struct SharingSchemaTests {
         let junk = Data(repeating: 0x5A, count: 8192)
         try junk.write(to: url)
         #expect(throws: (any Error).self) { _ = try SharingContainerFactory.make(inMemory: false, url: url) }
-        let container = try #require(SharingContainerFactory.openOrReplace(inMemory: false, url: url))
-        let store = SharingStore(container: container, clock: .system)
+        let opened = try #require(SharingContainerFactory.openOrReplace(inMemory: false, url: url))
+        #expect(!opened.inMemoryOnly, "a fresh store on disk")
+        let store = SharingStore(container: opened.container, clock: .system)
         try store.updateSender(SharingScope(accountHash: "acct", environment: "Production"), ownerKey: "owner",
                                zoneName: "Share-X") { $0.senderName = "Sam" }
         #expect(try store.senders(SharingScope(accountHash: "acct", environment: "Production")).count == 1)
@@ -96,16 +97,66 @@ struct SharingSchemaTests {
         #expect(try excludedFromBackup(url))
     }
 
-    /// Final review: when even a fresh store cannot open (its folder is a file here), the open gives nil and moves
-    /// nothing that is not a store file.
-    @Test func aStoreThatCannotOpenEvenFreshGivesNil() throws {
+    /// Final review: when even a fresh store cannot open (its folder is a file here), the store is kept in memory for
+    /// the run (so the owner's coordinator exists and Remove iCloud Copy still deletes the share zones), it works, and
+    /// nothing that is not a store file is moved.
+    @Test func aStoreThatCannotOpenEvenFreshIsKeptInMemory() throws {
         let root = tempRoot()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let notAFolder = root.appendingPathComponent("file")
         try Data("x".utf8).write(to: notAFolder)
-        #expect(SharingContainerFactory.openOrReplace(inMemory: false, url: notAFolder.appendingPathComponent("Sharing.store")) == nil)
-        #expect(FileManager.default.fileExists(atPath: notAFolder.path))
+        let url = notAFolder.appendingPathComponent("Sharing.store")
+        #expect(throws: (any Error).self) { _ = try SharingContainerFactory.make(inMemory: false, url: url) }
+        let opened = try #require(SharingContainerFactory.openOrReplace(inMemory: false, url: url))
+        #expect(opened.inMemoryOnly)
+        let store = SharingStore(container: opened.container, clock: .system)
+        let scope = SharingScope(accountHash: "acct", environment: "Production")
+        try store.updateSender(scope, ownerKey: "owner", zoneName: "Share-X") { $0.senderName = "Sam" }
+        #expect(try store.senders(scope).count == 1)
+        #expect(try Data(contentsOf: notAFolder) == Data("x".utf8))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["file"])
+    }
+
+    /// Final review: an app whose `Sharing.store` cannot open on disk at all (here a link to a place no file can be
+    /// made) still has sharing, kept in memory, and Remove iCloud Copy deletes every share zone with the `Library`
+    /// zone. Before, sharing was nil for the run and the share zones stayed readable by the people they were shared with.
+    @Test func removeICloudCopyDeletesShareZonesWhenTheSharingStoreIsInMemory() async throws {
+        let root = tempRoot()
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let suite = "sharing-in-memory-\(UUID().uuidString)"
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            UserDefaults().removePersistentDomain(forName: suite)
+        }
+        let paths = AppPaths(root: root)
+        try FileManager.default.createSymbolicLink(atPath: paths.sharingStoreURL.path,
+                                                   withDestinationPath: "/dev/null/Sharing.store")
+        let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine], environment: [:])
+        let cloud = FakeCloud()
+        let library = FakeTransport(cloud: cloud, account: "account-1")
+        let audio = AudioSyncDependencies(transfer: FakeAudioTransfer(cloud: cloud, transport: library),
+                                          encoder: CopyAudioEncoder(), conditions: FakeDeviceConditions(),
+                                          platform: .mac)
+        let shares = FakeShareTransport(cloud: cloud, account: "account-1", installID: "in-memory")
+        let app = try AppEnvironment(config: config,
+                                     engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
+                                     background: NoopBackgroundTaskBridge(), deviceIdentity: FixedDeviceIdentity("in-memory"),
+                                     seeder: nil, syncTransport: library, audio: audio, paths: paths,
+                                     defaults: UserDefaults(suiteName: suite)!, shareTransport: shares)
+        #expect(app.sharingInMemoryOnly && !app.sharingUnavailable)
+        let sync = try #require(app.sync)
+        #expect(app.sharingStore != nil && app.sharedWithMe != nil && sync.sharing != nil)
+        #expect(!FileManager.default.fileExists(atPath: SharingContainerFactory.asideURL(paths.sharingStoreURL).path))
+
+        await sync.enable()
+        let zone = ShareZoneName.zoneName(personID: UUID())
+        try await shares.ensureZone(zone)
+        #expect(await cloud.shareZoneNames(owner: "account-1") == [zone])
+        try await sync.disable(removeCloudCopy: true)
+        #expect(await cloud.shareZoneNames(owner: "account-1").isEmpty, "the share zone went with the iCloud copy")
+        #expect(await !cloud.zoneExists(account: "account-1"))
+        #expect(!app.settings.syncEnabled)
     }
 
     /// Final review: an app whose `Sharing.store` is damaged still opens, with sharing on a fresh store, and a launch
@@ -133,7 +184,7 @@ struct SharingSchemaTests {
                                      defaults: UserDefaults(suiteName: suite)!,
                                      shareTransport: FakeShareTransport(cloud: cloud, account: "account-1",
                                                                         installID: "damaged"))
-        #expect(app.sharingStore != nil && app.sharedWithMe != nil && !app.sharingUnavailable)
+        #expect(app.sharingStore != nil && app.sharedWithMe != nil && !app.sharingUnavailable && !app.sharingInMemoryOnly)
         #expect(FileManager.default.fileExists(atPath: SharingContainerFactory.asideURL(paths.sharingStoreURL).path))
         #expect(try app.container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 0, "the library opened")
     }
