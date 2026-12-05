@@ -227,6 +227,7 @@ struct ShareWithSheet: View {
         .buttonStyle(.plain)
         .disabled(!syncOn)
         .accessibilityIdentifier(AX.Sharing.sheetPerson(i))
+        .accessibilityLabelOnMac(person.label)
         .accessibilityValue(SharingCopy.level(rule))
         // Asked from the person's own row, so the iPhone's popover points at that row.
         .confirmationDialog(lowering?.prompt.title ?? "",

@@ -23,6 +23,17 @@ extension View {
         #endif
     }
 
+    /// Mac: `label` as the element's accessibility label. A Mac menu button otherwise takes its title from every text
+    /// in its label view, the value included ("Sam, Not shared" with the value "Not shared"), so VoiceOver read the
+    /// value twice (2026-12-05). iOS: unchanged (its label already reads as the row).
+    func accessibilityLabelOnMac(_ label: String) -> some View {
+        #if os(macOS)
+        accessibilityLabel(label)
+        #else
+        self
+        #endif
+    }
+
     /// Mac Debug builds: a 1 pt static text over the view's top leading corner whose value is `value`, under `id`, for
     /// the UI tests to read a container's state. A container (`.accessibilityElement(children: .contain)`) is an
     /// AXGroup on the Mac, and SwiftUI publishes no value for a group, whatever its traits (F2, 2026-12-04). Not in

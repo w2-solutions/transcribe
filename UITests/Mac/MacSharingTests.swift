@@ -46,10 +46,11 @@ final class MacSharingTests: FlowTestCase {
         app.waitFor(AX.Sharing.sheet)
         Wait.value(app.waitFor(AX.Sharing.sheetPersonState(0)), equals: "Not shared")
         Wait.value(app.waitFor(AX.Sharing.sheetPersonState(1)), equals: "Not shared")
-        // A Mac menu button names its person in its title ("Sam, Not shared"); its label is empty and its value is
-        // the level, which is what Wait.label reads on the Mac.
+        // A Mac menu button names its person in its title ("Sam"; its own label is empty); its value is the level,
+        // which is what Wait.label reads on the Mac.
         let sam = app.element(AX.Sharing.sheetPerson(0))
         XCTAssertTrue(sam.title.contains("Sam"), "title “\(sam.title)”")
+        XCTAssertFalse(sam.title.contains("Not shared"), "the level is the value only, read once: “\(sam.title)”")
 
         pickLevel(app, person: 0, "Summary only", raw: "summary")
         Wait.value(app.element(AX.Sharing.sheetPersonState(0)), equals: "Summary only")
