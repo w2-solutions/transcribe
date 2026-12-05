@@ -13,7 +13,10 @@ import TranscribeKit
 final class SharingProbeModel {
     static let shared = SharingProbeModel()
 
-    @ObservationIgnored let probe = SharingProbe()
+    /// The log is also kept in a file in Caches, so it survives the app stopping in the middle of a step.
+    @ObservationIgnored let probe = SharingProbe(
+        logFile: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("SharingProbe.log"))
     private(set) var lines: [String] = []
     private(set) var running = false
     private(set) var people: [SharingProbe.Person] = []
@@ -126,7 +129,7 @@ struct SharingProbeView: View {
                     }
                 }
                 SettingsFootnote(selectedPersonNote)
-                SettingsFootnote("Each storage test uploads 100 MB to your iCloud. Use Wi-Fi. Check iCloud storage in the Settings app before and after each one.")
+                SettingsFootnote("The storage test uploads 200 MB to your iCloud: 100 MB for A and 100 MB for B. Use Wi-Fi. Check iCloud storage in the Settings app before A, between A and B, and after B.")
 
                 SectionHeader("If someone shared with you").padding(.top, 18).padding(.bottom, 6)
                 SettingsCard {

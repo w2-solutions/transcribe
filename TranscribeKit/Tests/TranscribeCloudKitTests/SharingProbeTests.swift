@@ -23,6 +23,12 @@ struct SharingProbeTests {
         #expect(SharingProbe.pointerName.hasPrefix(SharingProbe.recordPrefix))
     }
 
+    /// The order O2 tries them in: the two lookups, then the zone share's own participant object, then the one-time
+    /// link last (whoever opens it first takes the place).
+    @Test func theMethodsAndTheirOrder() {
+        #expect(SharingProbe.Method.allCases.map(\.rawValue) == ["uid", "lookup", "onetime", "reuse"])
+    }
+
     /// The codec reads the pointer like any record of a known type, but its name is not ours: nothing applies it.
     @Test func thePointerDecodesWithNoName() throws {
         let zone = CKRecordZone.ID(zoneName: ShareZoneName.zoneName(personID: UUID()), ownerName: "_owner")
@@ -138,5 +144,21 @@ struct SharingProbeTests {
         #expect(lines.contains { $0 == "O2: Library is not a share zone; nothing done" })
         #expect(lines.filter { $0.hasSuffix(": finished") }.count == 6)
         #expect(!lines.contains { $0.contains("timed out") })
+    }
+
+    @Test func theLogSurvivesInItsFile() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("probe-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("SharingProbe.log")
+        // No entitlement in tests, so a step only logs.
+        let first = SharingProbe(containerIdentifier: "iCloud.test.none", logFile: file)
+        await first.cleanUp()
+        let before = await first.logLines()
+        #expect(before.count >= 3)
+        let second = SharingProbe(containerIdentifier: "iCloud.test.none", logFile: file)
+        let after = await second.logLines()
+        #expect(Array(after.prefix(before.count)) == before)
+        #expect(after.contains("— the app was opened again —"))
+        #expect(after.last?.hasPrefix("Sharing test log.") == true)
     }
 }

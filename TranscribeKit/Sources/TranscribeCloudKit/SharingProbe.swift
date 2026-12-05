@@ -45,6 +45,10 @@ public actor SharingProbe {
         case lookup
         /// `CKShare.Participant.oneTimeURLParticipant()` and `CKShare.oneTimeURL(for:)`.
         case onetime
+        /// The participant object read from the person's zone share (a copy, so the cached one keeps its
+        /// permission), added as it is: no lookup operation. Last, because CloudKit may raise an
+        /// exception for it that Swift cannot catch: the other methods are done and in the pointer by then.
+        case reuse
     }
 
     /// One of the owner's `Share-` zones, as `O1` read it (no names).
@@ -82,6 +86,7 @@ public actor SharingProbe {
     private static let osLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "sharing-probe")
 
     private let identifier: String
+    private let logFile: URL?
     private var container: CKContainer?
     private var lines: [String] = []
     private var running = false
@@ -90,9 +95,38 @@ public actor SharingProbe {
     /// What the last `O1` returned.
     private var lastPeople: [Person] = []
 
-    public init(containerIdentifier: String = CloudKitTransport.containerIdentifier) {
+    /// `logFile`: where the log is also kept, so it survives the app stopping in the middle of a step (CloudKit can
+    /// raise an exception Swift cannot catch). The lines of earlier launches are read back first. Nil keeps the log
+    /// in memory only (tests).
+    public init(containerIdentifier: String = CloudKitTransport.containerIdentifier, logFile: URL? = nil) {
         identifier = containerIdentifier
-        lines = [Self.header()]
+        self.logFile = logFile
+        var start: [String] = []
+        if let logFile, let old = try? String(contentsOf: logFile, encoding: .utf8) {
+            start = Array(old.split(separator: "\n", omittingEmptySubsequences: true).map(String.init).suffix(Self.keptLines))
+            if !start.isEmpty { start.append("— the app was opened again —") }
+        }
+        let header = Self.header()
+        start.append(header)
+        lines = start
+        Self.append(start.count > 1 ? ["— the app was opened again —", header] : [header], to: logFile)
+    }
+
+    /// The most lines read back from the log file.
+    static let keptLines = 1_500
+
+    /// Appends lines to the log file; a failure is ignored (the log is still in memory).
+    static func append(_ new: [String], to file: URL?) {
+        guard let file else { return }
+        let data = Data((new.joined(separator: "\n") + "\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: file) {
+            defer { try? handle.close() }
+            _ = try? handle.seekToEnd()
+            try? handle.write(contentsOf: data)
+        } else {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file)
+        }
     }
 
     /// The log so far, oldest first.
@@ -177,8 +211,12 @@ public actor SharingProbe {
             log("O2: \(zoneName) is not a share zone; nothing done")
             return
         }
-        guard let others = participants[zoneName], !others.isEmpty else {
+        guard let others = participants[zoneName] else {
             log("O2: no participant known for \(zoneName). Run O1 Read people first.")
+            return
+        }
+        guard !others.isEmpty else {
+            log("O2: nobody besides the owner is in \(zoneName)'s share; nothing done")
             return
         }
         // The accepted participant if there is one, else the first.
@@ -204,8 +242,10 @@ public actor SharingProbe {
             if Task.isCancelled { break }
             items.append(await shareOne(method, file: file, bytes: made.bytes, sha256: made.sha256, person: person,
                                         container: container, db: db))
+            // After every method, so a method that stops the app (an exception CloudKit raises in `addParticipant`
+            // cannot be caught in Swift) still leaves the pointer with the methods before it.
+            await writePointer(items, zoneName: zoneName, db: db)
         }
-        await writePointer(items, zoneName: zoneName, db: db)
         log("O2: done. \(items.filter(\.added).count) of \(items.count) methods added the person; \(items.filter { $0.url != nil }.count) have a link.")
     }
 
@@ -249,11 +289,20 @@ public actor SharingProbe {
             log("[lookup] lookupInfo kind: \(Self.lookupKind(info))")
             guard let found = await fetchParticipant(info, method: method, container: container) else { return item }
             participant = found
+        case .reuse:
+            guard let copy = person.copy() as? CKShare.Participant else {
+                log("[reuse] skipped: the participant could not be copied")
+                return item
+            }
+            log("[reuse] adding the zone share's participant as it is: \(Self.describe(copy))")
+            participant = copy
         case .onetime:
             participant = CKShare.Participant.oneTimeURLParticipant()
             log("[onetime] one-time participant made: \(Self.describe(participant))")
         }
         participant.permission = .readOnly
+        // Logged first: if CloudKit raises an exception here the app stops, and only the system log keeps this line.
+        log("[\(method.rawValue)] adding the participant to the share")
         savedShare.addParticipant(participant)
         log("[\(method.rawValue)] added locally; the share now lists \(savedShare.participants.count) participants")
         let second = await modify(save: [savedShare], delete: [], policy: .ifServerRecordUnchanged, atomic: false, in: db)
@@ -840,6 +889,7 @@ public actor SharingProbe {
 
     private func log(_ line: String) {
         lines.append(line)
+        Self.append([line], to: logFile)
         Self.osLog.notice("\(line, privacy: .public)")
     }
 
