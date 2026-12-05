@@ -222,7 +222,7 @@ struct SummarySection: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if status.progress {
-                    ProgressView().controlSize(.mini)
+                    MetaLineSpinner()
                 }
                 Text(status.text)
                     .font(DS.Typo.meta)
@@ -248,5 +248,18 @@ struct SummarySection: View {
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+/// The small spinner beside a line of `DS.Typo.meta` text in a `.firstTextBaseline` stack ("Summarising…"). A
+/// `ProgressView` has no text baseline, so its bottom edge would sit on the text's baseline and the spinner hang below
+/// the words; this centres it on the text's capitals instead (about half the footnote's cap height above the baseline).
+struct MetaLineSpinner: View {
+    @ScaledMetric(relativeTo: .footnote) private var lift: CGFloat = 4.5
+
+    var body: some View {
+        ProgressView()
+            .controlSize(.mini)
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }
     }
 }

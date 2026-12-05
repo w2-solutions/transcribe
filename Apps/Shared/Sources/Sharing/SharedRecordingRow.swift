@@ -28,7 +28,14 @@ struct SharedRecordingRow: View {
     /// The row's tap (a click on the Mac) and VoiceOver's default action: open the copy.
     let onOpen: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// The phone's title line height, for the unseen dot on a title of two lines (as the Library's `RecordingRow`).
+    @ScaledMetric(relativeTo: .headline) private var phoneTitleLine: CGFloat = 22
+
     private var inset: CGFloat { metrics == .phone ? 20 : 12 }
+    /// An accessibility text size on the iPhone: the title may take two lines and the preview three, as in the
+    /// Library's rows, instead of the title being cut after a word or two beside the length.
+    private var isLarge: Bool { metrics == .phone && dynamicTypeSize.isAccessibilitySize }
     private var title: String { item.title.flatMap { $0.isEmpty ? nil : $0 } ?? DisplayFormat.cardDate(item.createdAt) }
     private var levelText: String {
         if item.newerFormat { return SharingCopy.updateNeeded }
@@ -41,9 +48,9 @@ struct SharedRecordingRow: View {
                 Text(title)
                     .font(DS.Typo.listTitle)
                     .foregroundStyle(DS.Colour.ink)
-                    .lineLimit(1)
+                    .lineLimit(isLarge ? 2 : 1)
                     .layoutPriority(1)
-                    .overlay(alignment: .leading) { if item.isUnseen { unseenDot } }
+                    .overlay(alignment: isLarge ? .topLeading : .leading) { if item.isUnseen { unseenDot } }
                 Spacer(minLength: 0)
                 Text(DisplayFormat.duration(item.duration))
                     .font(DS.Typo.mono)
@@ -55,7 +62,7 @@ struct SharedRecordingRow: View {
                 Text(item.preview)
                     .font(DS.Typo.listBody)
                     .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(2)
+                    .lineLimit(isLarge ? 3 : 2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.top, metrics == .phone ? 4 : 3)
@@ -86,6 +93,7 @@ struct SharedRecordingRow: View {
         return Circle()
             .fill(DS.Colour.accent)
             .frame(width: size, height: size)
+            .frame(height: isLarge ? phoneTitleLine : nil)
             .offset(x: -(inset + size) / 2)
             .accessibilityHidden(true)
     }

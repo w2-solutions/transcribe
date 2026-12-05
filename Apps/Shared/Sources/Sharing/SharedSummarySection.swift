@@ -216,7 +216,7 @@ struct SharedSummarySection: View {
     private func noticeLine(_ notice: SharedSummaryPresentation.Notice) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             if notice.slug == "summarising" {
-                ProgressView().controlSize(.mini)
+                MetaLineSpinner()
                     .accessibilityIdentifier(AX.SharedTranscript.summarising)
             }
             Text(notice.text)

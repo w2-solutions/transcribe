@@ -172,20 +172,31 @@ struct SharingSettingsSection: View {
     }
 }
 
-/// A person row: the label over what they get, and the status on the right.
+/// A person row: the label over what they get, and the status on the right. At an accessibility text size the status
+/// goes under the rest, as `ValueRow` does, so no column is squeezed into words broken across lines.
 private struct PersonRow: View {
     let title: String
     let subtitle: String
     let value: String
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        let stacked = dynamicTypeSize.isAccessibilitySize
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if stacked {
+                    Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 8)
-            Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
+            if !stacked {
+                Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
+            }
             Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(DS.Colour.secondary)
                 .accessibilityHidden(true)
         }

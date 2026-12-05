@@ -533,6 +533,8 @@ struct TagPicker: View {
                 Button(role: .destructive) { askDelete(option) } label: {
                     Label("Delete…", systemImage: "trash")
                 }
+                // Red, as the Library rows' Delete: inside the sheet the destructive role alone took the accent tint.
+                .tint(DS.Colour.destructive)
                 .accessibilityIdentifier(AX.Tags.optionDelete(i))
                 Button { askRename(option) } label: {
                     Label("Rename…", systemImage: "pencil")
