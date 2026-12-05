@@ -1,0 +1,7 @@
+Sharing reaches people sooner. After you invite someone, what you shared with them now goes up within about a minute of them joining. Before, it could wait ten minutes or until you next opened Transcribe.
+
+In Settings → Sharing, "Invited" changes to "Accepted" within about a minute.
+
+Copy sync log (Settings → Troubleshooting) now includes the sharing and summary steps. It still holds no names, titles or text.
+
+For testers only: Settings → Troubleshooting has a "Sharing test" screen. Use it only when asked.
