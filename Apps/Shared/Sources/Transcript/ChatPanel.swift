@@ -174,10 +174,9 @@ struct ChatPanel: View {
                 .foregroundStyle(DS.Colour.ink)
                 .textFieldStyle(.plain)
                 .focused($fieldFocused)
-                #if os(iOS)
-                // The arrow sends; Return adds a line.
-                .submitLabel(.send)
-                #else
+                // iPhone: the arrow sends; Return adds a line, so the key keeps its "return" label (no
+                // `.submitLabel(.send)`: a "send" key that adds a line misleads; final review).
+                #if os(macOS)
                 // Return sends; ⇧Return adds a line. (`onSubmit` too, in case the field's editor takes Return first.)
                 .onSubmit { send() }
                 .onKeyPress(.return, phases: .down) { press in

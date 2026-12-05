@@ -42,6 +42,12 @@ final class ChatFlowTests: FlowTestCase {
     @MainActor func testAskStreamsAnAnswer() {
         let app = launchChat(llm: "lingering")
         app.waitFor(AX.Chat.note)
+        // Return adds a line (only the arrow sends), so the keyboard shows no "send" key (final review).
+        app.waitFor(AX.Chat.field).press()
+        if app.keyboards.firstMatch.waitForExistence(timeout: 5) {
+            let sendKey = app.keyboards.buttons.matching(NSPredicate(format: "label ==[c] %@", "send")).firstMatch
+            XCTAssertFalse(sendKey.exists, "The keyboard's Return key says return, not send")
+        }
         ask(app, "When does the quote come?")
         let question = app.waitFor(AX.Chat.message(0))
         Wait.value(question, equals: "user")
