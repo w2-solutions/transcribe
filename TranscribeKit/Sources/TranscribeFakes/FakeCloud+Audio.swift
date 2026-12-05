@@ -73,6 +73,16 @@ extension FakeCloud {
         return true
     }
 
+    /// Deletes an account's blob of `id` in both places and leaves its record-level share: a share left behind its root
+    /// (CloudKit deleting a share with its root is not relied on; a stop between two requests). Returns whether there
+    /// was a blob.
+    @discardableResult
+    public func removeAudioBlobLeavingShare(account: String, _ id: UUID) -> Bool {
+        var removed = false
+        for place in AudioPlace.allCases where audioStore[account]?[place]?.removeValue(forKey: id) != nil { removed = true }
+        return removed
+    }
+
     /// The account's `Audio` zone is deleted, as another device's Remove iCloud Copy would: every blob in it and every
     /// record-level share go.
     public func removeAudioZone(account: String) { dropAudioZone(account: account) }

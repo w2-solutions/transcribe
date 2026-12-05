@@ -345,6 +345,41 @@ extension SyncSuites {
             #expect(await f.cloud.audioShares(owner: F.account).isEmpty)
         }
 
+        /// A share whose blob is gone (another device deleted the blob and its marker, and the share stayed): the
+        /// daily sweep deletes it, though Sam still gets the recording at the audio level. Once a device uploads the
+        /// audio again, sharing makes a new share and Sam is on it.
+        @Test func sweepDeletesAShareWhoseBlobIsGone() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try f.a.store.setShare(personID: f.sam, target: .recording(f.r3), level: .audio)
+            try await f.invite()
+            await f.settleSharing()
+            let before = try #require(await f.audioShare(f.r3))
+            #expect(Set(before.participants.keys) == [F.recipient])
+            // Nothing uploads the audio again meanwhile (A holds the recording's file, B a downloaded copy).
+            f.a.audio.isBusy = { true }
+            f.b.audio.isBusy = { true }
+            #expect(await f.cloud.removeAudioBlobLeavingShare(account: F.account, f.r3))
+            await f.cloud.injectDelete(account: F.account, SyncRecordID(type: .audio, entityID: f.r3))
+            await f.settleSharing()
+            #expect(f.a.audio.audioRow(f.r3) == nil, "the marker's delete reached A")
+            #expect(await f.cloud.audio(account: F.account)[f.r3] == nil)
+            #expect(await f.audioShare(f.r3) != nil, "a pass that is not the sweep leaves it")
+
+            f.clock.advance(ShareOwnerCoordinator.sweepInterval + 1)
+            await f.settleSharing()
+            #expect(await f.audioShare(f.r3) == nil, "the sweep deleted the share of a blob that is gone")
+            #expect(f.a.audio.sharingDemand.contains(f.r3), "sharing still wants the audio")
+
+            f.a.audio.isBusy = { false }
+            f.b.audio.isBusy = { false }
+            await f.settleSharing()
+            #expect(await f.cloud.audio(account: F.account, place: .audio)[f.r3] != nil, "uploaded again")
+            let after = try #require(await f.audioShare(f.r3))
+            #expect(after.url != before.url && Set(after.participants.keys) == [F.recipient])
+            #expect(await f.pointer(f.r3)?.fields[ShareKey.url] == .string(after.url.absoluteString))
+        }
+
         /// A share whose participants cannot be identified is never changed one person at a time: Priya's drop rebuilds
         /// it (a new link) with Sam alone, whose pointer is rewritten to the new link; Priya's pointer goes.
         @Test func unreadableIdentityRebuildsTheShare() async throws {
