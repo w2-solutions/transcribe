@@ -409,6 +409,88 @@ extension SyncSuites {
             #expect(await f.cloud.share(owner: F.account, zoneName: f.zone) != nil)
         }
 
+        // MARK: The sharing test (temporary, `sharing-status.md` 2026-12-05)
+
+        /// The sharing test's names: `SharingProbe.zoneName` and `.pointerName` (pinned in `SharingProbeTests`).
+        static let probeZone = "Probe-Audio"
+        static let probePointer = "probe.pointer"
+        static let probePointerFields: [String: ShareValue] = [
+            ShareKey.senderName: .string("{\"items\":[{\"added\":true,\"method\":\"uid\",\"root\":\"probe.uid.1\"}],\"v\":1}"),
+            ShareKey.contentHash: .string("probe"), ShareKey.writer: .string("probe"), ShareKey.pv: .int(1),
+            ShareKey.sv: .int(1),
+        ]
+
+        /// The sharing test's `probe.pointer` (a `ShareInfo` in the person's zone) is never taken into either owner
+        /// device's cache, rewritten, deleted, counted as contested or held, from a token or from nil; and it makes no
+        /// pass write anything.
+        @Test func theSharingTestPointerIsNeverTouched() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            try await shareWork(f)
+            await f.cloud.injectShareRecord(owner: F.account, zoneName: f.zone, name: Self.probePointer,
+                                            type: ShareRecordType.info.rawValue, fields: Self.probePointerFields)
+            let seq = await f.sequence()
+            let writes = await f.writes(f.a) + f.writes(f.b)
+            f.clock.advance(11 * 60)
+            await f.settleSharing()
+            #expect(await f.sequence() == seq, "the pointer made no pass write")
+            #expect(await f.writes(f.a) + f.writes(f.b) == writes)
+
+            // The owner's own rename and removal: written and deleted, never the pointer.
+            try f.a.store.rename(id: f.r1, title: "Renamed")
+            try f.a.store.removeTag(f.work, fromRecordings: [f.r2])
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1), Self.probePointer])
+            #expect(await f.record(Self.probePointer)?.fields == Self.probePointerFields)
+            #expect(await f.record(Self.probePointer)?.type == ShareRecordType.info.rawValue)
+
+            // B reads the zone again from nil (a complete fetch, the server's truth): still left alone.
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            try f.b.sharingStore!.updateOwnedZone(scope, zoneName: f.zone) { $0.token = nil }
+            await f.b.relaunch()
+            await f.settleSharing()
+            #expect(await f.record(Self.probePointer)?.fields == Self.probePointerFields)
+            for d in f.devices {
+                let cached = try d.sharingStore!.ownedCopies(scope, zoneName: f.zone).map(\.recordName)
+                #expect(!cached.contains(Self.probePointer), "\(d.name)")
+                #expect(cached.allSatisfy { ShareRecordName($0) != nil }, "\(d.name)")
+                #expect(d.sharing.heldRemovals.isEmpty, "\(d.name)")
+            }
+            #expect(try f.contested(f.a, Self.probePointer) == 0)
+            #expect(try f.contested(f.b, Self.probePointer) == 0)
+
+            // Deleted by the test's clean-up: nothing follows on either device.
+            await f.cloud.injectShareDelete(owner: F.account, zoneName: f.zone, name: Self.probePointer)
+            let afterDelete = await f.sequence()
+            await f.settleSharing()
+            #expect(await f.names() == ["info", f.xr(f.r1)])
+            #expect(await f.sequence() == afterDelete)
+        }
+
+        /// The sharing test's own zone is never a share zone: never listed, swept or deleted by Remove iCloud Copy.
+        @Test func theSharingTestZoneIsNeverListedSweptOrRemoved() async throws {
+            let f = try await F.make(bSharing: false)
+            defer { f.cleanup() }
+            try await shareWork(f)
+            let transport = try #require(f.a.shareTransport)
+            try await transport.ensureZone(Self.probeZone)
+            await f.cloud.injectShareRecord(owner: F.account, zoneName: Self.probeZone, name: "probe.uid.1",
+                                            type: ShareRecordType.audio.rawValue, fields: [ShareKey.sv: .int(1)])
+            #expect(try await transport.listOwnedShareZones().map(\.zoneName) == [f.zone])
+
+            // The sweep, due, long after, with nobody here: the test zone stays (Sam's stays too: on the server).
+            let scope = SharingScope(accountHash: F.account, environment: nil)
+            f.clock.advance(25 * 3600)
+            f.a.settings.shareOwnerLastSweep = nil
+            await f.a.sharing.sweepIfDue(scope, people: [], epoch: f.a.sharing.epoch)
+            #expect(Set(await f.cloud.shareZoneNames(owner: F.account)) == [f.zone, Self.probeZone])
+
+            // Remove iCloud Copy deletes every share zone, and leaves the test zone for the test's own clean-up.
+            try await f.a.sync.disable(removeCloudCopy: true)
+            #expect(await f.cloud.shareZoneNames(owner: F.account) == [Self.probeZone])
+            #expect(await f.cloud.shareRecords(owner: F.account, zoneName: Self.probeZone)?["probe.uid.1"] != nil)
+        }
+
         // MARK: Two devices, stale and skewed
 
         @Test func aStaleDeviceNeverRecreatesARemovedCopy() async throws {
