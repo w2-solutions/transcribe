@@ -9,10 +9,12 @@
 #   dry-run   a manual run with publish off: a TEST build signed with a throwaway key made for the run; uploads
 #             nothing; keeps only latest.json, appcast.xml and the notary log as artefacts. Needs a version above
 #             0.2.0 with its notes: dispatch it from the version-bump branch
-# Delta updates: a release (and a dry run) also makes a Sparkle delta from the published version
-# (fetch-published-mac.sh, checked against the committed key, then make-mac-delta.sh, which applies it and compares),
-# so copies on that version download a few MB instead of the whole DMG. If that fails the release goes ahead without
-# a delta (a warning): every copy then downloads the DMG, as before.
+# Delta updates: a release (and a dry run) also makes a Sparkle delta from each of the last five published versions
+# (ci-mac-delta.sh: the published DMG through the site, the four before it from the runner's kept copies in
+# ~/Library/Caches/transcribe-published, each checked against the committed key by fetch-published-mac.sh; then
+# make-mac-delta.sh, which applies each delta and compares), so copies up to five versions behind download a few MB
+# instead of the whole DMG. After publishing, the release keeps its DMG there (keep-published-mac.sh, the last five).
+# A delta that fails is left out (a warning): copies on that version download the DMG, as before.
 # A published version is never rebuilt: a fix ships as a higher version. Re-run a failed release with
 #   gh workflow run mac-release.yml --ref main -f publish=true
 # not "Re-run failed jobs", which reuses the old decision (the release job decides again and stops if it changed).
@@ -333,16 +335,15 @@ jobs:
           ./scripts/publish-mac.sh --release "dist/Transcribe-$V.latest.json" --dmg "dist/Transcribe-$V.dmg" \
             ${ARGS[@]+"${ARGS[@]}"} --appcast "dist/Transcribe-$V.appcast.xml"
 
-      # The next release's delta starts from this DMG. fetch-published-mac.sh checks it again before using it, and
-      # downloads the published one when it is missing or different, so a failure here costs only time.
-      - name: Keep the published DMG for the next delta
+      # The next five releases' deltas start from this DMG (the bucket keeps only the latest one, so the older bases
+      # exist only here). fetch-published-mac.sh checks each again before using it; the published one is downloaded
+      # when it is missing or different, so a failure here costs older versions their delta, never the release.
+      - name: Keep the published DMG for later deltas
         if: env.MODE == 'release'
         continue-on-error: true
         run: |
-          KEPT="$HOME/Library/Caches/transcribe-published"
-          mkdir -p "$KEPT"
-          rm -f "$KEPT"/Transcribe-*.dmg
-          cp -c "dist/Transcribe-$V.dmg" "$KEPT/"
+          ./scripts/keep-published-mac.sh "$HOME/Library/Caches/transcribe-published" "dist/Transcribe-$V.dmg" \
+            "dist/Transcribe-$V.latest.json"
 
       # Resume: the bucket's latest.json is the record. It is read from the bucket (never through the site), must be
       # project.yml's version, and its DMG must verify against the committed key, before the update key signs a feed

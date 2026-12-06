@@ -9,7 +9,8 @@
 # audio privacy string (project.yml everywhere, release-mac.sh --check-info-plist on macOS); then, on macOS only,
 # ed25519.swift (with a cross-check against Sparkle's sign_update when $DERIVED holds it),
 # sign-mac-release.sh --test and publish-mac.sh --dest dir:, delta updates (make-mac-delta.sh with Sparkle's
-# BinaryDelta when $DERIVED holds it, sign and publish with --delta, fetch-published-mac.sh against a local server),
+# BinaryDelta when $DERIVED holds it, sign and publish with --delta, deltas from several versions,
+# keep-published-mac.sh, fetch-published-mac.sh --older against a local server, ci-mac-delta.sh end to end),
 # make-dmg.sh (a styled DMG from a stub app, mounted and checked); finally release-gate.sh against a local server.
 # On Linux (release-checks.yml) the macOS-only sections are skipped.
 # Exit: 0 all passed; 1 a test failed.
@@ -20,7 +21,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT" || exit 1
 FIXTURES="$ROOT/scripts/tests/fixtures"
 SCRIPTS="scripts/release-mac.sh scripts/sign-mac-release.sh scripts/publish-mac.sh scripts/release-gate.sh
-  scripts/make-mac-delta.sh scripts/fetch-published-mac.sh scripts/ci-mac-delta.sh scripts/testflight-gate.sh
+  scripts/make-mac-delta.sh scripts/fetch-published-mac.sh scripts/ci-mac-delta.sh scripts/keep-published-mac.sh
+  scripts/testflight-gate.sh
   scripts/make-dmg.sh tools/update-e2e/run.sh"
 T="$(mktemp -d "${TMPDIR:-/tmp}/release-scripts-test.XXXXXX")"
 SERVER=""
@@ -428,6 +430,32 @@ if [ "$(uname -s)" = Darwin ]; then
   RD2="$T/dist-d/Transcribe-0.3.2-TEST.latest.json"
   AD2="$T/dist-d/Transcribe-0.3.2-TEST.appcast.xml"
 
+  # Deltas from several versions (ci-mac-delta.sh makes one from each of the last five published ones).
+  if [ -x "$BINARY_DELTA" ]; then
+    expect_rc "make-mac-delta.sh 0.3.0 → 0.3.2 (DMGs)" 0 mkdelta "$T/dmg/Transcribe-0.3.0-TEST.dmg" "$T/dmg/Transcribe-0.3.2-TEST.dmg" "$T/deltas"
+  else
+    head -c 7000 /dev/urandom >"$T/deltas/Transcribe-0.3.0-0.3.2.delta"
+  fi
+  D02="$T/deltas/Transcribe-0.3.0-0.3.2.delta"
+  expect_rc "sign --test 0.3.2 with deltas from 0.3.1 and 0.3.0" 0 env SPARKLE_ED_PRIVATE_KEY="$(cat "$T/seed")" DIST="$T/dist-m" \
+    NOTES_DIR="$T/notes" ./scripts/sign-mac-release.sh --test --download-prefix http://127.0.0.1:8788/transcribe/download/ \
+    --delta "$D12" --delta "$D02" "$T/dmg/Transcribe-0.3.2-TEST.dmg"
+  RM2="$T/dist-m/Transcribe-0.3.2-TEST.latest.json"
+  AM2="$T/dist-m/Transcribe-0.3.2-TEST.appcast.xml"
+  expect "latest.json lists both deltas" jq -e '[.deltas[] | "\(.from) \(.fromBuild) \(.file)"] | sort == ["0.3.0 300 Transcribe-0.3.0-0.3.2.delta", "0.3.1 301 Transcribe-0.3.1-0.3.2.delta"]' "$RM2"
+  expect_rc "  each signature verifies" 0 sh -c 'for i in 0 1; do f="$(jq -r ".deltas[$i].file" "$1")"; xcrun swift scripts/ed25519.swift verify "$2" "$(jq -r ".deltas[$i].edSignature" "$1")" "$3/$f" </dev/null || exit 1; done' _ "$RM2" "$PUB" "$T/deltas"
+  expect_rc "the appcast is signed" 0 ed verify-feed "$PUB" "$AM2"
+  expect "  with one delta enclosure per version" test "$(xmllint --xpath "count(//*[local-name()='deltas']/*[local-name()='enclosure'])" "$AM2")" = 2
+  expect "  from builds 300 and 301" test "$(xmllint --xpath "string(//*[local-name()='deltas']/*[local-name()='enclosure'][@*[local-name()='deltaFrom']='300']/@url)" "$AM2")" = http://127.0.0.1:8788/transcribe/download/Transcribe-0.3.0-0.3.2.delta
+  expect "  and one size line naming both versions, oldest first" grep -q 'From versions 0.3.0 and 0.3.1 the download is under 1 MB. From older versions it is under 1 MB because the speech models are inside the app\.' "$AM2"
+  BM="$T/bucket-m"
+  expect_rc "publish 0.3.1 with its delta" 0 publish --release "$RD1" --dmg "$T/dmg/Transcribe-0.3.1-TEST.dmg" --delta "$D01" --appcast "$AD1" --dest "dir:$BM"
+  expect_rc "then 0.3.2 with both deltas" 0 publish --release "$RM2" --dmg "$T/dmg/Transcribe-0.3.2-TEST.dmg" --delta "$D12" --delta "$D02" --appcast "$AM2" --dest "dir:$BM"
+  expect_out "the bucket holds both deltas, and not the old one" "transcribe/Transcribe-0.3.0-0.3.2.delta transcribe/Transcribe-0.3.1-0.3.2.delta transcribe/Transcribe-0.3.2.dmg transcribe/appcast.xml transcribe/latest.json " listing "$BM"
+  expect_rc "0.3.2 with only one of its two deltas is refused" 1 publish --release "$RM2" --dmg "$T/dmg/Transcribe-0.3.2-TEST.dmg" --delta "$D12" --appcast "$AM2" --dest "dir:$T/bucket-m2"
+  expect_rc "--resume-check verifies both deltas" 0 env PROJECT="$(project 0.2.0 0.3.2 "$PUB")" ./scripts/publish-mac.sh \
+    --resume-check "$T/rc-m/latest.json" --dest "dir:$BM" --public-key "$PUB"
+
   BD="$T/bucket-d"
   expect_rc "publish 0.3.0 (no delta)" 0 publish --release "$R30" --dmg "$T/dmg/Transcribe-0.3.0-TEST.dmg" --appcast "$A30" --dest "dir:$BD"
   snapshot "$BD" >"$T/d-before"
@@ -499,6 +527,75 @@ if [ "$(uname -s)" = Darwin ]; then
   expect_rc "  byte for byte" 0 cmp "$T/prev-kept-bad/Transcribe-0.3.1.dmg" "$T/dmg/Transcribe-0.3.1-TEST.dmg"
   expect_rc "nothing published: exit 0" 0 fetch none "$T/prev-none"
   expect_rc "  and nothing written" 0 test ! -e "$T/prev-none/latest.json"
+
+  # keep-published-mac.sh: the runner's last few published DMGs, each with its latest.json.
+  KC="$T/keep"
+  keep() { ./scripts/keep-published-mac.sh "$KC" "$@"; }
+  expect_rc "keep 0.3.0" 0 keep "$T/dmg/Transcribe-0.3.0-TEST.dmg" "$R30"
+  expect_out "  as its version's DMG and json" "Transcribe-0.3.0.dmg Transcribe-0.3.0.json " listing "$KC"
+  expect_rc "  byte for byte" 0 cmp "$KC/Transcribe-0.3.0.dmg" "$T/dmg/Transcribe-0.3.0-TEST.dmg"
+  expect_rc "a DMG that is not its latest.json's is refused" 1 keep "$T/dmg/Transcribe-0.3.1-TEST.dmg" "$R30"
+  expect_rc "a tampered DMG is refused" 1 keep "$T/tampered.dmg" "$R31"
+  cp "$T/dmg/Transcribe-0.3.0-TEST.dmg" "$KC/Transcribe-0.2.9.dmg"
+  echo '{}' >"$KC/Transcribe-0.2.8.json"
+  expect_rc "keep 0.3.1" 0 keep "$T/dmg/Transcribe-0.3.1-TEST.dmg" "$R31"
+  expect_rc "keep 0.3.2" 0 keep "$T/dmg/Transcribe-0.3.2-TEST.dmg" "$RD2"
+  expect_out "  keeps all three, and deletes a DMG without its json and a bad json" "Transcribe-0.3.0.dmg Transcribe-0.3.0.json Transcribe-0.3.1.dmg Transcribe-0.3.1.json Transcribe-0.3.2.dmg Transcribe-0.3.2.json " listing "$KC"
+  cp -R "$KC" "$T/keep-2"
+  expect_rc "with KEEP=2, keep 0.3.2 again" 0 env KEEP=2 ./scripts/keep-published-mac.sh "$T/keep-2" "$T/dmg/Transcribe-0.3.2-TEST.dmg" "$RD2"
+  expect_out "  keeps only the two highest builds" "Transcribe-0.3.1.dmg Transcribe-0.3.1.json Transcribe-0.3.2.dmg Transcribe-0.3.2.json " listing "$T/keep-2"
+
+  # fetch-published-mac.sh --older: the published 0.3.1 through the site, the older ones from the kept copies.
+  rm -rf "$T/keep-o"
+  mkdir -p "$T/keep-o"
+  cp "$KC/Transcribe-0.3.0.dmg" "$KC/Transcribe-0.3.0.json" "$KC/Transcribe-0.3.2.dmg" "$KC/Transcribe-0.3.2.json" "$T/keep-o/"
+  older() { env PUBLISHED_CACHE="$1" BASE_URL="http://127.0.0.1:$PPORT/ok" PROJECT="$P31PUB" ./scripts/fetch-published-mac.sh --older 4 "$2"; }
+  expect_rc "--older 4 fetches the published DMG" 0 older "$T/keep-o" "$T/prev-older"
+  expect_rc "  byte for byte" 0 cmp "$T/prev-older/Transcribe-0.3.1.dmg" "$T/dmg/Transcribe-0.3.1-TEST.dmg"
+  expect_out "  and the kept releases older than it (never a newer one)" "Transcribe-0.3.0.dmg " listing "$T/prev-older/older"
+  expect_rc "  byte for byte" 0 cmp "$T/prev-older/older/Transcribe-0.3.0.dmg" "$T/dmg/Transcribe-0.3.0-TEST.dmg"
+  expect_rc "  and it keeps the published release too" 0 cmp "$T/keep-o/Transcribe-0.3.1.json" "$R31"
+  rm -rf "$T/keep-bad"
+  mkdir -p "$T/keep-bad"
+  cp "$T/tampered.dmg" "$T/keep-bad/Transcribe-0.3.0.dmg"
+  cp "$R30" "$T/keep-bad/Transcribe-0.3.0.json"
+  expect_rc "a kept DMG that does not match its json is skipped, not fatal" 0 older "$T/keep-bad" "$T/prev-older-bad"
+  expect_rc "  (no older DMG)" 0 test ! -e "$T/prev-older-bad/older"
+  rm -rf "$T/keep-key"
+  mkdir -p "$T/keep-key"
+  cp "$T/dmg/Transcribe-0.3.0-TEST.dmg" "$T/keep-key/Transcribe-0.3.0.dmg"
+  jq --arg sig "$(ed sign "$T/dmg/Transcribe-0.3.0-TEST.dmg" <"$T/seed2")" '.edSignature = $sig' "$R30" >"$T/keep-key/Transcribe-0.3.0.json"
+  expect_rc "a kept DMG signed with another key is skipped" 0 older "$T/keep-key" "$T/prev-older-key"
+  expect_rc "  (no older DMG)" 0 test ! -e "$T/prev-older-key/older"
+  expect_rc "--older without a number is a usage error" 2 ./scripts/fetch-published-mac.sh --older x "$T/prev-x"
+
+  # ci-mac-delta.sh end to end: 0.3.2 gets a delta from the published 0.3.1 and from the kept 0.3.0.
+  if [ -x "$BINARY_DELTA" ]; then
+    rm -rf "$T/keep-ci"
+    mkdir -p "$T/keep-ci"
+    cp "$KC/Transcribe-0.3.0.dmg" "$KC/Transcribe-0.3.0.json" "$T/keep-ci/"
+    cimd() {
+      env BINARY_DELTA="$BINARY_DELTA" PUBLISHED_CACHE="${CI_CACHE:-$T/keep-ci}" BASE_URL="http://127.0.0.1:$PPORT/$1" PROJECT="$P31PUB" \
+        DIST="$T/dist-ci" GITHUB_STEP_SUMMARY="$T/ci-summary" ./scripts/ci-mac-delta.sh "$T/dmg/Transcribe-0.3.2-TEST.dmg" "$T/ci-prev" "$T/no-dd"
+    }
+    expect_rc "ci-mac-delta.sh makes deltas from the published and the kept versions" 0 cimd ok
+    expect_out "  one from each" "Transcribe-0.3.0-0.3.2.delta Transcribe-0.3.1-0.3.2.delta " listing "$T/dist-ci"
+    expect "  listed in the step summary" grep -q 'delta update Transcribe-0.3.0-0.3.2.delta' "$T/ci-summary"
+    expect_rc "  and leaves no work folder" 0 test ! -e "$T/ci-prev"
+    : >"$T/ci-summary"
+    cp "$T/tampered.dmg" "$T/keep-ci/Transcribe-0.3.0.dmg"
+    expect_rc "with the kept 0.3.0 tampered" 0 cimd ok
+    expect_out "  only the published version gets a delta" "Transcribe-0.3.1-0.3.2.delta " listing "$T/dist-ci"
+    : >"$T/ci-summary"
+    mkdir -p "$T/keep-empty"
+    CI_CACHE="$T/keep-empty"
+    expect_rc "with a site that serves a bad DMG (and nothing kept)" 0 cimd bad
+    unset CI_CACHE
+    expect_out "  no delta at all" "" listing "$T/dist-ci"
+    expect "  and a warning in the summary" grep -q 'No delta update in this release' "$T/ci-summary"
+  else
+    echo "  skip  ci-mac-delta.sh end to end (no $BINARY_DELTA)"
+  fi
   kill "$PSERVER" 2>/dev/null
   wait "$PSERVER" 2>/dev/null
 

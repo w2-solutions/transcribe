@@ -27,7 +27,7 @@
 # Env (tests only): PROJECT (the project.yml to read; default the repo's), TRANSCRIBE_TEST_AWS_CLI (a stand-in for
 # /usr/local/bin/aws)
 # Rule: a DMG or delta that latest.json or the appcast refers to is never overwritten. The bucket keeps only the
-# current DMG and its deltas (from the version before).
+# current DMG and its deltas (from up to five earlier versions; the runner keeps their DMGs, see keep-published-mac.sh).
 # Exit: 0 published (or nothing to do); 1 failed (nothing public changed, or the pointer was put back); 2 usage;
 #       4 refused
 # Runs on macOS /bin/bash 3.2; needs Xcode (xcrun swift), jq, xmllint, curl and (s3) /usr/local/bin/aws.
