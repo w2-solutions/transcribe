@@ -20,7 +20,7 @@ struct RecipientFixture {
 
     static func make(level: ShareLevel = .transcript, accept: Bool = true, recipientSync: Bool = false,
                      share: ((OwnerFixture) throws -> Void)? = nil) async throws -> RecipientFixture {
-        let o = try await OwnerFixture.make()
+        let o = try await OwnerFixture.make(audio: true)
         if let share { try share(o) } else { try o.a.store.setShare(personID: o.sam, target: .tag(o.work), level: level) }
         try await o.invite(accept: false)
         await o.settleSharing()
@@ -50,9 +50,14 @@ struct RecipientFixture {
     func zoneID(_ zone: String? = nil) -> SharedZoneID { SharedZoneID(zoneName: zone ?? o.zone, ownerName: OwnerFixture.account) }
     func invitation(_ zone: String? = nil) -> ShareInvitation { .fake(ownerAccount: OwnerFixture.account, zoneName: zone ?? o.zone) }
 
+    /// Accepts on `d`; the owner devices then hear of it as from iCloud (`SyncEvent.shareZonesChanged`: an acceptance
+    /// changes the zone), so their next pass reads the participants: who accepted is what puts a person on audio shares.
     func accept(on d: FakeDevice, zone: String? = nil) async throws {
         try await d.shared.accept(invitation(zone))
         await d.shared.drain()
+        for owner in o.devices where owner.sharingOn && owner.settings.syncEnabled {
+            await owner.sync.handle(.shareZonesChanged([zone ?? o.zone]))
+        }
     }
 
     /// Each recipient device fetches and downloads until nothing is left.
@@ -61,6 +66,13 @@ struct RecipientFixture {
             await d.shared.fetchNow()
             await d.shared.drain()
         }
+    }
+
+    /// After an accept: the owner's passes read who accepted and write the audio pointers (`one-copy` design: a person
+    /// gets audio only once they accepted), then `devices` fetch.
+    func pointersAfterAccept(_ devices: [FakeDevice]) async {
+        await o.settleSharing()
+        await fetch(devices)
     }
 
     /// The owner settles its passes, then the recipients fetch.
@@ -89,6 +101,25 @@ struct RecipientFixture {
 
     func hasOwnSummary(_ d: FakeDevice, _ id: UUID) -> Bool {
         (try? d.store.receivedSummary(ownerKey: ownerKey, recordingID: id)) != nil
+    }
+
+    /// New audio for a recording, as the owner's devices would make it (no owner pass runs): the blob in the owner's
+    /// `Audio` zone replaced and its `xa.` pointer rewritten with the new size and sha256, the same link.
+    func replaceAudio(_ id: UUID, with data: Data) async throws {
+        let account = OwnerFixture.account
+        let old = try #require(await o.cloud.audio(account: account, place: .audio)[id])
+        var descriptor = old.descriptor
+        descriptor.bytes = Int64(data.count)
+        descriptor.sha256 = FakeShareTransport.sha256(data)
+        await o.cloud.injectAudio(account: account, descriptor, data: data, created: old.created)
+        let name = o.xa(id)
+        let record = try #require(await o.cloud.shareRecords(owner: account, zoneName: o.zone)?[name])
+        var fields = record.fields
+        fields[ShareKey.sha256] = .string(descriptor.sha256)
+        fields[ShareKey.bytes] = .int(descriptor.bytes)
+        fields[ShareKey.contentHash] = .string(SharedWithMeCoordinator.computedHash(
+            ShareFetchedRecord(recordName: name, recordType: record.type, fields: fields)))
+        await o.cloud.injectShareRecord(owner: account, zoneName: o.zone, name: name, type: record.type, fields: fields)
     }
 
     /// Counts the share requests of `op` that reach the cloud from now on (one hook at a time).
@@ -275,6 +306,10 @@ extension SyncSuites {
         @Test func anAudioRecordBeforeItsCopyIsKeptForIt() async throws {
             let f = try await F.make(level: .audio, accept: false)
             defer { f.cleanup() }
+            // Sam accepted on another device already: the owner wrote the audio pointers before the rename.
+            await f.o.cloud.acceptShare(participant: F.recipient, owner: OwnerFixture.account, zoneName: f.o.zone)
+            f.o.a.sharing.refreshParticipants(personID: f.o.sam)
+            await f.o.settleSharing()
             try f.o.a.store.rename(id: f.o.r1, title: "Renamed after its audio")
             await f.o.a.sync.syncNow()
             await f.o.settleSharing()
@@ -763,72 +798,32 @@ extension SyncSuites {
             #expect(fixed.title == "Fixed" && !fixed.newerFormat)
         }
 
-        // MARK: The sharing test (temporary, `sharing-status.md` 2026-12-05)
+        // MARK: Zones that are not share zones
 
-        /// The sharing test's `probe.pointer`, a `ShareInfo` whose hash never matches, in the sender's zone: it never
-        /// changes the sender's name, never counts as a mismatch (the page's token is saved), and neither it nor its
-        /// deletion removes or changes a copy, from a token or from nil.
-        @Test func theSharingTestPointerIsIgnored() async throws {
-            let f = try await F.make()
-            defer { f.cleanup() }
-            let before = f.r.shared.copies().map(\.contentHash).sorted()
-            let tokenBefore = try #require(f.r.shared.senders().first?.token)
-            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: "probe.pointer",
-                                              type: ShareRecordType.info.rawValue,
-                                              fields: [ShareKey.senderName: .string("{\"items\":[],\"v\":1}"),
-                                                       ShareKey.contentHash: .string("probe"),
-                                                       ShareKey.writer: .string("probe"), ShareKey.pv: .int(1),
-                                                       ShareKey.sv: .int(1)])
-            let zonePages = await f.counting(.fetchSharedZone)
-            await f.fetch([f.r])
-            #expect(f.r.shared.senders().map(\.senderName) == ["Liam"])
-            let tokenAfter = try #require(f.r.shared.senders().first?.token)
-            #expect(tokenAfter != tokenBefore, "the page with the pointer was applied and its token saved")
-            #expect(f.r.shared.copies().map(\.contentHash).sorted() == before)
-            await f.fetch([f.r])
-            #expect(zonePages.value == 1, "read once, never again for a mismatch")
-            #expect(f.r.shared.senders().first?.token == tokenAfter)
-            await f.o.cloud.setShareHook(nil)
-
-            // From nil (tokens expired): the complete listing keeps every copy and the name.
-            await f.o.cloud.expireSharedTokens(account: F.recipient)
-            await f.fetch([f.r])
-            #expect(f.r.shared.senders().map(\.senderName) == ["Liam"])
-            #expect(f.r.shared.copies().map(\.contentHash).sorted() == before)
-
-            // The test's clean-up deletes it: nothing is removed.
-            await f.o.cloud.injectShareDelete(owner: OwnerFixture.account, zoneName: f.o.zone, name: "probe.pointer")
-            await f.fetch()
-            for d in f.devices {
-                #expect(d.shared.copies().map(\.contentHash).sorted() == before, "\(d.name)")
-                #expect(d.shared.senders().map(\.senderName) == ["Liam"], "\(d.name)")
-                #expect(d.shared.takeRemovals().isEmpty, "\(d.name)")
-            }
-        }
-
-        /// A zone that is not a `Share-` zone in the shared database (the sharing test's `Probe-Audio`, whose
-        /// record-level shares the test accepts) is never fetched, probed, made a sender or removed.
+        /// A zone that is not a `Share-` zone in the shared database (the owner's `Audio` zone, which CloudKit lists
+        /// once the person accepted an audio share; listed here through a zone-level share of that name, since the
+        /// fake's listing holds share zones only) is never fetched, probed, made a sender or removed.
         @Test func aZoneThatIsNotAShareZoneIsNeverFetched() async throws {
             let f = try await F.make()
             defer { f.cleanup() }
-            let probeZone = "Probe-Audio"
+            let audioZone = AudioZoneName.zoneName
             let transport = try #require(f.o.a.shareTransport)
-            try await transport.ensureZone(probeZone)
-            _ = try await transport.ensureZoneShare(probeZone)
-            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: probeZone, name: "probe.uid.1",
+            try await transport.ensureZone(audioZone)
+            _ = try await transport.ensureZoneShare(audioZone)
+            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: audioZone, name: "af.\(f.o.r1)",
                                               type: ShareRecordType.audio.rawValue, fields: [ShareKey.sv: .int(1)])
-            await f.o.cloud.invite(owner: OwnerFixture.account, zoneName: probeZone, participant: F.recipient)
-            await f.o.cloud.acceptShare(participant: F.recipient, owner: OwnerFixture.account, zoneName: probeZone)
-            #expect(await f.o.cloud.sharedZones(account: F.recipient).map(\.zoneName).contains(probeZone),
+            await f.o.cloud.invite(owner: OwnerFixture.account, zoneName: audioZone, participant: F.recipient)
+            await f.o.cloud.acceptShare(participant: F.recipient, owner: OwnerFixture.account, zoneName: audioZone)
+            #expect(await f.o.cloud.sharedZones(account: F.recipient).map(\.zoneName).contains(audioZone),
                     "the fake's shared database lists it, as CloudKit's would")
             let touched = Mutex(0)
-            await f.o.cloud.setShareHook { _, zone in if zone == probeZone { touched.withLock { $0 += 1 } } }
+            await f.o.cloud.setShareHook { _, zone in if zone == audioZone { touched.withLock { $0 += 1 } } }
             let copies = f.r.shared.copies().map(\.contentHash).sorted()
             await f.fetch([f.r])
             // From nil too: the from-nil listing names it, and it is still left out.
             await f.o.cloud.expireSharedTokens(account: F.recipient)
             await f.fetch([f.r])
-            await f.o.cloud.deleteShareZone(owner: OwnerFixture.account, zoneName: probeZone)
+            await f.o.cloud.deleteShareZone(owner: OwnerFixture.account, zoneName: audioZone)
             await f.fetch([f.r])
             await f.o.cloud.setShareHook(nil)
             #expect(touched.withLock { $0 } == 0, "no request ever named the zone")
@@ -1120,6 +1115,7 @@ extension SyncSuites {
             defer { f.cleanup() }
             f.s.conditions.network = .metered
             try await f.accept(on: f.s)
+            await f.pointersAfterAccept([f.s])
             #expect(f.s.shared.copies().count == 2 && f.s.shared.copies().allSatisfy { $0.audioFileName == nil })
             f.s.conditions.network = .unmetered
             func pump() async {
@@ -1153,6 +1149,7 @@ extension SyncSuites {
             var front = false
             f.r.conditions.network = .metered
             try await f.accept(on: f.r)
+            await f.pointersAfterAccept([f.r])
             f.r.shared.isInFront = { front }
             f.r.conditions.network = .unmetered
             f.r.shared.pumpDownloads()
@@ -1179,6 +1176,7 @@ extension SyncSuites {
             defer { f.cleanup() }
             f.s.conditions.network = .metered
             try await f.accept(on: f.s)
+            await f.pointersAfterAccept([f.s])
             let key = try #require(f.copy(f.s, f.o.r1)).key
             let store = try #require(f.s.recipientStore)
             await f.o.cloud.setShareHook { op, _ in
@@ -1204,17 +1202,8 @@ extension SyncSuites {
             let old = try #require(f.copy(f.s, f.o.r1)?.audioFileName)
             let oldURL = f.s.paths.sharedAudioURL(fileName: old)
             let oldData = try Data(contentsOf: oldURL)
-            let name = f.o.xa(f.o.r1)
-            let record = try #require(await f.o.cloud.shareRecords(owner: OwnerFixture.account, zoneName: f.o.zone)?[name])
             let data = Data("new audio bytes".utf8)
-            var fields = record.fields
-            fields[ShareKey.audio] = .asset(data)
-            fields[ShareKey.sha256] = .string(FakeShareTransport.sha256(data))
-            fields[ShareKey.bytes] = .int(Int64(data.count))
-            fields[ShareKey.contentHash] = .string(SharedWithMeCoordinator.computedHash(
-                ShareFetchedRecord(recordName: name, recordType: record.type, fields: fields)))
-            await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: name,
-                                              type: record.type, fields: fields)
+            try await f.replaceAudio(f.o.r1, with: data)
             await f.fetch([f.s])
             let copy = try #require(f.copy(f.s, f.o.r1))
             #expect(copy.audioSHA256 == FakeShareTransport.sha256(data))
@@ -1260,8 +1249,9 @@ extension SyncSuites {
             let raised = try #require(f.copy(f.s, f.o.r1))
             #expect(raised.level == .audio && raised.audioInCloud && raised.audioSHA256 != nil)
             #expect(raised.audioFileName != nil, "downloaded again")
-            // One look-up that went through (a failed one never reaches the hook); a fetch from nil lists the xa. itself.
-            #expect(lookUps.value == (lookUpFails ? 0 : 1))
+            // One look-up that went through (a failed one never reaches the hook; a fetch from nil lists the xa. itself),
+            // and the download's own read of the pointer's link.
+            #expect(lookUps.value == (lookUpFails ? 1 : 2))
         }
 
         /// iPhone: a download in flight when the app leaves the front holds a short background task; when that ends
@@ -1271,6 +1261,7 @@ extension SyncSuites {
             defer { f.cleanup() }
             f.r.conditions.network = .metered
             try await f.accept(on: f.r)
+            await f.pointersAfterAccept([f.r])
             let bridge = ExpiringShortTasks()
             let shared = f.r.shared
             shared.background = bridge

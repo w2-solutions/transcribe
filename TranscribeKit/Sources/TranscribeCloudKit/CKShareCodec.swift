@@ -42,7 +42,7 @@ public struct CKShareCodec: Sendable {
                  ShareKey.summary: .bytes, ShareKey.createdAt: .int, ShareKey.duration: .double, ShareKey.transcript: .asset]
         case .audio:
             k = [ShareKey.audio: .asset, ShareKey.bytes: .int, ShareKey.sha256: .string, ShareKey.format: .string,
-                 ShareKey.duration: .double]
+                 ShareKey.duration: .double, ShareKey.url: .string]
         }
         k[ShareKey.contentHash] = .string
         k[ShareKey.writer] = .string
@@ -149,7 +149,7 @@ public struct CKShareCodec: Sendable {
 
     /// A fetched record: its raw name and type, and each key of `keys` its type has (absent reads `.null`; `sv`
     /// absent reads 1). The transcript asset is read and decompressed (inside the fetch's lifetime of the staged
-    /// file); the audio asset is never read here (`downloadSharedAudio` moves it). The system share record and
+    /// file); an `xa.` holds no audio asset (a pointer: the audio is `af.` in the owner's `Audio` zone). The system share record and
     /// unknown types come through with no fields.
     ///
     /// `sv` is read first. A record of a newer format (`sv` above `ShareCopyRecord.schemaVersion`) never has its
@@ -221,7 +221,20 @@ public struct CKShareCodec: Sendable {
         case .removed: .removed
         default: .unknown
         }
-        return ShareParticipantInfo(role: role, acceptance: acceptance, permission: permission(p.permission))
+        return ShareParticipantInfo(role: role, acceptance: acceptance, permission: permission(p.permission),
+                                    identity: identity(p))
+    }
+
+    /// The participant's user record name as an opaque identity: its `userRecordID`, else its lookup info's; nil when
+    /// the share says neither. Never logged.
+    static func identity(_ p: CKShare.Participant) -> ShareParticipantIdentity? {
+        let id = p.userIdentity.userRecordID ?? p.userIdentity.lookupInfo?.userRecordID
+        return id.map { ShareParticipantIdentity(userRecordName: $0.recordName) }
+    }
+
+    /// A record-level audio share's state (`AudioShareState`), without names or links in any log.
+    public static func audioShareState(_ share: CKShare, recordingID: UUID) -> AudioShareState {
+        AudioShareState(recordingID: recordingID, url: share.url, participants: share.participants.map(participant))
     }
 
     static func permission(_ p: CKShare.ParticipantPermission) -> SharePermission {
@@ -235,6 +248,8 @@ public struct CKShareCodec: Sendable {
 
     /// The title of every share ("Transcribe recordings"): no person's name in the share's plain system fields.
     public static let shareTitle = "Transcribe recordings"
+    /// The title of every record-level audio share: no recording's title or person's name.
+    public static let audioShareTitle = "Transcribe audio"
 
     // MARK: Errors
 
@@ -258,6 +273,7 @@ public struct CKShareCodec: Sendable {
         case .limitExceeded: return .tooLarge
         case .permissionFailure: return .permissionFailure
         case .serverRecordChanged: return .alreadyExists
+        case .tooManyParticipants: return .tooManyParticipants
         case .networkUnavailable: return .networkUnavailable
         case .networkFailure, .serviceUnavailable, .requestRateLimited, .zoneBusy, .serverResponseLost, .assetNotAvailable,
              .batchRequestFailed:

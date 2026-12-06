@@ -22,7 +22,8 @@ struct SeededRNG: RandomNumberGenerator {
 ///
 /// With `audio`, the devices also run audio sync (A and C iPhones, B a Mac) and a fifth of the steps are audio
 /// operations: Sync audio switched, a drain, a transcript opened, a relaunch while a transfer is held, an audio request
-/// failed once. Without it the run, and its random sequence, is exactly as before.
+/// failed once (a move's default-zone delete included), a blob put back in the default zone (an earlier build's
+/// upload, which the devices move). Without it the run, and its random sequence, is exactly as before.
 ///
 /// With `summaries`, every device runs summary jobs and writes its `Device` record (`FakeDevice.startSummaries`): A an
 /// iPhone with a 4K model, B a Mac with an 8K model, C an iPhone whose model cannot run. Automatic summary work is held
@@ -157,7 +158,7 @@ struct SyncRandomRun {
     private mutating func audioOperation(on d: FakeDevice) async -> String {
         let ready = ((try? d.context.fetch(FetchDescriptor<Recording>())) ?? [])
             .filter { $0.stage == .ready }.sorted { $0.id.uuidString < $1.id.uuidString }
-        switch Int.random(in: 0..<5, using: &rng) {
+        switch Int.random(in: 0..<6, using: &rng) {
         case 0:
             d.settings.syncAudio.toggle()
             d.audio.settingChanged()
@@ -185,8 +186,23 @@ struct SyncRandomRun {
             await cloud.setAudioHook(nil)
             if d.settings.syncEnabled { await d.sync.start() }
             return "relaunch\(held ? " with a transfer held" : "")"
+        case 5:
+            // An earlier build's blob: one in `Audio` goes back to the default zone, and no device knows where it is,
+            // as after an update. The devices with Sync audio on move it back (one blob per recording at the end).
+            let inAudio = await cloud.audio(account: "account-1", place: .audio).keys.sorted { $0.uuidString < $1.uuidString }
+            guard let id = pick(inAudio) else { return "to the default zone (none)" }
+            await cloud.moveAudioToLegacy(account: "account-1", id)
+            for device in devices where device.audioOn {
+                if let row = device.audio.audioRow(id), var f = row.audioFacts {
+                    f.place = nil
+                    row.audioFacts = f
+                    try? device.context.save()
+                }
+                device.audio.placeAsked.remove(id)
+            }
+            return "to the default zone \(id.uuidString.prefix(4))"
         default:
-            let ops: [FakeCloud.AudioOp] = [.upload, .download, .probe, .delete]
+            let ops: [FakeCloud.AudioOp] = [.upload, .download, .probe, .delete, .moveDelete]
             let errors: [AudioTransferError] = [.retryable(retryAfter: nil), .networkUnavailable, .other(code: 1)]
             let op = pick(ops)!, error = pick(errors)!
             guard let r = pick(ready) else { return "fail audio (none)" }

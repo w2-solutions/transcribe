@@ -20,6 +20,24 @@ public enum ShareZoneName {
     public static func isShareZone(_ zoneName: String) -> Bool { personID(zoneName: zoneName) != nil }
 }
 
+/// The owner's custom zone of audio blobs and their record-level shares (`one-copy` design, section 4). Not a `Share-`
+/// name, so no share-zone listing, sweep or shared-database fetch ever takes it.
+public enum AudioZoneName {
+    public static let zoneName = "Audio"
+    /// `as.`: a recording's record-level audio share, `as.<recording UUID>`.
+    public static let sharePrefix = "as."
+
+    /// `as.<recording id>`.
+    public static func shareName(_ recordingID: UUID) -> String { sharePrefix + recordingID.uuidString }
+
+    /// The recording an `as.` name names; nil for any other name (a UUID in another case included).
+    public static func recordingID(shareName name: String) -> UUID? {
+        guard name.hasPrefix(sharePrefix), let id = UUID(uuidString: String(name.dropFirst(sharePrefix.count))),
+              shareName(id) == name else { return nil }
+        return id
+    }
+}
+
 /// The three record types of a share zone (`sharing.md` "Records in a share zone"). The raw values are the CloudKit
 /// record type names and never change.
 public enum ShareRecordType: String, CaseIterable, Sendable {

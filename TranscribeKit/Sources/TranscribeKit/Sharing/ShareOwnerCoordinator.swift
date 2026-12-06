@@ -36,14 +36,11 @@ public final class ShareOwnerCoordinator {
     /// (`DeviceCopy.sharingPeople`). Recounted after local changes, settled rounds and the owner's own actions
     /// (`refreshShareCounts`).
     public internal(set) var peopleSharedWithCount = 0
-    /// Someone gets a ready recording at the audio level (`SharingIndex.sharesAudio`), so its audio is uploaded even
-    /// with Sync audio off: the privacy wording says so (`DeviceCopy.sharesAudio`). Recounted with the people.
+    /// Someone gets a ready recording at the audio level (`SharingIndex.sharesAudio`), so its audio is kept in iCloud
+    /// (once) even with Sync audio off: the privacy wording says so (`DeviceCopy.sharesAudio`). Recounted with the
+    /// people.
     public internal(set) var sharesAudio = false
 
-    /// Set by `AppEnvironment` (defaults suit tests): a recording or processing runs (shared audio waits); the app is
-    /// in front (the iPhone uploads shared audio only then; the Mac always counts as in front).
-    @ObservationIgnored public var isBusy: @MainActor () -> Bool = { false }
-    @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
     /// This install's id (the `writer` and the empty-install gate). Defaults to the library's device identity.
     @ObservationIgnored public var installID: @MainActor () -> String
     /// Waits before a pass after a retryable failure, one per failure in a row; the last repeats.
@@ -120,9 +117,19 @@ public final class ShareOwnerCoordinator {
     @ObservationIgnored var participantsDue: Set<UUID> = []
     /// When this device last opened or closed the system sharing UI for each person (`participantsReadInterval`).
     @ObservationIgnored var lastInviteAt: [UUID: Date] = [:]
-    /// Shared audio uploads that failed, in a row, and when the next try may run, by recording.
-    @ObservationIgnored var audioFailures: [UUID: Int] = [:]
-    @ObservationIgnored var audioRetryAt: [UUID: Date] = [:]
+    /// Shared audio (`ShareOwnerCoordinator+Audio.swift`), in memory only, for `audioMemoryScope`: never stored, never
+    /// logged. The zones whose share was read this launch, and the identity each read gave (nil: nobody to trust).
+    @ObservationIgnored var identityRead: Set<String> = []
+    /// The zones whose share was read in the pass under way: an add, or a removal of someone not leaving, rests only
+    /// on these (another owner device may have seen an acceptance or a removal since an earlier read).
+    @ObservationIgnored var identityFresh: Set<String> = []
+    @ObservationIgnored var zoneIdentities: [String: ShareParticipantIdentity?] = [:]
+    /// The `Audio` zone's record-level shares as last read (nil: not read this launch) and the feed's token.
+    @ObservationIgnored var audioShares: [UUID: AudioShareState]?
+    @ObservationIgnored var audioSharesToken: ShareChangeToken?
+    /// Shares at CloudKit's participant limit this launch: nobody more is added (`audio share full`).
+    @ObservationIgnored var audioShareFull: Set<UUID> = []
+    @ObservationIgnored var audioMemoryScope: SharingScope?
     @ObservationIgnored var retryAttempt = 0
     @ObservationIgnored var retryTask: Task<Void, Never>?
     /// Records left out of a write as too large even alone, by `zone|record name`, with the content hash that was too
@@ -245,8 +252,6 @@ public final class ShareOwnerCoordinator {
 
     /// Sync Now: quota pauses and backoff end, and a pass runs.
     func clearBackoff() {
-        audioFailures = [:]
-        audioRetryAt = [:]
         retryAttempt = 0
         retryTask?.cancel()
         retryTask = nil
@@ -307,8 +312,7 @@ public final class ShareOwnerCoordinator {
         waitingLocal = [:]
         participantsDue = []
         lastInviteAt = [:]
-        audioFailures = [:]
-        audioRetryAt = [:]
+        forgetAudioMemory()
         retryAttempt = 0
         tooLarge = [:]
         contestedTargets = [:]
@@ -355,7 +359,10 @@ public final class ShareOwnerCoordinator {
                 $0.problemRaw = nil
                 $0.participantsCheckedAt = clock.now
             }
+            // Nobody to trust on that zone any more: the next pass takes the person off every audio share (I).
+            noteIdentity(scope, zone: zone, status: nil)
             revision += 1
+            pump()
         }
     }
 
@@ -410,6 +417,8 @@ public final class ShareOwnerCoordinator {
             return
         }
         _ = try store.person(personID)
+        // The person leaves every audio share before their pointers go with the zone.
+        try await removeFromAudioSharesWithSyncOff(zone: zone)
         try await transport.deleteShareZone(zone)
         try store.deletePerson(id: personID)
         refreshShareCounts()
@@ -590,6 +599,7 @@ public final class ShareOwnerCoordinator {
     // MARK: Helpers
 
     func recordParticipants(_ scope: SharingScope, zone: String, status: ShareStatus) throws {
+        noteIdentity(scope, zone: zone, status: status)
         let summary = OwnedShareParticipants(status)
         try sharingStore.updateOwnedZone(scope, zoneName: zone) {
             $0.shareExists = true

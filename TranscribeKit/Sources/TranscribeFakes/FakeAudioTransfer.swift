@@ -9,10 +9,11 @@ import TranscribeKit
 /// The counters count requests that reached the cloud (an account signed in and the network up), whatever the cloud
 /// answered, so a test can check that nothing was asked at all.
 public actor FakeAudioTransfer: AudioTransfer {
-    /// One upload or download that reached the cloud, with the options it ran with.
+    /// One upload or download that reached the cloud, with the place and the options it ran with.
     public struct Call: Sendable, Equatable {
         public var op: FakeCloud.AudioOp
         public var id: UUID
+        public var place: AudioPlace
         public var options: AudioTransferOptions
     }
 
@@ -25,8 +26,14 @@ public actor FakeAudioTransfer: AudioTransfer {
     public private(set) var downloads = 0
     /// Probe requests (≤ 200 ids each), `probeFully` included.
     public private(set) var probes = 0
-    /// Delete requests (≤ 200 ids each).
+    /// Delete requests (≤ 200 ids each), both places at once.
     public private(set) var deletes = 0
+    /// `deleteLegacy` requests (≤ 200 ids each).
+    public private(set) var legacyDeletes = 0
+    /// `ensureAudioZone` requests.
+    public private(set) var audioZoneSaves = 0
+    /// `deleteAudioZone` requests.
+    public private(set) var audioZoneDeletes = 0
     /// `listAll` requests.
     public private(set) var listings = 0
     /// `recordingRecordsExist` requests (≤ 200 ids each).
@@ -76,15 +83,25 @@ public actor FakeAudioTransfer: AudioTransfer {
         return try answer.get()
     }
 
+    /// Every upload of audio sync goes to `Audio`.
     public func upload(_ file: URL, descriptor: AudioDescriptor, options: AudioTransferOptions,
+                       progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
+        try await upload(file, descriptor: descriptor, to: .audio, options: options, progress: progress)
+    }
+
+    /// Tests only (not part of `AudioTransfer`): an upload to either place, as an earlier build stored audio in the
+    /// default zone.
+    public func upload(_ file: URL, descriptor: AudioDescriptor, to place: AudioPlace, options: AudioTransferOptions,
                        progress: @escaping @Sendable (Double) -> Void) async throws -> AudioUploadOutcome {
         let id = descriptor.recordingID
         let account = try await reach()
         guard let data = try? Data(contentsOf: file) else { throw AudioTransferError.sourceChanged }
         uploads += 1
-        calls.append(Call(op: .upload, id: id, options: options))
+        calls.append(Call(op: .upload, id: id, place: place, options: options))
         progress(0)
-        let answer = await outcome { try await cloud.audioUpload(account: account, data: data, descriptor: descriptor) }
+        let answer = await outcome {
+            try await cloud.audioUpload(account: account, data: data, descriptor: descriptor, place: place)
+        }
         if case .success(let reply) = answer {
             switch reply {
             case .uploaded, .lostReply: bytesUp += Int64(data.count)
@@ -106,13 +123,13 @@ public actor FakeAudioTransfer: AudioTransfer {
         }
     }
 
-    public func download(_ id: UUID, to destination: URL, options: AudioTransferOptions,
+    public func download(_ id: UUID, from place: AudioPlace, to destination: URL, options: AudioTransferOptions,
                          progress: @escaping @Sendable (Double) -> Void) async throws -> AudioDescriptor {
         let account = try await reach()
         downloads += 1
-        calls.append(Call(op: .download, id: id, options: options))
+        calls.append(Call(op: .download, id: id, place: place, options: options))
         progress(0)
-        let reply = await cloud.audioDownload(account: account, id: id)
+        let reply = await cloud.audioDownload(account: account, id: id, place: place)
         try await finish(.download, [id])
         switch reply {
         case .delivered(let data, let descriptor):
@@ -135,12 +152,37 @@ public actor FakeAudioTransfer: AudioTransfer {
         try answer.get()
     }
 
+    public func deleteLegacy(_ ids: [UUID]) async throws {
+        guard !ids.isEmpty else { return }
+        let account = try await reach()
+        legacyDeletes += Self.requests(ids.count)
+        let answer = await outcome { try await cloud.audioDeleteLegacy(account: account, ids: ids) }
+        try await finish(.moveDelete, ids)
+        try answer.get()
+    }
+
     public func listAll() async throws -> [AudioListing] {
         let account = try await reach()
         listings += 1
         let answer = await outcome { try await cloud.audioList(account: account) }
         try await finish(.list, [FakeCloud.audioListID])
         return try answer.get()
+    }
+
+    public func ensureAudioZone() async throws {
+        let account = try await reach()
+        audioZoneSaves += 1
+        let answer = await outcome { try await cloud.audioEnsureZone(account: account) }
+        try await finish(.ensureZone, [FakeCloud.audioListID])
+        try answer.get()
+    }
+
+    public func deleteAudioZone() async throws {
+        let account = try await reach()
+        audioZoneDeletes += 1
+        let answer = await outcome { try await cloud.audioDeleteZone(account: account) }
+        try await finish(.deleteZone, [FakeCloud.audioListID])
+        try answer.get()
     }
 
     // MARK: Helpers

@@ -24,6 +24,10 @@ public enum AudioFaultPoint: Sendable, Equatable {
     case afterUploadBeforeRowSave
     /// The download is moved into Audio/; the row is not repointed yet.
     case afterMoveBeforeRename
+    /// A zone move (default zone → `Audio`): the blob is in `Audio`; the row still says the default zone.
+    case afterZoneMoveUploadBeforeRowSave
+    /// A zone move: the row says `Audio`; the default-zone blob is not deleted yet.
+    case afterZoneMoveRowSaveBeforeLegacyDelete
 }
 
 /// Moves recordings' audio beside the record sync (§3.5). Owned by `SyncCoordinator`; runs only while sync runs.
@@ -83,6 +87,13 @@ public final class AudioSync {
     @ObservationIgnored public var background: (any BackgroundTaskBridge)?
     /// Called when a download put a recording's audio here (sharing's owner may now upload its shared copy).
     @ObservationIgnored var onAudioLanded: (@MainActor (UUID) -> Void)?
+    /// Called when a recording's row comes to say its blob is in the `Audio` zone (an upload, a probe, a move or a
+    /// download that found it there), after the save: the share owner's pass may share it now.
+    @ObservationIgnored var onAudioPlaced: (@MainActor (UUID) -> Void)?
+
+    /// Recordings sharing needs in the `Audio` zone (the share owner's pass adds them): uploaded or moved first, and
+    /// even with Sync audio off (under the automatic gates). Never a reason to download. In memory; `reset()` empties it.
+    @ObservationIgnored public internal(set) var sharingDemand: Set<UUID> = []
 
     @ObservationIgnored let store: LibraryStore
     @ObservationIgnored let settings: AppSettings
@@ -136,6 +147,15 @@ public final class AudioSync {
     @ObservationIgnored var sweepRetryAt: Date?
     /// `introPending` was decided for this launch.
     @ObservationIgnored var introDecided = false
+    /// `ensureAudioZone` succeeded this launch (or since the last reset or removal).
+    @ObservationIgnored var audioZoneReady = false
+    /// Rows whose place a probe was asked about this launch (`.probePlaces`); not asked again until a relaunch.
+    @ObservationIgnored var placeAsked: Set<UUID> = []
+    /// Zone moves started this launch, per recording (the brake).
+    @ObservationIgnored var movesThisLaunch: [UUID: Int] = [:]
+    /// Moved blobs whose default-zone copy is still to delete (a failed or skipped last step); the sweep catches what
+    /// a relaunch forgets.
+    @ObservationIgnored var legacyLeft: Set<UUID> = []
 
     // MARK: The loop
 
@@ -209,14 +229,35 @@ public final class AudioSync {
         force(cloudOnlyIDs())
     }
 
-    /// Sync audio flipped: cancel or resume.
+    /// Sync audio flipped: cancel or resume. An upload or a move sharing asked for carries on (`sharingDemand`).
     public func settingChanged() {
         log.notice("Sync audio \(self.settings.syncAudio ? "on" : "off", privacy: .public)")
         revision += 1
-        if !settings.syncAudio, let c = current, c.job.isTransferOrProbe, !c.committed {
+        if !settings.syncAudio, let c = current, c.job.isTransferOrProbe, !c.committed,
+           !(c.job.uploadOrMoveID.map(sharingDemand.contains) ?? false) {
             cancelCurrent(.switchOff)
         }
         pump()
+    }
+
+    /// Sharing needs these recordings' audio in the `Audio` zone: upload or move them first, with Sync audio on or off.
+    func addSharingDemand(_ ids: some Sequence<UUID>) {
+        let before = sharingDemand.count
+        sharingDemand.formUnion(ids)
+        guard sharingDemand.count != before else { return }
+        log.notice("audio: \(self.sharingDemand.count, privacy: .public) recordings wanted in the Audio zone for sharing")
+        pump()
+    }
+
+    /// Sharing no longer needs these.
+    func removeSharingDemand(_ ids: some Sequence<UUID>) {
+        sharingDemand.subtract(ids)
+    }
+
+    /// Whether this recording's row says its blob is in the `Audio` zone (sharing waits for it).
+    func isInAudioZone(_ id: UUID) -> Bool {
+        guard let f = audioRow(id)?.audioFacts else { return false }
+        return f.marker == .onServer && f.place == .audio
     }
 
     /// Sets `syncAudioIntroShown`; `turnOff` also sets `syncAudio = false`.
@@ -334,6 +375,11 @@ public final class AudioSync {
         refused = []
         requeued = false
         sweepRetryAt = nil
+        audioZoneReady = false
+        placeAsked = []
+        movesThisLaunch = [:]
+        legacyLeft = []
+        sharingDemand = []
         progress = [:]
         revision += 1
         recomputeSummary()
@@ -342,6 +388,7 @@ public final class AudioSync {
     /// epoch += 1, removing = true (nextJob → nil).
     func beginRemoval() {
         removing = true
+        audioZoneReady = false
         stop()
     }
 

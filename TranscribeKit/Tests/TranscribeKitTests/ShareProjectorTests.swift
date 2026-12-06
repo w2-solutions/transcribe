@@ -260,10 +260,12 @@ struct ShareProjectorTests {
             #expect(Set(transcriptLevel.fields.keys) == Set(type.allKeys))
             #expect(transcriptLevel.fields[ShareKey.transcript] == .null)
         case .audio:
-            let file = SharedAudioFile(url: URL(fileURLWithPath: "/tmp/\(id.uuidString).m4a"), bytes: 14_000_000,
-                                       sha256: String(repeating: "a", count: 64), format: "m4a", duration: 12)
-            record = ShareProjector.audioRecord(recordingID: id, audio: file, writer: "w")
-            #expect(record.fields[ShareKey.audio] == .file(file.url))
+            let descriptor = AudioDescriptor(recordingID: id, format: .aac16kMono, bytes: 14_000_000,
+                                             sha256: String(repeating: "a", count: 64), duration: 12)
+            let url = URL(string: "https://www.icloud.com/share/0fakeaudio-1")!
+            record = ShareProjector.audioPointer(recordingID: id, url: url, descriptor: descriptor, writer: "w")
+            #expect(record.fields[ShareKey.audio] == .null, "a pointer holds no asset")
+            #expect(record.fields[ShareKey.url] == .string(url.absoluteString))
         }
         #expect(record.type == type)
         #expect(Set(record.fields.keys) == Set(type.allKeys))
@@ -271,8 +273,9 @@ struct ShareProjectorTests {
         #expect(record.fields[ShareKey.sv] == .int(1) && record.fields[ShareKey.pv] == .int(1) && record.pv == 1)
         #expect(record.writer == "w")
         #expect(record.contentHash.count == 64)
-        // The CloudKit delta's field counts (`build-plan.md` "Sharing"), without `sv`.
-        let expectedCount: [ShareRecordType: Int] = [.info: 4, .recording: 11, .audio: 8]
+        // The CloudKit delta's field counts (`build-plan.md` "Sharing"), without `sv`; `SharedAudio` gained `url` (the
+        // record-level audio share's link) on 2026-12-05.
+        let expectedCount: [ShareRecordType: Int] = [.info: 4, .recording: 11, .audio: 9]
         #expect(type.allKeys.filter { $0 != ShareKey.sv }.count == expectedCount[type])
     }
 
@@ -464,13 +467,18 @@ struct ShareProjectorTests {
         let one = ShareCopyRecord.make(.info, content: content, writer: "w")
         let two = ShareCopyRecord.make(.info, content: content, writer: "w", projectorVersion: 2)
         #expect(one.contentHash != two.contentHash && two.pv == 2)
-        // The writer and the audio file are never part of it.
+        // The writer and an audio file are never part of it; a pointer's link is.
         #expect(ShareCopyRecord.make(.info, content: content, writer: "other").contentHash == one.contentHash)
         let id = UUID()
         func audio(_ path: String) -> ShareCopyRecord {
-            ShareProjector.audioRecord(recordingID: id, audio: SharedAudioFile(
-                url: URL(fileURLWithPath: path), bytes: 10, sha256: "s", format: "m4a", duration: 1), writer: "w")
+            ShareCopyRecord.make(.audio(id), content: [ShareKey.audio: .file(URL(fileURLWithPath: path)),
+                                                       ShareKey.bytes: .int(10)], writer: "w")
         }
         #expect(audio("/a.m4a").contentHash == audio("/b/c.m4a").contentHash)
+        let descriptor = AudioDescriptor(recordingID: id, format: .aac16kMono, bytes: 10, sha256: "s", duration: 1)
+        func pointer(_ link: String) -> ShareCopyRecord {
+            ShareProjector.audioPointer(recordingID: id, url: URL(string: link)!, descriptor: descriptor, writer: "w")
+        }
+        #expect(pointer("https://www.icloud.com/share/0a").contentHash != pointer("https://www.icloud.com/share/0b").contentHash)
     }
 }
