@@ -61,7 +61,8 @@ struct SyncSettingsSection: View {
                        let line = SyncCopy.quotaAudioLine(bytes: audio.bytesInICloud) {
                         detailLine(line, id: AX.Sync.quotaAudio)
                     }
-                    if on, env.settings.syncAudio, let audio = sync.audio {
+                    // With Sync audio off, the audio rows still show while sharing needs audio uploaded or moved.
+                    if on, let audio = sync.audio, env.settings.syncAudio || audio.summary.sharingOnly {
                         audioRows(audio)
                     }
                     if let q = SyncQuestion(sync.status) {
@@ -174,7 +175,8 @@ struct SyncSettingsSection: View {
     }
 
     /// Audio sync's line ("Uploading audio · 2 recordings left", "Audio waits for Wi-Fi · 1 recording", "Audio up to
-    /// date"), and Sync Audio Now while the audio waits for the network or Low Power Mode.
+    /// date"; moves to the `Audio` zone count as uploads), and Sync Audio Now while the audio waits for the network or
+    /// Low Power Mode. With Sync audio off, only what sharing needs ("Audio for sharing waits for Wi-Fi · 1 recording").
     @ViewBuilder
     private func audioRows(_ audio: AudioSync) -> some View {
         let summary = audio.summary

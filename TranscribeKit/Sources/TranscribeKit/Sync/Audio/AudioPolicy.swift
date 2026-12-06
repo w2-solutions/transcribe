@@ -24,7 +24,8 @@ public enum AudioPolicy {
     public static let sweepInterval: TimeInterval = 7 * 86_400
     public static let maxNotFoundMarkerDeletesPerLaunch = 25
     public static let maxUploadsPerRecordingPerLaunch = 3
-    /// Moves of one recording's blob from the default zone to `Audio` per launch (the upload brake, for moves).
+    /// Failed moves of one recording's blob from the default zone to `Audio` per launch before it waits for a relaunch
+    /// (the upload brake, for moves).
     public static let maxMovesPerRecordingPerLaunch = 3
     /// The launch probe asks again after a transient error (with the backoff above); after this many failures in a
     /// row it reads those recordings as absent for the launch.

@@ -24,6 +24,9 @@ public enum SharedAudioState: Equatable, Sendable {
         case lowPower
         /// Not enough room on this device.
         case room
+        /// Nothing about this device holds it: it downloads by itself in turn (after a recording or processing ends,
+        /// once its retry wait is over, or in front).
+        case queued
     }
 
     /// - Parameters:
@@ -66,6 +69,8 @@ public extension DeviceCopy {
         case .inICloud(let bytes, let wait):
             let size = AudioCopy.size(bytes)
             switch wait {
+            case .queued:
+                return AudioBannerCopy(text: "Audio is in iCloud (\(size)) and downloads shortly.", action: .downloadNow)
             case .network:
                 return AudioBannerCopy(text: "Audio is in iCloud (\(size)). It downloads on \(network).", action: .downloadNow)
             case .lowPower:

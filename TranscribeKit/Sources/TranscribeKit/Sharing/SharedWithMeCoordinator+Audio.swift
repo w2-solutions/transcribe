@@ -49,7 +49,7 @@ extension SharedWithMeCoordinator {
         let waits = c.level == .audio && file == nil && progress == nil && c.audioInCloud && !failed
         return SharedAudioState.make(level: c.level, audioInCloud: c.audioInCloud, bytes: c.audioBytes, file: file,
                                      format: c.audioFormat, progress: progress, failed: failed,
-                                     wait: waits ? automaticWait(for: c) : .network)
+                                     wait: waits ? automaticWait(for: c) : .queued)
     }
 
     /// The file a copy's audio is played from once downloaded (`SharingStore.audioFileName(copyKey:)`), whether or not
@@ -59,8 +59,9 @@ extension SharedWithMeCoordinator {
     }
 
     /// Why a copy's audio does not download by itself now: the network, then Low Power Mode, then room on this
-    /// device. The iPhone's 30-day window never shows here: the banner is read only on the copy's open transcript,
-    /// and an opened copy downloads whatever its age (`transcriptOpened`).
+    /// device; with none of those, `.queued` (it downloads in turn), never "on Wi-Fi" while on Wi-Fi. The iPhone's
+    /// 30-day window never shows here: the banner is read only on the copy's open transcript, and an opened copy
+    /// downloads whatever its age (`transcriptOpened`).
     func automaticWait(for c: SharedCopy) -> SharedAudioState.Wait {
         switch AudioPolicy.automaticWait(network: conditions.network, lowPower: conditions.lowPowerMode) {
         case .lowPower?: return .lowPower
@@ -68,7 +69,7 @@ extension SharedWithMeCoordinator {
         case nil: break
         }
         let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: true)
-        return AudioPolicy.hasRoom(free: free, bytes: c.audioBytes, userInitiated: false) ? .network : .room
+        return AudioPolicy.hasRoom(free: free, bytes: c.audioBytes, userInitiated: false) ? .queued : .room
     }
 
     /// Starts the download loop if it is not running; while it runs, it looks again after.

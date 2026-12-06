@@ -235,6 +235,187 @@ extension SyncSuites {
             #expect(await marker(cloud, id) == markerBefore)
         }
 
+        // MARK: B. The move brake counts only failures
+
+        /// A move skipped for low storage backs off but is no failure: after more skips than the brake allows, room
+        /// comes back and the move runs in the same launch.
+        @Test func storageSkipsNeverUseUpTheMoveBrake() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let id = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [id])
+            a.conditions.free = 0
+            await a.sync.start()
+            await a.audio.drain()
+            for _ in 0..<AudioPolicy.maxMovesPerRecordingPerLaunch {
+                a.audio.clearBackoff()
+                await a.audio.drain()
+            }
+            #expect(await a.transfer?.downloads == 0, "no room: the move never downloads")
+            #expect(S.facts(a, id)?.place == .legacy)
+
+            a.conditions.free = nil
+            a.audio.clearBackoff()
+            await a.audio.drain()
+            #expect(S.facts(a, id)?.place == .audio, "room again: it moves in the same launch")
+            #expect(await cloud.audio(account: account, place: .legacy).isEmpty)
+        }
+
+        /// A move pre-empted by work the user asked for counts nothing: pre-empted more often than the brake allows,
+        /// it still runs in the same launch.
+        @Test func preemptionsNeverUseUpTheMoveBrake() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let id = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [id])
+            let audio = a.audio
+            let preempted = Mutex(0)
+            let times = AudioPolicy.maxMovesPerRecordingPerLaunch + 1
+            await cloud.setAudioHook { op, hookID in
+                guard op == .download, hookID == id else { return }
+                let again = preempted.withLock { n -> Bool in
+                    guard n < times else { return false }
+                    n += 1
+                    return true
+                }
+                guard again else { return }
+                await audio.preemptAutomatic()
+            }
+            await a.sync.start()
+            await a.audio.drain()
+            await cloud.setAudioHook(nil)
+            #expect(preempted.withLock { $0 } == times)
+            #expect(await a.transfer?.downloads == times + 1)
+            #expect(S.facts(a, id)?.place == .audio, "pre-empted \(times) times, then moved in the same launch")
+            #expect(await cloud.audio(account: account, place: .legacy).isEmpty)
+        }
+
+        /// Real failures (a failed download, a download that does not match its record) still brake: after
+        /// `maxMovesPerRecordingPerLaunch` of them the recording waits for a relaunch.
+        @Test func realMoveFailuresStillBrake() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let id = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [id])
+            #expect(AudioPolicy.maxMovesPerRecordingPerLaunch == 3)
+            await cloud.failNextAudio(.download, id, with: .other(code: 1))
+            await a.sync.start()
+            await a.audio.drain()
+            await cloud.failNextAudio(.download, id, with: .other(code: 1))
+            a.audio.clearBackoff()
+            await a.audio.drain()
+            await cloud.corruptNextDownload(id)
+            a.audio.clearBackoff()
+            await a.audio.drain()
+            let tries = await a.transfer?.downloads
+            #expect(tries == 3)
+
+            a.audio.clearBackoff()
+            await a.audio.drain()
+            let after = await a.transfer?.downloads
+            #expect(after == 3, "braked: no fourth try this launch")
+            #expect(await a.transfer?.uploads == 0)
+            #expect(S.facts(a, id)?.place == .legacy)
+
+            await a.relaunch()
+            await a.sync.start()
+            await settleAudio([a])
+            #expect(S.facts(a, id)?.place == .audio, "a relaunch lifts the brake")
+        }
+
+        /// Moves the send gate holds are logged with their count and the reason, once per change of either, never
+        /// every loop turn; once they run nothing more is logged.
+        @Test func movesThatWaitAreLoggedOncePerCountAndReason() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let first = try a.record([], audioSeconds: 2)
+            let second = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [first, second])
+            typealias W = AudioSync.MoveWait
+            a.conditions.network = .metered
+            await a.sync.start()
+            for _ in 0..<3 {
+                await a.sync.syncNow()
+                await a.audio.drain()
+            }
+            #expect(a.audio.moveWait == W(count: 2, reason: "network"))
+            #expect(a.audio.moveWaitLines == 1, "logged once, not every loop turn")
+
+            a.conditions.network = .unmetered
+            a.conditions.lowPowerMode = true
+            await a.audio.drain()
+            #expect(a.audio.moveWait == W(count: 2, reason: "lowPower"))
+            a.conditions.lowPowerMode = false
+            a.audio.isBusy = { true }
+            await a.audio.drain()
+            #expect(a.audio.moveWait == W(count: 2, reason: "busy"))
+            a.audio.isInFront = { false }
+            await a.audio.drain()
+            #expect(a.audio.moveWait == W(count: 2, reason: "notInFront"))
+            #expect(a.audio.moveWaitLines == 4)
+
+            a.audio.isInFront = { true }
+            a.audio.isBusy = { false }
+            await a.audio.drain()
+            #expect(a.audio.moveWait == nil)
+            #expect(a.audio.moveWaitLines == 4, "nothing logged once they run")
+            #expect(S.facts(a, first)?.place == .audio && S.facts(a, second)?.place == .audio)
+        }
+
+        /// Settings' summary counts the moves left and why they wait, so the line is not "Audio up to date" and Sync
+        /// Audio Now shows; with Sync audio off it counts only what sharing needs, as "Audio for sharing".
+        @Test func theSummaryCountsMovesAndSharingsDemand() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let first = try a.record([], audioSeconds: 2)
+            let second = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [first, second])
+            a.conditions.network = .metered
+            await a.sync.start()
+            await a.audio.drain()
+            func line() -> String? { SyncCopy.audioStatusLine(a.audio.summary, platform: .iPhone) }
+            #expect(a.audio.summary.movesLeft == 2 && a.audio.summary.uploadsLeft == 0)
+            #expect(a.audio.summary.wait == .network, "Sync Audio Now shows for this wait")
+            #expect(!a.audio.summary.sharingOnly)
+            #expect(line() == "Audio waits for Wi-Fi · 2 recordings")
+            a.conditions.network = .unmetered
+            a.conditions.lowPowerMode = true
+            a.audio.pump()
+            #expect(line() == "Audio waits while Low Power Mode is on · 2 recordings")
+
+            // Sync audio off: only sharing's demand counts.
+            a.conditions.lowPowerMode = false
+            a.conditions.network = .metered
+            a.settings.syncAudio = false
+            a.audio.settingChanged()
+            #expect(!a.audio.summary.sharingOnly, "nothing asked: hidden")
+            a.audio.addSharingDemand([first])
+            #expect(a.audio.summary.sharingLeft == 1 && a.audio.summary.sharingOnly)
+            #expect(a.audio.summary.wait == .network)
+            #expect(line() == "Audio for sharing waits for Wi-Fi · 1 recording")
+
+            // Sync Audio Now moves it on mobile data.
+            a.audio.syncAudioNow()
+            await a.audio.drain()
+            #expect(a.audio.isInAudioZone(first) && !a.audio.isInAudioZone(second))
+            #expect(a.audio.summary.sharingLeft == 0 && !a.audio.summary.sharingOnly && a.audio.summary.wait == nil)
+        }
+
         @Test func theSweepKeepsADefaultBlobWhoseAudioTwinIsUnreadableOrDifferent() async throws {
             let (cloud, clock, a, _) = try await S.pair()
             defer { a.cleanup() }

@@ -465,28 +465,38 @@ extension AudioSync {
             && AudioPolicy.estimatedBytes(duration: r.duration) > AudioPolicy.maxUploadBytes {
             tooLong.insert(r.id)
         }
+        let now = clock.now
         let uploads = uploadCandidates(s)
         let downloads = downloadCandidates(s)
+        // With Sync audio off, only what sharing asked for runs (its uploads and moves, as `nextJob` does): the wait
+        // is theirs, while the counts still say what turning Sync audio on would do.
+        let audioOn = settings.syncAudio
+        let demand = sharingDemand
+        let sends = audioOn ? uploads : uploads.filter { demand.contains($0.id) }
+        let moves = audioOn || !demand.isEmpty ? moveCandidates(s, only: audioOn ? nil : demand, now: now).count : 0
         var next = AudioSyncSummary(uploadsLeft: uploads.count, downloadsLeft: downloads.count, tooLong: tooLong.count,
                                     uploadBytesLeft: uploads.reduce(Int64(0)) {
                                         $0 + AudioPolicy.estimatedBytes(duration: $1.duration)
-                                    })
-        let now = clock.now
+                                    },
+                                    movesLeft: audioOn ? moves : 0, sharingLeft: audioOn ? 0 : sends.count + moves)
         let blocked = uploadsBlockedUntil.map { now < $0 } ?? false
-        let uploadsCanGo = !uploads.isEmpty && !removalFailed && !blocked
-        let automaticDownloads = downloads.contains { !forced.contains($0.id) && !lowStorage.contains($0.id) }
+        let sendsLeft = !sends.isEmpty || moves > 0
+        let uploadsCanGo = !sends.isEmpty && !removalFailed && !blocked
+        let sendsCanGo = sendsLeft && !removalFailed && !blocked
+        let automaticDownloads = audioOn && downloads.contains { !forced.contains($0.id) && !lowStorage.contains($0.id) }
         if removalFailed {
             next.wait = .removalFailed
-        } else if blocked && !uploads.isEmpty {
+        } else if blocked && sendsLeft {
             next.wait = .iCloudFull
-        } else if (uploadsCanGo && uploadsLowStorage) || downloads.contains(where: { lowStorage.contains($0.id) }) {
+        } else if (uploadsCanGo && uploadsLowStorage) || (audioOn && downloads.contains(where: { lowStorage.contains($0.id) })) {
             next.wait = .lowStorage
-        } else if (uploadsCanGo || automaticDownloads), let wait = automaticWait {
+        } else if (sendsCanGo || automaticDownloads), let wait = automaticWait {
             next.wait = wait == .lowPower ? .lowPower : .network
-        } else if uploadsCanGo && isBusy() {
+        } else if sendsCanGo && isBusy() {
             next.wait = .busy
         }
         if next != summary { summary = next }
+        noteMoveWait(s, now: now, blocked: blocked)
 
         if settings.syncAudioIntroShown {
             if introPending { introPending = false }
@@ -499,5 +509,45 @@ extension AudioSync {
                 introDecided = true
             }
         }
+    }
+
+    /// Moves to the `Audio` zone held by the send gate, and why (`AudioWait`'s case name, or `notInFront`).
+    struct MoveWait: Equatable {
+        var count: Int
+        var reason: String
+    }
+
+    /// Logs `audio: N moves wait (<reason>)` when moves are left (sharing's demand, and with Sync audio on the rest)
+    /// and the send gate holds them; again only when the count or the reason changes, never every loop turn.
+    func noteMoveWait(_ s: Snapshot, now: Date, blocked: Bool) {
+        let next = moveWait(s, now: now, blocked: blocked)
+        guard next != moveWait else { return }
+        moveWait = next
+        guard let next else { return }
+        moveWaitLines += 1
+        log.notice("audio: \(next.count, privacy: .public) moves wait (\(next.reason, privacy: .public))")
+    }
+
+    func moveWait(_ s: Snapshot, now: Date, blocked: Bool) -> MoveWait? {
+        guard !removing, !crashed, coordinator?.audioMayRun == true else { return nil }
+        let demand = sharingDemand
+        guard settings.syncAudio || !demand.isEmpty else { return nil }
+        let count = moveCandidates(s, only: settings.syncAudio ? nil : demand, now: now).count
+        guard count > 0 else { return nil }
+        let reason: String
+        if !isInFront() {
+            reason = "notInFront"
+        } else if removalFailed {
+            reason = AudioWait.removalFailed.rawValue
+        } else if blocked {
+            reason = AudioWait.iCloudFull.rawValue
+        } else if let wait = automaticWait {
+            reason = (wait == .lowPower ? AudioWait.lowPower : AudioWait.network).rawValue
+        } else if isBusy() {
+            reason = AudioWait.busy.rawValue
+        } else {
+            return nil
+        }
+        return MoveWait(count: count, reason: reason)
     }
 }

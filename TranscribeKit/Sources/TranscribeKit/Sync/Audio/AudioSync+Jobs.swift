@@ -288,7 +288,18 @@ extension AudioSync {
     /// here, whose blob is not known to be in `Audio`. A row is probed for its place once a launch first (a move
     /// stopped after its upload is then adopted, with no transfer); one the probe places in the default zone moves.
     func moveChoice(_ s: Snapshot, only: Set<UUID>?, now: Date) -> Job? {
-        let candidates = s.rows.compactMap { id, f -> Snapshot.Item? in
+        let candidates = moveCandidates(s, only: only, now: now)
+        guard let first = candidates.first else { return nil }
+        if !placeAsked.contains(first.id) {
+            let ask = candidates.filter { !placeAsked.contains($0.id) }.prefix(AudioPolicy.batch).map(\.id)
+            return .probePlaces(Array(ask))
+        }
+        return .move(first.id, userInitiated: forceAnyNetwork)
+    }
+
+    /// The rows `moveChoice` picks from, newest first.
+    func moveCandidates(_ s: Snapshot, only: Set<UUID>?, now: Date) -> [Snapshot.Item] {
+        s.rows.compactMap { id, f -> Snapshot.Item? in
             guard f.marker == .onServer, f.place != .audio, let r = s.recordings[id], r.ready else { return nil }
             if let only, !only.contains(id) { return nil }
             // Asked this launch and still not placed: absent or unreadable, so nothing to move.
@@ -297,12 +308,6 @@ extension AudioSync {
                   movesThisLaunch[id, default: 0] < AudioPolicy.maxMovesPerRecordingPerLaunch else { return nil }
             return r
         }.sorted(by: Self.newestFirst)
-        guard let first = candidates.first else { return nil }
-        if !placeAsked.contains(first.id) {
-            let ask = candidates.filter { !placeAsked.contains($0.id) }.prefix(AudioPolicy.batch).map(\.id)
-            return .probePlaces(Array(ask))
-        }
-        return .move(first.id, userInitiated: forceAnyNetwork)
     }
 
     func roomToDownload(_ id: UUID, _ s: Snapshot, userInitiated: Bool) -> Bool {
@@ -936,7 +941,6 @@ extension AudioSync {
     /// same bytes are in `Audio` and the row says so. The marker never changes (same bytes, same descriptor).
     func moveJob(_ id: UUID, userInitiated: Bool, epoch e: Int, token: Int) async -> JobOutcome {
         guard let facts = audioRow(id)?.audioFacts, facts.marker == .onServer, facts.place == .legacy else { return .next }
-        movesThisLaunch[id, default: 0] += 1
         let transfer = dependencies.transfer
         let fm = FileManager.default
         let name = "af.\(id.uuidString)"
@@ -958,7 +962,7 @@ extension AudioSync {
                 try fm.copyItem(at: local, to: staged)
             } catch {
                 log.error("audio move \(name, privacy: .public): staging the local copy failed")
-                backoff(id)
+                moveFailedOnce(id)
                 return .next
             }
         } else {
@@ -983,7 +987,7 @@ extension AudioSync {
             if Task.isCancelled { try? fm.removeItem(at: staged); return .next }
             guard size == descriptor.bytes, sha == descriptor.sha256 else {
                 try? fm.removeItem(at: staged)
-                backoff(id)
+                moveFailedOnce(id)
                 log.error("audio move \(name, privacy: .public): the downloaded file does not match its record; not moved")
                 return .next
             }
@@ -1097,7 +1101,7 @@ extension AudioSync {
         }
         guard alive(e) else { return .endLoop }
         log.error("audio move af.\(id.uuidString, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
-        backoff(id)
+        moveFailedOnce(id)
         switch error {
         case .quotaExceeded:
             uploadsBlockedUntil = clock.now.addingTimeInterval(AudioPolicy.quotaRetry)
@@ -1109,6 +1113,13 @@ extension AudioSync {
         }
         revision += 1
         return .next
+    }
+
+    /// A move failed for real (not a storage skip, an interruption or a pre-emption): it counts towards the brake
+    /// (`maxMovesPerRecordingPerLaunch`) and backs off.
+    func moveFailedOnce(_ id: UUID) {
+        movesThisLaunch[id, default: 0] += 1
+        backoff(id)
     }
 
     /// Default-zone copies of blobs already in `Audio` (a move's last step, again). A missing record counts as deleted.

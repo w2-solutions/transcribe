@@ -458,7 +458,7 @@ extension SharedWithMeCoordinator {
     /// pointer's link or shape.
     func applyAudio(_ r: ShareFetchedRecord, id: UUID, zone: SharedZoneID, scope: SharingScope) throws -> Applied {
         guard r.sv <= ShareCopyRecord.schemaVersion else { return .applied(nil) }
-        guard r.contentHash == Self.computedHash(r) else { return .mismatch }
+        guard Self.audioHashMatches(r) else { return .mismatch }
         let key = SharingStore.copyKey(scope, ownerKey: zone.ownerKey, zoneName: zone.zoneName, recordingID: id)
         guard let copy = try sharingStore.copy(key: key) else { return .noCopy }
         guard copy.level?.includesAudio == true else { return .belowAudio }
@@ -478,13 +478,26 @@ extension SharedWithMeCoordinator {
 
     /// The `contentHash` a record's fields give, as the owner computed it (`ShareCopyRecord.make`): every key of its
     /// type (absent ones `.null`), `sv` and `pv`; never `contentHash`, `writer` or the audio file.
-    nonisolated static func computedHash(_ r: ShareFetchedRecord) -> String {
+    /// `leavingOut` drops keys of the type from the hash (an earlier build's `xa.`, `audioHashMatches`).
+    nonisolated static func computedHash(_ r: ShareFetchedRecord, leavingOut: Set<String> = []) -> String {
         guard let type = ShareRecordType(rawValue: r.recordType) else { return "" }
         var fields: [String: ShareValue] = [:]
-        for key in type.contentKeys where key != ShareKey.audio { fields[key] = r.fields[key] ?? .null }
+        for key in type.contentKeys where key != ShareKey.audio && !leavingOut.contains(key) {
+            fields[key] = r.fields[key] ?? .null
+        }
         fields[ShareKey.sv] = r.fields[ShareKey.sv] ?? .int(1)
         fields[ShareKey.pv] = r.fields[ShareKey.pv] ?? .null
         return ShareCopyRecord.hash(fields)
+    }
+
+    /// Whether an `xa.` record's `contentHash` is the one its fields give. One with no `url` (absent, or `.null` as
+    /// `CKShareCodec.decode` reads an absent key) may be an earlier build's (0.5.x: the audio as an asset), hashed
+    /// before `url` was a key of the type: for it the hash without `url` counts too, so it is applied ("not in iCloud
+    /// yet") and the zone's token is saved, instead of the page being read again for good.
+    nonisolated static func audioHashMatches(_ r: ShareFetchedRecord) -> Bool {
+        if r.contentHash == computedHash(r) { return true }
+        guard (r.fields[ShareKey.url] ?? .null) == .null else { return false }
+        return r.contentHash == computedHash(r, leavingOut: [ShareKey.url])
     }
 
     /// Whether the signed-in account is still the one `scope` names. When it is not, the fetch ends with nothing

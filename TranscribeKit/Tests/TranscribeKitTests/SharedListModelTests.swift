@@ -120,13 +120,16 @@ struct SharedAudioStateTests {
         #expect(phone.sharedAudioBanner(.inICloud(bytes: 14_000_000, wait: .room))
                 == AudioBannerCopy(text: "There isn't enough storage on this iPhone to download the audio (14 MB).",
                                    action: .tryAgain))
+        #expect(phone.sharedAudioBanner(.inICloud(bytes: 14_000_000, wait: .queued))
+                == AudioBannerCopy(text: "Audio is in iCloud (14 MB) and downloads shortly.", action: .downloadNow))
         #expect(phone.sharedAudioBanner(.notArrived)?.text == "The audio hasn't arrived yet.")
         #expect(phone.sharedAudioBanner(.downloading(0.42))?.text == "Downloading audio… 42%")
         #expect(phone.sharedAudioBanner(.failed)?.action == .tryAgain)
         #expect(phone.sharedAudioBanner(.needsUpdate)?.text == "Update Transcribe to play this audio.")
         #expect(phone.sharedAudioBanner(.none) == nil && phone.sharedAudioBanner(.local(file)) == nil)
         let all: [SharedAudioState] = [.notArrived, inCloud, .inICloud(bytes: 1, wait: .lowPower),
-                                       .inICloud(bytes: 1, wait: .room), .downloading(nil), .failed, .needsUpdate]
+                                       .inICloud(bytes: 1, wait: .room), .inICloud(bytes: 1, wait: .queued),
+                                       .downloading(nil), .failed, .needsUpdate]
         for copy in [phone, mac] {
             for state in all {
                 let text = copy.sharedAudioBanner(state)?.text ?? ""
