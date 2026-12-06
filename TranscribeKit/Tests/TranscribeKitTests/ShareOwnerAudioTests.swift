@@ -189,6 +189,31 @@ extension SyncSuites {
             #expect(watch.found.isEmpty, "\(watch.found)")
         }
 
+        /// An add that fails with an unclassified error (`.other`) schedules a pass, as a retryable one does: the
+        /// retry adds Sam and writes the pointers with no other trigger.
+        @Test func anOtherErrorOnAnAudioShareSchedulesARetry() async throws {
+            let f = try await F.make(bSharing: false, audio: true)
+            defer { f.cleanup() }
+            try await f.invite()
+            await f.settleSharing()
+            f.a.sharing.retryDelays = [.milliseconds(20)]
+            await f.cloud.failNextShare(.setAudioParticipants, with: .other(code: 1))
+            try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .audio)
+            await settle([f.a])
+            await f.a.sharing.drain()
+            #expect(f.a.sharing.retryTask != nil, "a pass is scheduled")
+            // No Sync Now, no drain: only the scheduled pass can add Sam now.
+            for _ in 0..<300 {
+                if f.a.sharing.retryTask == nil, f.a.sharing.passTask == nil,
+                   await f.onShare(f.r1).contains(F.recipient), await f.onShare(f.r2).contains(F.recipient) { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            for id in [f.r1, f.r2] {
+                #expect(await f.onShare(id) == [F.recipient])
+                #expect(await f.pointer(id)?.fields[ShareKey.url] != nil)
+            }
+        }
+
         /// A second person joins the same share: one share, one blob, both on it, both pointers with its link.
         @Test func secondPersonJoinsTheSameShare() async throws {
             let f = try await F.make(bSharing: false, audio: true)

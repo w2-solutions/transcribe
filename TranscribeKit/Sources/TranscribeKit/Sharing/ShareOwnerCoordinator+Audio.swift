@@ -389,7 +389,7 @@ extension ShareOwnerCoordinator {
     }
 
     /// Logs a failed audio share request (case names and codes only) and reacts: a full iCloud pauses the zones of the
-    /// people it was for, as a write does (`noteFailure`); a retryable one schedules a pass.
+    /// people it was for, as a write does (`noteFailure`); a retryable or unclassified (`.other`) one schedules a pass.
     func noteAudioFailure(_ error: any Error, what: String, zones: [String]) {
         guard let error = error as? ShareTransportError else {
             log.error("\(what, privacy: .public) failed: \(String(describing: type(of: error)), privacy: .public)")
@@ -405,7 +405,7 @@ extension ShareOwnerCoordinator {
                 }
             }
             revision += 1
-        case .networkUnavailable, .retryable:
+        case .networkUnavailable, .retryable, .other:
             scheduleRetry()
         default:
             break

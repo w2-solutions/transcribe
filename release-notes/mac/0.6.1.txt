@@ -1,0 +1,11 @@
+Fixes for shared audio and the move of audio in iCloud.
+
+Settings → iCloud now says when audio is waiting to move or to be shared, and why (for example, waiting for Wi-Fi). Sync Audio Now is offered for it, also when Sync audio is off.
+
+A recording's audio no longer stops moving after a few harmless interruptions, such as low storage or leaving the app.
+
+A recording shared by a device still on version 0.5 no longer makes the other person's Transcribe retry every few minutes. Its audio shows as not arrived until the sharing device is updated.
+
+Copy sync log now records why audio is waiting.
+
+Update Transcribe on all your devices, Macs included.
