@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 import TranscribeCore
@@ -189,6 +190,65 @@ extension SyncSuites {
             #expect(try #require(f.copy(f.s, f.o.r1)).audioInCloud && f.file(f.s, f.o.r1) == kept)
             #expect(try #require(f.copy(f.s, f.o.r2)).audioInCloud)
             #expect(await f.s.recipientTransport!.downloads == downloads, "the kept file is not downloaded again")
+        }
+
+        /// An `xa.` written by 0.5.1 (an owner device not yet updated): the audio as an asset, no `url`, and its
+        /// `contentHash` over `bytes`, `duration`, `format`, `sha256`, `sv` and `pv` only (its `audio` was a file, which
+        /// the hash leaves out, and `url` was not a key yet). It is applied as "not in iCloud yet", the zone's token is
+        /// saved and nothing retries; the owner's later pointer for the same id replaces it and downloads. One copy's
+        /// record has no `url` field, the other `url` null (as `CKShareCodec.decode` reads an absent key).
+        @Test func anXaWrittenBy051IsAppliedAndItsTokenSaved() async throws {
+            let f = try await F.make(level: .audio, accept: false)
+            defer { f.cleanup() }
+            f.s.conditions.network = .metered   // nothing downloads by itself until the end
+            try await f.accept(on: f.s)
+            await f.pointersAfterAccept([f.s])
+            let tokenBefore = try #require(f.s.shared.senders().first?.token)
+            for (id, urlField) in [(f.o.r1, nil), (f.o.r2, ShareValue.null)] {
+                let name = f.o.xa(id)
+                let record = try #require(await f.o.cloud.shareRecords(owner: OwnerFixture.account, zoneName: f.o.zone)?[name])
+                var fields = record.fields
+                fields[ShareKey.url] = urlField
+                fields[ShareKey.audio] = .asset(try await f.ownerBlob(id).data)
+                // 0.5.1's `ShareCopyRecord.make`: every key of its type (no `url`), absent ones null, then `sv` and `pv`;
+                // the hash is SHA-256 over sorted-key JSON of those values, the audio file left out.
+                var canonical: [String: SyncValue] = [:]
+                for key in [ShareKey.bytes, ShareKey.duration, ShareKey.format, ShareKey.sha256, ShareKey.sv, ShareKey.pv] {
+                    canonical[key] = (fields[key] ?? .null).canonical
+                }
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.sortedKeys]
+                let hash = SHA256.hash(data: try encoder.encode(canonical)).map { String(format: "%02x", $0) }.joined()
+                fields[ShareKey.contentHash] = .string(hash)
+                // Written whole, as 0.5.1 made it (the fake's save keeps keys a save leaves out).
+                await f.o.cloud.injectShareDelete(owner: OwnerFixture.account, zoneName: f.o.zone, name: name)
+                await f.o.cloud.injectShareRecord(owner: OwnerFixture.account, zoneName: f.o.zone, name: name,
+                                                  type: record.type, fields: fields)
+            }
+            await f.fetch([f.s])
+            for id in [f.o.r1, f.o.r2] {
+                let c = try #require(f.copy(f.s, id))
+                #expect(!c.audioInCloud && c.audioFileName == nil, "applied: not in iCloud yet")
+                #expect(f.s.shared.audioState(copyKey: c.key) == .notArrived)
+            }
+            let token = f.s.shared.senders().first?.token
+            #expect(token != nil && token != tokenBefore, "the page's token is saved")
+            #expect(f.s.shared.retryTask == nil, "nothing retries")
+            let zonePages = await f.counting(.fetchSharedZone)
+            await f.fetch([f.s])
+            #expect(f.s.shared.senders().first?.token == token)
+            #expect(zonePages.value == 0, "nothing read again")
+            await f.o.cloud.setShareHook(nil)
+
+            // The owner's normal diff writes the pointers: the link is back and the audio downloads.
+            f.s.conditions.network = .unmetered
+            await f.ownerPasses()
+            await f.fetch([f.s])
+            for id in [f.o.r1, f.o.r2] {
+                #expect(try #require(f.copy(f.s, id)).audioInCloud)
+                let file = try #require(f.file(f.s, id))
+                #expect(try Data(contentsOf: file) == (try await f.ownerBlob(id)).data)
+            }
         }
 
         /// The owner's share of a recording is deleted and made again (a rebuild). Its link is the same (`CKShare.URL`
