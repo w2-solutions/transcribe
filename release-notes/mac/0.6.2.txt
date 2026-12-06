@@ -1,0 +1,7 @@
+Shared and synced audio no longer says there isn't enough storage on a device with plenty of room.
+
+Audio that downloads by itself (shared recordings, and your own recordings' audio from your other devices) and audio moving in iCloud could stop with "There isn't enough storage" even with gigabytes free, until you tapped Try Again. It now checks free space the way Settings shows it, and still leaves at least 1 GB free.
+
+Copy sync log now records how much free space there was when audio waits for storage.
+
+Update Transcribe on all your devices, Macs included.

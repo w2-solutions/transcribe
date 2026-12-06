@@ -29,13 +29,13 @@ public final class FakeDeviceConditions: DeviceConditions, @unchecked Sendable {
         set { state.withLock { $0.lowPowerMode = newValue } }
     }
 
-    /// The free space every volume reports (opportunistic and important alike); nil = unknown.
+    /// The free space every volume reports; nil = unknown.
     public var free: Int64? {
         get { state.withLock { $0.free } }
         set { state.withLock { $0.free = newValue } }
     }
 
-    public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? {
+    public func freeBytes(at url: URL) -> Int64? {
         state.withLock { $0.freeQueries += 1; return $0.free }
     }
 

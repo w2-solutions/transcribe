@@ -490,15 +490,13 @@ struct FakeAudioTransferTests {
         conditions.change()
         #expect(fired.withLock { $0 } == 11)
         #expect(conditions.network == .metered && conditions.lowPowerMode)
-        #expect(conditions.freeBytes(at: dir, opportunistic: true) == 42)
-        #expect(conditions.freeBytes(at: dir, opportunistic: false) == 42)
+        #expect(conditions.freeBytes(at: dir) == 42)
     }
 
     @Test func liveDeviceConditionsReadTheVolume() {
         let conditions = LiveDeviceConditions()
         let temp = FileManager.default.temporaryDirectory
-        #expect((conditions.freeBytes(at: temp, opportunistic: false) ?? 0) > 0)
-        #expect(conditions.freeBytes(at: temp, opportunistic: true) != nil)
+        #expect((conditions.freeBytes(at: temp) ?? 0) > 0)
         conditions.addOnChange {}
         _ = conditions.network
         _ = conditions.lowPowerMode
