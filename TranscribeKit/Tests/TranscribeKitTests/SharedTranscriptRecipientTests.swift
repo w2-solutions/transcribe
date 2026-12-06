@@ -188,7 +188,8 @@ extension SyncSuites {
             #expect(f.s.shared.copies().allSatisfy { $0.audioFileName != nil }, "Mac: every copy, whatever its age")
             #expect(f.r.shared.copies().allSatisfy { $0.audioFileName == nil }, "iPhone: older than 30 days")
             let one = try #require(f.copy(f.r, f.o.r1))
-            #expect(f.r.shared.audioState(copyKey: one.key) == .inICloud(bytes: one.audioBytes, wait: .network))
+            #expect(f.r.shared.audioState(copyKey: one.key) == .inICloud(bytes: one.audioBytes, wait: .queued),
+                    "on Wi-Fi the banner never says it downloads on Wi-Fi")
 
             f.r.shared.transcriptOpened(copyKey: one.key)
             await f.r.shared.drain()
@@ -236,8 +237,8 @@ extension SyncSuites {
             #expect(f.copy(f.r, f.o.r2)?.audioFileName == nil)
         }
 
-        /// The banner's wait: the network, Low Power Mode, then room on this device; the free space is asked
-        /// only while the banner shows a wait, never once the audio is here.
+        /// The banner's wait: the network, Low Power Mode, then room on this device, else queued (never "on Wi-Fi"
+        /// while on Wi-Fi); the free space is asked only while the banner shows a wait, never once the audio is here.
         @Test func theWaitSaysLowPowerNetworkOrRoom() async throws {
             let f = try await F.make(level: .audio, accept: false)
             defer { f.cleanup() }
@@ -254,7 +255,7 @@ extension SyncSuites {
             f.r.conditions.free = 10   // bytes: no room for the file and its margin
             #expect(wait() == .inICloud(bytes: c.audioBytes, wait: .room))
             f.r.conditions.free = nil
-            #expect(wait() == .inICloud(bytes: c.audioBytes, wait: .network))
+            #expect(wait() == .inICloud(bytes: c.audioBytes, wait: .queued), "Wi-Fi, room: nothing here holds it")
 
             f.r.shared.downloadNow(copyKey: c.key)
             await f.r.shared.drain()
