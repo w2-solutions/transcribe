@@ -103,10 +103,21 @@ public struct AudioSyncSummary: Equatable, Sendable {
     /// Estimate (duration × 4,000) of the uploads left, for the notice.
     public var uploadBytesLeft: Int64 = 0
     public var wait: AudioWait?
+    /// With Sync audio on, recordings whose audio still moves to the `Audio` zone; counted with the uploads in the
+    /// status line.
+    public var movesLeft = 0
+    /// With Sync audio off, the uploads and moves sharing still needs (the only audio work that runs then; `wait` is
+    /// theirs). `uploadsLeft` and `downloadsLeft` still say what turning Sync audio on would do.
+    public var sharingLeft = 0
+
+    /// Sync audio is off here, but sharing still needs audio uploaded or moved: Settings shows the line and Sync Audio
+    /// Now for it.
+    public var sharingOnly: Bool { sharingLeft > 0 }
 
     public init(uploadsLeft: Int = 0, downloadsLeft: Int = 0, tooLong: Int = 0, uploadBytesLeft: Int64 = 0,
-                wait: AudioWait? = nil) {
+                wait: AudioWait? = nil, movesLeft: Int = 0, sharingLeft: Int = 0) {
         self.uploadsLeft = uploadsLeft; self.downloadsLeft = downloadsLeft; self.tooLong = tooLong
-        self.uploadBytesLeft = uploadBytesLeft; self.wait = wait
+        self.uploadBytesLeft = uploadBytesLeft; self.wait = wait; self.movesLeft = movesLeft
+        self.sharingLeft = sharingLeft
     }
 }

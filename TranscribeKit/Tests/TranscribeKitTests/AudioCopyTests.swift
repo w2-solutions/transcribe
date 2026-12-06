@@ -233,6 +233,21 @@ import Testing
                 == "Audio waits for Wi-Fi or Ethernet · 5 recordings")
     }
 
+    /// Moves to the `Audio` zone count with the uploads; with Sync audio off, the line is about sharing's audio only
+    /// (not what turning Sync audio on would upload or download).
+    @Test func statusLineCountsMovesAndSharing() {
+        func line(_ s: AudioSyncSummary) -> String? { SyncCopy.audioStatusLine(s, platform: .iPhone) }
+        #expect(line(AudioSyncSummary(movesLeft: 2)) == "Uploading audio · 2 recordings left")
+        #expect(line(AudioSyncSummary(uploadsLeft: 1, movesLeft: 1)) == "Uploading audio · 2 recordings left")
+        #expect(line(AudioSyncSummary(downloadsLeft: 1, movesLeft: 1)) == "Syncing audio · 2 recordings left")
+        #expect(line(AudioSyncSummary(wait: .network, movesLeft: 3)) == "Audio waits for Wi-Fi · 3 recordings")
+        #expect(SyncCopy.audioStatusLine(AudioSyncSummary(uploadsLeft: 5, downloadsLeft: 2, wait: .network, sharingLeft: 1), platform: .mac)
+                == "Audio for sharing waits for Wi-Fi or Ethernet · 1 recording")
+        #expect(line(AudioSyncSummary(wait: .lowPower, sharingLeft: 1))
+                == "Audio for sharing waits while Low Power Mode is on · 1 recording")
+        #expect(line(AudioSyncSummary(uploadsLeft: 3, sharingLeft: 1)) == "Uploading audio for sharing · 1 recording left")
+    }
+
     /// The summary carries one wait, already chosen by precedence; the line names that wait whatever work is left.
     @Test func statusLineWaitWinsOverProgress() {
         let busy = AudioSyncSummary(uploadsLeft: 2, downloadsLeft: 2, wait: .busy)

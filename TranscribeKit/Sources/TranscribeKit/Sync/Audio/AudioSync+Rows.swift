@@ -465,25 +465,34 @@ extension AudioSync {
             && AudioPolicy.estimatedBytes(duration: r.duration) > AudioPolicy.maxUploadBytes {
             tooLong.insert(r.id)
         }
+        let now = clock.now
         let uploads = uploadCandidates(s)
         let downloads = downloadCandidates(s)
+        // With Sync audio off, only what sharing asked for runs (its uploads and moves, as `nextJob` does): the wait
+        // is theirs, while the counts still say what turning Sync audio on would do.
+        let audioOn = settings.syncAudio
+        let demand = sharingDemand
+        let sends = audioOn ? uploads : uploads.filter { demand.contains($0.id) }
+        let moves = audioOn || !demand.isEmpty ? moveCandidates(s, only: audioOn ? nil : demand, now: now).count : 0
         var next = AudioSyncSummary(uploadsLeft: uploads.count, downloadsLeft: downloads.count, tooLong: tooLong.count,
                                     uploadBytesLeft: uploads.reduce(Int64(0)) {
                                         $0 + AudioPolicy.estimatedBytes(duration: $1.duration)
-                                    })
-        let now = clock.now
+                                    },
+                                    movesLeft: audioOn ? moves : 0, sharingLeft: audioOn ? 0 : sends.count + moves)
         let blocked = uploadsBlockedUntil.map { now < $0 } ?? false
-        let uploadsCanGo = !uploads.isEmpty && !removalFailed && !blocked
-        let automaticDownloads = downloads.contains { !forced.contains($0.id) && !lowStorage.contains($0.id) }
+        let sendsLeft = !sends.isEmpty || moves > 0
+        let uploadsCanGo = !sends.isEmpty && !removalFailed && !blocked
+        let sendsCanGo = sendsLeft && !removalFailed && !blocked
+        let automaticDownloads = audioOn && downloads.contains { !forced.contains($0.id) && !lowStorage.contains($0.id) }
         if removalFailed {
             next.wait = .removalFailed
-        } else if blocked && !uploads.isEmpty {
+        } else if blocked && sendsLeft {
             next.wait = .iCloudFull
-        } else if (uploadsCanGo && uploadsLowStorage) || downloads.contains(where: { lowStorage.contains($0.id) }) {
+        } else if (uploadsCanGo && uploadsLowStorage) || (audioOn && downloads.contains(where: { lowStorage.contains($0.id) })) {
             next.wait = .lowStorage
-        } else if (uploadsCanGo || automaticDownloads), let wait = automaticWait {
+        } else if (sendsCanGo || automaticDownloads), let wait = automaticWait {
             next.wait = wait == .lowPower ? .lowPower : .network
-        } else if uploadsCanGo && isBusy() {
+        } else if sendsCanGo && isBusy() {
             next.wait = .busy
         }
         if next != summary { summary = next }

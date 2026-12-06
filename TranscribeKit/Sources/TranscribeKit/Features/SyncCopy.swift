@@ -42,20 +42,25 @@ public enum SyncCopy {
     /// "Audio up to date"; then a second line when recordings are too long to sync their audio. Settings shows it only
     /// while sync and Sync audio are both on (the summary alone cannot tell), so it never returns nil today.
     public static func audioStatusLine(_ summary: AudioSyncSummary, platform: DevicePlatform) -> String? {
-        let left = summary.uploadsLeft + summary.downloadsLeft
+        // A move to the `Audio` zone is an upload to the user: counted with the uploads. With Sync audio off, the only
+        // audio work left is what sharing needs.
+        let up = summary.sharingOnly ? summary.sharingLeft : summary.uploadsLeft + summary.movesLeft
+        let left = summary.sharingOnly ? up : up + summary.downloadsLeft
+        let audio = summary.sharingOnly ? "Audio for sharing" : "Audio"
         let line: String
         switch summary.wait {
         case .removalFailed: line = "Audio uploads paused until the iCloud copy is removed"
         case .iCloudFull: line = "Audio uploads paused: iCloud storage is full."
         case .lowStorage: line = "Audio downloads paused: \(platform.noun) storage is low"
         case .network:
-            line = "Audio waits for \(platform == .mac ? "Wi-Fi or Ethernet" : "Wi-Fi") · \(recordings(left))"
-        case .lowPower: line = "Audio waits while Low Power Mode is on · \(recordings(left))"
+            line = "\(audio) waits for \(platform == .mac ? "Wi-Fi or Ethernet" : "Wi-Fi") · \(recordings(left))"
+        case .lowPower: line = "\(audio) waits while Low Power Mode is on · \(recordings(left))"
         case .busy: line = "Audio uploads wait until recording and processing finish"
         case nil:
-            switch (summary.uploadsLeft > 0, summary.downloadsLeft > 0) {
+            switch (up > 0, left > up) {
             case (true, true): line = "Syncing audio · \(recordings(left)) left"
-            case (true, false): line = "Uploading audio · \(recordings(summary.uploadsLeft)) left"
+            case (true, false):
+                line = "Uploading audio\(summary.sharingOnly ? " for sharing" : "") · \(recordings(up)) left"
             case (false, true): line = "Downloading audio · \(recordings(summary.downloadsLeft)) left"
             case (false, false): line = "Audio up to date"
             }

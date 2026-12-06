@@ -374,6 +374,48 @@ extension SyncSuites {
             #expect(S.facts(a, first)?.place == .audio && S.facts(a, second)?.place == .audio)
         }
 
+        /// Settings' summary counts the moves left and why they wait, so the line is not "Audio up to date" and Sync
+        /// Audio Now shows; with Sync audio off it counts only what sharing needs, as "Audio for sharing".
+        @Test func theSummaryCountsMovesAndSharingsDemand() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let first = try a.record([], audioSeconds: 2)
+            let second = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [first, second])
+            a.conditions.network = .metered
+            await a.sync.start()
+            await a.audio.drain()
+            func line() -> String? { SyncCopy.audioStatusLine(a.audio.summary, platform: .iPhone) }
+            #expect(a.audio.summary.movesLeft == 2 && a.audio.summary.uploadsLeft == 0)
+            #expect(a.audio.summary.wait == .network, "Sync Audio Now shows for this wait")
+            #expect(!a.audio.summary.sharingOnly)
+            #expect(line() == "Audio waits for Wi-Fi · 2 recordings")
+            a.conditions.network = .unmetered
+            a.conditions.lowPowerMode = true
+            a.audio.pump()
+            #expect(line() == "Audio waits while Low Power Mode is on · 2 recordings")
+
+            // Sync audio off: only sharing's demand counts.
+            a.conditions.lowPowerMode = false
+            a.conditions.network = .metered
+            a.settings.syncAudio = false
+            a.audio.settingChanged()
+            #expect(!a.audio.summary.sharingOnly, "nothing asked: hidden")
+            a.audio.addSharingDemand([first])
+            #expect(a.audio.summary.sharingLeft == 1 && a.audio.summary.sharingOnly)
+            #expect(a.audio.summary.wait == .network)
+            #expect(line() == "Audio for sharing waits for Wi-Fi · 1 recording")
+
+            // Sync Audio Now moves it on mobile data.
+            a.audio.syncAudioNow()
+            await a.audio.drain()
+            #expect(a.audio.isInAudioZone(first) && !a.audio.isInAudioZone(second))
+            #expect(a.audio.summary.sharingLeft == 0 && !a.audio.summary.sharingOnly && a.audio.summary.wait == nil)
+        }
+
         @Test func theSweepKeepsADefaultBlobWhoseAudioTwinIsUnreadableOrDifferent() async throws {
             let (cloud, clock, a, _) = try await S.pair()
             defer { a.cleanup() }
