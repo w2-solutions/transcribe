@@ -59,8 +59,9 @@ public struct ShareProjectionInput: Sendable, Equatable {
     }
 }
 
-/// What one person's zone should hold: `info`, one `xr.` copy per recording they get, and which of those need audio
-/// (`xa.`, made by `ShareProjector.audioRecord` once the audio to upload is known).
+/// What one person's zone should hold: `info`, one `xr.` copy per recording they get, and which of those get audio
+/// (an `xa.` pointer, made by `ShareProjector.audioPointer` once the recording's audio share and the person's place on
+/// it are known).
 public struct ShareZoneProjection: Sendable, Equatable {
     public var personID: UUID
     public var zoneName: String
@@ -69,25 +70,12 @@ public struct ShareZoneProjection: Sendable, Equatable {
     public var recordings: [UUID: ShareCopyRecord]
     /// The level each recording is shared at.
     public var levels: [UUID: ShareLevel]
-    /// Recordings shared at the audio level: each needs an `xa.` record.
+    /// Recordings shared at the audio level: each gets an `xa.` pointer once the person is on its audio share.
     public var audioRecordingIDs: Set<UUID> { Set(levels.filter { $0.value.includesAudio }.keys) }
 
     /// Every record name the zone should hold apart from audio, in write order.
     public var recordNames: [ShareRecordName] {
         ([info.name] + recordings.values.map(\.name)).sorted(by: ShareRecordName.writeOrder)
-    }
-}
-
-/// The audio of an `xa.` record: the file to upload (an AAC encode of the local WAV, or a downloaded `.m4a` as it is)
-/// and what the record says about it.
-public struct SharedAudioFile: Sendable, Equatable {
-    public var url: URL
-    public var bytes: Int64
-    public var sha256: String
-    public var format: String
-    public var duration: Double
-    public init(url: URL, bytes: Int64, sha256: String, format: String, duration: Double) {
-        self.url = url; self.bytes = bytes; self.sha256 = sha256; self.format = format; self.duration = duration
     }
 }
 
@@ -167,14 +155,18 @@ public enum ShareProjector {
         return ShareCopyRecord.make(.recording(r.id), content: content, writer: writer)
     }
 
-    /// `xa.<id>`: the audio file and what it is.
-    public static func audioRecord(recordingID: UUID, audio: SharedAudioFile, writer: String) -> ShareCopyRecord {
+    /// `xa.<id>`: the pointer to the recording's one stored copy of its audio (`one-copy` design, section 1, item 5):
+    /// the link of its record-level share `as.<id>` and what the audio is (the owner's marker's descriptor). No asset:
+    /// `audio` is null, so a `.changedKeys` save clears the asset of an `xa.` an earlier build uploaded. The link is in
+    /// the content hash, so a rebuilt share (a new link) rewrites the pointer.
+    public static func audioPointer(recordingID: UUID, url: URL, descriptor: AudioDescriptor,
+                                    writer: String) -> ShareCopyRecord {
         ShareCopyRecord.make(.audio(recordingID), content: [
-            ShareKey.audio: .file(audio.url),
-            ShareKey.bytes: .int(audio.bytes),
-            ShareKey.sha256: .string(audio.sha256),
-            ShareKey.format: .string(audio.format),
-            ShareKey.duration: .double(audio.duration),
+            ShareKey.url: .string(url.absoluteString),
+            ShareKey.bytes: .int(descriptor.bytes),
+            ShareKey.sha256: .string(descriptor.sha256),
+            ShareKey.format: .string(descriptor.format.rawValue),
+            ShareKey.duration: .double(descriptor.duration),
         ], writer: writer)
     }
 }

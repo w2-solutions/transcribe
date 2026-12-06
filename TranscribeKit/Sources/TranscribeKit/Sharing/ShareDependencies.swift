@@ -2,21 +2,18 @@ import Foundation
 import TranscribeCore
 
 /// What the owner's side of sharing needs from outside `TranscribeKit` (`sharing.md` "Decisions: the owner"): the share
-/// transport (`CloudKitShareTransport`, or `FakeShareTransport` in tests), `Sharing.store`, and for shared audio the
-/// encoder and the device's network, power and storage. `SyncCoordinator` builds its `ShareOwnerCoordinator` from it,
-/// as it builds `AudioSync` from `AudioSyncDependencies`; without it there is no owner coordinator.
+/// transport (`CloudKitShareTransport`, or `FakeShareTransport` in tests), `Sharing.store`, and the device's network,
+/// power and storage (for the recipient's audio downloads). Shared audio is the one copy `AudioSync` keeps in the
+/// `Audio` zone, so the owner needs no encoder of its own. `SyncCoordinator` builds its `ShareOwnerCoordinator` from it, as it builds `AudioSync` from `AudioSyncDependencies`;
+/// without it there is no owner coordinator.
 @MainActor
 public struct ShareDependencies {
     public var transport: any ShareTransport
     public var store: SharingStore
-    public var encoder: any AudioEncoding
     public var conditions: any DeviceConditions
-    public var platform: DevicePlatform
 
-    public init(transport: any ShareTransport, store: SharingStore, encoder: any AudioEncoding,
-                conditions: any DeviceConditions, platform: DevicePlatform = .current) {
-        self.transport = transport; self.store = store; self.encoder = encoder; self.conditions = conditions
-        self.platform = platform
+    public init(transport: any ShareTransport, store: SharingStore, conditions: any DeviceConditions) {
+        self.transport = transport; self.store = store; self.conditions = conditions
     }
 }
 

@@ -14,7 +14,9 @@ import TranscribeKit
 /// or field needs no change here. The audio blob type (`AudioFile`) lives in the default zone, so one blob with every key is
 /// saved there and deleted by id. From V9 the share-zone types (`ShareInfo`, `SharedRecording`, `SharedAudio`) are saved
 /// with every field of `CKShareCodec.kinds` in a seed zone named like a share zone (`Share-<seed UUID>`), which is then
-/// deleted; `cloudkit.share` cannot be seeded (it exists only after a real share is accepted). Run it from a Debug build with the launch argument `-seedCloudSchema`, then deploy
+/// deleted; `cloudkit.share` cannot be seeded (it exists only after a real share is accepted). `SharedAudio.url` (the link of
+/// a record-level audio share, an encrypted string) is among them through `CKShareCodec.kinds`; `AudioFile` in the
+/// `Audio` zone needs no seeding, since record types belong to the container, not to a zone. Run it from a Debug build with the launch argument `-seedCloudSchema`, then deploy
 /// the schema in the CloudKit Console.
 public enum CloudSchemaSeeder {
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "cloudkit")
@@ -48,7 +50,8 @@ public enum CloudSchemaSeeder {
     /// The seeded `AudioFile`: in the default zone, every scalar set, and `file` (4 bytes) as its asset.
     static func audioFileRecord(asset file: URL) -> CKRecord {
         CKAudioCodec().encode(AudioDescriptor(recordingID: audioSeedID, format: .aac16kMono, bytes: 4,
-                                              sha256: String(repeating: "0", count: 64), duration: 1.5), file: file)
+                                              sha256: String(repeating: "0", count: 64), duration: 1.5), file: file,
+                                       in: .legacy)
     }
 
     public static func seed(containerIdentifier: String = CloudKitTransport.containerIdentifier) async {

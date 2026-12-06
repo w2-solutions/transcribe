@@ -34,7 +34,9 @@ let package = Package(
         .target(name: "TranscribeFakes", dependencies: ["TranscribeCore", "TranscribeKit"]),
         // The only target that imports CloudKit (D23): CKSyncEngine behind `SyncTransport`, the record codec and the
         // account observer. Everything else in sync is tested over the fake in TranscribeKitTests.
-        .target(name: "TranscribeCloudKit", dependencies: ["TranscribeKit"],
+        // One Objective-C function that returns an exception instead of ending the app (the temporary sharing test).
+        .target(name: "TranscribeObjCGuard"),
+        .target(name: "TranscribeCloudKit", dependencies: ["TranscribeKit", "TranscribeObjCGuard"],
                 linkerSettings: [.linkedFramework("CloudKit")]),
         // Pure MCP: JSON-RPC, tool text, HMAC, the loopback HTTP server and the stdio bridge. Foundation, Network and
         // CryptoKit only; linked by the Mac app and the transcribe-mcp helper. Never imports SwiftData or UI.

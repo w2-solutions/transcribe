@@ -1,0 +1,7 @@
+Shared audio is now kept once in your iCloud. Before, a recording you shared with audio was stored again for every person you shared it with, and each copy counted against your iCloud storage. Now there is one copy, however many people you share it with.
+
+After this update, Transcribe moves your synced audio to its new place in your iCloud by itself, on Wi-Fi. Nothing is deleted from your devices, and you can keep using the app while it runs.
+
+Update Transcribe on all your devices, and ask the people you share with to update too. Older versions cannot play audio shared from this one.
+
+The "Sharing test" screen in Settings → Troubleshooting is gone.

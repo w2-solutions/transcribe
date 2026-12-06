@@ -25,11 +25,16 @@ struct CloudKitAudioTransferTests {
             await #expect(throws: AudioTransferError.noAccount) {
                 try await transfer.upload(file, descriptor: descriptor, options: options) { _ in }
             }
-            await #expect(throws: AudioTransferError.noAccount) {
-                try await transfer.download(id, to: file, options: options) { _ in }
+            for place in AudioPlace.allCases {
+                await #expect(throws: AudioTransferError.noAccount) {
+                    try await transfer.download(id, from: place, to: file, options: options) { _ in }
+                }
             }
             await #expect(throws: AudioTransferError.noAccount) { try await transfer.delete([id]) }
+            await #expect(throws: AudioTransferError.noAccount) { try await transfer.deleteLegacy([id]) }
             await #expect(throws: AudioTransferError.noAccount) { try await transfer.listAll() }
+            await #expect(throws: AudioTransferError.noAccount) { try await transfer.ensureAudioZone() }
+            await #expect(throws: AudioTransferError.noAccount) { try await transfer.deleteAudioZone() }
         }
         // Even an empty request says so, and nothing was written.
         await #expect(throws: AudioTransferError.noAccount) { try await transfer.probe([]) }

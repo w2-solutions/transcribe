@@ -16,11 +16,17 @@ extension AudioSync {
         case probeUploads([UUID])
         case download(UUID, userInitiated: Bool)
         case upload(UUID, userInitiated: Bool)
+        /// Where blobs of rows not yet placed (or placed in the default zone) are, before moving them.
+        case probePlaces([UUID])
+        /// A blob from the default zone to `Audio`: the same bytes, then the default-zone copy is deleted.
+        case move(UUID, userInitiated: Bool)
+        /// Default-zone copies of moved blobs whose last step did not run.
+        case deleteLegacy([UUID])
         case sweep
 
         var isTransfer: Bool {
             switch self {
-            case .upload, .download: true
+            case .upload, .download, .move: true
             default: false
             }
         }
@@ -28,18 +34,26 @@ extension AudioSync {
         /// What the switch cancels: transfers and probes, never a delete or a sweep.
         var isTransferOrProbe: Bool {
             switch self {
-            case .upload, .download, .launchProbe, .probeUploads: true
-            case .requeueMarkers, .delete, .sweep: false
+            case .upload, .download, .move, .launchProbe, .probeUploads, .probePlaces: true
+            case .requeueMarkers, .delete, .deleteLegacy, .sweep: false
             }
         }
 
-        /// An automatic upload or download, or a probe: user-initiated work pre-empts it (a cancelled probe is not
-        /// read as an answer and runs again). Never a delete, a sweep or the marker requeue.
+        /// An automatic upload, download or move, or a probe: user-initiated work pre-empts it (a cancelled probe is
+        /// not read as an answer and runs again). Never a delete, a sweep or the marker requeue.
         var isPreemptible: Bool {
             switch self {
-            case .upload(_, let user), .download(_, let user): !user
-            case .launchProbe, .probeUploads: true
-            case .requeueMarkers, .delete, .sweep: false
+            case .upload(_, let user), .download(_, let user), .move(_, let user): !user
+            case .launchProbe, .probeUploads, .probePlaces: true
+            case .requeueMarkers, .delete, .deleteLegacy, .sweep: false
+            }
+        }
+
+        /// The recording an upload or a move is for (the switch leaves sharing's demand running).
+        var uploadOrMoveID: UUID? {
+            switch self {
+            case .upload(let id, _), .move(let id, _): id
+            default: nil
             }
         }
     }
@@ -125,6 +139,9 @@ extension AudioSync {
         case .probeUploads(let ids): return await probeUploads(ids, epoch: e)
         case .download(let id, let user): return await downloadJob(id, userInitiated: user, epoch: e, token: token)
         case .upload(let id, let user): return await uploadJob(id, userInitiated: user, epoch: e, token: token)
+        case .probePlaces(let ids): return await probePlaces(ids, epoch: e)
+        case .move(let id, let user): return await moveJob(id, userInitiated: user, epoch: e, token: token)
+        case .deleteLegacy(let ids): return await deleteLegacyJob(ids, epoch: e)
         case .sweep: return await sweepJob(epoch: e)
         }
     }
@@ -174,34 +191,41 @@ extension AudioSync {
         }.keys.sorted { $0.uuidString < $1.uuidString }
         if !gone.isEmpty { return .delete(Array(gone.prefix(AudioPolicy.batch))) }
         if !requeued, s.rows.values.contains(where: { $0.marker != .onServer }) { return .requeueMarkers }
+        // Default-zone copies a move left (its last step failed): cleanup of a move already made, whatever the switch.
+        let leftovers = legacyLeft.filter { !inBackoff($0, now) }.sorted { $0.uuidString < $1.uuidString }
+        if !leftovers.isEmpty { return .deleteLegacy(Array(leftovers.prefix(AudioPolicy.batch))) }
 
-        // 2. Everything else needs the switch.
-        guard settings.syncAudio else { return nil }
+        // 2. With Sync audio off, only what sharing asked for: its uploads and moves, never a download (M).
+        let audioOn = settings.syncAudio
+        let demand = sharingDemand
+        guard audioOn || !demand.isEmpty else { return nil }
 
-        // 3. Download Now / Try Again / Download Audio First: any network.
-        for id in forced.sorted(by: { (s.recordings[$0]?.createdAt ?? .distantPast) > (s.recordings[$1]?.createdAt ?? .distantPast) }) {
-            guard downloadable(id, s) else { forced.remove(id); continue }
-            guard roomToDownload(id, s, userInitiated: true) else { forced.remove(id); continue }
-            return .download(id, userInitiated: true)
-        }
-
-        // The launch probe (decision 23), opened transcripts first, ≤ 200 ids a request. Ids whose probe met a
-        // transient error wait out their backoff; the rest of the work goes on meanwhile.
-        let unprobed = s.recordings.values.filter { $0.ready && !$0.hasFile && !s.hasRow($0.id) && !probed.contains($0.id) }
-        let probeNow = unprobed.filter { !inBackoff($0.id, now) }
-        if !probeNow.isEmpty {
-            let ordered = probeNow.sorted { a, b in
-                let ao = opened.contains(a.id), bo = opened.contains(b.id)
-                return ao != bo ? ao : Self.newestFirst(a, b)
+        if audioOn {
+            // 3. Download Now / Try Again / Download Audio First: any network.
+            for id in forced.sorted(by: { (s.recordings[$0]?.createdAt ?? .distantPast) > (s.recordings[$1]?.createdAt ?? .distantPast) }) {
+                guard downloadable(id, s) else { forced.remove(id); continue }
+                guard roomToDownload(id, s, userInitiated: true) else { forced.remove(id); continue }
+                return .download(id, userInitiated: true)
             }
-            return .launchProbe(Array(ordered.prefix(AudioPolicy.batch).map(\.id)))
+
+            // The launch probe (decision 23), opened transcripts first, ≤ 200 ids a request. Ids whose probe met a
+            // transient error wait out their backoff; the rest of the work goes on meanwhile.
+            let unprobed = s.recordings.values.filter { $0.ready && !$0.hasFile && !s.hasRow($0.id) && !probed.contains($0.id) }
+            let probeNow = unprobed.filter { !inBackoff($0.id, now) }
+            if !probeNow.isEmpty {
+                let ordered = probeNow.sorted { a, b in
+                    let ao = opened.contains(a.id), bo = opened.contains(b.id)
+                    return ao != bo ? ao : Self.newestFirst(a, b)
+                }
+                return .launchProbe(Array(ordered.prefix(AudioPolicy.batch).map(\.id)))
+            }
+            // The launch probe has answered for everything: the one-time notice is decided for this launch.
+            if unprobed.isEmpty { introDecided = true }
         }
-        // The launch probe has answered for everything: the one-time notice is decided for this launch.
-        if unprobed.isEmpty { introDecided = true }
 
         let wait = automaticWait
         // 3. Opened transcripts: the automatic network rule.
-        if wait == nil {
+        if audioOn, wait == nil {
             for r in s.recordings.values.filter({ opened.contains($0.id) }).sorted(by: Self.newestFirst) {
                 guard downloadable(r.id, s), !inBackoff(r.id, now) else { continue }
                 guard roomToDownload(r.id, s, userInitiated: false) else { continue }
@@ -209,24 +233,18 @@ extension AudioSync {
             }
         }
 
-        // 4. Uploads.
+        // 4. Uploads and moves to the `Audio` zone, under the automatic-upload gates: sharing's demand first (its
+        //    uploads, then its moves), then the other uploads.
         let blocked = uploadsBlockedUntil.map { now < $0 } ?? false
-        if !removalFailed, !blocked, !uploadsLowStorage, wait == nil, !isBusy() {
-            let candidates = uploadCandidates(s).filter { r in
-                guard AudioPolicy.estimatedBytes(duration: r.duration) <= AudioPolicy.maxUploadBytes else {
-                    tooLong.insert(r.id)
-                    return false
-                }
-                return !inBackoff(r.id, now)
+        let sendsMayRun = !removalFailed && !blocked && wait == nil && !isBusy()
+        if sendsMayRun {
+            if !demand.isEmpty {
+                if let job = uploadChoice(s, only: demand, now: now) { return job }
+                if let job = moveChoice(s, only: demand, now: now) { return job }
             }
-            if let first = candidates.first {
-                if uploadPresence[first.id] == nil {
-                    let ask = candidates.filter { uploadPresence[$0.id] == nil }.prefix(AudioPolicy.batch).map(\.id)
-                    return .probeUploads(Array(ask))
-                }
-                return .upload(first.id, userInitiated: forceAnyNetwork)
-            }
+            if audioOn, let job = uploadChoice(s, only: nil, now: now) { return job }
         }
+        guard audioOn else { return nil }
 
         // 5. Automatic downloads.
         if wait == nil {
@@ -236,12 +254,55 @@ extension AudioSync {
             }
         }
 
-        // 6. The server-truth sweep, at most weekly, after a fetch that worked.
+        // 6. Moves of the rest (default zone → `Audio`), newest first.
+        if sendsMayRun, let job = moveChoice(s, only: nil, now: now) { return job }
+
+        // 7. The server-truth sweep, at most weekly, after a fetch that worked.
         if let last = settings.syncAudioLastSweep, now.timeIntervalSince(last) >= AudioPolicy.sweepInterval,
            coordinator?.fetchSucceededSinceReset == true, sweepRetryAt.map({ now >= $0 }) ?? true {
             return .sweep
         }
         return nil
+    }
+
+    /// The next upload step (its presence probe, then the upload) among `only` (nil: every candidate), newest first.
+    func uploadChoice(_ s: Snapshot, only: Set<UUID>?, now: Date) -> Job? {
+        guard !uploadsLowStorage else { return nil }
+        let candidates = uploadCandidates(s).filter { r in
+            if let only, !only.contains(r.id) { return false }
+            guard AudioPolicy.estimatedBytes(duration: r.duration) <= AudioPolicy.maxUploadBytes else {
+                tooLong.insert(r.id)
+                return false
+            }
+            return !inBackoff(r.id, now)
+        }
+        guard let first = candidates.first else { return nil }
+        if uploadPresence[first.id] == nil {
+            let ask = candidates.filter { uploadPresence[$0.id] == nil }.prefix(AudioPolicy.batch).map(\.id)
+            return .probeUploads(Array(ask))
+        }
+        return .upload(first.id, userInitiated: forceAnyNetwork)
+    }
+
+    /// The next move step among `only` (nil: every row): rows whose marker is on the server, of a ready recording
+    /// here, whose blob is not known to be in `Audio`. A row is probed for its place once a launch first (a move
+    /// stopped after its upload is then adopted, with no transfer); one the probe places in the default zone moves.
+    func moveChoice(_ s: Snapshot, only: Set<UUID>?, now: Date) -> Job? {
+        let candidates = s.rows.compactMap { id, f -> Snapshot.Item? in
+            guard f.marker == .onServer, f.place != .audio, let r = s.recordings[id], r.ready else { return nil }
+            if let only, !only.contains(id) { return nil }
+            // Asked this launch and still not placed: absent or unreadable, so nothing to move.
+            if f.place == nil, placeAsked.contains(id) { return nil }
+            guard !inBackoff(id, now), !legacyLeft.contains(id),
+                  movesThisLaunch[id, default: 0] < AudioPolicy.maxMovesPerRecordingPerLaunch else { return nil }
+            return r
+        }.sorted(by: Self.newestFirst)
+        guard let first = candidates.first else { return nil }
+        if !placeAsked.contains(first.id) {
+            let ask = candidates.filter { !placeAsked.contains($0.id) }.prefix(AudioPolicy.batch).map(\.id)
+            return .probePlaces(Array(ask))
+        }
+        return .move(first.id, userInitiated: forceAnyNetwork)
     }
 
     func roomToDownload(_ id: UUID, _ s: Snapshot, userInitiated: Bool) -> Bool {
@@ -336,14 +397,18 @@ extension AudioSync {
         let rows = audioRows(ids)
         let now = clock.now
         var present = 0, unreadable = 0
+        var placed: [UUID] = []
         for id in ids {
             probed.insert(id)
             clearFailure(id)
             switch answers[id] ?? .absent {
-            case .present(let d):
+            case .present(let d, let place):
                 present += 1
                 if rows[id] == nil {
-                    insertRow(AudioRowFacts(descriptor: d, marker: .onServer, recordingSeen: true, firstSeenAt: now))
+                    insertRow(AudioRowFacts(descriptor: d, marker: .onServer, recordingSeen: true, firstSeenAt: now,
+                                            place: place))
+                    placeAsked.insert(id)
+                    if place == .audio { placed.append(id) }
                 }
             case .unreadable:
                 unreadable += 1
@@ -352,6 +417,7 @@ extension AudioSync {
             }
         }
         if present > 0 { save() }
+        notePlaced(placed)
         revision += 1
         log.notice("audio probe: \(ids.count, privacy: .public) asked, \(present, privacy: .public) present, \(unreadable, privacy: .public) unreadable")
         return .next
@@ -379,7 +445,83 @@ extension AudioSync {
         }
     }
 
+    /// Where the blobs of these rows are (`Audio` first). A row the probe finds in `Audio` takes that place (a move
+    /// stopped after its upload: its default-zone copy is deleted next); one found in the default zone moves next.
+    /// Absent or unreadable answers change nothing (a download confirms a missing blob; a move needs a readable one).
+    func probePlaces(_ ids: [UUID], epoch e: Int) async -> JobOutcome {
+        let answers: [UUID: AudioPresence]
+        do {
+            answers = try await dependencies.transfer.probe(ids)
+        } catch {
+            let err = Self.transferError(error)
+            switch err {
+            case .networkUnavailable, .noAccount: return .endLoop
+            case .cancelled: return .next
+            default:
+                guard alive(e) else { return .endLoop }
+                for id in ids { backoff(id) }
+                log.error("audio place: \(ids.count, privacy: .public) asked, failed: \(Self.describe(err), privacy: .public)")
+                return .next
+            }
+        }
+        guard alive(e) else { return .endLoop }
+        let rows = audioRows(ids)
+        var inAudio = 0, inDefault = 0, other = 0, changed = false
+        var placed: [UUID] = []
+        for id in ids {
+            placeAsked.insert(id)
+            guard case .present(let d, let place)? = answers[id] else { other += 1; continue }
+            if place == .audio { inAudio += 1 } else { inDefault += 1 }
+            guard let row = rows[id], var f = row.audioFacts, f.place != place else { continue }
+            if f.place == .legacy, place == .audio {
+                // A move stopped after its upload: the default-zone copy may still be there. It goes only when the
+                // `Audio` copy has the marker's bytes (size and sha256), as the sweep requires; otherwise both stay.
+                if d.bytes == f.descriptor.bytes, d.sha256 == f.descriptor.sha256 {
+                    legacyLeft.insert(id)
+                } else {
+                    log.notice("audio place af.\(id.uuidString, privacy: .public): the Audio copy differs from the marker; the default-zone copy is kept")
+                }
+            }
+            f.place = place
+            row.audioFacts = f
+            changed = true
+            if place == .audio { placed.append(id) }
+        }
+        if changed { save() }
+        notePlaced(placed)
+        log.notice("audio place: \(ids.count, privacy: .public) asked, \(inAudio, privacy: .public) in Audio, \(inDefault, privacy: .public) in the default zone, \(other, privacy: .public) absent or unreadable")
+        return .next
+    }
+
+    /// `onAudioPlaced` for each id (after the save that placed them).
+    func notePlaced(_ ids: [UUID]) {
+        guard !ids.isEmpty else { return }
+        revision += 1
+        for id in ids { onAudioPlaced?(id) }
+    }
+
     // MARK: Upload
+
+    /// Create-only upload to `Audio`, making the zone first once a launch. A missing `Audio` zone is made again only
+    /// while `Library` is there (`recordingRecordsExist` throws `.zoneMissing` when it is not: a removal is under
+    /// way), then the upload is tried once more.
+    func uploadToAudio(_ staged: URL, _ d: AudioDescriptor, options: AudioTransferOptions) async throws -> AudioUploadOutcome {
+        let transfer = dependencies.transfer
+        if !audioZoneReady {
+            try await transfer.ensureAudioZone()
+            audioZoneReady = true
+        }
+        do {
+            return try await transfer.upload(staged, descriptor: d, options: options, progress: { _ in })
+        } catch AudioTransferError.zoneMissing {
+            audioZoneReady = false
+            _ = try await transfer.recordingRecordsExist([d.recordingID])
+            log.notice("audio: the Audio zone was missing; making it again")
+            try await transfer.ensureAudioZone()
+            audioZoneReady = true
+            return try await transfer.upload(staged, descriptor: d, options: options, progress: { _ in })
+        }
+    }
 
     func uploadJob(_ id: UUID, userInitiated: Bool, epoch e: Int, token: Int) async -> JobOutcome {
         let transfer = dependencies.transfer
@@ -410,9 +552,9 @@ extension AudioSync {
                 return uploadFailed(id, Self.transferError(error), epoch: e, staged: nil)
             }
         }
-        if case .present(let d)? = presence {
+        if case .present(let d, let place)? = presence {
             log.notice("audio upload \(name, privacy: .public): already in iCloud, adopted")
-            return await finishUpload(id, d, epoch: e, staged: nil, uploadedHere: false)
+            return await finishUpload(id, d, place: place, epoch: e, staged: nil, uploadedHere: false)
         }
 
         // 2. The source, its size and room to stage it.
@@ -470,11 +612,10 @@ extension AudioSync {
         let outcome: AudioUploadOutcome
         let sent = ContinuousClock.now
         do {
-            outcome = try await transfer.upload(staged, descriptor: descriptor,
-                                                options: AudioTransferOptions(userInitiated: userInitiated,
-                                                                              allowsMetered: userInitiated,
-                                                                              expectedBytes: descriptor.bytes),
-                                                progress: { _ in })
+            outcome = try await uploadToAudio(staged, descriptor,
+                                              options: AudioTransferOptions(userInitiated: userInitiated,
+                                                                            allowsMetered: userInitiated,
+                                                                            expectedBytes: descriptor.bytes))
         } catch {
             let err = Self.transferError(error)
             if err == .cancelled {
@@ -501,12 +642,13 @@ extension AudioSync {
             crash()
             return .endLoop
         }
-        return await finishUpload(id, final, epoch: e, staged: staged, uploadedHere: outcome == .uploaded)
+        return await finishUpload(id, final, place: .audio, epoch: e, staged: staged, uploadedHere: outcome == .uploaded)
     }
 
     /// Step 5: the marker row, then the marker. Only an epoch change abandons it (the blob then stays, and the next
     /// probe adopts it).
-    func finishUpload(_ id: UUID, _ d: AudioDescriptor, epoch e: Int, staged: URL?, uploadedHere: Bool) async -> JobOutcome {
+    func finishUpload(_ id: UUID, _ d: AudioDescriptor, place: AudioPlace, epoch e: Int, staged: URL?,
+                      uploadedHere: Bool) async -> JobOutcome {
         guard e == epoch, !crashed else { return .endLoop }
         guard let r = recording(id) else {
             // Deleted while it uploaded: its blob goes too.
@@ -521,17 +663,28 @@ extension AudioSync {
             removeStaged(id, staged)
             return .next
         }
-        if audioRow(id) == nil {
-            insertRow(AudioRowFacts(descriptor: d, marker: .sending, recordingSeen: true, firstSeenAt: clock.now))
+        var placed = false
+        if let row = audioRow(id) {
+            if var f = row.audioFacts, f.place == nil {
+                f.place = place
+                row.audioFacts = f
+                save()
+            }
+        } else {
+            insertRow(AudioRowFacts(descriptor: d, marker: .sending, recordingSeen: true, firstSeenAt: clock.now,
+                                    place: place))
             save()
             revision += 1
+            placed = place == .audio
         }
+        placeAsked.insert(id)
         // A blob adopted from iCloud (a crash after an earlier upload, a lost reply) can leave that try's staged copy.
         removeStaged(id, staged)
         clearFailure(id)
         uploadsBlockedUntil = nil
         uploadPresence[id] = nil
         await coordinator?.sendAudioMarkers()
+        if placed { notePlaced([id]) }
         return .next
     }
 
@@ -552,10 +705,10 @@ extension AudioSync {
         let transfer = dependencies.transfer
         let answer = await Task { try? await transfer.probe([id]) }.value
         guard e == epoch, !crashed else { return .endLoop }
-        if case .present(let d)? = answer?[id] {
+        if case .present(let d, let place)? = answer?[id] {
             log.notice("audio upload af.\(id.uuidString, privacy: .public): stored before Sync audio went off; writing its marker")
             uploadsThisLaunch[id, default: 0] += 1
-            return await finishUpload(id, d, epoch: e, staged: staged, uploadedHere: true)
+            return await finishUpload(id, d, place: place, epoch: e, staged: staged, uploadedHere: true)
         }
         return .next
     }
@@ -581,6 +734,11 @@ extension AudioSync {
         case .tooLarge:
             tooLong.insert(id)
             if let staged { try? FileManager.default.removeItem(at: staged) }
+        case .zoneMissing:
+            // The `Library` zone is gone too: a removal is under way; the sync round deals with it.
+            backoff(id)
+            revision += 1
+            return .endLoop
         default:
             backoff(id)
         }
@@ -601,14 +759,16 @@ extension AudioSync {
         let options = AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated,
                                            expectedBytes: facts.descriptor.bytes)
         let started = ContinuousClock.now
+        // A row of unknown place reads `Audio` first, where every upload of this build goes.
+        let place = facts.place ?? .audio
         let got: AudioDescriptor
         do {
-            got = try await dependencies.transfer.download(id, to: part, options: options, progress: { [weak self] f in
+            got = try await dependencies.transfer.download(id, from: place, to: part, options: options, progress: { [weak self] f in
                 Task { @MainActor in self?.setProgress(id, f, token: token) }
             })
         } catch {
             progress[id] = nil
-            return await downloadFailed(id, Self.transferError(error), epoch: e, part: part)
+            return await downloadFailed(id, Self.transferError(error), from: place, epoch: e, part: part)
         }
         guard alive(e) else {
             try? fm.removeItem(at: part)
@@ -637,12 +797,20 @@ extension AudioSync {
             log.error("audio download \(name, privacy: .public): the file does not match its record; rejected")
             return .next
         }
-        if got != facts.descriptor, let row = audioRow(id), var f = row.audioFacts {
-            f.descriptor = got
+        var placedHere = false
+        if let row = audioRow(id), var f = row.audioFacts, got != f.descriptor || f.place != place {
+            if got != f.descriptor {
+                f.descriptor = got
+                log.notice("audio download \(name, privacy: .public): the marker disagreed with its blob; the row takes the blob's")
+            }
+            if f.place != place {
+                f.place = place
+                placedHere = place == .audio
+            }
             row.audioFacts = f
             save()
-            log.notice("audio download \(name, privacy: .public): the marker disagreed with its blob; the row takes the blob's")
         }
+        if placedHere { notePlaced([id]) }
         guard let gotExt = got.format.fileExtension else {
             try? fm.removeItem(at: part)
             progress[id] = nil
@@ -684,7 +852,8 @@ extension AudioSync {
         progress[id] = min(1, max(0, fraction))
     }
 
-    func downloadFailed(_ id: UUID, _ error: AudioTransferError, epoch e: Int, part: URL) async -> JobOutcome {
+    func downloadFailed(_ id: UUID, _ error: AudioTransferError, from place: AudioPlace, epoch e: Int,
+                        part: URL) async -> JobOutcome {
         let name = "af.\(id.uuidString)"
         switch error {
         case .networkUnavailable, .noAccount:
@@ -705,7 +874,7 @@ extension AudioSync {
             return .next
         }
 
-        // A missing blob: confirmed by a second probe before anything changes (decision 11).
+        // A missing blob: confirmed by a second probe, across both places, before anything changes (decision 11, G).
         let presence: AudioPresence
         do {
             presence = try await dependencies.transfer.probe([id])[id] ?? .absent
@@ -715,6 +884,18 @@ extension AudioSync {
             return .next
         }
         guard alive(e) else { return .endLoop }
+        if case .present(_, let found) = presence, found != place {
+            // In the other place (a move landed meanwhile, or a row of unknown place): the row takes it, nothing is
+            // deleted, and the download goes there next.
+            if let row = audioRow(id), var f = row.audioFacts {
+                f.place = found
+                row.audioFacts = f
+                save()
+                if found == .audio { notePlaced([id]) }
+            }
+            log.notice("audio download \(name, privacy: .public): not in \(Self.placeName(place), privacy: .public); found in \(Self.placeName(found), privacy: .public)")
+            return .next
+        }
         guard presence == .absent else {
             downloadFailedHere(id)
             log.notice("audio download \(name, privacy: .public): notFound, but the probe finds it; retrying later")
@@ -737,6 +918,218 @@ extension AudioSync {
         revision += 1
         log.notice("audio download \(name, privacy: .public): missing from iCloud; deleting its marker so the holder uploads it again")
         await coordinator?.sendAudioMarkers()
+        return .next
+    }
+
+    static func placeName(_ place: AudioPlace) -> String {
+        switch place {
+        case .audio: "the Audio zone"
+        case .legacy: "the default zone"
+        }
+    }
+
+    // MARK: Move (default zone → `Audio`)
+
+    /// One blob from the default zone to `Audio` (B): the same bytes (a local file whose sha256 is the row's, else a
+    /// download of the default-zone blob, checked), a create-only upload to `Audio`, the row's place saved, and only
+    /// then the default-zone blob deleted. Every step is idempotent, and the default-zone copy goes only after the
+    /// same bytes are in `Audio` and the row says so. The marker never changes (same bytes, same descriptor).
+    func moveJob(_ id: UUID, userInitiated: Bool, epoch e: Int, token: Int) async -> JobOutcome {
+        guard let facts = audioRow(id)?.audioFacts, facts.marker == .onServer, facts.place == .legacy else { return .next }
+        movesThisLaunch[id, default: 0] += 1
+        let transfer = dependencies.transfer
+        let fm = FileManager.default
+        let name = "af.\(id.uuidString)"
+        let ext = facts.descriptor.format.fileExtension ?? "bin"
+        let staged = paths.audioOutgoingDirectory.appendingPathComponent("\(id.uuidString).move.\(ext)", isDirectory: false)
+        let options = AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated,
+                                           expectedBytes: facts.descriptor.bytes)
+        let started = ContinuousClock.now
+        try? fm.createDirectory(at: paths.audioOutgoingDirectory, withIntermediateDirectories: true)
+        try? fm.removeItem(at: staged)
+
+        // 1. The bytes: this device's copy when it is the same file, else the default-zone blob.
+        var descriptor = facts.descriptor
+        let local = await localCopy(id, matching: facts.descriptor)
+        guard alive(e) else { return .endLoop }
+        if Task.isCancelled { return .next }
+        if let local {
+            do {
+                try fm.copyItem(at: local, to: staged)
+            } catch {
+                log.error("audio move \(name, privacy: .public): staging the local copy failed")
+                backoff(id)
+                return .next
+            }
+        } else {
+            let free = dependencies.conditions.freeBytes(at: paths.audioOutgoingDirectory, opportunistic: !userInitiated)
+            guard AudioPolicy.hasRoom(free: free, bytes: facts.descriptor.bytes, userInitiated: userInitiated) else {
+                log.notice("audio move \(name, privacy: .public) skipped: storage low")
+                backoff(id)
+                return .next
+            }
+            do {
+                descriptor = try await transfer.download(id, from: .legacy, to: staged, options: options, progress: { _ in })
+            } catch {
+                try? fm.removeItem(at: staged)
+                let err = Self.transferError(error)
+                guard err == .notFound else { return moveFailed(id, err, epoch: e) }
+                return await moveFoundNothing(id, epoch: e)
+            }
+            guard alive(e) else { try? fm.removeItem(at: staged); return .endLoop }
+            let size = ((try? fm.attributesOfItem(atPath: staged.path))?[.size] as? NSNumber)?.int64Value
+            let sha = try? await FileDigest.sha256(of: staged)
+            guard alive(e) else { try? fm.removeItem(at: staged); return .endLoop }
+            if Task.isCancelled { try? fm.removeItem(at: staged); return .next }
+            guard size == descriptor.bytes, sha == descriptor.sha256 else {
+                try? fm.removeItem(at: staged)
+                backoff(id)
+                log.error("audio move \(name, privacy: .public): the downloaded file does not match its record; not moved")
+                return .next
+            }
+        }
+
+        // 2. Create-only upload to `Audio`. The same sha256 already there counts as uploaded; another one there wins.
+        let outcome: AudioUploadOutcome
+        do {
+            outcome = try await uploadToAudio(staged, descriptor, options: options)
+        } catch {
+            try? fm.removeItem(at: staged)
+            return moveFailed(id, Self.transferError(error), epoch: e)
+        }
+        markCommitted(token)
+        try? fm.removeItem(at: staged)
+        var final = descriptor
+        if case .alreadyThere(let server) = outcome, server != descriptor {
+            final = server
+            log.notice("audio move \(name, privacy: .public): another copy is already in the Audio zone; the row takes it")
+        }
+        do {
+            try fault?(.afterZoneMoveUploadBeforeRowSave)
+        } catch {
+            crash()
+            return .endLoop
+        }
+        guard e == epoch, !crashed else { return .endLoop }
+
+        // 3. The row says `Audio`.
+        guard let row = audioRow(id), var f = row.audioFacts else { return .next }   // gone: the delete job takes both
+        f.place = .audio
+        f.descriptor = final
+        row.audioFacts = f
+        save()
+        uploadsBlockedUntil = nil
+        notePlaced([id])
+        do {
+            try fault?(.afterZoneMoveRowSaveBeforeLegacyDelete)
+        } catch {
+            crash()
+            return .endLoop
+        }
+
+        // 4. The default-zone blob goes. A failure leaves it for the next pass this launch, or the sweep.
+        do {
+            try await transfer.deleteLegacy([id])
+        } catch {
+            guard e == epoch, !crashed else { return .endLoop }
+            legacyLeft.insert(id)
+            let err = Self.transferError(error)
+            log.error("audio move \(name, privacy: .public): deleting the default-zone copy failed: \(Self.describe(err), privacy: .public)")
+            if err == .networkUnavailable || err == .noAccount { return .endLoop }
+            if err != .cancelled { backoff(id) }
+            return .next
+        }
+        guard e == epoch, !crashed else { return .endLoop }
+        clearFailure(id)
+        log.notice("audio move \(name, privacy: .public): \(Self.mb(final.bytes), privacy: .public) from the default zone to the Audio zone (\(local != nil ? "local copy" : "downloaded", privacy: .public)) in \(Self.seconds(since: started), privacy: .public)")
+        return .next
+    }
+
+    /// This device's audio file when it is byte for byte the blob (`descriptor`'s size and sha256): a downloaded
+    /// `.m4a`, never the recording device's WAV (whose transfer copy was encoded from it).
+    func localCopy(_ id: UUID, matching descriptor: AudioDescriptor) async -> URL? {
+        guard let r = recording(id), store.hasLocalAudio(r) else { return nil }
+        let url = paths.audioURL(fileName: r.audioFileName)
+        guard url.pathExtension.lowercased() == descriptor.format.fileExtension,
+              let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value,
+              size == descriptor.bytes,
+              let sha = try? await FileDigest.sha256(of: url), sha == descriptor.sha256 else { return nil }
+        return url
+    }
+
+    /// The default-zone blob was not there: a probe of both places decides. In `Audio` (another device moved it):
+    /// the row takes it. Absent or unreadable: nothing changes here (a download confirms a missing blob).
+    func moveFoundNothing(_ id: UUID, epoch e: Int) async -> JobOutcome {
+        let presence: AudioPresence
+        do {
+            presence = try await dependencies.transfer.probe([id])[id] ?? .absent
+        } catch {
+            guard alive(e) else { return .endLoop }
+            backoff(id)
+            return .next
+        }
+        guard alive(e) else { return .endLoop }
+        guard let row = audioRow(id), var f = row.audioFacts else { return .next }
+        if case .present(_, let found) = presence {
+            f.place = found
+            row.audioFacts = f
+            save()
+            if found == .audio { notePlaced([id]) } else { backoff(id) }
+            log.notice("audio move af.\(id.uuidString, privacy: .public): not in the default zone; found in \(Self.placeName(found), privacy: .public)")
+        } else {
+            f.place = nil
+            row.audioFacts = f
+            save()
+            log.notice("audio move af.\(id.uuidString, privacy: .public): in neither place; nothing moved")
+        }
+        return .next
+    }
+
+    func moveFailed(_ id: UUID, _ error: AudioTransferError, epoch e: Int) -> JobOutcome {
+        switch error {
+        case .networkUnavailable, .noAccount:
+            log.notice("audio move af.\(id.uuidString, privacy: .public): \(Self.describe(error), privacy: .public)")
+            return .endLoop
+        case .cancelled:
+            return .next
+        default:
+            break
+        }
+        guard alive(e) else { return .endLoop }
+        log.error("audio move af.\(id.uuidString, privacy: .public) failed: \(Self.describe(error), privacy: .public)")
+        backoff(id)
+        switch error {
+        case .quotaExceeded:
+            uploadsBlockedUntil = clock.now.addingTimeInterval(AudioPolicy.quotaRetry)
+        case .zoneMissing:
+            revision += 1
+            return .endLoop
+        default:
+            break
+        }
+        revision += 1
+        return .next
+    }
+
+    /// Default-zone copies of blobs already in `Audio` (a move's last step, again). A missing record counts as deleted.
+    func deleteLegacyJob(_ ids: [UUID], epoch e: Int) async -> JobOutcome {
+        do {
+            try await dependencies.transfer.deleteLegacy(ids)
+        } catch {
+            let err = Self.transferError(error)
+            switch err {
+            case .networkUnavailable, .noAccount: return .endLoop
+            case .cancelled: return .next
+            default:
+                guard alive(e) else { return .endLoop }
+                for id in ids { backoff(id) }
+                log.error("audio delete \(ids.count, privacy: .public) af records in the default zone failed: \(Self.describe(err), privacy: .public)")
+                return .next
+            }
+        }
+        guard e == epoch, !crashed else { return .endLoop }
+        legacyLeft.subtract(ids)
+        log.notice("audio delete \(ids.count, privacy: .public) af records in the default zone: moved to the Audio zone")
         return .next
     }
 
@@ -787,8 +1180,9 @@ extension AudioSync {
             let local = Set(((try? context.fetch(FetchDescriptor<Recording>())) ?? []).map(\.id))
             let uploading = Set(unsentUploadIDs())
             let cutoff = now.addingTimeInterval(-AudioPolicy.orphanMinimumAge)
-            let candidates = listing.filter { $0.created < cutoff && !local.contains($0.recordingID) && !uploading.contains($0.recordingID) }
-                .map(\.recordingID).sorted { $0.uuidString < $1.uuidString }
+            // A recording whose blob is in both places is listed twice; it is one candidate.
+            let candidates = Set(listing.filter { $0.created < cutoff && !local.contains($0.recordingID)
+                && !uploading.contains($0.recordingID) }.map(\.recordingID)).sorted { $0.uuidString < $1.uuidString }
             var existing = Set<UUID>()
             var start = 0
             while start < candidates.count {
@@ -814,10 +1208,40 @@ extension AudioSync {
                 }
                 save()
             }
+            // A default-zone blob with a twin in `Audio` (a move stopped before its last step): its copy goes only
+            // once a probe confirms the `Audio` copy readable and the marker's bytes (size and sha256). An unreadable
+            // or different `Audio` copy, or no marker known here, leaves both.
+            let inAudio = Set(listing.filter { $0.place == .audio }.map(\.recordingID))
+            let listedTwins = Set(listing.filter { $0.place == .legacy && inAudio.contains($0.recordingID) }.map(\.recordingID))
+                .subtracting(orphans).sorted { $0.uuidString < $1.uuidString }
+            var twins: [UUID] = []
+            start = 0
+            while start < listedTwins.count {
+                let chunk = Array(listedTwins[start..<min(start + AudioPolicy.batch, listedTwins.count)])
+                let answers = try await transfer.probe(chunk)
+                guard alive(e) else { return .endLoop }
+                let rows = audioRows(chunk)
+                twins += chunk.filter { id in
+                    guard case .present(let d, .audio)? = answers[id], let marker = rows[id]?.audioFacts?.descriptor
+                    else { return false }
+                    return d.bytes == marker.bytes && d.sha256 == marker.sha256
+                }
+                start += AudioPolicy.batch
+            }
+            if twins.count < listedTwins.count {
+                log.notice("audio sweep: \(listedTwins.count - twins.count, privacy: .public) default-zone copies kept: their Audio copy is unreadable, differs or has no marker here")
+            }
+            start = 0
+            while start < twins.count {
+                try await transfer.deleteLegacy(Array(twins[start..<min(start + AudioPolicy.batch, twins.count)]))
+                guard alive(e) else { return .endLoop }
+                start += AudioPolicy.batch
+            }
+            legacyLeft.subtract(twins)
             settings.syncAudioLastSweep = now
             sweepRetryAt = nil
             if !orphans.isEmpty { revision += 1 }
-            log.notice("audio sweep: \(listing.count, privacy: .public) listed, \(orphans.count, privacy: .public) orphans deleted")
+            log.notice("audio sweep: \(listing.count, privacy: .public) listed, \(orphans.count, privacy: .public) orphans deleted, \(twins.count, privacy: .public) default-zone copies of moved audio deleted")
             if !orphans.isEmpty { await coordinator?.sendAudioMarkers() }
             return .next
         } catch {

@@ -194,8 +194,8 @@ public final class AppEnvironment {
         }
         let modelKey = engine.info.embeddingModel.key
         // Sharing (`sharing.md`): `Sharing.store` and both coordinators, with a share transport and audio sync's
-        // encoder and conditions (shared audio rides them; `DeviceConditions` keeps every change handler added, so the
-        // recipient's never replaces audio sync's). The owner runs inside sync; the recipient beside it.
+        // conditions (the recipient's audio downloads ride them; `DeviceConditions` keeps every change handler added, so
+        // the recipient's never replaces audio sync's). The owner runs inside sync; the recipient beside it.
         var sharingStore: SharingStore?
         var shareDependencies: ShareDependencies?
         var sharingUnavailable = false, sharingInMemoryOnly = false
@@ -209,8 +209,8 @@ public final class AppEnvironment {
                 sharingInMemoryOnly = sharingContainer.inMemoryOnly && !config.uiTesting
                 let opened = SharingStore(container: sharingContainer.container, clock: clock)
                 sharingStore = opened
-                shareDependencies = ShareDependencies(transport: shareTransport, store: opened, encoder: audio.encoder,
-                                                      conditions: audio.conditions, platform: platform)
+                shareDependencies = ShareDependencies(transport: shareTransport, store: opened,
+                                                      conditions: audio.conditions)
             } else {
                 sharingUnavailable = true
             }
@@ -274,13 +274,6 @@ public final class AppEnvironment {
             }
             audioSync.isInFront = { !activity.inBackground }
             audioSync.background = background
-        }
-        // Sharing: shared audio waits while a recording is captured or processed; the iPhone transfers in front only.
-        if let owner = sync?.sharing {
-            owner.isBusy = { [weak recorder, weak monitor] in
-                (recorder?.isActive ?? false) || (monitor?.isProcessing ?? false)
-            }
-            owner.isInFront = { !activity.inBackground }
         }
         if let sharedWithMe {
             sharedWithMe.isBusy = { [weak recorder, weak monitor] in

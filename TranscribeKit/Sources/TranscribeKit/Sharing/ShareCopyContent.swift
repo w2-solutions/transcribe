@@ -56,6 +56,9 @@ public enum ShareKey {
     public static let transcript = "transcript"
     // SharedAudio (also `duration`).
     public static let audio = "audio"
+    /// The link of the recording's record-level audio share (`as.<id>`): what the recipient accepts and then reads
+    /// `af.<id>` through. Never logged.
+    public static let url = "url"
     public static let bytes = "bytes"
     public static let sha256 = "sha256"
     public static let format = "format"
@@ -71,7 +74,8 @@ public extension ShareRecordType {
         case .info: [ShareKey.senderName]
         case .recording: [ShareKey.createdAt, ShareKey.duration, ShareKey.language, ShareKey.level, ShareKey.speakers,
                           ShareKey.summary, ShareKey.title, ShareKey.transcript].sorted()
-        case .audio: [ShareKey.audio, ShareKey.bytes, ShareKey.duration, ShareKey.format, ShareKey.sha256].sorted()
+        case .audio: [ShareKey.audio, ShareKey.bytes, ShareKey.duration, ShareKey.format, ShareKey.sha256,
+                      ShareKey.url].sorted()
         }
     }
 
@@ -115,10 +119,11 @@ public struct ShareCopyRecord: Sendable, Equatable {
         return ShareCopyRecord(name: name, fields: fields)
     }
 
-    /// SHA-256 over `{key: SyncValue}` JSON with sorted keys, leaving out `contentHash`, `writer` and files.
+    /// SHA-256 over `{key: SyncValue}` JSON with sorted keys, leaving out `contentHash`, `writer`, files and the `audio`
+    /// key whatever it holds (a pointer's null too), as the recipient's check does (`computedHash`).
     static func hash(_ fields: [String: ShareValue]) -> String {
         var canonical: [String: SyncValue] = [:]
-        for (key, value) in fields where key != ShareKey.contentHash && key != ShareKey.writer {
+        for (key, value) in fields where key != ShareKey.contentHash && key != ShareKey.writer && key != ShareKey.audio {
             if let v = value.canonical { canonical[key] = v }
         }
         let encoder = JSONEncoder()

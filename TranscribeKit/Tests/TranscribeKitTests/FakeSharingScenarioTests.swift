@@ -90,6 +90,7 @@ struct FakeSharingScenarioTests {
     @Test func theSheetReadsEachCopysState() async throws {
         let run = try launch(.owner)
         defer { run.cleanup() }
+        run.app.settings.syncAudio = false
         let owner = try await startOwner(run)
         let sam = FakeCloud.samPersonID, alex = FakeCloud.alexPersonID
         // A pass: shared audio never goes beside an audio sync transfer, so the library's audio sync ends first.
@@ -117,10 +118,12 @@ struct FakeSharingScenarioTests {
         #expect(index.sharedNames(recordingID: ID.recordingB) == ["Sam", "Alex"])
         #expect(index.sharedNames(recordingID: ID.recordingC).isEmpty)
 
-        // C shared with Sam at the audio level while shared audio waits (a recording runs): no `xr.` in the zone yet,
-        // so "Sending"; the pass writes the copy but not its audio ("Audio waits"), and redraws the views; once the
-        // audio goes, "Sent".
-        owner.isBusy = { true }
+        // C shared with Sam at the audio level while its audio is not in iCloud yet and audio sync waits (a recording
+        // runs; Sync audio is off here, so only what sharing asks for uploads): no `xr.` in the zone yet, so
+        // "Sending"; the pass writes the copy but not its pointer ("Audio waits"), and redraws the views; once audio
+        // sync put C's audio in the `Audio` zone, the pass adds Sam to its audio share and writes the pointer: "Sent".
+        let audio = try #require(run.app.sync?.audio)
+        audio.isBusy = { true }
         try owner.setShare(personID: sam, target: .recording(ID.recordingC), level: .audio)
         #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: .audio) == .sending)
         let r = owner.revision, passes = owner.passCount
@@ -128,7 +131,7 @@ struct FakeSharingScenarioTests {
         #expect(owner.passCount > passes, "a pass ran")
         #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: .audio) == .audioWaiting)
         #expect(owner.revision > r, "the pass that wrote C's copy redraws the sheet and the sharing line")
-        owner.isBusy = { false }
+        audio.isBusy = { false }
         let r2 = owner.revision
         await pass()
         #expect(owner.copyState(recordingID: ID.recordingC, personID: sam, level: .audio) == .sent)

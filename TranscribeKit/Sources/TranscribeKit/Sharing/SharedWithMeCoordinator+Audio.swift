@@ -11,6 +11,14 @@ import TranscribeCore
 /// by id with its scalars into `SharedIncoming/`, checked against `sha256` and size by the transport, then moved to
 /// `SharedAudio/<derived>.m4a` and saved on the copy; one that ends between the move and the save is deleted at the next
 /// launch (`SharingStore.launchCleanUp`).
+///
+/// The audio itself is the owner's one copy (`one-copy` design, sections 2 R to T): the copy's `xa.` is a pointer whose
+/// `url` is the link of a record-level share on `af.<id>` in the owner's `Audio` zone. Before each download the `xa.`
+/// is read by id for that link (never stored, never logged), the share is accepted silently if this account's
+/// participation is pending (once per link and copy a launch; again, with one more try at once, when a download after
+/// a skipped accept finds no place, since a link outlives its share), and `af.<id>` is read from the owner's `Audio`
+/// zone in the shared database. A link that cannot be accepted, or a share this account is not on, backs the copy off and asks
+/// for a fetch; it never removes anything (only a pointer or zone delete does).
 extension SharedWithMeCoordinator {
     /// Download Now: the copy's audio on any network, first in line.
     public func downloadNow(copyKey: String) {
@@ -166,13 +174,12 @@ extension SharedWithMeCoordinator {
     }
 
     func download(_ key: String, userInitiated: Bool) async {
-        guard let c = copy(key: key), let scope,
-              let sender = try? sharingStore.sender(scope, ownerKey: c.ownerKey, zoneName: c.zoneName),
+        guard let first = copy(key: key), let scope,
+              let sender = try? sharingStore.sender(scope, ownerKey: first.ownerKey, zoneName: first.zoneName),
               let zone = try? zoneID(of: sender) else { return }
-        let id = c.recordingID, expected = c.audioSHA256, bytes = c.audioBytes
-        let fileName = SharingStore.audioFileName(copyKey: key)
+        let id = first.recordingID
         let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: !userInitiated)
-        guard AudioPolicy.hasRoom(free: free, bytes: bytes, userInitiated: userInitiated) else {
+        guard AudioPolicy.hasRoom(free: free, bytes: first.audioBytes, userInitiated: userInitiated) else {
             log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public) skipped: storage low")
             askedDownloads.removeAll { $0 == key }
             return
@@ -182,12 +189,46 @@ extension SharedWithMeCoordinator {
         defer { try? fm.removeItem(at: incoming) }
         downloadProgress[key] = 0
         let result: SharedAudioDownload
+        let expected: String?
         do {
+            // The pointer's link, read now (the `xa.` as it is on the server; applied, so the copy agrees with it).
+            guard let link = try await audioLink(key, id: id, zone: zone, scope: scope) else {
+                downloadProgress[key] = nil
+                askedDownloads.removeAll { $0 == key }
+                revision += 1
+                return
+            }
+            guard let c = copy(key: key), needsAudio(c) else {
+                downloadProgress[key] = nil
+                revision += 1
+                return
+            }
+            expected = c.audioSHA256
+            let skippedAccept = acceptedAudioLinks[key] == link
+            if !skippedAccept {
+                try await acceptAudio(link, zone: zone)
+                acceptedAudioLinks[key] = link
+            }
             try fm.createDirectory(at: paths.sharedIncomingDirectory, withIntermediateDirectories: true)
-            result = try await transport.downloadSharedAudio(
-                zone, recordingID: id, to: incoming,
-                options: AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated, expectedBytes: bytes),
-                progress: { [weak self] p in Task { @MainActor in self?.setDownloadProgress(p, key: key) } })
+            let fetch = { [transport] in
+                try await transport.downloadAudioFromOwner(
+                    zone, recordingID: id, to: incoming,
+                    options: AudioTransferOptions(userInitiated: userInitiated, allowsMetered: userInitiated,
+                                                  expectedBytes: c.audioBytes),
+                    progress: { [weak self] p in Task { @MainActor in self?.setDownloadProgress(p, key: key) } })
+            }
+            do {
+                result = try await fetch()
+            } catch let e as ShareTransportError
+                        where skippedAccept && (e == .notFound || e == .permissionFailure || e == .zoneMissing) {
+                // A share's link is stable across a rebuilt share and a re-add (`CKShare.URL`), so a place pending
+                // again looks accepted here: accept again and try once more at once (a second failure backs off).
+                log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): \(String(describing: e), privacy: .public); accepting again")
+                acceptedAudioLinks[key] = nil
+                try await acceptAudio(link, zone: zone)
+                acceptedAudioLinks[key] = link
+                result = try await fetch()
+            }
         } catch {
             downloadProgress[key] = nil
             let e = (error as? ShareTransportError) ?? .other(code: (error as NSError).code)
@@ -202,8 +243,12 @@ extension SharedWithMeCoordinator {
             let failures = (audioFailures[key] ?? 0) + 1
             audioFailures[key] = failures
             audioRetryAt[key] = clock.now.addingTimeInterval(AudioPolicy.backoffDelay(failures: failures))
-            // A zone or record gone: the next fetch sees why (and removes only on a server signal).
-            if e == .zoneMissing || e == .notFound { requestFetch() }
+            // A pointer, share or record out of step (design T): accepted again next time, and the next fetch sees
+            // why. Nothing is removed here: only a pointer or zone delete the server confirms removes the audio.
+            if e == .zoneMissing || e == .notFound || e == .permissionFailure {
+                acceptedAudioLinks[key] = nil
+                requestFetch()
+            }
             revision += 1
             return
         }
@@ -215,6 +260,7 @@ extension SharedWithMeCoordinator {
             revision += 1
             return
         }
+        let fileName = SharingStore.audioFileName(copyKey: key)
         let destination = paths.sharedAudioURL(fileName: fileName)
         do {
             try fm.createDirectory(at: paths.sharedAudioDirectory, withIntermediateDirectories: true)
@@ -235,6 +281,44 @@ extension SharedWithMeCoordinator {
         audioRetryAt[key] = nil
         log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): \(String(format: "%.1f MB", Double(result.bytes) / 1_000_000), privacy: .public)")
         revision += 1
+    }
+
+    /// The copy's pointer read by id with its scalars, and applied as a fetch would apply it; its `url`, or nil when
+    /// the `xa.` says the audio is not in iCloud (no `url`: `applyAudio` has just set the copy to say so). An `xa.`
+    /// that is not there, or does not match its hash, throws `.notFound` (the copy backs off; a fetch follows).
+    func audioLink(_ key: String, id: UUID, zone: SharedZoneID, scope: SharingScope) async throws -> URL? {
+        guard let r = try await transport.fetchSharedAudioScalars(zone, recordingIDs: [id])[id] else {
+            throw ShareTransportError.notFound
+        }
+        var applied: Applied = .noCopy
+        try sharingStore.inOneSave { applied = try applyAudio(r, id: id, zone: zone, scope: scope) }
+        switch applied {
+        case .applied(let file): if let file { deleteFiles([file]) }
+        case .mismatch: throw ShareTransportError.notFound
+        case .noCopy, .belowAudio: return nil
+        }
+        guard r.sv <= ShareCopyRecord.schemaVersion else { return nil }
+        let link = r.fields[ShareKey.url]?.string.flatMap(URL.init(string:))
+        if link == nil {
+            log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public): no link; not in iCloud")
+        }
+        return link
+    }
+
+    /// Accepts the pointer's share silently (only a pending participation is accepted: `acceptAudioShare`). Its
+    /// errors read as a download's: no account, offline, or (a link gone, removed, another account's, the user's own,
+    /// another app's) `.notFound`.
+    func acceptAudio(_ link: URL, zone: SharedZoneID) async throws {
+        do {
+            try await transport.acceptAudioShare(url: link, owner: zone)
+        } catch let error as ShareAcceptError {
+            log.error("shared audio \(zone.logName, privacy: .public): accept failed: \(String(describing: error), privacy: .public)")
+            switch error {
+            case .notSignedIn: throw ShareTransportError.noAccount
+            case .offline: throw ShareTransportError.networkUnavailable
+            case .notAShare, .unavailable, .ownShare: throw ShareTransportError.notFound
+            }
+        }
     }
 
     func setDownloadProgress(_ p: Double, key: String) {

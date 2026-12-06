@@ -25,10 +25,11 @@ extension SyncSuites {
         /// zones apart and `FakeTransport` reads only `Library`, so it cannot catch a `CKSyncEngine` fetch that is not
         /// scoped to `Library`. That property rests on `CloudKitTransportTests.libraryScopedOptions`.
         @Test func shareZonesAreInvisibleToTheLibraryFetch() async throws {
-            let f = try await F.make(bSharing: false)
+            let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
             try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .audio)
             try await f.invite()
+            await f.a.audio.drain()   // the one copy of the audio and its marker first
             await f.settleLibrary()
             let librarySequence = await f.cloud.sequence(account: F.account)
             await f.a.sharing.drain()
@@ -44,7 +45,7 @@ extension SyncSuites {
         }
 
         @Test func removeICloudCopyDeletesShareZonesBeforeAndAfter() async throws {
-            let f = try await F.make(bSharing: false)
+            let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
             try await share(f)
             // Another owner device's pass makes a zone after A's listing (here: while A deletes the first zone).
@@ -73,7 +74,7 @@ extension SyncSuites {
         }
 
         @Test func aFailedShareZoneDeleteLeavesEverything() async throws {
-            let f = try await F.make(bSharing: false)
+            let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
             try await share(f)
             await f.cloud.failNextShare(.deleteZone, with: .networkUnavailable)
@@ -88,7 +89,7 @@ extension SyncSuites {
         }
 
         @Test func syncOffPausesTheOwner() async throws {
-            let f = try await F.make(bSharing: false)
+            let f = try await F.make(bSharing: false, audio: true)
             defer { f.cleanup() }
             try await share(f)
             let seq = await f.sequence()

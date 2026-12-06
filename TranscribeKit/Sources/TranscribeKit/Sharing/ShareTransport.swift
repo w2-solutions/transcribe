@@ -45,15 +45,32 @@ public enum SharePermission: String, Sendable, Equatable {
     case none, readOnly, readWrite, unknown
 }
 
-/// One participant of a share: role, acceptance and permission only. Names, emails and user ids are never read here
-/// (they are often blank since iOS 26, and they must never be logged).
+/// Who a participant is, as the owner adds them to a record-level audio share: an opaque wrapper of the participant's
+/// user record name (`CKShare.Participant.userIdentity.userRecordID`, or its lookup info's). Compared only, never shown,
+/// never stored and never logged: its descriptions print a fixed word.
+public struct ShareParticipantIdentity: Hashable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
+    /// The user record name: for the transports only (a `CKUserIdentity.LookupInfo`, or the fake's account string).
+    public let userRecordName: String
+
+    public init(userRecordName: String) { self.userRecordName = userRecordName }
+
+    public var description: String { "identity" }
+    public var debugDescription: String { "identity" }
+}
+
+/// One participant of a share: role, acceptance, permission and an opaque identity. Names and emails are never read
+/// here (they are often blank since iOS 26, and they must never be logged).
 public struct ShareParticipantInfo: Sendable, Equatable {
     public var role: ShareParticipantRole
     public var acceptance: ShareParticipantAcceptance
     public var permission: SharePermission
+    /// Who the participant is; nil when the share does not say (no `userRecordID` and no lookup info with one). Never
+    /// logged, never stored.
+    public var identity: ShareParticipantIdentity?
 
-    public init(role: ShareParticipantRole, acceptance: ShareParticipantAcceptance, permission: SharePermission) {
-        self.role = role; self.acceptance = acceptance; self.permission = permission
+    public init(role: ShareParticipantRole, acceptance: ShareParticipantAcceptance, permission: SharePermission,
+                identity: ShareParticipantIdentity? = nil) {
+        self.role = role; self.acceptance = acceptance; self.permission = permission; self.identity = identity
     }
 }
 
@@ -143,12 +160,6 @@ public enum ShareWriteResult: Sendable, Equatable {
     case failed(ShareTransportError)
 }
 
-/// A create-only audio upload: stored, or a record was already there (its metadata: `sha256`, `bytes`, `writer` …).
-public enum ShareAudioUploadOutcome: Sendable, Equatable {
-    case uploaded
-    case alreadyThere(ShareFetchedRecord)
-}
-
 /// A share zone in the owner's private database.
 public struct OwnedShareZone: Sendable, Equatable {
     public var zoneName: String
@@ -157,6 +168,46 @@ public struct OwnedShareZone: Sendable, Equatable {
     public var created: Date?
     public init(zoneName: String, personID: UUID, created: Date?) {
         self.zoneName = zoneName; self.personID = personID; self.created = created
+    }
+}
+
+/// A record-level share of one recording's audio, `as.<recording id>` on the root `af.<recording id>` in the owner's
+/// `Audio` zone (`one-copy` design, section 1, items 4 to 9).
+public struct AudioShareState: Sendable, Equatable {
+    public var recordingID: UUID
+    /// The share's link; nil until CloudKit has given it one. Never logged.
+    public var url: URL?
+    /// Every participant, the owner included (`others` leaves the owner and removed participants out).
+    public var participants: [ShareParticipantInfo]
+
+    public init(recordingID: UUID, url: URL?, participants: [ShareParticipantInfo]) {
+        self.recordingID = recordingID; self.url = url; self.participants = participants
+    }
+
+    /// Everyone but the owner, pending or accepted (a removed participant no longer counts).
+    public var others: [ShareParticipantInfo] {
+        participants.filter { $0.role != .owner && $0.acceptance != .removed }
+    }
+
+    /// The identities of `others`; a participant whose identity cannot be read is left out (see `hasUnreadableIdentity`).
+    public var identities: Set<ShareParticipantIdentity> { Set(others.compactMap(\.identity)) }
+
+    /// Some participant besides the owner has no readable identity: such a share is never changed one person at a
+    /// time, only rebuilt (design, section 2 L).
+    public var hasUnreadableIdentity: Bool { others.contains { $0.identity == nil } }
+}
+
+/// The owner's `Audio` zone's record-level shares changed since a token (`fetchAudioShares`). `complete` when it
+/// started from no token (or from an expired one, which the transport restarts from nil): `shares` is then every share
+/// there is, and `deleted` is empty.
+public struct AudioSharesChanges: Sendable, Equatable {
+    public var shares: [UUID: AudioShareState]
+    public var deleted: [UUID]
+    public var token: ShareChangeToken
+    public var complete: Bool
+
+    public init(shares: [UUID: AudioShareState], deleted: [UUID], token: ShareChangeToken, complete: Bool) {
+        self.shares = shares; self.deleted = deleted; self.token = token; self.complete = complete
     }
 }
 
@@ -219,7 +270,8 @@ public enum SharedZoneProbe: String, Sendable, Equatable {
     case present, gone, unknown
 }
 
-/// A downloaded `xa.` audio file, checked against the record's `sha256` and `bytes`.
+/// A downloaded shared audio file (`af.<id>` from the owner's `Audio` zone), checked against the record's `sha256`
+/// and `bytes`.
 public struct SharedAudioDownload: Sendable, Equatable {
     public var bytes: Int64
     public var sha256: String
@@ -276,6 +328,8 @@ public enum ShareTransportError: Error, Sendable, Equatable {
     /// A downloaded file did not match the record's `sha256` or `bytes`.
     case corrupt
     case cancelled
+    /// A record-level share already has CloudKit's maximum number of participants (`tooManyParticipants`).
+    case tooManyParticipants
     case retryable(retryAfter: Double?)
     case other(code: Int)
 
@@ -328,9 +382,6 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// `deletes`. Throws `.zoneMissing` when the zone is gone, `.tooLarge` for a request over the limit.
     func write(_ zoneName: String, saves: [ShareCopyRecord], deletes: [ShareRecordName]) async throws
         -> [ShareRecordName: ShareWriteResult]
-    /// A create-only save of an `xa.` record with its file.
-    func uploadAudio(_ zoneName: String, record: ShareCopyRecord, options: AudioTransferOptions,
-                     progress: @escaping @Sendable (Double) -> Void) async throws -> ShareAudioUploadOutcome
     /// Deletes the zone with everything in it, its share included; a zone already gone counts as done.
     func deleteShareZone(_ zoneName: String) async throws
     /// Every `Share-` zone in the owner's private database.
@@ -338,6 +389,27 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// Whether `shp.<id>` is in the `Library` zone (the sweep's by-id check). Throws `.zoneMissing` when the
     /// `Library` zone itself is gone, so the sweep aborts.
     func personExists(_ id: UUID) async throws -> Bool
+
+    // MARK: Owner: record-level audio shares (the `Audio` zone)
+
+    /// The record-level shares `as.<id>` of the `Audio` zone changed or deleted since `token`, with their participants
+    /// (the feed is read with no keys, then each changed share by id). Throws `.zoneMissing` when there is no `Audio`
+    /// zone (so no share).
+    func fetchAudioShares(since token: ShareChangeToken?) async throws -> AudioSharesChanges
+    /// The share `as.<id>` on `af.<id>` in `Audio`, created when there is none (`publicPermission` none, title
+    /// "Transcribe audio", saved with its root atomically and `.ifServerRecordUnchanged`; the root is fetched with no
+    /// keys and saved with its system fields and the share reference only, so its asset is never sent or cleared). An
+    /// existing share is read and returned as it is. Throws `.notFound` when `af.<id>` is not in `Audio`.
+    func ensureAudioShare(_ recordingID: UUID) async throws -> AudioShareState
+    /// Adds `add` (looked up by user record id, read-only) and removes `remove` from `as.<id>`, then saves it with
+    /// `.ifServerRecordUnchanged` (on a conflict it fetches again and retries once). Someone already there is not added
+    /// again; someone not there counts as removed; with nothing to change nothing is saved. Throws `.notFound` when the
+    /// share is gone or an identity cannot be looked up (nothing is saved then), `.tooManyParticipants` at CloudKit's
+    /// limit.
+    func setAudioShareParticipants(_ recordingID: UUID, add: [ShareParticipantIdentity],
+                                   remove: [ShareParticipantIdentity]) async throws -> AudioShareState
+    /// Deletes `as.<id>` (its root stays); a share or zone already gone counts as done.
+    func deleteAudioShare(_ recordingID: UUID) async throws
 
     // MARK: Recipient
 
@@ -352,16 +424,32 @@ public protocol ShareTransport: AnyObject, Sendable {
     func fetchSharedZone(_ zone: SharedZoneID, since token: ShareChangeToken?) async throws -> SharedZoneFetchResult
     /// A second call that says whether a shared zone is really gone.
     func probeSharedZone(_ zone: SharedZoneID) async -> SharedZoneProbe
-    /// The `xa.` record's audio, fetched by id with its scalars, moved to `destination` and checked against its
-    /// `sha256` and `bytes` (`.corrupt` otherwise, with nothing left at `destination`).
-    func downloadSharedAudio(_ zone: SharedZoneID, recordingID: UUID, to destination: URL, options: AudioTransferOptions,
-                             progress: @escaping @Sendable (Double) -> Void) async throws -> SharedAudioDownload
     /// The `xa.` records of `recordingIDs`, fetched by id with their scalars only (never `audio`); an id with no `xa.`
-    /// is left out. Used when an `xr.` raised a copy back to the audio level and no `xa.` came in that fetch: an `xa.`
-    /// that stayed in the zone through the drop is not in the feed again.
+    /// is left out. Used when an `xr.` raised a copy back to the audio level and no `xa.` came in that fetch (an `xa.`
+    /// that stayed in the zone through the drop is not in the feed again), and before each audio download, for the
+    /// pointer's `url` (never stored).
     func fetchSharedAudioScalars(_ zone: SharedZoneID, recordingIDs: [UUID]) async throws -> [UUID: ShareFetchedRecord]
     /// Leaves the share: deletes `cloudkit.zoneshare` from the shared database. Already gone counts as done.
     func leaveShare(_ zone: SharedZoneID) async throws
+
+    // MARK: Recipient: record-level audio shares
+
+    /// Accepts, silently, the record-level audio share at `url` (an `xa.` pointer's link) from the owner of `owner`:
+    /// fetches its metadata (no root record) and accepts only when this account's participation is pending. Already
+    /// accepted changes nothing. Throws `ShareAcceptError`: `.ownShare` for the owner, `.unavailable` for a link that is
+    /// gone (`unknownItem`), not for this account, removed, or not an `Audio` share of that owner, `.notAShare` for
+    /// another app's container. Never logs the link.
+    func acceptAudioShare(url: URL, owner: SharedZoneID) async throws
+    /// `af.<id>` from the owner's `Audio` zone in this account's shared database, fetched by id with its asset and
+    /// scalars, moved to `destination` and checked against its `sha256` and `bytes` (`.corrupt` otherwise, with nothing
+    /// left at `destination`). `.zoneMissing` while this account is on none of that owner's audio shares, `.notFound`
+    /// when the record is not readable. The recipient accepts the pointer's link (`acceptAudioShare`) first.
+    func downloadAudioFromOwner(_ zone: SharedZoneID, recordingID: UUID, to destination: URL,
+                                options: AudioTransferOptions,
+                                progress: @escaping @Sendable (Double) -> Void) async throws -> SharedAudioDownload
+    /// Leaves every record-level share of `owner`'s owner: lists their `Audio` zone in the shared database (no keys)
+    /// and deletes each `cloudkit.share` record found. A zone already gone counts as done.
+    func leaveAudioShares(owner: SharedZoneID) async throws
     /// Saves this app's subscription to the shared database (`shared-changes.<bundle id>`); failures are logged.
     /// Returns whether it was saved (false with no account or on any failure, so the caller tries again later).
     @discardableResult
@@ -399,6 +487,4 @@ public enum ShareFetchKeys {
     /// The recipient's zone fetch: every key of every type, the transcript included, never `audio`.
     public static let recipient: [String] = Array(Set(ShareRecordType.allCases.flatMap(\.allKeys))
         .subtracting([ShareKey.audio])).sorted()
-    /// An audio download by id: every key of `SharedAudio`, `audio` included.
-    public static let audioDownload: [String] = ShareRecordType.audio.allKeys
 }

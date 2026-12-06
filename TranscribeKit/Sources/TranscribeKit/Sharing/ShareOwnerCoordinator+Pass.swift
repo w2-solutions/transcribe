@@ -112,8 +112,9 @@ enum ShareOwnerDiff {
 extension ShareOwnerCoordinator {
     // MARK: The pass
 
-    /// One pass (`sharing.md` "Decisions: the owner"): the gates and a refresh, the zones of people removed here,
-    /// then every person's zone, then shared audio and the sweep.
+    /// One pass (`sharing.md` "Decisions: the owner"): the gates and a refresh; every person's zone read and planned;
+    /// `info` and `xr.` saves; shared audio (who is on each audio share, `reconcileAudio`); pointers, pointer deletes and
+    /// `xr.` deletes; the zones of people removed here; the sweep.
     func pass(epoch e: Int) async {
         guard alive(e), let sync, let scope else { return }
         let people = (try? store.people()) ?? []
@@ -138,8 +139,9 @@ extension ShareOwnerCoordinator {
         guard await refreshForPass(epoch: e) else { return }
         passCount += 1
         ruleTargets = currentRuleTargets()
-        await deleteZonesOfRemovedPeople(scope, epoch: e)
-        guard alive(e) else { return }
+        resetAudioMemoryIfNeeded(scope)
+        identityFresh = []
+        let sweep = sweepDue
 
         let isLocal = localCheck(recordings: intent.0, tags: intent.1)
         guard var projections = project() else { return }
@@ -170,17 +172,57 @@ extension ShareOwnerCoordinator {
         // tombstone) did not go through, or is pending in a shared zone this pass could not work on (paused, a failed
         // fetch): so the user's removal still goes at once when it can, and nothing else the user touched stays local.
         var carried = Set<UUID>()
+        var sends: [UUID: ZoneSends] = [:]
         for projection in projections {
             guard let plan = plans[projection.personID] else {
                 carried.formUnion(pendingLocalRecordings(projection, scope: scope, isLocal: isLocal))
                 continue
             }
+            sends[projection.personID] = zoneSends(plan, projection, scope: scope)
+        }
+        // 1. `info` and `xr.` saves.
+        var stopped = Set<UUID>()
+        for projection in projections {
+            guard let send = sends[projection.personID], !send.saves.isEmpty else { continue }
             guard alive(e) else { return }
-            let notThrough = await execute(plan, projection, scope: scope, epoch: e)
-            carried.formUnion(plan.localNames.intersection(notThrough).compactMap(\.recordingID))
+            let outcome = await write(projection.zoneName, saves: send.saves, deletes: [], scope: scope, epoch: e)
+            let notThrough = outcome.notThrough.union(outcome.stopped ? send.audioDeletes + send.recordingDeletes : [])
+            carried.formUnion(send.localNames.intersection(notThrough).compactMap(\.recordingID))
+            if outcome.stopped { stopped.insert(projection.personID) }
         }
         guard alive(e) else { return }
-        await uploadAudio(projections.filter { plans[$0.personID] != nil }, scope: scope, isLocal: isLocal, epoch: e)
+        // 2. Shared audio: who is on each recording's audio share (removals before adds), and the pointers that follow.
+        // Who leaves which audio share: the pointer deletes the removal rules let go, for every zone, written to or
+        // not. A zone this pass does not write to (paused, a failed fetch or write) still loses those places now; its
+        // pointer deletes wait for the zone (review: lowering a level while a zone is paused must still cut the audio).
+        let ready = Set(sends.keys).subtracting(stopped)
+        var leaving: [UUID: Set<UUID>] = [:]
+        for projection in projections {
+            let ids = sends[projection.personID].map { Set($0.audioDeletes.compactMap(\.recordingID)) }
+                ?? audioRemovalsThatWouldGo(projection, scope: scope, isLocal: isLocal)
+            if !ids.isEmpty { leaving[projection.personID] = ids }
+        }
+        let removed = removedPeoplesZones(scope)
+        let audio = await reconcileAudio(projections, ready: ready, leaving: leaving, scope: scope, sweep: sweep,
+                                         mustRead: !removed.isEmpty, epoch: e)
+        guard alive(e) else { return }
+        // 3. Pointers, then the pointer deletes whose removal went through, then `xr.` deletes.
+        for projection in projections where ready.contains(projection.personID) {
+            guard let send = sends[projection.personID] else { continue }
+            guard alive(e) else { return }
+            let pointers = pointerSaves(audio.pointers[projection.personID] ?? [], projection, scope: scope,
+                                        isLocal: isLocal)
+            let blocked = audio.blocked[projection.personID] ?? []
+            let isBlocked = { (name: ShareRecordName) in name.recordingID.map(blocked.contains) ?? false }
+            let notThrough = await sendRest(projection.zoneName, pointers: pointers,
+                                            audioDeletes: send.audioDeletes.filter { !isBlocked($0) },
+                                            recordingDeletes: send.recordingDeletes.filter { !isBlocked($0) },
+                                            scope: scope, epoch: e)
+                .union(send.audioDeletes.filter(isBlocked)).union(send.recordingDeletes.filter(isBlocked))
+            carried.formUnion(send.localNames.intersection(notThrough).compactMap(\.recordingID))
+        }
+        guard alive(e) else { return }
+        await deleteZonesOfRemovedPeople(removed, scope: scope, audio: audio, epoch: e)
         guard alive(e) else { return }
         await sweepIfDue(scope, people: Set(((try? store.people()) ?? []).map(\.id)), epoch: e)
         finished = true
@@ -242,40 +284,20 @@ extension ShareOwnerCoordinator {
     // MARK: Steps 1 and 2: the share and its participants
 
     /// Whether copies may be written to the person's zone: a share exists here (invited from some owner device),
-    /// participants read when due (`participantsReadInterval`; read-write ones set read-only), not changed outside
+    /// participants read when due (`participantsReadInterval`, and once a launch; read-write ones set read-only),
+    /// not changed outside
     /// Transcribe, someone besides the owner in it, and no quota pause.
     func zoneIsReady(_ projection: ShareZoneProjection, scope: SharingScope, epoch e: Int) async -> Bool {
         let zone = projection.zoneName, person = projection.personID
         let row = try? sharingStore.ownedZone(scope, zoneName: zone)
         let checked = row?.participantsCheckedAt
-        let due = participantsDue.contains(person) || checked == nil
+        // Read at least once a launch: who the person is (for their audio shares) is kept in memory only.
+        let due = participantsDue.contains(person) || checked == nil || !identityRead.contains(zone)
             || clock.now.timeIntervalSince(checked ?? .distantPast) >= participantsReadInterval(person, row: row)
         if due {
-            do {
-                let status = try await transport.shareStatus(zone)
-                guard alive(e) else { return false }
-                participantsDue.remove(person)
-                if var status {
-                    if status.needsReadOnly {
-                        status = try await transport.setParticipantsReadOnly(zone)
-                        guard alive(e) else { return false }
-                        log.notice("share \(zone, privacy: .public): a participant was set read-only")
-                    }
-                    let read = OwnedShareParticipants(status)
-                    log.notice("share \(zone, privacy: .public): participants read, \(read.others, privacy: .public) besides the owner, \(read.accepted, privacy: .public) accepted")
-                    try recordParticipants(scope, zone: zone, status: status)
-                } else {
-                    try markNotShared(scope, zone: zone)
-                }
-            } catch ShareTransportError.zoneMissing {
-                // Nobody invited the person from any owner device yet (or the zone was deleted): nothing to write.
-                participantsDue.remove(person)
-                try? sharingStore.deleteOwnedZone(scope, zoneName: zone)
-                try? markNotShared(scope, zone: zone)
-                return false
-            } catch {
-                noteFailure(error, zone: zone, what: "participants")
-                return false
+            switch await readParticipants(zone: zone, person: person, scope: scope, epoch: e) {
+            case .read: break
+            case .zoneMissing, .failed: return false
             }
         }
         guard let current = try? sharingStore.ownedZone(scope, zoneName: zone), current.shareExists else { return false }
@@ -286,6 +308,40 @@ extension ShareOwnerCoordinator {
         guard OwnedShareParticipants.read(current.participantsData)?.hasOthers == true else { return false }
         if let until = current.quotaBlockedUntil, until > clock.now { return false }
         return true
+    }
+
+    enum ParticipantsRead { case read, zoneMissing, failed }
+
+    /// Reads the person's zone share now (read-write participants set read-only) into the zone's cache and the
+    /// identity memory. A missing zone forgets its cache (nobody invited the person from any owner device yet, or the
+    /// zone was deleted).
+    func readParticipants(zone: String, person: UUID, scope: SharingScope, epoch e: Int) async -> ParticipantsRead {
+        do {
+            let status = try await transport.shareStatus(zone)
+            guard alive(e) else { return .failed }
+            participantsDue.remove(person)
+            if var status {
+                if status.needsReadOnly {
+                    status = try await transport.setParticipantsReadOnly(zone)
+                    guard alive(e) else { return .failed }
+                    log.notice("share \(zone, privacy: .public): a participant was set read-only")
+                }
+                let read = OwnedShareParticipants(status)
+                log.notice("share \(zone, privacy: .public): participants read, \(read.others, privacy: .public) besides the owner, \(read.accepted, privacy: .public) accepted")
+                try recordParticipants(scope, zone: zone, status: status)
+            } else {
+                try markNotShared(scope, zone: zone)
+            }
+            return .read
+        } catch ShareTransportError.zoneMissing {
+            participantsDue.remove(person)
+            try? sharingStore.deleteOwnedZone(scope, zoneName: zone)
+            try? markNotShared(scope, zone: zone)
+            return .zoneMissing
+        } catch {
+            noteFailure(error, zone: zone, what: "participants")
+            return .failed
+        }
     }
 
     /// How old the person's cached participants may be before a pass reads them again: `participantsIntervalWhileWaiting`
@@ -300,6 +356,7 @@ extension ShareOwnerCoordinator {
     }
 
     func markNotShared(_ scope: SharingScope, zone: String) throws {
+        noteIdentity(scope, zone: zone, status: nil)
         try sharingStore.updateOwnedZone(scope, zoneName: zone) {
             $0.shareExists = false
             $0.participantsData = nil
@@ -378,18 +435,25 @@ extension ShareOwnerCoordinator {
 
     // MARK: Steps 4 to 6: writes and removals
 
-    /// Sends a zone's plan: contested items within the per-launch cap, removals by the removal rules, then `info` and
-    /// `xr.` saves, then `xa.` deletes, then `xr.` deletes, each at most 200 per request. A record left out as too
-    /// large is not sent again until its content changes. Returns what it sent, or meant to send, that did not go
-    /// through (a record that failed, or everything after the write stopped); a record left out as too large is not
-    /// in it.
-    func execute(_ plan: ShareZonePlan, _ projection: ShareZoneProjection, scope: SharingScope,
-                 epoch e: Int) async -> Set<ShareRecordName> {
+    /// What a zone's plan sends this pass, after the contested cap, the removal rules and `tooLarge`.
+    struct ZoneSends {
+        /// `info` and `xr.` saves, in write order.
+        var saves: [ShareCopyRecord] = []
+        /// `xa.` pointer deletes that go now (once their person's audio share removal went through).
+        var audioDeletes: [ShareRecordName] = []
+        var recordingDeletes: [ShareRecordName] = []
+        /// The plan's records that rest on local intent.
+        var localNames: Set<ShareRecordName> = []
+    }
+
+    /// A zone's plan, filtered: contested items within the per-launch cap, removals by the removal rules
+    /// (`removalsToSend`, which also starts timers and holds), a record left out as too large not sent again until its
+    /// content changes.
+    func zoneSends(_ plan: ShareZonePlan, _ projection: ShareZoneProjection, scope: SharingScope) -> ZoneSends {
         let zone = projection.zoneName
-        let fits = { (record: ShareCopyRecord) in self.tooLarge[zone + "|" + record.name.name] != record.contentHash }
-        var saves = plan.writes.filter(fits)
+        var saves = plan.writes.filter { fits($0, zone: zone) }
         for record in plan.contestedWrites
-        where fits(record) && admitContested(scope, zone: zone, name: record.name, target: record.contentHash) {
+        where fits(record, zone: zone) && admitContested(scope, zone: zone, name: record.name, target: record.contentHash) {
             saves.append(record)
         }
         saves.sort { ShareRecordName.writeOrder($0.name, $1.name) }
@@ -400,14 +464,46 @@ extension ShareOwnerCoordinator {
                     || admitContested(scope, zone: zone, name: removal.name, target: Self.contestedRemoval)
             }
             .map(\.name)
-        guard !saves.isEmpty || !removals.isEmpty else { return [] }
+        return ZoneSends(saves: saves,
+                         audioDeletes: removals.filter { if case .audio = $0 { true } else { false } },
+                         recordingDeletes: removals.filter { if case .recording = $0 { true } else { false } },
+                         localNames: plan.localNames)
+    }
+
+    /// Not left out as too large (or its content changed since).
+    func fits(_ record: ShareCopyRecord, zone: String) -> Bool {
+        tooLarge[zone + "|" + record.name.name] != record.contentHash
+    }
+
+    /// The pointers the audio step wants in a zone, decided as every copy is (`ShareOwnerDiff.decide`): created,
+    /// overwritten when this device wrote them or they hold an older form (an `xa.` with an asset is rewritten, which
+    /// clears the asset), contested within the cap, never over a newer projector's.
+    func pointerSaves(_ targets: [ShareCopyRecord], _ projection: ShareZoneProjection, scope: SharingScope,
+                      isLocal: (UUID) -> Bool) -> [ShareCopyRecord] {
+        let zone = projection.zoneName
+        let held = copies(scope, zone)
+        var out: [ShareCopyRecord] = []
+        for target in targets where fits(target, zone: zone) {
+            let local = target.name.recordingID.map(isLocal) ?? false
+            switch ShareOwnerDiff.decide(target, row: held[target.name.name], local: local) {
+            case .write: out.append(target)
+            case .contested:
+                if admitContested(scope, zone: zone, name: target.name, target: target.contentHash) { out.append(target) }
+            case .none, .skipNewer: break
+            }
+        }
+        return out.sorted { $0.name.name < $1.name.name }
+    }
+
+    /// The rest of a zone's sends, in order: pointer saves, then `xa.` deletes, then `xr.` deletes, each at most 200 per
+    /// request. Returns what did not go through (a record that failed, or everything after the write stopped).
+    func sendRest(_ zone: String, pointers: [ShareCopyRecord], audioDeletes: [ShareRecordName],
+                  recordingDeletes: [ShareRecordName], scope: SharingScope, epoch e: Int) async -> Set<ShareRecordName> {
         let steps: [([ShareCopyRecord], [ShareRecordName])] = [
-            (saves, []),
-            ([], removals.filter { if case .audio = $0 { true } else { false } }),
-            ([], removals.filter { if case .recording = $0 { true } else { false } }),
+            (pointers, []), ([], audioDeletes), ([], recordingDeletes),
         ]
         var notThrough = Set<ShareRecordName>()
-        for (index, (stepSaves, stepDeletes)) in steps.enumerated() {
+        for (index, (stepSaves, stepDeletes)) in steps.enumerated() where !stepSaves.isEmpty || !stepDeletes.isEmpty {
             let outcome = await write(zone, saves: stepSaves, deletes: stepDeletes, scope: scope, epoch: e)
             notThrough.formUnion(outcome.notThrough)
             if outcome.stopped {
