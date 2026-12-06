@@ -157,6 +157,9 @@ public final class AudioSync {
     /// Moved blobs whose default-zone copy is still to delete (a failed or skipped last step); the sweep catches what
     /// a relaunch forgets.
     @ObservationIgnored var legacyLeft: Set<UUID> = []
+    /// The moves the send gate holds, as last logged (`noteMoveWait`), and how many such lines were logged.
+    @ObservationIgnored var moveWait: MoveWait?
+    @ObservationIgnored var moveWaitLines = 0
 
     // MARK: The loop
 
@@ -380,6 +383,7 @@ public final class AudioSync {
         placeAsked = []
         movesThisLaunch = [:]
         legacyLeft = []
+        moveWait = nil
         sharingDemand = []
         progress = [:]
         revision += 1

@@ -487,6 +487,7 @@ extension AudioSync {
             next.wait = .busy
         }
         if next != summary { summary = next }
+        noteMoveWait(s, now: now, blocked: blocked)
 
         if settings.syncAudioIntroShown {
             if introPending { introPending = false }
@@ -499,5 +500,45 @@ extension AudioSync {
                 introDecided = true
             }
         }
+    }
+
+    /// Moves to the `Audio` zone held by the send gate, and why (`AudioWait`'s case name, or `notInFront`).
+    struct MoveWait: Equatable {
+        var count: Int
+        var reason: String
+    }
+
+    /// Logs `audio: N moves wait (<reason>)` when moves are left (sharing's demand, and with Sync audio on the rest)
+    /// and the send gate holds them; again only when the count or the reason changes, never every loop turn.
+    func noteMoveWait(_ s: Snapshot, now: Date, blocked: Bool) {
+        let next = moveWait(s, now: now, blocked: blocked)
+        guard next != moveWait else { return }
+        moveWait = next
+        guard let next else { return }
+        moveWaitLines += 1
+        log.notice("audio: \(next.count, privacy: .public) moves wait (\(next.reason, privacy: .public))")
+    }
+
+    func moveWait(_ s: Snapshot, now: Date, blocked: Bool) -> MoveWait? {
+        guard !removing, !crashed, coordinator?.audioMayRun == true else { return nil }
+        let demand = sharingDemand
+        guard settings.syncAudio || !demand.isEmpty else { return nil }
+        let count = moveCandidates(s, only: settings.syncAudio ? nil : demand, now: now).count
+        guard count > 0 else { return nil }
+        let reason: String
+        if !isInFront() {
+            reason = "notInFront"
+        } else if removalFailed {
+            reason = AudioWait.removalFailed.rawValue
+        } else if blocked {
+            reason = AudioWait.iCloudFull.rawValue
+        } else if let wait = automaticWait {
+            reason = (wait == .lowPower ? AudioWait.lowPower : AudioWait.network).rawValue
+        } else if isBusy() {
+            reason = AudioWait.busy.rawValue
+        } else {
+            return nil
+        }
+        return MoveWait(count: count, reason: reason)
     }
 }

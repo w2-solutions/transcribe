@@ -332,6 +332,48 @@ extension SyncSuites {
             #expect(S.facts(a, id)?.place == .audio, "a relaunch lifts the brake")
         }
 
+        /// Moves the send gate holds are logged with their count and the reason, once per change of either, never
+        /// every loop turn; once they run nothing more is logged.
+        @Test func movesThatWaitAreLoggedOncePerCountAndReason() async throws {
+            let (cloud, clock) = await cloudAndClock()
+            let a = try aacDevice(cloud, clock)
+            defer { a.cleanup() }
+            let first = try a.record([], audioSeconds: 2)
+            let second = try a.record([], audioSeconds: 2)
+            await a.sync.enable()
+            await settleAudio([a])
+            try await makeLegacy(cloud, [a], [first, second])
+            typealias W = AudioSync.MoveWait
+            a.conditions.network = .metered
+            await a.sync.start()
+            for _ in 0..<3 {
+                await a.sync.syncNow()
+                await a.audio.drain()
+            }
+            #expect(a.audio.moveWait == W(count: 2, reason: "network"))
+            #expect(a.audio.moveWaitLines == 1, "logged once, not every loop turn")
+
+            a.conditions.network = .unmetered
+            a.conditions.lowPowerMode = true
+            await a.audio.drain()
+            #expect(a.audio.moveWait == W(count: 2, reason: "lowPower"))
+            a.conditions.lowPowerMode = false
+            a.audio.isBusy = { true }
+            await a.audio.drain()
+            #expect(a.audio.moveWait == W(count: 2, reason: "busy"))
+            a.audio.isInFront = { false }
+            await a.audio.drain()
+            #expect(a.audio.moveWait == W(count: 2, reason: "notInFront"))
+            #expect(a.audio.moveWaitLines == 4)
+
+            a.audio.isInFront = { true }
+            a.audio.isBusy = { false }
+            await a.audio.drain()
+            #expect(a.audio.moveWait == nil)
+            #expect(a.audio.moveWaitLines == 4, "nothing logged once they run")
+            #expect(S.facts(a, first)?.place == .audio && S.facts(a, second)?.place == .audio)
+        }
+
         @Test func theSweepKeepsADefaultBlobWhoseAudioTwinIsUnreadableOrDifferent() async throws {
             let (cloud, clock, a, _) = try await S.pair()
             defer { a.cleanup() }

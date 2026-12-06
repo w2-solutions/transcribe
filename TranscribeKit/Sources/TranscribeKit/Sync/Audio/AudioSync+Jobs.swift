@@ -288,7 +288,18 @@ extension AudioSync {
     /// here, whose blob is not known to be in `Audio`. A row is probed for its place once a launch first (a move
     /// stopped after its upload is then adopted, with no transfer); one the probe places in the default zone moves.
     func moveChoice(_ s: Snapshot, only: Set<UUID>?, now: Date) -> Job? {
-        let candidates = s.rows.compactMap { id, f -> Snapshot.Item? in
+        let candidates = moveCandidates(s, only: only, now: now)
+        guard let first = candidates.first else { return nil }
+        if !placeAsked.contains(first.id) {
+            let ask = candidates.filter { !placeAsked.contains($0.id) }.prefix(AudioPolicy.batch).map(\.id)
+            return .probePlaces(Array(ask))
+        }
+        return .move(first.id, userInitiated: forceAnyNetwork)
+    }
+
+    /// The rows `moveChoice` picks from, newest first.
+    func moveCandidates(_ s: Snapshot, only: Set<UUID>?, now: Date) -> [Snapshot.Item] {
+        s.rows.compactMap { id, f -> Snapshot.Item? in
             guard f.marker == .onServer, f.place != .audio, let r = s.recordings[id], r.ready else { return nil }
             if let only, !only.contains(id) { return nil }
             // Asked this launch and still not placed: absent or unreadable, so nothing to move.
@@ -297,12 +308,6 @@ extension AudioSync {
                   movesThisLaunch[id, default: 0] < AudioPolicy.maxMovesPerRecordingPerLaunch else { return nil }
             return r
         }.sorted(by: Self.newestFirst)
-        guard let first = candidates.first else { return nil }
-        if !placeAsked.contains(first.id) {
-            let ask = candidates.filter { !placeAsked.contains($0.id) }.prefix(AudioPolicy.batch).map(\.id)
-            return .probePlaces(Array(ask))
-        }
-        return .move(first.id, userInitiated: forceAnyNetwork)
     }
 
     func roomToDownload(_ id: UUID, _ s: Snapshot, userInitiated: Bool) -> Bool {
