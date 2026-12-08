@@ -19,9 +19,14 @@ import TranscribeCore
 /// - Mac audio lost later (`.systemAudioLost`, or its own route lost or failure) is filled with zeros, and the event
 ///   is passed on once; the microphone carries on. Mac audio keeps trying to come back (`SystemAudioCapture` rebuilds
 ///   on the next device change, retries, and on resume); when it does (`.systemAudioRestored`) it is placed on the
-///   timeline by its host time again and the event is passed on. `.systemAudioSilent` is passed on. The microphone's own
-///   events are passed on as they are (an interruption or a lost microphone pauses the whole recording).
-/// - A pause pauses both; on resume the timeline is anchored again, so the pause leaves no zeros.
+///   timeline by its host time again and the event is passed on. `.systemAudioSilent` is passed on.
+/// - The microphone lost (its `.routeLost`: a device change it could not restart after, such as a Bluetooth headset a
+///   call app switched to call mode; 2026-12-08) is filled with zeros while Mac audio carries on, with one
+///   `.microphoneLost`; it is tried again (`resume()`) along `MicrophoneReturnPolicy`, and once that succeeds it is
+///   placed by its host time again with `.microphoneRestored`. With Mac audio lost too, nothing is left to record:
+///   `.routeLost` is passed on and pauses the recording, as before. The microphone's other events are passed on.
+/// - A pause pauses both; on resume the timeline is anchored again, so the pause leaves no zeros. A microphone that
+///   cannot resume leaves Mac audio recording (lost, tried again as above) unless Mac audio is lost too.
 /// - Every 5 s of aligned audio it logs the aligner's counters per stream when any changed since the last line
 ///   ("Aligner: mic +<inserted> −<dropped> fill <filled> corr <corrections>; system …", totals for the recording, info,
 ///   public), and once at stop ("Aligned Mac audio: …") when any is not zero (2026-11-27). The fill of a stream marked
@@ -33,6 +38,8 @@ actor MixedCaptureSource: CaptureSource {
         case audio(CaptureStream, [Float], Double?)
         case event(CaptureStream, CaptureSourceEvent)
         case rebase
+        /// The microphone resumed after it was lost.
+        case microphoneBack
     }
 
     private let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "MixedCaptureSource")
@@ -53,6 +60,10 @@ actor MixedCaptureSource: CaptureSource {
     private var systemMeter = LevelMeter()
     private var levels = StreamLevels(mic: 0, system: 0)
     private var systemLost = false
+    private var micLost = false
+    private var paused = false
+    private var micRetry: Task<Void, Never>?
+    private let micRetryDelay: @Sendable (Int) -> Duration
     private var started = false
     private var stopped = false
 
@@ -61,7 +72,9 @@ actor MixedCaptureSource: CaptureSource {
     private var consumer: Task<Void, Never>?
 
     init(mic: any StampedCaptureSource, system: any StampedCaptureSource, stems: CaptureStems,
-         aligner: StreamAligner = StreamAligner()) {
+         aligner: StreamAligner = StreamAligner(),
+         micRetryDelay: @escaping @Sendable (Int) -> Duration = MicrophoneReturnPolicy.delay(beforeTry:)) {
+        self.micRetryDelay = micRetryDelay
         self.mic = mic
         self.system = system
         self.stems = stems
@@ -114,6 +127,9 @@ actor MixedCaptureSource: CaptureSource {
 
     func pause() async {
         guard started, !stopped else { return }
+        paused = true
+        micRetry?.cancel()
+        micRetry = nil
         await mic.pause()
         // Lost or not: a lost Mac audio stops trying to come back while the recording is paused.
         await system.pause()
@@ -123,19 +139,38 @@ actor MixedCaptureSource: CaptureSource {
         guard started, !stopped else { return }
         // Queued behind everything delivered before the pause, so the pause never becomes zeros.
         itemContinuation.yield(.rebase)
-        try await mic.resume()
+        var micError: (any Error)?
+        do {
+            try await mic.resume()
+        } catch {
+            micError = error
+        }
+        // Without the microphone and with Mac audio lost, nothing would record: stay paused, as before.
+        if let micError, systemLost { throw micError }
         // A lost Mac audio is tried again too; when it comes back it reports `.systemAudioRestored` itself.
         do {
             try await system.resume()
         } catch {
+            if let micError {
+                throw micError
+            }
             log.error("Mac audio did not resume; recording the microphone only: \(FluidErrorMapping.describe(error), privacy: .public)")
             itemContinuation.yield(.event(.system, .systemAudioLost))
+        }
+        paused = false
+        if let micError {
+            log.error("The microphone did not resume; recording Mac audio until it is back: \(FluidErrorMapping.describe(micError), privacy: .public)")
+            if micLost { startMicRetry() } else { itemContinuation.yield(.event(.mic, .routeLost)) }
+        } else if micLost {
+            itemContinuation.yield(.microphoneBack)
         }
     }
 
     func stop() async {
         guard started, !stopped else { return }
         stopped = true
+        micRetry?.cancel()
+        micRetry = nil
         await mic.stop()
         await system.stop()
         itemContinuation.finish()
@@ -165,6 +200,40 @@ actor MixedCaptureSource: CaptureSource {
     /// Whether Mac audio was lost (tests).
     var isSystemLost: Bool { systemLost }
 
+    /// Whether the microphone is lost while Mac audio carries on (tests).
+    var isMicrophoneLost: Bool { micLost }
+
+    // MARK: The microphone lost
+
+    /// Tries the microphone again along `micRetryDelay` until it resumes, the recording pauses or it stops.
+    private func startMicRetry() {
+        micRetry?.cancel()
+        micRetry = Task { [weak self] in await self?.retryMicrophone() }
+    }
+
+    private func retryMicrophone() async {
+        var attempt = 0
+        while true {
+            do { try await Task.sleep(for: micRetryDelay(attempt)) } catch { return }
+            attempt += 1
+            guard !Task.isCancelled, micLost, !paused, !stopped else { return }
+            do {
+                try await mic.resume()
+            } catch {
+                log.info("The microphone is still not back (try \(attempt, privacy: .public)): \(FluidErrorMapping.describe(error), privacy: .public)")
+                continue
+            }
+            // A pause or stop that came while it resumed: it must not record now.
+            guard !Task.isCancelled, !paused, !stopped else {
+                if !stopped { await mic.pause() }
+                return
+            }
+            micRetry = nil
+            itemContinuation.yield(.microphoneBack)
+            return
+        }
+    }
+
     // MARK: Consumer
 
     private func handle(_ item: Item) {
@@ -174,6 +243,24 @@ actor MixedCaptureSource: CaptureSource {
             emit(aligner.push(stream, samples, hostSeconds: host))
         case .rebase:
             emit(aligner.rebase())
+        case .event(.mic, .routeLost):
+            guard !micLost else { return }
+            micLost = true
+            emit(aligner.markLost(.mic))
+            if systemLost {
+                log.error("The microphone stopped and Mac audio is lost too; pausing")
+                deliver?(.event(.routeLost))
+            } else {
+                log.notice("The microphone stopped; recording Mac audio until it is back")
+                deliver?(.event(.microphoneLost))
+                if !paused { startMicRetry() }
+            }
+        case .microphoneBack:
+            guard micLost else { return }
+            micLost = false
+            log.notice("The microphone came back")
+            emit(aligner.markRestored(.mic))
+            deliver?(.event(.microphoneRestored))
         case .event(.mic, let event):
             deliver?(.event(event))
         case .event(.system, let event):
@@ -184,15 +271,21 @@ actor MixedCaptureSource: CaptureSource {
                 guard !systemLost else { return }
                 systemLost = true
                 emit(aligner.markLost(.system))
-                deliver?(.event(.systemAudioLost))
+                if micLost {
+                    // The microphone is already gone: nothing is left to record, so the recording pauses.
+                    log.error("Mac audio is lost and the microphone too; pausing")
+                    deliver?(.event(.routeLost))
+                } else {
+                    deliver?(.event(.systemAudioLost))
+                }
             case .systemAudioRestored:
                 guard systemLost else { return }
                 systemLost = false
                 log.notice("Mac audio came back")
                 emit(aligner.markRestored(.system))
                 deliver?(.event(.systemAudioRestored))
-            case .interrupted, .interruptionEnded:
-                break   // only the microphone's session is interrupted
+            case .interrupted, .interruptionEnded, .microphoneLost, .microphoneRestored:
+                break   // only the microphone's session is interrupted; the microphone's loss is this source's own
             }
         }
     }
@@ -259,5 +352,16 @@ enum AlignerLogPolicy {
     static func changed(_ now: StreamAligner.Counters, since logged: StreamAligner.Counters, lost: Bool) -> Bool {
         guard lost else { return now != logged }
         return now.inserted != logged.inserted || now.dropped != logged.dropped || now.corrections != logged.corrections
+    }
+}
+
+/// When a Both recording tries a lost microphone again (2026-12-08): after 1, 2, 5 and 10 s, then every 10 s until it
+/// comes back, the recording pauses or it stops. Each try is one engine start, so it costs little.
+enum MicrophoneReturnPolicy {
+    static let delays: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10)]
+
+    /// The wait before try `attempt` (from 0).
+    static func delay(beforeTry attempt: Int) -> Duration {
+        delays[Swift.min(Swift.max(0, attempt), delays.count - 1)]
     }
 }

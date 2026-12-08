@@ -134,6 +134,21 @@ struct CaptureSourcesKitTests {
         session.continuation.yield(.notice(.systemAudioUnmuted))
         #expect(await rigs.wait { recorder.notice == .systemAudioUnmuted })
         #expect(RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) == nil)
+        // 2026-12-08: the microphone lost while Mac audio carries on is a note, and its return takes it away.
+        session.continuation.yield(.notice(.microphoneLost))
+        #expect(await rigs.wait { recorder.notice == .microphoneLost })
+        #expect(RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) == RecordingSourceCopy.microphoneLostNote)
+        #expect(recorder.state == .recording)
+        session.continuation.yield(.notice(.microphoneRestored))
+        #expect(await rigs.wait { recorder.notice == .microphoneRestored })
+        #expect(RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) == nil)
+        // Its return never takes away a note that came after the loss.
+        session.continuation.yield(.notice(.microphoneLost))
+        session.continuation.yield(.notice(.systemAudioMuted))
+        session.continuation.yield(.notice(.microphoneRestored))
+        session.continuation.yield(.tick(elapsed: 0.6, level: 0.2, systemLevel: 0.1))
+        #expect(await rigs.wait { recorder.levels.count == 3 })
+        #expect(recorder.notice == .systemAudioMuted)
         _ = try await recorder.stop()
     }
 

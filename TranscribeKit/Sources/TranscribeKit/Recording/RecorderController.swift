@@ -266,6 +266,8 @@ public final class RecorderController {
                 if systemLevels.count > Self.levelHistory { systemLevels.removeFirst(systemLevels.count - Self.levelHistory) }
             }
         case .notice(let notice):
+            // The microphone back takes away its own note only, never another one that came after it.
+            if notice == .microphoneRestored, self.notice != .microphoneLost { return }
             self.notice = notice
         case .liveText(let text):
             liveText = text
