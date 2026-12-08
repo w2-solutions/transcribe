@@ -20,10 +20,12 @@ struct MixedCaptureSourceTests {
     }
 
     func makeRig(mic: StampedScriptedSource = StampedScriptedSource(),
-                 system: StampedScriptedSource = StampedScriptedSource()) throws -> Rig {
+                 system: StampedScriptedSource = StampedScriptedSource(),
+                 micRetry: Duration = .milliseconds(10)) throws -> Rig {
         let dir = try TestAudio.temporaryDirectory()
         let stems = CaptureStems.beside(audioURL: dir.appendingPathComponent("rec.wav"))
-        return Rig(mic: mic, system: system, mixed: MixedCaptureSource(mic: mic, system: system, stems: stems), stems: stems)
+        let mixed = MixedCaptureSource(mic: mic, system: system, stems: stems, micRetryDelay: { _ in micRetry })
+        return Rig(mic: mic, system: system, mixed: mixed, stems: stems)
     }
 
     /// Sends both streams' 100 ms chunks alternately, as their callbacks would come: `mic` from `micFrom`, `system`
@@ -189,14 +191,107 @@ struct MixedCaptureSourceTests {
     @Test func eventsThatGoThrough() async throws {
         let rig = try makeRig()
         try await rig.mixed.start(rig.log.sink())
-        await rig.mic.send(event: .routeLost)
+        await rig.mic.send(event: .routeLost)                   // 2026-12-08: Mac audio carries on
         await rig.system.send(event: .interrupted)              // only the microphone's session is interrupted
         await rig.system.send(event: .systemAudioSilent)
         await rig.system.send(event: .systemAudioMuted)
         await rig.system.send(event: .systemAudioUnmuted)
         await rig.mic.send(event: .interrupted)
         await rig.mixed.stop()
-        #expect(rig.log.events == [.routeLost, .systemAudioSilent, .systemAudioMuted, .systemAudioUnmuted, .interrupted])
+        #expect(rig.log.events.first == .microphoneLost)
+        #expect(rig.log.events.filter { $0 != .microphoneLost && $0 != .microphoneRestored }
+                == [.systemAudioSilent, .systemAudioMuted, .systemAudioUnmuted, .interrupted])
+    }
+
+    /// 2026-12-08: a microphone lost in a Both recording (a Bluetooth headset a call app switched to call mode) leaves
+    /// Mac audio recording, filled with zeros for the microphone; it is tried again and, once back, placed by its host
+    /// time again.
+    @Test func macAudioCarriesOnWhileTheMicrophoneIsLostAndItComesBack() async throws {
+        let rig = try makeRig(mic: StampedScriptedSource(failResume: true))
+        try await rig.mixed.start(rig.log.sink())
+        await interleave(rig, mic: 0.25, micFrom: 10.0, system: 0.5, systemFrom: 10.0, seconds: 0.5)
+        await rig.mic.send(event: .routeLost)
+        #expect(await eventually { await rig.mixed.isMicrophoneLost })
+        await rig.system.sendConstant(0.5, seconds: 0.5, from: 10.5)
+        #expect(await eventually { await rig.mic.calls.filter { $0 == "resume" }.count >= 2 })   // tried, still gone
+        #expect(await rig.mixed.isMicrophoneLost)
+        await rig.mic.setFailResume(false)
+        #expect(await eventually { await !rig.mixed.isMicrophoneLost })
+        await interleave(rig, mic: 0.25, micFrom: 11.0, system: 0.5, systemFrom: 11.0, seconds: 0.5)
+        await rig.mixed.stop()
+
+        #expect(rig.log.events == [.microphoneLost, .microphoneRestored])
+        let audio = rig.log.audio
+        #expect(audio.count == 24_000)
+        #expect(near(Array(audio[0..<8_000]), 0.75) && near(Array(audio[8_000..<16_000]), 0.5)
+                && near(Array(audio[16_000...]), 0.75))
+        let micStem = try TestAudio.readSamples(rig.stems.mic)
+        #expect(micStem.count == 24_000 && near(Array(micStem[8_000..<16_000]), 0) && near(Array(micStem[16_000...]), 0.25))
+    }
+
+    /// With Mac audio lost too, nothing is left to record: the lost route pauses the recording, as before, whichever
+    /// of the two went first.
+    @Test func losingBothStreamsIsALostRoute() async throws {
+        let micFirst = try makeRig(mic: StampedScriptedSource(failResume: true))
+        try await micFirst.mixed.start(micFirst.log.sink())
+        await micFirst.mic.send(event: .routeLost)
+        await micFirst.system.send(event: .systemAudioLost)
+        #expect(await eventually { await micFirst.mixed.isSystemLost })
+        await micFirst.mixed.stop()
+        #expect(micFirst.log.events == [.microphoneLost, .routeLost])
+
+        let systemFirst = try makeRig()
+        try await systemFirst.mixed.start(systemFirst.log.sink())
+        await systemFirst.system.send(event: .systemAudioLost)
+        await systemFirst.mic.send(event: .routeLost)
+        #expect(await eventually { await systemFirst.mixed.isMicrophoneLost })
+        await systemFirst.mixed.stop()
+        #expect(systemFirst.log.events == [.systemAudioLost, .routeLost])
+        #expect(await systemFirst.mic.calls == ["start", "stop"])   // nothing to carry on with: no tries
+    }
+
+    /// A pause stops the tries; a resume tries the microphone itself and, still gone, leaves Mac audio recording and
+    /// goes on trying.
+    @Test func aPauseStopsTheMicrophoneTriesAndAResumeCarriesOnWithMacAudio() async throws {
+        let rig = try makeRig(mic: StampedScriptedSource(failResume: true))
+        try await rig.mixed.start(rig.log.sink())
+        await rig.mic.send(event: .routeLost)
+        #expect(await eventually { await rig.mic.calls.contains("resume") })
+        await rig.mixed.pause()
+        try await Task.sleep(for: .milliseconds(50))                 // a try already under way ends
+        let triesAtPause = await rig.mic.calls.count
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(await rig.mic.calls.count == triesAtPause)          // no try while paused
+        try await rig.mixed.resume()                                // the microphone fails: no throw
+        #expect(await rig.mixed.isMicrophoneLost)
+        await rig.mic.setFailResume(false)
+        #expect(await eventually { await !rig.mixed.isMicrophoneLost })
+        await rig.mixed.stop()
+        #expect(rig.log.events == [.microphoneLost, .microphoneRestored])
+    }
+
+    /// A microphone that cannot resume after a user's pause: Mac audio records, the microphone is lost and tried again.
+    /// With Mac audio lost as well, the resume throws, so the recording stays paused.
+    @Test func aMicrophoneThatCannotResumeLeavesMacAudioUnlessThatIsLostToo() async throws {
+        let rig = try makeRig(mic: StampedScriptedSource(failResume: true), micRetry: .seconds(60))
+        try await rig.mixed.start(rig.log.sink())
+        await rig.mixed.pause()
+        try await rig.mixed.resume()
+        #expect(await eventually { await rig.mixed.isMicrophoneLost })
+        await rig.system.sendConstant(0.5, seconds: 0.5, from: 20.0)
+        #expect(await eventually { rig.log.audio.count == 8_000 })
+        #expect(near(rig.log.audio, 0.5))
+        await rig.mixed.stop()
+        #expect(rig.log.events == [.microphoneLost])
+
+        let both = try makeRig(mic: StampedScriptedSource(failResume: true))
+        try await both.mixed.start(both.log.sink())
+        await both.system.send(event: .systemAudioLost)
+        #expect(await eventually { await both.mixed.isSystemLost })
+        await both.mixed.pause()
+        await #expect(throws: EngineError.failed("Could not resume")) { try await both.mixed.resume() }
+        await both.mixed.stop()
+        #expect(both.log.events == [.systemAudioLost])
     }
 
     /// 2026-12-01: unmuted is a note only, never `systemAudioRestored`: a lost Mac audio stays lost (filled with zeros,
@@ -271,6 +366,24 @@ struct FluidLiveRecordingMacAudioTests {
         }
     }
 
+    /// 2026-12-08: the microphone lost and back in a Both recording are notes only; the recording never pauses.
+    @Test func microphoneLostAndBackAreNotesInBoth() async throws {
+        let url = try TestAudio.temporaryDirectory().appendingPathComponent("rec.wav")
+        let source = ScriptedCaptureSource()
+        let request = RecordingRequest(audioURL: url, liveText: false, language: .automatic, sources: .both)
+        let recording = FluidLiveRecording(request: request, source: source, liveModels: { nil })
+        let events = collectEvents(recording.events)
+        try await recording.start()
+        await source.send(event: .microphoneLost)
+        await source.send(event: .microphoneRestored)
+        await source.send([Float](repeating: 0.1, count: 1_600))
+        #expect(await eventually { await recording.capturedDuration >= 0.1 })
+        _ = try await recording.stop()
+        let states = await events.value.filter { if case .tick = $0 { false } else { true } }
+        #expect(states == [.liveTextUnavailable(.modelsNotReady), .notice(.microphoneLost), .notice(.microphoneRestored)])
+        #expect(await !source.calls.contains("pause"))
+    }
+
     /// Review 2026-11-26: Mac audio back in a Both recording clears the lost note; in Mac audio only it comes back
     /// through `resume()`, so nothing more is said.
     @Test func macAudioBackClearsTheLostNoteInBoth() async throws {
@@ -315,8 +428,9 @@ struct FluidLiveRecordingMacAudioTests {
 
     /// Review 2026-11-26: a Mac-audio-only recording whose resume fails (the output is not back) stays paused with
     /// "Mac audio stopped" and can be resumed again; any other recording still ends.
+    /// 2026-12-08: a Both resume that throws (the microphone gone and Mac audio lost too) stays paused the same way.
     @Test func aMacAudioOnlyResumeThatFailsStaysPaused() async throws {
-        for sources in [CaptureSources.macAudio, .microphone] {
+        for sources in [CaptureSources.macAudio, .both, .microphone] {
             let url = try TestAudio.temporaryDirectory().appendingPathComponent("rec.wav")
             let source = ScriptedCaptureSource()
             let request = RecordingRequest(audioURL: url, liveText: false, language: .automatic, sources: sources)
@@ -326,7 +440,7 @@ struct FluidLiveRecordingMacAudioTests {
             await recording.pause()
             await source.setFailResume(true)
             await recording.resume()
-            if sources == .macAudio {
+            if sources != .microphone {
                 // Paused again, so a lost Mac audio stops retrying until the user resumes.
                 #expect(await source.calls == ["start", "pause", "resume", "pause"])
                 await source.setFailResume(false)
@@ -336,7 +450,7 @@ struct FluidLiveRecordingMacAudioTests {
             }
             _ = try? await recording.stop()
             let states = await events.value.filter { if case .tick = $0 { false } else { true } }
-            let expected: [RecordingEvent] = sources == .macAudio
+            let expected: [RecordingEvent] = sources != .microphone
                 ? [.liveTextUnavailable(.modelsNotReady), .paused(.user), .paused(.routeLost), .resumed]
                 : [.liveTextUnavailable(.modelsNotReady), .paused(.user), .endedBySystem(.failed("Could not resume Mac audio"))]
             #expect(states == expected, "\(sources)")

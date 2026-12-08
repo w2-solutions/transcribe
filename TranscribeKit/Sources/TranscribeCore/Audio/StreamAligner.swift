@@ -191,8 +191,8 @@ public struct StreamAligner: Sendable {
             } else {
                 held.append((samples, host))
                 heldFrames += samples.count
-                // The microphone is this late: Mac audio anchors the timeline itself.
-                if heldFrames > maxLagFrames { anchorAndReplay(held[0].host, on: 1) }
+                // The microphone is this late, or lost: Mac audio anchors the timeline itself.
+                if heldFrames > maxLagFrames || lost[0] { anchorAndReplay(held[0].host, on: 1) }
                 return fillLagging()
             }
         }
@@ -305,11 +305,13 @@ public struct StreamAligner: Sendable {
         debt[i] = 0
     }
 
-    /// `stream` stopped for good (Mac audio lost): it is filled with zeros up to the other from now on, and its
-    /// later chunks are ignored.
+    /// `stream` stopped (Mac audio lost, or the microphone in a Both recording, 2026-12-08): it is filled with zeros
+    /// up to the other from now on, and its later chunks are ignored until `markRestored`. While the microphone is
+    /// lost, Mac audio anchors the timeline at once instead of waiting for it.
     public mutating func markLost(_ stream: CaptureStream) -> Output {
         lost[Self.index(stream)] = true
         if stream == .system { held = []; heldFrames = 0 }
+        if stream == .mic, anchor == nil, let first = held.first { anchorAndReplay(first.host, on: 1) }
         return fillLagging()
     }
 

@@ -149,10 +149,11 @@ public actor FluidLiveRecording: LiveRecording {
         do {
             try await source.resume()
         } catch {
-            if sources == .macAudio {
-                // Mac audio is all this recording has and its output is not back yet: it stays paused (Mac audio
-                // stopped), with nothing lost, so the user can resume again once the output is back.
-                log.error("Mac audio did not resume; staying paused: \(FluidErrorMapping.describe(error), privacy: .public)")
+            if sources != .microphone {
+                // Mac audio only: Mac audio is all this recording has and its output is not back yet. Both: the
+                // microphone could not resume and Mac audio is lost too (2026-12-08). Either way it stays paused,
+                // with nothing lost, so the user can resume again once the device is back.
+                log.error("Capture did not resume; staying paused: \(FluidErrorMapping.describe(error), privacy: .public)")
                 await source.pause()
                 guard isPausedState, !isStopping else { return }
                 state = .paused(.routeLost)
@@ -337,6 +338,11 @@ public actor FluidLiveRecording: LiveRecording {
             // Both: Mac audio is back, the lost note goes. Mac audio only: it comes back only through `resume()`,
             // which has resumed the recording itself.
             if sources == .both { eventContinuation.yield(.notice(.systemAudioRestored)) }
+        case .microphoneLost:
+            // Both only (`MixedCaptureSource`): Mac audio carries on while the microphone is tried again.
+            eventContinuation.yield(.notice(.microphoneLost))
+        case .microphoneRestored:
+            eventContinuation.yield(.notice(.microphoneRestored))
         }
     }
 

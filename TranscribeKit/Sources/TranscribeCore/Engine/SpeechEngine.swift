@@ -77,6 +77,11 @@ public enum RecordingNotice: Sendable, Equatable {
     case systemAudioLost
     /// Mac audio came back after `systemAudioLost` (a later device change or a retry rebuilt it): the lost note goes.
     case systemAudioRestored
+    /// Both only: the microphone stopped (a Bluetooth headset switching mode as a call app takes it, a device change
+    /// it could not restart after) and Mac audio carries on while the microphone is tried again.
+    case microphoneLost
+    /// The microphone's audio arrives again after `microphoneLost`: the lost note goes.
+    case microphoneRestored
 }
 
 public enum RecordingEvent: Sendable, Equatable {

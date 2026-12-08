@@ -282,8 +282,9 @@ actor FluidAlwaysOnCapture: AlwaysOnCapture {
             await end(.mediaServicesReset)
         case .failed(let message):
             await end(.failed(message))
-        case .systemAudioSilent, .systemAudioMuted, .systemAudioUnmuted, .systemAudioLost, .systemAudioRestored:
-            break                                         // Mac audio is never part of always-on
+        case .systemAudioSilent, .systemAudioMuted, .systemAudioUnmuted, .systemAudioLost, .systemAudioRestored,
+             .microphoneLost, .microphoneRestored:
+            break                                         // Mac audio (and so Both) is never part of always-on
         }
     }
 
