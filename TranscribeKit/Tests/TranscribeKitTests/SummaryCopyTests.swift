@@ -296,4 +296,23 @@ import TranscribeCore
         #expect(SummaryCopy.pointDetailsHint(1) == "Shows 1 detail.")
         #expect(SummaryCopy.pointDetailsHint(3) == "Shows 3 details.")
     }
+
+    /// Copy summary writes an action topic's tasks under it, indented, with their owners; flat tasks stay flat.
+    @Test func plainTextNestsActionTopics() {
+        let s = RecordingSummary.ready(
+            title: nil, overview: "x", actionItems: [.init(text: "Write the rules", owner: "Karan"),
+                                                    .init(text: "Review it"), .init(text: "Book the demo")],
+            actionGroups: [.init(title: "Governance", count: 2)], method: .plainText, by: Self.by())
+        #expect(SummaryCopy.plainText(s, title: nil) == """
+        x
+
+        Action items
+        - Governance
+          - Write the rules — Karan
+          - Review it
+        - Book the demo
+        """)
+        #expect(SummaryCopy.groupHint(2, actions: true) == "Shows 2 action items.")
+        #expect(SummaryCopy.groupHint(1, actions: false) == "Shows 1 detail.")
+    }
 }

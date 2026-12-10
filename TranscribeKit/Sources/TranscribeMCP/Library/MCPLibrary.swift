@@ -37,6 +37,13 @@ public struct MCPActionItem: Sendable, Equatable {
     public init(text: String, owner: String? = nil) { self.text = text; self.owner = owner }
 }
 
+/// `count` action items under one topic, from where the run before it ends.
+public struct MCPActionGroup: Sendable, Equatable {
+    public var title: String?
+    public var count: Int
+    public init(title: String?, count: Int) { self.title = title; self.count = count }
+}
+
 /// A recording's summary as Claude reads it (`summaries.md` "Decisions: Claude access"): only a ready summary, made
 /// by a model on one of the user's devices. A declined, newer or unreadable summary is never one of these.
 public struct MCPGeneratedSummary: Sendable, Equatable {
@@ -46,6 +53,8 @@ public struct MCPGeneratedSummary: Sendable, Equatable {
     public var keyPointDetails: [[String]]
     public var decisions: [String]
     public var actionItems: [MCPActionItem]
+    /// The action items' topics as runs over `actionItems` (a nil title: a run with no topic); empty when flat.
+    public var actionGroups: [MCPActionGroup]
     /// The kind of device that made it ("Mac", "iPhone", "iPad"), from the summary's own provenance; nil when this
     /// build does not know the channel.
     public var madeOn: String?
@@ -59,10 +68,10 @@ public struct MCPGeneratedSummary: Sendable, Equatable {
     /// Part of the conversation was left out of the summary (`RecordingSummary.partial`).
     public var partial: Bool
     public init(overview: String, keyPoints: [String] = [], keyPointDetails: [[String]] = [], decisions: [String] = [],
-                actionItems: [MCPActionItem] = [], madeOn: String? = nil, autoNames: [String] = [],
+                actionItems: [MCPActionItem] = [], actionGroups: [MCPActionGroup] = [], madeOn: String? = nil, autoNames: [String] = [],
                 outOfDate: Bool = false, partial: Bool = false) {
         self.overview = overview; self.keyPoints = keyPoints; self.keyPointDetails = keyPointDetails
-        self.decisions = decisions; self.actionItems = actionItems
+        self.decisions = decisions; self.actionItems = actionItems; self.actionGroups = actionGroups
         self.madeOn = madeOn; self.autoNames = autoNames; self.outOfDate = outOfDate; self.partial = partial
     }
 }

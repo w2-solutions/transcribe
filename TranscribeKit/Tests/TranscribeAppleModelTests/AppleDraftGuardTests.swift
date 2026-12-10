@@ -15,7 +15,8 @@ struct AppleDraftGuardTests {
     /// Each key point is a headline with no details unless `details` gives some (by index).
     static func partial(overview: String, keyPoints: [String], details: [[String]] = [], decisions: [String],
                         actions: [String]) throws -> SummaryDraft.PartiallyGenerated {
-        let items = actions.map { GeneratedContent(properties: ["text": $0]) }
+        let tasks = actions.map { GeneratedContent(properties: ["text": $0]) }
+        let items = [GeneratedContent(properties: ["topic": "Tasks", "items": tasks])]
         let points = keyPoints.indices.map { i in
             GeneratedContent(properties: ["headline": keyPoints[i],
                                           "details": details.indices.contains(i) ? details[i] : []])

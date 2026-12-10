@@ -16,7 +16,7 @@ import Foundation
 /// Prompts hold transcript text, notes or the user's guidance: never log them.
 public enum SummaryPrompts {
     /// Stored with every summary as `by.promptVersion`. 4 from 2026-12-11: key points grouped by topic, each a
-    /// headline with its details under it.
+    /// headline with its details under it, and the action items grouped by topic the same way.
     public static let promptVersion = 4
 
     // MARK: Guidance (D25)
@@ -26,7 +26,8 @@ public enum SummaryPrompts {
     /// only a storage guard. The points are grouped by topic so a long summary reads short (Liam, 2026-12-11).
     public static let defaultGuidance = "Give a title of at most 6 words, an overview of two to four sentences, the "
         + "main points grouped by topic (as many as the conversation needs, most important first; each a short headline "
-        + "with its details under it), what was decided, and the action items with the person who will do each one."
+        + "with its details under it), what was decided, and the action items grouped by topic in the same way, with "
+        + "the person who will do each one."
 
     /// The most characters of guidance (`ModelRowCodec.maxPromptCharacters`).
     public static let guidanceCharacterLimit = ModelRowCodec.maxPromptCharacters
@@ -249,7 +250,8 @@ public enum SummaryPrompts {
         \(guidanceBlock(guidance, guided: true)) \(contentRule) \
         Fill in the title, the overview, the key points, the decisions and the action items, with the person who \
         will do each action when the notes say. Group the key points by topic: each key point is a short headline \
-        for one topic, with the facts about it as its details; one topic is one key point. Leave a list empty when \
+        for one topic, with the facts about it as its details; one topic is one key point. Group related action \
+        items under a short headline the same way. Leave a list empty when \
         there is nothing for it. \(language(code))
         """, softened)
     }
@@ -280,6 +282,7 @@ public enum SummaryPrompts {
         - each decision, a short sentence on its own line
         ACTIONS:
         - the name of the person who will do it: the task (start with the task when nobody owns it)
+        - a short headline over related tasks, each task indented two spaces under it
         Write "None" under a label with nothing for it. \(language(code))
         """, softened)
     }

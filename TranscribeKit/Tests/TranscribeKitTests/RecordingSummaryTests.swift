@@ -181,4 +181,37 @@ struct RecordingSummaryTests {
         struct OlderBuild: Decodable { let keyPoints: [String] }
         #expect(try JSONDecoder().decode(OlderBuild.self, from: data).keyPoints == ["Naming", "Search"])
     }
+
+    /// Action topics are runs over the full task list: every task stays in `actionItems` (an older build shows them
+    /// all), limits recount the runs, and flat actions store no runs.
+    @Test func actionTopicsAreRunsOverEveryTask() throws {
+        var s = Self.ready()
+        s.actionItems = [.init(text: "Write the rules", owner: "Karan"), .init(text: " "), .init(text: "Review"),
+                         .init(text: "Book the demo")]
+        s.actionGroups = [.init(title: "Governance", count: 3), .init(title: " ", count: 1)]
+        let limited = s.limited()
+        #expect(limited.actionItems.map(\.text) == ["Write the rules", "Review", "Book the demo"])
+        #expect(limited.actionGroups == [.init(title: "Governance", count: 2), .init(title: nil, count: 1)])
+        #expect(limited.actionItemGroups.map(\.title) == ["Governance", nil])
+        // A count past the end is cut short; tasks after the last run have no topic.
+        #expect(RecordingSummary.actionItemGroups([.init(text: "a"), .init(text: "b")], [.init(title: "T", count: 5)])
+            == [.init(title: "T", items: [.init(text: "a"), .init(text: "b")])])
+        #expect(RecordingSummary.actionItemGroups([.init(text: "a"), .init(text: "b")], [.init(title: "T", count: 1)])
+            == [.init(title: "T", items: [.init(text: "a")]), .init(title: nil, items: [.init(text: "b")])])
+        // Flat: no key in the JSON.
+        let json = String(decoding: try Self.ready().encode(), as: UTF8.self)
+        #expect(!json.contains("actionGroups"))
+        struct OlderBuild: Decodable { struct Item: Decodable { let text: String }; let actionItems: [Item] }
+        #expect(try JSONDecoder().decode(OlderBuild.self, from: s.encode()).actionItems.count == 3)
+    }
+
+    /// The 20-item cap counts tasks across every topic.
+    @Test func theItemCapCountsTasksAcrossTopics() {
+        var s = Self.ready()
+        s.actionItems = (0..<25).map { .init(text: "Task \($0)") }
+        s.actionGroups = [.init(title: "A", count: 15), .init(title: "B", count: 10)]
+        let limited = s.limited()
+        #expect(limited.actionItems.count == RecordingSummary.itemsPerListLimit)
+        #expect(limited.actionGroups == [.init(title: "A", count: 15), .init(title: "B", count: 5)])
+    }
 }

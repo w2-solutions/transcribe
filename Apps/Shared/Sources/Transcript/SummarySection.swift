@@ -480,7 +480,8 @@ struct SummaryPillButton: View {
 /// items (open circles, read as tasks, the owner as a quiet chip), each with a small symbol, each only when it has an
 /// item; hanging glyphs so wrapped lines align with the text. A key point with details under it (grouped summaries,
 /// 2026-12-11) is a headline that opens and closes them: a chevron and the number of details after it, closed each
-/// time the summary is shown.
+/// time the summary is shown. Action items grouped by topic open and close the same way, each task keeping its circle
+/// and owner chip.
 struct SummaryLists: View {
     /// Which identifiers the rows carry: the transcript's (`AX.Transcript.Summary.point(i)`, …) or none.
     enum IDs {
@@ -490,6 +491,7 @@ struct SummaryLists: View {
         func pointDetail(_ i: Int, _ j: Int) -> String? {
             self == .transcript ? AX.Transcript.Summary.pointDetail(i, j) : nil
         }
+        func actionTopic(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.actionTopic(i) : nil }
         func decision(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.decision(i) : nil }
         func actionItem(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.actionItem(i) : nil }
     }
@@ -498,13 +500,13 @@ struct SummaryLists: View {
     var ids: IDs = .none
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The key points whose details are showing, by index in `keyPointGroups`.
-    @State private var openPoints: Set<Int> = []
+    /// The groups that are open: "p<i>" for key point i, "a<i>" for action topic i.
+    @State private var openGroups: Set<String> = []
 
     var body: some View {
         let points = Self.shownGroups(summary)
         let decisions = Self.shown(summary.decisions)
-        let actions = summary.actionItems.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        let actionGroups = Self.shownActionGroups(summary)
         VStack(alignment: .leading, spacing: 16) {
             if !points.isEmpty {
                 group(SummaryCopy.keyPoints, systemImage: "list.bullet") {
@@ -516,7 +518,10 @@ struct SummaryLists: View {
                                 .accessibilityLabel(Text(group.point))
                                 .optionalAccessibilityIdentifier(ids.point(i))
                         } else {
-                            pointGroup(group, index: i)
+                            expandable(key: "p\(i)", title: group.point, count: group.details.count, id: ids.point(i),
+                                       glyph: bullet) {
+                                details(group.details, point: i)
+                            }
                         }
                     }
                 }
@@ -532,13 +537,23 @@ struct SummaryLists: View {
                     }
                 }
             }
-            if !actions.isEmpty {
+            if !actionGroups.isEmpty {
                 group(SummaryCopy.actionItems, systemImage: "checklist") {
-                    ForEach(Array(actions.enumerated()), id: \.offset) { i, item in
-                        actionRow(item)
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel(Text(Self.spoken(item)))
-                            .optionalAccessibilityIdentifier(ids.actionItem(i))
+                    ForEach(Array(actionGroups.enumerated()), id: \.offset) { g, group in
+                        if let title = group.group.title {
+                            expandable(key: "a\(g)", title: title, count: group.group.items.count,
+                                       id: ids.actionTopic(g), glyph: bullet) {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    ForEach(Array(group.group.items.enumerated()), id: \.offset) { j, item in
+                                        task(item, index: group.first + j, under: title)
+                                    }
+                                }
+                            }
+                        } else {
+                            ForEach(Array(group.group.items.enumerated()), id: \.offset) { j, item in
+                                task(item, index: group.first + j)
+                            }
+                        }
                     }
                 }
             }
@@ -560,29 +575,55 @@ struct SummaryLists: View {
 
     private var bullet: Text { Text(verbatim: "•").font(DS.Typo.cardBody.weight(.bold)) }
 
-    /// A key point with details: the headline as a button (bullet, text, then the count and a chevron that turns when
-    /// open), and while open its details under it, indented to the headline's text with a quieter dash.
+    /// The action topics that have a task that is not blank, each with those tasks and the index of its first task in
+    /// the whole list (so a task's id is the same grouped or not).
+    static func shownActionGroups(_ summary: RecordingSummary)
+        -> [(group: RecordingSummary.ActionItemGroup, first: Int)] {
+        var first = 0
+        return summary.actionItemGroups.compactMap { g in
+            let items = g.items.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            defer { first += items.count }
+            guard !items.isEmpty else { return nil }
+            let title = g.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (RecordingSummary.ActionItemGroup(title: title?.isEmpty == true ? nil : title, items: items), first)
+        }
+    }
+
+    /// One action item: its circle, text and owner chip, read as "Try a longer recording — Karan". Under a topic that
+    /// is its owner's name (tasks grouped by person) the chip is left out: the headline already says who.
+    private func task(_ item: RecordingSummary.ActionItem, index: Int, under topic: String? = nil) -> some View {
+        var shown = item
+        if let topic, item.owner == topic { shown.owner = nil }
+        return actionRow(shown)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text(Self.spoken(item)))
+            .optionalAccessibilityIdentifier(ids.actionItem(index))
+    }
+
+    /// A group that opens and closes: the headline as a button (glyph, text, then the count and a chevron that turns
+    /// when open), and while open its content under it, indented to the headline's text.
     @ViewBuilder
-    private func pointGroup(_ group: RecordingSummary.KeyPointGroup, index i: Int) -> some View {
-        let open = openPoints.contains(i)
+    private func expandable<Content: View>(key: String, title: String, count: Int, id: String?, glyph: Text,
+                                           @ViewBuilder content: () -> Content) -> some View {
+        let open = openGroups.contains(key)
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(reduceMotion ? nil : .snappy) {
-                    if open { openPoints.remove(i) } else { openPoints.insert(i) }
+                    if open { openGroups.remove(key) } else { openGroups.insert(key) }
                 }
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    bullet
+                    glyph
                         .foregroundStyle(DS.Colour.secondary)
                         .frame(width: 14, alignment: .center)
-                    Text(group.point)
+                    Text(title)
                         .font(DS.Typo.cardBody.weight(.medium))
                         .lineSpacing(2)
                         .foregroundStyle(DS.Colour.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     HStack(spacing: 3) {
-                        Text(verbatim: "\(group.details.count)")
+                        Text(verbatim: "\(count)")
                             .font(DS.Typo.caption.weight(.semibold).monospacedDigit())
                         Image(systemName: "chevron.right")
                             .font(DS.Typo.caption.weight(.bold))
@@ -599,36 +640,41 @@ struct SummaryLists: View {
             }
             .buttonStyle(.plain)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(group.point))
+            .accessibilityLabel(Text(title))
             .accessibilityValue(open ? SummaryCopy.expanded : SummaryCopy.collapsed)
-            .accessibilityHint(open ? "" : SummaryCopy.pointDetailsHint(group.details.count))
+            .accessibilityHint(open ? "" : SummaryCopy.groupHint(count, actions: key.hasPrefix("a")))
             .accessibilityAddTraits(.isButton)
-            .optionalAccessibilityIdentifier(ids.point(i))
+            .optionalAccessibilityIdentifier(id)
             if open {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(Array(group.details.enumerated()), id: \.offset) { j, detail in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: "–")
-                                .font(DS.Typo.subheadline)
-                                .foregroundStyle(DS.Colour.tertiary)
-                                .frame(width: 10, alignment: .leading)
-                                .accessibilityHidden(true)
-                            Text(detail)
-                                .font(DS.Typo.subheadline)
-                                .lineSpacing(2)
-                                .foregroundStyle(DS.Colour.ink.opacity(0.85))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .textSelection(.enabled)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(Text(detail))
-                        .optionalAccessibilityIdentifier(ids.pointDetail(i, j))
-                    }
+                content()
+                    .padding(.leading, 22)
+                    .padding(.bottom, 4)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+    }
+
+    /// A key point's details: a quieter dash and slightly smaller text, selectable.
+    private func details(_ details: [String], point i: Int) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            ForEach(Array(details.enumerated()), id: \.offset) { j, detail in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: "–")
+                        .font(DS.Typo.subheadline)
+                        .foregroundStyle(DS.Colour.tertiary)
+                        .frame(width: 10, alignment: .leading)
+                        .accessibilityHidden(true)
+                    Text(detail)
+                        .font(DS.Typo.subheadline)
+                        .lineSpacing(2)
+                        .foregroundStyle(DS.Colour.ink.opacity(0.85))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
                 }
-                .padding(.leading, 22)
-                .padding(.bottom, 4)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text(detail))
+                .optionalAccessibilityIdentifier(ids.pointDetail(i, j))
             }
         }
     }

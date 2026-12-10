@@ -19,8 +19,17 @@ struct SummaryDraft {
     @Guide(description: "What was decided, each one short sentence. Empty if nothing was decided.")
     var decisions: [String]
 
-    @Guide(description: "Things someone agreed to do. Empty if there were none.")
-    var actionItems: [ActionItem]
+    @Guide(description: "Things someone agreed to do, grouped by topic. Empty if there were none.")
+    var actionItems: [ActionTopic]
+
+    @Generable(description: "The tasks about one topic.")
+    struct ActionTopic {
+        @Guide(description: "The topic as a short headline of a few words.")
+        var topic: String
+
+        @Guide(description: "The tasks about this topic.")
+        var items: [ActionItem]
+    }
 
     @Generable(description: "One topic of the conversation.")
     struct KeyPoint {
@@ -44,7 +53,15 @@ struct SummaryDraft {
     var value: SummaryDraftValue {
         SummaryDraftValue(title: title, overview: overview, keyPoints: keyPoints.map(\.headline),
                           keyPointDetails: keyPoints.map(\.details), decisions: decisions,
-                          actionItems: actionItems.map { RecordingSummary.ActionItem(text: $0.text, owner: $0.owner) })
+                          actionItems: stored.items, actionGroups: stored.groups ?? [])
+    }
+
+    private var stored: (items: [RecordingSummary.ActionItem], groups: [RecordingSummary.ActionGroup]?) {
+        RecordingSummary.actionStorage(actionItems.map { topic in
+            RecordingSummary.ActionItemGroup(
+                title: topic.topic,
+                items: topic.items.map { RecordingSummary.ActionItem(text: $0.text, owner: $0.owner) })
+        })
     }
 }
 
@@ -66,6 +83,7 @@ extension SummaryDraft.PartiallyGenerated {
         SummaryDraft.loops(overview: overview,
                            keyPoints: keyPoints.map { $0.flatMap { [$0.headline ?? ""] + ($0.details ?? []) } },
                            decisions: decisions,
-                           actionTexts: (actionItems ?? []).compactMap { $0.text }, guard: repetitionGuard)
+                           actionTexts: (actionItems ?? []).flatMap { [$0.topic ?? ""] + ($0.items ?? []).compactMap(\.text) },
+                           guard: repetitionGuard)
     }
 }

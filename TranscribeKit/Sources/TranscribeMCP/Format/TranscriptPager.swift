@@ -178,9 +178,7 @@ public enum TranscriptPager {
                 return ([item(g.keyPoints[i])] + details.map { "  " + item($0) }).joined(separator: "\n")
             }),
             ("Decisions:", g.decisions.map(item)),
-            ("Action items:", g.actionItems.map { a in
-                item(a.text + (a.owner.map { " (owner: \(TranscriptText.collapsed($0)))" } ?? ""))
-            }),
+            ("Action items:", actionEntries(g, item: item)),
         ].filter { !$0.items.isEmpty }
         /// Room every list from `index` on needs at least: its heading and a "more" line.
         func reserve(from index: Int) -> Int {
@@ -205,6 +203,29 @@ public enum TranscriptPager {
         }
         if let names { add(names) }
         return lines
+    }
+
+    /// The action items as entries: a topic and its tasks (indented under it) as one entry, a task with no topic as its
+    /// own. Runs past the end are cut short; items after the last run have no topic.
+    static func actionEntries(_ g: MCPGeneratedSummary, item: (String) -> String) -> [String] {
+        let task = { (a: MCPActionItem) in
+            item(a.text + (a.owner.map { " (owner: \(TranscriptText.collapsed($0)))" } ?? ""))
+        }
+        var entries: [String] = []
+        var next = 0
+        for run in g.actionGroups + [MCPActionGroup(title: nil, count: g.actionItems.count)]
+        where next < g.actionItems.count {
+            let end = min(g.actionItems.count, next + max(0, run.count))
+            let tasks = g.actionItems[next..<end].map(task)
+            next = end
+            guard !tasks.isEmpty else { continue }
+            if let title = run.title {
+                entries.append(([item(title)] + tasks.map { "  " + $0 }).joined(separator: "\n"))
+            } else {
+                entries += tasks
+            }
+        }
+        return entries
     }
 
     /// The block's first line: who made it, and that it is a model's account of what people said.

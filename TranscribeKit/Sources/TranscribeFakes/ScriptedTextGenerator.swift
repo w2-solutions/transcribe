@@ -87,6 +87,7 @@ public actor ScriptedTextGenerator: TextGenerating {
         let lines = [draft.title ?? "", draft.overview] + draft.keyPoints + draft.keyPointDetails.flatMap { $0 }
             + draft.decisions
             + draft.actionItems.map { ($0.owner.map { $0 + ": " } ?? "") + $0.text }
+            + draft.actionGroups.compactMap(\.title)
         return tokens(in: lines.joined(separator: "\n"))
     }
 

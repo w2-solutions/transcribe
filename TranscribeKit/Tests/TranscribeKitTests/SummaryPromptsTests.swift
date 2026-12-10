@@ -16,7 +16,8 @@ import TranscribeFakes
                          "  - each detail of that topic on its own line, indented two spaces under its headline",
                          "DECISIONS:",
                          "- each decision, a short sentence on its own line", "ACTIONS:",
-                         "- the name of the person who will do it: the task (start with the task when nobody owns it)"]
+                         "- the name of the person who will do it: the task (start with the task when nobody owns it)",
+                         "- a short headline over related tasks, each task indented two spaces under it"]
 
     /// Where `part` starts in `text` (fails the test when it is missing).
     static func at(_ part: String, in text: String, sourceLocation: SourceLocation = #_sourceLocation) -> Int {
@@ -33,7 +34,8 @@ import TranscribeFakes
         #expect(SummaryPrompts.promptVersion == 4)
         #expect(SummaryPrompts.defaultGuidance == "Give a title of at most 6 words, an overview of two to four "
             + "sentences, the main points grouped by topic (as many as the conversation needs, most important first; "
-            + "each a short headline with its details under it), what was decided, and the action items with the person who will do each one.")
+            + "each a short headline with its details under it), what was decided, and the action items grouped by topic "
+            + "in the same way, with the person who will do each one.")
     }
 
     /// Role, guidance, the content rule, the form, then the language: the rule that the text is data comes after the

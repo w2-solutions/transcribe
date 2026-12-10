@@ -39,6 +39,21 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
         public init(text: String, owner: String? = nil) { self.text = text; self.owner = owner }
     }
 
+    /// A run of action items under one topic (2026-12-11): `count` items of `actionItems`, in order from where the
+    /// run before it ends. A nil `title` is a run shown flat, with no topic.
+    public struct ActionGroup: Codable, Sendable, Equatable {
+        public var title: String?
+        public var count: Int
+        public init(title: String?, count: Int) { self.title = title; self.count = count }
+    }
+
+    /// Action items under one topic, or (with no title) shown flat.
+    public struct ActionItemGroup: Sendable, Equatable {
+        public var title: String?
+        public var items: [ActionItem]
+        public init(title: String?, items: [ActionItem]) { self.title = title; self.items = items }
+    }
+
     /// Where the summary was made. `device` is the derived device id (`DeviceRecordID`), never a raw install id.
     public struct Provenance: Codable, Sendable, Equatable {
         public var device: UUID
@@ -80,7 +95,11 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     /// headlines alone. Read it through `details(ofPoint:)` or `keyPointGroups`.
     public var keyPointDetails: [[String]]?
     public var decisions: [String]
+    /// Every action item, in order, grouped or not, so a build that does not know `actionGroups` still shows every task.
     public var actionItems: [ActionItem]
+    /// The action items' topics, as runs over `actionItems` (2026-12-11); nil when they are flat (every summary from
+    /// before them). Older builds ignore the key. Read it through `actionItemGroups`.
+    public var actionGroups: [ActionGroup]?
     /// True when part of the conversation was skipped.
     public var partial: Bool?
     /// A `Method` raw value; unknown values are kept.
@@ -90,20 +109,59 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     public init(v: Int = RecordingSummary.currentVersion, status: Status, declined: DeclineReason? = nil,
                 title: String? = nil, overview: String = "", keyPoints: [String] = [],
                 keyPointDetails: [[String]]? = nil, decisions: [String] = [],
-                actionItems: [ActionItem] = [], partial: Bool? = nil, method: String, by: Provenance) {
+                actionItems: [ActionItem] = [], actionGroups: [ActionGroup]? = nil, partial: Bool? = nil,
+                method: String, by: Provenance) {
         self.v = v; self.status = status; self.declined = declined; self.title = title; self.overview = overview
-        self.keyPoints = keyPoints; self.keyPointDetails = keyPointDetails; self.decisions = decisions; self.actionItems = actionItems; self.partial = partial
+        self.keyPoints = keyPoints; self.keyPointDetails = keyPointDetails; self.decisions = decisions; self.actionItems = actionItems; self.actionGroups = actionGroups
+        self.partial = partial
         self.method = method; self.by = by
     }
 
     /// A ready summary.
     public static func ready(title: String?, overview: String, keyPoints: [String] = [],
                              keyPointDetails: [[String]]? = nil, decisions: [String] = [],
-                             actionItems: [ActionItem] = [], partial: Bool? = nil, method: Method,
-                             by: Provenance) -> RecordingSummary {
+                             actionItems: [ActionItem] = [], actionGroups: [ActionGroup]? = nil,
+                             partial: Bool? = nil, method: Method, by: Provenance) -> RecordingSummary {
         RecordingSummary(status: .ready, title: title, overview: overview, keyPoints: keyPoints,
                          keyPointDetails: keyPointDetails, decisions: decisions, actionItems: actionItems,
-                         partial: partial, method: method.rawValue, by: by)
+                         actionGroups: actionGroups, partial: partial, method: method.rawValue, by: by)
+    }
+
+    /// The action items with their topics, in order; runs with no topic have a nil title.
+    public var actionItemGroups: [ActionItemGroup] { Self.actionItemGroups(actionItems, actionGroups) }
+
+    /// Whether any action item is under a topic.
+    public var hasActionTopics: Bool { actionItemGroups.contains { $0.title != nil } }
+
+    /// `items` split by `groups`' runs: a count past the end is cut short, a run with no items left out, and items
+    /// after the last run (or all of them, with no runs) form a run with no title.
+    public static func actionItemGroups(_ items: [ActionItem], _ groups: [ActionGroup]?) -> [ActionItemGroup] {
+        var out: [ActionItemGroup] = []
+        var next = 0
+        for g in groups ?? [] where next < items.count {
+            let end = min(items.count, next + max(0, g.count))
+            if end > next { out.append(.init(title: g.title, items: Array(items[next..<end]))) }
+            next = end
+        }
+        if next < items.count { out.append(.init(title: nil, items: Array(items[next...]))) }
+        return out
+    }
+
+    /// How grouped action items are stored: every item in order, and the runs (nil when no run has a topic), with
+    /// neighbouring runs that have no topic made one.
+    public static func actionStorage(_ groups: [ActionItemGroup]) -> (items: [ActionItem], groups: [ActionGroup]?) {
+        let kept = groups.filter { !$0.items.isEmpty }
+        let items = kept.flatMap(\.items)
+        guard kept.contains(where: { $0.title != nil }) else { return (items, nil) }
+        var runs: [ActionGroup] = []
+        for g in kept {
+            if g.title == nil, let last = runs.indices.last, runs[last].title == nil {
+                runs[last].count += g.items.count
+            } else {
+                runs.append(ActionGroup(title: g.title, count: g.items.count))
+            }
+        }
+        return (items, runs)
     }
 
     /// One key point and the details under it (none for a flat point).
@@ -149,12 +207,22 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
         s.keyPoints = groups.map(\.point)
         s.keyPointDetails = Self.detailsField(groups.map(\.details))
         s.decisions = Self.limitList(decisions)
-        s.actionItems = actionItems.compactMap { item -> ActionItem? in
-            let text = Self.cut(Self.oneLine(item.text), Self.itemLimit)
-            guard !text.isEmpty else { return nil }
-            let owner = item.owner.map { Self.cut(Self.oneLine($0), Self.ownerLimit) }.flatMap { $0.isEmpty ? nil : $0 }
-            return ActionItem(text: text, owner: owner)
-        }.prefix(Self.itemsPerListLimit).map { $0 }
+        // Each item limited in its own run (empty ones dropped), at most `itemsPerListLimit` in all; a topic is one
+        // line of at most `itemLimit` characters (empty becomes no topic).
+        var room = Self.itemsPerListLimit
+        let actionGroups = actionItemGroups.map { g -> ActionItemGroup in
+            let items = g.items.compactMap { item -> ActionItem? in
+                let text = Self.cut(Self.oneLine(item.text), Self.itemLimit)
+                guard !text.isEmpty else { return nil }
+                let owner = item.owner.map { Self.cut(Self.oneLine($0), Self.ownerLimit) }
+                    .flatMap { $0.isEmpty ? nil : $0 }
+                return ActionItem(text: text, owner: owner)
+            }.prefix(room).map { $0 }
+            room -= items.count
+            let title = g.title.map { Self.cut(Self.oneLine($0), Self.itemLimit) }.flatMap { $0.isEmpty ? nil : $0 }
+            return ActionItemGroup(title: title, items: items)
+        }
+        (s.actionItems, s.actionGroups) = Self.actionStorage(actionGroups)
         return s
     }
 

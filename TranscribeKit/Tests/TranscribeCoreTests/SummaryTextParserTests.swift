@@ -179,6 +179,7 @@ import Testing
                 + "  - each detail of that topic on its own line, indented two spaces under its headline\nDECISIONS:\n"
                 + "- each decision, a short sentence on its own line\nACTIONS:\n"
                 + "- the name of the person who will do it: the task (start with the task when nobody owns it)\n"
+                + "- a short headline over related tasks, each task indented two spaces under it\n"
                 + "Write \"None\" under a label with nothing for it."
             #expect(instructions.contains(form))
         }
@@ -199,7 +200,7 @@ import Testing
         #expect(draft.keyPointDetails
             == [["each detail of that topic on its own line, indented two spaces under its headline"]])
         #expect(draft.decisions == ["each decision, a short sentence on its own line"])
-        #expect(draft.actionItems.count == 1)
+        #expect(draft.actionItems.count == 2)
     }
 
     /// An answer in the neutral form, shaped by custom guidance (longer lists, a "None" list), reads in full.
@@ -361,5 +362,61 @@ import Testing
         let flat = ChunkedSummariser.tidied(SummaryDraftValue(overview: "x", keyPoints: ["One"],
                                                               keyPointDetails: [[" "]]), speakerNames: names)
         #expect(flat.keyPointDetails.isEmpty)
+    }
+
+    // MARK: Grouped action items (promptVersion 4)
+
+    /// Tasks under a topic are its items; a line with no task under it is a task of its own, shown flat.
+    @Test func actionTopicsGroupTheirTasks() throws {
+        let text = """
+        OVERVIEW: x
+        ACTIONS:
+        - Data governance
+          - Karan: write the access rules
+          - Liam: review the PII masking
+        - Book the next demo
+        - Excalibur rollout
+          - Send the MCP setup to the team
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.actionItems == [.init(text: "write the access rules", owner: "Karan"),
+                                      .init(text: "review the PII masking", owner: "Liam"),
+                                      .init(text: "Book the next demo"),
+                                      .init(text: "Send the MCP setup to the team")])
+        #expect(draft.actionGroups == [.init(title: "Data governance", count: 2), .init(title: nil, count: 1),
+                                       .init(title: "Excalibur rollout", count: 1)])
+    }
+
+    /// A flat action list reads as before: no topics.
+    @Test func flatActionsHaveNoTopics() throws {
+        let draft = try #require(SummaryTextParser.parse("ACTIONS:\n- Karan: send it\n- Book the room",
+                                                         speakerNames: names))
+        #expect(draft.actionItems == [.init(text: "send it", owner: "Karan"), .init(text: "Book the room")])
+        #expect(draft.actionGroups.isEmpty)
+    }
+
+    /// Tasks grouped under a speaker's name are that speaker's; a task with its own owner keeps it.
+    @Test func aTopicNamingASpeakerOwnsItsTasks() {
+        let draft = SummaryDraftValue(overview: "x", actionItems: [.init(text: "Send it"), .init(text: "Liam: check it"),
+                                                                    .init(text: "Book the room")],
+                                      actionGroups: [.init(title: "karan", count: 2), .init(title: nil, count: 1)])
+        let tidy = ChunkedSummariser.tidied(draft, speakerNames: names)
+        #expect(tidy.actionItems == [.init(text: "Send it", owner: "Karan"), .init(text: "check it", owner: "Liam"),
+                                     .init(text: "Book the room")])
+        #expect(tidy.actionGroups == [.init(title: "Karan", count: 2), .init(title: nil, count: 1)])
+    }
+
+    /// Tidying keeps each task under its topic and drops a "None" task; a "None" topic, or one left with a single task,
+    /// leaves its tasks flat.
+    @Test func tidyingKeepsTasksUnderTheirTopics() {
+        let draft = SummaryDraftValue(overview: "x", actionItems: [.init(text: "Karan: send it"), .init(text: "None"),
+                                                                    .init(text: "Liam: check it"),
+                                                                    .init(text: "Book the room"), .init(text: "Call"),
+                                                                    .init(text: "Email"), .init(text: "Solo")],
+                                      actionGroups: [.init(title: "Quote", count: 3), .init(title: "None", count: 2),
+                                                     .init(title: "Lonely", count: 1), .init(title: "Calls", count: 1)])
+        let tidy = ChunkedSummariser.tidied(draft, speakerNames: names)
+        #expect(tidy.actionItems.map(\.text) == ["send it", "check it", "Book the room", "Call", "Email", "Solo"])
+        #expect(tidy.actionGroups == [.init(title: "Quote", count: 2), .init(title: nil, count: 4)])
     }
 }

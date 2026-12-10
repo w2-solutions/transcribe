@@ -163,8 +163,12 @@ struct LocalModelTests {
                 for detail in draft.details(ofPoint: i) { print("LocalModelTests:     detail: \(detail)") }
             }
             for decision in draft.decisions { print("LocalModelTests: decision: \(decision)") }
-            for item in draft.actionItems {
-                print("LocalModelTests: action: \(item.text) (owner \(item.owner ?? "none"))")
+            for group in draft.actionItemGroups {
+                let indent = group.title == nil ? "" : "    "
+                if let title = group.title { print("LocalModelTests: action topic: \(title)") }
+                for item in group.items {
+                    print("LocalModelTests: \(indent)action: \(item.text) (owner \(item.owner ?? "none"))")
+                }
             }
             #expect(!draft.overview.isEmpty)
             #expect(!partial, "a part of the transcript was skipped")

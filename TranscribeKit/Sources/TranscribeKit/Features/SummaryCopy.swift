@@ -70,6 +70,13 @@ public struct SummaryCopy: Sendable, Equatable {
         count == 1 ? "Shows 1 detail." : "Shows \(count) details."
     }
 
+    /// VoiceOver hint of a closed group: a key point's details ("Shows 3 details.") or an action topic's tasks
+    /// ("Shows 2 action items.").
+    public static func groupHint(_ count: Int, actions: Bool) -> String {
+        guard actions else { return pointDetailsHint(count) }
+        return count == 1 ? "Shows 1 action item." : "Shows \(count) action items."
+    }
+
     /// VoiceOver value of the section's Show more / Show less control (and the shared sender's toggle).
     public static let collapsed = "Collapsed"
     public static let expanded = "Expanded"
@@ -392,7 +399,7 @@ public struct SummaryCopy: Sendable, Equatable {
 
     /// The text "Copy summary" puts on the clipboard: the recording's title as shown (when there is one) on one line,
     /// the overview, then each list that has items under its heading as "- " lines (an action item's owner after
-    /// " — "; a key point's details under it as "  - " lines), then the partial note. Blocks are separated by one blank line. Nil for a summary that is not ready (a
+    /// " — "; a key point's details, and the tasks of an action topic, under it as "  - " lines), then the partial note. Blocks are separated by one blank line. Nil for a summary that is not ready (a
     /// declined one has no text).
     /// - Parameter title: `Recording.effectiveTitle`, the title the transcript and the Library show: the typed title,
     ///   else the automatic one. The summary's own title is never used, so a typed title always wins.
@@ -420,10 +427,20 @@ public struct SummaryCopy: Sendable, Equatable {
         }
         if !points.isEmpty { blocks.append(([Self.keyPoints] + points).joined(separator: "\n")) }
         list(Self.decisions, summary.decisions)
-        list(Self.actionItems, summary.actionItems.map { item in
+        func task(_ item: RecordingSummary.ActionItem) -> String? {
+            let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
             let who = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return who.isEmpty ? item.text : item.text + Self.owner(who)
-        })
+            return who.isEmpty ? text : text + Self.owner(who)
+        }
+        let actions = summary.actionItemGroups.flatMap { g -> [String] in
+            let tasks = g.items.compactMap(task)
+            let title = g.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !tasks.isEmpty else { return [] }
+            if title.isEmpty { return tasks.map { "- " + $0 } }
+            return [(["- " + title] + tasks.map { "  - " + $0 }).joined(separator: "\n")]
+        }
+        if !actions.isEmpty { blocks.append(([Self.actionItems] + actions).joined(separator: "\n")) }
         if summary.partial == true { blocks.append(partialNote) }
         guard !blocks.isEmpty else { return nil }
         return blocks.joined(separator: "\n\n")

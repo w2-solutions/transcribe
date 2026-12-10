@@ -221,6 +221,8 @@ enum AX {
             static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
             /// Detail `j` under key point `i` (shown once the point is opened).
             static func pointDetail(_ i: Int, _ j: Int) -> String { "transcript.summary.point.\(i).detail.\(j)" }
+            /// Action topic `i`'s headline (its tasks keep `actionItem(_:)`, numbered across the whole list).
+            static func actionTopic(_ i: Int) -> String { "transcript.summary.actionTopic.\(i)" }
             static func decision(_ i: Int) -> String { "transcript.summary.decision.\(i)" }
             static func actionItem(_ i: Int) -> String { "transcript.summary.actionItem.\(i)" }
             /// The iPhone's "Chat about this recording" at the foot of the section, only while chat is available.

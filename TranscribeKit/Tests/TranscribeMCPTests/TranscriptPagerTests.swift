@@ -407,4 +407,15 @@ struct TranscriptPagerTests {
                                              "- Naming\n  - Second brain became Excalibur\n  - Reason unclear",
                                              "- Rollout"])
     }
+
+    /// Claude reads an action topic with its tasks indented under it; tasks with no topic stay flat.
+    @Test func actionTopicsShowTheirTasks() throws {
+        let g = MCPGeneratedSummary(overview: "Short.",
+                                    actionItems: [MCPActionItem(text: "Write the rules", owner: "Karan"),
+                                                  MCPActionItem(text: "Book the demo")],
+                                    actionGroups: [MCPActionGroup(title: "Governance", count: 1)], madeOn: "Mac")
+        let block = TranscriptPager.summaryBlock(g)
+        #expect(Array(block.dropFirst()) == ["Overview: Short.", "Action items:",
+                                             "- Governance\n  - Write the rules (owner: Karan)", "- Book the demo"])
+    }
 }

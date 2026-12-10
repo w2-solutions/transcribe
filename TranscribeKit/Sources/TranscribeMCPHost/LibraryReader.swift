@@ -161,6 +161,7 @@ public actor LibraryReader: MCPLibrary {
         return MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints,
                                    keyPointDetails: s.keyPointDetails ?? [], decisions: s.decisions,
                                    actionItems: s.actionItems.map { MCPActionItem(text: $0.text, owner: $0.owner) },
+                                   actionGroups: (s.actionGroups ?? []).map { MCPActionGroup(title: $0.title, count: $0.count) },
                                    madeOn: DevicePlatform(channel: s.by.channel)?.noun, autoNames: autoNames,
                                    outOfDate: SummaryPlanner.isStale(s, currentHash: inputs.hash, changeSeen: false),
                                    partial: s.partial ?? false)

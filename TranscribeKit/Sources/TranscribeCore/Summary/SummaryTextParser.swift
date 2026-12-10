@@ -62,12 +62,39 @@ public enum SummaryTextParser {
             .map { bulletContent(Substring($0)).map(String.init) ?? $0 }
             .joined(separator: " ")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        let actions = items(lines[.actions] ?? []).map { actionItem($0, speakerNames: speakerNames) }
+        let actions = actionGroups(lines[.actions] ?? [], speakerNames: speakerNames)
+        let storedActions = RecordingSummary.actionStorage(actions)
         let groups = pointGroups(lines[.points] ?? [])
         let draft = SummaryDraftValue(title: title, overview: overview, keyPoints: groups.map(\.point),
                                       keyPointDetails: groups.contains { !$0.details.isEmpty } ? groups.map(\.details) : [],
-                                      decisions: items(lines[.decisions] ?? []), actionItems: actions)
+                                      decisions: items(lines[.decisions] ?? []), actionItems: storedActions.items,
+                                      actionGroups: storedActions.groups ?? [])
         return draft.isEmpty ? nil : draft
+    }
+
+    /// The action items, grouped as the key points are (`pointGroups`): a line with tasks under it is their topic,
+    /// and a line with none is a task of its own, shown flat. With no task under any line, every line is a task, as
+    /// before grouping.
+    static func actionGroups(_ lines: [String], speakerNames: [String]) -> [RecordingSummary.ActionItemGroup] {
+        let groups = pointGroups(lines)
+        guard groups.contains(where: { !$0.details.isEmpty }) else {
+            let flat = items(lines).map { actionItem($0, speakerNames: speakerNames) }
+            return flat.isEmpty ? [] : [.init(title: nil, items: flat)]
+        }
+        var out: [RecordingSummary.ActionItemGroup] = []
+        for g in groups {
+            if g.details.isEmpty {
+                let task = actionItem(g.point, speakerNames: speakerNames)
+                if let last = out.indices.last, out[last].title == nil {
+                    out[last].items.append(task)
+                } else {
+                    out.append(.init(title: nil, items: [task]))
+                }
+            } else {
+                out.append(.init(title: g.point, items: g.details.map { actionItem($0, speakerNames: speakerNames) }))
+            }
+        }
+        return out
     }
 
     /// An action line: "Karan: send the quote" gets owner Karan when the prefix is a speaker name. A prefix that is
