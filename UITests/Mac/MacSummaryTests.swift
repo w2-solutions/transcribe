@@ -31,19 +31,38 @@ final class MacSummaryTests: FlowTestCase {
         return app
     }
 
-    /// Collapsed, then expanded from the header: the lists, the owner and where it was made.
-    @MainActor func testSummaryExpandsFromItsHeader() {
+    /// Collapsed with the provenance line, then expanded with Show More (the redesign of 2026-12-11): the lists, the
+    /// owner and "Check important details…"; Show Less collapses it.
+    @MainActor func testSummaryExpandsWithShowMore() {
         let app = launch(card: 2)
         app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         let toggle = app.waitFor(AX.Transcript.Summary.toggle)
         Wait.value(toggle, equals: "Collapsed")
+        Wait.label(toggle, equals: "Show More")
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your other Mac.")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
         toggle.click()
         Wait.value(toggle, equals: "Expanded")
+        Wait.label(toggle, equals: "Show Less")
         app.waitFor(AX.Transcript.Summary.point(2))
         Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(0)), contains: "Try a longer recording — Karan")
-        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
-                   equals: "Made on your other Mac. Check important details in the transcript.")
+        app.scrollTo(AX.Transcript.Summary.checkDetails)
+        app.scrollTo(AX.Transcript.Summary.toggle, up: false).click()
+        Wait.value(toggle, equals: "Collapsed")
+        app.waitForGone(AX.Transcript.Summary.point(0))
+    }
+
+    /// The provenance line is the "Summarise Again With" menu: this Mac's ready model (the fake's Apple row);
+    /// choosing it makes the summary again here, and the line then names this Mac.
+    @MainActor func testSummariseAgainWithFromTheProvenanceLine() {
+        let app = launch(card: 2)
+        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
+        app.chooseFromPlainMenu(AX.Transcript.Summary.madeOn, item: "Apple's model", id: AX.Transcript.Summary.model(0))
+        Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
+        Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this Mac.")
     }
 
     /// Copy Summary in the Copy control's menu: the title as shown, then the summary as plain text.
@@ -74,11 +93,7 @@ final class MacSummaryTests: FlowTestCase {
         app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
         Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
-        let toggle = app.waitFor(AX.Transcript.Summary.toggle)
-        if (toggle.value as? String) != "Expanded" { toggle.click() }
-        Wait.value(toggle, equals: "Expanded")
-        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
-                   equals: "Made by Apple's model on this Mac. Check important details in the transcript.")
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this Mac.")
     }
 
     /// A summary from a newer version: the line, and neither Copy Summary nor Summarise Again.

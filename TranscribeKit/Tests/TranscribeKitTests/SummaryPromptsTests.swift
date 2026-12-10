@@ -30,7 +30,8 @@ import TranscribeFakes
     @Test func theVersionAndTheDefault() {
         #expect(SummaryPrompts.promptVersion == 3)
         #expect(SummaryPrompts.defaultGuidance == "Give a title of at most 6 words, an overview of two to four "
-            + "sentences, the main points (at most 7, most important first), what was decided, and the action items "
+            + "sentences, the main points (as many as the conversation needs, most important first), what was decided, "
+            + "and the action items "
             + "with the person who will do each one.")
     }
 

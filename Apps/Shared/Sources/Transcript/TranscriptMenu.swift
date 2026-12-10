@@ -5,7 +5,7 @@ import TranscribeKit
 
 /// The ⋯ menu of a transcript (redesign §2.3.1, §2.3.4). Ready and failed: Find in transcript, Rename… (starts the
 /// title's in-place edit), Tags…, Name speakers… (while a voice has no name), Hide filler words, Summarise again (while
-/// this device can make the summary), Chat about this recording (with turns), Share audio… (with local audio) and
+/// this device can make the summary; "Summarise again with" a submenu of its ready models when it has two or more), Chat about this recording (with turns), Share audio… (with local audio) and
 /// Delete recording. Processing: Rename…, Tags… and Delete recording. Copy and Share live in the Copy
 /// control beside it.
 struct TranscriptMoreMenu: View {
@@ -57,14 +57,9 @@ struct TranscriptMoreMenu: View {
                     }
                     .accessibilityIdentifier(AX.Transcript.Menu.hideFillers)
                 }
-                if let recording = summaryRecording, let jobs = env.summaries,
-                   SummarySectionModel.offersSummariseAgain(
-                       status: jobs.viewStatus(of: recording),
-                       available: jobs.ranking.firstReadyOwn() != nil) {
-                    Button(SummaryCopy().summariseAgain, systemImage: "arrow.clockwise") {
-                        jobs.summariseNow(recording.id)
-                    }
-                    .accessibilityIdentifier(AX.Transcript.Menu.summariseAgain)
+                if let recording = summaryRecording, let jobs = env.summaries {
+                    summariseAgain(recording, jobs: jobs,
+                                   menu: jobs.modelMenu(status: jobs.viewStatus(of: recording)))
                 }
                 if let onChat {
                     Button(SummaryCopy().chatAboutThisRecording, systemImage: "bubble.left.and.text.bubble.right",
@@ -95,6 +90,41 @@ struct TranscriptMoreMenu: View {
     }
 
     private func title(_ phone: String, mac: String) -> String { CopyControl.title(phone, mac: mac) }
+
+    /// ⋯ Summarise again (`SummaryModelMenu.moreMenu`): one plain item with exactly one ready model on this device (the
+    /// list's order, as before); a submenu "Summarise again with" listing them with two or more, the model that made
+    /// the summary checked; nothing while the summary can't be made again here.
+    @ViewBuilder
+    private func summariseAgain(_ recording: Recording, jobs: SummaryJobs, menu: SummaryModelMenu) -> some View {
+        let copy = SummaryCopy()
+        switch menu.moreMenu {
+        case .none:
+            EmptyView()
+        case .single:
+            Button(copy.summariseAgain, systemImage: "arrow.clockwise") {
+                jobs.summariseNow(recording.id)
+            }
+            .accessibilityIdentifier(AX.Transcript.Menu.summariseAgain)
+        case .submenu:
+            Menu {
+                ForEach(Array(menu.items.enumerated()), id: \.element.id) { i, item in
+                    Button {
+                        jobs.summariseNow(recording.id, with: item.row)
+                    } label: {
+                        if item.isCurrent {
+                            Label(item.title, systemImage: "checkmark")
+                        } else {
+                            Text(item.title)
+                        }
+                    }
+                    .accessibilityIdentifier(AX.Transcript.Menu.summariseWith(i))
+                }
+            } label: {
+                Label(copy.summariseAgainWith, systemImage: "arrow.clockwise")
+            }
+            .accessibilityIdentifier(AX.Transcript.Menu.summariseAgainWith)
+        }
+    }
 }
 
 /// Search field shown under the navigation bar (§6.4 "Search", redesign §2.3.1 "Find in transcript"): "n of m" with

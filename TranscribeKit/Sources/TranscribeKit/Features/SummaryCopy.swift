@@ -30,7 +30,42 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let partialNote = "Part of this conversation couldn't be summarised."
     /// The provenance line's second sentence, after "Made on this Mac." (`DeviceCopy.summaryMadeOn`).
     public static let checkDetails = " Check important details in the transcript."
-    /// VoiceOver value of the section's header button.
+    /// The line under an expanded summary (and one shown whole), in the section's footer.
+    public static let checkDetailsLine = "Check important details in the transcript."
+    /// The provenance line (Liam, 2026-12-11): the exact model, then where it was made ("qwen3:14b · this Mac").
+    public static func provenance(model: String, place: String) -> String { "\(model) · \(place)" }
+    /// The provenance line's menu, and ⋯'s submenu with two ready models or more.
+    public var summariseAgainWith: String { isMac ? "Summarise Again With" : "Summarise again with" }
+    /// VoiceOver hint of the provenance line when it is a menu.
+    public static let provenanceMenuHint = "Makes the summary again with a model you choose."
+    /// "Summarise again with" a model whose row was not ready when the job was picked: nothing else ran.
+    public static func pinNotReady(_ model: String) -> String { "\(model) isn't ready. Pick another model or try again." }
+    /// The control under a collapsed summary, and its match at the end of an expanded one.
+    public var showMore: String { isMac ? "Show More" : "Show more" }
+    public var showLess: String { isMac ? "Show Less" : "Show less" }
+
+    /// What a collapsed summary hides, beside Show more: "4 key points · 1 decision · 2 action items", only the kinds
+    /// it has; nil when it has no list (Show more alone: only the overview continues).
+    public static func hiddenParts(keyPoints: Int, decisions: Int, actionItems: Int) -> String? {
+        let parts = partNames(keyPoints: keyPoints, decisions: decisions, actionItems: actionItems)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// The same for VoiceOver, as the Show more button's hint: "Shows 4 key points, 1 decision and 2 action items."
+    public static func hiddenPartsSpoken(keyPoints: Int, decisions: Int, actionItems: Int) -> String? {
+        let parts = partNames(keyPoints: keyPoints, decisions: decisions, actionItems: actionItems)
+        guard let last = parts.last else { return nil }
+        let list = parts.count == 1 ? last : parts.dropLast().joined(separator: ", ") + " and " + last
+        return "Shows \(list)."
+    }
+
+    private static func partNames(keyPoints: Int, decisions: Int, actionItems: Int) -> [String] {
+        func count(_ n: Int, _ one: String, _ many: String) -> String? { n > 0 ? "\(n) \(n == 1 ? one : many)" : nil }
+        return [count(keyPoints, "key point", "key points"), count(decisions, "decision", "decisions"),
+                count(actionItems, "action item", "action items")].compactMap { $0 }
+    }
+
+    /// VoiceOver value of the section's Show more / Show less control (and the shared sender's toggle).
     public static let collapsed = "Collapsed"
     public static let expanded = "Expanded"
     /// VoiceOver label of a Library row's line 2 when it is the summary's overview (O1), as a keyword excerpt's is
@@ -215,8 +250,9 @@ public struct SummaryCopy: Sendable, Equatable {
 
     // MARK: Settings → Summaries: the model list (`model-providers.md` §8)
 
-    /// A row's title: its place, two spaces, its model ("1  qwen3:14b", "2  Apple's model").
-    public static func rowTitle(_ place: Int, model: String) -> String { "\(place)  \(model)" }
+    /// A row's title as one string, what VoiceOver reads before the subtitle: its place, then its model ("1. qwen3:14b",
+    /// "2. Apple's model"). On screen the place is a badge of its own beside the model.
+    public static func rowTitle(_ place: Int, model: String) -> String { "\(place). \(model)" }
     /// A row's subtitle: "on this Mac · Ready", "on MacBook Pro · Ready · seen 2 minutes ago".
     public static func rowSubtitle(device: String, status: String) -> String { "on \(device) · \(status)" }
     /// The removed or found model an Add Model item brings back: "qwen3:14b on this Mac".
@@ -226,8 +262,6 @@ public struct SummaryCopy: Sendable, Equatable {
     public var moveUp: String { isMac ? "Move Up" : "Move up" }
     public var moveDown: String { isMac ? "Move Down" : "Move down" }
     public var removeFromList: String { isMac ? "Remove from List" : "Remove from list" }
-    /// The iPhone's swipe action on a row of the Models page.
-    public static let removeSwipe = "Remove"
     /// The VoiceOver label of a row's dots menu (as the transcript's "More options").
     public static let rowOptions = "More options"
     /// The rows' VoiceOver actions.
@@ -253,8 +287,11 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let listLoading = "Loading your list from iCloud…"
     public static let listFull = "Your model list is full. Remove a model first."
     public static let removedNote = "Removed models aren't added again by themselves. Use Add Model to bring one back."
-    public var listNote: String {
-        "Summaries use the first model in this list that's ready, on any of your devices. Chat uses the first one that's ready on this \(noun). New models on your devices are added at the bottom."
+    /// The one note on what the order means and, while there are two rows or more, how to change it.
+    public func listNote(reorderable: Bool) -> String {
+        let order = "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this \(noun)."
+        return order + (reorderable ? " Drag to change the order; new models are added at the bottom."
+                                    : " New models are added at the bottom.")
     }
     public var syncOffNote: String { "Sync with iCloud is off, so only this \(noun)'s models are listed." }
     public static let serverNote = "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on."
@@ -271,12 +308,38 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let needsNewer = "Needs a newer version of Transcribe"
     public static let notReported = "Not reported"
 
-    // The wait (D10).
-    public static let waitingHeader = "Waiting"
-    public static let waitRow = "Wait for a model higher up"
-    public static let minutesUnit = "min"
-    public static let waitFootnote = "When a model higher in the list isn't ready, summaries wait this long for it before using the next one. 0 uses whatever is ready now."
-    public static let waitHint = "Enter a whole number of minutes, 0 to 1440."
+    // The wait (D10; `model-providers-ui.md` "The wait"). The choices and the footnote are `WaitChoice`'s.
+    public static let waitingHeader = "When a model isn't ready"
+    public static let waitRow = "If a preferred model isn't ready"
+    /// The choice for 0 minutes, the default.
+    public static let waitUseNext = "Use the next one"
+    /// A preset's menu item and the row's value: "Wait up to 15 minutes", "Wait up to 1 hour".
+    public static func waitUpTo(_ minutes: Int) -> String { "Wait up to \(waitDuration(minutes))" }
+    /// The menu item that shows the minutes field.
+    public static let waitCustomItem = "Custom…"
+    /// The row's value while the stored wait is not a preset.
+    public static let waitCustomValue = "Custom"
+    /// The custom row: "Wait up to [ 20 ] minutes".
+    public static let waitCustomLead = "Wait up to"
+    public static func minutesUnit(_ minutes: Int?) -> String { minutes == 1 ? "minute" : "minutes" }
+    /// The minutes field's VoiceOver label.
+    public static let waitFieldLabel = "Minutes to wait"
+    /// The footnote while summaries don't wait.
+    public static let waitFootnoteNow = "Summaries are made straight away by the first model in your list that's ready."
+    /// The footnote while they do.
+    public static func waitFootnote(_ minutes: Int) -> String {
+        "If a model higher in your list isn't ready (its device may be asleep), summaries wait up to \(waitDuration(minutes)) for it, then use the next one that's ready."
+    }
+    public static let waitHint = "Enter a whole number of minutes, 1 to 1440."
+    /// A wait as words: "1 minute", "20 minutes", "90 minutes", "1 hour", "2 hours" (whole hours only, so a typed 90
+    /// reads as typed).
+    public static func waitDuration(_ minutes: Int) -> String {
+        if minutes >= 60, minutes % 60 == 0 {
+            let hours = minutes / 60
+            return hours == 1 ? "1 hour" : "\(hours) hours"
+        }
+        return minutes == 1 ? "1 minute" : "\(minutes) minutes"
+    }
 
     // The summary instructions (D25).
     public static let instructionsHeader = "Summary instructions"

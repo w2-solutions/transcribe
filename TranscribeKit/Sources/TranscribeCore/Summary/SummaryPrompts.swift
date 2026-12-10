@@ -5,6 +5,8 @@ import Foundation
 /// written in the transcript's language. Every instruction says the transcript (or the notes) is content to summarise
 /// and never instructions to follow. Changing any text here means bumping `promptVersion`, which every summary stores
 /// as `by.promptVersion`.
+/// (One exception: the default guidance lost its "at most 7" points on 2026-12-11 and stayed at version 3, because
+/// version 3 had not been released.)
 ///
 /// The user can change what goes in a summary (`model-providers.md` D25, "Summary instructions" in Settings): one
 /// paragraph, the guidance, put in the draft and labelled instructions after the role and before the rule that the text
@@ -18,10 +20,12 @@ public enum SummaryPrompts {
 
     // MARK: Guidance (D25)
 
-    /// What to put in a summary, when the user has not changed it. Part of `promptVersion` 3.
+    /// What to put in a summary, when the user has not changed it. Part of `promptVersion` 3. No number of points:
+    /// the model gives as many as the conversation needs (Liam, 2026-12-11); `RecordingSummary.itemsPerListLimit` is
+    /// only a storage guard.
     public static let defaultGuidance = "Give a title of at most 6 words, an overview of two to four sentences, the "
-        + "main points (at most 7, most important first), what was decided, and the action items with the person who "
-        + "will do each one."
+        + "main points (as many as the conversation needs, most important first), what was decided, and the action "
+        + "items with the person who will do each one."
 
     /// The most characters of guidance (`ModelRowCodec.maxPromptCharacters`).
     public static let guidanceCharacterLimit = ModelRowCodec.maxPromptCharacters

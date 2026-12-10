@@ -56,7 +56,10 @@ struct ModelListPresentationTests {
             mbpReport,
             Self.device(Self.phone, .iPhone, [Self.row(.apple, .aiOff)], activeAt: Self.now.addingTimeInterval(-3 * 3600)),
         ]))
-        #expect(p.rows.map(\.title) == ["1  Apple's model", "2  qwen/qwen3-8b", "3  qwen3:14b", "4  Apple's model"])
+        #expect(p.rows.map(\.title) == ["1. Apple's model", "2. qwen/qwen3-8b", "3. qwen3:14b", "4. Apple's model"])
+        #expect(p.rows.map(\.rank) == [1, 2, 3, 4])
+        #expect(p.rows.map(\.model) == ["Apple's model", "qwen/qwen3-8b", "qwen3:14b", "Apple's model"])
+        #expect(p.canReorder)
         #expect(p.rows.map(\.subtitle) == [
             "on this Mac · Ready",
             "on this Mac · Server not running",
@@ -195,7 +198,10 @@ struct ModelListPresentationTests {
     @Test func notesFollowSyncAndTheList() {
         let synced = ModelListPresentation.make(Self.inputs([Self.device(Self.mac, .mac, [Self.row(.apple)])]))
         #expect(synced.syncOffNote == nil && synced.appleOnly && synced.emptyText == nil)
-        #expect(synced.listNote.hasPrefix("Summaries use the first model in this list that's ready"))
+        #expect(synced.listNote
+                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. New models are added at the bottom.",
+                "one row: nothing to drag")
+        #expect(!synced.canReorder)
         #expect(synced.serverNote
                 == "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on.")
         let off = ModelListPresentation.make(Self.inputs([
@@ -221,6 +227,14 @@ struct ModelListPresentationTests {
                                                            platform: .iPhone))
         #expect(phone.firstReady == "qwen3:14b on your Mac")
         #expect(!phone.appleOnly)
+        #expect(phone.listNote
+                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this iPhone. Drag to change the order; new models are added at the bottom.")
+        #expect(phone.canReorder)
+        // While the list loads from iCloud (D3a) nothing can be dragged; the note still says how, once it can.
+        let loading = ModelListPresentation.make(Self.inputs([Self.device(Self.mac, .iPhone, [Self.row(.apple)]),
+                                                              Self.device(Self.mbp, .mac, [Self.row(Self.qwen)])],
+                                                             canEdit: false, platform: .iPhone))
+        #expect(!loading.canReorder && loading.listNote.contains("Drag to change the order"))
     }
 
     /// The iPhone root's Models value names a row only while it can make a summary now: another device's ready row
@@ -268,12 +282,43 @@ struct ModelListPresentationTests {
 
     // MARK: The wait field and the instructions editor
 
-    @Test func theWaitFieldTakesWholeMinutesFrom0To1440() {
-        for (text, minutes) in [("0", 0), ("10", 10), (" 1440 ", 1440), ("007", 7)] {
+    /// The custom field takes 1 to 1,440: "Use the next one" is how not to wait, so 0 shows the hint.
+    @Test func theWaitFieldTakesWholeMinutesFrom1To1440() {
+        for (text, minutes) in [("1", 1), ("10", 10), (" 1440 ", 1440), ("007", 7)] {
             #expect(WaitEntry.minutes(text) == minutes, "\(text)")
         }
-        for bad in ["", " ", "-1", "1441", "1.5", "10 min", "ten", "１０", "99999999999999999999", "+5"] {
+        for bad in ["", " ", "0", "00", "-1", "1441", "1.5", "10 min", "ten", "１０", "99999999999999999999", "+5"] {
             #expect(WaitEntry.minutes(bad) == nil, "\(bad)")
+        }
+        #expect(WaitEntry.unit("1") == "minute" && WaitEntry.unit(" 1 ") == "minute")
+        #expect(WaitEntry.unit("20") == "minutes" && WaitEntry.unit("") == "minutes" && WaitEntry.unit("x") == "minutes")
+    }
+
+    /// "If a preferred model isn't ready": the menu, top first; a stored wait shows as its preset, else as Custom with
+    /// the minutes in the field; choosing a preset stores its minutes; the footnote follows the stored wait.
+    @Test func theWaitChoiceShowsTheStoredMinutes() {
+        #expect(WaitChoice.all.map(\.title) == ["Use the next one", "Wait up to 5 minutes", "Wait up to 15 minutes",
+                                                "Wait up to 30 minutes", "Wait up to 1 hour", "Custom…"])
+        #expect(WaitChoice.all.map(\.id) == ["useNext", "5", "15", "30", "60", "custom"])
+        #expect(WaitChoice.all.map(\.minutes) == [0, 5, 15, 30, 60, nil])
+        #expect(WaitChoice(minutes: 0) == .useNext && WaitChoice(minutes: -3) == .useNext)
+        for preset in WaitChoice.presets { #expect(WaitChoice(minutes: preset) == .upTo(preset)) }
+        for other in [1, 20, 45, 90, 120, 1440] { #expect(WaitChoice(minutes: other) == .custom, "\(other)") }
+        #expect(WaitChoice.useNext.value == "Use the next one" && WaitChoice.upTo(60).value == "Wait up to 1 hour")
+        #expect(WaitChoice.custom.value == "Custom")
+        #expect(WaitChoice.fieldText(minutes: 0) == "" && WaitChoice.fieldText(minutes: 15) == "", "not a custom wait")
+        #expect(WaitChoice.fieldText(minutes: 20) == "20")
+
+        #expect(WaitChoice.footnote(minutes: 0)
+                == "Summaries are made straight away by the first model in your list that's ready.")
+        #expect(WaitChoice.footnote(minutes: 15)
+                == "If a model higher in your list isn't ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+        #expect(WaitChoice.footnote(minutes: 60).contains("wait up to 1 hour for it"))
+        #expect(WaitChoice.footnote(minutes: 1).contains("wait up to 1 minute for it"))
+        #expect(WaitChoice.footnote(minutes: 90).contains("wait up to 90 minutes for it"))
+        #expect(WaitChoice.footnote(minutes: 1440).contains("wait up to 24 hours for it"))
+        for text in WaitChoice.all.map(\.title) + [WaitChoice.footnote(minutes: 0), WaitChoice.footnote(minutes: 20)] {
+            #expect(!text.contains("higher up") && !text.contains("0 means"), "\(text)")
         }
     }
 
@@ -330,7 +375,7 @@ struct ModelListPresentationTests {
         let opener = FakeServerAppOpener(installed: [.ollama, .lmstudio])
         d.settings.serverApps = ["ollama": "open"]
         var p = ranking.presentation(opener: opener, locale: Self.en)
-        #expect(p.rows.map(\.title) == ["1  Apple's model", "2  qwen3:14b"])
+        #expect(p.rows.map(\.title) == ["1. Apple's model", "2. qwen3:14b"])
         #expect(p.rows[1].openApp?.kind == .ollama && p.rows[1].openWhenNeeded?.opensWhenNeeded == true)
         #expect(p.apps == [.openApp(.lmstudio, title: "Open LM Studio")])
         #expect(p.addServer == .addServer(title: "Add a Server Address…"), "the fake takes typed addresses")

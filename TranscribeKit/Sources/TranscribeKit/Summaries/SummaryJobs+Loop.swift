@@ -20,6 +20,10 @@ extension SummaryJobs {
         var plan: [RowRef] = []
         /// Another device has a row available for this recording: the job is reported (D30).
         var reported = false
+        /// "Summarise again with": the row the user chose (the plan is that one row), nil otherwise.
+        var pin: RowRef? = nil
+        /// The request's stamp (`SummaryJobs.askedStamp`) when it was chosen; nil for automatic and shared jobs.
+        var stamp: Int? = nil
     }
 
     /// Why a job was cancelled. None counts as a failure. A capture, the background time ending and a pre-emption by
@@ -82,18 +86,28 @@ extension SummaryJobs {
                 index += 1
                 continue
             }
-            if let r = try? store.recording(id), r.stage == .ready, !r.noSpeech, ranking.firstReadyOwn() != nil {
+            if let r = try? store.recording(id), r.stage == .ready, !r.noSpeech {
                 switch r.storedSummary {
                 case .newer, .unreadable: break
                 case .none, .ready, .declined:
-                    if let plan = byHandPlan(r) {
-                        var kind = SummaryPlanner.Kind.remake
-                        if case .none = r.storedSummary { kind = .first }
-                        return Job(id: id, kind: kind, how: .asked, expected: r.summaryData, plan: plan)
+                    var kind = SummaryPlanner.Kind.remake
+                    if case .none = r.storedSummary { kind = .first }
+                    if let pin = pinned[id] {
+                        // "Summarise again with": that row only, never another model (the user chose it).
+                        if pinIsReady(pin) {
+                            return Job(id: id, kind: kind, how: .asked, expected: r.summaryData, plan: [pin], pin: pin,
+                                       stamp: askedStamp[id])
+                        }
+                        notePinMiss(id, row: pin, stored: r.storedSummary)
+                    } else if ranking.firstReadyOwn() != nil, let plan = byHandPlan(r) {
+                        return Job(id: id, kind: kind, how: .asked, expected: r.summaryData, plan: plan,
+                                   stamp: askedStamp[id])
                     }
                 }
             }
             asked.remove(at: index)
+            pinned[id] = nil
+            askedStamp[id] = nil
         }
         // The recipient's own summaries of shared copies, by hand only (`sharing.md` "Own summary").
         while let key = askedShared.first {
@@ -209,9 +223,32 @@ extension SummaryJobs {
         return plan
     }
 
+    /// A pinned row ("Summarise again with") can run now: this device's, a kind that can be chosen, ready in the list,
+    /// with a provider. Backoffs, declines and the wait do not count, as for any request by hand (D11).
+    func pinIsReady(_ row: RowRef) -> Bool {
+        row.device == ranking.selfID && row.key.isChoosable && ranking.isReady(row)
+            && providers.provider(for: row.key) != nil
+    }
+
+    /// The pinned row was not ready when its job was picked: nothing runs (no other model is used), and the Summary
+    /// section says so, naming the model, while the summary on screen is the one it was asked over.
+    func notePinMiss(_ id: UUID, row: RowRef, stored: StoredSummary) {
+        var over: RecordingSummary.Provenance?
+        if case .ready(let s) = stored { over = s.by }
+        pinMissed[id] = SummaryPinMiss(row: row, model: ModelList.displayModel(row.key), over: over)
+        log.notice("summary \(id, privacy: .public): the chosen model isn't ready; nothing run")
+        revision += 1
+    }
+
     /// Runs a job in a task of its own, so it can be cancelled (a capture, the background time, a pre-emption, the
     /// switch, its row leaving the list) while the loop goes on.
     func perform(_ job: Job) async {
+        // Any job for the recording replaces what a missed model said; an automatic one also forgets the model a
+        // request by hand chose, so Try again on its failure uses the list.
+        if job.shared == nil {
+            pinMissed[job.id] = nil
+            if job.how == .auto, askedStamp[job.id] == nil { lastPinned[job.id] = nil }
+        }
         if job.how == .auto {
             for row in job.plan { attempted.insert(RowFailureKey(recordingID: job.id, row: row)) }
             if job.kind != .first {
@@ -235,9 +272,19 @@ extension SummaryJobs {
         let reason = current?.token == token ? current?.reason : nil
         let retryLater = current?.token == token ? (current?.retryLater ?? false) : false
         if current?.token == token { current = nil }
-        if job.how == .asked, reason != .capture, reason != .background, !retryLater {
+        // A request made while this job ran (a newer stamp) stays in line with its own model.
+        if job.how == .asked, reason != .capture, reason != .background, !retryLater,
+           job.shared != nil || askedStamp[job.id] == job.stamp {
             asked.removeAll { $0 == job.id }
+            if job.shared == nil {
+                pinned[job.id] = nil
+                askedStamp[job.id] = nil
+            }
             if let shared = job.shared { askedShared.removeAll { $0 == shared.copyKey } }
+        }
+        // The chosen model left the list (or its model went) while it ran: nothing else is used, and the section says so.
+        if reason == .dropped, let pin = job.pin {
+            notePinMiss(job.id, row: pin, stored: (try? store.recording(job.id))?.storedSummary ?? .none)
         }
         progress[job.id] = nil
         heldNow = nil
@@ -460,8 +507,13 @@ extension SummaryJobs {
             }
             let written = try store.writeSummary(summary, recordingID: id, expected: expected, inputsHash: hash,
                                                  inputsSource: source)
-            // A new summary is not the one a by-hand decline was about.
-            if written { askedDeclined[id] = nil }
+            // A new summary is not the one a by-hand decline or a missed model was about.
+            if written {
+                askedDeclined[id] = nil
+                pinMissed[id] = nil
+                // Not when a newer request waits: its chosen model stays for its own Try again.
+                if askedStamp[id] == job.stamp { lastPinned[id] = nil }
+            }
             log.notice("summary \(id, privacy: .public): \(summary.status.rawValue, privacy: .public) \(written ? "written" : "not written: changed meanwhile", privacy: .public)")
             return written
         } catch {

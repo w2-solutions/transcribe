@@ -3,11 +3,13 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries → Models on the iPhone (`model-providers.md` §8 "iPhone"): the one list across devices as a
-/// `List`, top first, each row as on the Mac ("1  qwen3:14b", "on MacBook Pro · Ready · seen 2 minutes ago"). Edit
-/// (top right) shows the reorder handles, and a drag moves a row in one edit; a swipe removes a row; the long-press
-/// menu has the row's moves and Remove. Add Model (top right) brings back a removed row. Under the list, its notes
-/// (no note about model servers: the iPhone has none), then Waiting ("Wait for a model higher up") and its footnote.
+/// Settings → Summaries → Models on the iPhone (`model-providers-ui.md` "iPhone"): the one list across devices as a
+/// `List`, top first, each row as on the Mac (its rank badge, "qwen3:14b", "on MacBook Pro · Ready · seen 2 minutes
+/// ago"). The reorder handles show all the time while there is something to reorder (the list stays in edit mode, with
+/// no delete controls), and a drag moves a row in one edit. Each row's ⋯ menu, and its long-press menu, have Move to
+/// top, Move up, Move down and Remove from list (a List in edit mode has no swipe actions). Add Model (top right)
+/// brings back a removed row. Under the list, its notes (no note about model servers: the iPhone has none), then "When
+/// a model isn't ready" and its footnote.
 ///
 /// Everything shown comes from `ModelRanking.presentation`, the same as the Mac's card; this page only lays it out.
 /// While the list loads from iCloud (D3a) nothing can be moved, removed or added, and the notes say so.
@@ -45,15 +47,10 @@ struct ModelListPage: View {
                             .accessibilityIdentifier(AX.Summaries.emptyList)
                     }
                     ForEach(model.rows) { row in
-                        ModelListRow(row: row, actions: actions, showsMenu: false)
+                        ModelListRow(row: row, actions: actions)
                             .listRowInsets(EdgeInsets())
-                            .moveDisabled(!model.canEdit)
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                if row.canRemove {
-                                    Button(SummaryCopy.removeSwipe, role: .destructive) { actions.remove(row.ref) }
-                                        .accessibilityIdentifier(AX.Summaries.removeSwipe(row.index))
-                                }
-                            }
+                            .moveDisabled(!model.canReorder)
+                            .deleteDisabled(true)
                     }
                     .onMove { source, destination in
                         guard let (i, place) = ModelListPresentation.moveTarget(from: source, to: destination,
@@ -89,6 +86,9 @@ struct ModelListPage: View {
                 }
             }
             .listStyle(.insetGrouped)
+            // Always in edit mode, so the reorder handles show without an Edit button; no row can be deleted here
+            // (Remove is in each row's menu), so no delete control shows.
+            .environment(\.editMode, .constant(.active))
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .toolbar {
@@ -100,7 +100,6 @@ struct ModelListPage: View {
                     }
                     .disabled(!model.canEdit)
                     .accessibilityIdentifier(AX.Summaries.addModel)
-                    ModelListEditButton(canStart: model.canEdit && model.rows.count >= 2)
                 }
             }
             }
@@ -119,22 +118,9 @@ struct ModelListPage: View {
     }
 }
 
-/// Edit (top right): disabled while there is nothing to reorder or the list can't be edited yet, but never while the
-/// list is in Edit, so Done always ends it (a row removed by a swipe, or on another device, can leave fewer than two).
-private struct ModelListEditButton: View {
-    let canStart: Bool
-    @Environment(\.editMode) private var editMode
-
-    var body: some View {
-        EditButton()
-            .disabled(!canStart && editMode?.wrappedValue.isEditing != true)
-            .accessibilityIdentifier(AX.Summaries.editList)
-    }
-}
-
 private extension View {
     /// A row of the page that is not part of the list's card: no background, no separator, no inset of its own (the
-    /// notes and the Waiting card set their own).
+    /// notes and the wait card set their own).
     func plainListRow() -> some View {
         listRowInsets(EdgeInsets())
             .listRowBackground(Color.clear)

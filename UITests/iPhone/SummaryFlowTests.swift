@@ -31,22 +31,30 @@ final class SummaryFlowTests: FlowTestCase {
         app.waitFor(AX.Transcript.Summary.section, timeout: 15, file: file, line: line)
     }
 
-    /// A ready summary opens collapsed (the overview only); its header expands it to the lists, the owner and where it
-    /// was made, and collapses it again.
+    /// A ready summary opens collapsed (the overview, Show more, and the provenance line, which shows collapsed too);
+    /// Show more expands it to the lists, the owner and "Check important details…", and Show less collapses it again
+    /// (the redesign of 2026-12-11).
     @MainActor func testSummaryCollapsedThenExpanded() {
         let app = launch(card: Card.a)
         Wait.value(section(app), equals: "ready")
         Wait.label(app.waitFor(AX.Transcript.Summary.overview), equals: Self.aOverview)
         let toggle = app.waitFor(AX.Transcript.Summary.toggle)
         Wait.value(toggle, equals: "Collapsed")
+        Wait.label(toggle, equals: "Show more")
         XCTAssertFalse(app.element(AX.Transcript.Summary.point(0)).exists, "Collapsed: no key points")
-        XCTAssertFalse(app.element(AX.Transcript.Summary.madeOn).exists, "Collapsed: no provenance")
+        // The exact model and where, collapsed too; the reminder to check only with the whole summary.
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your Mac.")
+        XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
         // The section sits after the tags line, above the turns.
-        XCTAssertGreaterThan(toggle.frame.minY, app.element(AX.Transcript.tags).frame.minY)
-        XCTAssertLessThan(toggle.frame.minY, app.element(AX.Transcript.turn(0)).frame.minY)
+        let card = app.element(AX.Transcript.Summary.section)
+        XCTAssertGreaterThan(card.frame.minY, app.element(AX.Transcript.tags).frame.minY)
+        XCTAssertLessThan(card.frame.maxY, app.element(AX.Transcript.turn(0)).frame.minY + 1)
+        // Show more sits under the overview.
+        XCTAssertGreaterThan(toggle.frame.minY, app.element(AX.Transcript.Summary.overview).frame.minY)
 
         toggle.press()
         Wait.value(toggle, equals: "Expanded")
+        Wait.label(toggle, equals: "Show less")
         Wait.label(app.waitFor(AX.Transcript.Summary.point(0)), contains: "The app labelled both voices by itself.")
         app.waitFor(AX.Transcript.Summary.point(2))
         XCTAssertFalse(app.element(AX.Transcript.Summary.point(3)).exists, "Three key points")
@@ -55,13 +63,42 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.label(owned, contains: "Try a longer recording — Karan")
         Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(1)), contains: "Check the speaker labels")
         XCTAssertFalse(app.element(AX.Transcript.Summary.actionItem(1)).label.contains("—"), "No owner, no dash")
-        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
-                   equals: "Made on your Mac. Check important details in the transcript.")
+        // Show less comes at the end of the content, after the last action item.
+        XCTAssertGreaterThan(toggle.frame.minY, app.element(AX.Transcript.Summary.actionItem(1)).frame.minY)
+        Wait.label(app.scrollTo(AX.Transcript.Summary.checkDetails), equals: "Check important details in the transcript.")
+        Wait.label(app.element(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your Mac.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.partial).exists, "A whole summary has no partial note")
 
         app.scrollTo(AX.Transcript.Summary.toggle, up: false).press()
         Wait.value(toggle, equals: "Collapsed")
         app.waitForGone(AX.Transcript.Summary.point(0))
+        app.waitForGone(AX.Transcript.Summary.checkDetails)
+
+        // Tapping the collapsed overview expands it too.
+        app.scrollTo(AX.Transcript.Summary.overview, up: false).press()
+        Wait.value(toggle, equals: "Expanded")
+        app.waitFor(AX.Transcript.Summary.point(0))
+    }
+
+    /// The provenance line is the "Summarise again with" menu: this iPhone's ready models (the fake's Apple row), none
+    /// checked for a summary made on the Mac; choosing one makes the summary again with it, and the line then names
+    /// this iPhone with the model checked.
+    @MainActor func testSummariseAgainWithFromTheProvenanceLine() {
+        let app = launch(card: Card.a, llm: "lingering")
+        let section = self.section(app)
+        Wait.value(section, equals: "ready")
+        let line = app.waitFor(AX.Transcript.Summary.madeOn)
+        Wait.label(line, equals: "Made by Apple's model on your Mac.")
+        line.press()
+        let model = app.waitFor(AX.Transcript.Summary.model(0), timeout: 5)
+        XCTAssertTrue(model.label.contains("Apple's model"), model.label)
+        XCTAssertFalse(app.element(AX.Transcript.Summary.model(1)).exists, "Only this iPhone's ready model")
+        model.press()
+        Wait.value(section, equals: "updating", timeout: 5)
+        XCTAssertTrue(app.element(AX.Transcript.Summary.overview).exists, "The summary stays while it updates")
+        // While it is made again the line is plain text: no menu to open.
+        Wait.value(section, equals: "ready", timeout: 60)
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this iPhone.")
     }
 
     /// A recording without a summary is summarised while its transcript is open: "Summarising…", then the summary,
@@ -244,14 +281,11 @@ final class SummaryFlowTests: FlowTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "The edit ended")
     }
 
-    /// Expands a ready summary made on this iPhone (the fake's has a key point) and reads where it was made.
+    /// Reads where a ready summary made on this iPhone was made: the provenance line shows collapsed too.
     @MainActor private func expectMadeOnThisIPhone(_ app: XCUIApplication, file: StaticString = #filePath,
                                                    line: UInt = #line) {
-        let toggle = app.waitFor(AX.Transcript.Summary.toggle, file: file, line: line)
-        if (toggle.value as? String) != "Expanded" { toggle.press() }
-        Wait.value(toggle, equals: "Expanded", file: file, line: line)
-        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
-                   equals: "Made by Apple's model on this iPhone. Check important details in the transcript.", file: file, line: line)
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this iPhone.",
+                   file: file, line: line)
     }
 
     /// A summary declined on another device, which this iPhone can't retry, and one from a newer version.

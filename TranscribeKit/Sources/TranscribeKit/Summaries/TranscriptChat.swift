@@ -691,22 +691,29 @@ enum ChatPrompts {
         return text
     }
 
+    /// The most decisions, and the most action items, a long transcript's instructions take from a summary (the old
+    /// stored cap, so the chat's budget is as measured before the cap was raised).
+    static let summaryItemsInChat = 8
+
     /// What a long transcript's instructions get of a ready summary: its overview, then its decisions and action
     /// items (with owners), which the two suggested questions ask about and which a keyword search finds only when
     /// someone said "decided" or "agreed" (final review). Nil when it has none of them. The summary format bounds
-    /// their size, and the session's measured instructions count them in I.
+    /// their size, each list is cut to `summaryItemsInChat` (the stored cap was raised to 20 on 2026-12-11; this keeps
+    /// the instructions as large as before for Apple's small context), and the session's measured instructions count
+    /// them in I.
     static func summaryText(_ s: RecordingSummary) -> String? {
         var parts: [String] = []
         let overview = s.overview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !overview.isEmpty { parts.append(overview) }
         let decisions = s.decisions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            .prefix(summaryItemsInChat)
         if !decisions.isEmpty { parts.append("Decisions:\n" + decisions.map { "- " + $0 }.joined(separator: "\n")) }
         let actions = s.actionItems.compactMap { item -> String? in
             let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return nil }
             let owner = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return owner.isEmpty ? "- " + text : "- \(text) (\(owner))"
-        }
+        }.prefix(summaryItemsInChat)
         if !actions.isEmpty { parts.append("Action items:\n" + actions.joined(separator: "\n")) }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }

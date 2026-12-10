@@ -39,17 +39,19 @@ struct RecordingSummaryTests {
     @Test func overviewListsAndOwnersAreLimited() {
         var s = Self.ready()
         s.overview = String(repeating: "x", count: 1_500)
-        // Blank items come first: they are dropped before the cap of 8, so no real item is lost to them.
-        s.keyPoints = ["", "  ", "\n"] + (1...10).map { "Point \($0)" } + [""]
+        // Blank items come first: they are dropped before the cap of 20 (a storage guard only; the prompts ask for no
+        // number of points since 2026-12-11), so no real item is lost to them.
+        #expect(RecordingSummary.itemsPerListLimit == 20)
+        s.keyPoints = ["", "  ", "\n"] + (1...25).map { "Point \($0)" } + [""]
         s.decisions = ["  ", String(repeating: "d", count: 400)]
         s.actionItems = [.init(text: "", owner: "Nobody"), .init(text: " \t ", owner: nil)]
-            + (1...9).map { .init(text: "Do \($0)", owner: $0 == 1 ? String(repeating: "o", count: 70) : " ") }
+            + (1...21).map { .init(text: "Do \($0)", owner: $0 == 1 ? String(repeating: "o", count: 70) : " ") }
             + [.init(text: " \n ", owner: "Nobody")]
         let l = s.limited()
         #expect(l.overview.count == RecordingSummary.overviewLimit)
-        #expect(l.keyPoints == (1...8).map { "Point \($0)" })
+        #expect(l.keyPoints == (1...20).map { "Point \($0)" })
         #expect(l.decisions == [String(repeating: "d", count: RecordingSummary.itemLimit)])
-        #expect(l.actionItems.map(\.text) == (1...8).map { "Do \($0)" })
+        #expect(l.actionItems.map(\.text) == (1...20).map { "Do \($0)" })
         #expect(l.actionItems.first?.owner == String(repeating: "o", count: RecordingSummary.ownerLimit))
         #expect(l.actionItems.dropFirst().allSatisfy { $0.owner == nil })
         #expect(!l.actionItems.contains { $0.text.isEmpty })

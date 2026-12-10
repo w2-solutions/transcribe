@@ -307,7 +307,7 @@ public struct DeviceCopy: Sendable, Equatable {
         case .waitingHigher(let info, let model, let until):
             let minutes = max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up)))
             let place = info.map(device) ?? "this \(noun)"
-            return "Waiting up to \(minutes) min for \(model) on \(place)."
+            return "Waiting up to \(SummaryCopy.waitDuration(minutes)) for \(model) on \(place) before using the next model that's ready."
         case .notOpen(let info, let model):
             let start = "\(model) on \(device(info)) will make this summary when Transcribe is open there"
             guard info.activeAt < now else { return start + "." }
@@ -336,18 +336,50 @@ public struct DeviceCopy: Sendable, Equatable {
     /// (a provider this build does not know) it reads "Made on this Mac.".
     public func summaryMadeOn(device: UUID, channel: String, selfDeviceID: UUID?, model: String? = nil,
                               label: String? = nil) -> String {
-        let place: String
-        if device == selfDeviceID {
-            place = "this \(noun)"
-        } else if let label {
-            place = label
-        } else if let other = DevicePlatform(channel: channel) {
-            place = yourOther(other)
-        } else {
-            place = "another device"
+        summaryMadeBy(device: device, channel: channel, selfDeviceID: selfDeviceID, model: model, label: label)
+            + SummaryCopy.checkDetails
+    }
+
+    /// Where a summary was made, as the provenance names it: "this Mac" for this device, else its list label when
+    /// given, "your other Mac" for another device of this kind, "your iPhone" for another kind, "another device" for a
+    /// channel this build does not know.
+    public func summaryPlace(device: UUID, channel: String, selfDeviceID: UUID?, label: String? = nil) -> String {
+        if device == selfDeviceID { return "this \(noun)" }
+        if let label { return label }
+        if let other = DevicePlatform(channel: channel) { return yourOther(other) }
+        return "another device"
+    }
+
+    /// The provenance as a sentence, for VoiceOver and the old line: "Made by qwen3:14b on this Mac.", or "Made on
+    /// this Mac." without a model (a provider this build does not know).
+    public func summaryMadeBy(device: UUID, channel: String, selfDeviceID: UUID?, model: String? = nil,
+                              label: String? = nil) -> String {
+        let place = summaryPlace(device: device, channel: channel, selfDeviceID: selfDeviceID, label: label)
+        return model.map { "Made by \($0) on \(place)." } ?? "Made on \(place)."
+    }
+
+    /// The Summary section's provenance line (Liam, 2026-12-11), shown with every ready summary, collapsed too: the
+    /// exact model and the place, "qwen3:14b · this Mac", "Apple's model · your iPhone"; "Made on your Mac" without a
+    /// model.
+    public func summaryProvenance(device: UUID, channel: String, selfDeviceID: UUID?, model: String? = nil,
+                                  label: String? = nil) -> String {
+        let place = summaryPlace(device: device, channel: channel, selfDeviceID: selfDeviceID, label: label)
+        return model.map { SummaryCopy.provenance(model: $0, place: place) } ?? "Made on \(place)"
+    }
+
+    /// A shared transcript's provenance line: the recipient's own summary as `summaryProvenance` says it; the sender's
+    /// ("Apple's model · Sam's Mac") names the sender's device kind from its channel, since the sender's device id is
+    /// never sent ("Sam's device" for a channel this build does not know).
+    public func sharedSummaryProvenance(_ by: RecordingSummary.Provenance, sender: String?,
+                                        selfDeviceID: UUID?) -> (line: String, spoken: String) {
+        let model = Self.madeByModel(by)
+        guard let sender else {
+            return (summaryProvenance(device: by.device, channel: by.channel, selfDeviceID: selfDeviceID, model: model),
+                    summaryMadeBy(device: by.device, channel: by.channel, selfDeviceID: selfDeviceID, model: model))
         }
-        let made = model.map { "Made by \($0) on \(place)." } ?? "Made on \(place)."
-        return made + SummaryCopy.checkDetails
+        let place = "\(sender)'s \(DevicePlatform(channel: by.channel)?.noun ?? "device")"
+        return (model.map { SummaryCopy.provenance(model: $0, place: place) } ?? "Made on \(place)",
+                model.map { "Made by \($0) on \(place)." } ?? "Made on \(place).")
     }
 
     /// The model a summary's `by` names, as the model list names it: "Apple's model" for Apple's (or the fake engine's),

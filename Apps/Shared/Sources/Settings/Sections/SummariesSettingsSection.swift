@@ -5,7 +5,7 @@ import TranscribeKit
 
 /// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries", `model-providers.md` §8). The Mac's tab,
 /// top to bottom: "Summarise recordings automatically"; Models, the one list across devices (`ModelListCard`) and its
-/// notes; Waiting (`WaitCard`); Summary instructions, "Default" or "Custom" with Edit… (`SummaryInstructionsSheet`);
+/// notes; "When a model isn't ready" (`WaitCard`); Summary instructions, "Default" or "Custom" with Edit… (`SummaryInstructionsSheet`);
 /// the footnote. The iPhone's root shows the switch, a Models row naming the first ready model, which opens the Models
 /// page (`ModelListPage`), a Summary instructions row ("Default" or "Custom"), which opens its page
 /// (`InstructionsPage`), and the footnote.
@@ -133,6 +133,7 @@ extension ModelListCard.Actions {
             moveToTop: { onResult(ranking.moveToTop($0)) },
             moveUp: { onResult(ranking.moveUp($0)) },
             moveDown: { onResult(ranking.moveDown($0)) },
+            move: { onResult(ranking.move($0, to: $1)) },
             remove: { onResult(ranking.remove($0)) },
             add: { onResult(ranking.add($0)) },
             openApp: { summaries?.openServerApp($0) },
@@ -151,8 +152,9 @@ extension ModelListCard.Actions {
 }
 
 /// The notes under the model list, top to bottom: "Loading your list from iCloud…" while it can't be edited, the amber
-/// "Your model list is full…" after a refused edit, the removed note, the list note, the sync-off note and, on the
-/// Mac, what a model server receives (the presentation leaves that one out on the iPhone).
+/// "Your model list is full…" after a refused edit, the list note (what the order means and how to change it), the
+/// removed note, the sync-off note and, on the Mac, what a model server receives (the presentation leaves that one out
+/// on the iPhone).
 struct ModelListNotes: View {
     let model: ModelListPresentation
     let listFull: Bool
@@ -164,10 +166,10 @@ struct ModelListNotes: View {
         if listFull {
             AmberNote(text: SummaryCopy.listFull).accessibilityIdentifier(AX.Summaries.listFull)
         }
+        SettingsFootnote(model.listNote).accessibilityIdentifier(AX.Summaries.listNote)
         if let removed = model.removedNote {
             SettingsFootnote(removed).accessibilityIdentifier(AX.Summaries.removedNote)
         }
-        SettingsFootnote(model.listNote).accessibilityIdentifier(AX.Summaries.listNote)
         if let off = model.syncOffNote {
             SettingsFootnote(off).accessibilityIdentifier(AX.Summaries.syncOffNote)
         }

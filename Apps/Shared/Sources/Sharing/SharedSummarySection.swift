@@ -11,6 +11,11 @@ import TranscribeKit
 /// recipient's own (by hand only, on-device only, whatever the automatic switch says; Liam, 2026-12-03). The sender's
 /// later summary never replaces the recipient's own: both show, the own one first.
 ///
+/// Drawn as the user's own Summary section is (`SummarySection`, redesigned 2026-12-11): a soft card, the lists with
+/// their symbols, and under each summary its provenance line ("Apple's model · this iPhone", or "qwen3:14b · Sam's
+/// Mac" for the sender's). Summarise Again here stays one item in ⋯ with no choice of model: another person's
+/// transcript is only ever given to Apple's model (`model-providers.md` §4 "Shared copies").
+///
 /// The own summary is read through a query on its `ReceivedSummary` row, so one made here or synced from another of
 /// the user's devices shows at once. Whether the copy is long enough to summarise is worked out off the main actor
 /// (the transcript is decoded there), once per copy content.
@@ -37,27 +42,36 @@ struct SharedSummarySection: View {
 
     var body: some View {
         let p = presentation
-        VStack(alignment: .leading, spacing: 8) {
-            ForEach(Array(p.blocks.enumerated()), id: \.offset) { _, block in
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(p.blocks.enumerated()), id: \.offset) { i, block in
                 switch block {
                 case .own(let summary):
-                    blockTitle(SharingCopy.yourSummary)
-                    SharedSummaryBody(summary: summary, id: AX.SharedTranscript.summaryOwn)
+                    blockTitle(SharingCopy.yourSummary, first: i == 0)
+                    SharedSummaryBody(summary: summary, id: AX.SharedTranscript.summaryOwn,
+                                      provenance: provenance(summary, sender: nil),
+                                      provenanceID: AX.SharedTranscript.summaryOwnMadeBy)
                 case .sender(let summary, let collapsed):
                     if collapsed {
+                        if i > 0 { SummaryFooterDivider() }
                         senderToggle(p.senderTitle)
                         if senderOpen {
-                            SharedSummaryBody(summary: summary, id: AX.SharedTranscript.summarySender)
+                            SharedSummaryBody(summary: summary, id: AX.SharedTranscript.summarySender,
+                                              provenance: provenance(summary, sender: senderName),
+                                              provenanceID: AX.SharedTranscript.summarySenderMadeBy)
                                 .transition(.opacity)
                         }
                     } else {
-                        blockTitle(p.senderTitle)
-                        SharedSummaryBody(summary: summary, id: AX.SharedTranscript.summarySender)
+                        blockTitle(p.senderTitle, first: i == 0)
+                        SharedSummaryBody(summary: summary, id: AX.SharedTranscript.summarySender,
+                                          provenance: provenance(summary, sender: senderName),
+                                          provenanceID: AX.SharedTranscript.summarySenderMadeBy)
                     }
                 }
             }
             if p.blocks.isEmpty {
-                blockTitle(SummaryCopy.sectionTitle)
+                blockTitle(SummaryCopy.sectionTitle, first: true)
+            } else {
+                SummaryMetaLine(text: SummaryCopy.checkDetailsLine, id: AX.SharedTranscript.summaryCheckDetails)
             }
             if let notice = p.notice {
                 noticeLine(notice)
@@ -70,20 +84,18 @@ struct SharedSummarySection: View {
                     .staticTextOnMac()
             }
             if p.canSummarise {
-                textButton(SharingCopy.summarise, id: AX.SharedTranscript.summarise) { summarise() }
+                SummaryPillButton(title: SharingCopy.summarise, systemImage: nil) { summarise() }
+                    .accessibilityIdentifier(AX.SharedTranscript.summarise)
             }
             if let onChat {
-                textButton(SummaryCopy().chatAboutThisRecording, id: AX.Transcript.Summary.chat,
-                           systemImage: "bubble.left.and.text.bubble.right", action: onChat)
+                SummaryPillButton(title: SummaryCopy().chatAboutThisRecording,
+                                  systemImage: "bubble.left.and.text.bubble.right", action: onChat)
+                    .accessibilityIdentifier(AX.Transcript.Summary.chat)
             }
-            Rectangle()
-                .fill(DS.Colour.divider)
-                .frame(height: 1)
-                .padding(.top, 6)
-                .accessibilityHidden(true)
         }
-        .padding(.top, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .summaryCard()
+        .padding(.top, 10)
+        .padding(.bottom, 6)
         .overlay(alignment: .topLeading) {
             // UI tests: the eligibility check has finished, so Summarise shows now if it ever will.
             if env.config.uiTesting, eligibility != nil {
@@ -175,38 +187,33 @@ struct SharedSummarySection: View {
 
     // MARK: Pieces
 
-    private func blockTitle(_ text: String) -> some View {
-        Text(text)
-            .font(DS.Typo.subheadline.weight(.semibold))
-            .foregroundStyle(DS.Colour.ink)
-            .frame(minHeight: 28)
-            .accessibilityAddTraits(.isHeader)
-            .staticTextOnMac()
+    /// The provenance line under a summary: the recipient's own names this device or their other one; the sender's
+    /// names the sender's device kind.
+    private func provenance(_ summary: RecordingSummary, sender: String?) -> (line: String, spoken: String) {
+        env.copy.sharedSummaryProvenance(summary.by, sender: sender, selfDeviceID: env.summaries?.deviceID)
     }
 
-    /// "Sam's summary" under the recipient's own: a button that opens and closes it.
-    private func senderToggle(_ title: String) -> some View {
-        Button {
-            withAnimation(reduceMotion ? nil : .snappy) { senderOpen.toggle() }
-        } label: {
-            HStack(spacing: 8) {
-                Text(title)
-                    .font(DS.Typo.subheadline.weight(.semibold))
-                    .foregroundStyle(DS.Colour.ink)
-                Image(systemName: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .rotationEffect(.degrees(senderOpen ? 180 : 0))
-                    .accessibilityHidden(true)
-                Spacer(minLength: 0)
-            }
-            .frame(minHeight: 28)
-            .phoneHitHeight(drawn: 28)
-            .contentShape(Rectangle())
+    /// A block's title: the card's header for the first (with the section's symbol), a title under a hairline after.
+    @ViewBuilder
+    private func blockTitle(_ text: String, first: Bool) -> some View {
+        if first {
+            SummaryCardHeader(title: text) { EmptyView() }
+        } else {
+            SummaryFooterDivider()
+            Text(text)
+                .font(DS.Typo.subheadline.weight(.semibold))
+                .foregroundStyle(DS.Colour.ink)
+                .frame(minHeight: 22)
+                .accessibilityAddTraits(.isHeader)
+                .staticTextOnMac()
         }
-        .buttonStyle(.plain)
-        .padding(.top, 6)
-        .accessibilityLabel(title)
+    }
+
+    /// "Sam's summary" under the recipient's own: the same full-width control as Show more, which opens and closes it.
+    private func senderToggle(_ title: String) -> some View {
+        SummaryDisclosureButton(title: title, expanded: senderOpen) {
+            withAnimation(reduceMotion ? nil : .snappy) { senderOpen.toggle() }
+        }
         .accessibilityValue(senderOpen ? SummaryCopy.expanded : SummaryCopy.collapsed)
         .accessibilityIdentifier(AX.SharedTranscript.summarySenderToggle)
     }
@@ -227,21 +234,6 @@ struct SharedSummarySection: View {
                 .staticTextOnMac()
         }
     }
-
-    private func textButton(_ title: String, id: String, systemImage: String? = nil,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Group {
-                if let systemImage { Label(title, systemImage: systemImage) } else { Text(title) }
-            }
-            .font(DS.Typo.meta.weight(.semibold))
-            .foregroundStyle(DS.Colour.ink)
-            .phoneHitHeight(drawn: 20)
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 2)
-        .accessibilityIdentifier(id)
-    }
 }
 
 private extension SharedSummaryPresentation {
@@ -256,68 +248,33 @@ private extension SharedSummaryPresentation {
     }
 }
 
-/// One summary as text: the overview, then key points, decisions and action items, as the user's own Summary section
-/// draws them (`SummarySection`), the overview under `id` (its label is the overview).
+/// One summary: the overview as the lead paragraph, then its labelled lists, as the user's own Summary section draws
+/// them (`SummaryLists`), the overview under `id` (its label is the overview), then its provenance line under
+/// `provenanceID` (label "Made by Apple's model on this iPhone.").
 struct SharedSummaryBody: View {
     let summary: RecordingSummary
     let id: String
+    var provenance: (line: String, spoken: String)?
+    var provenanceID: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 12) {
             let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
             if !overview.isEmpty {
-                Text(overview)
-                    .font(DS.Typo.cardBody)
-                    .lineSpacing(3)
-                    .foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                SummaryOverviewText(text: overview, lineLimit: nil, fades: false)
                     .textSelection(.enabled)
                     .accessibilityLabel(overview)
                     .accessibilityIdentifier(id)
                     .staticTextOnMac()
             }
-            list(SummaryCopy.keyPoints, items: summary.keyPoints.map { AttributedString($0) })
-            list(SummaryCopy.decisions, items: summary.decisions.map { AttributedString($0) })
-            list(SummaryCopy.actionItems, items: summary.actionItems.map(Self.actionItem))
-        }
-    }
-
-    private static func actionItem(_ item: RecordingSummary.ActionItem) -> AttributedString {
-        var text = AttributedString(item.text)
-        let owner = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !owner.isEmpty {
-            var who = AttributedString(SummaryCopy.owner(owner))
-            who.foregroundColor = DS.Colour.secondary
-            text += who
-        }
-        return text
-    }
-
-    @ViewBuilder
-    private func list(_ heading: String, items: [AttributedString]) -> some View {
-        let shown = items.filter { !String($0.characters).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if !shown.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(heading)
-                    .font(DS.Typo.meta.weight(.semibold))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(verbatim: "•")
-                            .foregroundStyle(DS.Colour.secondary)
-                            .accessibilityHidden(true)
-                        Text(item)
-                            .foregroundStyle(DS.Colour.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .textSelection(.enabled)
-                    }
-                    .font(DS.Typo.cardBody)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel(Text(item))
-                }
+            SummaryLists(summary: summary)
+            if let provenance {
+                SummaryProvenanceLabel(text: provenance.line, isMenu: false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(provenance.spoken)
+                    .optionalAccessibilityIdentifier(provenanceID)
+                    .staticTextOnMac()
             }
-            .padding(.top, 4)
         }
     }
 }

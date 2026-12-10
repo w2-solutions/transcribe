@@ -202,14 +202,21 @@ enum AX {
             /// Mac Debug builds only: the section's slug again, on a 1 pt static text inside it. macOS publishes no value
             /// for a group, so `section`'s value is empty there (F2, 2026-12-04); Mac UI tests read this instead.
             static let state = "transcript.summary.state"
-            /// The header button (only when the summary can expand); value "Collapsed" or "Expanded".
+            /// Show more under a collapsed summary, Show less at the end of an expanded one (only when it can expand);
+            /// value "Collapsed" or "Expanded".
             static let toggle = "transcript.summary.toggle"
             static let overview = "transcript.summary.overview"
             /// The status line, or the header's status: label = its text, value = its slug.
             static let status = "transcript.summary.status"
             /// Try Again or Summarise.
             static let action = "transcript.summary.action"
+            /// The provenance line ("qwen3:14b · this Mac"), a menu "Summarise again with" while this device has a ready
+            /// model; label "Made by qwen3:14b on this Mac.".
             static let madeOn = "transcript.summary.madeOn"
+            /// The provenance menu's models, in list order.
+            static func model(_ i: Int) -> String { "transcript.summary.model.\(i)" }
+            /// "Check important details in the transcript." (with the summary shown whole).
+            static let checkDetails = "transcript.summary.checkDetails"
             static let partial = "transcript.summary.partial"
             static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
             static func decision(_ i: Int) -> String { "transcript.summary.decision.\(i)" }
@@ -237,6 +244,10 @@ enum AX {
             static let hideFillers = "transcript.menu.hideFillers"
             /// ⋯ Summarise again (this device can make the summary, and it is not being made now).
             static let summariseAgain = "transcript.menu.summariseAgain"
+            /// ⋯ "Summarise again with", the submenu shown instead of `summariseAgain` with two ready models or more,
+            /// and its models in list order.
+            static let summariseAgainWith = "transcript.menu.summariseAgainWith"
+            static func summariseWith(_ i: Int) -> String { "transcript.menu.summariseWith.\(i)" }
             /// ⋯ Chat about this recording (the ready layout with turns).
             static let chat = "transcript.menu.chat"
         }
@@ -550,6 +561,11 @@ enum AX {
         static let summarySender = "sharedTranscript.summary.sender"
         /// The sender's summary's header ("Sam's summary"), a button that opens and closes it below the own one.
         static let summarySenderToggle = "sharedTranscript.summary.senderToggle"
+        /// The provenance line under the recipient's own summary, and under the sender's (label "Made by … on …").
+        static let summaryOwnMadeBy = "sharedTranscript.summary.own.madeBy"
+        static let summarySenderMadeBy = "sharedTranscript.summary.sender.madeBy"
+        /// "Check important details in the transcript." at the end of the summaries.
+        static let summaryCheckDetails = "sharedTranscript.summary.checkDetails"
         /// The quiet line when there is no summary to read, or why Summarise is not offered (value: its slug,
         /// `SharedSummaryPresentation.Notice`: "pending", "noSummary", "syncPaused", …).
         static let summariseNote = "sharedTranscript.summariseNote"
@@ -580,17 +596,15 @@ enum AX {
         static let footnote = "settings.summaries.footnote"
         // The model list card (`model-providers.md` §8). `i` is the row's 0-based place in the list.
         static let models = "settings.summaries.models"
-        /// A row: label = its title and subtitle, value = its status.
+        /// A row: label = its title ("1. qwen3:14b") and subtitle, value = its status. On the Mac, dragging it reorders.
         static func modelRow(_ i: Int) -> String { "settings.summaries.modelRow.\(i)" }
+        /// A row's grip (the Mac; hidden from VoiceOver, which moves rows with the row's actions).
+        static func modelGrip(_ i: Int) -> String { "settings.summaries.modelGrip.\(i)" }
         static func modelMenu(_ i: Int) -> String { "settings.summaries.modelMenu.\(i)" }
         static func moveTop(_ i: Int) -> String { "settings.summaries.moveTop.\(i)" }
         static func moveUp(_ i: Int) -> String { "settings.summaries.moveUp.\(i)" }
         static func moveDown(_ i: Int) -> String { "settings.summaries.moveDown.\(i)" }
         static func remove(_ i: Int) -> String { "settings.summaries.remove.\(i)" }
-        /// The iPhone's swipe action Remove on a row of the Models page.
-        static func removeSwipe(_ i: Int) -> String { "settings.summaries.removeSwipe.\(i)" }
-        /// The iPhone Models page's Edit (shows the reorder handles).
-        static let editList = "settings.summaries.editList"
         /// The row menu's "Open {App} When Needed".
         static func openWhenNeeded(_ i: Int) -> String { "settings.summaries.openWhenNeeded.\(i)" }
         /// A row's trailing "Open {App}".
@@ -616,9 +630,13 @@ enum AX {
         static let listFull = "settings.summaries.listFull"
         /// The Mac's row order for the UI tests (`macStateProbe`): "key on device; …", top first.
         static let order = "settings.summaries.order"
-        // The wait (D10).
+        // The wait (D10): "If a preferred model isn't ready", its menu items (`WaitChoice.id`: useNext, 5, 15, 30, 60,
+        // custom), the custom minutes field, its hint and the footnote.
+        static let waitChoice = "settings.summaries.waitChoice"
+        static func waitOption(_ id: String) -> String { "settings.summaries.waitOption.\(id)" }
         static let waitMinutes = "settings.summaries.waitMinutes"
         static let waitHint = "settings.summaries.waitHint"
+        static let waitFootnote = "settings.summaries.waitFootnote"
         /// The iPhone's Done above the number pad.
         static let waitDone = "settings.summaries.waitDone"
         // The summary instructions (D25): the row (on the iPhone it opens the page), the Mac's sheet and the editor.

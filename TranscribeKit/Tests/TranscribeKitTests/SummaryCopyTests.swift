@@ -150,7 +150,7 @@ import TranscribeCore
 
     /// The model list card's wording (`model-providers.md` §8), exactly as specified.
     @Test func modelListStrings() {
-        #expect(SummaryCopy.rowTitle(1, model: "qwen3:14b") == "1  qwen3:14b")
+        #expect(SummaryCopy.rowTitle(1, model: "qwen3:14b") == "1. qwen3:14b")
         #expect(SummaryCopy.rowSubtitle(device: "MacBook Pro", status: "Ready") == "on MacBook Pro · Ready")
         #expect(SummaryCopy.modelOnDevice("qwen3:14b", device: "this Mac") == "qwen3:14b on this Mac")
         #expect([Self.mac.moveToTop, Self.mac.moveUp, Self.mac.moveDown, Self.mac.removeFromList]
@@ -173,15 +173,27 @@ import TranscribeCore
         #expect(SummaryCopy.listFull == "Your model list is full. Remove a model first.")
         #expect(SummaryCopy.removedNote
                 == "Removed models aren't added again by themselves. Use Add Model to bring one back.")
-        #expect(Self.mac.listNote
-                == "Summaries use the first model in this list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. New models on your devices are added at the bottom.")
+        #expect(Self.mac.listNote(reorderable: true)
+                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. Drag to change the order; new models are added at the bottom.")
+        #expect(Self.mac.listNote(reorderable: false)
+                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. New models are added at the bottom.")
         #expect(Self.mac.syncOffNote == "Sync with iCloud is off, so only this Mac's models are listed.")
         #expect(SummaryCopy.serverNote
                 == "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on.")
-        #expect(SummaryCopy.waitRow == "Wait for a model higher up" && SummaryCopy.minutesUnit == "min")
-        #expect(SummaryCopy.waitFootnote
-                == "When a model higher in the list isn't ready, summaries wait this long for it before using the next one. 0 uses whatever is ready now.")
-        #expect(SummaryCopy.waitHint == "Enter a whole number of minutes, 0 to 1440.")
+        #expect(SummaryCopy.waitingHeader == "When a model isn't ready")
+        #expect(SummaryCopy.waitRow == "If a preferred model isn't ready")
+        #expect(SummaryCopy.waitUseNext == "Use the next one" && SummaryCopy.waitUpTo(30) == "Wait up to 30 minutes")
+        #expect(SummaryCopy.waitCustomItem == "Custom…" && SummaryCopy.waitCustomValue == "Custom")
+        #expect(SummaryCopy.waitCustomLead == "Wait up to" && SummaryCopy.waitFieldLabel == "Minutes to wait")
+        #expect(SummaryCopy.minutesUnit(1) == "minute" && SummaryCopy.minutesUnit(20) == "minutes"
+                && SummaryCopy.minutesUnit(nil) == "minutes")
+        #expect([1, 20, 59, 60, 90, 120, 1440].map(SummaryCopy.waitDuration)
+                == ["1 minute", "20 minutes", "59 minutes", "1 hour", "90 minutes", "2 hours", "24 hours"])
+        #expect(SummaryCopy.waitFootnoteNow
+                == "Summaries are made straight away by the first model in your list that's ready.")
+        #expect(SummaryCopy.waitFootnote(15)
+                == "If a model higher in your list isn't ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+        #expect(SummaryCopy.waitHint == "Enter a whole number of minutes, 1 to 1440.")
         #expect(SummaryCopy.instructionsRow == "What to put in a summary")
         #expect(SummaryCopy.instructionsDefault == "Default" && SummaryCopy.instructionsCustom == "Custom")
         #expect(Self.mac.editInstructions == "Edit…")
@@ -215,7 +227,7 @@ import TranscribeCore
             texts += SummaryHold.allCases.map(c.hold)
             texts += LanguageUnavailableReason.allCases.map(c.notHere)
             texts += LanguageUnavailableReason.allCases.map { c.chatUnavailable($0) }
-            texts += [c.chatNeedsModel, c.listNote, c.syncOffNote, c.emptyList]
+            texts += [c.chatNeedsModel, c.listNote(reorderable: true), c.syncOffNote, c.emptyList]
             for text in texts { #expect(!text.contains("end-to-end"), "\(text)") }
         }
     }

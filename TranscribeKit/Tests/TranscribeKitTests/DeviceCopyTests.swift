@@ -707,9 +707,12 @@ extension DeviceCopyTests {
                 == "Your iPhone is making this summary.")
         #expect(phone.summaryWait(.working(book, model: nil), now: n) == "MacBook Pro is making this summary.")
         #expect(mac.summaryWait(.waitingHigher(nil, model: "qwen3:14b", until: n.addingTimeInterval(9 * 60 + 1)), now: n)
-                == "Waiting up to 10 min for qwen3:14b on this Mac.")
+                == "Waiting up to 10 minutes for qwen3:14b on this Mac before using the next model that's ready.")
         #expect(phone.summaryWait(.waitingHigher(book, model: "qwen3:14b", until: n.addingTimeInterval(30)), now: n)
-                == "Waiting up to 1 min for qwen3:14b on MacBook Pro.")
+                == "Waiting up to 1 minute for qwen3:14b on MacBook Pro before using the next model that's ready.")
+        #expect(phone.summaryWait(.waitingHigher(book, model: "qwen3:14b", until: n.addingTimeInterval(59 * 60 + 1)),
+                                  now: n)
+                == "Waiting up to 1 hour for qwen3:14b on MacBook Pro before using the next model that's ready.")
         #expect(phone.summaryWait(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple's model"), now: n, locale: Self.en)
                 == "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
         #expect(phone.summaryWait(.notOpen(Self.info(.iPhone, ago: 26 * 3600), model: "Apple's model"), now: n,

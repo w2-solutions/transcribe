@@ -5,13 +5,15 @@ import XCTest
 /// three other devices in the list: the list at rev 3 is qwen3:14b on the MacBook Pro, then Apple's model there, on the
 /// other iPhone (Apple Intelligence off) and on the Mac (an older version, seen yesterday), and this iPhone's Apple
 /// model is added at the bottom; gemma3:12b on the MacBook Pro is removed; the instructions are custom. Rows are
-/// `settings.summaries.modelRow.<i>`, 0-based, top first; a row's label is its title and subtitle.
+/// `settings.summaries.modelRow.<i>`, 0-based, top first; a row's label is its title ("1. qwen3:14b") and subtitle. The
+/// reorder handles show without an Edit button; each row's ⋯ menu moves and removes it.
 final class ModelListFlowTests: FlowTestCase {
     /// The seeded custom instructions (`Seeds.modelsCustomPrompt`).
     static let customPrompt = "Keep it short. Put the action items first, each with who will do it."
     /// `SummaryPrompts.defaultGuidance`.
     static let defaultPrompt = "Give a title of at most 6 words, an overview of two to four sentences, the main points "
-        + "(at most 7, most important first), what was decided, and the action items with the person who will do each one."
+        + "(as many as the conversation needs, most important first), what was decided, and the action items with the "
+        + "person who will do each one."
 
     @MainActor private func launchSettings(seed: String = "library", sync: String? = "modelsAcrossDevices")
         -> XCUIApplication {
@@ -20,7 +22,7 @@ final class ModelListFlowTests: FlowTestCase {
         return app
     }
 
-    /// A button by its identifier, else by its title: a swipe action's and a keyboard toolbar's buttons may not carry
+    /// A button by its identifier, else by its title: a menu item's and a keyboard toolbar's buttons may not carry
     /// their identifiers into the tree.
     @MainActor private func control(_ app: XCUIApplication, _ id: String, title: String,
                                     file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
@@ -40,52 +42,54 @@ final class ModelListFlowTests: FlowTestCase {
     }
 
     /// The root's Models row names the first ready model anywhere; the page lists every device's rows in the list's
-    /// order, with their devices and statuses, the notes (no server note on the iPhone) and Waiting.
+    /// order, with their devices and statuses and the reorder handles (no Edit needed), the notes (no server note on the
+    /// iPhone) and "When a model isn't ready" (Use the next one).
     @MainActor func testTheModelsRowOpensTheListOfEveryDevice() {
         let app = launchSettings()
         Wait.label(app.scrollTo(AX.Summaries.model), contains: "qwen3:14b on MacBook Pro")
         openModels(app)
-        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1  qwen3:14b")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. qwen3:14b")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro · Ready")
-        Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2  Apple's model")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. Apple's model")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).firstMatch
+            .waitForExistence(timeout: 5), "The reorder handles show without Edit")
         Wait.label(app.waitFor(AX.Summaries.modelRow(2)), contains: "on your other iPhone · Apple Intelligence is off")
         Wait.label(app.waitFor(AX.Summaries.modelRow(3)), contains: "on your Mac · Not open now")
         Wait.label(app.scrollTo(AX.Summaries.modelRow(4)), contains: "on this iPhone · Ready")
         app.scrollTo(AX.Summaries.removedNote)
         Wait.label(app.scrollTo(AX.Summaries.listNote), contains: "Chat uses the first one that's ready on this iPhone.")
+        Wait.label(app.element(AX.Summaries.listNote), contains: "Drag to change the order")
         XCTAssertFalse(app.element(AX.Summaries.serverNote).exists, "No model servers on the iPhone")
         XCTAssertFalse(app.element(AX.Summaries.syncOffNote).exists, "Sync is on")
-        Wait.value(app.scrollTo(AX.Summaries.waitMinutes), equals: "0")
+        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), equals: Self.waitNow)
+        XCTAssertFalse(app.element(AX.Summaries.waitMinutes).exists, "No minutes field until Custom")
     }
 
-    /// Edit shows the reorder handles; dragging the second row above the first moves it to the top in one edit, and
-    /// the root's Models row follows.
-    @MainActor func testEditDragsARowToTheTop() {
+    /// The reorder handles show as soon as the page opens; dragging the second row above the first moves it to the top
+    /// in one edit, and the root's Models row follows.
+    @MainActor func testDragARowToTheTop() {
         let app = launchSettings()
         openModels(app)
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "qwen3:14b")
-        app.waitFor(AX.Summaries.editList).press()
         let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))
-        XCTAssertTrue(handles.element(boundBy: 1).waitForExistence(timeout: 5), "Edit shows the reorder handles")
+        XCTAssertTrue(handles.element(boundBy: 1).waitForExistence(timeout: 5), "The reorder handles show")
         handles.element(boundBy: 1).press(forDuration: 0.6, thenDragTo: handles.element(boundBy: 0))
-        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1  Apple's model")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro")
-        Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2  qwen3:14b")
-        app.waitFor(AX.Summaries.editList).press()   // Done
+        Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
         app.goBack()
         Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple's model on MacBook Pro")
     }
 
-    /// A swipe removes a row and the notes say how to bring it back; the toolbar's Add Model lists it (beside the
-    /// seeded removed gemma3:12b) and brings it back at the bottom.
-    @MainActor func testSwipeRemovesAndAddModelBringsItBack() {
+    /// The row's ⋯ menu removes it and the notes say how to bring it back; the toolbar's Add Model lists it (beside
+    /// the seeded removed gemma3:12b) and brings it back at the bottom.
+    @MainActor func testTheRowMenuRemovesAndAddModelBringsItBack() {
         let app = launchSettings()
         openModels(app)
-        let top = app.waitFor(AX.Summaries.modelRow(0))
-        Wait.label(top, contains: "qwen3:14b")
-        top.swipeLeft()
-        control(app, AX.Summaries.removeSwipe(0), title: "Remove").press()
-        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1  Apple's model")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "qwen3:14b")
+        app.waitFor(AX.Summaries.modelMenu(0)).press()
+        control(app, AX.Summaries.remove(0), title: "Remove from list").press()
+        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
         app.scrollTo(AX.Summaries.removedNote)
 
         app.waitFor(AX.Summaries.addModel).press()
@@ -94,26 +98,45 @@ final class ModelListFlowTests: FlowTestCase {
         let qwen = app.buttons["qwen3:14b on MacBook Pro"].firstMatch
         XCTAssertTrue(qwen.waitForExistence(timeout: 5), "Add Model offers the removed row")
         qwen.press()
-        Wait.label(app.scrollTo(AX.Summaries.modelRow(4)), contains: "5  qwen3:14b")
+        Wait.label(app.scrollTo(AX.Summaries.modelRow(4)), contains: "5. qwen3:14b")
     }
 
-    /// "Wait for a model higher up": an entry over 1440 shows the amber hint once the entry ends (Done above the
-    /// number pad) and is not saved; a good one is saved and the hint goes.
-    @MainActor func testTheWaitHint() {
+    /// "If a preferred model isn't ready": a preset is saved at once and the footnote follows; Custom… shows the
+    /// minutes field with the keyboard, where an entry over 1440 shows the amber hint once the entry ends (Done above
+    /// the number pad) and is not saved, and a good one is; Use the next one takes the field away again.
+    @MainActor func testTheWaitChoice() {
         let app = launchSettings()
         openModels(app)
-        let field = app.scrollTo(AX.Summaries.waitMinutes)
-        field.press()
-        field.typeText(XCUIKeyboardKey.delete.rawValue + "2000")
+        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), equals: Self.waitNow)
+
+        app.scrollTo(AX.Summaries.waitChoice).press()
+        control(app, AX.Summaries.waitOption("30"), title: "Wait up to 30 minutes").press()
+        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), contains: "summaries wait up to 30 minutes for it")
+
+        app.scrollTo(AX.Summaries.waitChoice).press()
+        control(app, AX.Summaries.waitOption("custom"), title: "Custom…").press()
+        let field = app.waitFor(AX.Summaries.waitMinutes)
+        if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.press() }
+        field.typeText("2000")
         control(app, AX.Summaries.waitDone, title: "Done").press()
-        Wait.label(app.scrollTo(AX.Summaries.waitHint), equals: "Enter a whole number of minutes, 0 to 1440.")
+        Wait.label(app.scrollTo(AX.Summaries.waitHint), equals: "Enter a whole number of minutes, 1 to 1440.")
+        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), contains: "summaries wait up to 30 minutes for it")
 
         field.press()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "15")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "20")
         control(app, AX.Summaries.waitDone, title: "Done").press()
         app.waitForGone(AX.Summaries.waitHint)
-        Wait.value(field, equals: "15")
+        Wait.value(field, equals: "20")
+        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), contains: "summaries wait up to 20 minutes for it")
+
+        app.scrollTo(AX.Summaries.waitChoice).press()
+        control(app, AX.Summaries.waitOption("useNext"), title: "Use the next one").press()
+        app.waitForGone(AX.Summaries.waitMinutes)
+        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), equals: Self.waitNow)
     }
+
+    /// The wait's footnote while summaries don't wait.
+    static let waitNow = "Summaries are made straight away by the first model in your list that's ready."
 
     /// Summary instructions: the root's row reads Custom; its page starts with the custom text and Save disabled;
     /// Reset to default fills in the default, Save stores it and goes back, and the row reads Default.

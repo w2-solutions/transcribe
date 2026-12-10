@@ -12,7 +12,11 @@ public struct ModelListPresentation: Sendable, Equatable {
         public var id: String { ref.string }
         /// 0-based place in the list (the accessibility ids use it).
         public var index: Int
-        /// "1  qwen3:14b".
+        /// 1-based place in the list: the row's badge (the first one drawn strongest).
+        public var rank: Int
+        /// The model as the list names it: "qwen3:14b", "Apple's model".
+        public var model: String
+        /// The rank and the model as one string, what VoiceOver reads first: "1. qwen3:14b".
         public var title: String
         /// The device as the list names it (D19): "this Mac", "MacBook Pro", "your iPhone".
         public var device: String
@@ -84,6 +88,9 @@ public struct ModelListPresentation: Sendable, Equatable {
     public var addNothing: String?
     /// Edits can be made now (D3a). While false the menus are disabled.
     public var canEdit: Bool
+    /// The rows can be dragged into another order: edits can be made and there are two rows or more. The grips show
+    /// and the drag works only then.
+    public var canReorder: Bool
     /// "Loading your list from iCloud…" while sync is on and the list can't be edited yet.
     public var loadingNote: String?
     /// The one row of an empty list.
@@ -170,7 +177,8 @@ public struct ModelListPresentation: Sendable, Equatable {
                 whenNeeded = a
                 if row.status == .notRunning, !i.runningApps.contains(k) { openApp = a }
             }
-            rows.append(Row(ref: row.ref, index: n, title: SummaryCopy.rowTitle(n + 1, model: row.displayModel),
+            rows.append(Row(ref: row.ref, index: n, rank: n + 1, model: row.displayModel,
+                            title: SummaryCopy.rowTitle(n + 1, model: row.displayModel),
                             device: device, status: status,
                             subtitle: SummaryCopy.rowSubtitle(device: device, status: status),
                             isThisDevice: row.isThisDevice,
@@ -210,10 +218,11 @@ public struct ModelListPresentation: Sendable, Equatable {
         return ModelListPresentation(
             rows: rows, removed: removed, found: found, apps: apps, addServer: addServer, foundTitle: copy.foundHere,
             addNothing: nothing ? SummaryCopy.addedByThemselves : nil, canEdit: i.canEdit,
+            canReorder: i.canEdit && visible.count >= 2,
             loadingNote: !i.canEdit && i.syncOn ? SummaryCopy.listLoading : nil,
             emptyText: visible.isEmpty ? copy.emptyList : nil,
             removedNote: i.list.hidden.isEmpty ? nil : SummaryCopy.removedNote,
-            listNote: copy.listNote,
+            listNote: copy.listNote(reorderable: visible.count >= 2),
             syncOffNote: i.syncOn ? nil : copy.syncOffNote,
             serverNote: i.platform == .mac ? SummaryCopy.serverNote : nil,
             appleOnly: visible.isEmpty ? i.appleIneligible : visible.allSatisfy { $0.ref.key == .apple },
@@ -221,7 +230,7 @@ public struct ModelListPresentation: Sendable, Equatable {
             order: rows.map { "\($0.ref.key.raw) on \($0.device)" }.joined(separator: "; "))
     }
 
-    /// The iPhone's drag in Edit, as `List.onMove` reports it (the offsets moved, and the place in the list before the
+    /// The iPhone's drag, as `List.onMove` reports it (the offsets moved, and the place in the list before the
     /// move where they go): the row moved and its new 0-based place, or nil when nothing moves. One row is dragged at a
     /// time; a drop on its own place, or right below it, leaves it where it is.
     public static func moveTarget(from source: IndexSet, to destination: Int, count: Int) -> (row: Int, place: Int)? {
@@ -282,15 +291,82 @@ public struct ModelListPresentation: Sendable, Equatable {
     }
 }
 
-/// The wait field ("Wait for a model higher up", D10): what was typed, read as minutes.
+/// "If a preferred model isn't ready" (D10, `model-providers-ui.md` "The wait"): the menu's choices over the stored
+/// minutes (`ModelRanking.waitMinutes`, 0 to 1,440, 0 = don't wait), the row's value and the footnote. A stored value
+/// that is not a preset reads as Custom, with the minutes in the field under it.
+public enum WaitChoice: Hashable, Sendable, Identifiable {
+    /// "Use the next one": 0 minutes, the default.
+    case useNext
+    /// "Wait up to 15 minutes": one of `presets`.
+    case upTo(Int)
+    /// "Custom…": the minutes field.
+    case custom
+
+    /// The presets, in minutes.
+    public static let presets = [5, 15, 30, 60]
+    /// The menu's items, top first.
+    public static let all: [WaitChoice] = [.useNext] + presets.map { .upTo($0) } + [.custom]
+
+    /// The choice that shows a stored wait.
+    public init(minutes: Int) {
+        if minutes <= 0 { self = .useNext } else if Self.presets.contains(minutes) { self = .upTo(minutes) } else {
+            self = .custom
+        }
+    }
+
+    /// The accessibility id's part: "useNext", "15", "custom".
+    public var id: String {
+        switch self {
+        case .useNext: "useNext"
+        case .upTo(let n): String(n)
+        case .custom: "custom"
+        }
+    }
+
+    /// The menu item: "Use the next one", "Wait up to 1 hour", "Custom…".
+    public var title: String {
+        switch self {
+        case .useNext: SummaryCopy.waitUseNext
+        case .upTo(let n): SummaryCopy.waitUpTo(n)
+        case .custom: SummaryCopy.waitCustomItem
+        }
+    }
+
+    /// The row's value while this choice shows: as its menu item, but "Custom" with no ellipsis.
+    public var value: String { self == .custom ? SummaryCopy.waitCustomValue : title }
+
+    /// What choosing it stores; nil for Custom, which stores what is typed in the field.
+    public var minutes: Int? {
+        switch self {
+        case .useNext: 0
+        case .upTo(let n): n
+        case .custom: nil
+        }
+    }
+
+    /// The footnote for a stored wait: what happens when a model higher in the list isn't ready.
+    public static func footnote(minutes: Int) -> String {
+        minutes <= 0 ? SummaryCopy.waitFootnoteNow : SummaryCopy.waitFootnote(minutes)
+    }
+
+    /// What the minutes field shows: a stored custom wait, else nothing (the field's prompt shows an example), so
+    /// choosing Custom over a preset starts from an empty field, and leaving it empty keeps the preset.
+    public static func fieldText(minutes: Int) -> String { WaitChoice(minutes: minutes) == .custom ? String(minutes) : "" }
+}
+
+/// The custom wait's field ("Wait up to [ 20 ] minutes", D10): what was typed, read as minutes.
 public enum WaitEntry {
-    /// A whole number of minutes from 0 to 1,440, spaces around it allowed; nil for anything else (the amber hint).
+    /// A whole number of minutes from 1 to 1,440, spaces around it allowed; nil for anything else (the amber hint). 0
+    /// is not taken here: "Use the next one" is how not to wait.
     public static func minutes(_ text: String) -> Int? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, t.count <= 5, t.allSatisfy({ $0.isASCII && $0.isNumber }), let n = Int(t),
-              (0...ModelRowCodec.maxWaitMinutes).contains(n) else { return nil }
+              (1...ModelRowCodec.maxWaitMinutes).contains(n) else { return nil }
         return n
     }
+
+    /// The word after the field: "minute" for 1, else "minutes" (also while the entry can't be read).
+    public static func unit(_ text: String) -> String { SummaryCopy.minutesUnit(minutes(text)) }
 }
 
 /// The summary instructions editor (D25): its counter, its hint and whether Save can be pressed.

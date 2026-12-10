@@ -16,6 +16,22 @@ public struct SummaryAskedDecline: Equatable, Sendable {
     }
 }
 
+/// "Summarise again with" a model that was not ready when the job was picked (`SummaryJobs.summariseNow(_:with:)`):
+/// the job ended without using any other model, since the user chose this one. The Summary section names the model
+/// ("qwen3:14b isn't ready. Pick another model or try again.") only while the summary on screen is the one it was asked
+/// over (`over`, nil when there was no ready summary), like `SummaryAskedDecline`.
+public struct SummaryPinMiss: Equatable, Sendable {
+    /// The row the user chose (Try Again asks for it again).
+    public var row: RowRef
+    /// The model as the list names it ("qwen3:14b", "Apple's model").
+    public var model: String
+    public var over: RecordingSummary.Provenance?
+
+    public init(row: RowRef, model: String, over: RecordingSummary.Provenance?) {
+        self.row = row; self.model = model; self.over = over
+    }
+}
+
 /// Makes, remakes, holds and reports the summaries of this device's library (`summaries-engine.md` "Decisions: the
 /// jobs"). Owned by `AppEnvironment`, modelled on `AudioSync`: the backlog is derived from the store on every pass and
 /// never stored, one job runs at a time, and it runs with sync off. It never takes the processing coordinator's
@@ -33,6 +49,14 @@ public final class SummaryJobs {
     /// view shows the failure line under that summary only). Cleared by the next request for it and by a summary
     /// written here; one that arrives through sync is told apart by `SummaryAskedDecline.over`.
     public internal(set) var askedDeclined: [UUID: SummaryAskedDecline] = [:]
+    /// Summarise again with a chosen model whose row was not ready when its job was picked (nothing else ran). Cleared
+    /// by the next request for the recording and by a summary written here.
+    public internal(set) var pinMissed: [UUID: SummaryPinMiss] = [:]
+    /// The model the last request by hand for a recording chose ("Summarise again with"), kept after its job ends so
+    /// that Try again on its failure or decline asks for that model again (`SummarySectionModel.make`'s `lastPin`).
+    /// Replaced by the next request (nil when unpinned), cleared by a summary written here and by an automatic job
+    /// starting for the recording (whose failure is then the one shown).
+    public internal(set) var lastPinned: [UUID: RowRef] = [:]
     /// What this device can do about summaries now, as V9 devices read it in its `Device` record (`summarizer`, §4 "The
     /// legacy Device fields"): from this device's rows in the list and the switch (`legacyState`).
     public internal(set) var localCapability: SummarizerState = .unsupported
@@ -108,6 +132,14 @@ public final class SummaryJobs {
     @ObservationIgnored var launchedAt = Date.distantPast
     /// Summarise Again / Summarise / Try Again, oldest first.
     @ObservationIgnored var asked: [UUID] = []
+    /// The row a request in `asked` must run on ("Summarise again with"): that row of this device only, never another
+    /// (`nextJob`). No entry: the list's order, as before.
+    @ObservationIgnored var pinned: [UUID: RowRef] = [:]
+    /// Each request by hand's stamp (`summariseNow`): a job removes its request from the line when it ends only while
+    /// the stamp it was chosen with is still the recording's, so a request made while it ran stays queued, with its
+    /// own model.
+    @ObservationIgnored var askedStamp: [UUID: Int] = [:]
+    @ObservationIgnored var nextAskedStamp = 0
     /// The recipient's own summaries asked for (`makeOwnSummary`), by copy key, oldest first.
     @ObservationIgnored var askedShared: [String] = []
     /// Transcripts opened this run: first in line, and on the iPhone outside the 30-day window too.
@@ -220,9 +252,19 @@ public final class SummaryJobs {
     /// Summarise, Try Again or Summarise Again: needs this device's provider available; ignores the switch, the
     /// handoff wait, Low Power Mode and `.serious` heat; pre-empts an automatic job; runs even when the summary is
     /// current.
-    public func summariseNow(_ id: UUID) {
+    ///
+    /// `row` ("Summarise again with", one of this device's rows): the job runs on that row only, with a plan of that
+    /// one row, and never falls back to another model, since the user chose it; if the row is not ready when the job
+    /// is picked, it ends with `pinMissed` and nothing else runs. nil: this device's ready rows in list order, as
+    /// before. A later request for the recording replaces an earlier one's row (or lack of one).
+    public func summariseNow(_ id: UUID, with row: RowRef? = nil) {
         if !asked.contains(id) { asked.append(id) }
+        pinned[id] = row
+        lastPinned[id] = row
+        nextAskedStamp += 1
+        askedStamp[id] = nextAskedStamp
         askedDeclined[id] = nil
+        pinMissed[id] = nil
         clearBackoffs(of: id)
         if let c = current, c.job.how == .auto { cancelCurrent(.preempted) }
         revision += 1
