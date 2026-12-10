@@ -165,6 +165,11 @@ final class SummaryApp {
     let otherHarness: WP3Harness
 
     var jobs: SummaryJobs { app.summaries! }
+    var ranking: ModelRanking { app.ranking! }
+    /// This device's row of `key` (Apple's unless given).
+    func row(_ key: ModelKey = .apple) -> RowRef { RowRef(device: ranking.selfID, key: key) }
+    /// The key of a recording's failures on one of this device's rows (Apple's unless given).
+    func failureKey(_ id: UUID, _ key: ModelKey = .apple) -> RowFailureKey { RowFailureKey(recordingID: id, row: row(key)) }
     var generator: ScriptedTextGenerator { provider.textGenerator }
     var store: LibraryStore { jobs.store }
     var context: ModelContext { app.container.mainContext }
@@ -172,7 +177,8 @@ final class SummaryApp {
     init(platform: DevicePlatform = .mac, provider: FakeLanguageProvider? = nil, arguments: [String] = [],
          syncTransport: (any SyncTransport)? = nil, phased: Bool = false, installID: String = "summary-app",
          beforePrepareStage: (@Sendable (PrepareStage) async -> Void)? = nil,
-         localServerFactory: LocalServerFactory? = nil) throws {
+         localModelSource: FakeLocalModelSource? = nil, opener: (any ServerAppOpening)? = nil,
+         defaults: UserDefaults? = nil) throws {
         let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting] + arguments,
                                   environment: [:])
         let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
@@ -187,9 +193,11 @@ final class SummaryApp {
                                                               beforeStage: beforePrepareStage),
                                      background: bridge, deviceIdentity: FixedDeviceIdentity(installID), seeder: nil,
                                      syncTransport: syncTransport, activityPhase: phase,
-                                     alwaysOnInThisBuild: false, paths: paths, defaults: UserDefaults(suiteName: suite)!,
+                                     alwaysOnInThisBuild: false, paths: paths,
+                                     defaults: defaults ?? UserDefaults(suiteName: suite)!,
                                      platform: platform, languageProvider: provider,
-                                     localServerFactory: localServerFactory, summaryConditions: conditions,
+                                     localModelSource: localModelSource, serverAppOpener: opener,
+                                     summaryConditions: conditions,
                                      clock: clock.appClock)
         self.app = app
         guard let jobs = app.summaries else { throw CocoaError(.featureUnsupported) }
@@ -292,14 +300,21 @@ final class SummaryApp {
     }
 }
 
-/// Summary jobs over a `FakeDevice` (sync tests): the device's store, settings, sync and clock.
+/// Summary jobs over a `FakeDevice` (sync tests): the device's store, settings, sync and clock, with a model list read
+/// through a heartbeat of its own (its sync state the device's), and no reporter (nothing is written to the device record).
 @MainActor
 func summaryJobs(on device: FakeDevice, provider: FakeLanguageProvider? = nil,
-                 platform: DevicePlatform = .mac) -> SummaryJobs {
+                 platform: DevicePlatform = .mac, local: FakeLocalModelSource? = nil,
+                 opener: (any ServerAppOpening)? = nil) -> SummaryJobs {
     let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
-    let providers = LanguageProviders(onDevice: provider, settings: device.settings, platform: platform, showsChoice: false)
-    let jobs = SummaryJobs(store: device.store, settings: device.settings, providers: providers, sync: device.sync,
+    let providers = LanguageProviders(onDevice: provider, local: local, platform: platform)
+    let heartbeat = DeviceHeartbeat(store: device.store, appVersion: "0.5.0")
+    heartbeat.sync = { [weak sync = device.sync] in sync?.heartbeatState ?? .off }
+    let ranking = ModelRanking(store: device.store, providers: providers, heartbeat: heartbeat,
+                               settings: device.settings, clock: device.clock.appClock)
+    let jobs = SummaryJobs(store: device.store, settings: device.settings, ranking: ranking, sync: device.sync,
                            clock: device.clock.appClock, conditions: FakeAlwaysOnConditions(), platform: platform)
+    jobs.opener = opener
     jobs.hashes.delay = .zero
     jobs.retryWait = { _ in }
     jobs.sleep = ManualSleeper().sleep

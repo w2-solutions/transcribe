@@ -10,7 +10,7 @@ import TranscribeKit
 /// (a title, bookmarks, a rejected name, a negative) is therefore missing from the schema. This saves one record of
 /// every type with every field filled, in a zone of its own, then deletes that zone. Audio markers (`RecordingAudio`)
 /// and, from V8, devices (`Device`) and the recording's `summary`, and from V9 the sharing types of the `Library` zone
-/// (`SharePerson`, `ShareRule`, `ReceivedSummary`) are among them: every field of `CKRecordCodec.kinds`, so a new type
+/// (`SharePerson`, `ShareRule`, `ReceivedSummary`), and from V10 the device's `models` and `choices`, are among them: every field of `CKRecordCodec.kinds`, so a new type
 /// or field needs no change here. The audio blob type (`AudioFile`) lives in the default zone, so one blob with every key is
 /// saved there and deleted by id. From V9 the share-zone types (`ShareInfo`, `SharedRecording`, `SharedAudio`) are saved
 /// with every field of `CKShareCodec.kinds` in a seed zone named like a share zone (`Share-<seed UUID>`), which is then

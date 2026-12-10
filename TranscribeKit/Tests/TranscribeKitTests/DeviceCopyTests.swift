@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TranscribeCore
 @testable import TranscribeKit
 
 @Suite struct DeviceCopyTests {
@@ -684,22 +685,43 @@ extension DeviceCopyTests {
                 == " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic.")
     }
 
+    static func info(_ platform: DevicePlatform, ago: TimeInterval = 0, label: String?) -> DeviceInfo {
+        var i = info(platform, ago: ago)
+        i.label = label
+        return i
+    }
+
+    /// The status line names the model and the device (`model-providers.md` §8 "Wording elsewhere"): the device by
+    /// its list label (D19) when it has one, else by its platform; the model as the list names it, never capitalised.
     @Test func summaryWaitWording() {
         let phone = DeviceCopy(platform: .iPhone), mac = DeviceCopy(platform: .mac), pad = DeviceCopy(platform: .iPad)
         let n = Self.now
-        #expect(phone.summaryWait(.making(Self.info(.mac, ago: 300)), now: n, locale: Self.en)
-                == "Transcribe is open on your Mac, so it will make the summary soon.")
-        #expect(mac.summaryWait(.making(Self.info(.mac)), now: n, locale: Self.en)
-                == "Transcribe is open on your other Mac, so it will make the summary soon.")
-        #expect(phone.summaryWait(.waiting(Self.info(.mac, ago: 2 * 3600)), now: n, locale: Self.en)
-                == "Waiting for your Mac to make the summary. It does when Transcribe is open there; last active 2 hours ago.")
-        #expect(phone.summaryWait(.waiting(Self.info(.iPhone, ago: 26 * 3600)), now: n, locale: Self.en)
-                == "Waiting for your other iPhone to make the summary. It does when Transcribe is open there; last active yesterday.")
+        let book = Self.info(.mac, ago: 300, label: "MacBook Pro")
+        #expect(phone.summaryWait(.elsewhere(book, model: "qwen3:14b", until: n), now: n, locale: Self.en)
+                == "qwen3:14b on MacBook Pro will make this summary soon.")
+        #expect(phone.summaryWait(.elsewhere(Self.info(.mac), model: "Apple's model", until: n), now: n, locale: Self.en)
+                == "Apple's model on your Mac will make this summary soon.")
+        #expect(mac.summaryWait(.elsewhere(Self.info(.mac), model: "Apple's model", until: n), now: n, locale: Self.en)
+                == "Apple's model on your other Mac will make this summary soon.")
+        #expect(mac.summaryWait(.working(Self.info(.iPhone), model: "Apple's model"), now: n)
+                == "Your iPhone is making this summary.")
+        #expect(phone.summaryWait(.working(book, model: nil), now: n) == "MacBook Pro is making this summary.")
+        #expect(mac.summaryWait(.waitingHigher(nil, model: "qwen3:14b", until: n.addingTimeInterval(9 * 60 + 1)), now: n)
+                == "Waiting up to 10 min for qwen3:14b on this Mac.")
+        #expect(phone.summaryWait(.waitingHigher(book, model: "qwen3:14b", until: n.addingTimeInterval(30)), now: n)
+                == "Waiting up to 1 min for qwen3:14b on MacBook Pro.")
+        #expect(phone.summaryWait(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple's model"), now: n, locale: Self.en)
+                == "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
+        #expect(phone.summaryWait(.notOpen(Self.info(.iPhone, ago: 26 * 3600), model: "Apple's model"), now: n,
+                                  locale: Self.en)
+                == "Apple's model on your other iPhone will make this summary when Transcribe is open there; last active yesterday.")
         // A clock running ahead (never "last active in 5 minutes").
-        #expect(phone.summaryWait(.waiting(Self.info(.mac, ago: -300)), now: n, locale: Self.en)
-                == "Waiting for your Mac to make the summary. It does when Transcribe is open there.")
+        #expect(phone.summaryWait(.notOpen(Self.info(.mac, ago: -300), model: "qwen3:14b"), now: n, locale: Self.en)
+                == "qwen3:14b on your Mac will make this summary when Transcribe is open there.")
         #expect(phone.summaryWait(.offElsewhere(Self.info(.mac)), now: n)
                 == "Summaries are off on your Mac. Turn them on in Transcribe's Settings there.")
+        #expect(phone.summaryWait(.offElsewhere(book), now: n)
+                == "Summaries are off on MacBook Pro. Turn them on in Transcribe's Settings there.")
         #expect(phone.summaryWait(.aiOffElsewhere(Self.info(.mac)), now: n)
                 == "Your Mac can make the summary once Apple Intelligence is turned on there.")
         #expect(phone.summaryWait(.aiOffElsewhere(Self.info(.iPhone)), now: n)
@@ -709,9 +731,10 @@ extension DeviceCopyTests {
         for (c, noun) in [(phone, "iPhone"), (pad, "iPad"), (mac, "Mac")] {
             #expect(c.summaryWait(.needsSync, now: n)
                     == "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can.")
-            #expect(c.summaryWait(.noDevice, now: n)
-                    == "This \(noun) can't make summaries. A Mac with Transcribe, or an iPhone with Apple Intelligence, can make them and sync them here.")
-            #expect(c.summaryWait(.here, now: n) == "The summary will be made in a moment.")
+            #expect(c.summaryWait(.noModel, now: n)
+                    == "No model is ready to make this summary. Summaries start when one is.")
+            #expect(c.summaryWait(.here("Apple's model"), now: n) == "The summary will be made in a moment.")
+            #expect(c.summaryWait(.here(nil), now: n) == "The summary will be made in a moment.")
         }
     }
 
@@ -727,6 +750,27 @@ extension DeviceCopyTests {
         #expect(phone.summaryMadeOn(device: other, channel: "watch", selfDeviceID: me) == "Made on another device." + check)
         // No id yet for this device: never "this".
         #expect(mac.summaryMadeOn(device: me, channel: "mac", selfDeviceID: nil) == "Made on your other Mac." + check)
+        // With the model (`model-providers.md` §8), and another device's list label (D19) when given.
+        #expect(mac.summaryMadeOn(device: me, channel: "mac", selfDeviceID: me, model: "qwen3:14b")
+                == "Made by qwen3:14b on this Mac." + check)
+        #expect(phone.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me, model: "qwen3:14b",
+                                    label: "MacBook Pro") == "Made by qwen3:14b on MacBook Pro." + check)
+        #expect(phone.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me, model: "Apple's model")
+                == "Made by Apple's model on your Mac." + check)
+    }
+
+    /// The model a summary names: Apple's (and the fake engine's) as the list names it, a model server's by its id, and
+    /// none for a provider this build does not know.
+    @Test func madeByModel() {
+        func by(_ provider: String, _ model: String) -> RecordingSummary.Provenance {
+            RecordingSummary.Provenance(device: UUID(), channel: "mac", provider: provider, model: model, inputs: "h",
+                                        promptVersion: 1, madeAt: Self.now, how: .auto)
+        }
+        #expect(DeviceCopy.madeByModel(by("apple", "apple.core3")) == "Apple's model")
+        #expect(DeviceCopy.madeByModel(by("fake", "fake.8192")) == "Apple's model")
+        #expect(DeviceCopy.madeByModel(by("localServer", "qwen3:14b")) == "qwen3:14b")
+        #expect(DeviceCopy.madeByModel(by("remoteAPI", "x")) == nil)
+        #expect(DeviceCopy.madeByModel(by("future", "x")) == nil)
     }
 }
 

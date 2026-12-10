@@ -4,38 +4,31 @@ import TranscribeCore
 import TranscribeFakes
 @testable import TranscribeKit
 
-/// The two stub providers and the choice between providers (`summaries-engine.md` "Stub providers", "Choosing a
-/// provider"; Liam, 2026-12-03: the stubs stay hidden until they work, reachable by launch argument only).
+/// The hosted-model stub and the providers' rows (`summaries-engine.md` "Stub providers"; `model-providers.md`):
+/// the stub stays hidden, unreferenced by the model list, and has no network code; the model list's providers come
+/// from `LanguageProviders` per row. Milestone 1's single provider choice (the saved provider, the local server's
+/// address and model name, the in-memory API key) is gone (`ModelSettingsMigration` moves its settings).
 @Suite("Stub providers")
 @MainActor
 struct StubProvidersTests {
-    static func settings() -> AppSettings {
-        let name = "stub-providers-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return AppSettings(defaults: defaults)
-    }
-
-    @Test func stubsAreNeverAvailableAndNeverGenerate() {
-        let stubs: [any LanguageProviding] = [NoLocalServerProvider(), RemoteAPIProvider()]
-        #expect(stubs.map(\.kind) == [.localServer, .remoteAPI])
-        for stub in stubs {
-            #expect(stub.availability() == .unavailable(.notSetUp), "\(stub.kind)")
-            #expect(!stub.supports(languageCode: "en"))
-            #expect(throws: LanguageError.unavailable(.notSetUp)) { _ = try stub.generator() }
-            #expect(throws: LanguageError.unavailable(.notSetUp)) {
-                _ = try stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
-            }
-            // Availability never changes, so the handler is never called.
-            let fired = StubFlag()
-            stub.setOnAvailabilityChange { fired.set() }
-            #expect(!fired.value)
+    @Test func theStubIsNeverAvailableAndNeverGenerates() {
+        let stub: any LanguageProviding = RemoteAPIProvider()
+        #expect(stub.kind == .remoteAPI)
+        #expect(stub.availability() == .unavailable(.notSetUp))
+        #expect(!stub.supports(languageCode: "en"))
+        #expect(throws: LanguageError.unavailable(.notSetUp)) { _ = try stub.generator() }
+        #expect(throws: LanguageError.unavailable(.notSetUp)) {
+            _ = try stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
         }
+        // Availability never changes, so the handler is never called.
+        let fired = StubFlag()
+        stub.setOnAvailabilityChange { fired.set() }
+        #expect(!fired.value)
     }
 
-    /// The stubs have no network code: nothing in their file, or in any other file under `Summaries/`, can open a
-    /// connection (the product rule on network use; a real provider needs Liam's decision first). A text scan, so
-    /// `everyStubCallMakesNoRequest` checks the same rule by behaviour.
+    /// The stub has no network code: nothing in its file, or in any other file under `Summaries/`, can open a
+    /// connection (the product rule on network use; model servers are reached only from `TranscribeLocalModel`). A
+    /// text scan, so `everyStubCallMakesNoRequest` checks the same rule by behaviour.
     @Test func theStubsFileOpensNoConnection() throws {
         let folder = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -58,8 +51,9 @@ struct StubProvidersTests {
         }
     }
 
-    /// Every stub call, through `LanguageProviders` with model URLs set, makes no URL-loading request: a recording
-    /// `URLProtocol` sees any request to those URLs (and answers it with an error, so nothing reaches the network).
+    /// Every stub call makes no URL-loading request, and the model list has no provider for a hosted key: a recording
+    /// `URLProtocol` sees any request to the watched URLs (and answers it with an error, so nothing reaches the
+    /// network).
     @Test func everyStubCallMakesNoRequest() async throws {
         let token = UUID().uuidString.lowercased()
         URLProtocol.registerClass(RequestRecorder.self)
@@ -67,63 +61,29 @@ struct StubProvidersTests {
         RequestRecorder.watch(token)
         defer { RequestRecorder.stop(token) }
 
-        let settings = Self.settings()
-        settings.localModelURL = "http://127.0.0.1:11434/\(token)"
-        settings.localModelName = "local-\(token)"
-        settings.remoteModelURL = "https://\(token).example/v1"
-        settings.remoteModelName = "remote-\(token)"
-        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
-                                          showsChoice: true)
-        providers.remoteAPIKey = "sk-\(token)"
-        for kind in [LanguageProviderKind.localServer, .remoteAPI] {
-            settings.languageProvider = kind
-            let stub = providers.current
-            #expect(stub.kind == kind)
-            _ = stub.availability()
-            _ = stub.supports(languageCode: "en")
-            stub.setOnAvailabilityChange {}
-            _ = try? stub.generator()
-            _ = try? stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
-            _ = try? stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil, history: [])
-        }
+        let stub = RemoteAPIProvider()
+        _ = stub.availability()
+        _ = stub.supports(languageCode: "en")
+        stub.setOnAvailabilityChange {}
+        _ = try? stub.generator()
+        _ = try? stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil)
+        _ = try? stub.chatSession(instructions: "Answer from the transcript.", toolbox: nil, history: [])
+        // The list has no provider for a hosted model, nor for a key of a newer build.
+        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), platform: .mac)
+        #expect(providers.provider(for: ModelKey.hosted(company: token, model: "remote-\(token)")) == nil)
+        #expect(providers.provider(for: ModelKey("future|\(token)|x")) == nil)
+        #expect(providers.ownRows().map(\.key) == [.apple])
         try await Task.sleep(for: .milliseconds(200))
         #expect(RequestRecorder.seen(token).isEmpty)
 
-        // The recorder works: a request to one of those URLs is seen (and fails without reaching the network).
-        _ = try? await URLSession.shared.data(from: URL(string: settings.remoteModelURL)!)
-        #expect(RequestRecorder.seen(token) == [settings.remoteModelURL])
+        // The recorder works: a request to a watched URL is seen (and fails without reaching the network).
+        let url = "https://\(token).example/v1"
+        _ = try? await URLSession.shared.data(from: URL(string: url)!)
+        #expect(RequestRecorder.seen(token) == [url])
     }
 
-    @Test func providerSettingIgnoredWithoutLaunchArgument() {
-        let settings = Self.settings()
-        settings.languageProvider = .localServer
-        let onDevice = FakeLanguageProvider(kind: .apple)
-
-        // A Mac without `-showModelProviders`: always the on-device model, whatever was saved.
-        let plain = LanguageProviders(onDevice: onDevice, settings: settings, platform: .mac, showsChoice: false)
-        #expect(!plain.showsChoice)
-        #expect(plain.chosenKind == .apple && plain.current === onDevice)
-        // The iPhone and iPad never show or honour the choice, even with the argument.
-        for platform in [DevicePlatform.iPhone, .iPad] {
-            let phone = LanguageProviders(onDevice: onDevice, settings: settings, platform: platform, showsChoice: true)
-            #expect(!phone.showsChoice && phone.current === onDevice, "\(platform)")
-        }
-        // The Mac with the argument honours it.
-        let shown = LanguageProviders(onDevice: onDevice, settings: settings, platform: .mac, showsChoice: true)
-        #expect(shown.showsChoice)
-        #expect(shown.chosenKind == .localServer && shown.current === shown.localServer)
-        settings.remoteModelURL = "https://models.example"
-        settings.languageProvider = .remoteAPI
-        #expect(shown.current === shown.remoteAPI && shown.current.availability() == .unavailable(.notSetUp))
-        settings.languageProvider = .apple
-        #expect(shown.current === onDevice)
-        // In a fake run the on-device provider is the fake: a saved `apple` means it.
-        let fake = FakeLanguageProvider()
-        let fakeRun = LanguageProviders(onDevice: fake, settings: settings, platform: .mac, showsChoice: true)
-        #expect(fakeRun.chosenKind == .fake && fakeRun.current === fake)
-    }
-
-    /// The argument is read in DEBUG test runs only; the environment builds the providers from it.
+    /// The argument is read in DEBUG test runs only, and the environment passes it to the providers on the Mac only
+    /// (Settings keeps it until the model list's own UI, M5).
     @Test func theEnvironmentHonoursTheArgumentOnTheMacOnly() throws {
         func environment(_ arguments: [String], platform: DevicePlatform) throws -> AppEnvironment {
             let config = LaunchConfig(arguments: arguments + [LaunchConfig.argUITesting], environment: [:])
@@ -140,12 +100,12 @@ struct StubProvidersTests {
                                                                script: FakeScript.named(.newVoices)),
                                       background: NoopBackgroundTaskBridge(),
                                       deviceIdentity: FixedDeviceIdentity("providers"), seeder: nil)
-        #expect(none.providers == nil)
+        #expect(none.providers == nil && none.ranking == nil && none.reporter == nil && none.summaries == nil)
     }
 
     @Test func availabilityChangesReachEveryObserver() async {
         let fake = FakeLanguageProvider(availability: .unavailable(.modelNotReady))
-        let providers = LanguageProviders(onDevice: fake, settings: Self.settings(), platform: .mac, showsChoice: false)
+        let providers = LanguageProviders(onDevice: fake, platform: .mac)
         var seen = 0
         providers.addAvailabilityObserver { seen += 1 }
         providers.addAvailabilityObserver { seen += 10 }
@@ -153,154 +113,20 @@ struct StubProvidersTests {
         for _ in 0..<100 where seen < 11 { await Task.yield() }
         #expect(seen == 11)
         #expect(providers.availabilityRevision == 1)
-        #expect(providers.current.availability() == .available)
+        #expect(providers.provider(for: ModelKey.apple)?.availability() == .available)
+        #expect(providers.ownRows().first?.status == .ready)
     }
 
-    @Test func theAPIKeyIsNeverWrittenToTheDefaults() {
+    /// No API key, server address or model choice is kept in the defaults any more: a fresh settings object writes
+    /// none of milestone 1's keys.
+    @Test func noneOfMilestoneOnesKeysIsWritten() {
         let name = "stub-key-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let settings = AppSettings(defaults: defaults)
-        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
-                                          showsChoice: true)
-        providers.remoteAPIKey = "sk-test-not-a-real-key"
-        settings.remoteModelName = "a-model"
-        let stored = defaults.dictionaryRepresentation().values.compactMap { $0 as? String }
-        #expect(!stored.contains { $0.contains("sk-test") })
-        #expect(stored.contains("a-model"))
-    }
-
-    // MARK: The local server's provider (`model-providers.md`)
-
-    /// Waits on the main actor until `condition` holds (the providers follow the settings through a main-actor task).
-    private func settle(_ condition: () -> Bool) async {
-        for _ in 0..<200 where !condition() {
-            await Task.yield()
-            try? await Task.sleep(for: .milliseconds(5))
-        }
-    }
-
-    @Test func theLocalServerIsMadeFromTheSettingsAndMadeAgainWhenTheyChange() async {
-        let settings = Self.settings()
-        settings.localModelURL = "http://127.0.0.1:11434"
-        settings.localModelName = "qwen3:14b"
-        let made = LocalServerFactoryLog()
-        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
-                                          showsChoice: true, localServer: made.factory)
-        #expect(made.calls.map(\.address) == ["http://127.0.0.1:11434"])
-        #expect(made.calls.map(\.model) == ["qwen3:14b"])
-        #expect(providers.localServer === made.calls[0].provider)
-        settings.languageProvider = .localServer
-        #expect(providers.current === made.calls[0].provider)
-        var told = 0
-        providers.addAvailabilityObserver { told += 1 }
-
-        settings.localModelName = "llama3.2"
-        await settle { made.calls.count == 2 }
-        #expect(made.calls.count == 2)
-        #expect(made.calls.last?.address == "http://127.0.0.1:11434")
-        #expect(made.calls.last?.model == "llama3.2")
-        #expect(providers.localServer === made.calls.last?.provider)
-        #expect(providers.current === made.calls.last?.provider)
-        #expect(told == 1)
-        #expect(providers.availabilityRevision == 1)
-
-        settings.localModelURL = "http://localhost:1234"
-        await settle { made.calls.count == 3 }
-        #expect(made.calls.map(\.address).last == "http://localhost:1234")
-        #expect(made.calls.map(\.model).last == "llama3.2")
-        #expect(told == 2)
-        #expect(providers.availabilityRevision == 2)
-
-        // An unrelated setting makes nothing again.
-        settings.remoteModelName = "something"
-        settings.localModelURL = "http://localhost:1234"
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(made.calls.count == 3)
-    }
-
-    @Test func theLocalServersAvailabilityReachesTheObserversAndAReplacedOneIsIgnored() async {
-        let settings = Self.settings()
-        settings.localModelURL = "http://127.0.0.1:11434"
-        settings.localModelName = "qwen3"
-        let made = LocalServerFactoryLog(availability: .unavailable(.serverNotRunning))
-        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
-                                          showsChoice: true, localServer: made.factory)
-        var told = 0
-        providers.addAvailabilityObserver { told += 1 }
-        let first = made.calls[0].provider
-        first.setAvailability(.available)
-        await settle { told == 1 }
-        #expect(told == 1)
-        #expect(providers.availabilityRevision == 1)
-        #expect(providers.localServer.availability() == .available)
-
-        settings.localModelName = "qwen3:14b"
-        await settle { made.calls.count == 2 && told == 2 }
-        #expect(told == 2, "the replacement is announced")
-        let second = made.calls[1].provider
-        // The replaced provider's late change says nothing.
-        first.setAvailability(.unavailable(.modelNotDownloaded))
-        try? await Task.sleep(for: .milliseconds(50))
-        await Task.yield()
-        #expect(told == 2)
-        #expect(providers.availabilityRevision == 2)
-        second.setAvailability(.available)
-        await settle { told == 3 }
-        #expect(told == 3)
-        #expect(providers.availabilityRevision == 3)
-    }
-
-    @Test func theLocalServerFactoryIsNeverCalledWithoutTheChoiceOrOffTheMac() async {
-        let settings = Self.settings()
-        settings.localModelURL = "http://127.0.0.1:11434"
-        settings.localModelName = "qwen3"
-        settings.languageProvider = .localServer
-        let made = LocalServerFactoryLog()
-        let plain = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
-                                      showsChoice: false, localServer: made.factory)
-        #expect(plain.localServer is NoLocalServerProvider)
-        var others: [LanguageProviders] = []
-        for platform in [DevicePlatform.iPhone, .iPad] {
-            let phone = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: platform,
-                                          showsChoice: true, localServer: made.factory)
-            #expect(phone.localServer is NoLocalServerProvider, "\(platform)")
-            #expect(phone.current.kind == .fake, "\(platform)")
-            others.append(phone)
-        }
-        settings.localModelName = "llama3.2"
-        settings.localModelURL = "http://127.0.0.1:1234"
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(made.calls.isEmpty)
-        // A Mac with the choice but no factory has the placeholder, which never looks for a server.
-        let noFactory = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
-                                          showsChoice: true)
-        #expect(noFactory.localServer is NoLocalServerProvider)
-        #expect(noFactory.current.availability() == .unavailable(.notSetUp))
-        _ = others
-    }
-}
-
-/// A `LocalServerFactory` that makes a `FakeLanguageProvider` of the local server's kind and records each call.
-@MainActor
-final class LocalServerFactoryLog {
-    struct Call {
-        var address: String
-        var model: String
-        var provider: FakeLanguageProvider
-    }
-
-    private(set) var calls: [Call] = []
-    private let availability: LanguageAvailability
-
-    init(availability: LanguageAvailability = .available) { self.availability = availability }
-
-    var factory: LocalServerFactory {
-        { [self] address, model in
-            let provider = FakeLanguageProvider(kind: .localServer, availability: availability)
-            calls.append(Call(address: address, model: model, provider: provider))
-            return provider
-        }
+        settings.autoSummaries = false
+        settings.serverApps = ["ollama": "open"]
+        for key in ModelSettingsMigration.oldKeys { #expect(defaults.object(forKey: key) == nil, "\(key)") }
     }
 }
 

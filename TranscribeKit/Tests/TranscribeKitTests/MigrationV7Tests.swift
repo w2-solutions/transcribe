@@ -11,7 +11,7 @@ import TranscribeCore
 /// tags, capture sources and group labels included, the sync state must come through byte for byte so the upgrade
 /// sends nothing, the word list starts empty with the one-off fetch of word records still to run, and the one-time
 /// backup is taken exactly once. Older libraries reach it through `MigrationTests` and `MigrationV3Tests` to
-/// `MigrationV6Tests`; the current version's own checks (the marker, a fresh install) are in `MigrationV9Tests`.
+/// `MigrationV6Tests`; the current version's own checks (the marker, a fresh install) are in `MigrationV10Tests`.
 @Suite("Store migration through V7")
 @MainActor
 struct MigrationV7Tests {
@@ -31,7 +31,7 @@ struct MigrationV7Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The frozen V7 schema's entity hashes (the current schema's are `MigrationV9Tests.v9VersionHashes()`); the
+    /// The frozen V7 schema's entity hashes (the current schema's are `MigrationV10Tests.v10VersionHashes()`); the
     /// committed V7 fixture is checked against these.
     static func v7VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV7.self))
@@ -89,7 +89,7 @@ struct MigrationV7Tests {
         }
 
         // The store on disk is now a store of the current schema, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV9Tests.v9VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -129,7 +129,7 @@ struct MigrationV7Tests {
         let (root, storeURL, _) = try copyV6Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV9Tests.v9VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
         // The frozen V7 schema against the frozen V6 schema.
         let hashes = try Self.v7VersionHashes()
         let v6 = try V6FixtureWriter.v6VersionHashes()

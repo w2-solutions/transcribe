@@ -40,7 +40,9 @@ final class RemoteApplier {
     let modelKey: String?
     var fault: ((SyncFaultPoint) throws -> Void)?
     var context: ModelContext { store.context }
-    private var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
+    private var projector: RecordProjector {
+        RecordProjector(context: context, localDeviceID: store.deviceRecordID, joiningAccount: store.joiningAccountHash)
+    }
 
     init(store: LibraryStore, detector: ChangeDetector, clock: AppClock, modelKey: String?) {
         self.store = store; self.detector = detector; self.clock = clock; self.modelKey = modelKey
@@ -110,7 +112,7 @@ final class RemoteApplier {
             var unresolved = row.unresolvedLinks
             let local = RecordProjector.hashes(e, unresolved: unresolved)
             var ownDevice = false
-            if case .device(_, let isLocal) = e { ownDevice = isLocal }
+            if case .device(_, let isLocal, _) = e { ownDevice = isLocal }
             let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
                                              ownDevice: ownDevice)
             let tagsBefore = TagsBefore(e, unresolved: unresolved)
@@ -166,6 +168,13 @@ final class RemoteApplier {
             if case .recording(let r) = e {
                 reconcileTags(r, before: tagsBefore, actions: actions, server: server, serverHashes: serverHashes,
                               base: row.baseHashes, unresolved: &unresolved)
+            }
+            // V10 (D29): this device's own record, kept as it is here (a row written before the fetch of a join, as at
+            // a reinstall or a join again), still brings the account's copy of its choices, which the send then
+            // carries back with the rest of the row. It is merged by stamps, never taken outright: outside a join the
+            // server's copy is often an older save of this device's own (an echo after a send that did not fetch).
+            if case .device(let d, true, let account) = e, actions[SyncSchema.Group.body] == .keepLocal {
+                LibraryStore.adoptOwnChoices(server.fields["choices"]?.bytesValue, to: d, account: account)
             }
             row.unresolvedLinks = unresolved
             let after = RecordProjector.hashes(e, unresolved: unresolved)

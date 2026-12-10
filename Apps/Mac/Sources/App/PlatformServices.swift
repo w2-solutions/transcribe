@@ -50,6 +50,11 @@ import TranscribeKit
     static func followAppActivation(_ env: AppEnvironment) {
         env.followAppActivation(becameActive: NSApplication.didBecomeActiveNotification,
                                 resignedActive: NSApplication.didResignActiveNotification)
+        // The model report's `away` (`model-providers.md` D8): written and sent at sleep, cleared at wake; quitting is
+        // `PushDelegate.applicationShouldTerminate`.
+        env.followSystemSleep(center: NSWorkspace.shared.notificationCenter, willSleep: NSWorkspace.willSleepNotification,
+                              didWake: NSWorkspace.didWakeNotification)
+        PushDelegate.onQuit = { [weak env] in env?.prepareToQuit() }
     }
 }
 
@@ -61,6 +66,19 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
     /// Set by the app once its environment exists. Gets the database the push is about (`CloudPushRouter`):
     /// `.library`, `.shared`, or `.unknown` (run both).
     static var onPush: (@MainActor (PushTarget) async -> Void)?
+    /// Set by the app once its environment exists (`AppEnvironment.prepareToQuit`): the model report's `away` write and
+    /// its send, which quitting waits for, at most 3 s. nil, or a nil task: quit at once.
+    static var onQuit: (@MainActor () -> Task<Void, Never>?)?
+
+    /// Quitting waits for the `away` send (`model-providers.md` D8, best effort) and then replies.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let wait = Self.onQuit?() else { return .terminateNow }
+        Task { @MainActor in
+            await wait.value
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         pushLog.notice("Registered for remote notifications (token of \(deviceToken.count, privacy: .public) bytes)")

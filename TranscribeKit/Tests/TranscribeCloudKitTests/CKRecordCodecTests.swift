@@ -419,26 +419,92 @@ struct CKRecordCodecTests {
         #expect(saved.encryptedValues.object(forKey: "activeAt") as? NSNumber == NSNumber(value: Int64(1_763_503_607_999)))
         #expect(saved["kind"] == nil && saved["sv"] as? NSNumber == 1)
         let back = try #require(try codec.decode(try overTheWire(saved)))
-        #expect(back.fields == fields)
+        // V10's `models` and `choices`, which this record lacks, decode as null; they hash as missing.
+        let decoded = fields.merging(["models": .null, "choices": .null]) { $1 }
+        #expect(back.fields == decoded)
         #expect(SyncSchema.hashes(back) == SyncSchema.hashes(fields, type: .device))
         var cleared = fields
         cleared["summaryModel"] = .null
         let update = try codec.encode(SyncRecord(id: id, fields: cleared, systemFields: CKRecordCodec.systemFields(saved)))
         #expect(update.changedKeys().contains("summaryModel"))
-        #expect(try #require(try codec.decode(try overTheWire(update))).fields == cleared)
+        #expect(try #require(try codec.decode(try overTheWire(update))).fields == cleared.merging(["models": .null, "choices": .null]) { $1 })
     }
 
-    /// Seeding Development defines the `Device` type with every field and the recording's `summary` (the V8 delta).
+    /// Seeding Development defines the `Device` type with every field and the recording's `summary` (the V8 delta),
+    /// and V10's `models` and `choices` on `Device`, both encrypted bytes (`model-providers.md` §2.3).
     @Test func theSchemaSeedFillsEveryDeviceAndSummaryField() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         let device = try #require(CloudSchemaSeeder.records().first { $0.id.type == .device })
         let ck = try codec.encode(device)
         #expect(ck.recordType == "Device")
-        #expect(Set(ck.encryptedValues.allKeys()) == ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"])
+        #expect(Set(ck.encryptedValues.allKeys()) == ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt",
+                                                      "models", "choices"])
+        // V10: both new fields are seeded with bytes, so Development defines them as encrypted Bytes.
+        #expect(device.fields["models"]?.bytesValue?.isEmpty == false && device.fields["choices"]?.bytesValue?.isEmpty == false)
+        #expect(ck.encryptedValues.object(forKey: "models") is NSData && ck.encryptedValues.object(forKey: "choices") is NSData)
+        #expect(ck["models"] == nil && ck["choices"] == nil)
         #expect(Set(ck.allKeys()).subtracting(ck.encryptedValues.allKeys()) == [SyncSchema.versionField])
         let recording = try #require(CloudSchemaSeeder.records().first { $0.id.type == .recording })
         #expect(try codec.encode(recording).encryptedValues.allKeys().contains("summary"))
         #expect(Set(CloudSchemaSeeder.records().map(\.id.type)) == Set(SyncRecordType.allCases))
+    }
+
+    /// V10: a device's `models` and `choices` are encrypted bytes and round-trip exactly, so a fetched row projects back
+    /// to the hash its device sent. A record without them (a V9 build's) decodes them as null.
+    @Test func aDevicesModelsAndChoicesRoundTripEncrypted() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        #expect(CKRecordCodec.kinds(.device)["models"] == .bytes && CKRecordCodec.kinds(.device)["choices"] == .bytes)
+        #expect(SyncSchema.addedFields(.device) == ["models", "choices"])
+        let id = SyncRecordID(type: .device, entityID: try #require(DeviceRecordID.id(installID: "mac")))
+        let models = Data(#"{"auto":true,"away":false,"rows":[{"f":1,"k":"apple","s":"r"}],"v":1}"#.utf8)
+        let choices = Data(#"{"list":{"by":"00000000-0000-4000-8000-000000000001","rev":1,"rows":[],"waitMin":0},"marks":{},"v":1}"#.utf8)
+        let fields: [String: SyncValue] = ["kind": .string("mac"), "appVersion": .string("0.6.0"), "summarizer": .string("ready"),
+                                           "summaryModel": .string("apple.core3"), "activeAt": .dateMillis(1_763_503_607_999),
+                                           "createdAt": .dateMillis(1_763_500_007_001), "models": .bytes(models),
+                                           "choices": .bytes(choices), "sv": .int(1)]
+        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
+        #expect(saved.encryptedValues.object(forKey: "models") as? Data == models)
+        #expect(saved.encryptedValues.object(forKey: "choices") as? Data == choices)
+        #expect(saved["models"] == nil && saved["choices"] == nil)   // never plain values
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields == fields)
+        #expect(SyncSchema.hashes(back) == SyncSchema.hashes(fields, type: .device))
+
+        var v9 = fields
+        v9.removeValue(forKey: "models")
+        v9.removeValue(forKey: "choices")
+        let older = try #require(try codec.decode(try overTheWire(try codec.encode(SyncRecord(id: id, fields: v9)))))
+        #expect(older.fields["models"] == .null && older.fields["choices"] == .null)
+        #expect(SyncSchema.hashes(older) == SyncSchema.hashes(v9, type: .device))
+    }
+
+    /// V10: a nil `models` or `choices` is never sent as a clear. This device's own row leaves `choices` out while its
+    /// copy belongs to another account (D29), and a row upgraded from V9 holds nil for both; either update, rebuilt from
+    /// the system fields, must keep the server's values. An older (V9) build's update never touches them either.
+    @Test func aNullModelsOrChoicesIsNeverSentAsAClear() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .device, entityID: try #require(DeviceRecordID.id(installID: "mac")))
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["kind": .string("mac"), "models": .bytes(Data("m".utf8)),
+                                                                 "choices": .bytes(Data("c".utf8)), "sv": .int(1)]))
+        let update = try codec.encode(SyncRecord(id: id, fields: ["kind": .string("mac"), "appVersion": .string("0.6.1"),
+                                                                  "models": .null, "choices": .null, "summaryModel": .null,
+                                                                  "sv": .int(1)],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("models") && !update.changedKeys().contains("choices"))
+        #expect(update.changedKeys().contains("appVersion"))
+        // Other nulls still clear (a summary model the device no longer has).
+        #expect(update.changedKeys().contains("summaryModel"))
+
+        // An older build's update: only its own fields set.
+        let v9 = try codec.encode(SyncRecord(id: id, fields: ["kind": .string("mac"), "appVersion": .string("0.5.9"),
+                                                              "summarizer": .string("ready"), "sv": .int(1)],
+                                             systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!v9.changedKeys().contains("models") && !v9.changedKeys().contains("choices"))
+
+        // A value is still sent.
+        let set = try codec.encode(SyncRecord(id: id, fields: ["choices": .bytes(Data("c2".utf8))],
+                                              systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(set.changedKeys().contains("choices"))
     }
 
     /// The three sharing types (V9) in the `Library` zone: every field encrypted, `sv` plain, the record names

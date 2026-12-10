@@ -65,7 +65,9 @@ import TranscribeFakes
                                       // The Mac's 60 s check runs whenever Transcribe runs (`syncPollsWhileRunning`).
                                       platform: PlatformServices.platform,
                                       languageProvider: Self.languageProvider(config: config),
-                                      localServerFactory: Self.localServerFactory,
+                                      // No local model source and no server app opener yet: detection comes with
+                                      // milestone 3, and a fake-engine or UI-test run never gets the real ones.
+                                      deviceName: Self.deviceName(config: config),
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
                                       shareTransport: shareTransport)
         // The iPhone's always-on notices (none on the Mac or in UI tests).
@@ -202,8 +204,8 @@ import TranscribeFakes
 
     /// The on-device language model (`summaries-engine.md` "Choosing a provider"): Apple's model, or, in DEBUG
     /// fake-engine and UI-test runs, the scripted fake as `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` say (a Release
-    /// build has the real model even with `-useFakeEngine`, as it has the real engine). The two stub providers are
-    /// made by `LanguageProviders` and used only on the Mac with `-showModelProviders`.
+    /// build has the real model even with `-useFakeEngine`, as it has the real engine). It is the row `apple` of this
+    /// device's model list.
     static func languageProvider(config: LaunchConfig) -> any LanguageProviding {
         #if DEBUG
         if config.useFakeEngine || config.uiTesting {
@@ -213,12 +215,12 @@ import TranscribeFakes
         return AppleLanguageProvider()
     }
 
-    /// A model server on this Mac (`model-providers.md`: local servers are Mac only), made from the address and model
-    /// name in Settings. `LanguageProviders` uses it only where the choice of provider is shown, so nothing looks for
-    /// a server otherwise; an empty or non-loopback address makes a provider that never connects.
-    static var localServerFactory: LocalServerFactory? {
+    /// The Mac's hardware family name ("MacBook Pro"), the label other devices show for its models
+    /// (`model-providers.md` D19), read off the main actor after launch; none on the iPhone and in UI tests.
+    static func deviceName(config: LaunchConfig) -> (@Sendable () -> String?)? {
         #if os(macOS)
-        { address, model in LocalServerProvider(address: address, model: model) }
+        if config.uiTesting { return nil }
+        return { @Sendable in HardwareName.read() }
         #else
         nil
         #endif

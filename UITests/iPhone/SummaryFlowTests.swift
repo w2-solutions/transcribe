@@ -131,7 +131,7 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.value(section(app), equals: "waiting")
         let status = app.waitFor(AX.Transcript.Summary.status)
         Wait.value(status, equals: "waiting")
-        Wait.label(status, equals: "Waiting for your Mac to make the summary. It does when Transcribe is open there; last active 2 hours ago.")
+        Wait.label(status, equals: "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "Nothing to press: the Mac makes it")
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
@@ -157,7 +157,7 @@ final class SummaryFlowTests: FlowTestCase {
         app.waitFor(AX.Transcript.screen)
         let status = app.waitFor(AX.Transcript.Summary.status, timeout: 15)
         Wait.value(status, equals: "making")
-        Wait.label(status, equals: "Transcribe is open on your Mac, so it will make the summary soon.")
+        Wait.label(status, equals: "Apple's model on your Mac will make this summary soon.")
     }
 
     /// The model refuses: the declined line, with Try again (this iPhone can run the model). Pressing it leaves the same
@@ -168,7 +168,7 @@ final class SummaryFlowTests: FlowTestCase {
         let app = launch(card: Card.b, llm: "refuse")
         Wait.value(section(app), equals: "declined", timeout: 20)
         let status = app.waitFor(AX.Transcript.Summary.status)
-        Wait.label(status, equals: "The on-device model wouldn't summarise this conversation.")
+        Wait.label(status, equals: "The model wouldn't summarise this conversation.")
         let tryAgain = app.waitFor(AX.Transcript.Summary.action)
         Wait.label(tryAgain, equals: "Try again")
         tryAgain.press()
@@ -251,7 +251,7 @@ final class SummaryFlowTests: FlowTestCase {
         if (toggle.value as? String) != "Expanded" { toggle.press() }
         Wait.value(toggle, equals: "Expanded", file: file, line: line)
         Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
-                   equals: "Made on this iPhone. Check important details in the transcript.", file: file, line: line)
+                   equals: "Made by Apple's model on this iPhone. Check important details in the transcript.", file: file, line: line)
     }
 
     /// A summary declined on another device, which this iPhone can't retry, and one from a newer version.
@@ -259,7 +259,7 @@ final class SummaryFlowTests: FlowTestCase {
         let app = launch(card: Card.d, llm: "ineligible")
         Wait.value(section(app), equals: "declined")
         Wait.label(app.waitFor(AX.Transcript.Summary.status),
-                   equals: "The on-device model wouldn't summarise this conversation.")
+                   equals: "The model wouldn't summarise this conversation.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "This iPhone can't try again")
 
         app.goBack()

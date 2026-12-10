@@ -15,6 +15,10 @@ public final class LibraryStore: LibraryStoring {
     /// Automatic writes in progress (`saveAutomatically`): not the user's own action, so the share owner never counts
     /// them as local intent (`ChangeDetector.isRemote`).
     var automaticWriteDepth = 0
+    /// The account sync is joining (`SyncCoordinator.run`), in memory, while its `SyncAccountState.accountHash` is not
+    /// set yet (it is set once the first fetch and scan end): the record this device fetches for itself in that
+    /// account's zone is that account's copy of its choices (D29, `LibraryStore.adoptOwnChoices`).
+    var joiningAccountHash: String?
     var isWritingAutomatically: Bool { automaticWriteDepth > 0 }
 
     /// The save of an automatic write (a summary and its automatic title, a declined retry noted here): it syncs as

@@ -19,9 +19,12 @@ public enum SyncSnapshot {
     }
 
     /// Every `LibraryDevice` row as the record its own device sends (the fake scenarios put another device's record in
-    /// iCloud this way; a real device only ever sends its own), by record name, without system fields.
+    /// iCloud this way; a real device only ever sends its own), by record name, without system fields. Each device is
+    /// taken to sync with the account its copy of the choices belongs to (V10), so `choices` is in the record unless
+    /// that copy has no account.
     @MainActor public static func deviceRecords(_ context: ModelContext) throws -> [SyncRecord] {
-        try context.fetch(FetchDescriptor<LibraryDevice>()).map { RecordProjector.record(.device($0, isLocal: true)) }
+        try context.fetch(FetchDescriptor<LibraryDevice>())
+            .map { RecordProjector.record(.device($0, isLocal: true, account: $0.choicesAccount)) }
             .sorted { $0.id.recordName < $1.id.recordName }
     }
 }

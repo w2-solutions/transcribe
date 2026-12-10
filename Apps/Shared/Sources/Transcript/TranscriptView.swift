@@ -939,13 +939,22 @@ struct TranscriptView: View {
         showsChat = false
     }
 
-    /// Makes the chat once, when its panel first shows, with the provider this device uses now. Only stored values
-    /// are read here, and the turns decoded already tell whether there is text: the chat builds its lines and index
-    /// off the main actor when it prepares (F1).
+    /// Makes the chat once, when its panel first shows, with the first model in the list that is ready on this device
+    /// (`ModelRanking.chatProvider`, D18), else Apple's model, whose unavailable line the panel then shows. Only stored
+    /// values are read here, and the turns decoded already tell whether there is text: the chat builds its lines and
+    /// index off the main actor when it prepares (F1).
     private func ensureChat(_ recording: Recording, _ state: TranscriptViewState) {
         guard chat == nil, let providers = env.providers else { return }
-        chat = TranscriptChat(recording: recording, turns: state.turns, provider: providers.current,
+        chat = TranscriptChat(recording: recording, turns: state.turns, provider: chatProvider(providers),
                               jobs: env.summaries)
+    }
+
+    /// The provider a new chat uses: the first ready row of this device in the list, else Apple's model while its row
+    /// is in the list (the panel shows why it can't run). With Apple's row removed and nothing ready, a provider that is
+    /// never available stands in, so a model not in the list is never used (D18; the wording comes with M5).
+    private func chatProvider(_ providers: LanguageProviders) -> any LanguageProviding {
+        if let ready = env.ranking?.chatProvider()?.1 { return ready }
+        return env.ranking?.hasOwnAppleRow == false ? RemoteAPIProvider() : providers.onDevice
     }
 
     /// ⋯ Chat about this recording, the Summary section's button and `chat:<ref>`: the sheet (iPhone) or the
@@ -968,8 +977,9 @@ struct TranscriptView: View {
         guard let providers = env.providers else { return nil }
         _ = providers.availabilityRevision
         // The same input the chat reads (filler-only turns have no text), from the turns decoded already.
+        _ = env.ranking?.effective
         let availability = TranscriptChat.availability(recording: recording, turns: state.turns,
-                                                       provider: providers.current)
+                                                       provider: chatProvider(providers))
         return availability == .available ? { openChat(recording, state) } : nil
         #else
         return nil

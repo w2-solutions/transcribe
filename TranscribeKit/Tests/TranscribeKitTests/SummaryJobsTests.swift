@@ -463,8 +463,8 @@ struct SummaryJobsTests {
         await s.launch()
         let id = try s.record()
         await s.jobs.drain()
-        #expect(s.jobs.failures[id] == 1)
-        #expect(s.jobs.retryAt[id] == s.clock.date.addingTimeInterval(60))
+        #expect(s.jobs.failures[s.failureKey(id)] == 1)
+        #expect(s.jobs.retryAt[s.failureKey(id)] == s.clock.date.addingTimeInterval(60))
         #expect(s.jobs.status(of: try s.recording(id)) == .failed(.unknown, canRetry: true))
         #expect(s.jobs.wakeAt == s.clock.date.addingTimeInterval(60))
         #expect(abs(milliseconds(try #require(s.sleeper.requests.last)) - 60_050) <= 2, "\(s.sleeper.requests)")
@@ -474,13 +474,13 @@ struct SummaryJobsTests {
         #expect(s.jobs.jobsRun == runs, "it waits out the backoff")
         s.clock.advance(61)
         await s.jobs.drain()
-        #expect(s.jobs.failures[id] == 2)
-        #expect(s.jobs.retryAt[id] == s.clock.date.addingTimeInterval(600))
+        #expect(s.jobs.failures[s.failureKey(id)] == 2)
+        #expect(s.jobs.retryAt[s.failureKey(id)] == s.clock.date.addingTimeInterval(600))
 
         // A relaunch: new jobs over the same store remember nothing.
         failing.set(false)
         s.jobs.hashes.stopObserving()
-        let relaunched = SummaryJobs(store: s.store, settings: s.app.settings, providers: s.jobs.providers, sync: nil,
+        let relaunched = SummaryJobs(store: s.store, settings: s.app.settings, ranking: s.jobs.ranking, sync: nil,
                                      clock: s.clock.appClock, conditions: s.conditions, platform: .mac)
         relaunched.hashes.delay = .zero
         relaunched.launched()
@@ -628,9 +628,9 @@ struct SummaryJobsTests {
         let phone = try FakeDevice("phone", cloud: cloud, channel: CaptureChannel.iphone, clock: clock)
         let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, clock: clock, platform: .mac)
         defer { phone.cleanup(); mac.cleanup() }
-        // The phone makes summaries (its heartbeat says `ready`), so it usually remakes after its own rename first; it
-        // stays out of the front here, so its jobs never start (final review: without another device that makes
-        // summaries, a remote change waits only 120 s, `SyncSummaryJobsTests`).
+        // The phone has an available row (its report says ready), so it usually remakes after its own rename first; it
+        // stays out of the front here, so its jobs never start (final review: without another device with an
+        // available row, a remote change waits only 120 s, `SyncSummaryJobsTests`).
         phone.inFront = false
         _ = phone.startSummaries()
         let id = try phone.record([SyncVoices.karan(1), SyncVoices.liam(2)])
@@ -638,11 +638,13 @@ struct SummaryJobsTests {
         await mac.sync.enable()
         await settle([phone, mac])
         let jobs = summaryJobs(on: mac)
-        clock.advance(SummaryPolicy.handoffWait + 3600)   // past the hand-off wait for the phone's own recording
+        // The Mac's row is at the top of the list, so the Mac makes it at once; the phone's row below it stays
+        // available (fresh, ready, its switch on).
+        #expect(jobs.ranking.moveToTop(RowRef(device: jobs.ranking.selfID, key: .apple)) == .saved)
         await jobs.drain()
         #expect(mac.recording(id)?.summaryData != nil)
         await settle([phone, mac])
-        #expect(try mac.store.readySummarizerChannels(syncOn: true) == [CaptureChannel.iphone])
+        #expect(jobs.routeContext(now: clock.date).otherReadyDevice)
         let first = mac.recording(id)?.summaryData
 
         _ = try phone.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Liam"), remember: false)
@@ -926,25 +928,25 @@ struct SummaryJobsTests {
         #expect(try off.recording(b).summaryData != nil)
     }
 
-    @Test func providerChangeDropsTheJob() async throws {
-        let s = try SummaryApp(arguments: [LaunchConfig.argShowModelProviders])
+    /// D16: removing the running row from the list drops the job (no failure); a model not in the list is never used.
+    @Test func removingTheRowDropsTheJob() async throws {
+        let s = try SummaryApp()
         defer { s.cleanUp() }
         await s.launch()
-        #expect(s.app.providers?.showsChoice == true)
         await s.enqueueHold()
         let id = try s.record()
         s.jobs.pump()
         #expect(await s.holding(id))
-        s.app.settings.languageProvider = .localServer
-        #expect(await wp3WaitFor(.seconds(600)) { s.jobs.current == nil }, "a provider change drops the job")
+        #expect(s.ranking.remove(s.row()) == .saved)
+        #expect(await wp3WaitFor(.seconds(600)) { s.jobs.current == nil }, "removing the row drops the job")
         #expect(s.jobs.failures.isEmpty)
         #expect(s.jobs.localCapability == .unsupported)
         await s.jobs.drain()
-        #expect(try s.recording(id).summaryData == nil, "a stub makes nothing")
+        #expect(try s.recording(id).summaryData == nil, "no row, nothing made")
         #expect(s.jobs.status(of: try s.recording(id)) == .elsewhere(.needsSync))
         // The switch turned off drops an automatic job too.
         await s.enqueueHold()
-        s.app.settings.languageProvider = .apple
+        #expect(s.ranking.add(s.row()) == .saved)
         #expect(await s.holding(id))
         s.app.settings.autoSummaries = false
         #expect(await wp3WaitFor(.seconds(600)) { s.jobs.current == nil })
@@ -1057,7 +1059,8 @@ struct SummaryJobsTests {
         let phone = try FakeDevice("phone", cloud: cloud, channel: CaptureChannel.iphone, clock: clock)
         let mac = try FakeDevice("mac", cloud: cloud, channel: CaptureChannel.mac, clock: clock, platform: .mac)
         defer { phone.cleanup(); mac.cleanup() }
-        // The phone makes summaries (out of the front, so its jobs never start): the 10 minutes apply (final review).
+        // The phone has an available row (out of the front, so its jobs never start): the 10 minutes apply (final
+        // review).
         phone.inFront = false
         _ = phone.startSummaries()
         let id = try phone.record([SyncVoices.karan(1), SyncVoices.liam(2)])
@@ -1065,7 +1068,8 @@ struct SummaryJobsTests {
         await mac.sync.enable()
         await settle([phone, mac])
         let first = summaryJobs(on: mac)
-        clock.advance(SummaryPolicy.handoffWait + 3600)   // past the hand-off wait for the phone's own recording
+        // The Mac's row on top: the Mac makes it at once, the phone's row stays available below it.
+        #expect(first.ranking.moveToTop(RowRef(device: first.ranking.selfID, key: .apple)) == .saved)
         await first.drain()
         #expect(mac.recording(id)?.summaryData != nil)
         await settle([phone, mac])
@@ -1236,7 +1240,7 @@ struct SummaryJobsTests {
     }
 
     @Test func theCapabilityReachesTheDeviceRecordAtLaunch() async throws {
-        let s = try SummaryApp(arguments: [LaunchConfig.argShowModelProviders])
+        let s = try SummaryApp()
         defer { s.cleanUp() }
         let writes = SaveCounter(context: s.context, entity: "LibraryDevice")
         defer { writes.stop() }
@@ -1246,11 +1250,19 @@ struct SummaryJobsTests {
         #expect(row()?.summarizerRaw == SummarizerState.ready.rawValue)
         #expect(row()?.summaryModel == s.generator.info.modelID)
         #expect(writes.saves == 1, "the launch write carries the capability")
+        // And the report of this device's rows (`model-providers.md` §4 "The reporter").
+        let report = try #require(ModelRowCodec.decodeReport(row()?.modelsData))
+        #expect(report.auto && report.rows.map(\.k) == ["apple"] && report.rows.first?.s == RowStatus.ready.rawValue)
+        // A change of the report is written at most once a minute (`ModelReporter.reportGap`).
+        s.clock.advance(ModelReporter.reportGap)
         s.app.settings.autoSummaries = false
         #expect(await wp3WaitFor(.seconds(60)) { row()?.summarizerRaw == SummarizerState.off.rawValue })
+        s.clock.advance(ModelReporter.reportGap)
         s.app.settings.autoSummaries = true
         #expect(await wp3WaitFor(.seconds(60)) { row()?.summarizerRaw == SummarizerState.ready.rawValue })
-        s.app.settings.languageProvider = .localServer
+        s.clock.advance(ModelReporter.reportGap)
+        // A device that can't run Apple's model has no ready row: unsupported, with no model.
+        s.provider.setAvailability(.unavailable(.deviceNotEligible))
         #expect(await wp3WaitFor(.seconds(60)) {
             row()?.summarizerRaw == SummarizerState.unsupported.rawValue && row()?.summaryModel == nil
         })
@@ -1287,8 +1299,10 @@ struct SummaryJobsTests {
         #expect(s.store.deviceRecordID == nil)
         let id = try s.record()
         await s.jobs.drain()
-        #expect(s.jobs.failures[id] == 1)
-        #expect(s.jobs.retryAt[id] == s.clock.date.addingTimeInterval(60))
+        // No row is to blame (D14): the job backs off, naming none.
+        #expect(s.jobs.failures.isEmpty)
+        #expect(s.jobs.jobFailures[id] == 1)
+        #expect(s.jobs.jobBackoff[id] == s.clock.date.addingTimeInterval(60))
         #expect(try s.recording(id).summaryData == nil, "nothing written")
         #expect(await s.generator.requests.isEmpty)
     }

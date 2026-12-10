@@ -6,7 +6,7 @@ import Foundation
 // prompts, retries and parsing are tested in `swift test`, as `SpeechEngine` is.
 
 /// Which kind of model makes a summary or answers a chat. The raw value is stored in `RecordingSummary.by.provider`
-/// and in the `languageProvider` setting.
+/// and in a model row's report (`DeviceReport.Row.p`).
 public enum LanguageProviderKind: String, Sendable, Codable, CaseIterable {
     /// Apple's on-device model (Foundation Models).
     case apple

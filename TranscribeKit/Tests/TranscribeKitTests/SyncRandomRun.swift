@@ -26,10 +26,11 @@ struct SeededRNG: RandomNumberGenerator {
 /// upload, which the devices move). Without it the run, and its random sequence, is exactly as before.
 ///
 /// With `summaries`, every device runs summary jobs and writes its `Device` record (`FakeDevice.startSummaries`): A an
-/// iPhone with a 4K model, B a Mac with an 8K model, C an iPhone whose model cannot run. Automatic summary work is held
+/// iPhone with a 4K model, B a Mac with an 8K model and a model server (qwen), C an iPhone whose model cannot run. Automatic summary work is held
 /// (`summariesBusy`) except inside a summary operation, so summaries are written only at the steps the seed chose. A
 /// fifth of the steps are summary operations: the jobs run, Summarise Again by hand, a speaker renamed (an input
-/// change), or time passes past the remake waits and the jobs run. At the end every device's jobs run, a round at a
+/// change), time passes past the remake waits and the jobs run, a row of the model list moved, a row removed or added
+/// back, or a device's report changes (B's server stops or starts, A's model gets ready). At the end every device's jobs run, a round at a
 /// time half an hour apart, until a round makes nothing (`summaryRounds`, `endJobs`). Without it the run, and its
 /// random sequence, is exactly as before.
 @MainActor
@@ -50,6 +51,10 @@ struct SyncRandomRun {
     var undetected: [String] = []
     /// With `audio`: relaunches that caught an upload or download in flight.
     var heldRelaunches = 0
+    /// With `summaries`: B's model server (qwen), whose row the run turns on and off.
+    let macModels = FakeLocalModelSource(rows: [LocalRow(key: SyncRandomRun.qwen, status: .ready, displayName: "qwen3:14b",
+                                                         contextSize: 8192)])
+    static let qwen = ModelKey.local(.ollama, "qwen3:14b")
 
     init(seed: UInt64, operations: Int = 200, audio: Bool = false, summaries: Bool = false) throws {
         self.seed = seed
@@ -66,7 +71,8 @@ struct SyncRandomRun {
                                   platform: .iPhone)]
         if summaries {
             devices[0].startSummaries(FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 4096)))
-            devices[1].startSummaries(FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192)))
+            devices[1].startSummaries(FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192)),
+                                      local: macModels)
             devices[2].startSummaries(FakeLanguageProvider(behaviour: .ineligible))
             for d in devices { d.summariesBusy = true }
         }
@@ -217,7 +223,7 @@ struct SyncRandomRun {
     private mutating func summaryOperation(on d: FakeDevice) async -> String {
         let ready = ((try? d.context.fetch(FetchDescriptor<Recording>())) ?? [])
             .filter { $0.stage == .ready }.sorted { $0.id.uuidString < $1.id.uuidString }
-        switch Int.random(in: 0..<4, using: &rng) {
+        switch Int.random(in: 0..<7, using: &rng) {
         case 0:
             let ran = await Self.runSummaryJobs(d)
             return "summarise (\(ran) jobs)"
@@ -236,6 +242,36 @@ struct SyncRandomRun {
                 return "rename speaker failed: \(error)"
             }
             return "rename speaker \(s.key) \(name)"
+        case 4:
+            // The model list: a row moved (`model-providers.md`): to the top, up or down.
+            let rows = d.jobs.ranking.effective.rows.map(\.ref)
+            guard let row = pick(rows) else { return "move a row (none)" }
+            let how = Int.random(in: 0..<3, using: &rng)
+            let result = how == 0 ? d.jobs.ranking.moveToTop(row) : how == 1 ? d.jobs.ranking.moveUp(row)
+                : d.jobs.ranking.moveDown(row)
+            return "move \(["top", "up", "down"][how]) \(row.key.raw) of \(row.device.uuidString.prefix(4)): \(result)"
+        case 5:
+            // A row removed, or a removed one added back (the end adds every removed row back).
+            let ranking = d.jobs.ranking
+            if let back = pick(ranking.effective.hidden), Bool.random(using: &rng) {
+                return "add back \(back.key.raw): \(ranking.add(back))"
+            }
+            guard let row = pick(ranking.effective.rows.map(\.ref)) else { return "remove a row (none)" }
+            return "remove \(row.key.raw) of \(row.device.uuidString.prefix(4)): \(ranking.remove(row))"
+        case 6:
+            // A device report changes: B's model server stops or starts, or A's Apple model gets ready again.
+            if d === devices[1] {
+                let ready = macModels.rows.first?.status == .ready
+                macModels.setStatus(ready ? .notRunning : .ready, of: Self.qwen)
+                return "qwen \(ready ? "stops" : "starts")"
+            }
+            if d === devices[0] {
+                let ready = d.provider?.availability() == .available
+                d.provider?.setAvailability(ready ? .unavailable(.modelNotReady) : .available)
+                return "Apple's model \(ready ? "getting ready" : "ready")"
+            }
+            d.reporter?.flush()
+            return "report flushed"
         default:
             // Long enough for a remake after a change from another device (10 minutes) to come due.
             devices[0].clock.advance(SummaryPolicy.remoteRemakeDelay + Double(Int.random(in: 1...300, using: &rng)))
@@ -258,11 +294,20 @@ struct SyncRandomRun {
     /// settled and its summary waits, by design. Then, a round at a time, half an hour passes (every handoff and remake
     /// wait ends), every device's jobs run, and the devices settle, until a round runs no job (at most 8 rounds).
     private mutating func finishSummaries() async {
+        // Every model is ready again, and every removed row is added back (on B, once the list has settled), so every
+        // recording can be summarised; the reports go out after their 60 s gap.
+        macModels.setStatus(.ready, of: Self.qwen)
+        devices[0].provider?.setAvailability(.available)
         devices[0].clock.advance(RemoteApplier.unresolvedLinkLifetime + 60)
+        for d in devices { d.reporter?.flush() }
+        await settle(devices, rounds: 16)
+        let ranking = devices[1].jobs.ranking
+        ranking.refresh()
+        for row in ranking.effective.hidden { log.append("end add back \(row.key.raw): \(ranking.add(row))") }
         await settle(devices, rounds: 16)
         for _ in 0..<8 {
             summaryRounds += 1
-            devices[0].clock.advance(SummaryPolicy.handoffWait + 60)
+            devices[0].clock.advance(30 * 60 + 60)
             var ran = 0
             for d in devices { ran += await Self.runSummaryJobs(d) }
             await settle(devices, rounds: 16)

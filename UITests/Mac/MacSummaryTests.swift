@@ -78,7 +78,7 @@ final class MacSummaryTests: FlowTestCase {
         if (toggle.value as? String) != "Expanded" { toggle.click() }
         Wait.value(toggle, equals: "Expanded")
         Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn),
-                   equals: "Made on this Mac. Check important details in the transcript.")
+                   equals: "Made by Apple's model on this Mac. Check important details in the transcript.")
     }
 
     /// A summary from a newer version: the line, and neither Copy Summary nor Summarise Again.

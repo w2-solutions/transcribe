@@ -1,0 +1,88 @@
+import Foundation
+import TranscribeCore
+
+/// The scripted `LocalModelSource` (`model-providers.md`, blueprint §5): the models of model servers on this Mac, set
+/// by the test, with no network. Each row has a `FakeLanguageProvider` of kind `localServer` whose availability follows
+/// the row's status and whose generator names the row's model, so a summary it makes records `localServer` and the
+/// model as a real server's would. A test may hand in its own provider for a key (to script replies).
+///
+/// Every change (`setRows`, `setStatus`, `setOffered`) calls the change handler at once, on the main actor.
+@MainActor
+public final class FakeLocalModelSource: LocalModelSource {
+    public private(set) var rows: [LocalRow]
+    public private(set) var offered: [ModelKey]
+    /// Every `lookNow` call, in order.
+    public private(set) var looks: [ServerKind] = []
+    private var providers: [ModelKey: FakeLanguageProvider] = [:]
+    private var onChange: (@MainActor () -> Void)?
+
+    public init(rows: [LocalRow] = [], offered: [ModelKey] = [], providers: [ModelKey: FakeLanguageProvider] = [:]) {
+        self.rows = rows
+        self.offered = offered
+        self.providers = providers
+        syncProviders()
+    }
+
+    public func provider(for key: ModelKey) -> (any LanguageProviding)? {
+        guard rows.contains(where: { $0.key == key }) else { return nil }
+        return providers[key]
+    }
+
+    /// The fake provider behind a row, to script its replies or read its requests.
+    public func fakeProvider(for key: ModelKey) -> FakeLanguageProvider? { providers[key] }
+
+    public func setOnChange(_ handler: @escaping @MainActor () -> Void) { onChange = handler }
+
+    public func serverKind(of key: ModelKey) -> ServerKind? {
+        guard case .local(let server, _) = key,
+              rows.contains(where: { $0.key == key }) || offered.contains(key) else { return nil }
+        return server
+    }
+
+    public func lookNow(_ kind: ServerKind) { looks.append(kind) }
+
+    /// Replaces the rows (a row's provider is kept while its key stays).
+    public func setRows(_ rows: [LocalRow]) {
+        self.rows = rows
+        syncProviders()
+        onChange?()
+    }
+
+    /// Sets one row's status (and its provider's availability).
+    public func setStatus(_ status: RowStatus, of key: ModelKey) {
+        guard let i = rows.firstIndex(where: { $0.key == key }) else { return }
+        rows[i].status = status
+        syncProviders()
+        onChange?()
+    }
+
+    public func setOffered(_ keys: [ModelKey]) {
+        offered = keys
+        onChange?()
+    }
+
+    /// What a provider says for a row's status.
+    public nonisolated static func availability(for status: RowStatus) -> LanguageAvailability {
+        switch status {
+        case .ready: .available
+        case .notRunning: .unavailable(.serverNotRunning)
+        case .notDownloaded: .unavailable(.modelNotDownloaded)
+        // `notLoaded` has no reason of its own until the detection milestone adds one.
+        case .notLoaded, .preparing: .unavailable(.modelNotReady)
+        case .aiOff: .unavailable(.appleIntelligenceOff)
+        case .unavailable: .unavailable(.notSetUp)
+        }
+    }
+
+    /// Makes a provider for every row that has none, and sets each row's provider's availability from its status.
+    private func syncProviders() {
+        for row in rows {
+            let provider = providers[row.key] ?? FakeLanguageProvider(
+                kind: .localServer, availability: Self.availability(for: row.status),
+                generator: ScriptedTextGenerator(contextSize: row.contextSize ?? 8192,
+                                                 modelID: row.key.model ?? row.displayName))
+            providers[row.key] = provider
+            provider.setAvailability(Self.availability(for: row.status))
+        }
+    }
+}

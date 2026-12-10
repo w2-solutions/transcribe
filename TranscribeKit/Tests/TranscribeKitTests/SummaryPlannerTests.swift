@@ -4,12 +4,19 @@ import TranscribeCore
 @testable import TranscribeFakes
 @testable import TranscribeKit
 
-/// The planner (`summaries-engine.md` "Planner"): one table of facts and the decision each must give.
+/// The planner (`summaries-engine.md` "Planner", `model-providers.md` §3): one table of facts, the chooser's route
+/// among them, and the decision each must give.
 @Suite("Summary planner")
 struct SummaryPlannerTests {
     static let now = Seeds.Dates.d
     static let hash = "h1:current"
     static let device = UUID()
+    static let other = UUID()
+    /// This device's Apple row, run by the fake provider.
+    static let ownApple = RowRef(device: device, key: .apple)
+    static let ownQwen = RowRef(device: device, key: .local(.ollama, "qwen3:14b"))
+    static let otherApple = RowRef(device: other, key: .apple)
+    static let fakeIdentity = ModelChooser.Identity(provider: "fake", model: "fake.8192")
 
     static func by(inputs: String = hash, version: Int = SummaryInput.version, provider: String = "apple",
                    model: String = "apple.core3") -> RecordingSummary.Provenance {
@@ -23,11 +30,11 @@ struct SummaryPlannerTests {
         .declined(.declined(.refused, method: .structured, by: by))
     }
 
-    /// A recording made here a minute ago, no summary, this device ready, everything settled.
+    /// A recording made here a minute ago, no summary, routed to this device's Apple row, everything settled.
     static func facts(_ change: (inout SummaryPlanner.Facts) -> Void = { _ in }) -> SummaryPlanner.Facts {
-        var f = SummaryPlanner.Facts(currentHash: hash, providerKind: "fake", modelID: "fake.8192",
-                                     createdAt: now.addingTimeInterval(-60), launchedAt: now.addingTimeInterval(-600),
-                                     now: now)
+        var f = SummaryPlanner.Facts(currentHash: hash, route: .run(ownApple, plan: [ownApple]),
+                                     routeIdentity: fakeIdentity, createdAt: now.addingTimeInterval(-60),
+                                     launchedAt: now.addingTimeInterval(-600), now: now)
         change(&f)
         return f
     }
@@ -96,13 +103,28 @@ struct SummaryPlannerTests {
                 facts: facts { $0.stored = declined(); $0.declinedHere = hash }, expected: .nothing),
             Row(name: "current declined, another model, tried for older inputs: retry",
                 facts: facts { $0.stored = declined(); $0.declinedHere = "h1:old" }, expected: .run(.retryDeclined)),
-            Row(name: "current declined, another model, this device not ready: nothing",
-                facts: facts { $0.stored = declined(); $0.here = .off }, expected: .nothing),
+            Row(name: "current declined, another model, the route goes to another device: nothing here",
+                facts: facts { $0.stored = declined(); $0.route = .elsewhere(otherApple, until: later); $0.routeIdentity = nil },
+                expected: .nothing),
+            Row(name: "current declined, another model, another device works on it: nothing here",
+                facts: facts { $0.stored = declined(); $0.route = .working(device: other, until: later); $0.routeIdentity = nil },
+                expected: .nothing),
+            Row(name: "current declined, no row can retry: nothing",
+                facts: facts { $0.stored = declined(); $0.route = .noModel; $0.routeIdentity = nil }, expected: .nothing),
+            Row(name: "current declined, the retry's row is backed off: waits for it",
+                facts: facts { $0.stored = declined(); $0.route = .backoff(until: later); $0.routeIdentity = nil },
+                expected: .wait(.retryDeclined, .backoff(until: later))),
+            Row(name: "current declined, a higher row is waited for: waits",
+                facts: facts { $0.stored = declined(); $0.route = .waitForHigher(ownQwen, until: later); $0.routeIdentity = nil },
+                expected: .wait(.retryDeclined, .higherRow(until: later))),
+            Row(name: "current declined, the route's identity unknown: nothing",
+                facts: facts { $0.stored = declined(); $0.routeIdentity = nil }, expected: .nothing),
             Row(name: "stale declined is remade",
                 facts: facts { $0.stored = declined(by(inputs: "h1:old", provider: "fake", model: "fake.8192")) },
                 expected: .run(.remake)),
-            Row(name: "not ready here", facts: facts { $0.here = .unsupported }, expected: .wait(.first, .notReadyHere)),
-            Row(name: "switch off here", facts: facts { $0.here = .off }, expected: .wait(.first, .notReadyHere)),
+            Row(name: "no model can make it", facts: facts { $0.route = .noModel }, expected: .wait(.first, .notReadyHere)),
+            Row(name: "no model comes before unsettled",
+                facts: facts { $0.route = .noModel; $0.settled = false }, expected: .wait(.first, .notReadyHere)),
             Row(name: "unsettled", facts: facts { $0.settled = false }, expected: .wait(.first, .unsettled)),
             Row(name: "the backfill not tried yet", facts: facts { $0.awaitsBackfill = true },
                 expected: .wait(.first, .backfill)),
@@ -114,18 +136,27 @@ struct SummaryPlannerTests {
                 expected: .run(.first)),
             Row(name: "Mac, older than 30 days",
                 facts: facts { $0.createdAt = now.addingTimeInterval(-365 * 24 * 3600) }, expected: .run(.first)),
-            Row(name: "in backoff", facts: facts { $0.retryAt = later }, expected: .wait(.first, .backoff(until: later))),
-            Row(name: "backoff over", facts: facts { $0.retryAt = now }, expected: .run(.first)),
-            Row(name: "another device's, its channel has a ready device: waits 30 min after it ended",
-                facts: facts { $0.own = false; $0.otherReadyDeviceOfChannel = true; $0.duration = 600 },
-                expected: .wait(.first, .handoff(until: now.addingTimeInterval(-60 + 600 + 1800)))),
-            Row(name: "another device's, the handoff wait is over",
+            Row(name: "the job's backoff after a store error", facts: facts { $0.retryAt = later },
+                expected: .wait(.first, .backoff(until: later))),
+            Row(name: "the job's backoff over", facts: facts { $0.retryAt = now }, expected: .run(.first)),
+            Row(name: "every row that could run is backed off", facts: facts { $0.route = .backoff(until: later) },
+                expected: .wait(.first, .backoff(until: later))),
+            Row(name: "an available row on another device has until its hand-over",
+                facts: facts { $0.route = .elsewhere(otherApple, until: later) },
+                expected: .wait(.first, .handoff(until: later))),
+            Row(name: "another device reports working on it",
+                facts: facts { $0.route = .working(device: other, until: later) },
+                expected: .wait(.first, .handoff(until: later))),
+            Row(name: "a higher row is waited for",
+                facts: facts { $0.route = .waitForHigher(ownQwen, until: later) },
+                expected: .wait(.first, .higherRow(until: later))),
+            Row(name: "another device's recording routed here runs now (no channel hand-off any more)",
+                facts: facts { $0.duration = 600 }, expected: .run(.first)),
+            Row(name: "a remake routed elsewhere waits for the hand-over, not the remake delay",
                 facts: facts {
-                    $0.own = false; $0.otherReadyDeviceOfChannel = true; $0.duration = 600
-                    $0.createdAt = now.addingTimeInterval(-2401)
-                }, expected: .run(.first)),
-            Row(name: "another device's, no ready device of its channel: runs now",
-                facts: facts { $0.own = false }, expected: .run(.first)),
+                    $0.stored = ready(by(inputs: "h1:old"))
+                    $0.route = .elsewhere(otherApple, until: later)
+                }, expected: .wait(.remake, .handoff(until: later))),
         ]
     }()
 
@@ -161,22 +192,49 @@ struct SummaryPlannerTests {
         #expect(SummaryPolicy.failure(for: .timeout) == .model)
     }
 
-    @Test func capability() {
-        #expect(SummaryJobs.capability(kind: .apple, availability: .available, autoSummaries: true) == .ready)
-        #expect(SummaryJobs.capability(kind: .apple, availability: .available, autoSummaries: false) == .off)
-        #expect(SummaryJobs.capability(kind: .fake, availability: .unavailable(.appleIntelligenceOff), autoSummaries: true)
-                == .appleIntelligenceOff)
-        #expect(SummaryJobs.capability(kind: .apple, availability: .unavailable(.modelNotReady), autoSummaries: true)
-                == .preparing)
-        #expect(SummaryJobs.capability(kind: .apple, availability: .unavailable(.deviceNotEligible), autoSummaries: true)
-                == .unsupported)
-        // A model server on this Mac makes summaries while it is ready; without its server or model it cannot.
-        #expect(SummaryJobs.capability(kind: .localServer, availability: .available, autoSummaries: true) == .ready)
-        #expect(SummaryJobs.capability(kind: .localServer, availability: .available, autoSummaries: false) == .off)
-        for reason in [LanguageUnavailableReason.notSetUp, .serverNotRunning, .modelNotDownloaded] {
-            #expect(SummaryJobs.capability(kind: .localServer, availability: .unavailable(reason), autoSummaries: true)
-                    == .unsupported)
-        }
-        #expect(SummaryJobs.capability(kind: .remoteAPI, availability: .available, autoSummaries: true) == .unsupported)
+    /// The legacy `summarizer` V9 devices read (§4 "The legacy Device fields"), from this device's rows in the list.
+    @Test func legacyState() {
+        let qwen = ModelKey.local(.ollama, "qwen3:14b")
+        #expect(SummaryJobs.legacyState(rows: [(.apple, .ready)], auto: true) == .ready)
+        #expect(SummaryJobs.legacyState(rows: [(.apple, .ready)], auto: false) == .off)
+        #expect(SummaryJobs.legacyState(rows: [(qwen, .notRunning), (.apple, .ready)], auto: true) == .ready)
+        #expect(SummaryJobs.legacyState(rows: [(qwen, .ready), (.apple, .aiOff)], auto: true) == .ready)
+        #expect(SummaryJobs.legacyState(rows: [(.apple, .aiOff)], auto: true) == .appleIntelligenceOff)
+        #expect(SummaryJobs.legacyState(rows: [(qwen, .notRunning), (.apple, .preparing)], auto: true) == .preparing)
+        #expect(SummaryJobs.legacyState(rows: [(.apple, .unavailable)], auto: true) == .unsupported)
+        // A model server that is down, and no Apple row (a device that can't run it).
+        #expect(SummaryJobs.legacyState(rows: [(qwen, .notRunning)], auto: true) == .unsupported)
+        #expect(SummaryJobs.legacyState(rows: [], auto: true) == .unsupported)
+        // A row whose status is not known reads as not ready.
+        #expect(SummaryJobs.legacyState(rows: [(.apple, nil)], auto: true) == .unsupported)
+        // A key this build cannot choose never makes the device ready.
+        #expect(SummaryJobs.legacyState(rows: [(.unknown("future|x"), .ready)], auto: true) == .unsupported)
+    }
+
+    /// What the chooser is told about a stored summary: the kind its stored value alone gives, and the decliner only
+    /// for a current decline (D15).
+    @Test func pendingKindAndDecliner() {
+        #expect(SummaryPlanner.pendingKind(stored: .none, currentHash: Self.hash, changeSeen: false) == .first)
+        #expect(SummaryPlanner.pendingKind(stored: Self.ready(), currentHash: Self.hash, changeSeen: false) == nil)
+        #expect(SummaryPlanner.pendingKind(stored: Self.ready(Self.by(inputs: "h1:old")), currentHash: Self.hash,
+                                           changeSeen: false) == .remake)
+        #expect(SummaryPlanner.pendingKind(stored: Self.declined(), currentHash: Self.hash, changeSeen: false)
+                == .retryDeclined)
+        #expect(SummaryPlanner.pendingKind(stored: .newer, currentHash: Self.hash, changeSeen: false) == nil)
+        #expect(SummaryPlanner.decliner(stored: Self.declined(), currentHash: Self.hash, changeSeen: false)
+                == ModelChooser.Identity(provider: "apple", model: "apple.core3"))
+        #expect(SummaryPlanner.decliner(stored: Self.declined(Self.by(inputs: "h1:old")), currentHash: Self.hash,
+                                        changeSeen: false) == nil)
+        #expect(SummaryPlanner.decliner(stored: Self.ready(), currentHash: Self.hash, changeSeen: false) == nil)
+    }
+
+    @Test func policyConstants() {
+        #expect(SummaryPolicy.freshFor == 20 * 60)
+        #expect(SummaryPolicy.handOverAfter == 20 * 60)
+        #expect(SummaryPolicy.staggerStep == 120)
+        #expect(SummaryPolicy.jobHold == 3600)
+        #expect(SummaryPolicy.openingHold == 120)
+        #expect(SummaryPolicy.waitMaxMinutes == 1440)
+        #expect(ModelChooser.freshFor == SummaryPolicy.freshFor && ModelChooser.handOverAfter == SummaryPolicy.handOverAfter)
     }
 }

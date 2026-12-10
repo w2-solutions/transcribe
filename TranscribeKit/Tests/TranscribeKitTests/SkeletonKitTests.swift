@@ -108,15 +108,15 @@ struct SkeletonSeedTests {
         let info = DeviceInfo(id: Seeds.ID.macDevice, platform: .mac, activeAt: mac.activeAt)
         // With sync off every row counts; with sync on only once its record came from the zone (its `dv.` state row
         // holds system fields: `summaryWaitingForMac` writes it).
-        #expect(try h.store.summaryWait(here: .unsupported, syncOn: false) == .needsSync)
-        #expect(try h.store.summaryWait(here: .unsupported, syncOn: true) == .noDevice)
+        #expect(try h.store.otherDeviceWait(syncOn: false) == .needsSync)
+        #expect(try h.store.otherDeviceWait(syncOn: true) == .noModel)
         let row = SyncRecordState(recordName: SyncRecordID(type: .device, entityID: mac.id).recordName, type: .device,
                                   entityID: mac.id, now: Seeds.Dates.d)
         row.systemFields = Data("tag:1".utf8)
         h.context.insert(row)
         try h.context.save()
-        #expect(try h.store.summaryWait(here: .unsupported, syncOn: true) == .waiting(info))
-        #expect(try h.store.readySummarizerChannels(syncOn: true) == [CaptureChannel.mac])
+        // Its row is the V9 Apple row its `summarizer` gives; not open for 2 hours.
+        #expect(try h.store.otherDeviceWait(syncOn: true) == .notOpen(info, model: "Apple's model"))
 
         // Applying another seed leaves no device row behind.
         try h.seed(.library)

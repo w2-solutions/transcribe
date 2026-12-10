@@ -118,12 +118,10 @@ struct SharedSummarySection: View {
         _ = jobs?.revision
         _ = env.providers?.availabilityRevision
         let local = env.providers?.onDevice.availability() ?? .unavailable(.notSetUp)
-        let onDevice: Bool = {
-            switch env.providers?.chosenKind {
-            case .localServer?, .remoteAPI?, nil: false
-            case .apple?, .fake?: true
-            }
-        }()
+        // Another person's transcript only ever goes to Apple's model on this device, and only while this device's
+        // Apple row is in its list (`model-providers.md` §4 "Shared copies").
+        _ = env.ranking?.effective
+        let onDevice = env.providers != nil && env.ranking?.hasOwnAppleRow == true
         return SharedSummaryPresentation.make(
             level: copy.level,
             sender: ShareCopyContent.readSentSummary(copy.summaryData),

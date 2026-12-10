@@ -34,12 +34,14 @@ extension SyncSuites {
             await cloud.record(account: account, recordName: recordName)?.systemFields
         }
 
-        /// Every device row a device holds, projected, by record name.
+        /// Every device row a device holds, projected, by record name. A null V10 field (`models`, `choices`) is left
+        /// out, as on the wire: it is never sent, so the cloud's record has no such key.
         func deviceRows(_ d: FakeDevice) -> [String: [String: SyncValue]] {
             let rows = (try? d.context.fetch(FetchDescriptor<LibraryDevice>())) ?? []
+            let added = SyncSchema.addedFields(.device)
             return Dictionary(uniqueKeysWithValues: rows.map { row in
                 (SyncRecordID(type: .device, entityID: row.id).recordName,
-                 RecordProjector.fields(.device(row, isLocal: false)))
+                 RecordProjector.fields(.device(row, isLocal: false)).filter { !(added.contains($0.key) && $0.value == .null) })
             })
         }
 
@@ -65,7 +67,7 @@ extension SyncSuites {
             defer { t.cleanup() }
             #expect(SyncRecordType.device.rawValue == "Device" && SyncRecordType.device.prefix == "dv")
             let onA = heartbeat(t.a), onB = heartbeat(t.b)
-            #expect(onB.setSummarizer(.ready, model: "apple.core3"))   // no row yet: written at once
+            #expect(onB.setReport(nil, legacy: .ready, model: "apple.core3"))   // no row yet: written at once
             #expect(onA.noteLaunch())
             await t.a.sync.flushAndEnqueue()
             #expect(await t.a.transport.pendingCount == 1)              // the heartbeat's save is a local change
@@ -82,9 +84,12 @@ extension SyncSuites {
             #expect(deviceRows(t.a).count == 2)
             expectDevicesConverged(t.devices)
             expectConverged(t.devices)
-            // The iPhone, which cannot make summaries, sees the Mac making them.
-            #expect(try t.a.store.summaryWait(here: .unsupported, syncOn: true)
-                    == .making(DeviceInfo(id: try id(t.b), platform: .mac, activeAt: t.b.clock.date)))
+            // The iPhone, which cannot make summaries, sees the Mac's row (a V9-style derived Apple row) making them.
+            let wait = try t.a.otherDeviceWait()
+            #expect(makingDevice(wait) == (try id(t.b)), "\(wait)")
+            if case .elsewhere(let info, let model, _) = wait {
+                #expect(info.platform == .mac && info.activeAt == t.b.clock.date && model == "Apple's model")
+            }
 
             // A change to another device's row here (never made by the app) is never sent, by the fast path or a scan.
             let bOnA = try #require(row(t.a, try id(t.b)))
@@ -120,8 +125,10 @@ extension SyncSuites {
             #expect(MergePolicy.decide(type: .device, local: base, base: base, server: server, ownDevice: true)
                     == [g: .takeServer])
             #expect(MergePolicy.decide(type: .device, local: server, base: base, server: server) == [g: .same])
-            #expect(SyncSchema.groups(.device) == [g: ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"]])
-            #expect(SyncSchema.linkFields(.device).isEmpty && SyncSchema.addedFields(.device).isEmpty)
+            #expect(SyncSchema.groups(.device) == [g: ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt",
+                                                       "models", "choices"]])
+            // V10's fields are added fields: a row without them hashes as a V8 or V9 build's (`SchemaTests`).
+            #expect(SyncSchema.linkFields(.device).isEmpty && SyncSchema.addedFields(.device) == ["models", "choices"])
         }
 
         /// After the sync state is cleared, a full scan sees every device row with no state row. Only this device's own
@@ -132,13 +139,12 @@ extension SyncSuites {
             let t = try await TwoDevices.make()
             defer { t.cleanup() }
             heartbeat(t.a).noteLaunch()
-            heartbeat(t.b).setSummarizer(.ready, model: "apple.core3")   // B, the Mac, makes summaries
+            heartbeat(t.b).setReport(nil, legacy: .ready, model: "apple.core3")   // B, the Mac, makes summaries
             await t.settleBoth()
             let (a, b) = (try name(t.a), try name(t.b))
             let tags = (await tag(t.cloud, a), await tag(t.cloud, b))
             #expect(tags.0 != nil && tags.1 != nil)
-            let makingB = SummaryWait.making(DeviceInfo(id: try id(t.b), platform: .mac,
-                                                        activeAt: try #require(row(t.b, try id(t.b))).activeAt))
+            let bID = try id(t.b)
 
             // A fresh join: C (a second Mac) has its own row before sync is on.
             let c = try FakeDevice("C", cloud: t.cloud, channel: CaptureChannel.mac, clock: t.a.clock)
@@ -150,7 +156,7 @@ extension SyncSuites {
             #expect(await tag(t.cloud, a) == tags.0)
             #expect(await tag(t.cloud, b) == tags.1)
             expectDevicesConverged([t.a, t.b, c])
-            #expect(try c.store.summaryWait(here: .unsupported, syncOn: true) == makingB)
+            #expect(makingDevice(try c.otherDeviceWait()) == bID)
 
             // C's copies of A and B go stale (as they do when those devices write while C is asleep).
             for other in [t.a, t.b] { try #require(row(c, try id(other))).appVersion = "stale" }
@@ -167,8 +173,8 @@ extension SyncSuites {
             #expect(await tag(t.cloud, b) == tags.1)
             // C still holds B's row, but B is not a device of account-2: nobody there makes the summary.
             #expect(row(c, try id(t.b)) != nil)
-            #expect(try c.store.summaryWait(here: .unsupported, syncOn: true) == .noDevice)
-            #expect(try c.store.summaryWait(here: .unsupported, syncOn: false) == .needsSync)
+            #expect(try c.otherDeviceWait() == .noModel)
+            #expect(try c.otherDeviceWait(syncOn: false) == .needsSync)
 
             // Remove iCloud Copy, then on again: A's zone starts empty and gets only A's own record back.
             #expect(try t.b.store.deviceRow(try id(t.a)) != nil)
@@ -187,7 +193,7 @@ extension SyncSuites {
             #expect(t.a.stateRows().isEmpty)
             // B's row from before the removal is not waited for until B's record is in the zone again.
             #expect(row(t.a, try id(t.b)) != nil)
-            #expect(try t.a.store.summaryWait(here: .unsupported, syncOn: true) == .noDevice)
+            #expect(try t.a.otherDeviceWait() == .noModel)
             var stale = try #require(deviceRows(t.a)[a])
             stale["appVersion"] = .string("0.4.9")
             stale[SyncSchema.versionField] = .int(1)
@@ -199,7 +205,7 @@ extension SyncSuites {
             #expect(row(t.a, try id(t.a))?.appVersion == "0.5.0")
             #expect(row(t.b, try id(t.a))?.appVersion == "0.5.0")   // B's stale copy took the server's
             expectDevicesConverged(t.devices)
-            #expect(try t.a.store.summaryWait(here: .unsupported, syncOn: true) == makingB)
+            #expect(makingDevice(try t.a.otherDeviceWait()) == bID)
         }
 
         // MARK: Cadence
@@ -234,12 +240,12 @@ extension SyncSuites {
 
             // A change of what the device can do is written at once, and only when it changes.
             d.clock.advance(1)
-            #expect(beat.setSummarizer(.ready, model: "apple.core3"))
+            #expect(beat.setReport(nil, legacy: .ready, model: "apple.core3"))
             #expect(row(d, id)?.summarizerRaw == "ready" && row(d, id)?.summaryModel == "apple.core3")
             #expect(activeAt() == d.clock.date)
-            #expect(!beat.setSummarizer(.ready, model: "apple.core3"))
-            #expect(beat.setSummarizer(.off, model: "apple.core3"))
-            #expect(beat.setSummarizer(.off, model: nil))
+            #expect(!beat.setReport(nil, legacy: .ready, model: "apple.core3"))
+            #expect(beat.setReport(nil, legacy: .off, model: "apple.core3"))
+            #expect(beat.setReport(nil, legacy: .off, model: nil))
             #expect(row(d, id)?.summaryModel == nil)
 
             // An update (another app version) or another kind is written at the next call, however fresh the row.
@@ -283,8 +289,8 @@ extension SyncSuites {
             #expect(await cloud.sequence(account: Self.account) - start <= 8)
 
             // A change of what one Mac can do is still written at once.
-            #expect(onOld.setSummarizer(.ready, model: "apple.core3"))
-            #expect(!onOld.setSummarizer(.ready, model: "apple.core3"))
+            #expect(onOld.setReport(nil, legacy: .ready, model: "apple.core3"))
+            #expect(!onOld.setReport(nil, legacy: .ready, model: "apple.core3"))
         }
 
         @Test func noInstallIDNoRecord() async throws {
@@ -295,18 +301,17 @@ extension SyncSuites {
             #expect(nameless.store.deviceRecordID == nil)
             let beat = heartbeat(nameless)
             #expect(!beat.noteLaunch() && !beat.noteForeground() && !beat.tick())
-            #expect(!beat.setSummarizer(.ready, model: "apple.core3"))
+            #expect(!beat.setReport(nil, legacy: .ready, model: "apple.core3"))
             #expect(nameless.count(LibraryDevice.self) == 0)
 
-            heartbeat(mac).setSummarizer(.ready, model: "apple.core3")
+            heartbeat(mac).setReport(nil, legacy: .ready, model: "apple.core3")
             await nameless.sync.enable()
             await mac.sync.enable()
             await settle([nameless, mac])
             #expect(await cloudDevices(cloud).keys.sorted() == [try name(mac)])
             #expect(nameless.count(LibraryDevice.self) == 1)   // the Mac's row arrives; nothing goes back
             expectDevicesConverged([nameless, mac])
-            #expect(try nameless.store.summaryWait(here: .unsupported, syncOn: true)
-                    == .making(DeviceInfo(id: try id(mac), platform: .mac, activeAt: mac.clock.date)))
+            #expect(makingDevice(try nameless.otherDeviceWait()) == (try id(mac)))
         }
 
         // MARK: The replay after an update
@@ -314,7 +319,7 @@ extension SyncSuites {
         /// B runs a build without device records (0.4.3) while A writes its own: B's fetch moves its token past it.
         func aDeviceWrittenWhileBRunsAnOlderBuild(_ t: TwoDevices) async throws {
             await t.b.transport.dropRecordTypes([.device])
-            heartbeat(t.a).setSummarizer(.ready, model: "apple.core3")
+            heartbeat(t.a).setReport(nil, legacy: .ready, model: "apple.core3")
             await t.settleBoth()
             #expect(t.b.count(LibraryDevice.self) == 0)
         }
@@ -348,11 +353,12 @@ extension SyncSuites {
             #expect(await t.b.transport.refetchCount == 1)
 
             // The next start: the record arrives once, nothing is sent, and the marker is set. The "sharing.v9"
-            // catch-up (V9) refetches its three types after it, so four refetches in all.
+            // catch-up (V9) refetches its three types after it, and "devices.v10" (V10) the devices again, so five
+            // refetches in all.
             await t.b.relaunch()
             let sequence = await t.cloud.sequence(account: Self.account)
             await t.b.sync.start()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 1)
             #expect(row(t.b, try id(t.a))?.summarizerRaw == "ready")
             #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(t.b.pending == 0)
@@ -362,7 +368,7 @@ extension SyncSuites {
 
             // Never again: not later in this run, nor after a relaunch.
             await t.b.sync.syncNow()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 1)
             await t.b.relaunch()
             await t.b.sync.syncNow()
             #expect(await t.b.transport.refetchCount == 0)
@@ -376,58 +382,180 @@ extension SyncSuites {
             #expect(row(c, try id(t.a)) != nil)
         }
 
+        /// V10 (`model-providers.md` §2.4): a V9 build fetched A's record and dropped its `models` and `choices`, with a
+        /// base that agrees with the server, so no later fetch brings them. After the update, the `"devices.v10"`
+        /// catch-up refetches every device record once and applies the fields; nothing is sent, and it never runs again.
+        @Test func theV10CatchUpBringsTheFieldsAnOlderBuildDropped() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            #expect(heartbeat(t.a).setReport(nil, legacy: .ready, model: "apple.core3"))
+            await t.settleBoth()
+            let models = Data(#"{"auto":true,"away":false,"rows":[{"f":1,"k":"apple","s":"r"}],"v":1}"#.utf8)
+            let choices = Data(#"{"marks":{},"v":1}"#.utf8)
+            await t.b.transport.dropFields(["models", "choices"])
+            let own = try #require(row(t.a, try id(t.a)))
+            own.modelsData = models
+            own.choicesData = choices
+            own.choicesAccount = t.a.sync.account.accountHash
+            try t.a.context.save()
+            await t.settleBoth()
+            await t.b.transport.dropFields([])
+            let cloud = await cloudDevices(t.cloud)[try name(t.a)]
+            #expect(cloud?["models"] == .bytes(models) && cloud?["choices"] == .bytes(choices))
+            let aID = try id(t.a)
+            #expect(row(t.b, aID)?.modelsData == nil && row(t.b, aID)?.choicesData == nil)
+            #expect(t.b.pending == 0)
+
+            // A later fetch does not bring them: nothing changed on the server.
+            await t.b.sync.syncNow()
+            #expect(row(t.b, aID)?.modelsData == nil)
+
+            // B updates to V10: its account row has every catch-up but the new one.
+            t.b.sync.account.catchUpsDone = (t.b.sync.account.catchUpsDone ?? []).filter { $0 != SyncCoordinator.CatchUp.devicesV10 }
+            try t.b.context.save()
+            await t.b.relaunch()
+            let sequence = await t.cloud.sequence(account: Self.account)
+            await t.b.sync.start()
+            #expect(await t.b.transport.refetchCount == 1)
+            #expect(row(t.b, aID)?.modelsData == models && row(t.b, aID)?.choicesData == choices)
+            // `choicesAccount` is local only: another device's row never holds one.
+            #expect(row(t.b, aID)?.choicesAccount == nil)
+            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            #expect(t.b.pending == 0)
+            #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
+            expectDevicesConverged(t.devices)
+
+            await t.b.relaunch()
+            await t.b.sync.syncNow()
+            #expect(await t.b.transport.refetchCount == 0)
+        }
+
+        /// V10 (`model-providers.md` §4 "Sending at once"): a device row write followed by `sendDeviceNow` is in iCloud
+        /// when the call returns, with nothing left to send.
+        @Test func sendDeviceNowSendsTheOwnRowAtOnce() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            #expect(heartbeat(t.a).setReport(nil, legacy: .ready, model: "apple.core3"))
+            await t.settleBoth()
+            let own = try #require(row(t.a, try id(t.a)))
+            own.modelsData = Data(#"{"auto":true,"away":true,"rows":[],"v":1}"#.utf8)
+            try t.a.context.save()
+            await t.a.sync.sendDeviceNow()
+            #expect(await cloudDevices(t.cloud)[try name(t.a)]?["models"] == .bytes(own.modelsData!))
+            #expect(t.a.pending == 0)
+        }
+
         // MARK: Who the user waits for
 
+        /// D12: a ready iPhone never makes a recording older than its 30-day window by itself, so the wait of such a
+        /// recording never names it ("Apple's model on your iPhone will make this summary soon"); a recent one does.
+        @Test func summaryWaitNeverNamesAHandheldForAnOldRecording() {
+            let now = Date(timeIntervalSince1970: 1_765_000_000)
+            let me = UUID(), phone = UUID()
+            let at = Int64(now.timeIntervalSince1970) - 86_400
+            let report = DeviceReport(auto: true, rows: [DeviceReport.Row(k: "apple", s: "r", f: at, rs: at, p: "apple",
+                                                                           m: "apple.core3")])
+            let devices = [DeviceSnapshot(id: me, platform: .mac, createdAt: now.addingTimeInterval(-864_000), activeAt: now,
+                                          report: DeviceReport(auto: true, rows: [DeviceReport.Row(k: "apple", s: "a", f: at)])),
+                           DeviceSnapshot(id: phone, platform: .iPhone, createdAt: now.addingTimeInterval(-864_000),
+                                          activeAt: now.addingTimeInterval(-60), report: report)]
+            let list = ModelList.effective(selfID: me, devices: devices, syncOn: true, now: now)
+            func wait(madeAgo days: Double) -> SummaryWait {
+                let createdAt = now.addingTimeInterval(-days * 86_400)
+                let input = ModelChooser.Input(list: list, selfID: me, selfAuto: true, ownReady: [], recordingID: me,
+                                               dueAt: createdAt, firstSeenHere: now.addingTimeInterval(-3600),
+                                               createdAt: createdAt, automatic: true, now: now)
+                let route = ModelChooser.choose(input).choice
+                return DeviceDirectory.summaryWait(route: route, list: list, selfID: me, syncOn: true, createdAt: createdAt,
+                                                   now: now)
+            }
+            // 45 days old: the chooser passed the iPhone over, and so does the wait.
+            #expect(wait(madeAgo: 45) == .noModel)
+            // A day old: past its hand-over, the iPhone is still the one that can make it.
+            guard case .elsewhere(let info, let model, _) = wait(madeAgo: 1) else {
+                Issue.record("not the iPhone: \(wait(madeAgo: 1))")
+                return
+            }
+            #expect(info.id == phone && model == "Apple's model")
+        }
+
+        /// Who the user waits for, from a recording's route (`DeviceDirectory.summaryWait`, `model-providers.md` §8).
         @Test func summaryWaitStates() {
             let now = Date(timeIntervalSince1970: 1_765_000_000)
             let me = UUID(), mac = UUID(), mac2 = UUID(), phone = UUID()
-            func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
-            func device(_ id: UUID, _ kind: String, _ state: SummarizerState?, _ activeAt: Date) -> DeviceDirectory.Device {
-                DeviceDirectory.Device(id: id, kind: kind, summarizer: state, activeAt: activeAt)
-            }
-            func waitFor(_ devices: [DeviceDirectory.Device], here: SummarizerState = .unsupported, syncOn: Bool = true) -> SummaryWait {
-                DeviceDirectory.summaryWait(here: here, syncOn: syncOn, devices: devices, selfID: me, now: now)
-            }
             let minute: TimeInterval = 60, hour: TimeInterval = 3600, day: TimeInterval = 86_400
-            let readyMac = device(mac, CaptureChannel.mac, .ready, ago(30 * minute))
-
-            // 1. Ready here wins over everything, sync or not.
-            #expect(waitFor([readyMac], here: .ready, syncOn: false) == .here)
-            #expect(waitFor([readyMac], here: .ready) == .here)
-            // 2. Sync off.
-            for here in SummarizerState.allCases where here != .ready {
-                #expect(waitFor([readyMac], here: here, syncOn: false) == .needsSync)
+            func ago(_ seconds: TimeInterval) -> Date { now.addingTimeInterval(-seconds) }
+            func device(_ id: UUID, _ platform: DevicePlatform, _ rows: [(ModelKey, RowStatus)], _ activeAt: Date,
+                        auto: Bool = true, away: Bool = false, name: String? = nil,
+                        job: DeviceReport.Job? = nil) -> DeviceSnapshot {
+                let at = Int64(ago(day).timeIntervalSince1970)
+                let report = DeviceReport(auto: auto, away: away, name: name, job: job, rows: rows.map {
+                    DeviceReport.Row(k: $0.0.raw, s: $0.1.rawValue, f: at, rs: $0.1 == .ready ? at : nil, p: "apple",
+                                     m: "apple.core3")
+                })
+                return DeviceSnapshot(id: id, platform: platform, createdAt: ago(10 * day), activeAt: activeAt,
+                                      report: report)
             }
-            // 3. A ready device: making within 75 minutes (a Mac active 30 minutes ago), else waiting, newest first.
-            #expect(waitFor([readyMac]) == .making(DeviceInfo(id: mac, platform: .mac, activeAt: ago(30 * minute))))
-            #expect(waitFor([readyMac], here: .off) == .making(DeviceInfo(id: mac, platform: .mac, activeAt: ago(30 * minute))))
-            #expect(waitFor([device(mac, "mac", .ready, ago(75 * minute))]) == .making(DeviceInfo(id: mac, platform: .mac, activeAt: ago(75 * minute))))
-            #expect(waitFor([device(mac, "mac", .ready, ago(75 * minute + 1))])
-                    == .waiting(DeviceInfo(id: mac, platform: .mac, activeAt: ago(75 * minute + 1))))
-            #expect(waitFor([device(mac, "mac", .ready, ago(5 * hour)), device(mac2, "mac", .ready, ago(2 * hour))])
-                    == .waiting(DeviceInfo(id: mac2, platform: .mac, activeAt: ago(2 * hour))))
-            #expect(waitFor([device(phone, "iphone", .ready, ago(-10 * minute))])   // a clock running ahead
-                    == .making(DeviceInfo(id: phone, platform: .iPhone, activeAt: ago(-10 * minute))))
-            // A ready device beats a newer one that is getting ready.
-            #expect(waitFor([device(mac, "mac", .ready, ago(5 * hour)), device(phone, "iphone", .preparing, ago(minute))])
-                    == .waiting(DeviceInfo(id: mac, platform: .mac, activeAt: ago(5 * hour))))
-            // Rows inactive for more than 30 days are ignored.
-            #expect(waitFor([device(mac, "mac", .ready, ago(30 * day))]) == .waiting(DeviceInfo(id: mac, platform: .mac, activeAt: ago(30 * day))))
-            #expect(waitFor([device(mac, "mac", .ready, ago(30 * day + 1))]) == .noDevice)
-            // 4. Elsewhere states, newest first.
-            #expect(waitFor([device(mac, "mac", .ready, ago(31 * day)), device(phone, "iphone", .preparing, ago(day))])
-                    == .preparingElsewhere(DeviceInfo(id: phone, platform: .iPhone, activeAt: ago(day))))
-            #expect(waitFor([device(mac, "mac", .off, ago(2 * hour)), device(mac2, "mac", .appleIntelligenceOff, ago(hour))])
-                    == .aiOffElsewhere(DeviceInfo(id: mac2, platform: .mac, activeAt: ago(hour))))
-            #expect(waitFor([device(mac, "mac", .off, ago(hour)), device(mac2, "mac", .appleIntelligenceOff, ago(2 * hour))])
-                    == .offElsewhere(DeviceInfo(id: mac, platform: .mac, activeAt: ago(hour))))
-            #expect(waitFor([device(mac, "mac", .unsupported, ago(minute)), device(mac2, "ipad", .off, ago(hour))])
-                    == .offElsewhere(DeviceInfo(id: mac2, platform: .iPad, activeAt: ago(hour))))
-            // 5. Nobody: no rows, only unsupported devices, this device's own row, or rows this build cannot read.
-            #expect(waitFor([]) == .noDevice)
-            #expect(waitFor([device(mac, "mac", .unsupported, ago(minute))]) == .noDevice)
-            #expect(waitFor([device(me, "mac", .ready, ago(minute))]) == .noDevice)
-            #expect(waitFor([device(mac, "mac", nil, ago(minute)), device(mac2, "watch", .ready, ago(minute))]) == .noDevice)
+            /// The wait of a recording made now that none of this device's rows can make (it has none).
+            func waitFor(_ devices: [DeviceSnapshot], syncOn: Bool = true, labels: [UUID: String] = [:]) -> SummaryWait {
+                let list = ModelList.effective(selfID: me, devices: devices, syncOn: syncOn, now: now)
+                let input = ModelChooser.Input(list: list, selfID: me, selfAuto: true, ownReady: [], recordingID: me,
+                                               dueAt: now, firstSeenHere: now, createdAt: now, automatic: true, now: now)
+                return DeviceDirectory.summaryWait(route: ModelChooser.choose(input).choice, list: list, selfID: me,
+                                                   syncOn: syncOn, labels: labels, now: now)
+            }
+            func info(_ id: UUID, _ platform: DevicePlatform, _ activeAt: Date, _ label: String? = nil) -> DeviceInfo {
+                DeviceInfo(id: id, platform: platform, activeAt: activeAt, label: label)
+            }
+            let qwen = ModelKey.local(.ollama, "qwen3:14b")
+
+            // 1. A route that runs (or backs off) a row of this device: `.here`, with the row's model.
+            let ownList = ModelList.effective(selfID: me, devices: [device(me, .mac, [(qwen, .ready)], now)],
+                                              syncOn: false, now: now)
+            let ownRow = RowRef(device: me, key: qwen)
+            #expect(DeviceDirectory.summaryWait(route: .run(ownRow, plan: [ownRow]), list: ownList, selfID: me,
+                                                syncOn: false, now: now) == .here("qwen3:14b"))
+            #expect(DeviceDirectory.summaryWait(route: .backoff(until: now), list: ownList, selfID: me, syncOn: false,
+                                                now: now) == .here(nil))
+            #expect(DeviceDirectory.summaryWait(route: .waitForHigher(ownRow, until: ago(-hour)), list: ownList,
+                                                selfID: me, syncOn: false, now: now)
+                    == .waitingHigher(nil, model: "qwen3:14b", until: ago(-hour)))
+            // 2. Sync off: only this device counts, so nothing can arrive.
+            let readyMac = device(mac, .mac, [(qwen, .ready)], ago(2 * minute), name: "MacBook Pro")
+            #expect(waitFor([readyMac], syncOn: false) == .needsSync)
+            // 3. An available row on another device: it has until its hand-over (D9), named by the model and the
+            // device's label.
+            #expect(waitFor([readyMac], labels: [mac: "MacBook Pro"])
+                    == .elsewhere(info(mac, .mac, ago(2 * minute), "MacBook Pro"), model: "qwen3:14b",
+                                  until: ago(2 * minute).addingTimeInterval(SummaryPolicy.freshFor)))
+            // A clock running ahead counts as now.
+            #expect(makingDevice(waitFor([device(phone, .iPhone, [(.apple, .ready)], ago(-10 * minute))])) == phone)
+            // Another device reports a job on this recording (D30).
+            let working = device(mac, .mac, [(qwen, .ready)], ago(minute), job: .init(r: me, s: Int64(ago(5 * minute).timeIntervalSince1970)))
+            #expect(waitFor([working]) == .working(info(mac, .mac, ago(minute)), model: "qwen3:14b"))
+            // 4. No row available: the first other device's row that could make it, top first.
+            #expect(waitFor([device(mac, .mac, [(qwen, .ready)], ago(2 * hour))])
+                    == .notOpen(info(mac, .mac, ago(2 * hour)), model: "qwen3:14b"))
+            #expect(waitFor([device(mac, .mac, [(qwen, .ready)], ago(minute), away: true)])
+                    == .notOpen(info(mac, .mac, ago(minute)), model: "qwen3:14b"))
+            #expect(waitFor([device(mac, .mac, [(.apple, .ready)], ago(hour), auto: false)])
+                    == .offElsewhere(info(mac, .mac, ago(hour))))
+            #expect(waitFor([device(phone, .iPhone, [(.apple, .preparing)], ago(day))])
+                    == .preparingElsewhere(info(phone, .iPhone, ago(day))))
+            #expect(waitFor([device(mac2, .mac, [(.apple, .aiOff)], ago(hour))])
+                    == .aiOffElsewhere(info(mac2, .mac, ago(hour))))
+            // A server that is not running there is skipped for the next row.
+            #expect(waitFor([device(mac, .mac, [(qwen, .notRunning), (.apple, .aiOff)], ago(hour))])
+                    == .aiOffElsewhere(info(mac, .mac, ago(hour))))
+            // Rows of devices not seen for more than 30 days are ignored.
+            #expect(waitFor([device(mac, .mac, [(qwen, .ready)], ago(30 * day))])
+                    == .notOpen(info(mac, .mac, ago(30 * day)), model: "qwen3:14b"))
+            #expect(waitFor([device(mac, .mac, [(qwen, .ready)], ago(30 * day + 1))]) == .noModel)
+            // 5. Nobody: no rows, only rows that can't run, or only this device's own.
+            #expect(waitFor([]) == .noModel)
+            #expect(waitFor([device(mac, .mac, [(qwen, .notRunning)], ago(minute))]) == .noModel)
+            #expect(waitFor([device(me, .mac, [(qwen, .ready)], ago(minute))]) == .noModel)
+            #expect(waitFor([device(mac, .mac, [(.unknown("future|x"), .ready)], ago(minute))]) == .noModel)
         }
     }
 }

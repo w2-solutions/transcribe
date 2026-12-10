@@ -12,7 +12,7 @@ import TranscribeCore
 /// new field starts empty with no device row and no catch-up done, and the one-time pre-V8 backup is taken exactly
 /// once. Older libraries reach V8 through `MigrationTests` and `MigrationV3Tests` to `MigrationV7Tests`. Since V9 this is
 /// the frozen V7 → V8 step: the store goes on to the current schema, whose own checks (the marker, the backup, a fresh
-/// install) are in `MigrationV9Tests`.
+/// install) are in `MigrationV10Tests`.
 @Suite("Store migration to V8")
 @MainActor
 struct MigrationV8Tests {
@@ -88,8 +88,8 @@ struct MigrationV8Tests {
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a current (V9) store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV9Tests.v9VersionHashes()))
+        // The store on disk is now a current (V10) store, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -131,8 +131,9 @@ struct MigrationV8Tests {
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v7 = try V7FixtureWriter.v7VersionHashes()
-        #expect(hashes == (try MigrationV9Tests.v9VersionHashes()))
-        // V9's sharing models are in the store too, since the upgrade goes on to the current schema (`MigrationV9Tests`).
+        #expect(hashes == (try MigrationV10Tests.v10VersionHashes()))
+        // V9's sharing models are in the store too, since the upgrade goes on to the current schema (`MigrationV9Tests`,
+        // `MigrationV10Tests`).
         #expect(Set(hashes.keys) == Set(v7.keys).union(["LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
         for (entity, hash) in v7 where entity != "Recording" && entity != "SyncAccountState" {
             #expect(hashes[entity] == hash, "\(entity)")

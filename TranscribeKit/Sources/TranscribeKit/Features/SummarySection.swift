@@ -91,7 +91,8 @@ public struct SummarySectionModel: Equatable, Sendable {
         case .ready(let summary, let update):
             var model = SummarySectionModel(
                 summary: summary, slug: "ready", canExpand: Self.canExpand(summary),
-                madeOn: copy.summaryMadeOn(device: summary.by.device, channel: summary.by.channel, selfDeviceID: selfDeviceID),
+                madeOn: copy.summaryMadeOn(device: summary.by.device, channel: summary.by.channel, selfDeviceID: selfDeviceID,
+                                           model: DeviceCopy.madeByModel(summary.by)),
                 showsPartialNote: summary.partial == true)
             switch update {
             case .updating:
@@ -152,12 +153,14 @@ public struct SummarySectionModel: Equatable, Sendable {
         switch wait {
         case .here: "hold.inLine"
         case .needsSync: "needsSync"
-        case .making: "making"
-        case .waiting: "waiting"
+        case .elsewhere: "making"
+        case .working: "working"
+        case .waitingHigher: "waitingHigher"
+        case .notOpen: "waiting"
         case .preparingElsewhere: "preparingElsewhere"
         case .aiOffElsewhere: "aiOffElsewhere"
         case .offElsewhere: "offElsewhere"
-        case .noDevice: "noDevice"
+        case .noModel: "noModel"
         }
     }
 

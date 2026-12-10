@@ -43,19 +43,21 @@ public final class AppSettings {
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
         static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
         static let autoSummaries = "settings.autoSummaries"
-        static let languageProvider = "settings.languageProvider"   // a LanguageProviderKind raw value
-        static let localModelURL = "settings.localModelURL"
-        static let localModelName = "settings.localModelName"
-        static let remoteModelURL = "settings.remoteModelURL"
-        static let remoteModelName = "settings.remoteModelName"
+        // The model list's per-Mac keys (`model-providers.md` §2.4): never synced, each behind `fakeKeyPrefix`.
+        static let localServerAddresses = "settings.localServerAddresses"
+        static let serverKinds = "settings.serverKinds"
+        static let serverApps = "settings.serverApps"
+        static let modelListMigrated = "settings.modelListMigrated"
+        static let pinFirstWhenFound = "settings.pinFirstWhenFound"
+        static let pinFirstUntil = "settings.pinFirstUntil"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Put before the four always-on keys and the six summary keys: "fake." (`fakeKeyPrefix`) in plain fake-engine
-    /// runs (not UI tests, which have a suite of their own), so a fake run's switches, choices, consent and Keep going
-    /// never change the installed app's (a Debug Mac build shares this Mac's defaults with /Applications/Transcribe.app,
-    /// while its buffer is in `Transcribe-Fake/`). Empty otherwise.
-    @ObservationIgnored private let fakeKeyPrefix: String
+    /// Put before the four always-on keys, the summary switch and the model list's six keys: "fake." (`fakeKeyPrefix`)
+    /// in plain fake-engine runs (not UI tests, which have a suite of their own), so a fake run's switches, choices,
+    /// consent and Keep going never change the installed app's (a Debug Mac build shares this Mac's defaults with
+    /// /Applications/Transcribe.app, while its buffer is in `Transcribe-Fake/`). Empty otherwise.
+    @ObservationIgnored let fakeKeyPrefix: String
     public static let fakeKeyPrefix = "fake."
     private var alwaysOnKey: String { fakeKeyPrefix + Key.alwaysOn }
     private var alwaysOnConsentShownKey: String { fakeKeyPrefix + Key.alwaysOnConsentShown }
@@ -115,19 +117,43 @@ public final class AppSettings {
     /// default (`autoSummariesDefault`) is on, except in Debug builds with the real engine; the key is written only
     /// when the switch flips, so an absent key keeps reading the default. Turning it off never deletes a summary.
     public var autoSummaries: Bool { didSet { defaults.set(autoSummaries, forKey: fakeKeyPrefix + Key.autoSummaries) } }
-    /// The model the Mac makes summaries with when launched with `-showModelProviders` (`LanguageProviders`; without
-    /// the argument, and always on the iPhone, Apple's model is used whatever this says). Default `.apple`; a stored
-    /// value this build does not know, or `fake`, reads as `.apple`.
-    public var languageProvider: LanguageProviderKind {
-        didSet { defaults.set(languageProvider.rawValue, forKey: fakeKeyPrefix + Key.languageProvider) }
+    /// Model server addresses the user added on this Mac (Settings → Summaries → Add a Server Address…, M3), beside the
+    /// three standard ports Transcribe looks at by itself. Per Mac, never synced: an address never leaves the device.
+    public var localServerAddresses: [String] {
+        didSet { defaults.set(localServerAddresses, forKey: fakeKeyPrefix + Key.localServerAddresses) }
     }
-    /// The local model server's address and model name (stub provider: shown, never connected to).
-    public var localModelURL: String { didSet { defaults.set(localModelURL, forKey: fakeKeyPrefix + Key.localModelURL) } }
-    public var localModelName: String { didSet { defaults.set(localModelName, forKey: fakeKeyPrefix + Key.localModelName) } }
-    /// The hosted model's address and model name (stub provider: shown, never connected to). Its API key is never
-    /// stored: `LanguageProviders.remoteAPIKey` holds it in memory until Transcribe quits.
-    public var remoteModelURL: String { didSet { defaults.set(remoteModelURL, forKey: fakeKeyPrefix + Key.remoteModelURL) } }
-    public var remoteModelName: String { didSet { defaults.set(remoteModelName, forKey: fakeKeyPrefix + Key.remoteModelName) } }
+    /// The kind of server found at each address (`ServerKind` raw values by address, D22), remembered once known so a
+    /// failed look never makes a second row. Per Mac, never synced.
+    public var serverKinds: [String: String] {
+        didSet { defaults.set(serverKinds, forKey: fakeKeyPrefix + Key.serverKinds) }
+    }
+    /// The answer to "Open {App} when Transcribe needs it?" per server kind (`ServerAppAnswer` raw values: `ask`,
+    /// `open`, `never`; D23). Per Mac, never synced.
+    public var serverApps: [String: String] {
+        didSet { defaults.set(serverApps, forKey: fakeKeyPrefix + Key.serverApps) }
+    }
+    /// The milestone 1 settings were moved into the model list's keys (`ModelSettingsMigration`). Bookkeeping, not a
+    /// user setting.
+    public var modelListMigrated: Bool {
+        get { defaults.bool(forKey: fakeKeyPrefix + Key.modelListMigrated) }
+        set { defaults.set(newValue, forKey: fakeKeyPrefix + Key.modelListMigrated) }
+    }
+    /// The model a Mac chose before the list (milestone 1's `localModelName`): put at the top of the list the first time
+    /// this Mac reports it, then cleared (M3). nil when there is none. Bookkeeping, not a user setting.
+    public var pinFirstWhenFound: String? {
+        get { defaults.string(forKey: fakeKeyPrefix + Key.pinFirstWhenFound) }
+        set { defaults.set(newValue, forKey: fakeKeyPrefix + Key.pinFirstWhenFound) }
+    }
+    /// `pinFirstWhenFound` is dropped after this date (the move + 30 days).
+    public var pinFirstUntil: Date? {
+        get { defaults.object(forKey: fakeKeyPrefix + Key.pinFirstUntil) as? Date }
+        set { defaults.set(newValue, forKey: fakeKeyPrefix + Key.pinFirstUntil) }
+    }
+
+    /// The kept answer for a server app kind (D23): `ask` when there is none, or one this build does not know.
+    public func serverAppAnswer(_ kind: ServerKind) -> ServerAppAnswer {
+        serverApps[kind.rawValue].flatMap(ServerAppAnswer.init(rawValue:)) ?? .ask
+    }
 
     /// What "Summarise recordings automatically" reads while its key is absent: on, except in a Debug build running
     /// the real engine outside UI tests (as Sync audio's default is decided: a Debug Mac build shares its container
@@ -225,12 +251,9 @@ public final class AppSettings {
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
-        let provider = defaults.string(forKey: fakeKeyPrefix + Key.languageProvider).flatMap(LanguageProviderKind.init(rawValue:))
-        languageProvider = provider == .fake ? .apple : provider ?? .apple
-        localModelURL = defaults.string(forKey: fakeKeyPrefix + Key.localModelURL) ?? ""
-        localModelName = defaults.string(forKey: fakeKeyPrefix + Key.localModelName) ?? ""
-        remoteModelURL = defaults.string(forKey: fakeKeyPrefix + Key.remoteModelURL) ?? ""
-        remoteModelName = defaults.string(forKey: fakeKeyPrefix + Key.remoteModelName) ?? ""
+        localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
+        serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
+        serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

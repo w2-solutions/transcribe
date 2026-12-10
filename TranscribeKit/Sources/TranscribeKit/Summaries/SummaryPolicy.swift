@@ -11,8 +11,20 @@ public enum SummaryPolicy {
     public static let remoteRemakeDelay: TimeInterval = 600
     /// A summary found stale at launch is remade this long after launch.
     public static let launchRemakeDelay: TimeInterval = 120
-    /// Another device's recording waits this long after it ended when a device of its channel makes summaries.
-    public static let handoffWait: TimeInterval = 30 * 60
+    /// D8: another device's row counts as seen for this long after its device's `activeAt`.
+    public static let freshFor: TimeInterval = 20 * 60
+    /// D9: how long an available row on another device gets to deliver before the next row takes over.
+    public static let handOverAfter: TimeInterval = 20 * 60
+    /// D9: the extra time per place of the own row this device would run (at most 10 places).
+    public static let staggerStep: TimeInterval = 120
+    /// D30: another device's job report holds the other devices this long at most.
+    public static let jobHold: TimeInterval = 60 * 60
+    /// D23: a row whose server app is being opened is waited for this long.
+    public static let openingHold: TimeInterval = 120
+    /// D10: the longest wait for a higher row, in minutes.
+    public static let waitMaxMinutes = 1440
+    /// D14: a row that answered `busy` is tried again after this long; the plan does not move on.
+    public static let busyBackoff: TimeInterval = 60
     /// On the iPhone and iPad, automatic jobs cover the recordings of the last 30 days; older ones run when opened.
     public static let handheldWindow: TimeInterval = 30 * 24 * 3600
     /// At most this many remakes (and retries by another model) start in any `remakePassGap`, however many passes

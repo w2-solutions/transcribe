@@ -73,9 +73,9 @@ import TranscribeCore
     }
 
     @Test func declinedAndFailed() {
-        #expect(SummaryCopy.declined(.refused) == "The on-device model wouldn't summarise this conversation.")
-        #expect(SummaryCopy.declined(.guardrail) == "The on-device model wouldn't summarise this conversation.")
-        #expect(SummaryCopy.declined(nil) == "The on-device model wouldn't summarise this conversation.")
+        #expect(SummaryCopy.declined(.refused) == "The model wouldn't summarise this conversation.")
+        #expect(SummaryCopy.declined(.guardrail) == "The model wouldn't summarise this conversation.")
+        #expect(SummaryCopy.declined(nil) == "The model wouldn't summarise this conversation.")
         #expect(SummaryCopy.declined(.language) == "Summaries aren't available in this recording's language.")
         #expect(SummaryCopy.failed(.model) == "Couldn't make a summary.")
         #expect(SummaryCopy.failed(.unknown) == "Couldn't make a summary.")

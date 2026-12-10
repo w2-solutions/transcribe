@@ -77,7 +77,8 @@ public struct SummaryCopy: Sendable, Equatable {
         }
     }
 
-    public static let declinedRefused = "The on-device model wouldn't summarise this conversation."
+    /// Any row's model may have declined (`model-providers.md` §8), not only the on-device one.
+    public static let declinedRefused = "The model wouldn't summarise this conversation."
     public static let declinedLanguage = "Summaries aren't available in this recording's language."
     public static let failedLine = "Couldn't make a summary."
 

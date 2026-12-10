@@ -609,11 +609,13 @@ struct SharedTranscriptView: View {
 
     // MARK: Chat
 
-    /// Chat about a copy: the transcript level or higher with turns, an on-device provider chosen (another person's
-    /// transcript never leaves the device), on a device with model providers. The panel says why when it can't run.
+    /// Chat about a copy: the transcript level or higher with turns, on a device with model providers whose Apple row
+    /// is in its list (another person's transcript only ever goes to Apple's model on this device, `model-providers.md`
+    /// §4 "Shared copies"). The panel says why when it can't run.
     private func offersChat(_ copy: SharedCopy, _ state: TranscriptViewState) -> Bool {
-        SharedTranscriptModel.offersChat(level: copy.level, hasTurns: !state.turns.isEmpty,
-                                         provider: env.providers?.chosenKind)
+        let appleRow = env.ranking?.hasOwnAppleRow == true
+        return SharedTranscriptModel.offersChat(level: copy.level, hasTurns: !state.turns.isEmpty,
+                                                provider: appleRow ? env.providers?.onDevice.kind : nil)
     }
 
     /// UI-test runs only (`AX.SharedTranscript.chatProbe`): whether a chat is held and its panel asked for.

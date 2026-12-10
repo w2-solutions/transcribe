@@ -1,21 +1,24 @@
 import Foundation
 import TranscribeCore
 
-/// What the summary jobs do about one recording (`summaries-engine.md` "Planner"). Pure: every fact is passed in.
+/// What the summary jobs do about one recording (`summaries-engine.md` "Planner", `model-providers.md` §3). Pure: every
+/// fact is passed in, the chooser's route included.
 ///
 /// - Not ready, no speech or too short: nothing.
 /// - A newer or unreadable summary: nothing (never replaced automatically).
 /// - A current ready summary: nothing.
-/// - A current declined summary: nothing, except the retry once by another model: this device is `ready`, its
-///   provider kind or model id differs from the summary's `by.provider`/`by.model`, and `summaryDeclinedHere` is not
-///   the current inputs hash.
+/// - A current declined summary: nothing, except the retry once by another model: `summaryDeclinedHere` is not the
+///   current inputs hash, and the route runs a row whose identity (`by.provider`, `by.model`) differs from the
+///   decliner's (the chooser already passes over rows with the decliner's identity, D15), or waits out this device's
+///   backoff or a higher row before it can.
 /// - A stale summary (ready or declined) is remade; no summary at all is made.
-/// - Then, in order: this device must be `ready`; the recording must be settled with iCloud; while sync runs, the
-///   run's first late-upgrade backfill attempt must have ended; on the iPhone and iPad an unopened recording older
-///   than 30 days waits for its transcript to be opened; a transient failure waits out its backoff; another device's
-///   recording waits until 30 minutes after it ended when a device of its channel makes summaries; a remake waits 120 s
-///   after a local input change, 10 minutes after a remote one (120 s when no other device makes summaries), or 120 s
-///   after launch when found stale then.
+/// - Then, in order: a route with no model waits (`notReadyHere`); the recording must be settled with iCloud; while
+///   sync runs, the run's first late-upgrade backfill attempt must have ended; on the iPhone and iPad an unopened
+///   recording older than 30 days waits for its transcript to be opened; a store error's job backoff and the route's
+///   row backoffs are waited out; an available row on another device, or another device's job, is waited for until its
+///   hand-over time (`handoff`); a higher row is waited for (`higherRow`: its server app is being opened, or the custom
+///   wait); a remake waits 120 s after a local input change, 10 minutes after a remote one (120 s when no other device
+///   has an available row), or 120 s after launch when found stale then.
 public enum SummaryPlanner {
     /// The job a recording gets.
     public enum Kind: Sendable, Equatable {
@@ -29,7 +32,7 @@ public enum SummaryPlanner {
 
     /// Why a job does not run yet.
     public enum Wait: Sendable, Equatable {
-        /// This device does not make summaries now (the status shows who does).
+        /// No row of the list can make it now (the status shows why).
         case notReadyHere
         /// Speakers, profiles or the record itself have not all reached iCloud or arrived.
         case unsettled
@@ -37,17 +40,19 @@ public enum SummaryPlanner {
         case backfill
         /// iPhone and iPad: older than 30 days and not opened.
         case outsideWindow
-        /// A transient failure's backoff.
+        /// A transient failure's backoff (of every row that could run, or of the job after a store error).
         case backoff(until: Date)
-        /// Another device's recording, which its own device usually summarises first.
+        /// An available row on another device, or another device that reports working on it, has until then.
         case handoff(until: Date)
+        /// A higher row is waited for: its server app is being opened, or the custom wait runs.
+        case higherRow(until: Date)
         /// A remake waits for the inputs to stop changing.
         case remake(at: Date)
 
         /// When the wait ends by the clock alone, for the wake task.
         public var until: Date? {
             switch self {
-            case .backoff(let d), .handoff(let d), .remake(let d): d
+            case .backoff(let d), .handoff(let d), .higherRow(let d), .remake(let d): d
             case .notReadyHere, .unsettled, .backfill, .outsideWindow: nil
             }
         }
@@ -74,23 +79,18 @@ public enum SummaryPlanner {
         public var stored: StoredSummary
         public var currentHash: String
         public var declinedHere: String?
-        /// What this device can do about summaries now.
-        public var here: SummarizerState
-        /// This device's provider kind (`by.provider`) and model id (`by.model`; nil when unknown).
-        public var providerKind: String
-        public var modelID: String?
+        /// The chooser's route for this recording (`ModelChooser.choose`).
+        public var route: ModelChooser.Choice
+        /// What the route's `.run` row writes in `by` (nil for any other route, or when unknown).
+        public var routeIdentity: ModelChooser.Identity?
         /// `SyncCoordinator.isSettled(recordingID:)` (true without sync).
         public var settled: Bool
         /// `SyncCoordinator.awaitsBackfill` (false without sync).
         public var awaitsBackfill: Bool
-        /// Recorded on this device's channel (or with no channel).
-        public var own: Bool
         public var createdAt: Date
         public var duration: TimeInterval
-        /// Another device of the recording's channel makes summaries (`ready`, active in the last 30 days).
-        public var otherReadyDeviceOfChannel: Bool
-        /// Another device makes summaries (`ready`, active in the last 30 days), of any channel. Without one, a remote
-        /// input change came from a device that cannot remake, so the remake waits only the local delay.
+        /// Another counted device has an available row. Without one, a remote input change came from a device that
+        /// cannot remake, so the remake waits only the local delay.
         public var otherReadyDevice: Bool
         public var platform: DevicePlatform
         /// The transcript was opened in this run.
@@ -99,25 +99,42 @@ public enum SummaryPlanner {
         public var inputChange: InputChange?
         /// When this run's jobs started (the launch).
         public var launchedAt: Date
-        /// The backoff after a transient failure.
+        /// The job's backoff after a store error (D14): it names no row.
         public var retryAt: Date?
         public var now: Date
 
         public init(ready: Bool = true, eligibility: SummaryEligibility = .eligible, stored: StoredSummary = .none,
-                    currentHash: String, declinedHere: String? = nil, here: SummarizerState = .ready,
-                    providerKind: String = LanguageProviderKind.apple.rawValue, modelID: String? = nil,
-                    settled: Bool = true, awaitsBackfill: Bool = false, own: Bool = true, createdAt: Date,
-                    duration: TimeInterval = 60, otherReadyDeviceOfChannel: Bool = false, otherReadyDevice: Bool = true,
+                    currentHash: String, declinedHere: String? = nil, route: ModelChooser.Choice,
+                    routeIdentity: ModelChooser.Identity? = nil, settled: Bool = true, awaitsBackfill: Bool = false,
+                    createdAt: Date, duration: TimeInterval = 60, otherReadyDevice: Bool = true,
                     platform: DevicePlatform = .mac, opened: Bool = false, inputChange: InputChange? = nil,
                     launchedAt: Date, retryAt: Date? = nil, now: Date) {
             self.ready = ready; self.eligibility = eligibility; self.stored = stored; self.currentHash = currentHash
-            self.declinedHere = declinedHere; self.here = here; self.providerKind = providerKind; self.modelID = modelID
-            self.settled = settled; self.awaitsBackfill = awaitsBackfill; self.own = own; self.createdAt = createdAt
-            self.duration = duration; self.otherReadyDeviceOfChannel = otherReadyDeviceOfChannel
-            self.otherReadyDevice = otherReadyDevice
+            self.declinedHere = declinedHere; self.route = route; self.routeIdentity = routeIdentity
+            self.settled = settled; self.awaitsBackfill = awaitsBackfill; self.createdAt = createdAt
+            self.duration = duration; self.otherReadyDevice = otherReadyDevice
             self.platform = platform; self.opened = opened; self.inputChange = inputChange
             self.launchedAt = launchedAt; self.retryAt = retryAt; self.now = now
         }
+    }
+
+    /// The job a recording would get by its stored summary alone, before the route is known (nil: none). A current
+    /// declined summary gives `.retryDeclined`, which `decide` keeps only when the route allows the retry.
+    public static func pendingKind(stored: StoredSummary, currentHash: String, changeSeen: Bool) -> Kind? {
+        switch stored {
+        case .newer, .unreadable: nil
+        case .none: .first
+        case .ready(let s): isStale(s, currentHash: currentHash, changeSeen: changeSeen) ? .remake : nil
+        case .declined(let s): isStale(s, currentHash: currentHash, changeSeen: changeSeen) ? .remake : .retryDeclined
+        }
+    }
+
+    /// The stored summary is a current decline: the model that declined it (D15), for the chooser's `decliner`.
+    public static func decliner(stored: StoredSummary, currentHash: String, changeSeen: Bool) -> ModelChooser.Identity? {
+        guard case .declined(let s) = stored, !isStale(s, currentHash: currentHash, changeSeen: changeSeen) else {
+            return nil
+        }
+        return ModelChooser.Identity(provider: s.by.provider, model: s.by.model)
     }
 
     public static func decide(_ f: Facts) -> Decision {
@@ -140,24 +157,23 @@ public enum SummaryPlanner {
                 return .nothing
             }
         }
-        guard f.here == .ready else { return .wait(kind, .notReadyHere) }
+        if case .noModel = f.route { return .wait(kind, .notReadyHere) }
         guard f.settled else { return .wait(kind, .unsettled) }
         guard !f.awaitsBackfill else { return .wait(kind, .backfill) }
         if f.platform != .mac, !f.opened, f.now.timeIntervalSince(f.createdAt) > SummaryPolicy.handheldWindow {
             return .wait(kind, .outsideWindow)
         }
         if let retryAt = f.retryAt, retryAt > f.now { return .wait(kind, .backoff(until: retryAt)) }
-        switch kind {
-        case .first:
-            if !f.own, f.otherReadyDeviceOfChannel {
-                let until = f.createdAt.addingTimeInterval(max(0, f.duration) + SummaryPolicy.handoffWait)
-                if f.now < until { return .wait(kind, .handoff(until: until)) }
-            }
-        case .remake:
+        switch f.route {
+        case .noModel: return .wait(kind, .notReadyHere)
+        case .backoff(let until): return .wait(kind, .backoff(until: until))
+        case .elsewhere(_, let until), .working(_, let until): return .wait(kind, .handoff(until: until))
+        case .waitForHigher(_, let until): return .wait(kind, .higherRow(until: until))
+        case .run: break
+        }
+        if kind == .remake {
             let at = remakeAt(change: f.inputChange, launchedAt: f.launchedAt, otherReadyDevice: f.otherReadyDevice)
             if f.now < at { return .wait(kind, .remake(at: at)) }
-        case .retryDeclined:
-            break
         }
         return .run(kind)
     }
@@ -170,13 +186,18 @@ public enum SummaryPlanner {
         return s.by.inputsVersion < SummaryInput.version && changeSeen
     }
 
-    /// The retry once by another model: this device is `ready`, its provider kind or model id differs from the one
-    /// that declined, and it has not declined these inputs itself.
+    /// The retry once by another model: this device has not declined these inputs itself, and the route runs a row
+    /// whose identity differs from the decliner's, or waits out a backoff or a higher row before one can. A route to
+    /// another device (or none) leaves the retry to that device.
     static func retriesDeclined(_ s: RecordingSummary, _ f: Facts) -> Bool {
-        guard f.here == .ready, f.declinedHere != f.currentHash else { return false }
-        if s.by.provider != f.providerKind { return true }
-        guard let model = f.modelID else { return false }
-        return s.by.model != model
+        guard f.declinedHere != f.currentHash else { return false }
+        switch f.route {
+        case .run:
+            guard let identity = f.routeIdentity else { return false }
+            return identity != ModelChooser.Identity(provider: s.by.provider, model: s.by.model)
+        case .backoff, .waitForHigher: return true
+        case .elsewhere, .working, .noModel: return false
+        }
     }
 
     /// When a remake may run: 120 s after a local change, 10 minutes after a remote one, 120 s after launch when no

@@ -32,7 +32,7 @@ struct SharingSchemaTests {
     /// The exclusion is structural: no sharing model is in the library's schema, and no library model in sharing's,
     /// so a copy can never be a `Recording` (voice matching, processing, `Library` sync and Claude access read those).
     @Test func noSharingModelIsInTheLibrarySchema() {
-        let library = Set(Schema(versionedSchema: TranscribeSchemaV9.self).entities.map(\.name))
+        let library = Set(Schema(versionedSchema: TranscribeSchemaV10.self).entities.map(\.name))
         let sharing = Set(Schema(versionedSchema: SharingSchemaV1.self).entities.map(\.name))
         #expect(library.isDisjoint(with: sharing))
         #expect(library.contains("Recording") && !sharing.contains("Recording"))

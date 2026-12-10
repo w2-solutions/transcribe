@@ -60,7 +60,7 @@ struct TranscriptMoreMenu: View {
                 if let recording = summaryRecording, let jobs = env.summaries,
                    SummarySectionModel.offersSummariseAgain(
                        status: jobs.viewStatus(of: recording),
-                       available: jobs.providers.current.availability().isAvailable) {
+                       available: jobs.ranking.firstReadyOwn() != nil) {
                     Button(SummaryCopy().summariseAgain, systemImage: "arrow.clockwise") {
                         jobs.summariseNow(recording.id)
                     }
