@@ -513,8 +513,8 @@ struct SeedBuilder {
     /// `summaries` (`summaries-ui.md` "Seeds and hooks"), on top of `library`. The summaries were made on the Mac whose
     /// `Device` row is seeded too (ready, last active 2 hours before `now`; with sync on it counts only once its
     /// `dv.` state row holds system fields, which `summaryWaitingForMac` writes):
-    /// - A: a ready summary made from A's current inputs, titled "Testing the transcription app", with 3 key points,
-    ///   1 decision and 2 action items (one with an owner); untitled, so the automatic title shows.
+    /// - A: a ready summary made from A's current inputs, titled "Testing the transcription app", with 3 key points
+    ///   (the first with 2 details under it), 1 decision and 2 action items (one with an owner); untitled, so the automatic title shows.
     /// - B: none.
     /// - C: a typed title and a stale summary (made from other inputs).
     /// - D (Thu 19 Nov 10:05): B's content and speakers, declined (refused) for its current inputs.
@@ -532,6 +532,8 @@ struct SeedBuilder {
                 overview: "Liam and Karan checked whether the app remembers who is speaking.",
                 keyPoints: ["The app labelled both voices by itself.", "Karan started speaking near the end.",
                             "The recording was short, about twenty seconds."],
+                keyPointDetails: [["Liam was matched to his saved voice.",
+                                   "Karan was recognised from a sample made on this Mac."]],
                 decisions: ["Keep testing with longer conversations."],
                 actionItems: [RecordingSummary.ActionItem(text: "Try a longer recording", owner: "Karan"),
                               RecordingSummary.ActionItem(text: "Check the speaker labels")],

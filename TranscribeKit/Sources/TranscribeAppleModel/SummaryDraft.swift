@@ -13,14 +13,23 @@ struct SummaryDraft {
     @Guide(description: "Two to four sentences on what the conversation was about and how it went.")
     var overview: String
 
-    @Guide(description: "The main points discussed, each one short sentence. Empty if there were none.")
-    var keyPoints: [String]
+    @Guide(description: "The main topics discussed, one per topic, each a short headline with its details. Empty if there were none.")
+    var keyPoints: [KeyPoint]
 
     @Guide(description: "What was decided, each one short sentence. Empty if nothing was decided.")
     var decisions: [String]
 
     @Guide(description: "Things someone agreed to do. Empty if there were none.")
     var actionItems: [ActionItem]
+
+    @Generable(description: "One topic of the conversation.")
+    struct KeyPoint {
+        @Guide(description: "The topic as a short headline of a few words.")
+        var headline: String
+
+        @Guide(description: "The facts about this topic, each one short sentence.")
+        var details: [String]
+    }
 
     @Generable(description: "One thing someone agreed to do.")
     struct ActionItem {
@@ -33,7 +42,8 @@ struct SummaryDraft {
 
     /// TranscribeCore's value.
     var value: SummaryDraftValue {
-        SummaryDraftValue(title: title, overview: overview, keyPoints: keyPoints, decisions: decisions,
+        SummaryDraftValue(title: title, overview: overview, keyPoints: keyPoints.map(\.headline),
+                          keyPointDetails: keyPoints.map(\.details), decisions: decisions,
                           actionItems: actionItems.map { RecordingSummary.ActionItem(text: $0.text, owner: $0.owner) })
     }
 }
@@ -53,7 +63,9 @@ extension SummaryDraft {
 extension SummaryDraft.PartiallyGenerated {
     /// Whether the draft written so far loops within one of its sections (`SummaryDraft.loops`).
     func loops(guard repetitionGuard: RepetitionGuard = .standard) -> Bool {
-        SummaryDraft.loops(overview: overview, keyPoints: keyPoints, decisions: decisions,
+        SummaryDraft.loops(overview: overview,
+                           keyPoints: keyPoints.map { $0.flatMap { [$0.headline ?? ""] + ($0.details ?? []) } },
+                           decisions: decisions,
                            actionTexts: (actionItems ?? []).compactMap { $0.text }, guard: repetitionGuard)
     }
 }

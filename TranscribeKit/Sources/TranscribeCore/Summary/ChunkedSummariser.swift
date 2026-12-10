@@ -44,7 +44,8 @@ public struct ChunkedSummariser: Sendable {
         public func summary(by: RecordingSummary.Provenance) -> RecordingSummary {
             switch self {
             case .ready(let d, let method, let partial):
-                .ready(title: d.title, overview: d.overview, keyPoints: d.keyPoints, decisions: d.decisions,
+                .ready(title: d.title, overview: d.overview, keyPoints: d.keyPoints,
+                       keyPointDetails: RecordingSummary.detailsField(d.keyPointDetails), decisions: d.decisions,
                        actionItems: d.actionItems, partial: partial ? true : nil, method: method, by: by)
             case .declined(let reason, let method):
                 .declined(reason, method: method, by: by)
@@ -507,7 +508,14 @@ public struct ChunkedSummariser: Sendable {
         var d = draft
         d.title = draft.title.flatMap(TitleCleaner.clean)
         d.overview = draft.overview.trimmingCharacters(in: .whitespacesAndNewlines)
-        d.keyPoints = list(draft.keyPoints)
+        // Each point keeps its own details; a dropped point takes its details with it.
+        let groups = draft.keyPoints.indices.compactMap { i -> (String, [String])? in
+            let point = draft.keyPoints[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !point.isEmpty, !SummaryTextParser.isNone(point) else { return nil }
+            return (point, list(draft.details(ofPoint: i)))
+        }
+        d.keyPoints = groups.map(\.0)
+        d.keyPointDetails = groups.contains { !$0.1.isEmpty } ? groups.map(\.1) : []
         d.decisions = list(draft.decisions)
         d.actionItems = draft.actionItems.compactMap { item -> RecordingSummary.ActionItem? in
             let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -65,6 +65,11 @@ public struct SummaryCopy: Sendable, Equatable {
                 count(actionItems, "action item", "action items")].compactMap { $0 }
     }
 
+    /// VoiceOver hint of a key point with details under it, while they are hidden: "Shows 3 details."
+    public static func pointDetailsHint(_ count: Int) -> String {
+        count == 1 ? "Shows 1 detail." : "Shows \(count) details."
+    }
+
     /// VoiceOver value of the section's Show more / Show less control (and the shared sender's toggle).
     public static let collapsed = "Collapsed"
     public static let expanded = "Expanded"
@@ -387,7 +392,7 @@ public struct SummaryCopy: Sendable, Equatable {
 
     /// The text "Copy summary" puts on the clipboard: the recording's title as shown (when there is one) on one line,
     /// the overview, then each list that has items under its heading as "- " lines (an action item's owner after
-    /// " — "), then the partial note. Blocks are separated by one blank line. Nil for a summary that is not ready (a
+    /// " — "; a key point's details under it as "  - " lines), then the partial note. Blocks are separated by one blank line. Nil for a summary that is not ready (a
     /// declined one has no text).
     /// - Parameter title: `Recording.effectiveTitle`, the title the transcript and the Library show: the typed title,
     ///   else the automatic one. The summary's own title is never used, so a typed title always wins.
@@ -405,7 +410,15 @@ public struct SummaryCopy: Sendable, Equatable {
             guard !lines.isEmpty else { return }
             blocks.append(([heading] + lines.map { "- " + $0 }).joined(separator: "\n"))
         }
-        list(Self.keyPoints, summary.keyPoints)
+        func trimmed(_ items: [String]) -> [String] {
+            items.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        let points = summary.keyPointGroups.compactMap { g -> String? in
+            let point = g.point.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !point.isEmpty else { return nil }
+            return (["- " + point] + trimmed(g.details).map { "  - " + $0 }).joined(separator: "\n")
+        }
+        if !points.isEmpty { blocks.append(([Self.keyPoints] + points).joined(separator: "\n")) }
         list(Self.decisions, summary.decisions)
         list(Self.actionItems, summary.actionItems.map { item in
             let who = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

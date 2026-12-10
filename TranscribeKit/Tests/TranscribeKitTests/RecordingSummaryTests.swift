@@ -143,4 +143,42 @@ struct RecordingSummaryTests {
                                                                by: Self.by(device: derived)).encode(), as: UTF8.self)
         #expect(json.contains(derived.uuidString) && !json.contains(installID))
     }
+
+    // MARK: Key point details (2026-12-11)
+
+    @Test func detailsStayWithTheirPointAndAreLimited() throws {
+        var s = Self.ready()
+        s.keyPoints = ["Naming", "  ", "Search", "Rollout"]
+        s.keyPointDetails = [["Second brain became Excalibur", " "], ["lost with its blank point"],
+                             Array(repeating: "detail", count: 20), []]
+        let limited = s.limited()
+        #expect(limited.keyPoints == ["Naming", "Search", "Rollout"])
+        #expect(limited.keyPointDetails?.count == 2, "the last point's empty details are left out")
+        #expect(limited.details(ofPoint: 0) == ["Second brain became Excalibur"])
+        #expect(limited.details(ofPoint: 1).count == RecordingSummary.detailsPerPointLimit)
+        #expect(limited.details(ofPoint: 2).isEmpty)
+        #expect(limited.hasPointDetails)
+    }
+
+    /// A summary without details encodes exactly as before them, so older builds and hashes see no change.
+    @Test func noDetailsLeavesTheJSONUnchanged() throws {
+        var s = Self.ready()
+        s.keyPointDetails = [[], []]
+        let json = String(decoding: try s.encode(), as: UTF8.self)
+        #expect(!json.contains("keyPointDetails"))
+        #expect(try s.encode() == (try Self.ready().encode()))
+    }
+
+    /// A grouped summary round-trips, and the JSON an older build reads still has the headlines as `keyPoints`.
+    @Test func groupedSummaryRoundTripsAndKeepsHeadlinesForOlderBuilds() throws {
+        var s = Self.ready()
+        s.keyPoints = ["Naming", "Search"]
+        s.keyPointDetails = [["Second brain became Excalibur"], ["Vector search", "Graph database"]]
+        let data = try s.encode()
+        guard case .ready(let back) = RecordingSummary.read(data) else { Issue.record("not ready"); return }
+        #expect(back.keyPointGroups == [.init(point: "Naming", details: ["Second brain became Excalibur"]),
+                                        .init(point: "Search", details: ["Vector search", "Graph database"])])
+        struct OlderBuild: Decodable { let keyPoints: [String] }
+        #expect(try JSONDecoder().decode(OlderBuild.self, from: data).keyPoints == ["Naming", "Search"])
+    }
 }

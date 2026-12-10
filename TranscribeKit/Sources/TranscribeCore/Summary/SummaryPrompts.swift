@@ -15,17 +15,18 @@ import Foundation
 ///
 /// Prompts hold transcript text, notes or the user's guidance: never log them.
 public enum SummaryPrompts {
-    /// Stored with every summary as `by.promptVersion`.
-    public static let promptVersion = 3
+    /// Stored with every summary as `by.promptVersion`. 4 from 2026-12-11: key points grouped by topic, each a
+    /// headline with its details under it.
+    public static let promptVersion = 4
 
     // MARK: Guidance (D25)
 
-    /// What to put in a summary, when the user has not changed it. Part of `promptVersion` 3. No number of points:
+    /// What to put in a summary, when the user has not changed it. Part of `promptVersion` 4. No number of points:
     /// the model gives as many as the conversation needs (Liam, 2026-12-11); `RecordingSummary.itemsPerListLimit` is
-    /// only a storage guard.
+    /// only a storage guard. The points are grouped by topic so a long summary reads short (Liam, 2026-12-11).
     public static let defaultGuidance = "Give a title of at most 6 words, an overview of two to four sentences, the "
-        + "main points (as many as the conversation needs, most important first), what was decided, and the action "
-        + "items with the person who will do each one."
+        + "main points grouped by topic (as many as the conversation needs, most important first; each a short headline "
+        + "with its details under it), what was decided, and the action items with the person who will do each one."
 
     /// The most characters of guidance (`ModelRowCodec.maxPromptCharacters`).
     public static let guidanceCharacterLimit = ModelRowCodec.maxPromptCharacters
@@ -247,7 +248,9 @@ public enum SummaryPrompts {
         You write the summary of a recorded conversation from notes taken on it. \
         \(guidanceBlock(guidance, guided: true)) \(contentRule) \
         Fill in the title, the overview, the key points, the decisions and the action items, with the person who \
-        will do each action when the notes say. Leave a list empty when there is nothing for it. \(language(code))
+        will do each action when the notes say. Group the key points by topic: each key point is a short headline \
+        for one topic, with the facts about it as its details; one topic is one key point. Leave a list empty when \
+        there is nothing for it. \(language(code))
         """, softened)
     }
 
@@ -260,7 +263,8 @@ public enum SummaryPrompts {
     /// The form's lines are neutral (the guidance says how many and how long), but each list line still says what
     /// the list holds, never a one-item example: a local model copies an example literally (measured on qwen3:14b,
     /// 2026-12-10: "- Name: a task" came back as the owner "Name", and "- a key point" as exactly one key point, 3 runs
-    /// of 3 each).
+    /// of 3 each). Version 4 groups the points: a headline per topic, its details indented under it
+    /// (`SummaryTextParser.pointGroups`).
     public static func labelledInstructions(language code: String?, softened: Bool = false,
                                             guidance: String? = nil) -> String {
         soften("""
@@ -270,7 +274,8 @@ public enum SummaryPrompts {
         TITLE: the title
         OVERVIEW: the overview
         POINTS:
-        - each main point, a short sentence on its own line
+        - each topic as a short headline on its own line
+          - each detail of that topic on its own line, indented two spaces under its headline
         DECISIONS:
         - each decision, a short sentence on its own line
         ACTIONS:

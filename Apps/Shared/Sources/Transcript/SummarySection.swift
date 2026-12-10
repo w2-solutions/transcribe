@@ -478,13 +478,18 @@ struct SummaryPillButton: View {
 
 /// A summary's labelled lists, as both transcripts draw them: Key points (bullets), Decisions (checkmarks) and Action
 /// items (open circles, read as tasks, the owner as a quiet chip), each with a small symbol, each only when it has an
-/// item; hanging glyphs so wrapped lines align with the text.
+/// item; hanging glyphs so wrapped lines align with the text. A key point with details under it (grouped summaries,
+/// 2026-12-11) is a headline that opens and closes them: a chevron and the number of details after it, closed each
+/// time the summary is shown.
 struct SummaryLists: View {
     /// Which identifiers the rows carry: the transcript's (`AX.Transcript.Summary.point(i)`, …) or none.
     enum IDs {
         case none, transcript
 
         func point(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.point(i) : nil }
+        func pointDetail(_ i: Int, _ j: Int) -> String? {
+            self == .transcript ? AX.Transcript.Summary.pointDetail(i, j) : nil
+        }
         func decision(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.decision(i) : nil }
         func actionItem(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.actionItem(i) : nil }
     }
@@ -492,20 +497,27 @@ struct SummaryLists: View {
     let summary: RecordingSummary
     var ids: IDs = .none
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The key points whose details are showing, by index in `keyPointGroups`.
+    @State private var openPoints: Set<Int> = []
 
     var body: some View {
-        let points = Self.shown(summary.keyPoints)
+        let points = Self.shownGroups(summary)
         let decisions = Self.shown(summary.decisions)
         let actions = summary.actionItems.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         VStack(alignment: .leading, spacing: 16) {
             if !points.isEmpty {
                 group(SummaryCopy.keyPoints, systemImage: "list.bullet") {
-                    ForEach(Array(points.enumerated()), id: \.offset) { i, point in
-                        row(glyph: Text(verbatim: "•").font(DS.Typo.cardBody.weight(.bold)), text: Text(point))
-                            .accessibilityElement(children: .combine)
-                            // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
-                            .accessibilityLabel(Text(point))
-                            .optionalAccessibilityIdentifier(ids.point(i))
+                    ForEach(Array(points.enumerated()), id: \.offset) { i, group in
+                        if group.details.isEmpty {
+                            row(glyph: bullet, text: Text(group.point))
+                                .accessibilityElement(children: .combine)
+                                // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
+                                .accessibilityLabel(Text(group.point))
+                                .optionalAccessibilityIdentifier(ids.point(i))
+                        } else {
+                            pointGroup(group, index: i)
+                        }
                     }
                 }
             }
@@ -536,6 +548,89 @@ struct SummaryLists: View {
 
     static func shown(_ items: [String]) -> [String] {
         items.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// The key points that are not blank, each with its details that are not blank.
+    static func shownGroups(_ summary: RecordingSummary) -> [RecordingSummary.KeyPointGroup] {
+        summary.keyPointGroups.compactMap { g in
+            g.point.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil
+                : .init(point: g.point, details: shown(g.details))
+        }
+    }
+
+    private var bullet: Text { Text(verbatim: "•").font(DS.Typo.cardBody.weight(.bold)) }
+
+    /// A key point with details: the headline as a button (bullet, text, then the count and a chevron that turns when
+    /// open), and while open its details under it, indented to the headline's text with a quieter dash.
+    @ViewBuilder
+    private func pointGroup(_ group: RecordingSummary.KeyPointGroup, index i: Int) -> some View {
+        let open = openPoints.contains(i)
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(reduceMotion ? nil : .snappy) {
+                    if open { openPoints.remove(i) } else { openPoints.insert(i) }
+                }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    bullet
+                        .foregroundStyle(DS.Colour.secondary)
+                        .frame(width: 14, alignment: .center)
+                    Text(group.point)
+                        .font(DS.Typo.cardBody.weight(.medium))
+                        .lineSpacing(2)
+                        .foregroundStyle(DS.Colour.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    HStack(spacing: 3) {
+                        Text(verbatim: "\(group.details.count)")
+                            .font(DS.Typo.caption.weight(.semibold).monospacedDigit())
+                        Image(systemName: "chevron.right")
+                            .font(DS.Typo.caption.weight(.bold))
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    .foregroundStyle(DS.Colour.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Capsule(style: .continuous).fill(DS.Colour.neutralFill))
+                    .fixedSize()
+                }
+                .contentShape(Rectangle())
+                .phoneHitHeight(drawn: 23)
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(group.point))
+            .accessibilityValue(open ? SummaryCopy.expanded : SummaryCopy.collapsed)
+            .accessibilityHint(open ? "" : SummaryCopy.pointDetailsHint(group.details.count))
+            .accessibilityAddTraits(.isButton)
+            .optionalAccessibilityIdentifier(ids.point(i))
+            if open {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(Array(group.details.enumerated()), id: \.offset) { j, detail in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(verbatim: "–")
+                                .font(DS.Typo.subheadline)
+                                .foregroundStyle(DS.Colour.tertiary)
+                                .frame(width: 10, alignment: .leading)
+                                .accessibilityHidden(true)
+                            Text(detail)
+                                .font(DS.Typo.subheadline)
+                                .lineSpacing(2)
+                                .foregroundStyle(DS.Colour.ink.opacity(0.85))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(Text(detail))
+                        .optionalAccessibilityIdentifier(ids.pointDetail(i, j))
+                    }
+                }
+                .padding(.leading, 22)
+                .padding(.bottom, 4)
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
     }
 
     /// "Try a longer recording — Karan" (VoiceOver, and the UI tests), as Copy summary writes it.

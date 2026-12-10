@@ -18,6 +18,8 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     /// instructions take at most `ChatPrompts.summaryItemsInChat` of a list.
     public static let itemsPerListLimit = 20
     public static let itemLimit = 300
+    /// The most details under one key point (a storage guard, as `itemsPerListLimit`).
+    public static let detailsPerPointLimit = 12
     public static let ownerLimit = 60
 
     public enum Status: String, Codable, Sendable, Equatable { case ready, declined }
@@ -70,7 +72,13 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     public var declined: DeclineReason?
     public var title: String?
     public var overview: String
+    /// The key points; when they are grouped, each is a short headline and `keyPointDetails` holds what is under it.
     public var keyPoints: [String]
+    /// The details under each key point, by index (Liam, 2026-12-11: "a high level point that can be expanded to its
+    /// sub points"). Nil for a summary with no details (every summary from before them, and a flat one), so its JSON
+    /// is unchanged. Shorter than `keyPoints` when the last points have none. Older builds ignore the key and show the
+    /// headlines alone. Read it through `details(ofPoint:)` or `keyPointGroups`.
+    public var keyPointDetails: [[String]]?
     public var decisions: [String]
     public var actionItems: [ActionItem]
     /// True when part of the conversation was skipped.
@@ -80,20 +88,44 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     public var by: Provenance
 
     public init(v: Int = RecordingSummary.currentVersion, status: Status, declined: DeclineReason? = nil,
-                title: String? = nil, overview: String = "", keyPoints: [String] = [], decisions: [String] = [],
+                title: String? = nil, overview: String = "", keyPoints: [String] = [],
+                keyPointDetails: [[String]]? = nil, decisions: [String] = [],
                 actionItems: [ActionItem] = [], partial: Bool? = nil, method: String, by: Provenance) {
         self.v = v; self.status = status; self.declined = declined; self.title = title; self.overview = overview
-        self.keyPoints = keyPoints; self.decisions = decisions; self.actionItems = actionItems; self.partial = partial
+        self.keyPoints = keyPoints; self.keyPointDetails = keyPointDetails; self.decisions = decisions; self.actionItems = actionItems; self.partial = partial
         self.method = method; self.by = by
     }
 
     /// A ready summary.
-    public static func ready(title: String?, overview: String, keyPoints: [String] = [], decisions: [String] = [],
+    public static func ready(title: String?, overview: String, keyPoints: [String] = [],
+                             keyPointDetails: [[String]]? = nil, decisions: [String] = [],
                              actionItems: [ActionItem] = [], partial: Bool? = nil, method: Method,
                              by: Provenance) -> RecordingSummary {
-        RecordingSummary(status: .ready, title: title, overview: overview, keyPoints: keyPoints, decisions: decisions,
-                         actionItems: actionItems, partial: partial, method: method.rawValue, by: by)
+        RecordingSummary(status: .ready, title: title, overview: overview, keyPoints: keyPoints,
+                         keyPointDetails: keyPointDetails, decisions: decisions, actionItems: actionItems,
+                         partial: partial, method: method.rawValue, by: by)
     }
+
+    /// One key point and the details under it (none for a flat point).
+    public struct KeyPointGroup: Sendable, Equatable {
+        public var point: String
+        public var details: [String]
+        public init(point: String, details: [String] = []) { self.point = point; self.details = details }
+    }
+
+    /// The details under key point `i`: none when there are none or `i` is out of range.
+    public func details(ofPoint i: Int) -> [String] {
+        guard let all = keyPointDetails, all.indices.contains(i) else { return [] }
+        return all[i]
+    }
+
+    /// The key points with their details, in order.
+    public var keyPointGroups: [KeyPointGroup] {
+        keyPoints.indices.map { KeyPointGroup(point: keyPoints[$0], details: details(ofPoint: $0)) }
+    }
+
+    /// Whether any key point has details under it.
+    public var hasPointDetails: Bool { keyPointDetails?.contains { !$0.isEmpty } ?? false }
 
     /// A declined result: no title and no text, only the reason and the provenance.
     public static func declined(_ reason: DeclineReason, method: Method, by: Provenance) -> RecordingSummary {
@@ -107,12 +139,15 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
 
     /// The summary within the limits: the title on one line and at most 60 characters (empty becomes nil); the
     /// overview at most 1,200 characters; at most 20 items per list, each on one line and at most 300 characters
-    /// (empty items dropped); an owner at most 60 characters (empty becomes nil). Everything trimmed.
+    /// (empty items dropped); at most 12 details under a key point, limited as items, kept with their point (an empty
+    /// point's details go with it); an owner at most 60 characters (empty becomes nil). Everything trimmed.
     public func limited() -> RecordingSummary {
         var s = self
         s.title = title.map { Self.cut(Self.oneLine($0), Self.titleLimit) }.flatMap { $0.isEmpty ? nil : $0 }
         s.overview = Self.cut(overview.trimmingCharacters(in: .whitespacesAndNewlines), Self.overviewLimit)
-        s.keyPoints = Self.limitList(keyPoints)
+        let groups = Self.limitGroups(keyPointGroups)
+        s.keyPoints = groups.map(\.point)
+        s.keyPointDetails = Self.detailsField(groups.map(\.details))
         s.decisions = Self.limitList(decisions)
         s.actionItems = actionItems.compactMap { item -> ActionItem? in
             let text = Self.cut(Self.oneLine(item.text), Self.itemLimit)
@@ -166,6 +201,23 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
 
     static func limitList(_ items: [String]) -> [String] {
         items.map { cut(oneLine($0), itemLimit) }.filter { !$0.isEmpty }.prefix(itemsPerListLimit).map { $0 }
+    }
+
+    /// Key points limited as a list, each keeping its own details (limited as items, at most `detailsPerPointLimit`).
+    static func limitGroups(_ groups: [KeyPointGroup]) -> [KeyPointGroup] {
+        groups.compactMap { g -> KeyPointGroup? in
+            let point = cut(oneLine(g.point), itemLimit)
+            guard !point.isEmpty else { return nil }
+            let details = g.details.map { cut(oneLine($0), itemLimit) }.filter { !$0.isEmpty }
+                .prefix(detailsPerPointLimit).map { $0 }
+            return KeyPointGroup(point: point, details: details)
+        }.prefix(itemsPerListLimit).map { $0 }
+    }
+
+    /// The stored form of each point's details: trailing points without details left out, nil when none has any.
+    static func detailsField(_ details: [[String]]) -> [[String]]? {
+        guard let last = details.lastIndex(where: { !$0.isEmpty }) else { return nil }
+        return Array(details[...last])
     }
 }
 

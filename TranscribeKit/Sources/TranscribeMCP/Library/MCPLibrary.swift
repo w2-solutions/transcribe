@@ -42,6 +42,8 @@ public struct MCPActionItem: Sendable, Equatable {
 public struct MCPGeneratedSummary: Sendable, Equatable {
     public var overview: String
     public var keyPoints: [String]
+    /// The details under each key point, by index (may be shorter than `keyPoints`; empty when the points are flat).
+    public var keyPointDetails: [[String]]
     public var decisions: [String]
     public var actionItems: [MCPActionItem]
     /// The kind of device that made it ("Mac", "iPhone", "iPad"), from the summary's own provenance; nil when this
@@ -56,9 +58,11 @@ public struct MCPGeneratedSummary: Sendable, Equatable {
     public var outOfDate: Bool
     /// Part of the conversation was left out of the summary (`RecordingSummary.partial`).
     public var partial: Bool
-    public init(overview: String, keyPoints: [String] = [], decisions: [String] = [], actionItems: [MCPActionItem] = [],
-                madeOn: String? = nil, autoNames: [String] = [], outOfDate: Bool = false, partial: Bool = false) {
-        self.overview = overview; self.keyPoints = keyPoints; self.decisions = decisions; self.actionItems = actionItems
+    public init(overview: String, keyPoints: [String] = [], keyPointDetails: [[String]] = [], decisions: [String] = [],
+                actionItems: [MCPActionItem] = [], madeOn: String? = nil, autoNames: [String] = [],
+                outOfDate: Bool = false, partial: Bool = false) {
+        self.overview = overview; self.keyPoints = keyPoints; self.keyPointDetails = keyPointDetails
+        self.decisions = decisions; self.actionItems = actionItems
         self.madeOn = madeOn; self.autoNames = autoNames; self.outOfDate = outOfDate; self.partial = partial
     }
 }

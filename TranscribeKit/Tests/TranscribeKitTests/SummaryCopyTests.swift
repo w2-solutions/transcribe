@@ -277,4 +277,23 @@ import TranscribeCore
         #expect(SummaryCopy.plainText(s, title: nil) == "Karan and Liam tested the app.",
                 "with no title shown, none is copied")
     }
+
+    /// Copy summary writes a grouped key point's details under it, indented.
+    @Test func plainTextNestsKeyPointDetails() {
+        let s = RecordingSummary.ready(
+            title: nil, overview: "The team went over Excalibur.", keyPoints: ["Naming", "Rollout next week"],
+            keyPointDetails: [["Second brain became Excalibur", "The reason is unclear"]], method: .plainText,
+            by: Self.by())
+        #expect(SummaryCopy.plainText(s, title: nil) == """
+        The team went over Excalibur.
+
+        Key points
+        - Naming
+          - Second brain became Excalibur
+          - The reason is unclear
+        - Rollout next week
+        """)
+        #expect(SummaryCopy.pointDetailsHint(1) == "Shows 1 detail.")
+        #expect(SummaryCopy.pointDetailsHint(3) == "Shows 3 details.")
+    }
 }

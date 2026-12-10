@@ -162,7 +162,7 @@ import Testing
         #expect(instructions.contains(
             "- the name of the person who will do it: the task (start with the task when nobody owns it)"))
         #expect(!instructions.contains("- Name: a task"))
-        #expect(SummaryPrompts.promptVersion == 3)
+        #expect(SummaryPrompts.promptVersion == 4)
     }
 
     /// A one-item example line under a list makes a local model write one item (qwen3:14b, 3 of 3): the form names
@@ -174,11 +174,13 @@ import Testing
             for example in ["- a key point", "- a decision", "- Name: a task"] {
                 #expect(!instructions.contains(example), "\(example) softened \(softened)")
             }
-            #expect(instructions.contains("\nTITLE: the title\nOVERVIEW: the overview\nPOINTS:\n"
-                + "- each main point, a short sentence on its own line\nDECISIONS:\n"
+            let form: String = "\nTITLE: the title\nOVERVIEW: the overview\nPOINTS:\n"
+                + "- each topic as a short headline on its own line\n"
+                + "  - each detail of that topic on its own line, indented two spaces under its headline\nDECISIONS:\n"
                 + "- each decision, a short sentence on its own line\nACTIONS:\n"
                 + "- the name of the person who will do it: the task (start with the task when nobody owns it)\n"
-                + "Write \"None\" under a label with nothing for it."))
+                + "Write \"None\" under a label with nothing for it."
+            #expect(instructions.contains(form))
         }
     }
 
@@ -193,7 +195,9 @@ import Testing
         let draft = try #require(SummaryTextParser.parse(form, speakerNames: names))
         #expect(draft.title == "the title")
         #expect(draft.overview == "the overview")
-        #expect(draft.keyPoints == ["each main point, a short sentence on its own line"])
+        #expect(draft.keyPoints == ["each topic as a short headline on its own line"])
+        #expect(draft.keyPointDetails
+            == [["each detail of that topic on its own line, indented two spaces under its headline"]])
         #expect(draft.decisions == ["each decision, a short sentence on its own line"])
         #expect(draft.actionItems.count == 1)
     }
@@ -284,5 +288,78 @@ import Testing
         #expect(SummaryTextParser.parse("Karan and Liam talked about the quote.", speakerNames: names) == nil)
         #expect(SummaryTextParser.parse("TITLE: A title alone", speakerNames: names) == nil)
         #expect(SummaryTextParser.parse("OVERVIEW:\nPOINTS:\n- None", speakerNames: names) == nil)
+    }
+
+    // MARK: Grouped key points (promptVersion 4)
+
+    @Test func indentedBulletsAreDetailsOfThePointAbove() throws {
+        let text = """
+        TITLE: Excalibur
+        OVERVIEW: The team went over Excalibur.
+        POINTS:
+        - Naming
+          - Second brain became Excalibur
+          - The reason is unclear
+        - Search
+            * Vector database for semantic search
+            * Graph database for relationships
+        - Rollout starts next week
+        DECISIONS:
+        - Keep the name
+        ACTIONS:
+        - Karan: write the access rules
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.keyPoints == ["Naming", "Search", "Rollout starts next week"])
+        #expect(draft.keyPointDetails == [["Second brain became Excalibur", "The reason is unclear"],
+                                          ["Vector database for semantic search", "Graph database for relationships"],
+                                          []])
+        #expect(draft.decisions == ["Keep the name"])
+        #expect(draft.actionItems == [.init(text: "write the access rules", owner: "Karan")])
+    }
+
+    /// Markdown a local model writes instead: a numbered bold headline with a colon, details under it with a tab.
+    @Test func numberedBoldHeadlinesWithTabbedDetails() throws {
+        let text = "POINTS:\n1. **Access control:**\n\t- Admins and users differ\n\t- No Chinese walls\n"
+            + "2. **Data**\n\t- PII is hidden\n"
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.keyPoints == ["Access control", "Data"])
+        #expect(draft.keyPointDetails == [["Admins and users differ", "No Chinese walls"], ["PII is hidden"]])
+    }
+
+    /// Headings without bullets ("**Budget**", "Timeline:") with bullets at the list's own indent under them.
+    @Test func headingLinesGroupTheBulletsUnderThem() throws {
+        let text = "POINTS:\n**Budget**\n- Costs went up\n- The quote is late\nTimeline:\n- Ship in June\n"
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.keyPoints == ["Budget", "Timeline"])
+        #expect(draft.keyPointDetails == [["Costs went up", "The quote is late"], ["Ship in June"]])
+    }
+
+    /// A flat list reads as before: no details at all, so the stored JSON is unchanged.
+    @Test func aFlatListHasNoDetails() throws {
+        let draft = try #require(SummaryTextParser.parse("POINTS:\n- One\n- Two\n  continued", speakerNames: names))
+        #expect(draft.keyPoints == ["One", "Two continued"])
+        #expect(draft.keyPointDetails.isEmpty)
+    }
+
+    /// A "None" detail is dropped; a "None" point goes with its details.
+    @Test func noneDetailsAndPointsAreDropped() throws {
+        let text = "POINTS:\n- Budget\n  - None\n  - Costs went up\n- None\n  - stray\n"
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.keyPoints == ["Budget"])
+        #expect(draft.keyPointDetails == [["Costs went up"]])
+    }
+
+    /// The summariser's tidying keeps each point's details with it, drops a "None" point with its details, and leaves
+    /// a flat draft with no details.
+    @Test func tidyingKeepsDetailsWithTheirPoints() {
+        let draft = SummaryDraftValue(overview: "x", keyPoints: ["Naming", "None", " Search "],
+                                      keyPointDetails: [["A", " "], ["stray"], ["B", "N/A"]])
+        let tidy = ChunkedSummariser.tidied(draft, speakerNames: names)
+        #expect(tidy.keyPoints == ["Naming", "Search"])
+        #expect(tidy.keyPointDetails == [["A"], ["B"]])
+        let flat = ChunkedSummariser.tidied(SummaryDraftValue(overview: "x", keyPoints: ["One"],
+                                                              keyPointDetails: [[" "]]), speakerNames: names)
+        #expect(flat.keyPointDetails.isEmpty)
     }
 }

@@ -158,7 +158,8 @@ public actor LibraryReader: MCPLibrary {
                   !autoNames.contains(named.displayName) else { continue }
             autoNames.append(named.displayName)
         }
-        return MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints, decisions: s.decisions,
+        return MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints,
+                                   keyPointDetails: s.keyPointDetails ?? [], decisions: s.decisions,
                                    actionItems: s.actionItems.map { MCPActionItem(text: $0.text, owner: $0.owner) },
                                    madeOn: DevicePlatform(channel: s.by.channel)?.noun, autoNames: autoNames,
                                    outOfDate: SummaryPlanner.isStale(s, currentHash: inputs.hash, changeSeen: false),

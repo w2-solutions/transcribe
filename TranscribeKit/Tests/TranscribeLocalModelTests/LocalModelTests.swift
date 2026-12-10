@@ -25,9 +25,13 @@ struct LocalModelTests {
         let turns: [Turn]
     }
 
+    /// The planning meeting, or the transcript file at `TRANSCRIBE_SUMMARY_FIXTURE` (the same JSON: `language`,
+    /// `durationSeconds`, `turns` of `speaker` and `text`), for trying a real recording kept outside the repo.
     static func fixture() throws -> Fixture {
-        let url = try #require(Bundle.module.url(forResource: "planning-meeting", withExtension: "json",
-                                                 subdirectory: "Fixtures"))
+        let custom = ProcessInfo.processInfo.environment["TRANSCRIBE_SUMMARY_FIXTURE"].flatMap { $0.isEmpty ? nil : $0 }
+        let url = try custom.map { URL(fileURLWithPath: $0) }
+            ?? #require(Bundle.module.url(forResource: "planning-meeting", withExtension: "json",
+                                          subdirectory: "Fixtures"))
         return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
     }
 
@@ -154,7 +158,10 @@ struct LocalModelTests {
             print("LocalModelTests: ready, method \(method.rawValue), partial \(partial)")
             print("LocalModelTests: title \(draft.title ?? "-")")
             print("LocalModelTests: overview \(draft.overview)")
-            for point in draft.keyPoints { print("LocalModelTests: key point: \(point)") }
+            for (i, point) in draft.keyPoints.enumerated() {
+                print("LocalModelTests: key point: \(point)")
+                for detail in draft.details(ofPoint: i) { print("LocalModelTests:     detail: \(detail)") }
+            }
             for decision in draft.decisions { print("LocalModelTests: decision: \(decision)") }
             for item in draft.actionItems {
                 print("LocalModelTests: action: \(item.text) (owner \(item.owner ?? "none"))")

@@ -155,7 +155,8 @@ public enum TranscriptPager {
     // MARK: Summary
 
     /// The summary block, within `summaryBudget` (each line counted with its newline): who made it, the overview, the
-    /// key points, decisions and action items (cut with "- …and N more" when over budget, every list's heading kept),
+    /// key points (each with its details indented under it), decisions and action items (cut with "- …and N more" when
+    /// over budget, every list's heading kept),
     /// and the auto-labelled names it may repeat.
     static func summaryBlock(_ g: MCPGeneratedSummary) -> [String] {
         var lines: [String] = []
@@ -171,7 +172,11 @@ public enum TranscriptPager {
         let tail = names.map { $0.utf16.count + 1 } ?? 0
         let item = { (text: String) in cut("- " + TranscriptText.collapsed(text), to: itemLineLimit) }
         let sections: [(heading: String, items: [String])] = [
-            ("Key points:", g.keyPoints.map(item)),
+            // A key point and its details are one entry, the details indented under it, so a cut never splits them.
+            ("Key points:", g.keyPoints.indices.map { i in
+                let details = g.keyPointDetails.indices.contains(i) ? g.keyPointDetails[i] : []
+                return ([item(g.keyPoints[i])] + details.map { "  " + item($0) }).joined(separator: "\n")
+            }),
             ("Decisions:", g.decisions.map(item)),
             ("Action items:", g.actionItems.map { a in
                 item(a.text + (a.owner.map { " (owner: \(TranscriptText.collapsed($0)))" } ?? ""))

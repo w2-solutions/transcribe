@@ -84,7 +84,8 @@ public actor ScriptedTextGenerator: TextGenerating {
 
     /// Tokens in a draft: every field and item, one line each.
     public nonisolated func tokens(in draft: SummaryDraftValue) -> Int {
-        let lines = [draft.title ?? "", draft.overview] + draft.keyPoints + draft.decisions
+        let lines = [draft.title ?? "", draft.overview] + draft.keyPoints + draft.keyPointDetails.flatMap { $0 }
+            + draft.decisions
             + draft.actionItems.map { ($0.owner.map { $0 + ": " } ?? "") + $0.text }
         return tokens(in: lines.joined(separator: "\n"))
     }
