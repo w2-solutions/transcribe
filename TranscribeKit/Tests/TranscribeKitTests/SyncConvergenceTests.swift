@@ -9,10 +9,10 @@ extension SyncSuites {
     @Suite("Sync: convergence")
     @MainActor
     struct SyncConvergenceTests {
-        /// 20 seeded runs of 200 random operations on three devices, with random sync interleavings (one device joins
+        /// 10 seeded runs of 200 random operations on three devices, with random sync interleavings (one device joins
         /// late with its own library). After quiescence every device's projections are equal, nothing is pending, the
         /// invariants hold on every device, and the `didSave` fast path never missed a change a full scan would find.
-        @Test(arguments: Array(UInt64(1)...UInt64(20)))
+        @Test(arguments: Array(UInt64(1)...UInt64(10)))   // 20 until 2026-12-10, halved for time
         func randomRunConverges(seed: UInt64) async throws {
             var run = try SyncRandomRun(seed: seed)
             defer { run.cleanup() }

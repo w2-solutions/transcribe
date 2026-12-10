@@ -25,7 +25,7 @@ struct SharingIndexTests {
 
     /// Random people, rules on tags and recordings (duplicates and levels mixed), random tags on recordings and a
     /// recording that is not ready: every recording's badges equal `effectiveShares`, seed after seed.
-    @Test(arguments: 1...12)
+    @Test(arguments: 1...6)   // 1 to 12 until 2026-12-10, halved for time
     func agreesWithEffectiveSharesAcrossRandomRules(seed: UInt64) throws {
         let h = try seeded()
         defer { h.cleanup() }

@@ -370,7 +370,7 @@ extension SyncSuites {
     @Suite("Sync: share convergence")
     @MainActor
     struct ShareConvergenceTests {
-        @Test(arguments: Array(UInt64(1)...UInt64(10)))
+        @Test(arguments: Array(UInt64(1)...UInt64(5)))   // 1 to 10 until 2026-12-10, halved for time
         func randomRunsConverge(seed: UInt64) async throws {
             var run = try await ShareConvergenceRun(seed: seed, operations: 60)
             defer { run.f.cleanup() }

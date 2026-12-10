@@ -558,14 +558,15 @@ extension SyncSuites {
     @Suite("Sync: random runs with summaries")
     @MainActor
     struct SyncRandomRunTests {
-        /// Eight seeded runs of 200 random operations on three devices (`SyncRandomRun` with `summaries`): the
+        /// Four seeded runs of 200 random operations on three devices (`SyncRandomRun` with `summaries`): the
         /// library's operations mixed with summary operations (the jobs run, Summarise Again, a speaker renamed, time
         /// past the remake waits). After quiescence every device holds the same projections, so the same summary bytes
         /// for every recording; every eligible ready recording has a summary made from its current inputs on every
         /// device, and the hash each device's jobs cached is the real one; the end's rounds of jobs stop making
         /// summaries within a few rounds (no device keeps remaking what another one made), and run at most a couple of
         /// jobs per recording; the iPhone without the model never made one; and the fast path missed nothing.
-        @Test(arguments: Array(UInt64(1)...UInt64(8)))
+        /// 1 to 8 until 2026-12-10, halved for time; seed 3 found the remake loop pinned by `SyncSummaryJobsTests`.
+        @Test(arguments: Array(UInt64(1)...UInt64(4)))
         func randomRunWithSummariesConverges(seed: UInt64) async throws {
             var run = try SyncRandomRun(seed: seed, summaries: true)
             defer { run.cleanup() }

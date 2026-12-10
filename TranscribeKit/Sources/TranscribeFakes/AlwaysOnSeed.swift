@@ -21,7 +21,9 @@ public enum AlwaysOnSeed {
         let segmentSeconds = AlwaysOnBuffer.seconds(AlwaysOnBuffer.segmentFrames)
         let end = SegmentName.canonical(endingAt)
         let first = end.addingTimeInterval(-Double(minutes) * segmentSeconds)
-        let tables = voices.map(SyntheticAudio.table(for:))
+        // Each voice's 1 s table and a silent second, converted once (the bytes `append` would write for them).
+        let tables = voices.map { Data(WAVFileWriter.pcm16(SyntheticAudio.cachedTable(for: $0))) }
+        let silence = Data(count: AlwaysOnBuffer.sampleRate * 2)
         var written: [BufferSegment] = []
         for seq in 0 ..< minutes {
             let start = SegmentName.canonical(first.addingTimeInterval(Double(seq) * segmentSeconds))
@@ -32,9 +34,9 @@ public enum AlwaysOnSeed {
                 let t = seq * Int(segmentSeconds) + second
                 let cycle = turnSeconds + pauseSeconds
                 if t % cycle < turnSeconds {
-                    try writer.append(tables[(t / cycle) % tables.count])     // the table is exactly 1 s, periodic
+                    try writer.appendPCM16(tables[(t / cycle) % tables.count])     // the table is exactly 1 s, periodic
                 } else {
-                    try writer.append([Float](repeating: 0, count: AlwaysOnBuffer.sampleRate))
+                    try writer.appendPCM16(silence)
                 }
             }
             try writer.finish()
