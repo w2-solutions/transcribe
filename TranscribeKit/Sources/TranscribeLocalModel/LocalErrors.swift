@@ -39,6 +39,7 @@ public enum LocalErrors {
     static func map(_ failure: OpenAIWire.ServerFailure, contextSize: Int) -> LanguageError {
         switch failure {
         case .modelMissing: .unavailable(.modelNotDownloaded)
+        case .modelNotLoaded: .unavailable(.notLoaded)
         // The server does not say how much was used in a form worth trusting.
         case .contextExceeded: .contextExceeded(limit: contextSize, used: 0)
         case .busy: .busy

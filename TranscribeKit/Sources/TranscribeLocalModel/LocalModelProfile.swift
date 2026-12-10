@@ -2,7 +2,7 @@ import Foundation
 import TranscribeCore
 
 /// What Transcribe assumes about one model on one local server: its name, how many tokens the server holds for a
-/// request, and how requests to it are written. Made by the provider's probe (`LocalServerProbe`), then fixed for
+/// request, and how requests to it are written. Made from the server monitor's last look (`ServerProbe`), then fixed for
 /// the generators and chat sessions handed out from it.
 struct LocalModelProfile: Sendable, Equatable {
     /// The context assumed when the server does not say: what Ollama gives a request by default, and the smallest

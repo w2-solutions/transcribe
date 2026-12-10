@@ -73,6 +73,9 @@ public struct SummaryCopy: Sendable, Equatable {
         case .notSetUp: Self.notSetUp
         case .serverNotRunning: "The model server on this Mac isn't running. Summaries start when it is."
         case .modelNotDownloaded: "The model server on this Mac doesn't have this model. Summaries start when it does."
+        case .notLoaded: "The model isn't loaded in LM Studio. Summaries start when it is."
+        case .notOnThisMac: "This is a cloud model that doesn't run on this Mac, so Transcribe doesn't use it."
+        case .addressRefused: "The model server's address isn't on this Mac, so Transcribe doesn't use it."
         case .unsupportedLanguage: Self.declinedLanguage
         }
     }
@@ -144,6 +147,9 @@ public struct SummaryCopy: Sendable, Equatable {
         case .notSetUp: Self.notSetUp
         case .serverNotRunning: "The model server on this Mac isn't running."
         case .modelNotDownloaded: "The model server on this Mac doesn't have this model."
+        case .notLoaded: "The model isn't loaded in LM Studio."
+        case .notOnThisMac: "This is a cloud model that doesn't run on this Mac, so Transcribe doesn't use it."
+        case .addressRefused: "The model server's address isn't on this Mac, so Transcribe doesn't use it."
         case .unsupportedLanguage: "Chat isn't available in this recording's language."
         }
     }
@@ -163,7 +169,26 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let localReady = "Ready"
     public static let serverNotRunning = "Server not running"
     public static let modelNotDownloaded = "Model not downloaded"
-    public static let localAddressInvalid = "Not on this Mac"
+    public static let notLoadedInLMStudio = "Not loaded in LM Studio"
+    /// An Ollama cloud model (`notOnThisMac`), never an address: that is `addressNotOnThisMac`.
+    public static let cloudModel = "Cloud model: not on this Mac"
+    public static let addressNotOnThisMac = "Not an address on this Mac"
+    /// The app of a model server that Transcribe may open (D23): Ollama.app and LM Studio. nil for a server kind with
+    /// no app Transcribe opens (llama.cpp, `mlx_lm.server`, any other).
+    public static func serverAppName(_ kind: ServerKind) -> String? {
+        switch kind {
+        case .ollama: "Ollama"
+        case .lmstudio: "LM Studio"
+        case .llamacpp, .mlx, .other: nil
+        }
+    }
+    /// The question asked once per app (D23), on the Mac's main window.
+    public static func openAppTitle(_ app: String) -> String { "Open \(app) when Transcribe needs it?" }
+    public static func openAppMessage(_ app: String) -> String {
+        "Transcribe can open \(app) when a summary needs one of its models. It never quits \(app)."
+    }
+    public static let openWhenNeeded = "Open When Needed"
+    public static let dontOpen = "Don't Open"
     /// Under the local server's fields: what the loopback check can and cannot promise.
     public static let localServerNote = "Transcribe sends transcript text only to this Mac. It can't tell whether that server passes it on."
 
@@ -173,6 +198,9 @@ public struct SummaryCopy: Sendable, Equatable {
         case .available: localReady
         case .unavailable(.serverNotRunning): serverNotRunning
         case .unavailable(.modelNotDownloaded): modelNotDownloaded
+        case .unavailable(.notLoaded): notLoadedInLMStudio
+        case .unavailable(.notOnThisMac): cloudModel
+        case .unavailable(.addressRefused): addressNotOnThisMac
         case .unavailable: "Not set up"
         }
     }
@@ -187,6 +215,9 @@ public struct SummaryCopy: Sendable, Equatable {
         case .unavailable(.notSetUp): "Not set up"
         case .unavailable(.serverNotRunning): Self.serverNotRunning
         case .unavailable(.modelNotDownloaded): Self.modelNotDownloaded
+        case .unavailable(.notLoaded): Self.notLoadedInLMStudio
+        case .unavailable(.notOnThisMac): Self.cloudModel
+        case .unavailable(.addressRefused): Self.addressNotOnThisMac
         }
     }
 

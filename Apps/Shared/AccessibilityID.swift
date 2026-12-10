@@ -585,6 +585,10 @@ enum AX {
         /// The local model server's live status (label = text) and the note under it.
         static let localStatus = "settings.summaries.localStatus"
         static let localNote = "settings.summaries.localNote"
+        /// "Open {App} when Transcribe needs it?" on the Mac's main window (D23) and its two buttons.
+        static let openAppQuestion = "summaries.openAppQuestion"
+        static let openAppAllow = "summaries.openAppQuestion.open"
+        static let openAppDeny = "summaries.openAppQuestion.dontOpen"
     }
 
     /// Settings → Recording (Mac only): what New Recording captures.

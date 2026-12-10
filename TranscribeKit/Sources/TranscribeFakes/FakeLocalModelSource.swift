@@ -13,6 +13,8 @@ public final class FakeLocalModelSource: LocalModelSource {
     public private(set) var offered: [ModelKey]
     /// Every `lookNow` call, in order.
     public private(set) var looks: [ServerKind] = []
+    /// The offered models the model list says the user added (recorded only: the fake's rows stay as set).
+    public var chosenOffered: Set<ModelKey> = []
     private var providers: [ModelKey: FakeLanguageProvider] = [:]
     private var onChange: (@MainActor () -> Void)?
 
@@ -21,6 +23,25 @@ public final class FakeLocalModelSource: LocalModelSource {
         self.offered = offered
         self.providers = providers
         syncProviders()
+    }
+
+    /// A fake run's servers (`TRANSCRIBE_LOCAL_SERVERS`, `LaunchConfig.localServers`): every model a row in the order
+    /// given, except `mlx_lm.server`'s, which are only offered (D21). Keys are made as the real source makes them (a
+    /// bare Ollama name gets `:latest`); a key given twice keeps its first place.
+    public convenience init(servers: [FakeLocalServer]) {
+        var rows: [LocalRow] = []
+        var offered: [ModelKey] = []
+        for server in servers {
+            for model in server.models {
+                let key = ModelKey.local(server.kind, model.name)
+                if server.kind == .mlx {
+                    if !offered.contains(key) { offered.append(key) }
+                } else if !rows.contains(where: { $0.key == key }) {
+                    rows.append(LocalRow(key: key, status: model.status, displayName: model.name))
+                }
+            }
+        }
+        self.init(rows: rows, offered: offered)
     }
 
     public func provider(for key: ModelKey) -> (any LanguageProviding)? {
@@ -67,8 +88,8 @@ public final class FakeLocalModelSource: LocalModelSource {
         case .ready: .available
         case .notRunning: .unavailable(.serverNotRunning)
         case .notDownloaded: .unavailable(.modelNotDownloaded)
-        // `notLoaded` has no reason of its own until the detection milestone adds one.
-        case .notLoaded, .preparing: .unavailable(.modelNotReady)
+        case .notLoaded: .unavailable(.notLoaded)
+        case .preparing: .unavailable(.modelNotReady)
         case .aiOff: .unavailable(.appleIntelligenceOff)
         case .unavailable: .unavailable(.notSetUp)
         }

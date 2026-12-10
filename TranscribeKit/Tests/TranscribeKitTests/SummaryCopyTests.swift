@@ -115,6 +115,27 @@ import TranscribeCore
         #expect(SummaryCopy.play == "Play" && SummaryCopy.pause == "Pause")
     }
 
+    /// The three reasons the detection milestone adds each have their own words: "Not on this Mac" no longer stands
+    /// for both a cloud model and an address that is not on this Mac.
+    @Test func localModelReasonsHaveTheirOwnWords() {
+        #expect(Self.mac.notHere(.notLoaded) == "The model isn't loaded in LM Studio. Summaries start when it is.")
+        #expect(Self.mac.notHere(.notOnThisMac)
+                == "This is a cloud model that doesn't run on this Mac, so Transcribe doesn't use it.")
+        #expect(Self.mac.notHere(.addressRefused)
+                == "The model server's address isn't on this Mac, so Transcribe doesn't use it.")
+        #expect(Self.mac.chatUnavailable(.notLoaded) == "The model isn't loaded in LM Studio.")
+        #expect(Self.mac.chatUnavailable(.notOnThisMac) == Self.mac.notHere(.notOnThisMac))
+        #expect(Self.mac.chatUnavailable(.addressRefused) == Self.mac.notHere(.addressRefused))
+        #expect(SummaryCopy.localStatus(.unavailable(.notLoaded)) == "Not loaded in LM Studio")
+        #expect(SummaryCopy.localStatus(.unavailable(.notOnThisMac)) == "Cloud model: not on this Mac")
+        #expect(SummaryCopy.localStatus(.unavailable(.addressRefused)) == "Not an address on this Mac")
+        #expect(Self.mac.modelValue(.unavailable(.notOnThisMac)) != Self.mac.modelValue(.unavailable(.addressRefused)))
+        for reason in [LanguageUnavailableReason.notLoaded, .notOnThisMac, .addressRefused] {
+            #expect(Self.mac.notHere(reason) != Self.mac.notHere(.notSetUp), "\(reason)")
+            #expect(Self.mac.chatUnavailable(reason) != Self.mac.chatUnavailable(.notSetUp), "\(reason)")
+        }
+    }
+
     @Test func settingsStrings() {
         #expect(SummaryCopy.settingsTitle == "Summaries")
         #expect(SummaryCopy.autoSwitch == "Summarise recordings automatically")

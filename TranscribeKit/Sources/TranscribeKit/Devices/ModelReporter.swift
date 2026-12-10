@@ -16,7 +16,8 @@ import TranscribeCore
 /// changes neither, and a change of them alone is held by the same 60 s gap as the report's own.
 ///
 /// It keeps, per key, when the row was first reported (`f`) and since when it is ready (`rs`), read back at launch from
-/// this device's own stored report, so they survive a relaunch. A key over D4's limits is never reported, nor are rows
+/// this device's own stored report, so they survive a relaunch, and forgets them when the key leaves this device's
+/// rows (found again, it is a new row). A key over D4's limits is never reported, nor are rows
 /// past 32; the log gives only their count. `away` is the heartbeat's own (`noteSleep`, `noteBackground`, …); the job
 /// report goes through here (`setJob`, D30).
 @MainActor
@@ -196,6 +197,10 @@ public final class ModelReporter {
                                         ctx: row.contextSize, t: row.supportsTools))
         }
         for k in leftReadyAt.keys where !seen.contains(k) { leftReadyAt[k] = nil }
+        // A model that is no longer one of this device's rows is forgotten: found again, it is new and lands at the
+        // bottom (D5), as it would after a relaunch.
+        for k in firstReported.keys where !seen.contains(k) { firstReported[k] = nil }
+        for k in readySince.keys where !seen.contains(k) { readySince[k] = nil }
         if tooLong + tooMany > 0 {
             log.notice("Model rows not reported: \(tooLong, privacy: .public) over the length limit, \(tooMany, privacy: .public) over the row limit")
         }

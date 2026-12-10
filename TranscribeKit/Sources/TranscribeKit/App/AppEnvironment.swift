@@ -106,6 +106,7 @@ public final class AppEnvironment {
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
                 appVersion: String = "0", platform: DevicePlatform = .iPhone,
                 languageProvider: (any LanguageProviding)? = nil, localModelSource: (any LocalModelSource)? = nil,
+                localModelSourceFactory: (@MainActor (LocalSourceSetup) -> any LocalModelSource)? = nil,
                 serverAppOpener: (any ServerAppOpening)? = nil, deviceName: (@Sendable () -> String?)? = nil,
                 autoSummariesDefault: Bool = true,
                 summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
@@ -244,8 +245,13 @@ public final class AppEnvironment {
         let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
         self.heartbeat = heartbeat
         // `-showModelProviders` (DEBUG test runs, the Mac only) is kept for Settings until the model list's UI (M5).
+        // The model servers on this Mac: a source handed in (tests, a fake run), or the real one built here, once the
+        // store and settings exist, from this Mac's local rows as last reported (`Composition`, the Mac only).
+        let localSource = localModelSource ?? localModelSourceFactory.map {
+            $0(LocalSourceSetup(settings: settings, known: store.ownReportedLocalKeys()))
+        }
         self.providers = languageProvider.map {
-            LanguageProviders(onDevice: $0, local: localModelSource, platform: platform,
+            LanguageProviders(onDevice: $0, local: localSource, platform: platform,
                               showsChoice: config.showModelProviders)
         }
         // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
@@ -519,6 +525,7 @@ public final class AppEnvironment {
     /// record when it is over 15 minutes old); the 60 s check runs whenever sync runs (`pollsWhileRunning`), so
     /// resigning changes only audio's foreground state.
     public func syncForeground(_ active: Bool) {
+        summaries?.appIsActive = active
         if active, isLaunched {
             heartbeat.noteForeground()
             summaries?.pump()

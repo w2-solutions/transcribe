@@ -71,6 +71,25 @@ extension SyncSuites {
             init(_ value: T) { self.value = value }
         }
 
+        /// A model that leaves this device's rows is forgotten: found again in the same run, it is first reported anew
+        /// (and ready anew), so it lands at the bottom (D5) as after a relaunch, not above models found meanwhile.
+        @Test func aModelThatLeftIsFirstReportedAnewWhenFoundAgain() throws {
+            let r = try rig()
+            defer { r.cleanup() }
+            let start = Int64(r.d.clock.date.timeIntervalSince1970)
+            #expect(r.reporter.update(rows: [Self.own(.apple), Self.own(Self.qwen)], auto: true))
+            #expect(r.report?.rows.last?.f == start)
+            r.advance(120)
+            #expect(r.reporter.update(rows: [Self.own(.apple)], auto: true))
+            #expect(r.report?.rows.map(\.k) == ["apple"])
+            r.advance(120)
+            #expect(r.reporter.update(rows: [Self.own(.apple), Self.own(Self.qwen)], auto: true))
+            let back = Int64(r.d.clock.date.timeIntervalSince1970)
+            #expect(r.report?.rows.last?.k == Self.qwen.raw)
+            #expect(r.report?.rows.last?.f == back && r.report?.rows.last?.rs == back)
+            #expect(r.report?.rows.first?.f == start, "Apple's row never left")
+        }
+
         // MARK: When the report writes
 
         @Test func aReadyRowWritesAtOnceAndWritesAreSixtySecondsApart() throws {

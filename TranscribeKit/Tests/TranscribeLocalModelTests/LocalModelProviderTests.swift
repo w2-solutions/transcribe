@@ -11,17 +11,47 @@ final class CallCount: Sendable {
     var handler: @Sendable () -> Void { { [self] in value.withLock { $0 += 1 } } }
 }
 
-/// The provider and its look at the server: status by plain GETs, the model matched to the server's name, the
-/// context read from each server's own status page, and Ollama's cloud models never used.
-@Suite("Local server provider")
-struct LocalServerProviderTests {
-    static func provider(_ server: ScriptedServer, model: String = "qwen3:14b") -> LocalServerProvider {
-        LocalServerProvider(address: server.address, model: model, polls: false)
+/// Waits until `condition` holds, checking every 10 ms, for at most `timeout`.
+func eventually(_ timeout: Duration = .seconds(5), _ condition: () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now + timeout
+    while clock.now < deadline {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
+/// One model on a monitored server (`LocalModelProvider`, rewritten from milestone 1's `LocalServerProvider`): its
+/// status from the monitor's last look, the model matched to the server's name, the context each server's own page
+/// gives, Ollama's cloud models never used, and a failed call that makes the monitor look again at once.
+@Suite("Local model provider")
+struct LocalModelProviderTests {
+    /// A provider of `model` on a monitor of `server` that does not poll; the server's kind is given (`other` by
+    /// default: no status page asked).
+    static func provider(_ server: ScriptedServer, model: String = "qwen3:14b",
+                         kind: ServerKind = .other) throws -> LocalModelProvider {
+        let monitor = LocalServerMonitor(endpoint: try #require(LoopbackEndpoint(server.address)), rule: .known(kind),
+                                         polls: false)
+        return LocalModelProvider(monitor: monitor, model: model)
+    }
+
+    static let fast = LocalServerMonitor.Pace(idle: .milliseconds(50), missing: .milliseconds(50),
+                                              ready: .milliseconds(50), notOpenAI: .milliseconds(50))
+
+    /// Ollama's pages: the model list, its loaded models (with the context given), its tags, and `/api/show`.
+    static func ollama(_ server: ScriptedServer, loaded context: Int?) {
+        server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
+        let loaded = context.map { #"{"models":[{"name":"qwen3:14b","model":"qwen3:14b","context_length":\#($0)}]}"# }
+        server.route("/api/ps", .json(loaded ?? #"{"models":[]}"#))
+        server.route("/api/tags", .json(#"{"models":[{"name":"qwen3:14b","model":"qwen3:14b","digest":"d1"}]}"#))
+        server.route("/api/show", .json(#"{"capabilities":["completion","tools"]}"#))
     }
 
     @Test func nothingListeningIsServerNotRunning() async throws {
         let port = try await closedPort()
-        let provider = LocalServerProvider(address: "http://127.0.0.1:\(port)", model: "qwen3", polls: false)
+        let monitor = LocalServerMonitor(endpoint: LoopbackEndpoint(port: port), rule: .known(.ollama), polls: false)
+        let provider = LocalModelProvider(monitor: monitor, model: "qwen3")
         #expect(await provider.refresh() == .serverNotRunning)
         #expect(provider.availability() == .unavailable(.serverNotRunning))
         #expect(throws: LanguageError.unavailable(.serverNotRunning)) { _ = try provider.generator() }
@@ -33,8 +63,9 @@ struct LocalServerProviderTests {
     @Test func somethingThatIsNotAModelServerIsServerNotRunning() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .html("<html><body>My web app</body></html>"))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         #expect(await provider.refresh() == .serverNotRunning)
+        #expect(provider.monitor.snapshot.state == .notOpenAI)
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"]), status: 500))
         #expect(await provider.refresh() == .serverNotRunning)
         // A redirect is not a model list either, and is not followed.
@@ -45,7 +76,7 @@ struct LocalServerProviderTests {
     @Test func aServerWithoutTheModelIsModelNotDownloaded() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["llama3.2:latest", "qwen3:8b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         #expect(await provider.refresh() == .modelNotDownloaded)
         #expect(provider.availability() == .unavailable(.modelNotDownloaded))
         #expect(throws: LanguageError.unavailable(.modelNotDownloaded)) { _ = try provider.generator() }
@@ -59,23 +90,23 @@ struct LocalServerProviderTests {
         server.route("/v1/models", .json(SSE.models(["llama3.2:latest", "Qwen3:latest", "qwen3:14b"])))
         for (typed, listed) in [("qwen3", "Qwen3:latest"), ("QWEN3:14B", "qwen3:14b"), (" qwen3:14b ", "qwen3:14b"),
                                 ("Llama3.2", "llama3.2:latest")] {
-            let provider = Self.provider(server, model: typed)
+            let provider = try Self.provider(server, model: typed)
             #expect(await provider.refresh() == .ready(model: listed, serverContext: LocalModelProfile.cautiousContext),
                     "\(typed)")
             #expect(try provider.generator().info.modelID == listed, "\(typed)")
         }
         for typed in ["qwen", "qwen3:4b", "llama3.2:1b"] {
-            #expect(await Self.provider(server, model: typed).refresh() == .modelNotDownloaded, "\(typed)")
+            #expect(await (try Self.provider(server, model: typed)).refresh() == .modelNotDownloaded, "\(typed)")
         }
-        #expect(LocalServerProbe.match("qwen3", in: ["qwen3:latest"]) == "qwen3:latest")
-        #expect(LocalServerProbe.match("qwen3:latest", in: ["qwen3"]) == nil)
-        #expect(LocalServerProbe.match("", in: ["qwen3"]) == nil)
+        #expect(ServerSnapshot.match("qwen3", in: ["qwen3:latest"]) == "qwen3:latest")
+        #expect(ServerSnapshot.match("qwen3:latest", in: ["qwen3"]) == nil)
+        #expect(ServerSnapshot.match("", in: ["qwen3"]) == nil)
     }
 
     @Test func aReadyServerGivesAGeneratorWithTheCautiousContext() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         #expect(provider.status == .serverNotRunning, "before the first look")
         #expect(await provider.refresh() == .ready(model: "qwen3:14b", serverContext: 4_096))
         #expect(provider.availability() == .available)
@@ -91,15 +122,6 @@ struct LocalServerProviderTests {
         // Looking sends only GETs: no prompt, no model loaded.
         #expect(server.requests.allSatisfy { $0.method == "GET" })
         #expect(server.requests(to: "/v1/chat/completions").isEmpty)
-        #expect(Set(server.requests.map(\.path)).isSubset(of: ["/v1/models", "/api/ps", "/props", "/api/v1/models",
-                                                               "/api/v0/models", "/api/tags"]))
-    }
-
-    static func ollama(_ server: ScriptedServer, loaded context: Int?) {
-        server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let loaded = context.map { #"{"models":[{"name":"qwen3:14b","model":"qwen3:14b","context_length":\#($0)}]}"# }
-        server.route("/api/ps", .json(loaded ?? #"{"models":[]}"#))
-        server.route("/api/tags", .json(#"{"models":[{"name":"qwen3:14b","model":"qwen3:14b"}]}"#))
     }
 
     /// Ollama's loaded context is whoever loaded the model last, so looking never reads it: it is the cautious
@@ -108,11 +130,12 @@ struct LocalServerProviderTests {
         let server = try await ScriptedServer()
         Self.ollama(server, loaded: 16_384)
         server.route("/v1/chat/completions", .sse(SSE.answer(["ok"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server, kind: .ollama)
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         #expect(await provider.refresh() == .ready(model: "qwen3:14b", serverContext: 4_096))
         #expect(calls.count == 1)
+        #expect(server.requests(to: "/api/ps").isEmpty, "a look never reads Ollama's loaded context")
         let generator = try provider.generator()
         #expect(generator.info.contextSize == 4_096 - 4_096 / 20)
         let request = GenerationRequest(purpose: .notes, instructions: "i", prompt: "p")
@@ -138,7 +161,7 @@ struct LocalServerProviderTests {
         let server = try await ScriptedServer()
         Self.ollama(server, loaded: 16_384)
         server.route("/v1/chat/completions", .sse(SSE.answer(["ok"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server, kind: .ollama)
         #expect(await provider.refresh().isReady)
         let request = GenerationRequest(purpose: .notes, instructions: "i", prompt: "p")
         _ = try await provider.generator().generate(request, guard: .standard)
@@ -163,10 +186,10 @@ struct LocalServerProviderTests {
         let llama = try await ScriptedServer()
         llama.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
         llama.route("/v1/chat/completions", .sse(SSE.answer(["ok"])))
-        let other = Self.provider(llama)
+        let other = try Self.provider(llama, kind: .llamacpp)
         #expect(await other.refresh().isReady)
         _ = try await other.generator().generate(request, guard: .standard)
-        #expect(llama.requests(to: "/api/ps").count == 1, "only the look asked")
+        #expect(llama.requests(to: "/api/ps").isEmpty)
     }
 
     /// When Ollama's model list cannot be read, where the model runs is unknown: not ready this time.
@@ -174,7 +197,7 @@ struct LocalServerProviderTests {
         let server = try await ScriptedServer()
         Self.ollama(server, loaded: nil)
         server.route("/api/tags", .json(#"{"error":"boom"}"#, status: 500))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server, kind: .ollama)
         #expect(await provider.refresh() == .serverNotRunning)
         server.route("/api/tags", .html("<html></html>"))
         #expect(await provider.refresh() == .serverNotRunning)
@@ -186,81 +209,65 @@ struct LocalServerProviderTests {
         let llama = try await ScriptedServer()
         llama.route("/v1/models", .json(SSE.models(["model.gguf"])))
         llama.route("/props", .json(#"{"default_generation_settings":{"n_ctx":8192},"total_slots":1}"#))
-        #expect(await Self.provider(llama, model: "model.gguf").refresh()
+        #expect(await (try Self.provider(llama, model: "model.gguf", kind: .llamacpp)).refresh()
                 == .ready(model: "model.gguf", serverContext: 8_192))
 
         let lmV1 = try await ScriptedServer()
         lmV1.route("/v1/models", .json(SSE.models(["qwen3-14b"])))
-        lmV1.route("/api/v1/models", .json(#"{"models":[{"key":"qwen3-14b","loaded_instances":[{"config":{"context_length":12000}},{"config":{"context_length":9000}}]},{"key":"other","loaded_instances":[{"config":{"context_length":2048}}]}]}"#))
-        #expect(await Self.provider(lmV1, model: "qwen3-14b").refresh()
+        lmV1.route("/api/v1/models", .json(#"{"models":[{"key":"qwen3-14b","type":"llm","loaded_instances":[{"config":{"context_length":12000}},{"config":{"context_length":9000}}]},{"key":"other","loaded_instances":[{"config":{"context_length":2048}}]}]}"#))
+        #expect(await (try Self.provider(lmV1, model: "qwen3-14b", kind: .lmstudio)).refresh()
                 == .ready(model: "qwen3-14b", serverContext: 9_000))
 
         let lmV0 = try await ScriptedServer()
         lmV0.route("/v1/models", .json(SSE.models(["qwen3-14b"])))
-        lmV0.route("/api/v0/models", .json(#"{"object":"list","data":[{"id":"qwen3-14b","state":"loaded","loaded_context_length":6000,"max_context_length":40960}]}"#))
-        #expect(await Self.provider(lmV0, model: "qwen3-14b").refresh()
+        lmV0.route("/api/v0/models", .json(#"{"object":"list","data":[{"id":"qwen3-14b","type":"llm","state":"loaded","loaded_context_length":6000,"max_context_length":40960}]}"#))
+        #expect(await (try Self.provider(lmV0, model: "qwen3-14b", kind: .lmstudio)).refresh()
                 == .ready(model: "qwen3-14b", serverContext: 6_000))
-        // A model LM Studio has not loaded says nothing about its context.
-        lmV0.route("/api/v0/models", .json(#"{"object":"list","data":[{"id":"qwen3-14b","state":"not-loaded","max_context_length":40960}]}"#))
-        #expect(await Self.provider(lmV0, model: "qwen3-14b").refresh()
-                == .ready(model: "qwen3-14b", serverContext: 4_096))
     }
 
-    /// Ollama passes its cloud models on to ollama.com: never used as a model on this Mac.
+    /// LM Studio lists a model it has not loaded: not ready, with its own reason (D21).
+    @Test func aModelLMStudioHasNotLoadedIsNotLoaded() async throws {
+        let server = try await ScriptedServer()
+        server.route("/v1/models", .json(SSE.models(["qwen3-14b"])))
+        server.route("/api/v0/models", .json(#"{"object":"list","data":[{"id":"qwen3-14b","type":"llm","state":"not-loaded","max_context_length":40960}]}"#))
+        let provider = try Self.provider(server, model: "qwen3-14b", kind: .lmstudio)
+        #expect(await provider.refresh() == .notLoaded)
+        #expect(provider.availability() == .unavailable(.notLoaded))
+        #expect(throws: LanguageError.unavailable(.notLoaded)) { _ = try provider.generator() }
+        // A server that answers a request for it with "not loaded" reads the same.
+        #expect(LocalErrors.map(OpenAIWire.failure(status: 400, body: Data(#"{"error":{"message":"Model qwen3-14b is not loaded"}}"#.utf8)),
+                                contextSize: 4_096) == .unavailable(.notLoaded))
+    }
+
+    /// Ollama passes its cloud models on to ollama.com: never used as a model on this Mac, and said so in its own
+    /// words, apart from an address that is not on this Mac.
     @Test func aCloudModelIsNotOnThisMac() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["gpt-oss:120b-cloud", "remote:latest", "qwen3:14b"])))
         server.route("/api/ps", .json(#"{"models":[]}"#))
         server.route("/api/tags", .json(#"{"models":[{"name":"remote:latest","model":"remote:latest","remote_host":"https://ollama.com:443"},{"name":"qwen3:14b","model":"qwen3:14b"}]}"#))
+        server.route("/api/show", .json(#"{"capabilities":["completion"]}"#))
         for model in ["gpt-oss:120b-cloud", "remote"] {
-            let provider = Self.provider(server, model: model)
+            let provider = try Self.provider(server, model: model, kind: .ollama)
             #expect(await provider.refresh() == .notOnThisMac, "\(model)")
-            #expect(provider.availability() == .unavailable(.notSetUp), "\(model)")
-            #expect(throws: LanguageError.unavailable(.notSetUp)) { _ = try provider.generator() }
-            #expect(throws: LanguageError.unavailable(.notSetUp)) {
+            #expect(provider.availability() == .unavailable(.notOnThisMac), "\(model)")
+            #expect(throws: LanguageError.unavailable(.notOnThisMac)) { _ = try provider.generator() }
+            #expect(throws: LanguageError.unavailable(.notOnThisMac)) {
                 _ = try provider.chatSession(instructions: "i", toolbox: nil)
             }
         }
-        #expect(LocalServerProbe.isCloudName("gpt-oss:cloud") && LocalServerProbe.isCloudName("x:480B-CLOUD"))
-        #expect(!LocalServerProbe.isCloudName("cloudy:latest"))
+        #expect(ServerProbe.isCloudName("gpt-oss:cloud") && ServerProbe.isCloudName("x:480B-CLOUD"))
+        #expect(!ServerProbe.isCloudName("cloudy:latest"))
         // An empty remote host is a model on this Mac.
         server.route("/api/tags", .json(#"{"models":[{"name":"qwen3:14b","remote_host":""}]}"#))
-        #expect(await Self.provider(server).refresh().isReady)
-    }
-
-    /// An empty or foreign address, or an empty model, is not set up: no client is made and nothing is ever sent,
-    /// even where the address points at a listening server.
-    @Test func aProviderThatIsNotSetUpNeverSendsARequest() async throws {
-        let server = try await ScriptedServer()
-        server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let cases: [(String, String)] = [
-            ("", "qwen3:14b"), ("   ", "qwen3:14b"), (server.address, ""), (server.address, "  "),
-            ("https://127.0.0.1:\(server.port)", "qwen3:14b"), ("\(server.address)/api", "qwen3:14b"),
-            ("http://user@127.0.0.1:\(server.port)", "qwen3:14b"), ("http://192.168.1.5:\(server.port)", "qwen3:14b"),
-            ("http://example.com:\(server.port)", "qwen3:14b"),
-        ]
-        for (address, model) in cases {
-            let provider = LocalServerProvider(address: address, model: model, polls: true,
-                                               missingInterval: .milliseconds(20), readyInterval: .milliseconds(20))
-            #expect(provider.status == .notSetUp, "\(address) \(model)")
-            #expect(await provider.refresh() == .notSetUp)
-            #expect(provider.availability() == .unavailable(.notSetUp))
-            #expect(throws: LanguageError.unavailable(.notSetUp)) { _ = try provider.generator() }
-            #expect(throws: LanguageError.unavailable(.notSetUp)) {
-                _ = try provider.chatSession(instructions: "i", toolbox: nil)
-            }
-        }
-        let foreign = LocalServerProvider(address: "http://192.168.1.5:11434", model: "m", polls: false)
-        #expect(foreign.endpoint == nil)
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(server.requests.isEmpty)
+        #expect(await (try Self.provider(server, kind: .ollama)).refresh().isReady)
     }
 
     /// The handler fires when the model becomes ready or stops being ready, and not when only its context changed.
     @Test func theAvailabilityHandlerFiresOnReadinessOnly() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server, kind: .llamacpp)
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         #expect(await provider.refresh().isReady)
@@ -280,11 +287,11 @@ struct LocalServerProviderTests {
         #expect(calls.count == 3)
     }
 
-    /// A call that finds the server gone makes the provider look again at once, without waiting for a poll.
+    /// A call that finds the server gone makes the monitor look again at once, without waiting for a poll.
     @Test func aRefusedCallMakesTheProviderLookAgainAtOnce() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         #expect(await provider.refresh().isReady)
@@ -295,9 +302,7 @@ struct LocalServerProviderTests {
             _ = try await generator.generate(GenerationRequest(purpose: .notes, instructions: "i", prompt: "p"),
                                              guard: .standard)
         }
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(3)
-        while provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually(.seconds(3)) { !provider.status.isReady })
         #expect(provider.status == .serverNotRunning)
         #expect(provider.availability() == .unavailable(.serverNotRunning))
         #expect(calls.count == 2)
@@ -307,50 +312,38 @@ struct LocalServerProviderTests {
     @Test func aRefusedChatAnswerMakesTheProviderLookAgain() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         #expect(await provider.refresh().isReady)
         let session = try provider.chatSession(instructions: "i", toolbox: nil)
         server.route("/v1/models", .json(SSE.models(["other"])))
         server.route("/v1/chat/completions", .json(#"{"error":"model 'qwen3:14b' not found"}"#, status: 404))
         let (_, error) = await collect(session.respond(to: "q", maxResponseTokens: nil))
         #expect(error as? LanguageError == .unavailable(.modelNotDownloaded))
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(3)
-        while provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually(.seconds(3)) { !provider.status.isReady })
         #expect(provider.status == .modelNotDownloaded)
     }
 
     /// Polling with short intervals notices a server coming up and going away.
     @Test func pollingFollowsTheServer() async throws {
         let port = try await closedPort()
-        let provider = LocalServerProvider(address: "http://127.0.0.1:\(port)", model: "qwen3", polls: true,
-                                           missingInterval: .milliseconds(50), readyInterval: .milliseconds(50))
+        let monitor = LocalServerMonitor(endpoint: LoopbackEndpoint(port: port), rule: .known(.other), pace: Self.fast)
+        let provider = LocalModelProvider(monitor: monitor, model: "qwen3")
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         try await Task.sleep(for: .milliseconds(200))
         #expect(provider.status == .serverNotRunning)
         let server = try await ScriptedServer(port: port)
         server.route("/v1/models", .json(SSE.models(["qwen3:latest"])))
-        let clock = ContinuousClock()
-        var deadline = clock.now + .seconds(5)
-        while !provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { provider.status.isReady })
         #expect(provider.status == .ready(model: "qwen3:latest", serverContext: 4_096))
         server.stop()
-        deadline = clock.now + .seconds(5)
-        while provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually { !provider.status.isReady })
         #expect(provider.status == .serverNotRunning)
         #expect(calls.count == 2)
+        monitor.stop()
     }
 
-    @Test func theLogNamesCarryNoAddressOrModel() {
-        #expect(LocalServerProvider.logName(.ready(model: "secret-model", serverContext: 8_192)) == "ready context 8192")
-        for status in [LocalServerStatus.notSetUp, .serverNotRunning, .modelNotDownloaded, .notOnThisMac,
-                       .ready(model: "secret-model", serverContext: 1)] {
-            #expect(!LocalServerProvider.logName(status).contains("secret"))
-        }
-    }
-
-    // MARK: Confirming Ollama's context (review fixes)
+    // MARK: Confirming Ollama's context
 
     /// Not Ollama's list, a model missing from it, or a list that cannot be read: an answer confirms nothing.
     @Test func confirmingChangesNothingWhenOllamaSaysNothingUseful() async throws {
@@ -359,7 +352,7 @@ struct LocalServerProviderTests {
             let server = try await ScriptedServer()
             Self.ollama(server, loaded: nil)
             server.route("/v1/chat/completions", .sse(SSE.answer(["ok"])))
-            let provider = Self.provider(server)
+            let provider = try Self.provider(server, kind: .ollama)
             #expect(await provider.refresh() == .ready(model: "qwen3:14b", serverContext: 4_096))
             server.route("/api/ps", .json(loaded))
             #expect(try await provider.generator().generate(request, guard: .standard).text == "ok")
@@ -368,7 +361,7 @@ struct LocalServerProviderTests {
         let server = try await ScriptedServer()
         Self.ollama(server, loaded: nil)
         server.route("/v1/chat/completions", .sse(SSE.answer(["ok"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server, kind: .ollama)
         #expect(await provider.refresh().isReady)
         server.route("/api/ps", .json(#"{"error":"boom"}"#, status: 500))
         #expect(try await provider.generator().generate(request, guard: .standard).text == "ok")
@@ -384,7 +377,7 @@ struct LocalServerProviderTests {
                      .sse([SSE.reasoning("thinking"), SSE.finish("length"), SSE.done]),
                      .sse(SSE.answer(["ok"])),
                      .json(#"{"error":"boom"}"#, status: 500))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server, kind: .ollama)
         #expect(await provider.refresh().isReady)
         let looked = server.requests(to: "/api/ps").count
         let request = GenerationRequest(purpose: .notes, instructions: "i", prompt: "p")
@@ -397,42 +390,38 @@ struct LocalServerProviderTests {
         #expect(server.requests(to: "/api/ps").count == looked + 1)
     }
 
-    /// The cloud check fails closed: Ollama's model list that does not answer is not a model on this Mac yet.
+    /// The cloud check fails closed: Ollama's model list that does not answer adds no model.
     @Test func ollamasModelListThatDoesNotAnswerFailsClosed() async throws {
         for tags in [ScriptedServer.Reply.json(#"{"error":"nope"}"#, status: 404), .html("<html></html>"),
                      .json(#"{"data":[]}"#), .sse([], hold: true)] {
             let server = try await ScriptedServer()
             Self.ollama(server, loaded: nil)
             server.route("/api/tags", tags)
-            let client = try client(for: server)
-            let finding = await LocalServerProbe.run(client: client, model: "qwen3:14b")
-            #expect(finding.status == .serverNotRunning)
-            #expect(finding.failure == .timedOut)
-            #expect(finding.isOllama)
+            let look = await ServerProbe.look(client: try client(for: server), rule: .known(.ollama))
+            #expect(look.snapshot.state == .unverified)
+            #expect(look.snapshot.failure == .timedOut)
+            #expect(look.snapshot.kind == .ollama)
+            #expect(look.snapshot.models.isEmpty)
             server.stop()
         }
         // When it answers, as before.
         let server = try await ScriptedServer()
         Self.ollama(server, loaded: 8_192)
-        let finding = await LocalServerProbe.run(client: try client(for: server), model: "qwen3:14b")
-        #expect(finding == .init(status: .ready(model: "qwen3:14b", serverContext: 4_096), failure: nil, isOllama: true))
-        let known = await LocalServerProbe.run(client: try client(for: server), model: "qwen3:14b", ollamaContext: 12_000)
-        #expect(known.status == .ready(model: "qwen3:14b", serverContext: 12_000))
-        // A server that is not Ollama is never Ollama.
-        let llama = try await ScriptedServer()
-        llama.route("/v1/models", .json(SSE.models(["m"])))
-        llama.route("/props", .json(#"{"default_generation_settings":{"n_ctx":8192}}"#))
-        let other = await LocalServerProbe.run(client: try client(for: llama), model: "m", ollamaContext: 12_000)
-        #expect(other == .init(status: .ready(model: "m", serverContext: 8_192), failure: nil, isOllama: false))
+        let look = await ServerProbe.look(client: try client(for: server), rule: .known(.ollama))
+        #expect(look.snapshot.state == .running)
+        #expect(look.snapshot.models == [ModelFacts(name: "qwen3:14b", context: nil, tools: true)])
+        let known = await ServerProbe.look(client: try client(for: server), rule: .known(.ollama),
+                                           ollamaContext: ["qwen3:14b": 12_000])
+        #expect(known.snapshot.models.first?.context == 12_000)
     }
 
-    // MARK: Looks and the handler (review fixes)
+    // MARK: Looks and the handler
 
     /// The first look can end before the handler is set: that change is told as soon as the handler arrives, once.
     @Test func aChangeBeforeTheHandlerIsToldWhenItArrives() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         #expect(await provider.refresh().isReady)
         let first = CallCount()
         provider.setOnAvailabilityChange(first.handler)
@@ -442,7 +431,7 @@ struct LocalServerProviderTests {
         #expect(second.count == 0, "told once only")
         #expect(first.count == 1)
         // A context-only change is no announcement, so nothing is missed either.
-        let quiet = Self.provider(server)
+        let quiet = try Self.provider(server, kind: .llamacpp)
         server.route("/props", .json(#"{"default_generation_settings":{"n_ctx":8192}}"#))
         let late = CallCount()
         #expect(await quiet.refresh().isReady)
@@ -458,7 +447,7 @@ struct LocalServerProviderTests {
         let server = try await ScriptedServer()
         // The first look's request hangs until the client's 2 s limit; the second is answered at once.
         server.route("/v1/models", .sse([], hold: true), .json(SSE.models(["qwen3:14b"])))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         let early = Task { await provider.refresh() }
@@ -475,7 +464,7 @@ struct LocalServerProviderTests {
     @Test func aCancelledLookChangesNothing() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])), .sse([], hold: true))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         #expect(await provider.refresh().isReady)
@@ -487,18 +476,17 @@ struct LocalServerProviderTests {
         #expect(calls.count == 1)
     }
 
-    /// A call that finds the server gone restarts the poll: it looks at once and then at the missing interval, not
-    /// after the ready interval it was sleeping.
+    /// A call that finds the server gone restarts the poll: it looks at once and then at the missing pace, not after
+    /// the ready pace it was sleeping.
     @Test func aRefusedCallRestartsThePoll() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
         let port = server.port
-        let provider = LocalServerProvider(address: server.address, model: "qwen3:14b", polls: true,
-                                           missingInterval: .milliseconds(50), readyInterval: .seconds(600))
-        let clock = ContinuousClock()
-        var deadline = clock.now + .seconds(5)
-        while !provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(provider.status.isReady)
+        let pace = LocalServerMonitor.Pace(idle: .milliseconds(50), missing: .milliseconds(50), ready: .seconds(600),
+                                           notOpenAI: .seconds(600))
+        let monitor = LocalServerMonitor(endpoint: LoopbackEndpoint(port: port), rule: .known(.other), pace: pace)
+        let provider = LocalModelProvider(monitor: monitor, model: "qwen3:14b")
+        #expect(await eventually { provider.status.isReady })
         let generator = try provider.generator()
         server.stop()
         try await Task.sleep(for: .milliseconds(50))
@@ -506,19 +494,17 @@ struct LocalServerProviderTests {
             _ = try await generator.generate(GenerationRequest(purpose: .notes, instructions: "i", prompt: "p"),
                                              guard: .standard)
         }
-        deadline = clock.now + .seconds(3)
-        while provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually(.seconds(3)) { !provider.status.isReady })
         #expect(provider.status == .serverNotRunning)
-        // The server comes back: the restarted poll finds it within the missing interval, long before 600 s.
+        // The server comes back: the restarted poll finds it within the missing pace, long before 600 s.
         let back = try await ScriptedServer(port: port)
         back.route("/v1/models", .json(SSE.models(["qwen3:14b"])))
-        deadline = clock.now + .seconds(5)
-        while !provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(provider.status.isReady)
+        #expect(await eventually { provider.status.isReady })
         back.stop()
+        monitor.stop()
     }
 
-    /// A stream cut off mid-answer (the server stopped, `endedEarly`) makes the provider look again at once; an
+    /// A stream cut off mid-answer (the server stopped, `endedEarly`) makes the monitor look again at once; an
     /// ordinary server error does not.
     @Test func aStreamCutOffMidAnswerMakesTheProviderLookAgain() async throws {
         let server = try await ScriptedServer()
@@ -526,7 +512,7 @@ struct LocalServerProviderTests {
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])), .html("<html>gone</html>"))
         server.route("/v1/chat/completions", .json(#"{"error":"boom"}"#, status: 500),
                      .sse([SSE.content("Half an ans")], cutOff: true))
-        let provider = Self.provider(server)
+        let provider = try Self.provider(server)
         let calls = CallCount()
         provider.setOnAvailabilityChange(calls.handler)
         #expect(await provider.refresh().isReady)
@@ -541,10 +527,21 @@ struct LocalServerProviderTests {
         await #expect(throws: LanguageError.other(code: LocalErrors.Code.endedEarly)) {
             _ = try await generator.generate(request, guard: .standard)
         }
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(3)
-        while provider.status.isReady, clock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(await eventually(.seconds(3)) { !provider.status.isReady })
         #expect(provider.status == .serverNotRunning)
         #expect(calls.count == 2)
+    }
+
+    /// The log names a state and a failure, never an address or a model.
+    @Test func theLogNamesCarryNoAddressOrModel() {
+        let states: [ServerSnapshot.State] = [.notRunning, .running, .unverified, .strayed, .notOpenAI]
+        #expect(Set(states.map(LocalServerMonitor.logName)).count == states.count)
+        let failures: [LoopbackHTTPClient.Failure?] = [nil, .notRunning, .timedOut, .cancelled,
+                                                       .invalidResponse(status: 404), .blockedBySystem, .strayed,
+                                                       .other(code: 7)]
+        for failure in failures {
+            let name = LocalServerMonitor.logName(failure)
+            #expect(!name.contains("127.0.0.1") && !name.contains("qwen"), "\(name)")
+        }
     }
 }

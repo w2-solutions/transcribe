@@ -36,22 +36,26 @@ struct LocalModelTests {
         return SummaryInput.make(turns: fixture.turns.map { ($0.speaker, $0.text) }, language: fixture.language)
     }
 
-    /// A provider that has looked at the server once and found the model ready.
-    static func provider() async throws -> LocalServerProvider {
-        let provider = LocalServerProvider(address: server, model: try #require(model), polls: false)
+    /// A provider on a monitor of the server (its kind told as a typed address's is) that has looked once and found
+    /// the model ready.
+    static func provider() async throws -> LocalModelProvider {
+        let endpoint = try #require(LoopbackEndpoint(server), "\(server) is not an address on this Mac")
+        let monitor = LocalServerMonitor(endpoint: endpoint, rule: .typed, pace: .typed, polls: false)
+        let provider = LocalModelProvider(monitor: monitor, model: try #require(model))
         let status = await provider.refresh()
         try #require(status.isReady, "the server at \(server) is not ready: \(status)")
         return provider
     }
 
-    /// A generator built from the provider's finding, with an `onEnd` that sees every finished answer.
+    /// A generator built from the provider's finding, on the server's one client, with an `onEnd` that sees every
+    /// finished answer.
     static func generator(onEnd: @escaping @Sendable (LocalCompletion.End) -> Void) async throws
-        -> (LocalTextGenerator, LocalServerProvider) {
+        -> (LocalTextGenerator, LocalModelProvider) {
         let provider = try await provider()
-        guard case .ready(let listed, let serverContext) = provider.status, let endpoint = provider.endpoint else {
+        guard case .ready(let listed, let serverContext) = provider.status else {
             throw LanguageError.unavailable(.serverNotRunning)
         }
-        let generator = LocalTextGenerator(client: LoopbackHTTPClient(endpoint: endpoint),
+        let generator = LocalTextGenerator(client: provider.client,
                                            profile: LocalModelProfile(model: listed, serverContext: serverContext),
                                            onEnd: onEnd)
         return (generator, provider)
@@ -60,7 +64,7 @@ struct LocalModelTests {
     @Test func serverIsReadyAndReportsItsContext() async throws {
         let provider = try await Self.provider()
         let info = try provider.generator().info
-        print("LocalModelTests: status \(LocalServerProvider.logName(provider.status)), model \(info.modelID), "
+        print("LocalModelTests: kind \(provider.monitor.kind?.rawValue ?? "unknown"), model \(info.modelID), "
               + "context \(info.contextSize), guided \(info.supportsGuidedGeneration)")
         #expect(provider.availability() == .available)
         #expect(info.kind == .localServer)

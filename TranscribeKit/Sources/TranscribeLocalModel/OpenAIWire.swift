@@ -135,6 +135,9 @@ enum OpenAIWire {
     enum ServerFailure: Sendable, Equatable {
         /// The server does not have this model (not downloaded, or a wrong name).
         case modelMissing
+        /// The server has the model but has not loaded it, and will not load it for this request (LM Studio with
+        /// loading on demand turned off).
+        case modelNotLoaded
         /// The prompt and the answer do not fit the model's context.
         case contextExceeded
         /// The server is loading a model or has no free slot.
@@ -177,9 +180,9 @@ enum OpenAIWire {
                                            || message.contains("too long") || message.contains("too large")) {
             return .contextExceeded
         }
+        if message.contains("model") && message.contains("not loaded") { return .modelNotLoaded }
         if message.contains("model") && (message.contains("not found") || message.contains("no such")
-                                         || message.contains("does not exist") || message.contains("not loaded")
-                                         || message.contains("pull")) {
+                                         || message.contains("does not exist") || message.contains("pull")) {
             return .modelMissing
         }
         if message.contains("loading model") || message.contains("no slot") || message.contains("busy") { return .busy }

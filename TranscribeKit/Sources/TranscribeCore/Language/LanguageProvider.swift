@@ -32,6 +32,12 @@ public enum LanguageUnavailableReason: String, Sendable, Codable, CaseIterable {
     case serverNotRunning
     /// The model server is running but does not have this model (not downloaded, or another name).
     case modelNotDownloaded
+    /// LM Studio has the model but has not loaded it (`model-providers.md` D21).
+    case notLoaded
+    /// The server passes this model on to another machine (Ollama's cloud models): it is never used.
+    case notOnThisMac
+    /// The model server's address is not this Mac's loopback address: nothing is ever sent there.
+    case addressRefused
     /// The model does not support the input's language.
     case unsupportedLanguage
 }

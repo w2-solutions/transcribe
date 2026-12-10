@@ -165,6 +165,19 @@ public enum LaunchRoute: Sendable, Equatable {
     }
 }
 
+/// One model server of a fake run (`TRANSCRIBE_LOCAL_SERVERS`): its kind, and its models with their status in the order
+/// they were found.
+public struct FakeLocalServer: Sendable, Equatable {
+    public struct Model: Sendable, Equatable {
+        public var name: String
+        public var status: RowStatus
+        public init(name: String, status: RowStatus) { self.name = name; self.status = status }
+    }
+    public var kind: ServerKind
+    public var models: [Model]
+    public init(kind: ServerKind, models: [Model]) { self.kind = kind; self.models = models }
+}
+
 public struct LaunchConfig: Sendable, Equatable {
     public static let argUseFakeEngine = "-useFakeEngine"
     public static let argUITesting = "-uiTesting"
@@ -194,6 +207,8 @@ public struct LaunchConfig: Sendable, Equatable {
                                                                    // (fake engine and UI tests only)
     public static let envSummaries = "TRANSCRIBE_SUMMARIES"        // off (fake engine and UI tests only)
     public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
+    public static let envLocalServers = "TRANSCRIBE_LOCAL_SERVERS" // ollama:qwen3:14b=ready,gemma3:12b;lmstudio:qwen/qwen3-8b=notLoaded
+                                                                   // (fake engine and UI tests only)
     public static let envCompletingHold = "TRANSCRIBE_COMPLETING_HOLD" // seconds, 1–30 (UI tests only)
     public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
     public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (UI tests only)
@@ -299,6 +314,10 @@ public struct LaunchConfig: Sendable, Equatable {
     /// when `TRANSCRIBE_LLM` is absent, `llm` takes `languageBehaviour` from it. Read only with the fake engine or
     /// `-uiTesting`, like `channel`.
     public var summarizer: FakeSummarizer?
+    /// The model servers a fake run shows on this Mac (`TRANSCRIBE_LOCAL_SERVERS`, `parseLocalServers`), played by
+    /// `FakeLocalModelSource` with no network; nil without it. Read only with the fake engine or `-uiTesting`: no other
+    /// run ever gets the fake source.
+    public var localServers: [FakeLocalServer]?
     /// `-showModelProviders`: the Mac shows the hidden model picker and honours the saved provider (Liam,
     /// 2026-12-03: the stubs stay hidden until they work, reachable for testing only). Read only with the fake engine
     /// or `-uiTesting`, in DEBUG builds; Release ignores it, so a stray saved choice can never stop summaries there.
@@ -384,6 +403,7 @@ public struct LaunchConfig: Sendable, Equatable {
         sharingWithdrawOne = uiTesting && Self.trimmed(environment[Self.envSharingWithdrawOne]) == "1"
         sharingLowerOne = uiTesting && Self.trimmed(environment[Self.envSharingLowerOne]) == "1"
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
+        localServers = testRun ? Self.parseLocalServers(environment[Self.envLocalServers]) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
             ?? summarizer?.languageBehaviour) : nil
         llmContext = testRun ? Self.trimmed(environment[Self.envLLMContext]).flatMap { Int($0) }.flatMap {
@@ -424,6 +444,44 @@ public struct LaunchConfig: Sendable, Equatable {
         }
         return result
     }
+
+    /// `TRANSCRIBE_LOCAL_SERVERS`: servers split by ";", each `<kind>:<model>=<status>,<model>=<status>…` in the order
+    /// the models were found. The kind is a `ServerKind` (`ollama`, `lmstudio`, `llamacpp`, `mlx`, `other`), up to the
+    /// first ":" (a model name may hold more). The status, after the last "=", is one of `localStatusNames` (`ready`
+    /// when left out). Spaces around each part are ignored; an unknown kind or status skips its part. nil when nothing
+    /// is left.
+    public static func parseLocalServers(_ raw: String?) -> [FakeLocalServer]? {
+        guard let raw else { return nil }
+        var servers: [FakeLocalServer] = []
+        for group in raw.split(separator: ";") {
+            let text = group.trimmingCharacters(in: .whitespaces)
+            guard let colon = text.firstIndex(of: ":"),
+                  let kind = ServerKind(rawValue: text[..<colon].trimmingCharacters(in: .whitespaces).lowercased())
+            else { continue }
+            var models: [FakeLocalServer.Model] = []
+            for part in text[text.index(after: colon)...].split(separator: ",") {
+                let entry = part.trimmingCharacters(in: .whitespaces)
+                var name = entry
+                var status = RowStatus.ready
+                if let equals = entry.lastIndex(of: "=") {
+                    name = entry[..<equals].trimmingCharacters(in: .whitespaces)
+                    guard let named = localStatusNames[entry[entry.index(after: equals)...]
+                        .trimmingCharacters(in: .whitespaces)] else { continue }
+                    status = named
+                }
+                guard !name.isEmpty else { continue }
+                models.append(FakeLocalServer.Model(name: name, status: status))
+            }
+            if !models.isEmpty { servers.append(FakeLocalServer(kind: kind, models: models)) }
+        }
+        return servers.isEmpty ? nil : servers
+    }
+
+    /// The statuses `TRANSCRIBE_LOCAL_SERVERS` names, as `RowStatus` reads them.
+    public static let localStatusNames: [String: RowStatus] = [
+        "ready": .ready, "notRunning": .notRunning, "notDownloaded": .notDownloaded, "notLoaded": .notLoaded,
+        "preparing": .preparing, "unavailable": .unavailable,
+    ]
 
     /// The value after `-alwaysOnSessionMode` when it is `measurement` or `default`; else nil.
     static func parseSessionMode(_ arguments: [String]) -> String? {

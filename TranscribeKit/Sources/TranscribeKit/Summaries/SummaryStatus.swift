@@ -77,8 +77,8 @@ public enum SummaryStatus: Sendable, Equatable {
         public var hold: SummaryHold?
         /// The last transient failure, while its backoff lasts.
         public var failure: SummaryFailure?
-        /// Why this device's top row, a model server's, cannot run now (`serverNotRunning`, `modelNotDownloaded`);
-        /// nil for every other row and state.
+        /// Why this device's top row, a model server's, cannot run now (`serverNotRunning`, `modelNotDownloaded`,
+        /// `notLoaded`); nil for every other row and state.
         public var serverDown: LanguageUnavailableReason?
 
         public init(ready: Bool = true, noSpeech: Bool = false, stored: StoredSummary = .none,

@@ -55,6 +55,7 @@ import TranscribeFakes
         let audio = Self.audioSync(config: config)
         let shareTransport = Self.shareTransport(config: config, paths: paths)
         #endif
+        let localPlan = Self.localSourcePlan(config: config)
         let env = try! AppEnvironment(config: config, engine: engine, background: background, deviceIdentity: identity, seeder: seeder,
                                       syncTransport: transport, audio: audio,
                                       syncAudioDefault: Self.syncAudioDefault(config: config), activity: activity,
@@ -65,8 +66,11 @@ import TranscribeFakes
                                       // The Mac's 60 s check runs whenever Transcribe runs (`syncPollsWhileRunning`).
                                       platform: PlatformServices.platform,
                                       languageProvider: Self.languageProvider(config: config),
-                                      // No local model source and no server app opener yet: detection comes with
-                                      // milestone 3, and a fake-engine or UI-test run never gets the real ones.
+                                      // Model servers on this Mac and their apps (`LocalSourcePlan`): a fake-engine or
+                                      // UI-test run never gets the real detector or the real app opener.
+                                      localModelSource: Self.fakeLocalModelSource(localPlan),
+                                      localModelSourceFactory: Self.localModelSourceFactory(localPlan),
+                                      serverAppOpener: Self.serverAppOpener(localPlan),
                                       deviceName: Self.deviceName(config: config),
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
                                       shareTransport: shareTransport)
@@ -213,6 +217,65 @@ import TranscribeFakes
         }
         #endif
         return AppleLanguageProvider()
+    }
+
+    /// Which model-server source and app opener this run gets (`LocalSourcePlan`): the real ones only on the Mac,
+    /// outside fake-engine and UI-test runs; the fakes in a DEBUG fake-engine or UI-test run on the Mac.
+    static func localSourcePlan(config: LaunchConfig) -> LocalSourcePlan {
+        #if DEBUG
+        LocalSourcePlan.choose(config: config, platform: PlatformServices.platform, debugBuild: true)
+        #else
+        LocalSourcePlan.choose(config: config, platform: PlatformServices.platform, debugBuild: false)
+        #endif
+    }
+
+    /// A fake run's model servers (`TRANSCRIBE_LOCAL_SERVERS`): scripted rows, with no network.
+    static func fakeLocalModelSource(_ plan: LocalSourcePlan) -> (any LocalModelSource)? {
+        #if DEBUG
+        if case .fake(let servers) = plan { return FakeLocalModelSource(servers: servers) }
+        #endif
+        return nil
+    }
+
+    /// The real model servers on this Mac (`LocalModelHub`), built by `AppEnvironment` once the store and settings are
+    /// open: its typed addresses and remembered kinds are kept in this Mac's settings (never synced), and this Mac's
+    /// local rows as last reported keep their place until their servers are looked at.
+    static func localModelSourceFactory(_ plan: LocalSourcePlan) -> (@MainActor (LocalSourceSetup) -> any LocalModelSource)? {
+        #if os(macOS)
+        guard plan.isReal else { return nil }
+        return { setup in
+            let settings = setup.settings
+            return LocalModelHub(memory: .init(addresses: settings.localServerAddresses, kinds: settings.serverKinds),
+                                 known: setup.known,
+                                 onMemoryChange: { [weak settings] memory in
+                                     settings?.localServerAddresses = memory.addresses
+                                     settings?.serverKinds = memory.kinds
+                                 })
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    /// Opens Ollama.app or LM Studio when a job needs it (D23): the Mac's `ServerAppOpener` in a real run, the fake
+    /// (which opens nothing) in a DEBUG fake-engine or UI-test run, none on the iPhone.
+    static func serverAppOpener(_ plan: LocalSourcePlan) -> (any ServerAppOpening)? {
+        switch plan {
+        case .none:
+            return nil
+        case .fake:
+            #if DEBUG
+            return FakeServerAppOpener()
+            #else
+            return nil
+            #endif
+        case .real:
+            #if os(macOS)
+            return ServerAppOpener()
+            #else
+            return nil
+            #endif
+        }
     }
 
     /// The Mac's hardware family name ("MacBook Pro"), the label other devices show for its models

@@ -21,6 +21,10 @@ public enum SummaryPolicy {
     public static let jobHold: TimeInterval = 60 * 60
     /// D23: a row whose server app is being opened is waited for this long.
     public static let openingHold: TimeInterval = 120
+    /// A row of a model server on this Mac that is `preparing` (its server not looked at yet since launch, or its
+    /// models not told on the last look) is waited for this long at most, so an automatic job does not pass it over
+    /// for a lower row whose summary would then be kept (D17).
+    public static let lookHold: TimeInterval = 30
     /// D10: the longest wait for a higher row, in minutes.
     public static let waitMaxMinutes = 1440
     /// D14: a row that answered `busy` is tried again after this long; the plan does not move on.

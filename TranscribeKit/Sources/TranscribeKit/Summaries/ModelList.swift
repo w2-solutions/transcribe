@@ -108,7 +108,8 @@ public enum ModelList {
     /// 1. `list` and `prompt`: the highest stamp over the remaining devices' copies; `marks`: per row, the highest stamp.
     /// 2. Reported rows: a device's report rows, or for a V9 device one derived Apple row.
     /// 3. The order is the winning `list.rows` (rows whose device remains, kept even when not reported: status nil),
-    ///    then the unlisted reported rows in D5's order: first reported (clamped to `now`), Macs first, device id, key.
+    ///    then the unlisted reported rows in D5's order: first reported (clamped to `now`), Macs first, device id, the
+    ///    order of the device's report.
     ///    Rows whose winning mark is gone are left out.
     public static func effective(selfID: UUID, devices: [DeviceSnapshot], syncOn: Bool, now: Date) -> EffectiveList {
         var seen = Set<UUID>()
@@ -159,20 +160,26 @@ public enum ModelList {
             }
         }
         let unlisted = reportedOrder.filter { !placed.contains($0) && !gone.contains($0) }.compactMap { reported[$0] }
-        rows += unlisted.sorted { appendOrder($0, $1, now: now) }
+        let position = Dictionary(uniqueKeysWithValues: reportedOrder.enumerated().map { ($1, $0) })
+        rows += unlisted.sorted { appendOrder($0, $1, now: now, position: position) }
 
         let hidden = gone.compactMap(RowRef.init).filter { byID[$0.device] != nil }.sorted { $0.string < $1.string }
         return EffectiveList(rows: rows, hidden: hidden, marks: marks, listPart: listPart, promptPart: promptPart,
                              maxRev: maxRev, devices: remaining)
     }
 
-    /// D5: first reported (clamped to `now`), then Macs first, then device id, then key.
-    static func appendOrder(_ a: ListedRow, _ b: ListedRow, now: Date) -> Bool {
+    /// D5: first reported (clamped to `now`), then Macs first, then device id, then the order the device reports its
+    /// rows in, which is the order it found them (`position`: the index of each ref string in the reports), then key.
+    /// Models found in one look share a second, so without the report's order they would land in the order of their
+    /// names.
+    static func appendOrder(_ a: ListedRow, _ b: ListedRow, now: Date, position: [String: Int] = [:]) -> Bool {
         let fa = min(a.firstReported, now), fb = min(b.firstReported, now)
         if fa != fb { return fa < fb }
         let ma = a.device.platform == .mac, mb = b.device.platform == .mac
         if ma != mb { return ma }
         if a.ref.device != b.ref.device { return a.ref.device.uuidString < b.ref.device.uuidString }
+        let pa = position[a.ref.string] ?? .max, pb = position[b.ref.string] ?? .max
+        if pa != pb { return pa < pb }
         return a.ref.key.raw < b.ref.key.raw
     }
 
@@ -293,7 +300,7 @@ public enum ModelList {
 
     /// The first list (D5), written at rev 1 in this device's first V10 write when no `list` part is visible: the rows
     /// of `devices` (this one's and the counted devices'), Macs first, then by `createdAt` (then device id), Apple before
-    /// local, then by first reported and key.
+    /// local, then by first reported and the order the device reports them in.
     public static func seed(selfID: UUID, devices: [DeviceSnapshot]) -> SharedChoices.ListPart {
         let sortedDevices = devices.sorted { a, b in
             let ma = a.platform == .mac, mb = b.platform == .mac
@@ -304,12 +311,15 @@ public enum ModelList {
         var seen = Set<String>()
         var rows: [String] = []
         for d in sortedDevices {
-            let own = reportedRows(of: d, selfID: selfID).sorted { a, b in
-                let aa = a.ref.key == .apple, ba = b.ref.key == .apple
+            // Of rows first reported in the same second, the one the device reports first (found first) comes first.
+            let own = reportedRows(of: d, selfID: selfID).enumerated().sorted { a, b in
+                let aa = a.element.ref.key == .apple, ba = b.element.ref.key == .apple
                 if aa != ba { return aa }
-                if a.firstReported != b.firstReported { return a.firstReported < b.firstReported }
-                return a.ref.key.raw < b.ref.key.raw
-            }
+                if a.element.firstReported != b.element.firstReported {
+                    return a.element.firstReported < b.element.firstReported
+                }
+                return a.offset < b.offset
+            }.map(\.element)
             for row in own where seen.insert(row.ref.string).inserted { rows.append(row.ref.string) }
         }
         return SharedChoices.ListPart(rev: 1, by: selfID, rows: Array(rows.prefix(ModelRowCodec.maxListRows)), waitMin: 0)

@@ -106,7 +106,7 @@ extension SummaryJobs {
             declinedBy: declined,
             decliner: automatic ? SummaryPlanner.decliner(stored: stored, currentHash: entry.hash, changeSeen: changeSeen)
                 : nil,
-            opening: automatic ? opening : [:], recordingID: r.id, dueAt: dueAt,
+            opening: automatic ? heldRows(now: now) : [:], recordingID: r.id, dueAt: dueAt,
             firstSeenHere: firstSeenHere(r.id, episode: dueEpisode(r, entry: entry)) ?? now, createdAt: r.createdAt,
             automatic: automatic, now: now)
     }
@@ -188,10 +188,13 @@ extension SummaryJobs {
         case .never:
             return false
         case .ask:
-            if serverAppQuestion != kind {
-                serverAppQuestion = kind
-                revision += 1
-            }
+            // Asked once per app kind in a run, one question at a time, and only while Transcribe is the active app
+            // and nothing is being recorded or dictated; the answer is kept per Mac (`answerServerAppQuestion`).
+            guard serverAppQuestion == nil, !askedServerApps.contains(kind), appIsActive, isInFront(),
+                  captureOwner() == nil else { return false }
+            askedServerApps.insert(kind)
+            serverAppQuestion = kind
+            revision += 1
             return false
         case .open:
             if let last = openedApp[kind], now.timeIntervalSince(last) < Self.reopenAfter { return false }
@@ -202,6 +205,17 @@ extension SummaryJobs {
             revision += 1
             return true
         }
+    }
+
+    /// The user answered "Open {App} when Transcribe needs it?" (D23): the answer is kept for that app kind on this
+    /// Mac (`settings.serverApps`, never synced) and the question goes. With "Open When Needed" the next pass opens
+    /// the app if a job still needs it.
+    public func answerServerAppQuestion(_ answer: ServerAppAnswer) {
+        guard let kind = serverAppQuestion else { return }
+        settings.serverApps[kind.rawValue] = answer.rawValue
+        serverAppQuestion = nil
+        revision += 1
+        pump()
     }
 
     /// D23: a server's app is opened at most this often.

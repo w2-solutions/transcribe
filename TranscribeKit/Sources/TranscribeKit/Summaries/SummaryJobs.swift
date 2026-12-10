@@ -66,6 +66,9 @@ public final class SummaryJobs {
     @ObservationIgnored public var captureOwner: @MainActor () -> CaptureGate.Owner? = { nil }
     /// The app is in front (the Mac always is).
     @ObservationIgnored public var isInFront: @MainActor () -> Bool = { true }
+    /// Transcribe is the active app (on the Mac, the frontmost one; `AppEnvironment.syncForeground` sets it). The
+    /// question about opening a server's app (D23) is asked only then.
+    @ObservationIgnored public var appIsActive = true
     @ObservationIgnored public var background: (any BackgroundTaskBridge)?
     /// Publishes this device's rows, its switch and the legacy values in its `Device` record (`refreshCapability`); a
     /// job's report goes through it too (D30). nil: nothing is reported (tests that read no device record).
@@ -128,6 +131,10 @@ public final class SummaryJobs {
     /// Rows whose server app is being opened, held until the date (D23), and when each app kind was last opened.
     @ObservationIgnored var opening: [RowRef: Date] = [:]
     @ObservationIgnored var openedApp: [ServerKind: Date] = [:]
+    /// Since when each of this device's model-server rows is `preparing` (`SummaryPolicy.lookHold`), kept while it is.
+    @ObservationIgnored var preparingSince: [RowRef: Date] = [:]
+    /// The server app kinds already asked about in this run (D23: asked once per app kind).
+    @ObservationIgnored var askedServerApps: Set<ServerKind> = []
     /// The model id of the top ready row of this device (the legacy `summaryModel`).
     @ObservationIgnored var modelID: String?
     @ObservationIgnored var capabilityKey: String?
@@ -331,6 +338,25 @@ public final class SummaryJobs {
             failures[key] = nil
             lastFailure[key] = nil
         }
+        // A model server's row that is being looked at (`preparing`) is waited for, from when it was first seen so.
+        let preparing = Set(ownListedRows.filter { row in
+            guard case .local = row.ref.key else { return false }
+            return row.status == .preparing
+        }.map(\.ref))
+        let now = clock.now
+        preparingSince = preparingSince.filter { preparing.contains($0.key) }
+        for ref in preparing where preparingSince[ref] == nil { preparingSince[ref] = now }
+    }
+
+    /// The rows automatic jobs wait for, and until when: those whose server's app is being opened (D23), and this
+    /// device's model-server rows being looked at (`SummaryPolicy.lookHold`).
+    func heldRows(now: Date) -> [RowRef: Date] {
+        var out = opening
+        for (ref, since) in preparingSince {
+            let until = since.addingTimeInterval(SummaryPolicy.lookHold)
+            if until > now { out[ref] = max(out[ref] ?? until, until) }
+        }
+        return out
     }
 
     /// The row is in the effective list (not removed, its device still counted).
@@ -426,13 +452,14 @@ public final class SummaryJobs {
         return newest?.failure
     }
 
-    /// Why this device's top row cannot run now, when it is a model server's that is not answering (`notRunning`,
-    /// `notDownloaded`); nil otherwise. (`notLoaded` gets its own reason with the detection milestone.)
+    /// Why this device's top row cannot run now, when it is a model server's that is not answering (`notRunning`),
+    /// lacks the model (`notDownloaded`) or has not loaded it (`notLoaded`, LM Studio); nil otherwise.
     private func serverDown() -> LanguageUnavailableReason? {
         guard let top = ownListedRows.first, case .local = top.ref.key else { return nil }
         switch top.status {
         case .notRunning?: return .serverNotRunning
         case .notDownloaded?: return .modelNotDownloaded
+        case .notLoaded?: return .notLoaded
         default: return nil
         }
     }

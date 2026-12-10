@@ -190,8 +190,8 @@ extension SummaryJobs {
             remakes = []
             note(start.addingTimeInterval(SummaryPolicy.remakePassGap))
         }
-        // A row's server app being opened ends its hold by the clock.
-        for until in opening.values where until > now { note(until) }
+        // A row's server app being opened, or its server being looked at, ends its hold by the clock.
+        for until in heldRows(now: now).values where until > now { note(until) }
         armWake(earliest)
         return (openedRuns + own + others + remakes).first
     }

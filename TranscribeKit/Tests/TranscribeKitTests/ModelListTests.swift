@@ -129,6 +129,23 @@ struct ModelListTests {
         #expect(order(same) == [Self.ref(Self.mac, .apple), Self.ref(Self.phone, .apple), Self.ref(Self.mac2, .apple)])
     }
 
+    /// Models found in one look are first reported in the same second: they land in the order the device reports
+    /// them, which is the order it found them, not in the order of their names; the first list (the seed) keeps it.
+    @Test func rowsFirstReportedTogetherKeepTheOrderTheyWereFound() {
+        let lms = ModelKey.local(.lmstudio, "qwen/qwen3-8b")
+        let rows = [Self.row(.apple), Self.row(Self.qwen), Self.row(Self.gemma), Self.row(lms)]
+        let l = Self.effective([Self.device(Self.mac, .mac, rows: rows)])
+        #expect(order(l) == [Self.ref(Self.mac, .apple), Self.ref(Self.mac, Self.qwen), Self.ref(Self.mac, Self.gemma),
+                             Self.ref(Self.mac, lms)])
+        let seed = ModelList.seed(selfID: Self.mac, devices: [Self.device(Self.mac, .mac, rows: rows)])
+        #expect(seed.rows == [Self.s(Self.mac, .apple), Self.s(Self.mac, Self.qwen), Self.s(Self.mac, Self.gemma),
+                              Self.s(Self.mac, lms)])
+        // Apple's row still comes first in the seed, wherever the report has it.
+        let appleLast = [Self.row(Self.gemma), Self.row(Self.qwen), Self.row(.apple)]
+        #expect(ModelList.seed(selfID: Self.mac, devices: [Self.device(Self.mac, .mac, rows: appleLast)]).rows
+                == [Self.s(Self.mac, .apple), Self.s(Self.mac, Self.gemma), Self.s(Self.mac, Self.qwen)])
+    }
+
     @Test func aListedRowNotReportedStaysWithNoStatus() {
         let copy = SharedChoices(list: Self.list(Self.mac, rev: 2, [Self.ref(Self.mac, Self.gemma), Self.ref(Self.mac, .apple)]))
         let l = Self.effective([Self.device(Self.mac, .mac, rows: [Self.row(.apple)], choices: copy)])

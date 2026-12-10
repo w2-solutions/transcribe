@@ -65,10 +65,54 @@ public final class ModelRanking {
     /// woken for nothing.
     public func refresh() {
         let next = build()
-        guard next != effective else { return }
-        if next.marks != effective.marks { marksRevision += 1 }
-        if next.listStamp != listStamp { listStamp = next.listStamp }
-        effective = next
+        if next != effective {
+            if next.marks != effective.marks { marksRevision += 1 }
+            if next.listStamp != listStamp { listStamp = next.listStamp }
+            effective = next
+            chooseOffered()
+        }
+        pinFirstWhenFound()
+    }
+
+    /// D21: the offered models (`mlx_lm.server`) this device's list holds, because the user added them, are rows of the
+    /// local source from then on; one the user removed again goes back to being offered. Setting the same set again
+    /// changes nothing, so the source's change (which rebuilds the list) comes only when the set changes.
+    private func chooseOffered() {
+        guard let local = providers.local else { return }
+        let chosen = Set(effective.rows.filter { row in
+            guard row.isThisDevice, row.explicit, case .local(let server, _) = row.ref.key else { return false }
+            return server == .mlx
+        }.map(\.ref.key))
+        if local.chosenOffered != chosen { local.chosenOffered = chosen }
+    }
+
+    /// Milestone 1's chosen model (`settings.pinFirstWhenFound`, `ModelSettingsMigration`) goes to the top of the list
+    /// the first time this device reports it, once, and is then forgotten. It is forgotten without a move when the
+    /// user edits the list first, or once `pinFirstUntil` has passed. A row the user removed is never brought back
+    /// for it. While the list can't be edited yet (D3a), it waits.
+    private func pinFirstWhenFound() {
+        guard let model = settings.pinFirstWhenFound else { return }
+        if let until = settings.pinFirstUntil, clock.now >= until {
+            forgetPin()
+            return
+        }
+        guard let row = effective.rows.first(where: { row in
+            guard row.isThisDevice, case .local = row.ref.key else { return false }
+            return row.ref.key.model == model
+        }), canEdit else { return }
+        // Forgotten before the move, so the refreshes the move makes never pin again; kept if the move must wait.
+        let until = settings.pinFirstUntil
+        forgetPin()
+        if apply(.moveToTop(row.ref)) == .notNow {
+            settings.pinFirstWhenFound = model
+            settings.pinFirstUntil = until
+        }
+    }
+
+    private func forgetPin() {
+        guard settings.pinFirstWhenFound != nil || settings.pinFirstUntil != nil else { return }
+        settings.pinFirstWhenFound = nil
+        settings.pinFirstUntil = nil
     }
 
     /// The list from the stored device rows, with this device's report replaced by its live rows. The live clock is
@@ -103,21 +147,40 @@ public final class ModelRanking {
         var readySince: [String: Int64] = [:]
         /// This device's `createdAt` and `activeAt` while it has no stored row.
         var bornAt: Date?
+        /// The keys of the last live report, to see which left.
+        var live: Set<String> = []
+        /// Keys that left this device's rows in this run and came back, with when: the stored report may still hold
+        /// their old times until the reporter's next write, and those are not read.
+        var returned: [String: Int64] = [:]
+        /// Keys that left and have not come back yet.
+        var left: Set<String> = []
     }
 
     /// This device's report with its live rows: `f` and `rs` kept from the stored report for the same key; for a row
-    /// it lacks, first reported (or ready since) the first time this device saw it so, kept in `stamps`. `away`,
-    /// `name` and `job` stay as stored.
+    /// it lacks, first reported (or ready since) the first time this device saw it so, kept in `stamps`. A key that
+    /// left the rows and came back in this run is new: its times are those of its return (as the reporter's, which
+    /// forgets a key that leaves), so it lands at the bottom as after a relaunch. `away`, `name` and `job` stay as
+    /// stored.
     nonisolated static func liveReport(_ rows: [ModelReporter.OwnRow], stored: DeviceReport?, auto: Bool,
                                        now: Date, stamps: inout OwnStamps) -> DeviceReport {
         let nowS = Int64(now.timeIntervalSince1970.rounded(.down))
         var before: [String: DeviceReport.Row] = [:]
         for r in stored?.rows ?? [] where before[ModelKey(r.k).raw] == nil { before[ModelKey(r.k).raw] = r }
+        let liveKeys = Set(rows.filter(\.key.isReportable).map(\.key.raw))
+        for k in stamps.live.subtracting(liveKeys) {
+            stamps.firstReported[k] = nil
+            stamps.readySince[k] = nil
+            stamps.returned[k] = nil
+            stamps.left.insert(k)
+        }
+        stamps.live = liveKeys
         var seen = Set<String>()
         var out: [DeviceReport.Row] = []
         for row in rows where row.key.isReportable && seen.insert(row.key.raw).inserted {
             let k = row.key.raw
-            let old = before[k]
+            if stamps.left.remove(k) != nil { stamps.returned[k] = nowS }
+            // Stored times from before the key left are not read.
+            let old = before[k].flatMap { r in stamps.returned[k].map { r.f >= $0 ? r : nil } ?? r }
             let f: Int64
             if let stored = old?.f {
                 f = stored
@@ -246,18 +309,25 @@ public final class ModelRanking {
 
     // MARK: Editing
 
-    @discardableResult public func moveToTop(_ row: RowRef) -> EditResult { apply(.moveToTop(row)) }
-    @discardableResult public func moveUp(_ row: RowRef) -> EditResult { apply(.moveUp(row)) }
-    @discardableResult public func moveDown(_ row: RowRef) -> EditResult { apply(.moveDown(row)) }
+    @discardableResult public func moveToTop(_ row: RowRef) -> EditResult { userEdit(.moveToTop(row)) }
+    @discardableResult public func moveUp(_ row: RowRef) -> EditResult { userEdit(.moveUp(row)) }
+    @discardableResult public func moveDown(_ row: RowRef) -> EditResult { userEdit(.moveDown(row)) }
     /// D6: the row is hidden on every device and never comes back by itself.
-    @discardableResult public func remove(_ row: RowRef) -> EditResult { apply(.remove(row)) }
+    @discardableResult public func remove(_ row: RowRef) -> EditResult { userEdit(.remove(row)) }
     /// Add Model: brings a removed (or offered) row back, at the bottom.
-    @discardableResult public func add(_ row: RowRef) -> EditResult { apply(.add(row)) }
+    @discardableResult public func add(_ row: RowRef) -> EditResult { userEdit(.add(row)) }
     /// D10: minutes to wait for a higher row, 0 to 1,440.
-    @discardableResult public func setWait(_ minutes: Int) -> EditResult { apply(.setWait(minutes)) }
+    @discardableResult public func setWait(_ minutes: Int) -> EditResult { userEdit(.setWait(minutes)) }
     /// D25: the custom prompt; nil is the default.
     @discardableResult public func setPrompt(_ text: String?) -> EditResult { apply(.setPrompt(text)) }
     @discardableResult public func resetPrompt() -> EditResult { apply(.setPrompt(nil)) }
+
+    /// An edit of the list by the user: once one is saved, milestone 1's pin is forgotten (the user chose the order).
+    private func userEdit(_ op: ModelList.Edit) -> EditResult {
+        let result = apply(op)
+        if result == .saved { forgetPin() }
+        return result
+    }
 
     private func apply(_ op: ModelList.Edit) -> EditResult {
         refresh()

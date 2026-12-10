@@ -100,7 +100,9 @@ struct ModelRowProvidersTests {
         var changes = 0
         source.setOnChange { changes += 1 }
         #expect(source.fakeProvider(for: Self.qwen)?.availability() == .available)
-        #expect(source.fakeProvider(for: Self.lms)?.availability() == .unavailable(.modelNotReady))
+        // A model LM Studio has not loaded has its own reason (D21), apart from Apple's "getting ready".
+        #expect(source.fakeProvider(for: Self.lms)?.availability() == .unavailable(.notLoaded))
+        #expect(FakeLocalModelSource.availability(for: .preparing) == .unavailable(.modelNotReady))
         #expect(source.fakeProvider(for: Self.qwen)?.kind == .localServer)
         #expect((try? source.fakeProvider(for: Self.qwen)?.generator())?.info.modelID == "qwen3:14b")
         #expect(source.serverKind(of: Self.lms) == .lmstudio && source.serverKind(of: Self.gemma) == nil)
@@ -173,8 +175,9 @@ extension SyncSuites {
         @Test func theListHoldsTheLiveRowsAndTheFirstReadyOne() throws {
             let r = try rig()
             defer { r.d.cleanup() }
-            // No list yet: D5's order (all first reported now, Apple's key first).
-            #expect(r.order == [r.ref(.apple), r.ref(Self.gemma), r.ref(Self.qwen)])
+            // No list yet: D5's order (all first reported now, so in the order reported: Apple's, then the source's
+            // rows in the order they were found).
+            #expect(r.order == [r.ref(.apple), r.ref(Self.qwen), r.ref(Self.gemma)])
             #expect(r.ranking.firstReadyOwn() == r.ref(.apple))
             #expect(r.ranking.ownReady == [r.ref(.apple), r.ref(Self.qwen)])
             #expect(r.ranking.ownIdentity()[r.ref(Self.qwen)] == ModelChooser.Identity(provider: "localServer",

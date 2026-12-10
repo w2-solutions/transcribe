@@ -40,6 +40,8 @@ public struct LocalRow: Sendable, Equatable {
     func serverKind(of key: ModelKey) -> ServerKind?
     /// Looks at the servers of one kind now (after their app was opened, D23).
     func lookNow(_ kind: ServerKind)
+    /// Offered models (`offered`) the user added to the list: rows from then on (D21). The model list sets it.
+    var chosenOffered: Set<ModelKey> { get set }
 }
 
 /// Opens the app of a model server (Ollama.app, LM Studio) when a job needs it (D23). The real one is in the Mac app,
