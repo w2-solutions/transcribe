@@ -34,6 +34,7 @@ Decided on 2026-12-05 at Liam's request. **Partly built** (2026-12-10, branch `l
 - **Starting a server.** Transcribe may open the server's app (Ollama.app, LM Studio) when a job needs it. It asks once and remembers the answer (Liam, 2026-12-05). It never runs command-line programs (the sandbox forbids it, and it would be unsafe) and never quits another app.
 - **Memory.** Transcribe does not unload a local model straight after a batch. The model stays loaded for a few minutes, as Ollama does by default (5 minutes), and the server then frees it (Liam, 2026-12-05).
 - **Hosted models on the iPhone too.** This works on any iPhone, including the iPhone 15, which can't run Apple's model.
+- **The summary prompt can be changed in Settings** (Liam, 2026-12-10). The user can edit the prompt Transcribe uses to summarise, with a way back to the default. What exactly is editable, whether it syncs and what happens to summaries already made are not decided; see "Open decisions".
 - **What a model receives.** Audio and voice data (embeddings, samples, negatives, group labels) never go to any model. A model receives only what the summariser and chat already send to Apple's model: transcript text, speaker names and titles. Prompts and answers are never logged.
 
 ## As built: milestone 1 (2026-12-10)
