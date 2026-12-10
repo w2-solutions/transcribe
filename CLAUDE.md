@@ -42,7 +42,7 @@ Keeping it this way:
 Each is stated in full in the file named; they are repeated here because they guard things that cannot be undone and must hold even when that rule file is not loaded.
 
 - No agent creates, imports, exports, reads or looks up the real update key, the App Store Connect key file or the notary credentials (`mac-updates.md`, `mac-release.md`, `iphone-build-testflight.md`).
-- No agent deploys a CloudKit schema to Production or seeds the Development schema; Liam does both (`sync.md`).
+- CloudKit schema changes are deployed by Claude, with no approval step (Liam, 2026-12-10), but only through the steps in `sync.md` "Who deploys the schema": `scripts/cloudkit-schema.sh diff-production` must show only the additions the code needs before Claude deploys in the CloudKit Console (Claude in Chrome), and "no differences" after. Anything else in the diff: stop and tell Liam. Never `reset-schema` unless Liam asks.
 - Never launch a real-engine Debug Mac build plainly while its store schema is newer than the released one, and never with `-alwaysOnDebug`: it shares its container with `/Applications/Transcribe.app`. Use `-useFakeEngine` (the Schema bullets below, `schema-v5.md`, `always-on.md`).
 - Never delete the app from the phone to fix an install problem: that deletes the recordings and voices (`iphone-build-testflight.md`).
 - Never install or open a TEST build of the Mac app on this account (`mac-release.md`).
