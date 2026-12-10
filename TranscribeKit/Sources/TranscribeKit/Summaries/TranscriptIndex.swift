@@ -347,8 +347,18 @@ public final class TranscriptToolbox: ChatToolbox {
 
     /// Tokens left this turn.
     public var remaining: Int { state.withLock { $0.remaining } }
+    /// Whether a tool can still answer with anything but `noRoom` this turn.
+    public var hasRoom: Bool { remaining >= Self.minimumRoom }
     /// What the tools answered this turn, in order (tests).
     public var outputs: [String] { state.withLock { $0.outputs } }
+
+    public func reserve(_ tokens: Int) -> Bool {
+        state.withLock { s in
+            guard tokens <= s.remaining else { return false }
+            s.remaining -= max(0, tokens)
+            return true
+        }
+    }
 
     public func searchTranscript(query: String) async -> String {
         let passages = index.search(query)

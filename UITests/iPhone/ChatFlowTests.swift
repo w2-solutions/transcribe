@@ -142,7 +142,8 @@ final class ChatFlowTests: FlowTestCase {
     }
 
     /// An iPhone that can't run Apple's model: ⋯ still opens the panel, which says why, with no input bar, and New
-    /// chat has nothing to clear. (The iPhone never offers Open Settings: no model of its own needs setting up.)
+    /// chat is offered to pick a model again (D18: enabled while the chat can't run). (The iPhone never offers Open
+    /// Settings: no model of its own needs setting up.)
     @MainActor func testUnavailableOnAnIneligiblePhone() {
         let app = launch(route: "transcript:\(Self.cardA)", llm: "ineligible")
         openChatFromTheMenu(app)
@@ -151,7 +152,7 @@ final class ChatFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         XCTAssertFalse(app.element(AX.Chat.send).exists, "No Send")
         XCTAssertFalse(app.element(AX.Chat.suggestion(0)).exists, "No suggestions")
-        XCTAssertFalse(app.waitFor(AX.Chat.newChat).isEnabled, "New chat has nothing to clear")
+        XCTAssertTrue(app.waitFor(AX.Chat.newChat).isEnabled, "New chat picks a model again (D18)")
     }
 
     /// The Summary section's "Chat about this recording" shows only where chat can run, and opens the chat.

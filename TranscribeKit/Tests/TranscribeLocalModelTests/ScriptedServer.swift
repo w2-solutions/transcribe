@@ -61,8 +61,15 @@ final class ScriptedServer: @unchecked Sendable {
         var closedAt: ContinuousClock.Instant?
     }
 
+    /// Replies for requests whose JSON body matches a predicate, tried before the path's plain replies.
+    struct Condition: Sendable {
+        var matches: @Sendable ([String: Any]) -> Bool
+        var replies: [Reply]
+    }
+
     private struct State {
         var routes: [String: [Reply]] = [:]
+        var conditions: [String: [Condition]] = [:]
         var requests: [Request] = []
         var streams: [StreamLog] = []
         var connections: [NWConnection] = []
@@ -126,8 +133,18 @@ final class ScriptedServer: @unchecked Sendable {
         state.withLock { $0.routes[path] = replies }
     }
 
+    /// Replies for requests to a path whose JSON body `matches`, used in order (the last one repeats). Conditions
+    /// are tried in the order they were added, before the path's plain replies; a body that is not a JSON object
+    /// matches none.
+    func route(_ path: String, when matches: @escaping @Sendable ([String: Any]) -> Bool, _ replies: Reply...) {
+        state.withLock { $0.conditions[path, default: []].append(Condition(matches: matches, replies: replies)) }
+    }
+
     func clearRoute(_ path: String) {
-        _ = state.withLock { $0.routes.removeValue(forKey: path) }
+        state.withLock {
+            $0.routes.removeValue(forKey: path)
+            $0.conditions.removeValue(forKey: path)
+        }
     }
 
     var requests: [Request] { state.withLock { $0.requests } }
@@ -147,8 +164,14 @@ final class ScriptedServer: @unchecked Sendable {
         return condition(self)
     }
 
-    private func reply(for path: String) -> Reply? {
+    private func reply(for path: String, body: [String: Any]?) -> Reply? {
         state.withLock { s in
+            if let body, let conditions = s.conditions[path],
+               let at = conditions.firstIndex(where: { $0.matches(body) && !$0.replies.isEmpty }) {
+                let first = conditions[at].replies[0]
+                if conditions[at].replies.count > 1 { s.conditions[path]?[at].replies.removeFirst() }
+                return first
+            }
             guard var replies = s.routes[path], let first = replies.first else { return nil }
             if replies.count > 1 {
                 replies.removeFirst()
@@ -171,7 +194,7 @@ final class ScriptedServer: @unchecked Sendable {
         guard let request = await readRequest(connection) else { return }
         state.withLock { $0.requests.append(request) }
         let path = request.path.split(separator: "?").first.map(String.init) ?? request.path
-        switch reply(for: path) {
+        switch reply(for: path, body: request.json) {
         case nil:
             await send(connection, Self.head(status: 404, headers: [("Content-Type", "application/json"),
                                                                     ("Content-Length", "21")])
@@ -329,6 +352,25 @@ enum SSE {
     }
 
     static let done = "data: [DONE]"
+
+    /// A part of a tool call, as a delta's `tool_calls` entry. A whole call has its id, name and all of its
+    /// arguments; a later part of one has only more `args`. A nil `index` leaves the field out.
+    static func toolCall(index: Int? = 0, id: String? = nil, name: String? = nil, args: String = "") -> String {
+        var function: [String: Any] = ["arguments": args]
+        if let name { function["name"] = name }
+        var call: [String: Any] = ["function": function]
+        if let index { call["index"] = index }
+        if let id { call["id"] = id; call["type"] = "function" }
+        return data(["choices": [["index": 0, "delta": ["role": "assistant", "tool_calls": [call]],
+                                  "finish_reason": NSNull()]]])
+    }
+
+    /// A round that only calls tools: each call whole in its own chunk, then the `tool_calls` finish.
+    static func calls(_ calls: [(name: String, args: String)], finish reason: String = "tool_calls") -> [String] {
+        calls.enumerated().map { toolCall(index: $0.offset, id: "call_\($0.offset)", name: $0.element.name,
+                                          args: $0.element.args) }
+            + [finish(reason), usage(prompt: 10, completion: 5), done]
+    }
 
     /// A whole answer: its text in pieces, the finish, the usage and `[DONE]`.
     static func answer(_ pieces: [String], finish reason: String = "stop") -> [String] {

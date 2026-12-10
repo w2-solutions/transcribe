@@ -208,6 +208,48 @@ struct LocalModelTests {
         }
         #expect(answers.first?.text.localizedCaseInsensitiveContains("Harbourside") == true)
     }
+
+    /// A chat over the whole fixture, too long to send whole, answered with the tools (blueprint §6): the model
+    /// should search, and the answer should name the venue. Prints counts only.
+    @Test(.timeLimit(.minutes(10))) func chatAnswersWithTheTools() async throws {
+        let fixture = try Self.fixture()
+        let step = Double(fixture.durationSeconds) / Double(max(1, fixture.turns.count))
+        let lines = ChatTranscript.lines(turns: fixture.turns.enumerated().map {
+            (start: Double($0.offset) * step, speaker: $0.element.speaker, text: $0.element.text)
+        })
+        let transcript = ChatTranscript(id: "fixture-tools", title: "Planning meeting", date: Date(),
+                                        duration: Double(fixture.durationSeconds), lines: lines,
+                                        language: fixture.language)
+        let provider = try await Self.provider()
+        let toolbox = TranscriptToolbox(index: TranscriptIndex(transcript))
+        let session = try provider.chatSession(
+            instructions: ChatPrompts.retrievalInstructions(transcript, summary: nil, tools: true), toolbox: toolbox,
+            history: [])
+        try #require(session.info.supportsTools, "the server says the model takes no tools")
+        toolbox.setCounter { [weak session] text in
+            guard let session else { throw LanguageError.cancelled }
+            return try await session.countTokens(text)
+        }
+        let budget = ChatBudget.plan(contextSize: session.info.contextSize)
+        toolbox.startTurn(budget: budget.retrieval)
+        let clock = ContinuousClock()
+        let start = clock.now
+        var answer = ""
+        for try await snapshot in session.respond(
+            to: ChatPrompts.question("Which venue are they booking, and by what date is its deposit due?",
+                                     passages: nil),
+            maxResponseTokens: budget.answer) {
+            answer = snapshot
+        }
+        print("LocalModelTests: tool chat in \(clock.now - start), \(toolbox.outputs.count) tool answers, "
+              + "\(budget.retrieval - toolbox.remaining) of \(budget.retrieval) retrieval tokens, "
+              + "\(answer.count) characters, names the venue: "
+              + "\(answer.localizedCaseInsensitiveContains("Harbourside"))")
+        #expect(!toolbox.outputs.isEmpty, "the model called no tool")
+        #expect(!answer.isEmpty && answer != ChatToolSpec.noAnswer)
+        #expect(!answer.contains("<think") && !answer.contains("tool_call"))
+        #expect(answer.localizedCaseInsensitiveContains("Harbourside"))
+    }
 }
 
 /// Passes every call to the real generator and counts the `LanguageError`s it throws, by log name (as in

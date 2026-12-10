@@ -18,12 +18,17 @@ public enum LocalErrors {
         public static let encoding = 28_904
         /// macOS refused the connection before it was made (App Transport Security).
         public static let blockedBySystem = 28_905
+        /// A 400 to a request that offered tools (`ServerFailure.badRequest(hadTools: true)`). The chat session
+        /// handles it (D24); it never leaves the module.
+        public static let badRequestWithTools = 28_906
     }
 
-    static func map(_ error: any Error, contextSize: Int) -> LanguageError {
+    /// `hadTools`: the request that failed offered tools, so a bare 400 is `badRequestWithTools`.
+    static func map(_ error: any Error, contextSize: Int, hadTools: Bool = false) -> LanguageError {
         if let error = error as? LanguageError { return error }
         if let error = error as? LoopbackHTTPClient.ServerError {
-            return map(OpenAIWire.failure(status: error.status, body: error.body), contextSize: contextSize)
+            return map(OpenAIWire.failure(status: error.status, body: error.body, hadTools: hadTools),
+                       contextSize: contextSize)
         }
         switch LoopbackHTTPClient.failure(error) {
         case .notRunning: return .unavailable(.serverNotRunning)
@@ -44,6 +49,7 @@ public enum LocalErrors {
         case .contextExceeded: .contextExceeded(limit: contextSize, used: 0)
         case .busy: .busy
         case .rateLimited: .rateLimited(until: nil)
+        case .badRequest(let hadTools): .other(code: hadTools ? Code.badRequestWithTools : Code.httpBase + 400)
         case .other(let status): .other(code: Code.httpBase + status)
         }
     }

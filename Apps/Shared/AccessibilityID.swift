@@ -262,6 +262,8 @@ enum AX {
         static let note = "chat.note"
         /// Why chat can't run here (no input bar then).
         static let unavailable = "chat.unavailable"
+        /// D18: the chat's model was removed from the list after it began (in place of the input bar).
+        static let rowRemoved = "chat.rowRemoved"
         /// The Mac's "Open Settings" under `notSetUp`.
         static let openSettings = "chat.openSettings"
         /// O2: the iPhone header's play/pause while this recording plays.

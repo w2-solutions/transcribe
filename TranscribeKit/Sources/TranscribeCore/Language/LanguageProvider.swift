@@ -143,4 +143,21 @@ public protocol ChatToolbox: Sendable {
     func searchTranscript(query: String) async -> String
     /// The transcript between two times written "m:ss" or "h:mm:ss".
     func readTranscript(from: String, to: String) async -> String
+    /// `text` cut to what remains of the turn's budget, which it then takes from. The two tools above already fit
+    /// their own answers; a provider passes any other result it gives the model through here (a call it could not
+    /// carry out), so the budget bounds everything the tools add.
+    func fit(_ text: String) async -> String
+    /// Whether the turn's budget has room for another tool answer. A provider whose model calls tools in rounds
+    /// stops offering them when it has none.
+    var hasRoom: Bool { get }
+    /// Takes `tokens` from the turn's budget for what a call adds besides its result (the call itself, and the
+    /// message its result goes in), so the budget bounds those too. False, taking nothing, when that much is not
+    /// left: the provider then carries out no more calls this turn.
+    func reserve(_ tokens: Int) -> Bool
+}
+
+public extension ChatToolbox {
+    func fit(_ text: String) async -> String { text }
+    var hasRoom: Bool { true }
+    func reserve(_ tokens: Int) -> Bool { true }
 }

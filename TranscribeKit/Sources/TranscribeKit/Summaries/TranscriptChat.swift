@@ -50,8 +50,13 @@ public final class TranscriptChat {
     public private(set) var availability: Availability
     public private(set) var messages: [ChatMessage] = []
     public private(set) var isResponding = false
+    /// The row of the model list this chat is pinned to (D18), or nil: a chat made with a provider of its own (a
+    /// shared copy, tests), or one made while this device had no row to pin (its provider is never available).
+    public let row: RowRef?
 
     @ObservationIgnored let engine: ChatEngine
+    /// The list the pinned row is read from (`rowRemoved`, `wantsNewPick`). Not held: the app owns it.
+    @ObservationIgnored private weak var ranking: ModelRanking?
     @ObservationIgnored private weak var jobs: SummaryJobs?
     @ObservationIgnored private var answerTask: Task<Void, Never>?
     /// The last engine operation (`prepare` or an answer), which the next one waits for: one turn at a time, so a
@@ -67,8 +72,8 @@ public final class TranscriptChat {
     enum TurnStep: String, Sendable { case queued, entered, ended }
     @ObservationIgnored var onTurnStep: ((Int, TurnStep) -> Void)?
 
-    /// `provider` is the one this device uses for this transcript (`LanguageProviders.current`; a shared copy's
-    /// chat uses `onDevice`). `summary` gives its overview, decisions and action items to a long transcript's
+    /// `provider` is the one this chat uses, with no row of the list pinned (tests; a shared copy's chat uses
+    /// `onDevice`). A stored recording's chat in the app pins a row: `init(recording:turns:ranking:jobs:)`. `summary` gives its overview, decisions and action items to a long transcript's
     /// instructions when it is ready (the caller vouches that it is current).
     /// The transcript's index is built off the main actor when the chat first prepares or answers (F1).
     public convenience init(transcript: ChatTranscript, summary: RecordingSummary?, provider: any LanguageProviding,
@@ -86,6 +91,24 @@ public final class TranscriptChat {
         let turns = turns ?? r.transcript?.turns ?? []
         self.init(input: .source(ChatTranscript.source(r)), hasText: ChatTranscript.hasText(turns.lazy.map(\.text)),
                   summary: r.storedSummary.summary, provider: provider, jobs: jobs)
+    }
+
+    /// A stored recording's chat with the model the list picks now (D18, `ModelRanking.chatPick()`): the first ready row
+    /// of this device, which the chat keeps for its life. New Chat makes another one of these, with a new pick.
+    public convenience init(recording r: Recording, turns: [Turn]? = nil, ranking: ModelRanking, jobs: SummaryJobs?) {
+        let turns = turns ?? r.transcript?.turns ?? []
+        let pick = ranking.chatPick()
+        self.init(input: .source(ChatTranscript.source(r)), hasText: ChatTranscript.hasText(turns.lazy.map(\.text)),
+                  summary: r.storedSummary.summary, provider: pick.provider, jobs: jobs, row: pick.row,
+                  ranking: ranking)
+    }
+
+    /// A transcript already made, with the model the list picks now (D18; tests).
+    public convenience init(transcript: ChatTranscript, summary: RecordingSummary?, ranking: ModelRanking,
+                            jobs: SummaryJobs?) {
+        let pick = ranking.chatPick()
+        self.init(input: .transcript(transcript), hasText: !transcript.isEmpty, summary: summary,
+                  provider: pick.provider, jobs: jobs, row: pick.row, ranking: ranking)
     }
 
     /// A shared copy's chat (`sharing-ui.md` "The shared transcript"): only stored values are read here
@@ -108,9 +131,11 @@ public final class TranscriptChat {
     }
 
     private init(input: ChatEngine.Input, hasText: Bool, summary: RecordingSummary?, provider: any LanguageProviding,
-                 jobs: SummaryJobs?) {
+                 jobs: SummaryJobs?, row: RowRef? = nil, ranking: ModelRanking? = nil) {
         engine = ChatEngine(input: input, hasText: hasText, summary: summary, provider: provider)
         self.jobs = jobs
+        self.row = row
+        self.ranking = ranking
         availability = Self.availability(of: engine)
     }
 
@@ -118,6 +143,33 @@ public final class TranscriptChat {
         answerTask?.cancel()
         engineTask?.cancel()
         releaseHold()
+    }
+
+    /// The model can't run here now (`availability` is `.unavailable`). A chat with no text is not unavailable.
+    public var isUnavailable: Bool {
+        if case .unavailable = availability { true } else { false }
+    }
+
+    /// The pinned row was removed from the list (D18): the chat sends nothing more ("This model is no longer in your
+    /// list. Choose New Chat to use another."). Reads the list, so a view showing it follows removals.
+    public var rowRemoved: Bool {
+        guard let row, let ranking else { return false }
+        return ranking.isRemoved(row)
+    }
+
+    /// New Chat is offered (D18): once a message was sent, or while the chat can't run (unavailable, or its row
+    /// removed), so the user can start one with the model the list picks now.
+    public var offersNewChat: Bool { !messages.isEmpty || isUnavailable || rowRemoved }
+
+    /// An empty chat picks its model again (D18): nothing was asked yet, and its row was removed, or it is no longer
+    /// ready while another of this device's rows is (with none ready the chat keeps its row, whose line says why).
+    /// A chat that had no row to pin picks again once a row is ready. After the first message a chat never switches.
+    public var wantsNewPick: Bool {
+        guard messages.isEmpty, !isResponding, let ranking else { return false }
+        if rowRemoved { return true }
+        guard let first = ranking.firstReadyOwn() else { return false }
+        guard let row else { return true }
+        return first != row && !ranking.isReady(row)
     }
 
     /// Looks at the provider's availability again (the panel calls it when `LanguageProviders.availabilityRevision`
@@ -150,7 +202,7 @@ public final class TranscriptChat {
     /// Asks a question. Ignored while an answer is being made, when chat is unavailable, or for empty text.
     public func send(_ text: String) {
         let question = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard availability == .available, !isResponding, !question.isEmpty else { return }
+        guard availability == .available, !isResponding, !rowRemoved, !question.isEmpty else { return }
         messages.append(ChatMessage(id: takeID(), role: .user, text: question, status: .done))
         let answerID = takeID()
         messages.append(ChatMessage(id: answerID, role: .answer, text: "", status: .streaming))
@@ -348,7 +400,14 @@ final class ChatEngine {
     /// The next turn rebuilds the session from `exchanges` (after a stopped, failed or cut answer, whose session
     /// holds an exchange the chat did not keep).
     var needsRebuild = false
+    /// The model refused the tools (`.unsupportedCapability` from a session that offered them, D24), or a rebuilt
+    /// session came without them: from then on this chat's sessions get none, and a long transcript's instructions
+    /// name none (passages only).
+    private(set) var withoutTools = false
     private var instructions = ""
+    /// The instructions name the tools (retrieval, with a model that had them when they were written). Only then is
+    /// a session given the toolbox.
+    private(set) var instructionsNameTools = false
 
     init(input: Input, hasText: Bool, summary: RecordingSummary?, provider: any LanguageProviding) {
         self.input = input
@@ -369,6 +428,21 @@ final class ChatEngine {
         session = nil
         exchanges = []
         needsRebuild = false
+    }
+
+    /// Forgets the mode and the budget (and what was built for them), so the next build picks them again, as the first
+    /// one did. The session and the finished exchanges stay until that build.
+    func resetMode() {
+        mode = nil
+        budget = nil
+        toolbox = nil
+        instructions = ""
+        instructionsNameTools = false
+    }
+
+    /// The session was offered the tools: retrieval, with instructions that name them and a model that has them.
+    private var offersTools: Bool {
+        mode == .retrieval && instructionsNameTools && toolbox != nil && session?.info.supportsTools == true
     }
 
     /// The transcript, its index and the whole-transcript instructions, built once, off the main actor. A cancelled
@@ -403,62 +477,101 @@ final class ChatEngine {
     }
 
     /// One turn: the session made ready for the question within the budget, the answer streamed through `update`,
-    /// a loop cut, and one rebuild with no history after `contextExceeded`. Only a finished answer lets the next
-    /// turn keep the session. The chat runs one turn at a time; a turn that was stopped or reset (its task
-    /// cancelled) checks after every wait and changes nothing more.
+    /// a loop cut, one rebuild with no history after `contextExceeded`, and one rebuild without tools after
+    /// `unsupportedCapability` from a session that offered them (D24: the mode and budget are picked again, a long
+    /// transcript gets the passages-only instructions, and the same question is asked again; the user sees no error
+    /// in between). Each rebuild happens at most once per turn; a second such error fails the turn. Only a finished
+    /// answer lets the next turn keep the session. The chat runs one turn at a time; a turn that was stopped or reset
+    /// (its task cancelled) checks after every wait and changes nothing more.
     func answer(_ question: String, update: @MainActor (String) -> Void) async throws -> Outcome {
         try Task.checkCancellation()
         if session == nil { try await build(history: []) } else if needsRebuild { try await build(history: exchanges) }
         needsRebuild = true
         try await fitTurn(question)
-        let outcome: Outcome
-        do {
-            outcome = try await stream(question, update: update)
-        } catch LanguageError.contextExceeded(_, _) {
-            try await build(history: [])
-            update("")
-            outcome = try await stream(question, update: update)
+        var outcome: Outcome?
+        var rebuiltForContext = false
+        var rebuiltWithoutTools = false
+        while outcome == nil {
+            do {
+                outcome = try await stream(question, update: update)
+            } catch LanguageError.contextExceeded(_, _) where !rebuiltForContext {
+                rebuiltForContext = true
+                try await build(history: [])
+                update("")
+            } catch LanguageError.unsupportedCapability where !rebuiltWithoutTools && offersTools {
+                rebuiltWithoutTools = true
+                withoutTools = true
+                resetMode()
+                try await build(history: exchanges)
+                try await fitTurn(question)
+                update("")
+            }
         }
-        if case .done = outcome { needsRebuild = false }
-        return outcome
+        guard let result = outcome else { throw LanguageError.cancelled }
+        if case .done = result { needsRebuild = false }
+        return result
     }
 
     // MARK: Building
 
-    /// A session with `history` carried, trimmed to H by measure. The first build picks the mode: the whole
-    /// transcript in the instructions when that session fits, else retrieval with the tools.
+    /// A session with `history` carried, trimmed to H by measure. The first build (and the first after `resetMode()`)
+    /// picks the mode: the whole transcript in the instructions when that session fits, else retrieval with the tools
+    /// (passages only, naming no tool, for a model without them or after `withoutTools`).
     private func build(history: [ChatExchange]) async throws {
         if let budget, let mode {
             let carried = await budget.trimmedHistory(history, count: counter())
             try Task.checkCancellation()
             session = try makeSession(mode: mode, history: carried)
         } else {
-            let content = try await load()
-            let transcript = content.transcript
-            let whole = content.wholeInstructions
-            let candidate = try provider.chatSession(instructions: whole, toolbox: nil, history: [])
-            let held = try await candidate.transcriptTokens()
-            try Task.checkCancellation()
-            let plan = ChatBudget.plan(contextSize: candidate.info.contextSize)
-            budget = plan
-            if plan.fitsWholeTranscript(instructionTokens: held) {
-                mode = .whole
-                instructions = whole
-                session = candidate
-            } else {
-                mode = .retrieval
-                instructions = ChatPrompts.retrievalInstructions(transcript, summary: content.summaryText,
-                                                                 tools: candidate.info.supportsTools)
-                toolbox = TranscriptToolbox(index: content.index)
-                session = try makeSession(mode: .retrieval, history: [])
+            try await pickMode()
+            if let budget, let mode, !history.isEmpty {
+                let carried = await budget.trimmedHistory(history, count: counter())
+                try Task.checkCancellation()
+                session = try makeSession(mode: mode, history: carried)
             }
         }
         session?.prewarm()
     }
 
+    /// Picks the mode and the budget, and builds a session for them with no history.
+    private func pickMode() async throws {
+        let content = try await load()
+        let transcript = content.transcript
+        let whole = content.wholeInstructions
+        let candidate = try provider.chatSession(instructions: whole, toolbox: nil, history: [])
+        let held = try await candidate.transcriptTokens()
+        try Task.checkCancellation()
+        let plan = ChatBudget.plan(contextSize: candidate.info.contextSize)
+        budget = plan
+        if plan.fitsWholeTranscript(instructionTokens: held) {
+            mode = .whole
+            instructions = whole
+            instructionsNameTools = false
+            session = candidate
+        } else {
+            mode = .retrieval
+            let tools = candidate.info.supportsTools && !withoutTools
+            instructions = ChatPrompts.retrievalInstructions(transcript, summary: content.summaryText, tools: tools)
+            instructionsNameTools = tools
+            toolbox = TranscriptToolbox(index: content.index)
+            session = try makeSession(mode: .retrieval, history: [])
+        }
+    }
+
     private func makeSession(mode: Mode, history: [ChatExchange]) throws -> any ChatSessioning {
-        let session = try provider.chatSession(instructions: instructions, toolbox: mode == .retrieval ? toolbox : nil,
-                                               history: history)
+        // The toolbox still fits the injected passages to R (`stream`) when the session is not given it.
+        let tools = mode == .retrieval && instructionsNameTools ? toolbox : nil
+        var session = try provider.chatSession(instructions: instructions, toolbox: tools, history: history)
+        if tools != nil, !session.info.supportsTools, let content {
+            // The model lost the tools after the instructions were written: another chat on it learnt that it
+            // refuses them, or its server now says it has none. Such a session is offered none and never says so,
+            // so the chat goes without them here, as after a refusal (D24): instructions that name no tool.
+            withoutTools = true
+            instructionsNameTools = false
+            instructions = ChatPrompts.retrievalInstructions(content.transcript, summary: content.summaryText,
+                                                             tools: false)
+            session = try provider.chatSession(instructions: instructions, toolbox: nil, history: history)
+        }
         toolbox?.setCounter { [weak session] text in
             guard let session else { throw LanguageError.cancelled }
             return try await session.countTokens(text)

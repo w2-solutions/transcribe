@@ -16,8 +16,11 @@ struct LocalChatSessionTests {
                          history: history, onFailure: failures.record)
     }
 
+    /// The messages a request sent, each with its string fields (a tool message's or a call's other fields are
+    /// left out: `LocalChatToolLoopTests` reads those).
     static func messages(_ request: ScriptedServer.Request?) -> [[String: String]] {
-        (request?.json?["messages"] as? [[String: String]]) ?? []
+        let all = (request?.json?["messages"] as? [[String: Any]]) ?? []
+        return all.map { $0.compactMapValues { $0 as? String } }
     }
 
     @Test func theInstructionsAreTheSystemMessageAndHistoryComesFirst() async throws {

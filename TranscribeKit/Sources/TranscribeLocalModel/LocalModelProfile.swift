@@ -21,10 +21,24 @@ struct LocalModelProfile: Sendable, Equatable {
     var model: String
     /// Tokens the server holds for one request: the prompt and everything the model writes.
     var serverContext: Int
+    /// Whether the server says the model takes tools; nil when it does not say.
+    var tools: Bool?
+    /// The kind of server, when known.
+    var kind: ServerKind?
 
-    init(model: String, serverContext: Int = LocalModelProfile.cautiousContext) {
+    init(model: String, serverContext: Int = LocalModelProfile.cautiousContext, tools: Bool? = nil,
+         kind: ServerKind? = nil) {
         self.model = model
         self.serverContext = min(max(serverContext, 1_024), Self.largestContext)
+        self.tools = tools
+        self.kind = kind
+    }
+
+    /// Whether a chat offers the model its tools (blueprint §6): unless the server says it takes none, or a request
+    /// with tools was refused (`LocalModelTraits.refusesTools`). `mlx_lm.server` never gets them: what it does with
+    /// tools depends on each model's chat template, and it does not say.
+    func offersTools(refusesTools: Bool) -> Bool {
+        kind != .mlx && (tools ?? true) && !refusesTools
     }
 
     /// The context the summariser and the chat budget against: the server's, less the thinking allowance when the
@@ -34,24 +48,26 @@ struct LocalModelProfile: Sendable, Equatable {
         return max(1_024, usable - usable / 20)
     }
 
-    func info(thinks: Bool) -> LanguageModelInfo {
+    func info(thinks: Bool, refusesTools: Bool = false) -> LanguageModelInfo {
         // No guided generation: the summariser's labelled plain text works on every server and model, where JSON
         // schemas differ between servers and fight with thinking output.
-        // No tools yet either: the chat answers a long transcript from the passages sent with each question.
         LanguageModelInfo(kind: .localServer, modelID: model, contextSize: contextSize(thinks: thinks),
-                          supportsGuidedGeneration: false, supportsTools: false)
+                          supportsGuidedGeneration: false, supportsTools: offersTools(refusesTools: refusesTools))
     }
 
     /// A chat request for this model. `maxResponseTokens` is the answer the caller wants; with `thinks` the server
     /// is given the thinking allowance on top, as far as the context has room for it beside the prompt (a job
     /// budgeted before the model was found to think has none to spare, and a request past the context loses the
     /// start of its prompt). `sampling` nil leaves the server's own sampling (chat).
-    func request(messages: [OpenAIWire.Message], maxResponseTokens: Int?, temperature: Double?,
-                 sampling: GenerationSampling?, asksForNoThinking: Bool, thinks: Bool) -> OpenAIWire.ChatRequest {
+    func request(messages: [OpenAIWire.Message], tools: [OpenAIWire.Tool]? = nil, maxResponseTokens: Int?,
+                 temperature: Double?, sampling: GenerationSampling?, asksForNoThinking: Bool,
+                 thinks: Bool) -> OpenAIWire.ChatRequest {
         var request = OpenAIWire.ChatRequest(model: model, messages: messages)
+        request.tools = tools.flatMap { $0.isEmpty ? nil : $0 }
         request.maxTokens = maxResponseTokens.map { wanted in
             guard thinks else { return wanted }
-            let prompt = messages.reduce(0) { $0 + LocalTokenEstimate.message($1.content) }
+            let prompt = messages.reduce(0) { $0 + LocalTokenEstimate.message($1) }
+                + LocalTokenEstimate.tools(request.tools ?? [])
             return min(wanted + Self.thinkingAllowance, max(wanted, serverContext - prompt))
         }
         switch sampling {

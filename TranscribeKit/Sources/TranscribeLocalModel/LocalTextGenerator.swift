@@ -26,7 +26,7 @@ final class LocalTextGenerator: TextGenerating {
         self.traits = traits
         self.onFailure = onFailure
         self.onEnd = onEnd
-        info = profile.info(thinks: traits.thinksAnyway)
+        info = profile.info(thinks: traits.thinksAnyway, refusesTools: traits.refusesTools)
     }
 
     /// Estimates (`LocalTokenEstimate`): the OpenAI-compatible API has no tokenizer. The instructions' count

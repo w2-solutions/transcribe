@@ -48,6 +48,30 @@ struct LocalModelProviderTests {
         server.route("/api/show", .json(#"{"capabilities":["completion","tools"]}"#))
     }
 
+    /// A chat offers the tools unless the server says the model takes none, the server is `mlx_lm.server`, or a
+    /// request with tools was refused (blueprint §6).
+    @Test func chatsOfferToolsAsTheServerSays() async throws {
+        let server = try await ScriptedServer()
+        Self.ollama(server, loaded: nil)
+        let ollama = try Self.provider(server, kind: .ollama)
+        #expect(await ollama.refresh().isReady)
+        #expect(try ollama.chatSession(instructions: "i", toolbox: nil).info.supportsTools)
+        server.route("/api/tags", .json(#"{"models":[{"name":"qwen3:14b","model":"qwen3:14b","digest":"d2"}]}"#))
+        server.route("/api/show", .json(#"{"capabilities":["completion"]}"#))
+        #expect(await ollama.refresh().isReady)
+        #expect(!(try ollama.chatSession(instructions: "i", toolbox: nil).info.supportsTools))
+
+        // `mlx_lm.server` offers its models; one of them gets no tools.
+        let mlx = try Self.provider(server, kind: .mlx)
+        #expect(await mlx.refresh().isReady)
+        #expect(!(try mlx.chatSession(instructions: "i", toolbox: nil).info.supportsTools))
+
+        // A server that says nothing about tools gets them.
+        let other = try Self.provider(server)
+        #expect(await other.refresh().isReady)
+        #expect(try other.chatSession(instructions: "i", toolbox: nil).info.supportsTools)
+    }
+
     @Test func nothingListeningIsServerNotRunning() async throws {
         let port = try await closedPort()
         let monitor = LocalServerMonitor(endpoint: LoopbackEndpoint(port: port), rule: .known(.ollama), polls: false)
@@ -116,7 +140,7 @@ struct LocalModelProviderTests {
         let info = try provider.generator().info
         #expect(info == LanguageModelInfo(kind: .localServer, modelID: "qwen3:14b",
                                           contextSize: LocalModelProfile(model: "x").contextSize(thinks: false),
-                                          supportsGuidedGeneration: false, supportsTools: false))
+                                          supportsGuidedGeneration: false, supportsTools: true))
         #expect(info.contextSize == 3_892)
         #expect(try provider.chatSession(instructions: "i", toolbox: nil).info == info)
         // Looking sends only GETs: no prompt, no model loaded.

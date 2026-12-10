@@ -237,6 +237,25 @@ public final class ModelRanking {
         return (ref, provider)
     }
 
+    /// What a new chat pins (D18): the first ready row of this device (`chatProvider()`); with none ready, Apple's row
+    /// while it is in the list, whose provider says why it can't run; with Apple's row removed too, no row and a
+    /// provider that is never available, so a model not in the list is never used.
+    public func chatPick() -> (row: RowRef?, provider: any LanguageProviding) {
+        if let (ref, provider) = chatProvider() { return (ref, provider) }
+        if hasOwnAppleRow { return (RowRef(device: selfID, key: .apple), providers.onDevice) }
+        return (nil, RemoteAPIProvider())
+    }
+
+    /// `row` is in this device's list and ready now.
+    public func isReady(_ row: RowRef) -> Bool {
+        effective.rows.contains { $0.ref == row && $0.status == .ready }
+    }
+
+    /// `row` was removed from the list (its winning mark is `gone`, D6).
+    public func isRemoved(_ row: RowRef) -> Bool {
+        effective.marks[row.string]?.gone == true
+    }
+
     /// This device's rows that are ready now, for the chooser (`ModelChooser.Input.ownReady`).
     public var ownReady: Set<RowRef> {
         Set(effective.rows.filter { $0.isThisDevice && $0.status == .ready }.map(\.ref))

@@ -24,4 +24,20 @@ enum LocalTokenEstimate {
 
     /// One message as the server sees it.
     static func message(_ text: String) -> Int { tokens(text) + perMessage }
+
+    /// A message of a chat: its text, and the name and arguments of each tool it called.
+    static func message(_ message: OpenAIWire.Message) -> Int {
+        let calls = (message.toolCalls ?? []).reduce(0) { $0 + tokens($1.name) + tokens($1.arguments) + perMessage }
+        return Self.message(message.content ?? "") + calls
+    }
+
+    /// The tools of a request as the server is sent them (their JSON); the chat template writes them into the
+    /// prompt in some form of about that size.
+    static func tools(_ tools: [OpenAIWire.Tool]) -> Int {
+        guard !tools.isEmpty else { return 0 }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(tools) else { return 0 }
+        return message(String(decoding: data, as: UTF8.self))
+    }
 }

@@ -129,6 +129,8 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let notSetUp = "This model isn't set up yet."
     public static let openSettings = "Open Settings"
     public static let noText = "There's nothing to chat about in this recording."
+    /// D18: the chat's model was removed from the list.
+    public static let chatRowRemoved = "This model is no longer in your list. Choose New Chat to use another."
     public static let answering = "Answering"
     public static let stopped = "Stopped"
     public static let couldNotAnswer = "Couldn't answer that."

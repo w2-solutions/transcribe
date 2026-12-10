@@ -129,7 +129,7 @@ public final class LocalModelProvider: LanguageProviding {
                             history: [ChatExchange]) throws -> any ChatSessioning {
         let profile = try ready()
         return LocalChatSession(client: monitor.client, profile: profile, traits: traits, instructions: instructions,
-                                history: history,
+                                toolbox: toolbox, history: history,
                                 confirm: { [weak self] in try await self?.confirmContext(profile) },
                                 onFailure: { [weak self] error in self?.noteFailure(error) })
     }
@@ -154,7 +154,9 @@ public final class LocalModelProvider: LanguageProviding {
         guard case .ready(let listed, let serverContext) = status else {
             throw LanguageError.unavailable(status.availability.unavailableReason ?? .serverNotRunning)
         }
-        return LocalModelProfile(model: listed, serverContext: serverContext)
+        let snapshot = monitor.snapshot
+        return LocalModelProfile(model: listed, serverContext: serverContext, tools: snapshot.facts(of: listed)?.tools,
+                                 kind: snapshot.kind ?? monitor.kind)
     }
 
     /// The monitor's snapshot changed: the handler hears of it when this model's availability changed. A context that
@@ -187,6 +189,7 @@ public final class LocalModelProvider: LanguageProviding {
 final class LocalModelTraits: Sendable {
     private struct Values {
         var refusesNoThinking = false
+        var acceptsNoThinking = false
         var thinksAnyway = false
         var opensInThinking = false
         var refusesTools = false
@@ -198,6 +201,13 @@ final class LocalModelTraits: Sendable {
     var refusesNoThinking: Bool {
         get { values.withLock { $0.refusesNoThinking } }
         set { values.withLock { $0.refusesNoThinking = newValue } }
+    }
+
+    /// The server answered a request that asked for no thinking: a later 400 is about something else, so it is not
+    /// asked again without the fields first (D24).
+    var acceptsNoThinking: Bool {
+        get { values.withLock { $0.acceptsNoThinking } }
+        set { values.withLock { $0.acceptsNoThinking = newValue } }
     }
 
     /// The model spent a whole answer thinking although it was asked not to: requests get the thinking allowance
@@ -214,8 +224,8 @@ final class LocalModelTraits: Sendable {
         set { values.withLock { $0.opensInThinking = newValue } }
     }
 
-    /// The server refused a request with tools (D24): the chat is rebuilt without them. Set by the tool loop
-    /// (milestone 4); nothing sets it yet.
+    /// The server refused a request with tools, or the model wrote a call as text (D24): chats offer it no tools
+    /// from then on (`LocalModelProfile.offersTools`), and the chat engine rebuilds the one that found out.
     var refusesTools: Bool {
         get { values.withLock { $0.refusesTools } }
         set { values.withLock { $0.refusesTools = newValue } }
