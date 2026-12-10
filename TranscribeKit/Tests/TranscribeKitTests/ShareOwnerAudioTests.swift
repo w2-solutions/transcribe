@@ -196,7 +196,9 @@ extension SyncSuites {
             defer { f.cleanup() }
             try await f.invite()
             await f.settleSharing()
-            f.a.sharing.retryDelays = [.milliseconds(20)]
+            // Long enough that the scheduled pass cannot have run already when it is checked below, even on a busy
+            // machine (at 20 ms it sometimes had, and the check failed).
+            f.a.sharing.retryDelays = [.milliseconds(400)]
             await f.cloud.failNextShare(.setAudioParticipants, with: .other(code: 1))
             try f.a.store.setShare(personID: f.sam, target: .tag(f.work), level: .audio)
             await settle([f.a])

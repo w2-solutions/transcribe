@@ -85,59 +85,68 @@ struct SettingsDefaultsTests {
 
     // MARK: Summaries (M09)
 
-    static let summaryKeys = ["settings.autoSummaries", "settings.languageProvider", "settings.localModelURL",
-                              "settings.localModelName", "settings.remoteModelURL", "settings.remoteModelName"]
+    /// The summary switch and the model list's per-Mac keys (`model-providers.md` §2.4): none is synced, and each goes
+    /// behind the fake-engine prefix.
+    static let summaryKeys = ["settings.autoSummaries", "settings.localServerAddresses", "settings.serverKinds",
+                              "settings.serverApps", "settings.modelListMigrated", "settings.pinFirstWhenFound",
+                              "settings.pinFirstUntil"]
+
+    /// Sets every summary and model list key on `s`.
+    static func setEveryModelKey(_ s: AppSettings, _ value: String) {
+        s.autoSummaries = false
+        s.localServerAddresses = ["http://127.0.0.1:9\(value.count)"]
+        s.serverKinds = ["http://127.0.0.1:8080": value]
+        s.serverApps = ["ollama": "open"]
+        s.modelListMigrated = true
+        s.pinFirstWhenFound = value
+        s.pinFirstUntil = Date(timeIntervalSince1970: 1_000)
+    }
 
     @Test func summarySettingsDefaultsAndKeys() {
         let defaults = Self.freshDefaults()
         let s = AppSettings(defaults: defaults)
-        #expect(s.autoSummaries && s.languageProvider == .apple)
-        #expect(s.localModelURL.isEmpty && s.localModelName.isEmpty && s.remoteModelURL.isEmpty && s.remoteModelName.isEmpty)
+        #expect(s.autoSummaries && s.localServerAddresses.isEmpty && s.serverKinds.isEmpty && s.serverApps.isEmpty)
+        #expect(!s.modelListMigrated && s.pinFirstWhenFound == nil && s.pinFirstUntil == nil)
+        #expect(ServerKind.allCases.allSatisfy { s.serverAppAnswer($0) == .ask })
         for key in Self.summaryKeys { #expect(defaults.object(forKey: key) == nil, "reading writes nothing: \(key)") }
-        s.autoSummaries = false
-        s.languageProvider = .remoteAPI
-        s.localModelURL = "http://localhost:11434"
-        s.localModelName = "llama"
-        s.remoteModelURL = "https://models.example"
-        s.remoteModelName = "big"
+        Self.setEveryModelKey(s, "qwen3:14b")
+        for key in Self.summaryKeys { #expect(defaults.object(forKey: key) != nil, "\(key)") }
         let again = AppSettings(defaults: defaults)
-        #expect(!again.autoSummaries && again.languageProvider == .remoteAPI)
-        #expect(again.localModelURL == "http://localhost:11434" && again.localModelName == "llama")
-        #expect(again.remoteModelURL == "https://models.example" && again.remoteModelName == "big")
-        // A saved `fake`, or a kind this build does not know, reads as Apple's model.
-        for raw in ["fake", "someFutureModel"] {
-            defaults.set(raw, forKey: "settings.languageProvider")
-            #expect(AppSettings(defaults: defaults).languageProvider == .apple, "\(raw)")
-        }
+        #expect(!again.autoSummaries && again.localServerAddresses == ["http://127.0.0.1:99"])
+        #expect(again.serverKinds == ["http://127.0.0.1:8080": "qwen3:14b"] && again.serverApps == ["ollama": "open"])
+        #expect(again.modelListMigrated && again.pinFirstWhenFound == "qwen3:14b")
+        #expect(again.pinFirstUntil == Date(timeIntervalSince1970: 1_000))
+        #expect(again.serverAppAnswer(.ollama) == .open && again.serverAppAnswer(.lmstudio) == .ask)
+        // An answer this build does not know reads as ask.
+        again.serverApps = ["lmstudio": "someday"]
+        #expect(again.serverAppAnswer(.lmstudio) == .ask)
+        // Milestone 1's keys are never written.
+        for key in ModelSettingsMigration.oldKeys { #expect(defaults.object(forKey: key) == nil, "\(key)") }
     }
 
-    /// A plain fake-engine run shares this Mac's defaults with the installed app: every summary key (and the four
-    /// always-on keys) goes under "fake.", so a test run never changes the installed app's settings. UI tests have a
-    /// suite of their own and no prefix.
+    /// A plain fake-engine run shares this Mac's defaults with the installed app: the summary switch, each of the model
+    /// list's keys and the four always-on keys go under "fake.", so a test run never changes the installed app's
+    /// settings. UI tests have a suite of their own and no prefix.
     @Test func fakeRunsUseTheFakePrefix() throws {
         #expect(AppSettings.fakeKeyPrefix == "fake.")
         let defaults = Self.freshDefaults()
         // The installed app's choices.
         let installed = AppSettings(defaults: defaults)
         installed.autoSummaries = true
-        installed.languageProvider = .apple
-        installed.localModelName = "installed"
+        installed.serverApps = ["ollama": "never"]
+        installed.localServerAddresses = ["http://localhost:9000"]
 
         let fake = AppSettings(defaults: defaults, fakeKeyPrefix: AppSettings.fakeKeyPrefix)
-        #expect(fake.localModelName.isEmpty, "the installed app's keys are not read")
-        fake.autoSummaries = false
-        fake.languageProvider = .localServer
-        fake.localModelURL = "http://fake"
-        fake.localModelName = "fake-model"
-        fake.remoteModelURL = "https://fake"
-        fake.remoteModelName = "fake-remote"
+        #expect(fake.serverApps.isEmpty && fake.localServerAddresses.isEmpty, "the installed app's keys are not read")
+        Self.setEveryModelKey(fake, "fake-model")
         fake.alwaysOn = true
         for key in Self.summaryKeys + ["settings.alwaysOn"] {
             #expect(defaults.object(forKey: "fake." + key) != nil, "\(key)")
         }
         let after = AppSettings(defaults: defaults)
-        #expect(after.autoSummaries && after.languageProvider == .apple && after.localModelName == "installed")
-        #expect(after.localModelURL.isEmpty && after.remoteModelURL.isEmpty && after.remoteModelName.isEmpty && !after.alwaysOn)
+        #expect(after.autoSummaries && after.serverApps == ["ollama": "never"] && !after.alwaysOn)
+        #expect(after.localServerAddresses == ["http://localhost:9000"] && after.serverKinds.isEmpty)
+        #expect(!after.modelListMigrated && after.pinFirstWhenFound == nil && after.pinFirstUntil == nil)
 
         // The environment gives a plain fake-engine run the prefix, and a UI test none.
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("settings-\(UUID().uuidString)")
@@ -151,16 +160,20 @@ struct SettingsDefaultsTests {
         let plainDefaults = Self.freshDefaults()
         let plain = try app([LaunchConfig.argUseFakeEngine], plainDefaults)
         plain.settings.autoSummaries = false
-        plain.settings.languageProvider = .remoteAPI
+        plain.settings.serverApps = ["lmstudio": "open"]
         #expect(plainDefaults.object(forKey: "fake.settings.autoSummaries") as? Bool == false)
-        #expect(plainDefaults.string(forKey: "fake.settings.languageProvider") == "remoteAPI")
-        #expect(plainDefaults.object(forKey: "settings.autoSummaries") == nil)
-        #expect(plainDefaults.object(forKey: "settings.languageProvider") == nil)
+        #expect(plainDefaults.dictionary(forKey: "fake.settings.serverApps") as? [String: String] == ["lmstudio": "open"])
+        // The environment's own migration ran under the prefix too.
+        #expect(plainDefaults.bool(forKey: "fake.settings.modelListMigrated"))
+        for key in Self.summaryKeys { #expect(plainDefaults.object(forKey: key) == nil, "\(key)") }
         let uiDefaults = Self.freshDefaults()
         let ui = try app([LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting], uiDefaults)
         ui.settings.autoSummaries = false
+        ui.settings.pinFirstWhenFound = "qwen3:14b"
         #expect(uiDefaults.object(forKey: "settings.autoSummaries") as? Bool == false)
-        #expect(uiDefaults.object(forKey: "fake.settings.autoSummaries") == nil)
+        #expect(uiDefaults.string(forKey: "settings.pinFirstWhenFound") == "qwen3:14b")
+        #expect(uiDefaults.bool(forKey: "settings.modelListMigrated"))
+        for key in Self.summaryKeys { #expect(uiDefaults.object(forKey: "fake." + key) == nil, "\(key)") }
     }
 
     /// A Debug build with the real engine shares the installed app's container and defaults on the Mac: its

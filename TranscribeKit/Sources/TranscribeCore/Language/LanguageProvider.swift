@@ -1,15 +1,16 @@
 import Foundation
 
 // The language-model protocols (`summaries-engine.md` "Protocols in TranscribeCore"). Foundation only: Apple's model
-// lives in `TranscribeAppleModel`, the stubs in TranscribeKit and the scripted fakes in TranscribeFakes, so chunking,
+// lives in `TranscribeAppleModel`, a model server on this Mac in `TranscribeLocalModel`, the stub of a hosted model in
+// TranscribeKit and the scripted fakes in TranscribeFakes, so chunking,
 // prompts, retries and parsing are tested in `swift test`, as `SpeechEngine` is.
 
 /// Which kind of model makes a summary or answers a chat. The raw value is stored in `RecordingSummary.by.provider`
-/// and in the `languageProvider` setting.
+/// and in a model row's report (`DeviceReport.Row.p`).
 public enum LanguageProviderKind: String, Sendable, Codable, CaseIterable {
     /// Apple's on-device model (Foundation Models).
     case apple
-    /// A model server the user runs (stub only: never available, never generates).
+    /// A model server the user runs on this Mac (`TranscribeLocalModel`; `model-providers.md`).
     case localServer
     /// A hosted model with an API key (stub only: never available, never generates).
     case remoteAPI
@@ -25,8 +26,18 @@ public enum LanguageUnavailableReason: String, Sendable, Codable, CaseIterable {
     case appleIntelligenceOff
     /// The model is still downloading or getting ready.
     case modelNotReady
-    /// A provider that needs setting up (the stubs).
+    /// A provider that needs setting up (no address or model name yet; the hosted-model stub).
     case notSetUp
+    /// Nothing answers at the model server's address on this Mac (it is not running).
+    case serverNotRunning
+    /// The model server is running but does not have this model (not downloaded, or another name).
+    case modelNotDownloaded
+    /// LM Studio has the model but has not loaded it (`model-providers.md` D21).
+    case notLoaded
+    /// The server passes this model on to another machine (Ollama's cloud models): it is never used.
+    case notOnThisMac
+    /// The model server's address is not this Mac's loopback address: nothing is ever sent there.
+    case addressRefused
     /// The model does not support the input's language.
     case unsupportedLanguage
 }
@@ -51,10 +62,15 @@ public struct LanguageModelInfo: Sendable, Equatable {
     public var contextSize: Int
     /// Whether `generateDraft` can run (guided generation); without it the summariser uses the labelled plain text.
     public var supportsGuidedGeneration: Bool
+    /// Whether a chat session offers the model its toolbox. Without it the chat's instructions name no tools, and a
+    /// long transcript is answered from the passages sent with each question.
+    public var supportsTools: Bool
 
-    public init(kind: LanguageProviderKind, modelID: String, contextSize: Int, supportsGuidedGeneration: Bool) {
+    public init(kind: LanguageProviderKind, modelID: String, contextSize: Int, supportsGuidedGeneration: Bool,
+                supportsTools: Bool = true) {
         self.kind = kind; self.modelID = modelID; self.contextSize = contextSize
         self.supportsGuidedGeneration = supportsGuidedGeneration
+        self.supportsTools = supportsTools
     }
 }
 
@@ -127,4 +143,21 @@ public protocol ChatToolbox: Sendable {
     func searchTranscript(query: String) async -> String
     /// The transcript between two times written "m:ss" or "h:mm:ss".
     func readTranscript(from: String, to: String) async -> String
+    /// `text` cut to what remains of the turn's budget, which it then takes from. The two tools above already fit
+    /// their own answers; a provider passes any other result it gives the model through here (a call it could not
+    /// carry out), so the budget bounds everything the tools add.
+    func fit(_ text: String) async -> String
+    /// Whether the turn's budget has room for another tool answer. A provider whose model calls tools in rounds
+    /// stops offering them when it has none.
+    var hasRoom: Bool { get }
+    /// Takes `tokens` from the turn's budget for what a call adds besides its result (the call itself, and the
+    /// message its result goes in), so the budget bounds those too. False, taking nothing, when that much is not
+    /// left: the provider then carries out no more calls this turn.
+    func reserve(_ tokens: Int) -> Bool
+}
+
+public extension ChatToolbox {
+    func fit(_ text: String) async -> String { text }
+    var hasRoom: Bool { true }
+    func reserve(_ tokens: Int) -> Bool { true }
 }

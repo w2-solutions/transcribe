@@ -11,6 +11,7 @@ let package = Package(
         .library(name: "TranscribeDesign", targets: ["TranscribeDesign"]),
         .library(name: "TranscribeFluid", targets: ["TranscribeFluid"]),
         .library(name: "TranscribeAppleModel", targets: ["TranscribeAppleModel"]),
+        .library(name: "TranscribeLocalModel", targets: ["TranscribeLocalModel"]),
         .library(name: "TranscribeFakes", targets: ["TranscribeFakes"]),
         .library(name: "TranscribeCloudKit", targets: ["TranscribeCloudKit"]),
         .library(name: "TranscribeMCP", targets: ["TranscribeMCP"]),
@@ -31,6 +32,10 @@ let package = Package(
         // protocols (`summaries-engine.md` "Targets"). Everything else in summaries is tested over the scripted fakes.
         .target(name: "TranscribeAppleModel", dependencies: ["TranscribeCore"],
                 linkerSettings: [.linkedFramework("FoundationModels")]),
+        // The only target that talks to a model server (`model-providers.md`): a loopback-only client for the
+        // OpenAI-compatible API of Ollama, LM Studio, mlx_lm.server and llama.cpp, behind TranscribeCore's language
+        // protocols. Foundation's URLSession only; the summariser, the chat and `Summaries/` stay free of network code.
+        .target(name: "TranscribeLocalModel", dependencies: ["TranscribeCore"]),
         .target(name: "TranscribeFakes", dependencies: ["TranscribeCore", "TranscribeKit"]),
         // The only target that imports CloudKit (D23): CKSyncEngine behind `SyncTransport`, the record codec and the
         // account observer. Everything else in sync is tested over the fake in TranscribeKitTests.
@@ -53,6 +58,11 @@ let package = Package(
         // TranscribeKit for the gated chat case (`TranscriptChat` over the real model).
         .testTarget(name: "TranscribeAppleModelTests",
                     dependencies: ["TranscribeAppleModel", "TranscribeCore", "TranscribeKit"],
+                    resources: [.copy("Fixtures")]),
+        // The client, the stream parser and the provider run against a small server the tests start on this Mac's
+        // loopback; `LocalModelTests` needs `TRANSCRIBE_LOCAL_MODEL=<model>` and a running server (Ollama by default).
+        .testTarget(name: "TranscribeLocalModelTests",
+                    dependencies: ["TranscribeLocalModel", "TranscribeCore", "TranscribeKit"],
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "TranscribeFluidTests", dependencies: ["TranscribeFluid"], resources: [.copy("Fixtures")]),
     ],

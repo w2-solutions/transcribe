@@ -12,14 +12,18 @@ public enum SyntheticAudio {
         let total = Swift.max(0, Int((duration * Double(sampleRate)).rounded()))
         let writer = try WAVFileWriter(url: url, sampleRate: sampleRate)
         // Every pitch and the 4 Hz envelope divide 1 s exactly, so one 1 s table per person is periodic.
-        let tables = SyntheticPerson.allCases.map { table(for: $0) }
-        let tableMaxes = tables.map { $0.max() ?? 0 }
-        let sampleRanges: [(Int, Int, [Float], Float)] = segments.map { range, person in
-            (Int(range.start * Double(sampleRate)), Int(range.end * Double(sampleRate)), tables[person.rawValue], tableMaxes[person.rawValue])
+        let tables = cachedTables
+        let tableMaxes = cachedTableMaxes
+        let pcmTables = cachedPCM16Tables
+        let sampleRanges: [(Int, Int, [Float], Float, [UInt8])] = segments.map { range, person in
+            (Int(range.start * Double(sampleRate)), Int(range.end * Double(sampleRate)), tables[person.rawValue],
+             tableMaxes[person.rawValue], pcmTables[person.rawValue])
         }.sorted { $0.0 < $1.0 }
 
         var peaks = [Float](repeating: 0, count: peakBins)
-        var chunk = [Float](repeating: 0, count: sampleRate)
+        // The chunk is built as the PCM16 bytes `WAVFileWriter.append` would write for it (silence is zero bytes), from
+        // each table converted once: the same file, without converting every sample of a long recording.
+        var chunk = [UInt8](repeating: 0, count: sampleRate * 2)
         var start = 0
         while start < total {
             let n = Swift.min(sampleRate, total - start)
@@ -27,15 +31,15 @@ public enum SyntheticAudio {
             chunk.withUnsafeMutableBufferPointer { buf in
                 guard let base = buf.baseAddress else { return }
                 base.update(repeating: 0, count: buf.count)
-                for (a, b, t, tMax) in sampleRanges where b > start && a < end {
+                for (a, b, t, tMax, pcm) in sampleRanges where b > start && a < end {
                     let lo = Swift.max(a, start), hi = Swift.min(b, end)
                     // The table is periodic over 1 s, so copy contiguous runs instead of single samples.
-                    t.withUnsafeBufferPointer { tb in
+                    pcm.withUnsafeBufferPointer { tb in
                         var s = lo
                         while s < hi {
                             let offset = s % sampleRate
                             let run = Swift.min(hi - s, sampleRate - offset)
-                            (base + (s - start)).update(from: tb.baseAddress! + offset, count: run)
+                            (base + 2 * (s - start)).update(from: tb.baseAddress! + 2 * offset, count: 2 * run)
                             s += run
                         }
                     }
@@ -50,7 +54,7 @@ public enum SyntheticAudio {
                     }
                 }
             }
-            try writer.append(n == chunk.count ? chunk : Array(chunk[0..<n]))
+            try writer.appendPCM16(Data(chunk[0 ..< 2 * n]))
             start = end
         }
         try writer.finish()
@@ -78,6 +82,13 @@ public enum SyntheticAudio {
         }
         return m
     }
+
+    /// `table(for:)` for every person, computed once (a debug build takes a while over 16,000 sines), its loudest
+    /// sample, and the PCM16 bytes `WAVFileWriter.append` writes for it.
+    static let cachedTables: [[Float]] = SyntheticPerson.allCases.map { table(for: $0) }
+    static let cachedTableMaxes: [Float] = cachedTables.map { $0.max() ?? 0 }
+    static let cachedPCM16Tables: [[UInt8]] = cachedTables.map { WAVFileWriter.pcm16($0) }
+    static func cachedTable(for p: SyntheticPerson) -> [Float] { cachedTables[p.rawValue] }
 
     static func pitch(_ p: SyntheticPerson) -> Double {
         switch p { case .liam: 180; case .karan: 240; case .stranger: 300 }

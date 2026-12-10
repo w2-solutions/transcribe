@@ -202,7 +202,7 @@ extension SyncSuites {
             #expect(LaunchConfig(arguments: [], environment: [LaunchConfig.envSync: "fake:fresh"]).sync == nil)   // real engine: ignored
             #expect(Set(FakeSyncScenario.allCases.map(\.rawValue)) ==
                     ["fresh", "remoteLibrary", "remoteLibraryWithAudio", "signedOut", "accountSwitched", "zoneRemoved", "duplicateKaran", "massDelete",
-                     "summaryWaitingForMac", "summaryFromMac"])
+                     "summaryWaitingForMac", "summaryFromMac", "modelsAcrossDevices"])
             #expect(LaunchConfig(arguments: fake, environment: [LaunchConfig.envSync: "fake:summaryWaitingForMac"]).sync
                     == .summaryWaitingForMac)
         }

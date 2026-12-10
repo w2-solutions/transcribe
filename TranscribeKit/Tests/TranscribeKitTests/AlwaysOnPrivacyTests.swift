@@ -14,7 +14,9 @@ struct AlwaysOnPrivacyTests {
         let rig = try await AlwaysOnRig(platform: .mac, modelsReady: true)
         defer { rig.cleanUp() }
         await rig.listen()
-        await rig.pushMinutes(90)
+        // Past the rolling hour, so the heartbeat prunes too (90 minutes until 2026-12-10: each minute of synthetic
+        // audio costs about 0.1 s in a debug build, and the extra half hour proved nothing more).
+        await rig.pushMinutes(61)
         rig.controller.heartbeat()
         #expect(try rig.recordings().isEmpty)
         #expect(rig.audioFiles().isEmpty, "nothing in Audio/")

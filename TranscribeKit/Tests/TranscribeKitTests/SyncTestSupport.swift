@@ -91,36 +91,46 @@ final class FakeDevice {
     /// This launch's summary jobs, its device record's heartbeat and its language provider (`startSummaries`).
     private(set) var summaries: SummaryJobs?
     private(set) var heartbeat: DeviceHeartbeat?
+    private(set) var reporter: ModelReporter?
+    /// The label this device reports for its models (D19) from its next `startSummaries`.
+    var reportedName: String?
     private(set) var provider: FakeLanguageProvider?
     /// Whether the app is in front (read by the summary jobs; the Mac always counts as in front).
     var inFront = true
     /// Automatic summary work is held while this is on, as while the device records or processes (`SummaryJobs.isBusy`).
     var summariesBusy = false
 
-    /// Starts summaries on this launch as `AppEnvironment` does: the provider (8K scripted replies unless given), the
-    /// jobs on this device's store, settings, sync and clock, and the heartbeat that writes this device's `Device` record
-    /// with what the jobs say it can do. Then the launch steps: the capability, the device record's launch write, and
-    /// `launched()`. The wake task sleeps until the test drains again (`ManualSleeper`, never fired).
+    /// Starts summaries on this launch as `AppEnvironment` does: the provider (8K scripted replies unless given, and the
+    /// local models of `local`), the model list and the jobs on this device's store, settings, sync and clock, and the
+    /// heartbeat and reporter that write this device's `Device` record with its rows and what it can do, connected to
+    /// sync as the app connects them (`AppEnvironment.connectModelList`). Then the
+    /// launch steps: the capability, the device record's launch write, and `launched()`. The wake task sleeps until the test drains again (`ManualSleeper`, never fired).
     @discardableResult
-    func startSummaries(_ provider: FakeLanguageProvider? = nil, showsChoice: Bool = false) -> SummaryJobs {
+    func startSummaries(_ provider: FakeLanguageProvider? = nil, local: FakeLocalModelSource? = nil) -> SummaryJobs {
         let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
-        let providers = LanguageProviders(onDevice: provider, settings: settings, platform: platform,
-                                          showsChoice: showsChoice)
+        let providers = LanguageProviders(onDevice: provider, local: local, platform: platform)
         let heartbeat = DeviceHeartbeat(store: store, appVersion: "0.5.0")
-        let jobs = SummaryJobs(store: store, settings: settings, providers: providers, sync: sync,
+        let ranking = ModelRanking(store: store, providers: providers, heartbeat: heartbeat, settings: settings,
+                                   clock: clock.appClock)
+        let reporter = ModelReporter(heartbeat: heartbeat, clock: clock.appClock, name: reportedName)
+        // As the app connects them: sync's state, the at-once send, the poll tick and the round ends.
+        AppEnvironment.connectModelList(sync: sync, heartbeat: heartbeat, reporter: reporter, ranking: ranking)
+        let jobs = SummaryJobs(store: store, settings: settings, ranking: ranking, sync: sync,
                                clock: clock.appClock, conditions: FakeAlwaysOnConditions(), platform: platform)
         jobs.hashes.delay = .zero
         jobs.retryWait = { _ in }
         jobs.sleep = ManualSleeper().sleep
         jobs.isInFront = { [weak self] in self?.inFront ?? false }
         jobs.isBusy = { [weak self] in self?.summariesBusy ?? false }
-        jobs.onCapabilityChange = { [weak heartbeat] state, model in heartbeat?.setSummarizer(state, model: model) }
+        jobs.reporter = reporter
+        jobs.serverAppAnswer = { [weak settings] kind in settings?.serverAppAnswer(kind) ?? .ask }
         if let recipient { jobs.sharedSource = { [weak recipient] in recipient?.summarySource(copyKey: $0) } }
         jobs.refreshCapability(force: true)
         heartbeat.noteLaunch()
         jobs.launched()
         self.provider = provider
         self.heartbeat = heartbeat
+        self.reporter = reporter
         summaries = jobs
         return jobs
     }
@@ -168,6 +178,7 @@ final class FakeDevice {
         summaries?.hashes.stopObserving()
         summaries = nil
         heartbeat = nil
+        reporter = nil
         provider = nil
         sync.audio?.stop()
         context.rollback()
@@ -280,7 +291,8 @@ final class FakeDevice {
     /// Every syncable entity's projection, by record name (the state the devices must agree on). Every device row
     /// counts, whichever device it is (V8): only its own device sends it, and every device must hold the same list.
     func projections() -> [String: [String: SyncValue]] {
-        let projector = RecordProjector(context: context)
+        // As sync projects them: this device's own row sends its `choices` only while they belong to the account (D29).
+        let projector = RecordProjector(context: context, localDeviceID: store.deviceRecordID)
         let rows = Dictionary(stateRows().map { ($0.recordName, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [String: [String: SyncValue]] = [:]
         for type in SyncRecordType.libraryCases {
@@ -473,3 +485,33 @@ struct TwoDevices {
 /// real-time tests (recording timers, background expiry) share the main actor with them.
 @Suite("Sync", .serialized)
 enum SyncSuites {}
+
+extension FakeDevice {
+    /// `LibraryStore.otherDeviceWait` on this device's store, for its sync's account.
+    func otherDeviceWait(syncOn: Bool = true) throws -> SummaryWait {
+        try store.otherDeviceWait(syncOn: syncOn, accountHash: sync.heartbeatState.account)
+    }
+}
+
+extension LibraryStore {
+    /// Who this device waits for when none of its own rows can make a recording made now (`model-providers.md` §8): the
+    /// counted device rows as stored, read as the list, routed by the chooser, then named as the Summary section names
+    /// it (`DeviceDirectory.summaryWait`).
+    func otherDeviceWait(syncOn: Bool, accountHash: String? = nil) throws -> SummaryWait {
+        let selfID = deviceRecordID ?? ModelRanking.noDeviceID
+        let now = clock.now
+        let devices = try modelDevices(syncOn: syncOn, accountHash: accountHash)
+        let list = ModelList.effective(selfID: selfID, devices: devices, syncOn: syncOn, now: now)
+        let input = ModelChooser.Input(list: list, selfID: selfID, selfAuto: true, ownReady: [], recordingID: UUID(),
+                                       dueAt: now, firstSeenHere: now, createdAt: now, automatic: true, now: now)
+        return DeviceDirectory.summaryWait(route: ModelChooser.choose(input).choice, list: list, selfID: selfID,
+                                           syncOn: syncOn, now: now)
+    }
+}
+
+/// The device that will make the summary soon (`.elsewhere`), nil for any other wait.
+func makingDevice(_ wait: SummaryWait) -> UUID? {
+    if case .elsewhere(let info, _, _) = wait { return info.id }
+    return nil
+}
+

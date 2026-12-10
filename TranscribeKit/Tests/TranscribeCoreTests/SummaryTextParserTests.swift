@@ -106,6 +106,121 @@ import Testing
         #expect(draft.decisions == ["Go with the second supplier", "Meet again on Monday"])
     }
 
+    /// A model that copies the form's placeholder, or says nobody owns the task, writes "Name:" or "None:" in the
+    /// owner's place: the task keeps its text and gets no owner.
+    @Test func anOwnerPlaceholderIsDroppedFromTheTask() throws {
+        let text = """
+        ACTIONS:
+        - Name: Add captions
+        - None: Book the room
+        - **None**: x
+        - NOBODY : chase the invoice
+        - No one: water the plants
+        - unassigned: tidy the shared drive
+        - N/A: print the agenda
+        - Someone: follow up
+        - anyone: bring snacks
+        - Unknown: check the lift
+        - TBD: pick a caterer
+        - Liam: send it
+        - Note: bring ID
+        - Name:
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.actionItems == [
+            .init(text: "Add captions"),
+            .init(text: "Book the room"),
+            .init(text: "x"),
+            .init(text: "chase the invoice"),
+            .init(text: "water the plants"),
+            .init(text: "tidy the shared drive"),
+            .init(text: "print the agenda"),
+            .init(text: "follow up"),
+            .init(text: "bring snacks"),
+            .init(text: "check the lift"),
+            .init(text: "pick a caterer"),
+            .init(text: "send it", owner: "Liam"),
+            .init(text: "Note: bring ID"),
+            .init(text: "Name:"),
+        ])
+    }
+
+    /// A speaker really called "Name" or "None" is an owner: speaker names are checked first.
+    @Test func aSpeakerNamedLikeAPlaceholderStillOwnsTheTask() throws {
+        let text = """
+        ACTIONS:
+        - Name: Add captions
+        - none: Book the room
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: ["Name", "None"]))
+        #expect(draft.actionItems == [.init(text: "Add captions", owner: "Name"),
+                                      .init(text: "Book the room", owner: "None")])
+    }
+
+    @Test func theLabelledFormAsksForTheOwnersNameNotAPlaceholder() {
+        let instructions = SummaryPrompts.labelledInstructions(language: nil)
+        #expect(instructions.contains(
+            "- the name of the person who will do it: the task (start with the task when nobody owns it)"))
+        #expect(!instructions.contains("- Name: a task"))
+        #expect(SummaryPrompts.promptVersion == 3)
+    }
+
+    /// A one-item example line under a list makes a local model write one item (qwen3:14b, 3 of 3): the form names
+    /// what each list holds instead. From `promptVersion` 3 the lines are neutral (how many and how long is the
+    /// guidance's to say), but each still says what its list holds.
+    @Test func theLabelledFormHasNoOneItemExampleLines() {
+        for softened in [false, true] {
+            let instructions = SummaryPrompts.labelledInstructions(language: nil, softened: softened)
+            for example in ["- a key point", "- a decision", "- Name: a task"] {
+                #expect(!instructions.contains(example), "\(example) softened \(softened)")
+            }
+            #expect(instructions.contains("\nTITLE: the title\nOVERVIEW: the overview\nPOINTS:\n"
+                + "- each main point, a short sentence on its own line\nDECISIONS:\n"
+                + "- each decision, a short sentence on its own line\nACTIONS:\n"
+                + "- the name of the person who will do it: the task (start with the task when nobody owns it)\n"
+                + "Write \"None\" under a label with nothing for it."))
+        }
+    }
+
+    /// The neutral form's labels are the ones the parser reads: the form itself, as a model might echo it, parses
+    /// into every part.
+    @Test func theNeutralFormStillParses() throws {
+        let instructions = SummaryPrompts.labelledInstructions(language: nil, guidance: "Keep it short.")
+        let lines = instructions.components(separatedBy: "\n")
+        let start = try #require(lines.firstIndex { $0.hasPrefix("TITLE:") })
+        let end = try #require(lines.firstIndex { $0.hasPrefix("Write \"None\"") })
+        let form = lines[start..<end].joined(separator: "\n")
+        let draft = try #require(SummaryTextParser.parse(form, speakerNames: names))
+        #expect(draft.title == "the title")
+        #expect(draft.overview == "the overview")
+        #expect(draft.keyPoints == ["each main point, a short sentence on its own line"])
+        #expect(draft.decisions == ["each decision, a short sentence on its own line"])
+        #expect(draft.actionItems.count == 1)
+    }
+
+    /// An answer in the neutral form, shaped by custom guidance (longer lists, a "None" list), reads in full.
+    @Test func anAnswerToTheNeutralFormParses() throws {
+        let text = """
+        TITLE: Budget and the site visit
+        OVERVIEW: Karan and Liam went over the budget.
+        POINTS:
+        - Costs went up in May
+        - The site visit moves to June
+        - The drawings are late
+        DECISIONS:
+        None
+        ACTIONS:
+        - Karan: send the revised budget
+        - Book the site visit
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft == SummaryDraftValue(
+            title: "Budget and the site visit", overview: "Karan and Liam went over the budget.",
+            keyPoints: ["Costs went up in May", "The site visit moves to June", "The drawings are late"],
+            decisions: [],
+            actionItems: [.init(text: "send the revised budget", owner: "Karan"), .init(text: "Book the site visit")]))
+    }
+
     @Test func noneItemsAreDropped() throws {
         let text = """
         OVERVIEW: Talk.

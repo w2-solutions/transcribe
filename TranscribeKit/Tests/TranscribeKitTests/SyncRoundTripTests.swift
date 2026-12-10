@@ -59,7 +59,7 @@ extension SyncSuites {
             niamh.createdAt = Date(timeIntervalSince1970: 1_763_500_003.000_7)
             niamh.learnedAliases = niamh.learnedAliases.map { LearnedAlias(text: $0.text, learnedAt: $0.learnedAt.addingTimeInterval(0.000_3)) }
             // This device's own row (V8), with a summary model and a sub-millisecond time.
-            DeviceHeartbeat(store: d.store, appVersion: "0.5.0").setSummarizer(.ready, model: "apple.core3")
+            DeviceHeartbeat(store: d.store, appVersion: "0.5.0").setReport(nil, legacy: .ready, model: "apple.core3")
             let deviceID = try #require(d.store.deviceRecordID)
             try #require(try d.store.deviceRow(deviceID)).activeAt = Date(timeIntervalSince1970: 1_763_500_004.000_6)
             // Sharing (V9): a person, a rule on a tag and one on a recording, and a received summary, with

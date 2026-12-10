@@ -86,9 +86,10 @@ public struct CKRecordCodec: Sendable {
             k = ["key": .string, "text": .string, "createdAt": .dateMillis, "editedAt": .dateMillis, "aliases": .strings,
                  "aliasLearnedAt": .doubles]
         case .device:
-            // V8 (2026-12-03): a device of the library; dates are Int64 milliseconds.
+            // V8 (2026-12-03): a device of the library; dates are Int64 milliseconds. V10 (2026-12-10): the device's
+            // report (`models`) and its copy of the shared choices (`choices`), JSON bytes, encrypted inline.
             k = ["kind": .string, "appVersion": .string, "summarizer": .string, "summaryModel": .string,
-                 "activeAt": .dateMillis, "createdAt": .dateMillis]
+                 "activeAt": .dateMillis, "createdAt": .dateMillis, "models": .bytes, "choices": .bytes]
         case .sharePerson:
             // V9 (2026-12-03): a person the owner shares with.
             k = ["label": .string, "senderName": .string, "createdAt": .dateMillis]
@@ -136,7 +137,8 @@ public struct CKRecordCodec: Sendable {
             case .asset(let data):
                 ck[name] = try writeAsset(data, recordName: record.id.recordName)
             case .null where added.contains(name):
-                // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`, V8 `summary`) is
+                // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`, V8 `summary`, V10
+                // a device's `models` and `choices`) is
                 // never sent as a clear while null (unknown; a recording with no tags sends `SyncSchema.noTagsMarker`
                 // instead, and nothing clears a summary: a remake replaces it):
                 // setting nil puts the key in `changedKeys()` and the save would delete the server's value. A device

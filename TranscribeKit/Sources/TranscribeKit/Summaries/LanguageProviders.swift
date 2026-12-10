@@ -2,30 +2,13 @@ import Foundation
 import Observation
 import TranscribeCore
 
-// The providers a device can make summaries and answer chats with (`summaries-engine.md` "Stub providers" and
-// "Choosing a provider"). Apple's on-device model is the only real one; the two stubs hold the place of a model
-// server the user runs and of a hosted model with an API key. They are hidden in Settings until they work (Liam,
-// 2026-12-03), reachable only with `-showModelProviders`.
+// The providers a device can make summaries and answer chats with (`summaries-engine.md` "Stub providers";
+// `model-providers.md`). Apple's on-device model is always there. Models on a model server the user runs on this Mac
+// are real, but live in their own module (`TranscribeLocalModel`), which the Mac app hands in as a `LocalModelSource`:
+// nothing in this folder can open a connection. A hosted model with an API key is still a stub.
 
-/// A model server the user runs (Ollama, LM Studio). A stub: never available, never generates. It has no network
-/// code at all (it opens no connection of any kind), so the product rule on network use holds; a real one needs
-/// Liam's decision first.
-public final class LocalServerProvider: LanguageProviding {
-    public let kind = LanguageProviderKind.localServer
-    public init() {}
-    public func availability() -> LanguageAvailability { .unavailable(.notSetUp) }
-    public func supports(languageCode: String) -> Bool { false }
-    /// Availability never changes, so the handler is never kept or called.
-    public func setOnAvailabilityChange(_ handler: @escaping @Sendable () -> Void) {}
-    public func generator() throws -> any TextGenerating { throw LanguageError.unavailable(.notSetUp) }
-    public func chatSession(instructions: String, toolbox: (any ChatToolbox)?,
-                            history: [ChatExchange]) throws -> any ChatSessioning {
-        throw LanguageError.unavailable(.notSetUp)
-    }
-}
-
-/// A hosted model reached with an API key. A stub: never available, never generates, with no network code at all
-/// (see `LocalServerProvider`). Its key is never stored (`LanguageProviders.remoteAPIKey`).
+/// A hosted model reached with an API key. A stub: never available, never generates, with no network code at all, and
+/// no row in the model list yet (hosted models come later).
 public final class RemoteAPIProvider: LanguageProviding {
     public let kind = LanguageProviderKind.remoteAPI
     public init() {}
@@ -40,57 +23,101 @@ public final class RemoteAPIProvider: LanguageProviding {
     }
 }
 
-/// Which provider this device uses. The Mac honours `settings.languageProvider` only when launched with
-/// `-showModelProviders` (`showsChoice`); otherwise, and always on the iPhone and iPad, it is the on-device provider
-/// (Apple's model, or the scripted fake in fake-engine and UI-test runs), so a stray saved choice can never stop
-/// summaries. Shared copies (`sharing.md`) only ever use `onDevice`.
+/// The providers of this device's rows of the model list (`model-providers.md`, blueprint §5): Apple's model (or the
+/// scripted fake in fake-engine and UI-test runs) as the row `apple`, and, on a Mac, the models on model servers on
+/// this Mac as the rows a `LocalModelSource` reports. One provider per row (`provider(for:)`); `ownRows()` gives the
+/// rows with their status and the identity they write in a summary's `by`. Shared copies (`sharing.md`) only ever use
+/// `onDevice`.
 ///
-/// The on-device provider has one availability handler: this object takes it, bumps `availabilityRevision` (views
-/// observe it) and tells every observer added with `addAvailabilityObserver`, on the main actor.
+/// Each provider has one availability handler: this object takes Apple's, and the local source's change handler, bumps
+/// `availabilityRevision` (views observe it) and tells every observer added with `addAvailabilityObserver`, on the main
+/// actor.
 @MainActor @Observable
 public final class LanguageProviders {
-    /// Apple's model (or the fake in test runs).
+    /// Apple's model (or the fake in test runs): the row `apple`.
     public let onDevice: any LanguageProviding
-    public let localServer = LocalServerProvider()
-    public let remoteAPI = RemoteAPIProvider()
-    /// The Mac with `-showModelProviders`: Settings shows the picker, and the saved choice is used.
-    public let showsChoice: Bool
-    /// The hosted model's API key, in memory only (never UserDefaults or any other store): kept until Transcribe
-    /// quits. The stub never sends it anywhere.
-    public var remoteAPIKey = ""
-    /// Bumped whenever the on-device provider's availability may have changed.
+    /// The models on model servers on this Mac; nil on the iPhone and iPad, and until the detection milestone builds it.
+    public let local: (any LocalModelSource)?
+    public let platform: DevicePlatform
+    /// Bumped whenever a provider's availability or the local source's rows may have changed.
     public private(set) var availabilityRevision = 0
 
-    @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private var observers: [@MainActor () -> Void] = []
+    /// The model id Apple's provider last named while available (`by.model`), and the availability it was read at.
+    @ObservationIgnored private var onDeviceModel: (availability: LanguageAvailability, id: String?)?
 
-    public init(onDevice: any LanguageProviding, settings: AppSettings, platform: DevicePlatform, showsChoice: Bool) {
+    /// `local` counts on a Mac only: local servers are Mac only.
+    public init(onDevice: any LanguageProviding, local: (any LocalModelSource)? = nil, platform: DevicePlatform) {
         self.onDevice = onDevice
-        self.settings = settings
-        self.showsChoice = showsChoice && platform == .mac
+        self.local = platform == .mac ? local : nil
+        self.platform = platform
         onDevice.setOnAvailabilityChange { [weak self] in
             Task { @MainActor in self?.availabilityChanged() }
         }
+        self.local?.setOnChange { [weak self] in self?.availabilityChanged() }
     }
 
-    /// The kind in use: the saved choice on a Mac with `showsChoice`, else the on-device provider's.
-    public var chosenKind: LanguageProviderKind {
-        showsChoice ? Self.kind(settings.languageProvider, onDevice: onDevice.kind) : onDevice.kind
+    // MARK: Rows
+
+    /// This device's rows: Apple's (none on a device that can't run it), then the local source's, in its order. Each
+    /// carries the provider kind and model id it writes in a summary's `by` (the identity "retry once by another model"
+    /// compares, D15): a model server's row writes the model of its key (`SummaryJobs.byModel`), so the identity is that
+    /// string too.
+    ///
+    /// Apple's row: available or `unsupportedLanguage` → ready; Apple Intelligence off → `a`; the model not ready → `p`;
+    /// `deviceNotEligible` → no row; anything else → `u`. The fake provider gives the key `apple` with its own kind and
+    /// model id, so fake runs compare like real ones.
+    public func ownRows() -> [ModelReporter.OwnRow] {
+        var rows: [ModelReporter.OwnRow] = []
+        let availability = onDevice.availability()
+        if let status = Self.appleStatus(availability) {
+            rows.append(ModelReporter.OwnRow(key: .apple, status: status, provider: onDevice.kind.rawValue,
+                                             model: onDeviceModelID(availability)))
+        }
+        for row in local?.rows ?? [] {
+            guard case .local = row.key else { continue }
+            rows.append(ModelReporter.OwnRow(key: row.key, status: row.status,
+                                             provider: LanguageProviderKind.localServer.rawValue,
+                                             model: row.key.model, contextSize: row.contextSize,
+                                             supportsTools: row.supportsTools))
+        }
+        return rows
     }
 
-    /// The provider in use (`chosenKind`).
-    public var current: any LanguageProviding { provider(for: chosenKind) }
-
-    /// The provider of a kind; `apple` and `fake` are the on-device provider.
-    public func provider(for kind: LanguageProviderKind) -> any LanguageProviding {
-        switch kind {
-        case .localServer: localServer
-        case .remoteAPI: remoteAPI
-        case .apple, .fake: onDevice
+    /// The provider of one of this device's rows: Apple's (or the fake) for `apple`, the local source's for a local
+    /// key; nil for any other key, or a local key the source does not have.
+    public func provider(for key: ModelKey) -> (any LanguageProviding)? {
+        switch key {
+        case .apple: onDevice
+        case .local: local?.provider(for: key)
+        case .hosted, .unknown: nil
         }
     }
 
-    /// Called on the main actor after every availability change of the on-device provider.
+    /// Apple's row status for an availability (blueprint §5 "Apple row mapping"); nil: no row.
+    public nonisolated static func appleStatus(_ availability: LanguageAvailability) -> RowStatus? {
+        switch availability {
+        case .available, .unavailable(.unsupportedLanguage): .ready
+        case .unavailable(.appleIntelligenceOff): .aiOff
+        case .unavailable(.modelNotReady): .preparing
+        case .unavailable(.deviceNotEligible): nil
+        case .unavailable: .unavailable
+        }
+    }
+
+    /// The model id Apple's provider names, read from a generator only when the availability changed since the last
+    /// read (a generator is not made for every status read). The last id read is kept while the model is unavailable.
+    private func onDeviceModelID(_ availability: LanguageAvailability) -> String? {
+        if let cached = onDeviceModel, cached.availability == availability { return cached.id }
+        let id = availability.isAvailable ? ((try? onDevice.generator())?.info.modelID ?? onDeviceModel?.id)
+            : onDeviceModel?.id
+        onDeviceModel = (availability, id)
+        return id
+    }
+
+    // MARK: Observers
+
+    /// Called on the main actor after every availability change of a provider.
     public func addAvailabilityObserver(_ observer: @escaping @MainActor () -> Void) {
         observers.append(observer)
     }
@@ -98,13 +125,5 @@ public final class LanguageProviders {
     private func availabilityChanged() {
         availabilityRevision += 1
         for observer in observers { observer() }
-    }
-
-    /// A saved `apple` (or `fake`) means the on-device provider, whatever its kind.
-    private static func kind(_ saved: LanguageProviderKind, onDevice: LanguageProviderKind) -> LanguageProviderKind {
-        switch saved {
-        case .localServer, .remoteAPI: saved
-        case .apple, .fake: onDevice
-        }
     }
 }

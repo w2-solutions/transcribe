@@ -19,6 +19,9 @@ struct ChatPanel: View {
     var onDone: (() -> Void)? = nil
     /// The Mac's "Open Settings" when the chosen model is not set up. Nil: not offered.
     var onOpenSettings: (() -> Void)? = nil
+    /// New Chat (D18): the transcript replaces this chat with a new one, with the model the list picks now. Nil (a
+    /// shared copy, which always uses Apple's model): New Chat clears this chat.
+    var onNewChat: (() -> Void)? = nil
     /// What an answer's text shows as (O2: times that play are links).
     var answerText: (String) -> AttributedString = { AttributedString($0) }
     /// A time in an answer was chosen (O2): play the recording from there, in seconds.
@@ -42,9 +45,15 @@ struct ChatPanel: View {
             switch chat.availability {
             case .available:
                 messages
-                inputBar
+                if chat.rowRemoved { rowRemovedLine } else { inputBar }
+            case .unavailable where chat.rowRemoved:
+                unavailable(SummaryCopy.chatRowRemoved, settings: nil)
             case .unavailable(let reason):
-                unavailable(copy.chatUnavailable(reason), settings: reason == .notSetUp ? onOpenSettings : nil)
+                // Apple Intelligence's own reasons while this device lists only Apple's model; otherwise the list is
+                // where to look ("Chat needs a model that's ready on this Mac. Check Settings → Summaries.").
+                let onlyApple = env.ranking?.ownRowsAreOnlyApple ?? true
+                unavailable(copy.chatUnavailable(reason, onlyApple: onlyApple),
+                            settings: reason == .notSetUp || !onlyApple ? onOpenSettings : nil)
             case .noText:
                 unavailable(SummaryCopy.noText, settings: nil)
             }
@@ -53,7 +62,8 @@ struct ChatPanel: View {
         .screenBackground()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Chat.panel)
-        .task { await chat.prepare() }
+        // A new chat (New Chat, or an empty chat picking its model again) prepares too.
+        .task(id: ObjectIdentifier(chat)) { await chat.prepare() }
         // Apple Intelligence turned on or off, or the model became ready, while the panel shows.
         .onChange(of: env.providers?.availabilityRevision) { chat.refreshAvailability() }
         // VoiceOver hears a finished answer once (the streaming text itself only updates frequently).
@@ -85,7 +95,7 @@ struct ChatPanel: View {
             }
             Button {
                 draft = ""
-                chat.reset()
+                if let onNewChat { onNewChat() } else { chat.reset() }
             } label: {
                 Label(copy.newChat, systemImage: "square.and.pencil")
                     .labelStyle(.iconOnly)
@@ -95,7 +105,8 @@ struct ChatPanel: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(chat.messages.isEmpty)
+            // D18: also while the chat can't run (its model unavailable or its row removed), to pick another model.
+            .disabled(onNewChat == nil ? chat.messages.isEmpty : !chat.offersNewChat)
             .help(copy.newChat)
             .accessibilityLabel(copy.newChat)
             .accessibilityIdentifier(AX.Chat.newChat)
@@ -253,6 +264,18 @@ struct ChatPanel: View {
         let result = TextInsertion.insert("\n", into: draft, replacing: range)
         draft = result.text
         draftSelection = TextSelection(insertionPoint: result.caret)
+    }
+
+    /// D18: the pinned row was removed from the list after the chat began; its messages stay, nothing more is sent.
+    private var rowRemovedLine: some View {
+        Text(SummaryCopy.chatRowRemoved)
+            .font(DS.Typo.subheadline)
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .accessibilityIdentifier(AX.Chat.rowRemoved)
     }
 
     // MARK: Unavailable

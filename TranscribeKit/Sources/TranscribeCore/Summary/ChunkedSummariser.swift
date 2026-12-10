@@ -70,13 +70,18 @@ public struct ChunkedSummariser: Sendable {
     private let generator: any TextGenerating
     private let gate: Gate
     private let wait: Wait
+    /// The user's summary instructions (D25), nil for the default. The draft and the labelled text always carry the
+    /// guidance (this or the default); the notes and the combine carry it only when it is custom. Never log it.
+    private let guidance: String?
 
     /// - Parameters:
+    ///   - guidance: the user's summary instructions, nil for the default (`SummaryPrompts.customGuidance` cleans it).
     ///   - gate: runs before every model call (the jobs wait or stop there while the device is busy).
     ///   - wait: sleeps before the retry after `timeout` or `busy` (tests pass one that returns at once).
-    public init(generator: any TextGenerating, gate: @escaping Gate = {},
+    public init(generator: any TextGenerating, guidance: String? = nil, gate: @escaping Gate = {},
                 wait: @escaping Wait = { try await Task.sleep(for: $0) }) {
         self.generator = generator; self.gate = gate; self.wait = wait
+        self.guidance = SummaryPrompts.customGuidance(guidance)
     }
 
     /// Summarises `input`. `seed` is the job's seed (`SummaryPrompts.seed(fromInputsHash:)`).
@@ -169,7 +174,7 @@ public struct ChunkedSummariser: Sendable {
         progress(.preparing)
         // I: the longer (softened) notes instructions, so the softened retry fits the same chunks.
         let notesInstructions = try await instructionTokens(
-            SummaryPrompts.notesInstructions(language: run.language, softened: true), &run)
+            SummaryPrompts.notesInstructions(language: run.language, softened: true, guidance: guidance), &run)
         let budget = TokenBudget(contextSize: run.info.contextSize, instructionTokens: notesInstructions)
         guard budget.isUsable else {
             throw LanguageError.contextExceeded(limit: run.info.contextSize, used: notesInstructions)
@@ -216,11 +221,14 @@ public struct ChunkedSummariser: Sendable {
                           _ run: inout Run) async throws -> [String] {
         let text = TranscriptChunker.render(lines)
         let language = run.language
+        let guidance = guidance
         let outcome: CallOutcome
         do {
             outcome = try await call(
                 purpose: .notes,
-                instructions: { SummaryPrompts.notesInstructions(language: language, softened: $0) },
+                instructions: {
+                    SummaryPrompts.notesInstructions(language: language, softened: $0, guidance: guidance)
+                },
                 prompt: SummaryPrompts.notesPrompt(text),
                 maxResponseTokens: TokenBudget(contextSize: run.info.contextSize, instructionTokens: 0).responseTokens,
                 startSoftened: softened, &run)
@@ -296,7 +304,7 @@ public struct ChunkedSummariser: Sendable {
     /// with its notes, so refusals are never repeated level after level; the finish decides whether they fit.
     private func reduce(_ start: [String], _ run: inout Run) async throws -> [String] {
         let instructions = try await instructionTokens(
-            SummaryPrompts.combineInstructions(language: run.language, softened: true), &run)
+            SummaryPrompts.combineInstructions(language: run.language, softened: true, guidance: guidance), &run)
         let budget = TokenBudget(contextSize: run.info.contextSize, instructionTokens: instructions).chunkBudget
         var notes = start
         var depth = 0
@@ -348,9 +356,12 @@ public struct ChunkedSummariser: Sendable {
     private func combine(_ batch: [String], softened: Bool, _ run: inout Run) async throws -> [String] {
         guard batch.count > 1 else { return batch }
         let language = run.language
+        let guidance = guidance
         let outcome = try await call(
             purpose: .combine,
-            instructions: { SummaryPrompts.combineInstructions(language: language, softened: $0) },
+            instructions: {
+                SummaryPrompts.combineInstructions(language: language, softened: $0, guidance: guidance)
+            },
             prompt: SummaryPrompts.combinePrompt(batch),
             maxResponseTokens: TokenBudget(contextSize: run.info.contextSize, instructionTokens: 0).responseTokens,
             startSoftened: softened, &run)
@@ -376,16 +387,17 @@ public struct ChunkedSummariser: Sendable {
 
     /// How many tokens the draft and the labelled text may answer with for these notes:
     /// `SummaryPrompts.finishResponseTokens`, or less when the prompt leaves less room (C − I − prompt − S, with I
-    /// the longer of the two finish instructions); nil when that is under `minimumFinishResponse`.
+    /// the longer of the two finish instructions as they are sent, guidance included, so a longer guidance leaves
+    /// less room); nil when that is under `minimumFinishResponse`.
     private func finishResponseTokens(_ notes: [String], _ run: inout Run) async throws -> Int? {
         let language = run.language
         let guided = run.info.supportsGuidedGeneration
         var instructions = try await instructionTokens(
-            SummaryPrompts.labelledInstructions(language: language, softened: true), &run)
+            SummaryPrompts.labelledInstructions(language: language, softened: true, guidance: guidance), &run)
         var prompt = try await count(SummaryPrompts.labelledPrompt(notes))
         if guided {
             instructions = max(instructions, try await instructionTokens(
-                SummaryPrompts.draftInstructions(language: language), &run))
+                SummaryPrompts.draftInstructions(language: language, guidance: guidance), &run))
             if SummaryPrompts.draftPrompt(notes) != SummaryPrompts.labelledPrompt(notes) {
                 prompt = max(prompt, try await count(SummaryPrompts.draftPrompt(notes)))
             }
@@ -400,6 +412,7 @@ public struct ChunkedSummariser: Sendable {
     private func finish(_ notes: [String], speakerNames: [String], responseTokens: Int,
                         _ run: inout Run) async throws -> (SummaryDraftValue, RecordingSummary.Method) {
         let language = run.language
+        let guidance = guidance
         if run.info.supportsGuidedGeneration,
            let draft = try await structuredDraft(notes, speakerNames: speakerNames, responseTokens: responseTokens,
                                                  &run) {
@@ -407,7 +420,7 @@ public struct ChunkedSummariser: Sendable {
         }
         let outcome = try await call(
             purpose: .labelledText,
-            instructions: { SummaryPrompts.labelledInstructions(language: language, softened: $0) },
+            instructions: { SummaryPrompts.labelledInstructions(language: language, softened: $0, guidance: guidance) },
             prompt: SummaryPrompts.labelledPrompt(notes), maxResponseTokens: responseTokens,
             startSoftened: false, &run)
         switch outcome {
@@ -430,7 +443,7 @@ public struct ChunkedSummariser: Sendable {
     private func structuredDraft(_ notes: [String], speakerNames: [String], responseTokens: Int,
                                  _ run: inout Run) async throws -> SummaryDraftValue? {
         let request = GenerationRequest(
-            purpose: .draft, instructions: SummaryPrompts.draftInstructions(language: run.language),
+            purpose: .draft, instructions: SummaryPrompts.draftInstructions(language: run.language, guidance: guidance),
             prompt: SummaryPrompts.draftPrompt(notes), maxResponseTokens: responseTokens,
             temperature: SummaryPrompts.temperature, sampling: SummaryPrompts.sampling(seed: run.nextSeed()))
         var waited = false

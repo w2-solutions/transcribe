@@ -149,12 +149,13 @@ extension SyncSuites {
             defer { l.cleanup() }
             #expect(l.setup.startsOn)
             let mac = DeviceInfo(id: Seeds.ID.macDevice, platform: .mac, activeAt: Seeds.Dates.d.addingTimeInterval(-2 * 3600))
-            #expect(try l.store.summaryWait(here: .unsupported, syncOn: true) == .waiting(mac), "before the first fetch")
+            #expect(try l.store.otherDeviceWait(syncOn: true) == .notOpen(mac, model: "Apple's model"),
+                    "before the first fetch")
             let cloud = await l.cloudRecords()
             #expect(cloud.keys.sorted() == [SyncRecordID(type: .device, entityID: Seeds.ID.macDevice).recordName])
             await l.sync.start()
             #expect(l.sync.status == .idle(lastSync: Seeds.Dates.d))
-            #expect(try l.store.summaryWait(here: .unsupported, syncOn: true) == .waiting(mac), "after it")
+            #expect(try l.store.otherDeviceWait(syncOn: true) == .notOpen(mac, model: "Apple's model"), "after it")
             let row = try #require(try l.store.deviceRow(Seeds.ID.macDevice))
             #expect(row.activeAt == mac.activeAt && row.summarizerRaw == "ready")
             // This iPhone's own library went up; the Mac's record was never sent back.
@@ -183,7 +184,9 @@ extension SyncSuites {
                 #expect(try l.store.recording(id).storedSummary == .none)
             }
             let mac = DeviceInfo(id: Seeds.ID.macDevice, platform: .mac, activeAt: Seeds.Dates.d.addingTimeInterval(-5 * 60))
-            #expect(try l.store.summaryWait(here: .unsupported, syncOn: true) == .making(mac))
+            let wait = try l.store.otherDeviceWait(syncOn: true)
+            #expect(wait == .elsewhere(mac, model: "Apple's model", until: mac.activeAt.addingTimeInterval(SummaryPolicy.freshFor)),
+                    "\(wait)")
         }
 
         @Test func massDeleteHoldsTheDeletesThenRestores() async throws {

@@ -1,0 +1,383 @@
+DEFINE SCHEMA
+
+    RECORD TYPE AudioFile (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE QUERYABLE,
+        audio           ASSET,
+        bytes           ENCRYPTED INT64,
+        duration        ENCRYPTED DOUBLE,
+        format          ENCRYPTED STRING,
+        sha256          ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Device (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        activeAt        ENCRYPTED INT64,
+        appVersion      ENCRYPTED STRING,
+        choices         ENCRYPTED BYTES,
+        createdAt       ENCRYPTED INT64,
+        kind            ENCRYPTED STRING,
+        models          ENCRYPTED BYTES,
+        summarizer      ENCRYPTED STRING,
+        summaryModel    ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE DictationWord (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        aliasLearnedAt  LIST<ENCRYPTED DOUBLE>,
+        aliases         LIST<ENCRYPTED STRING>,
+        createdAt       ENCRYPTED INT64,
+        editedAt        ENCRYPTED INT64,
+        key             ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        text            ENCRYPTED STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Folder (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        createdAt       ENCRYPTED INT64,
+        name            ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE ReceivedSummary (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        madeAt          ENCRYPTED INT64,
+        ownerKey        ENCRYPTED STRING,
+        recordingID     ENCRYPTED STRING,
+        summary         ENCRYPTED BYTES,
+        sv              INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Recording (
+        "___createTime"   TIMESTAMP,
+        "___createdBy"    REFERENCE,
+        "___etag"         STRING,
+        "___modTime"      TIMESTAMP,
+        "___modifiedBy"   REFERENCE,
+        "___recordID"     REFERENCE,
+        asrModelID        ENCRYPTED STRING,
+        captureChannel    ENCRYPTED STRING,
+        captureDetail     ENCRYPTED STRING,
+        createdAt         ENCRYPTED INT64,
+        duration          ENCRYPTED DOUBLE,
+        embeddingModelKey ENCRYPTED STRING,
+        folderID          ENCRYPTED STRING,
+        isFavourite       ENCRYPTED INT64,
+        language          ENCRYPTED STRING,
+        marks             LIST<ENCRYPTED DOUBLE>,
+        noSpeech          ENCRYPTED INT64,
+        peaks             ENCRYPTED BYTES,
+        source            ENCRYPTED STRING,
+        summary           ENCRYPTED BYTES,
+        sv                INT64 QUERYABLE SORTABLE,
+        tagIDs            LIST<ENCRYPTED STRING>,
+        title             ENCRYPTED STRING,
+        transcript        ASSET,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE RecordingAudio (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        bytes           ENCRYPTED INT64,
+        duration        ENCRYPTED DOUBLE,
+        format          ENCRYPTED STRING,
+        sha256          ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE ShareInfo (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        contentHash     ENCRYPTED STRING,
+        pv              ENCRYPTED INT64,
+        senderName      ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        writer          ENCRYPTED STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE SharePerson (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        createdAt       ENCRYPTED INT64,
+        label           ENCRYPTED STRING,
+        senderName      ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE ShareRule (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        createdAt       ENCRYPTED INT64,
+        level           ENCRYPTED STRING,
+        personID        ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        tagNameKey      ENCRYPTED STRING,
+        targetID        ENCRYPTED STRING,
+        targetKind      ENCRYPTED STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE SharedAudio (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        audio           ASSET,
+        bytes           ENCRYPTED INT64,
+        contentHash     ENCRYPTED STRING,
+        duration        ENCRYPTED DOUBLE,
+        format          ENCRYPTED STRING,
+        pv              ENCRYPTED INT64,
+        sha256          ENCRYPTED STRING,
+        sv              INT64 QUERYABLE SORTABLE,
+        url             ENCRYPTED STRING,
+        writer          ENCRYPTED STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE SharedRecording (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        contentHash     ENCRYPTED STRING,
+        createdAt       ENCRYPTED INT64,
+        duration        ENCRYPTED DOUBLE,
+        language        ENCRYPTED STRING,
+        level           ENCRYPTED STRING,
+        pv              ENCRYPTED INT64,
+        speakers        ENCRYPTED STRING,
+        summary         ENCRYPTED BYTES,
+        sv              INT64 QUERYABLE SORTABLE,
+        title           ENCRYPTED STRING,
+        transcript      ASSET,
+        writer          ENCRYPTED STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Speaker (
+        "___createTime"    TIMESTAMP,
+        "___createdBy"     REFERENCE,
+        "___etag"          STRING,
+        "___modTime"       TIMESTAMP,
+        "___modifiedBy"    REFERENCE,
+        "___recordID"      REFERENCE,
+        captureSource      ENCRYPTED STRING,
+        cleanSeconds       ENCRYPTED DOUBLE,
+        colourSlot         ENCRYPTED INT64,
+        embeddingModelKey  ENCRYPTED STRING,
+        key                ENCRYPTED STRING,
+        label              ENCRYPTED STRING,
+        matchMargin        ENCRYPTED DOUBLE,
+        matchScore         ENCRYPTED DOUBLE,
+        nameSnapshot       ENCRYPTED STRING,
+        ordinal            ENCRYPTED INT64,
+        profileID          ENCRYPTED STRING,
+        recordingID        ENCRYPTED STRING,
+        rejectedProfileIDs LIST<ENCRYPTED STRING>,
+        suggestedProfileID ENCRYPTED STRING,
+        sv                 INT64 QUERYABLE SORTABLE,
+        totalSeconds       ENCRYPTED DOUBLE,
+        turnCount          ENCRYPTED INT64,
+        vector             ENCRYPTED BYTES,
+        vectorCoherence    ENCRYPTED DOUBLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE Users (
+        "___createTime" TIMESTAMP,
+        "___createdBy"  REFERENCE,
+        "___etag"       STRING,
+        "___modTime"    TIMESTAMP,
+        "___modifiedBy" REFERENCE,
+        "___recordID"   REFERENCE,
+        roles           LIST<INT64>,
+        GRANT WRITE TO "_creator",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE VoiceGroupLabel (
+        "___createTime"   TIMESTAMP,
+        "___createdBy"    REFERENCE,
+        "___etag"         STRING,
+        "___modTime"      TIMESTAMP,
+        "___modifiedBy"   REFERENCE,
+        "___recordID"     REFERENCE,
+        anchor            ENCRYPTED BYTES,
+        anchorDimension   ENCRYPTED INT64,
+        captureChannel    ENCRYPTED STRING,
+        createdAt         ENCRYPTED INT64,
+        editedAt          ENCRYPTED INT64,
+        embeddingModelKey ENCRYPTED STRING,
+        profileID         ENCRYPTED STRING,
+        sv                INT64 QUERYABLE SORTABLE,
+        text              ENCRYPTED STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE VoiceNegative (
+        "___createTime"   TIMESTAMP,
+        "___createdBy"    REFERENCE,
+        "___etag"         STRING,
+        "___modTime"      TIMESTAMP,
+        "___modifiedBy"   REFERENCE,
+        "___recordID"     REFERENCE,
+        addedAt           ENCRYPTED INT64,
+        captureChannel    ENCRYPTED STRING,
+        captureInput      ENCRYPTED STRING,
+        embeddingModelKey ENCRYPTED STRING,
+        profileID         ENCRYPTED STRING,
+        sourceRecordingID ENCRYPTED STRING,
+        sourceSpeakerID   ENCRYPTED STRING,
+        speechSeconds     ENCRYPTED DOUBLE,
+        sv                INT64 QUERYABLE SORTABLE,
+        vector            ENCRYPTED BYTES,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE VoiceProfile (
+        "___createTime"   TIMESTAMP,
+        "___createdBy"    REFERENCE,
+        "___etag"         STRING,
+        "___modTime"      TIMESTAMP,
+        "___modifiedBy"   REFERENCE,
+        "___recordID"     REFERENCE,
+        autoLabel         ENCRYPTED INT64,
+        colourSlot        ENCRYPTED INT64,
+        createdAt         ENCRYPTED INT64,
+        embeddingModelKey ENCRYPTED STRING,
+        isMe              ENCRYPTED INT64,
+        name              ENCRYPTED STRING,
+        namedAt           ENCRYPTED INT64,
+        sv                INT64 QUERYABLE SORTABLE,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE VoiceSample (
+        "___createTime"   TIMESTAMP,
+        "___createdBy"    REFERENCE,
+        "___etag"         STRING,
+        "___modTime"      TIMESTAMP,
+        "___modifiedBy"   REFERENCE,
+        "___recordID"     REFERENCE,
+        addedAt           ENCRYPTED INT64,
+        captureChannel    ENCRYPTED STRING,
+        captureInput      ENCRYPTED STRING,
+        clipEnd           ENCRYPTED DOUBLE,
+        clipStart         ENCRYPTED DOUBLE,
+        embeddingModelKey ENCRYPTED STRING,
+        origin            ENCRYPTED STRING,
+        profileID         ENCRYPTED STRING,
+        quote             ENCRYPTED STRING,
+        sourceRecordingID ENCRYPTED STRING,
+        sourceSpeakerID   ENCRYPTED STRING,
+        speechSeconds     ENCRYPTED DOUBLE,
+        sv                INT64 QUERYABLE SORTABLE,
+        vector            ENCRYPTED BYTES,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );
+
+    RECORD TYPE "cloudkit.share" (
+        "___createTime"               TIMESTAMP,
+        "___createdBy"                REFERENCE,
+        "___etag"                     STRING,
+        "___modTime"                  TIMESTAMP,
+        "___modifiedBy"               REFERENCE,
+        "___recordID"                 REFERENCE,
+        "cloudkit.thumbnailImageData" BYTES,
+        "cloudkit.title"              STRING,
+        "cloudkit.type"               STRING,
+        GRANT WRITE TO "_creator",
+        GRANT CREATE TO "_icloud",
+        GRANT READ TO "_world"
+    );

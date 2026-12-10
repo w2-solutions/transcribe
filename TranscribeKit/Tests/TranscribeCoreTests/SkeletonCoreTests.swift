@@ -324,10 +324,10 @@ struct LaunchConfigTests {
     }
 
     /// The summaries hooks (M09): `TRANSCRIBE_LLM` and `TRANSCRIBE_LLM_CONTEXT` read only with the fake engine or
-    /// `-uiTesting`; `-showModelProviders` too, in DEBUG builds.
+    /// `-uiTesting`. The model list shows on every build (M5): `-showModelProviders` is gone, and turns nothing on.
     @Test func languageModelHooks() {
         let defaults = LaunchConfig(arguments: [], environment: [:])
-        #expect(defaults.llm == nil && defaults.llmContext == nil && !defaults.showModelProviders)
+        #expect(defaults.llm == nil && defaults.llmContext == nil && defaults.serverApps == nil)
         #expect(LaunchConfig.envLLM == "TRANSCRIBE_LLM" && LaunchConfig.envLLMContext == "TRANSCRIBE_LLM_CONTEXT")
         let env = ["TRANSCRIBE_LLM": "ineligible", "TRANSCRIBE_LLM_CONTEXT": "8192"]
         let real = LaunchConfig(arguments: [], environment: env)
@@ -352,14 +352,28 @@ struct LaunchConfigTests {
             #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_LLM_CONTEXT": bad]).llmContext == nil,
                     "\(bad)")
         }
-        #expect(!LaunchConfig(arguments: ["-showModelProviders"], environment: [:]).showModelProviders,
-                "never with the real engine")
-        for args in [["-useFakeEngine"], ["-uiTesting"]] {
-            #expect(LaunchConfig(arguments: args + ["-showModelProviders"], environment: [:]).showModelProviders,
-                    "a DEBUG test run: \(args)")
-            #expect(!LaunchConfig(arguments: args, environment: [:]).showModelProviders)
+        // The old gate is read by nothing: a run with it is a run without it.
+        for args in [[], ["-useFakeEngine"], ["-uiTesting"]] {
+            let with = LaunchConfig(arguments: args + ["-showModelProviders"], environment: [:])
+            let without = LaunchConfig(arguments: args, environment: [:])
+            #expect(with.useFakeEngine == without.useFakeEngine && with.uiTesting == without.uiTesting
+                    && with.llm == without.llm && with.serverApps == without.serverApps, "\(args)")
         }
-        #expect(LaunchConfig.argShowModelProviders == "-showModelProviders")
+    }
+
+    /// `TRANSCRIBE_SERVER_APPS` (M5): the server apps a fake run's opener calls installed, read only with the fake engine
+    /// or `-uiTesting`.
+    @Test func serverAppsHook() {
+        #expect(LaunchConfig.envServerApps == "TRANSCRIBE_SERVER_APPS")
+        let env = [LaunchConfig.envServerApps: " Ollama , lmstudio "]
+        #expect(LaunchConfig(arguments: [], environment: env).serverApps == nil, "never with the real engine")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            #expect(LaunchConfig(arguments: args, environment: env).serverApps == [.ollama, .lmstudio], "\(args)")
+        }
+        #expect(LaunchConfig.parseServerApps("ollama,nope") == [.ollama])
+        for bad in [nil, "", "nope", " , "] as [String?] {
+            #expect(LaunchConfig.parseServerApps(bad) == nil, "\(String(describing: bad))")
+        }
     }
 
     @Test func mcpTestPortValidated() {

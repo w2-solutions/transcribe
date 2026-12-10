@@ -41,28 +41,55 @@ public struct SummarySectionModel: Equatable, Sendable {
     /// "ready" with a summary and nothing else to say; else the status's slug. The section's accessibility value.
     public var slug: String
     public var status: Status?
-    /// The header is a button that expands the summary: it has a list, it is partial, or its overview is longer than
-    /// `collapsedOverviewLimit` characters. A summary that cannot expand shows whole from the start (`showsWhole`).
+    /// The summary has a list to show (a key point, a decision or an action item): collapsed, Show more opens it. The
+    /// view also expands when the overview is cut at three lines, as measured at its width (until then it draws the
+    /// overview at three lines with no Show more, so the text never jumps).
     public var canExpand: Bool
-    /// "Made on this Mac. Check important details in the transcript." (at the end of the whole summary).
+    /// The provenance as a sentence, "Made by qwen3:14b on this Mac." (VoiceOver's label of the provenance line).
     public var madeOn: String?
-    /// "Part of this conversation couldn't be summarised." (at the end of the whole summary).
+    /// The provenance line, shown with every ready summary, collapsed too: "qwen3:14b · this Mac" (Liam, 2026-12-11).
+    public var provenance: String?
+    /// "Part of this conversation couldn't be summarised." (in the footer, collapsed too).
     public var showsPartialNote: Bool
+    /// Try Again on the status line asks for this row again: the line says the model chosen with "Summarise again
+    /// with" was not ready (`SummaryPinMiss`). nil: Try Again uses the list, as before.
+    public var retryRow: RowRef?
 
     public init(summary: RecordingSummary? = nil, slug: String, status: Status? = nil, canExpand: Bool = false,
-                madeOn: String? = nil, showsPartialNote: Bool = false) {
+                madeOn: String? = nil, provenance: String? = nil, showsPartialNote: Bool = false,
+                retryRow: RowRef? = nil) {
         self.summary = summary; self.slug = slug; self.status = status; self.canExpand = canExpand
-        self.madeOn = madeOn; self.showsPartialNote = showsPartialNote
+        self.madeOn = madeOn; self.provenance = provenance; self.showsPartialNote = showsPartialNote
+        self.retryRow = retryRow
     }
 
-    /// An overview longer than this can be expanded even without a list (collapsed, it shows three lines).
-    public static let collapsedOverviewLimit = 240
+    /// Whether the summary shows whole (the overview with no line limit, the lists and the footer's "Check important
+    /// details" line): when it is expanded, or when there is nothing to expand (no list, and the overview fits in its
+    /// three lines), so an overview is never cut with no way to read the rest (M14 review) and no Show more shows
+    /// that would open nothing.
+    public func showsWhole(expanded: Bool, overviewCut: Bool = false) -> Bool {
+        expanded || !(canExpand || overviewCut)
+    }
 
-    /// Whether the summary shows whole (the overview with no line limit, the lists, the partial note and `madeOn`):
-    /// when it is expanded, or when it has nothing to expand, so a short overview is never cut at three lines with no
-    /// way to read the rest (an iPhone line holds about 45 characters of `cardBody`, fewer at larger sizes) and its
-    /// provenance never disappears (M14 review).
-    public func showsWhole(expanded: Bool) -> Bool { expanded || !canExpand }
+    /// What Show more opens, beside it: "4 key points · 1 decision · 2 action items" (nil: only the overview).
+    public var hiddenParts: String? {
+        guard let summary else { return nil }
+        let c = Self.counts(summary)
+        return SummaryCopy.hiddenParts(keyPoints: c.keyPoints, decisions: c.decisions, actionItems: c.actionItems)
+    }
+
+    /// The same for VoiceOver: "Shows 4 key points, 1 decision and 2 action items."
+    public var hiddenPartsSpoken: String? {
+        guard let summary else { return nil }
+        let c = Self.counts(summary)
+        return SummaryCopy.hiddenPartsSpoken(keyPoints: c.keyPoints, decisions: c.decisions, actionItems: c.actionItems)
+    }
+
+    /// The items the section draws: blank ones are left out, as the view leaves them out.
+    static func counts(_ s: RecordingSummary) -> (keyPoints: Int, decisions: Int, actionItems: Int) {
+        func shown(_ items: [String]) -> Int { items.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count }
+        return (shown(s.keyPoints), shown(s.decisions), shown(s.actionItems.map(\.text)))
+    }
 
     /// - Parameters:
     ///   - status: `SummaryJobs.status(of:)` (or `viewStatus(of:)`).
@@ -71,10 +98,43 @@ public struct SummarySectionModel: Equatable, Sendable {
     ///   - askedDeclined: Summarise Again by hand that this device's model declined over a ready summary
     ///     (`SummaryJobs.askedDeclined`): the summary stays and the declined line shows under it, only while the ready
     ///     summary shown is the one it was declined over (same provenance); under any later summary it is ignored.
+    ///   - pinMiss: "Summarise again with" a model that was not ready (`SummaryJobs.pinMissed`): the line names the
+    ///     model, with Try Again for that model (`retryRow`), only while the summary on screen is the one it was asked
+    ///     over (none, or the same provenance) and nothing is making it now.
+    ///   - lastPin: the model the last request by hand chose (`SummaryJobs.lastPinned`): Try again on a failure or a
+    ///     decline asks for it again (`retryRow`), so a chosen model that failed is never swapped for the list's top.
     ///   - now: the app's clock, for "last active 2 hours ago".
     public static func make(status: SummaryStatus, copy: DeviceCopy, selfDeviceID: UUID?, now: Date,
-                            askedDeclined: SummaryAskedDecline? = nil,
-                            locale: Locale = .current) -> SummarySectionModel? {
+                            askedDeclined: SummaryAskedDecline? = nil, pinMiss: SummaryPinMiss? = nil,
+                            lastPin: RowRef? = nil, locale: Locale = .current) -> SummarySectionModel? {
+        guard var model = base(status: status, copy: copy, selfDeviceID: selfDeviceID, now: now,
+                               askedDeclined: askedDeclined, locale: locale) else { return nil }
+        if let lastPin, model.status?.action == .tryAgain {
+            switch status {
+            case .failed, .declined: model.retryRow = lastPin
+            default: break
+            }
+        }
+        guard let pinMiss else { return model }
+        let line = Status(text: SummaryCopy.pinNotReady(pinMiss.model), slug: "pinNotReady", action: .tryAgain)
+        switch status {
+        case .ready(let summary, let update):
+            if case .updating = update { return model }
+            guard pinMiss.over == summary.by else { return model }
+        case .declined, .held, .failed, .elsewhere, .notHere, .off:
+            guard pinMiss.over == nil else { return model }
+        case .none, .tooShort, .newer, .unreadable, .making:
+            return model
+        }
+        model.status = line
+        model.slug = line.slug
+        model.retryRow = pinMiss.row
+        return model
+    }
+
+    /// `make` without the pin's line.
+    private static func base(status: SummaryStatus, copy: DeviceCopy, selfDeviceID: UUID?, now: Date,
+                             askedDeclined: SummaryAskedDecline?, locale: Locale) -> SummarySectionModel? {
         let words = SummaryCopy(platform: copy.platform)
         func line(_ text: String, _ slug: String, progress: Bool = false, action: Action? = nil) -> SummarySectionModel {
             SummarySectionModel(slug: slug, status: Status(text: text, slug: slug, progress: progress, action: action))
@@ -89,9 +149,12 @@ public struct SummarySectionModel: Equatable, Sendable {
         case .unreadable:
             return line(SummaryCopy.unreadable, "unreadable")
         case .ready(let summary, let update):
+            let by = summary.by, made = DeviceCopy.madeByModel(by)
             var model = SummarySectionModel(
                 summary: summary, slug: "ready", canExpand: Self.canExpand(summary),
-                madeOn: copy.summaryMadeOn(device: summary.by.device, channel: summary.by.channel, selfDeviceID: selfDeviceID),
+                madeOn: copy.summaryMadeBy(device: by.device, channel: by.channel, selfDeviceID: selfDeviceID, model: made),
+                provenance: copy.summaryProvenance(device: by.device, channel: by.channel, selfDeviceID: selfDeviceID,
+                                                   model: made),
                 showsPartialNote: summary.partial == true)
             switch update {
             case .updating:
@@ -125,12 +188,11 @@ public struct SummarySectionModel: Equatable, Sendable {
         }
     }
 
-    /// Any key point, decision or action item, a partial summary (its note sits at the end), or an overview over
-    /// `collapsedOverviewLimit` characters.
+    /// Any key point, decision or action item that is not blank. The partial note shows collapsed too (in the
+    /// footer), so it no longer makes a summary expand; a long overview expands through the view's measure.
     public static func canExpand(_ summary: RecordingSummary) -> Bool {
-        !summary.keyPoints.isEmpty || !summary.decisions.isEmpty || !summary.actionItems.isEmpty
-            || summary.partial == true
-            || summary.overview.trimmingCharacters(in: .whitespacesAndNewlines).count > collapsedOverviewLimit
+        let c = counts(summary)
+        return c.keyPoints + c.decisions + c.actionItems > 0
     }
 
     /// Whether ⋯ "Summarise Again" shows (M14): this device's provider is available, the recording is eligible (it has
@@ -152,12 +214,14 @@ public struct SummarySectionModel: Equatable, Sendable {
         switch wait {
         case .here: "hold.inLine"
         case .needsSync: "needsSync"
-        case .making: "making"
-        case .waiting: "waiting"
+        case .elsewhere: "making"
+        case .working: "working"
+        case .waitingHigher: "waitingHigher"
+        case .notOpen: "waiting"
         case .preparingElsewhere: "preparingElsewhere"
         case .aiOffElsewhere: "aiOffElsewhere"
         case .offElsewhere: "offElsewhere"
-        case .noDevice: "noDevice"
+        case .noModel: "noModel"
         }
     }
 

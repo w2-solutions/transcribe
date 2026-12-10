@@ -8,13 +8,14 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV9() {
+    @Test func migrationPlanListsV1ToV10() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 9)
+        #expect(schemas.count == 10)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
                 && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self
-                && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self && schemas[8] == TranscribeSchemaV9.self)
-        #expect(TranscribeMigrationPlan.stages.count == 8)
+                && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self && schemas[8] == TranscribeSchemaV9.self
+                && schemas[9] == TranscribeSchemaV10.self)
+        #expect(TranscribeMigrationPlan.stages.count == 9)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -48,16 +49,21 @@ struct SchemaTests {
         #expect(TranscribeSchemaV9.models.count == 14)
         #expect(Set(TranscribeSchemaV9.models.map { String(describing: $0) })
                 == v4Names.union(["DictationWord", "LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
+        // V10 adds fields to the device list (model providers), no entity.
+        #expect(TranscribeSchemaV10.versionIdentifier == Schema.Version(10, 0, 0))
+        #expect(TranscribeSchemaV10.models.count == 14)
+        #expect(Set(TranscribeSchemaV10.models.map { String(describing: $0) })
+                == Set(TranscribeSchemaV9.models.map { String(describing: $0) }))
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV9.Recording.self && VoiceNegative.self == TranscribeSchemaV9.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV9.SyncRecordState.self)
-        #expect(SyncAccountState.self == TranscribeSchemaV9.SyncAccountState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV9.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV9.VoiceSample.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV9.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV9.VoiceGroupLabel.self)
-        #expect(Folder.self == TranscribeSchemaV9.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV9.Folder.self)
-        #expect(DictationWord.self == TranscribeSchemaV9.DictationWord.self && LibraryDevice.self == TranscribeSchemaV9.LibraryDevice.self)
-        #expect(SharePerson.self == TranscribeSchemaV9.SharePerson.self && ShareRule.self == TranscribeSchemaV9.ShareRule.self)
-        #expect(ReceivedSummary.self == TranscribeSchemaV9.ReceivedSummary.self)
+        #expect(Recording.self == TranscribeSchemaV10.Recording.self && VoiceNegative.self == TranscribeSchemaV10.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV10.SyncRecordState.self)
+        #expect(SyncAccountState.self == TranscribeSchemaV10.SyncAccountState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV10.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV10.VoiceSample.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV10.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV10.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV10.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV10.Folder.self)
+        #expect(DictationWord.self == TranscribeSchemaV10.DictationWord.self && LibraryDevice.self == TranscribeSchemaV10.LibraryDevice.self)
+        #expect(SharePerson.self == TranscribeSchemaV10.SharePerson.self && ShareRule.self == TranscribeSchemaV10.ShareRule.self)
+        #expect(ReceivedSummary.self == TranscribeSchemaV10.ReceivedSummary.self)
     }
 
     /// V8's `summary` is a group of its own made only of an added field, so every recording without a summary (all of
@@ -91,6 +97,38 @@ struct SchemaTests {
         r.summaryData = Data(#"{"status":"ready","v":1}"#.utf8)
         #expect(RecordProjector.fields(.recording(r))["summary"]?.bytesValue == r.summaryData)
         #expect(RecordProjector.hashes(.recording(r))[G.summary] == with[G.summary])
+    }
+
+    /// V10's `models` and `choices` are added fields of the device's one group, so a device row without them (every row
+    /// right after the upgrade, and any record a V9 build wrote) has exactly the hash a V9 build agreed. A value changes
+    /// the group's hash as any field does.
+    @Test func aDeviceWithoutModelsOrChoicesHashesAsBefore() throws {
+        typealias G = SyncSchema.Group
+        #expect(SyncSchema.groups(.device)[G.body] == ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt",
+                                                       "models", "choices"])
+        #expect(SyncSchema.addedFields(.device) == ["models", "choices"])
+        #expect(SyncSchema.groupNames(.device) == [G.body])
+
+        let v9: [String: SyncValue] = ["kind": .string("mac"), "appVersion": .string("0.5.0"), "summarizer": .string("ready"),
+                                       "summaryModel": .string("apple.core3"), "activeAt": .dateMillis(1_000),
+                                       "createdAt": .dateMillis(500), "sv": .int(1)]
+        let before = SyncSchema.hashes(v9, type: .device)
+        #expect(Set(before.keys) == [G.body])
+        #expect(SyncSchema.hashes(v9.merging(["models": .null, "choices": .null]) { $1 }, type: .device) == before)
+        let models = SyncSchema.hashes(v9.merging(["models": .bytes(Data(#"{"v":1}"#.utf8))]) { $1 }, type: .device)
+        let choices = SyncSchema.hashes(v9.merging(["choices": .bytes(Data(#"{"v":1}"#.utf8))]) { $1 }, type: .device)
+        #expect(models[G.body] != before[G.body] && choices[G.body] != before[G.body] && models[G.body] != choices[G.body])
+
+        // A real row with neither projects both as `.null` and hashes as the V9 record.
+        let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        let d = LibraryDevice(id: UUID(), kind: "mac", appVersion: "0.5.0", summarizerRaw: "ready",
+                              now: Date(timeIntervalSince1970: 0.5))
+        container.mainContext.insert(d)
+        d.summaryModel = "apple.core3"
+        d.activeAt = Date(timeIntervalSince1970: 1)
+        let fields = RecordProjector.fields(.device(d, isLocal: false))
+        #expect(fields["models"] == .null && fields["choices"] == .null)
+        #expect(RecordProjector.hashes(.device(d, isLocal: false)) == before)
     }
 
     /// Samples added at the same moment (a seed, a merge) keep one order on every draw: by id.

@@ -66,6 +66,40 @@ import TranscribeCore
         #expect(chat.messages.last?.status == .done)
     }
 
+    /// The retrieval instructions name the tools only for a model that has them (`LanguageModelInfo.supportsTools`).
+    @Test func retrievalInstructionsNameToolsOnlyWhenTheModelHasThem() {
+        let with = ChatPrompts.retrievalInstructions(ChatFixtures.long, summary: nil, tools: true)
+        #expect(with.contains("searchTranscript") && with.contains("readTranscript"))
+        let without = ChatPrompts.retrievalInstructions(ChatFixtures.long, summary: "They planned the launch.",
+                                                        tools: false)
+        #expect(!without.contains("searchTranscript") && !without.contains("readTranscript"))
+        #expect(!without.lowercased().contains("tool"))
+        #expect(without.contains("Each question comes with the passages of the transcript that match it best."))
+        #expect(without.contains("Answer from those passages and the summary"))
+        #expect(without.contains("They planned the launch."))
+        #expect(ChatPrompts.retrievalInstructions(ChatFixtures.long, summary: nil)
+                == with, "tools by default")
+    }
+
+    /// A model without tools (a local server) in retrieval mode: its instructions name no tool, and the passages
+    /// still come with each question.
+    @Test func aModelWithoutToolsGetsPassagesAndNoToolNames() async throws {
+        let provider = FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 4_096, supportsTools: false),
+                                            chatEnforcesContext: true)
+        let chat = TranscriptChat(transcript: ChatFixtures.long, summary: nil, provider: provider, jobs: nil)
+        await Self.ask(chat, "Which hall are they booking?")
+        #expect(chat.engine.mode == .retrieval)
+        let session = try #require(provider.chatSessions.last)
+        #expect(!session.info.supportsTools)
+        #expect(!session.instructions.contains("searchTranscript") && !session.instructions.contains("readTranscript"))
+        #expect(session.instructions.contains("Answer from those passages"))
+        let asked = try #require(session.questions.last)
+        #expect(asked.hasPrefix("Passages from the transcript that may help:\n"))
+        #expect(asked.contains("Harbourside Hall"))
+        #expect(asked.hasSuffix("\n\nQuestion: Which hall are they booking?"))
+        #expect(chat.messages.last?.status == .done)
+    }
+
     @Test func searchRanksSpeakerAndRareTerms() async throws {
         let t = ChatFixtures.transcript([
             (0, "Karan", "The venue quote is late again."),
@@ -650,5 +684,343 @@ import TranscribeCore
             }
         }
         return result
+    }
+}
+
+/// Chat with local models (M4): the rebuild without tools when a model refuses them (D24), and New Chat and the
+/// pinned row (D18).
+@MainActor @Suite struct TranscriptChatModelListTests {
+    static let qwen = ModelKey.local(.ollama, "qwen3:14b")
+
+    /// A Mac with Apple's model (the fake) and qwen on Ollama, both ready, qwen at the top of the list.
+    @MainActor struct Rig {
+        let d: FakeDevice
+        let source: FakeLocalModelSource
+        let apple: FakeLanguageProvider
+        let ranking: ModelRanking
+        var selfID: UUID { d.store.deviceRecordID! }
+        func ref(_ key: ModelKey) -> RowRef { RowRef(device: selfID, key: key) }
+        var qwenProvider: FakeLanguageProvider { source.fakeProvider(for: TranscriptChatModelListTests.qwen)! }
+
+        init() throws {
+            d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.mac, platform: .mac)
+            let beat = DeviceHeartbeat(store: d.store, appVersion: "0.6.0")
+            source = FakeLocalModelSource(rows: [
+                LocalRow(key: TranscriptChatModelListTests.qwen, status: .ready, displayName: "qwen3:14b"),
+            ])
+            apple = FakeLanguageProvider()
+            let providers = LanguageProviders(onDevice: apple, local: source, platform: .mac)
+            ranking = ModelRanking(store: d.store, providers: providers, heartbeat: beat, settings: d.settings,
+                                   clock: d.clock.appClock)
+            #expect(ranking.moveToTop(ref(TranscriptChatModelListTests.qwen)) == .saved)
+        }
+    }
+
+    /// A model that refuses the tools (`.unsupportedCapability`, D24): the engine forgets its mode and budget, picks
+    /// them again with passages-only instructions and no tools, and asks the same question once more, with no error
+    /// shown in between. A second refusal in the same turn fails it: the question is never asked a third time.
+    @Test func aModelThatRefusesToolsIsAskedAgainWithPassagesOnce() async throws {
+        let provider = TranscriptChatTests.provider()
+        provider.chatReplies.enqueue(.fail(.unsupportedCapability))
+        let chat = TranscriptChat(transcript: ChatFixtures.long, summary: nil, provider: provider, jobs: nil)
+        var seen: [ChatMessage.Status] = []
+        chat.onUpdate = { seen.append($0.status) }
+        await TranscriptChatTests.ask(chat, "Which hall are they booking?")
+
+        let sessions = provider.chatSessions
+        let first = try #require(sessions.first { $0.toolbox != nil })
+        #expect(first.instructions.contains("searchTranscript"), "the first session offered the tools")
+        let last = try #require(sessions.last)
+        #expect(last.toolbox == nil)
+        #expect(!last.instructions.contains("searchTranscript") && !last.instructions.contains("readTranscript"))
+        #expect(last.instructions.contains("Answer from those passages"))
+        #expect(chat.engine.mode == .retrieval && chat.engine.budget != nil && chat.engine.withoutTools)
+        // The same question, asked twice in all: once with the tools, once without, each with its passages.
+        let asked = sessions.flatMap(\.questions)
+        #expect(asked.count == 2)
+        #expect(asked.allSatisfy { $0.hasSuffix("\n\nQuestion: Which hall are they booking?") })
+        #expect(chat.messages.last?.status == .done && chat.messages.last?.text == FakeChatSession.answer)
+        #expect(!seen.contains { if case .failed = $0 { true } else { false } }, "no error shown in between")
+
+        // The next question stays without tools, and asks once.
+        await TranscriptChatTests.ask(chat, "When is the deposit due?")
+        #expect(provider.chatSessions.allSatisfy { $0 === first || $0.toolbox == nil })
+        #expect(provider.chatSessions.flatMap(\.questions).count == 3)
+        #expect(chat.messages.last?.status == .done)
+
+        // Refused twice in one turn: asked again once, then the turn fails.
+        let twice = TranscriptChatTests.provider()
+        twice.chatReplies.enqueue(.fail(.unsupportedCapability), .fail(.unsupportedCapability))
+        let failing = TranscriptChat(transcript: ChatFixtures.long, summary: nil, provider: twice, jobs: nil)
+        await TranscriptChatTests.ask(failing, "Which hall are they booking?")
+        #expect(twice.chatSessions.flatMap(\.questions).count == 2)
+        #expect(failing.messages.last?.status == .failed(.error))
+
+        // A session that was offered no tools (the whole transcript) is never rebuilt for it: the turn fails.
+        let whole = TranscriptChatTests.provider()
+        whole.chatReplies.enqueue(.fail(.unsupportedCapability))
+        let short = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: whole, jobs: nil)
+        await TranscriptChatTests.ask(short, "When does the quote come?")
+        #expect(short.engine.mode == .whole)
+        #expect(whole.chatSessions.flatMap(\.questions).count == 1)
+        #expect(short.messages.last?.status == .failed(.error))
+    }
+
+    /// The rebuild carries the finished exchanges, as a rebuild after a stopped answer does.
+    @Test func theRebuildWithoutToolsCarriesTheExchanges() async throws {
+        let provider = TranscriptChatTests.provider()
+        let chat = TranscriptChat(transcript: ChatFixtures.long, summary: nil, provider: provider, jobs: nil)
+        await TranscriptChatTests.ask(chat, "Which hall are they booking?")
+        provider.chatReplies.enqueue(.fail(.unsupportedCapability))
+        await TranscriptChatTests.ask(chat, "When is the deposit due?")
+        let last = try #require(provider.chatSessions.last)
+        #expect(last.toolbox == nil)
+        #expect(last.history.map(\.question) == ["Which hall are they booking?"])
+        #expect(chat.messages.map(\.status) == [.done, .done, .done, .done])
+    }
+
+    /// A model that loses the tools after the chat picked retrieval with them (another chat on the same model
+    /// learnt that it refuses them, or its server now says it has none): the next session it is rebuilt with is
+    /// offered none and never throws for it, so the engine goes without the tools there, with instructions that name
+    /// none (D24). After a stopped answer, and when the history no longer fits.
+    @Test func aSessionRebuiltWithoutToolsGetsInstructionsThatNameNone() async throws {
+        for stops in [true, false] {
+            let provider = ToolSwitchProvider()
+            let chat = TranscriptChat(transcript: ChatFixtures.long, summary: nil, provider: provider, jobs: nil)
+            await TranscriptChatTests.ask(chat, "Which hall are they booking?")
+            let first = try #require(provider.sessions.last)
+            #expect(first.toolbox != nil && first.instructions.contains("searchTranscript"))
+            #expect(chat.engine.instructionsNameTools && !chat.engine.withoutTools)
+
+            provider.tools = false
+            if stops {
+                // A stopped answer: the next question rebuilds the session from the finished exchanges.
+                provider.base.chatReplies.enqueue(.hold)
+                chat.send("Who pays the deposit?")
+                #expect(await wp3WaitFor(.seconds(600)) { provider.sessions.last?.questions.count == 2 })
+                chat.stop()
+            } else {
+                // The session holds more than the turn leaves room for: `fitTurn` rebuilds it.
+                provider.heldTokens = 1_000_000
+            }
+            await TranscriptChatTests.ask(chat, "When is the deposit due?")
+            #expect(chat.messages.last?.status == .done, "stops: \(stops)")
+
+            let asked = try #require(provider.sessions.last { $0.questions.contains { $0.hasSuffix("deposit due?") } })
+            #expect(asked !== first)
+            #expect(asked.toolbox == nil)
+            #expect(!asked.instructions.contains("searchTranscript") && !asked.instructions.contains("readTranscript"))
+            #expect(asked.instructions.contains("Answer from those passages"))
+            #expect(chat.engine.withoutTools && !chat.engine.instructionsNameTools && chat.engine.mode == .retrieval)
+            // No session the chat asked anything was without tools while its instructions named them.
+            for session in provider.sessions where !session.questions.isEmpty && !session.info.supportsTools {
+                #expect(!session.instructions.contains("searchTranscript"), "stops: \(stops)")
+            }
+        }
+    }
+
+    /// New Chat (D18) makes a new chat with the model the list picks now: a new provider, and no mode or budget yet
+    /// (`reset()` keeps both, so it is not New Chat any more).
+    @Test func newChatPicksAgainWithANewModeAndBudget() async throws {
+        let r = try Rig()
+        defer { r.d.cleanup() }
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(chat.row == r.ref(Self.qwen))
+        #expect(!chat.offersNewChat, "an empty chat that can run offers no New Chat")
+        await TranscriptChatTests.ask(chat, "When does the quote come?")
+        #expect(r.qwenProvider.chatSessions.count == 1 && r.apple.chatSessions.isEmpty)
+        #expect(chat.engine.mode == .whole && chat.engine.budget != nil)
+        #expect(chat.offersNewChat)
+
+        // Apple's model goes to the top: the chat keeps qwen, and New Chat picks Apple's.
+        #expect(r.ranking.moveToTop(r.ref(.apple)) == .saved)
+        #expect(!chat.wantsNewPick, "a chat with messages never switches")
+        let next = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(next !== chat)
+        #expect(next.row == r.ref(.apple))
+        #expect(next.messages.isEmpty && next.engine.mode == nil && next.engine.budget == nil)
+        #expect(next.engine.session == nil)
+        await TranscriptChatTests.ask(next, "When does the quote come?")
+        #expect(r.apple.chatSessions.count == 1 && r.qwenProvider.chatSessions.count == 1)
+        #expect(next.messages.last?.status == .done)
+    }
+
+    /// New Chat is offered for a chat that can't run: its model became unavailable, or its row was removed from the
+    /// list. A removed row's chat sends nothing more (a model not in the list is never used).
+    @Test func newChatIsOfferedForAnUnavailableOrRemovedRow() async throws {
+        let r = try Rig()
+        defer { r.d.cleanup() }
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(chat.availability == .available && !chat.offersNewChat)
+        r.source.setStatus(.notRunning, of: Self.qwen)
+        chat.refreshAvailability()
+        #expect(chat.isUnavailable && chat.availability == .unavailable(.serverNotRunning))
+        #expect(chat.offersNewChat && !chat.rowRemoved)
+
+        let removed = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(removed.row == r.ref(.apple))
+        await TranscriptChatTests.ask(removed, "When does the quote come?")
+        #expect(r.ranking.remove(r.ref(.apple)) == .saved)
+        #expect(removed.rowRemoved && removed.offersNewChat)
+        removed.send("Who sends the drawings?")
+        #expect(removed.messages.count == 2 && !removed.isResponding, "nothing is sent for a removed row")
+        #expect(r.apple.chatSessions.flatMap(\.questions).count == 1)
+
+        // With Apple's row removed and nothing ready, a new chat pins no row and can't run.
+        let none = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(none.row == nil && none.isUnavailable && none.offersNewChat)
+        // A chat made with a provider of its own (a shared copy) has no row: never removed.
+        let shared = TranscriptChat(transcript: ChatFixtures.short, summary: nil, provider: r.apple, jobs: nil)
+        #expect(shared.row == nil && !shared.rowRemoved && !shared.offersNewChat && !shared.wantsNewPick)
+    }
+
+    /// A device that can't run Apple's model has no Apple row; with nothing else ready, a new chat pins no row and
+    /// says why in Apple's words (the ineligible line), never "This model isn't set up yet.".
+    @Test func aDeviceThatCantRunApplesModelSaysSo() throws {
+        let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
+        defer { d.cleanup() }
+        let beat = DeviceHeartbeat(store: d.store, appVersion: "0.6.0")
+        let apple = FakeLanguageProvider(availability: .unavailable(.deviceNotEligible))
+        let providers = LanguageProviders(onDevice: apple, local: nil, platform: .iPhone)
+        let ranking = ModelRanking(store: d.store, providers: providers, heartbeat: beat, settings: d.settings,
+                                   clock: d.clock.appClock)
+        #expect(ranking.effective.rows.isEmpty && ranking.ownRowsAreOnlyApple)
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: ranking, jobs: nil)
+        #expect(chat.row == nil && chat.availability == .unavailable(.deviceNotEligible))
+        #expect(SummaryCopy(platform: .iPhone).chatUnavailable(.deviceNotEligible, onlyApple: ranking.ownRowsAreOnlyApple)
+                == "Chat isn't available on this iPhone: it needs Apple Intelligence.")
+    }
+
+    /// A device that can run Apple's model, whose only row (Apple's) was removed: chat has no row and no model, and
+    /// says to look at the list ("Chat needs a model that's ready on this iPhone…"), never "This model isn't set up
+    /// yet." nor Apple Intelligence's own reasons.
+    @Test func aDeviceWhoseRowsWereAllRemovedPointsAtTheList() throws {
+        let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
+        defer { d.cleanup() }
+        let beat = DeviceHeartbeat(store: d.store, appVersion: "0.6.0")
+        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), local: nil, platform: .iPhone)
+        let ranking = ModelRanking(store: d.store, providers: providers, heartbeat: beat, settings: d.settings,
+                                   clock: d.clock.appClock)
+        let apple = RowRef(device: ranking.selfID, key: .apple)
+        #expect(ranking.effective.rows.map(\.ref) == [apple] && ranking.ownRowsAreOnlyApple)
+        #expect(ranking.remove(apple) == .saved)
+        #expect(ranking.effective.rows.isEmpty && !ranking.ownRowsAreOnlyApple)
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: ranking, jobs: nil)
+        guard case .unavailable(let reason) = chat.availability else {
+            Issue.record("a chat with no model in the list ran")
+            return
+        }
+        #expect(chat.row == nil && !chat.rowRemoved)
+        #expect(SummaryCopy(platform: .iPhone).chatUnavailable(reason, onlyApple: ranking.ownRowsAreOnlyApple)
+                == "Chat needs a model that's ready on this iPhone. Check Settings → Summaries.")
+    }
+
+    /// An empty chat picks again (D18) when its row stops being ready while another is, or is removed; with nothing
+    /// else ready it keeps its row; a chat with no row picks once one is ready; after the first message, never.
+    @Test func anEmptyChatPicksAgain() async throws {
+        let r = try Rig()
+        defer { r.d.cleanup() }
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(chat.row == r.ref(Self.qwen) && !chat.wantsNewPick)
+        r.source.setStatus(.notRunning, of: Self.qwen)
+        #expect(chat.wantsNewPick)
+        let repicked = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(repicked.row == r.ref(.apple) && !repicked.wantsNewPick)
+        // qwen is ready again, above Apple's: an empty chat on a row that is still ready stays.
+        r.source.setStatus(.ready, of: Self.qwen)
+        #expect(!repicked.wantsNewPick)
+
+        // Nothing else ready: the chat keeps its row, whose line says why it can't run.
+        r.apple.setAvailability(.unavailable(.appleIntelligenceOff))
+        r.ranking.refresh()
+        let pinned = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(pinned.row == r.ref(Self.qwen))
+        r.source.setStatus(.notRunning, of: Self.qwen)
+        #expect(!pinned.wantsNewPick)
+        // Removed: it picks again, even with nothing ready.
+        #expect(r.ranking.remove(r.ref(Self.qwen)) == .saved)
+        #expect(pinned.wantsNewPick)
+
+        // Apple's row removed too: a new chat has no row, and picks again once a row is ready.
+        #expect(r.ranking.remove(r.ref(.apple)) == .saved)
+        let none = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(none.row == nil && !none.wantsNewPick)
+        #expect(r.ranking.add(r.ref(Self.qwen)) == .saved)
+        r.source.setStatus(.ready, of: Self.qwen)
+        #expect(none.wantsNewPick)
+
+        // After the first message a chat never picks again.
+        let asked = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
+        #expect(asked.row == r.ref(Self.qwen))
+        await TranscriptChatTests.ask(asked, "When does the quote come?")
+        r.source.setStatus(.notRunning, of: Self.qwen)
+        r.apple.setAvailability(.available)
+        #expect(r.ranking.add(r.ref(.apple)) == .saved)
+        #expect(r.ranking.firstReadyOwn() == r.ref(.apple))
+        #expect(!asked.wantsNewPick)
+    }
+}
+
+/// A provider over the fake whose model can lose the tools between sessions, as a local model does when another chat
+/// on it learns that it refuses them: a session made after that reports `supportsTools` false (and, like
+/// `LocalChatSession`, never throws for it). `heldTokens` makes every session hold that much, to force a rebuild.
+final class ToolSwitchProvider: LanguageProviding, Sendable {
+    let base = FakeLanguageProvider(availability: .available, generator: ScriptedTextGenerator(contextSize: 4_096),
+                                    chatEnforcesContext: true)
+    private let state = Mutex<(tools: Bool, sessions: [ToolSwitchSession])>((true, []))
+    private let held = Mutex<Int?>(nil)
+
+    var tools: Bool {
+        get { state.withLock { $0.tools } }
+        set { state.withLock { $0.tools = newValue } }
+    }
+    var heldTokens: Int? {
+        get { held.withLock { $0 } }
+        set { held.withLock { $0 = newValue } }
+    }
+    var sessions: [ToolSwitchSession] { state.withLock { $0.sessions } }
+
+    var kind: LanguageProviderKind { base.kind }
+    func availability() -> LanguageAvailability { base.availability() }
+    func supports(languageCode: String) -> Bool { base.supports(languageCode: languageCode) }
+    func setOnAvailabilityChange(_ handler: @escaping @Sendable () -> Void) { base.setOnAvailabilityChange(handler) }
+    func generator() throws -> any TextGenerating { try base.generator() }
+
+    func chatSession(instructions: String, toolbox: (any ChatToolbox)?,
+                     history: [ChatExchange]) throws -> any ChatSessioning {
+        let inner = try #require(try base.chatSession(instructions: instructions, toolbox: toolbox, history: history)
+            as? FakeChatSession)
+        let session = ToolSwitchSession(inner: inner, tools: tools) { [weak self] in self?.heldTokens }
+        state.withLock { $0.sessions.append(session) }
+        return session
+    }
+}
+
+final class ToolSwitchSession: ChatSessioning {
+    let inner: FakeChatSession
+    let info: LanguageModelInfo
+    private let heldTokens: @Sendable () -> Int?
+
+    init(inner: FakeChatSession, tools: Bool, heldTokens: @escaping @Sendable () -> Int?) {
+        self.inner = inner
+        var info = inner.info
+        info.supportsTools = tools
+        self.info = info
+        self.heldTokens = heldTokens
+    }
+
+    var instructions: String { inner.instructions }
+    var toolbox: (any ChatToolbox)? { inner.toolbox }
+    var history: [ChatExchange] { inner.history }
+    var questions: [String] { inner.questions }
+
+    func prewarm() { inner.prewarm() }
+    func countTokens(_ text: String) async throws -> Int { try await inner.countTokens(text) }
+    func transcriptTokens() async throws -> Int {
+        if let held = heldTokens() { return held }
+        return try await inner.transcriptTokens()
+    }
+    func respond(to question: String, maxResponseTokens: Int?) -> AsyncThrowingStream<String, any Error> {
+        inner.respond(to: question, maxResponseTokens: maxResponseTokens)
     }
 }

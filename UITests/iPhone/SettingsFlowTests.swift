@@ -124,19 +124,20 @@ final class SettingsFlowTests: FlowTestCase {
 
     // MARK: Summaries
 
-    /// The Summaries section sits after Transcripts: its switch is on by default and switches, the Model row names
-    /// Apple Intelligence, and the footnote says nothing is sent anywhere.
+    /// The Summaries section sits after Transcripts: its switch is on by default and switches, the Models row names the
+    /// first ready model (this iPhone's Apple model), Summary instructions reads Default, and while the list holds only
+    /// Apple's model the footnote says nothing is sent anywhere.
     @MainActor func testSummariesSwitchAndFootnote() {
         let app = launchSettings()
         let auto = app.scrollTo(AX.Summaries.auto)
         Wait.label(auto, contains: "Summarise recordings automatically")
         Wait.switchState(auto, on: true)
         XCTAssertTrue(auto.toggleControl.isEnabled)
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple Intelligence")
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple's model on this iPhone")
+        Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "nothing is sent anywhere to make them")
         XCTAssertGreaterThan(app.element(AX.Summaries.auto).frame.minY, app.element(AX.Settings.removeFillers).frame.minY,
                              "After Transcripts")
-        XCTAssertFalse(app.element(AX.Summaries.provider).exists, "No model picker on the iPhone")
         auto.flipSwitch()
         Wait.switchState(auto, on: false)
         auto.flipSwitch()
@@ -170,13 +171,14 @@ final class SettingsFlowTests: FlowTestCase {
                    equals: "Liam and Karan checked whether the app remembers who is speaking.")
     }
 
-    /// An iPhone that can't run Apple's model: the switch is disabled and the footnote says summaries come by sync.
+    /// An iPhone that can't run Apple's model: the switch is disabled, no model is ready (the list has no row of this
+    /// iPhone) and the footnote says summaries come by sync.
     @MainActor func testSwitchDisabledOnAnIneligiblePhone() {
         let app = UITestApp.launch(seed: "library", route: "settings", extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
         app.waitFor(AX.Settings.screen, timeout: 20)
         let auto = app.scrollTo(AX.Summaries.auto)
         Wait.check(auto, "the switch is disabled") { !$0.toggleControl.isEnabled }
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Not available on this iPhone")
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "No model ready")
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can't run Apple's on-device model.")
     }
 

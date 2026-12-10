@@ -43,6 +43,11 @@ public final class AppEnvironment {
     /// The language-model providers (`summaries-engine.md` "Choosing a provider"); nil when the app was built without
     /// an on-device provider (tests that do not summarise).
     public let providers: LanguageProviders?
+    /// The model list as this device reads and edits it (`model-providers.md`); nil without `providers`.
+    public let ranking: ModelRanking?
+    /// Publishes this device's model rows in its `Device` record (`model-providers.md` §4 "The reporter"); nil without
+    /// `providers`.
+    public let reporter: ModelReporter?
     /// The summary jobs (`summaries-engine.md` "Decisions: the jobs"); nil without `providers`.
     public let summaries: SummaryJobs?
     /// `Sharing.store` (`sharing.md`): the owner's zone caches and the recipient's copies; nil without a share
@@ -55,6 +60,10 @@ public final class AppEnvironment {
     @ObservationIgnored private var pushRegistration: PushRegistration?
     /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
     @ObservationIgnored private var activationObservers: [any NSObjectProtocol] = []
+    /// The Mac's observers of sleep and wake for its model report (`followSystemSleep`); empty until asked.
+    @ObservationIgnored private var sleepObservers: [any NSObjectProtocol] = []
+    /// The short background task the iPhone's `away` send runs in (D8).
+    @ObservationIgnored private let background: any BackgroundTaskBridge
     /// The launch's sync start (fetch, scan, send). It runs beside the rest of the launch, so a slow network never
     /// delays the library or the models.
     public private(set) var syncLaunch: Task<Void, Never>?
@@ -96,10 +105,14 @@ public final class AppEnvironment {
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
                 appVersion: String = "0", platform: DevicePlatform = .iPhone,
-                languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true,
+                languageProvider: (any LanguageProviding)? = nil, localModelSource: (any LocalModelSource)? = nil,
+                localModelSourceFactory: (@MainActor (LocalSourceSetup) -> any LocalModelSource)? = nil,
+                serverAppOpener: (any ServerAppOpening)? = nil, deviceName: (@Sendable () -> String?)? = nil,
+                autoSummariesDefault: Bool = true,
                 summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
                 shareTransport: (any ShareTransport)? = nil) throws {
         self.config = config
+        self.background = background
         self.activity = activity
         self.activityPhase = activityPhase
         // `clock` is for tests (a clock they move); the app passes none and reads the launch's.
@@ -135,6 +148,9 @@ public final class AppEnvironment {
             settings.alwaysOnConsentShown = config.alwaysOnOn
         }
         self.settings = settings
+        // Milestone 1's model settings move into the model list's keys, once per device, under this run's prefix
+        // (`ModelSettingsMigration`, D26), now that the V10 store is open.
+        ModelSettingsMigration.run(settings: settings, now: clock.now)
         self.askDismissals = AskDismissals(defaults: defaults)
         self.collapsedTagSections = CollapsedTagSections(defaults: defaults)
         let monitor = ProcessingMonitor()
@@ -228,16 +244,36 @@ public final class AppEnvironment {
         }
         let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
         self.heartbeat = heartbeat
-        // The Mac honours the saved provider only with `-showModelProviders` (DEBUG test runs); the iPhone never.
+        // The model servers on this Mac: a source handed in (tests, a fake run), or the real one built here, once the
+        // store and settings exist, from this Mac's local rows as last reported (`Composition`, the Mac only).
+        let localSource = localModelSource ?? localModelSourceFactory.map {
+            $0(LocalSourceSetup(settings: settings, known: store.ownReportedLocalKeys()))
+        }
         self.providers = languageProvider.map {
-            LanguageProviders(onDevice: $0, settings: settings, platform: platform, showsChoice: config.showModelProviders)
+            LanguageProviders(onDevice: $0, local: localSource, platform: platform)
         }
         // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
         // in fake-engine and UI-test runs.
         let sync = self.sync
         let jobConditions = summaryConditions ?? Self.alwaysOnConditions(config: config)
-        let summaries = self.providers.map {
-            SummaryJobs(store: store, settings: settings, providers: $0, sync: sync, clock: clock,
+        let ranking = self.providers.map {
+            ModelRanking(store: store, providers: $0, heartbeat: heartbeat, settings: settings, clock: clock)
+        }
+        self.ranking = ranking
+        let reporter = self.providers.map { _ in ModelReporter(heartbeat: heartbeat, clock: clock) }
+        self.reporter = reporter
+        // The device's label (D19) is read off the main actor, and goes out with the record's next write.
+        if let deviceName, let reporter {
+            Task.detached(priority: .utility) {
+                let name = deviceName()
+                await MainActor.run { reporter.name = name }
+            }
+        }
+        // Sync's state, the at-once send, the poll tick and the round ends reach the model list here, before the jobs
+        // add their own round observer.
+        Self.connectModelList(sync: sync, heartbeat: heartbeat, reporter: reporter, ranking: ranking)
+        let summaries = ranking.map {
+            SummaryJobs(store: store, settings: settings, ranking: $0, sync: sync, clock: clock,
                         conditions: jobConditions, platform: platform)
         }
         self.summaries = summaries
@@ -250,15 +286,17 @@ public final class AppEnvironment {
             summaries.captureOwner = { [weak captureGate] in captureGate?.owner }
             summaries.isInFront = { !activity.inBackground }
             summaries.background = background
-            summaries.onCapabilityChange = { [weak heartbeat] state, model in
-                heartbeat?.setSummarizer(state, model: model)
+            summaries.reporter = reporter
+            // D23: no opener in fake-engine and UI-test runs, nor before milestone 3 builds the real one.
+            summaries.opener = serverAppOpener
+            summaries.serverAppAnswer = { [weak settings] kind in settings?.serverAppAnswer(kind) ?? .ask }
+            monitor.onSettled = { [weak summaries, weak ranking] _ in
+                ranking?.refresh()
+                summaries?.pump()
             }
-            monitor.onSettled = { [weak summaries] _ in summaries?.pump() }
             captureGate.onClaim = { [weak summaries] _ in summaries?.captureClaimed() }
             captureGate.onRelease = { [weak summaries] _ in summaries?.pump() }
         }
-        // The 60 s check's tick (the Mac's, whenever it runs) writes the device record when it is over an hour old.
-        sync?.onPollTick = { [weak heartbeat] in heartbeat?.tick() }
         // The Mac checks iCloud every 60 s whenever Transcribe runs, with or without a window (Liam, 2026-12-03); the
         // iPhone only while in front. UI tests never run the check (they never call `setForeground` either).
         sync?.pollsWhileRunning = Self.syncPollsWhileRunning(platform: platform, config: config)
@@ -293,6 +331,27 @@ public final class AppEnvironment {
             summaries?.sharedSource = { [weak sharedWithMe] key in sharedWithMe?.summarySource(copyKey: key) }
         }
         otherCopy.check = { [weak self] in self?.alwaysOnOtherCopy(otherCopyRunning: self?.otherCopyRunning() ?? false) ?? false }
+    }
+
+    /// Connects the model list to sync (`model-providers.md` §4 "Wiring"; `FakeDevice.startSummaries` does the same):
+    ///
+    /// - the heartbeat reads sync's state (D3a, D7, D29) and sends an `away` write at once (`sendDeviceNow`);
+    /// - the 60 s check's tick (the Mac's whenever sync runs, the iPhone's in front) sends the report the reporter held
+    ///   back (its 120 s and 60 s rules), then writes the device record when it is older than the tick interval (D8);
+    /// - at the end of every round, once the account's list is known, this device's copy of the choices is adopted or
+    ///   published (D29, written once), and the list is read again.
+    static func connectModelList(sync: SyncCoordinator?, heartbeat: DeviceHeartbeat, reporter: ModelReporter?,
+                                 ranking: ModelRanking?) {
+        heartbeat.sync = { [weak sync] in sync?.heartbeatState ?? .off }
+        heartbeat.sendNow = { [weak sync] in await sync?.sendDeviceNow() }
+        sync?.onPollTick = { [weak heartbeat, weak reporter] in
+            reporter?.flush()
+            heartbeat?.tick()
+        }
+        sync?.addRoundObserver { [weak heartbeat, weak ranking] _ in
+            heartbeat?.noteListReady()
+            ranking?.refresh()
+        }
     }
 
     /// Whether sync's 60 s check runs whenever sync runs (`SyncCoordinator.pollsWhileRunning`): the Mac, except in UI
@@ -415,6 +474,7 @@ public final class AppEnvironment {
         followActivity(phase)
         switch phase {
         case .background:
+            noteBackgroundForModels()
             sync?.setForeground(false)
             if !config.uiTesting { sharedWithMe?.setForeground(false) }
             summaries?.appPhase(.background)
@@ -435,6 +495,18 @@ public final class AppEnvironment {
         }
     }
 
+    /// A handheld went to the background: `away` is written and sent at once when another device may wait on it (D8),
+    /// inside a short background task (best effort). Nothing on the Mac.
+    private func noteBackgroundForModels() {
+        guard let send = heartbeat.noteBackground() else { return }
+        let bridge = background
+        Task {
+            let token = await bridge.beginShortTask(name: "Device record", onExpire: {})
+            await send.value
+            if let token { await bridge.end(token, success: true) }
+        }
+    }
+
     /// iPhone only (`activityPhase` set): moves `activity` to `phase` now. The app calls it synchronously in its
     /// scene-phase handler, before the `onPhase` task it spawns, so a prepare stage that ends in that gap is judged
     /// by the new state. Repeating it (`onPhase` calls it again) changes nothing. Does nothing on the Mac.
@@ -451,6 +523,7 @@ public final class AppEnvironment {
     /// record when it is over 15 minutes old); the 60 s check runs whenever sync runs (`pollsWhileRunning`), so
     /// resigning changes only audio's foreground state.
     public func syncForeground(_ active: Bool) {
+        summaries?.appIsActive = active
         if active, isLaunched {
             heartbeat.noteForeground()
             summaries?.pump()
@@ -474,6 +547,47 @@ public final class AppEnvironment {
             activationObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.syncForeground(active) }
             })
+        }
+    }
+
+    /// The Mac: follows sleep (`willSleep`: `away`, written and sent at once, best effort) and wake (`didWake`: `away`
+    /// cleared) for the model report (D8), whichever windows are open. Called once, from `App.init`; a second call adds
+    /// nothing. The names are AppKit's `NSWorkspace.willSleepNotification` and `didWakeNotification`, posted on
+    /// `NSWorkspace.shared.notificationCenter`, passed in by the app (the kit does not import AppKit).
+    public func followSystemSleep(center: NotificationCenter, willSleep: Notification.Name, didWake: Notification.Name) {
+        guard sleepObservers.isEmpty else { return }
+        sleepObservers.append(center.addObserver(forName: willSleep, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.heartbeat.noteSleep() }
+        })
+        sleepObservers.append(center.addObserver(forName: didWake, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { _ = self?.heartbeat.noteWake() }
+        })
+    }
+
+    /// How long the Mac's quit waits for the `away` send (`prepareToQuit`).
+    public static let quitSendLimit: Duration = .seconds(3)
+
+    /// The Mac is quitting (`applicationShouldTerminate`): `away` is written and sent at once (D8). Returns a task that
+    /// ends when the send has ended or `quitSendLimit` has passed, whichever comes first, for the app to answer
+    /// `.terminateLater` and reply after it; nil when nothing was written (quit at once).
+    public func prepareToQuit() -> Task<Void, Never>? {
+        guard let send = heartbeat.noteQuit() else { return nil }
+        return Task { await Self.wait(for: send, atMost: Self.quitSendLimit) }
+    }
+
+    /// Waits for `task` to end, but no longer than `limit`.
+    nonisolated static func wait(for task: Task<Void, Never>, atMost limit: Duration) async {
+        let once = OnceFlag()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            let finish: @Sendable () -> Void = { if once.claim() { done.resume() } }
+            Task {
+                await task.value
+                finish()
+            }
+            Task {
+                try? await Task.sleep(for: limit)
+                finish()
+            }
         }
     }
 
@@ -530,6 +644,17 @@ public final class AppEnvironment {
         }
         if on, !wasOn { register() }
         wasOn = on
+    }
+}
+
+/// True for the first caller of `claim()` only.
+final class OnceFlag: Sendable {
+    private let claimed = Mutex(false)
+    func claim() -> Bool {
+        claimed.withLock { taken in
+            defer { taken = true }
+            return !taken
+        }
     }
 }
 

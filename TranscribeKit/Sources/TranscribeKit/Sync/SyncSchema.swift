@@ -93,8 +93,10 @@ public enum SyncSchema {
             [Group.body: ["key", "text", "createdAt", "editedAt", "aliases", "aliasLearnedAt"]]
         case .device:
             // V8 (2026-12-03). One group: only the device itself writes its record (`SyncEntity.isSyncable`), so its
-            // fields never merge apart. `activeAt` and `createdAt` are milliseconds, as every date.
-            [Group.body: ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt"]]
+            // fields never merge apart. `activeAt` and `createdAt` are milliseconds, as every date. V10 (2026-12-10,
+            // model providers): `models` (the device's report) and `choices` (its copy of the shared choices), both
+            // the stored JSON bytes.
+            [Group.body: ["kind", "appVersion", "summarizer", "summaryModel", "activeAt", "createdAt", "models", "choices"]]
         case .sharePerson:
             // V9 (2026-12-03). The owner's label for the person and the owner's name as the person sees it change
             // apart, so they merge apart.
@@ -126,6 +128,7 @@ public enum SyncSchema {
         switch type {
         case .recording: ["tagIDs", "summary"]   // V6 (2026-11-30), V8 (2026-12-03)
         case .speaker: ["captureSource"]   // V5 (2026-11-26)
+        case .device: ["models", "choices"]   // V10 (2026-12-10)
         default: []
         }
     }

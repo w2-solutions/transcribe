@@ -235,8 +235,16 @@ public final class ScriptedAlwaysOnCapture: AlwaysOnCapture {
     /// The synthetic voice's tone (SyntheticAudio's "liam" table), from frame `from` of the capture.
     static func tone(from: Int, count: Int) -> [Float] {
         let table = toneTable
-        return (0 ..< count).map { table[(from + $0) % table.count] }
+        var out: [Float] = []
+        out.reserveCapacity(count)
+        var i = from % table.count, left = count
+        while left > 0 {   // the table is periodic: copy whole runs instead of one sample at a time
+            let run = Swift.min(left, table.count - i)
+            out += table[i ..< i + run]
+            left -= run; i = 0
+        }
+        return out
     }
 
-    private static let toneTable = SyntheticAudio.table(for: .liam)
+    private static let toneTable = SyntheticAudio.cachedTable(for: .liam)
 }

@@ -8,8 +8,8 @@ public enum OwnSummaryRefusal: Equatable, Sendable {
     case noCopy
     /// The copy has no transcript (summary level), or one this build cannot read.
     case noTranscript
-    /// The provider chosen is not on this device (a local server or a hosted model): another person's transcript never
-    /// leaves the device.
+    /// Apple's model is not in this device's list (removed, or the device cannot run it while another model is listed):
+    /// another person's transcript is only ever given to the on-device model, never a model server or a hosted model.
     case notOnDevice
     /// The on-device model is not available here now.
     case unavailable(LanguageUnavailableReason)
@@ -36,9 +36,7 @@ extension SummaryJobs {
         if !askedShared.contains(copyKey) { askedShared.append(copyKey) }
         let id = source.receivedSummaryID
         askedDeclined[id] = nil
-        failures[id] = nil
-        retryAt[id] = nil
-        lastFailure[id] = nil
+        clearBackoffs(of: id)
         if let c = current, c.job.how == .auto { cancelCurrent(.preempted) }
         revision += 1
         pump()
@@ -59,11 +57,14 @@ extension SummaryJobs {
     }
 
     func ownSummaryRefusal(_ source: SharedSummarySource) -> OwnSummaryRefusal? {
-        switch providers.chosenKind {
-        case .localServer, .remoteAPI: return .notOnDevice
-        case .apple, .fake: break
+        let availability = providers.onDevice.availability()
+        // A device that cannot run Apple's model has no Apple row: it says why, as before the list.
+        if case .unavailable(.deviceNotEligible) = availability { return .unavailable(.deviceNotEligible) }
+        // Only while this device's Apple row is in the list (`model-providers.md` §4 "Shared copies").
+        guard ranking.hasOwnAppleRow else {
+            return .notOnDevice
         }
-        if case .unavailable(let reason) = providers.onDevice.availability() { return .unavailable(reason) }
+        if case .unavailable(let reason) = availability { return .unavailable(reason) }
         guard source.level?.includesTranscript == true, source.transcriptData != nil else { return .noTranscript }
         if store.receivedSummaryDeletePending(ownerKey: source.ownerKey, recordingID: source.recordingID) {
             return .deletePending
@@ -98,20 +99,23 @@ extension SummaryJobs {
             return
         }
         guard let device = store.deviceRecordID else {
-            noteFailure(id, .unavailable(.notSetUp))
+            noteJobFailure(id, .unavailable(.notSetUp))
             return
         }
-        // Only ever the on-device provider, whatever is chosen (the refusal above already turned other choices away).
+        // Only ever the on-device provider, whatever the list says above it (the refusal above already turned a list
+        // without Apple's row away).
         let provider = providers.onDevice
         let generator: any TextGenerating
         do {
             generator = try provider.generator()
         } catch {
-            noteFailure(id, LanguageError(error))
+            noteFailure(id, row: RowRef(device: device, key: .apple), LanguageError(error))
             return
         }
         progress[id] = .preparing
-        log.notice("summary \(id, privacy: .public) (shared): \(String(describing: job.kind), privacy: .public) (asked)")
+        // D25: the recipient's own summary instructions, as they are now. Logged only as custom or not.
+        let guidance = SummaryPrompts.customGuidance(ranking.promptText)
+        log.notice("summary \(id, privacy: .public) (shared): \(String(describing: job.kind), privacy: .public) (asked), prompt v\(SummaryPrompts.promptVersion, privacy: .public) \(guidance == nil ? "default" : "custom", privacy: .public)")
         let hash = input.hash
         let outcome: ChunkedSummariser.Outcome
         do {
@@ -119,7 +123,7 @@ extension SummaryJobs {
             if let code = input.language, !provider.supports(languageCode: code) {
                 outcome = .declined(.language, method: generator.info.supportsGuidedGeneration ? .structured : .plainText)
             } else {
-                let summariser = ChunkedSummariser(generator: generator, gate: { [weak self] in
+                let summariser = ChunkedSummariser(generator: generator, guidance: guidance, gate: { [weak self] in
                     guard let self else { throw CancellationError() }
                     try await self.gate(token: token, byHand: true)
                 }, wait: retryWait)
@@ -134,14 +138,15 @@ extension SummaryJobs {
                 log.notice("summary \(id, privacy: .public) (shared): stopped")
             } else {
                 log.error("summary \(id, privacy: .public) (shared): failed \(e.logName, privacy: .public)")
-                noteFailure(id, e)
+                noteFailure(id, row: RowRef(device: device, key: .apple), e)
             }
             return
         }
         guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else { return }
         let by = RecordingSummary.Provenance(device: device, channel: store.localChannel, provider: provider.kind.rawValue,
                                              model: generator.info.modelID, inputs: hash,
-                                             promptVersion: SummaryPrompts.promptVersion, madeAt: clock.now, how: .asked)
+                                             promptVersion: SummaryPrompts.promptVersion,
+                                             prompt: SummaryPrompts.promptID(guidance), madeAt: clock.now, how: .asked)
         saveShared(outcome.summary(by: by), outcome: outcome, job: job, source: source)
     }
 
@@ -173,7 +178,7 @@ extension SummaryJobs {
             log.notice("summary \(id, privacy: .public) (shared): \(summary.status.rawValue, privacy: .public) \(written ? "written" : "not written: changed meanwhile", privacy: .public)")
         } catch {
             log.error("summary \(id, privacy: .public) (shared): saving failed")
-            noteFailure(id, .other(code: (error as NSError).code))
+            noteJobFailure(id, .other(code: (error as NSError).code))
         }
         revision += 1
     }

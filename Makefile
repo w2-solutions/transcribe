@@ -2,7 +2,7 @@ DESTINATION := platform=iOS Simulator,name=iPhone 15,OS=27.0
 MAC_DESTINATION := platform=macOS
 DERIVED     ?= $(or $(TMPDIR),/tmp)/transcribe-dd
 
-.PHONY: project build build-mac test-kit test-ui test-ui-mac sim shots models models-pack check-models archive archive-mac release-mac testflight \
+.PHONY: project build build-mac test-kit test-fast test-ui test-ui-mac sim shots models models-pack check-models archive archive-mac release-mac testflight \
         sign-mac publish-mac test-release-scripts
 
 project:
@@ -71,6 +71,10 @@ build-mac:
 
 test-kit:
 	./scripts/test-kit.sh
+
+# The same tests in 4 processes at once (scripts/test-fast.sh); test-kit stays the reference.
+test-fast:
+	./scripts/test-fast.sh
 
 test-ui:
 	./scripts/test-ui.sh

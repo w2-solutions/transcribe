@@ -97,7 +97,8 @@ public enum Seeds {
     public static func expectedTagNames(_ seed: SeedName) -> [String] {
         switch seed {
         case .firstRun, .empty, .twoSpeakersUnnamed, .processingHeld, .failedProcessing: []
-        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls, .summaries:
+        case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls, .summaries,
+             .modelsSyncOff:
             ["💡 Ideas", "Personal", "💼 Work"]
         }
     }
@@ -106,7 +107,7 @@ public enum Seeds {
     public static func expectedCounts(_ seed: SeedName) -> (recordings: Int, profiles: Int, samples: Int) {
         switch seed {
         case .firstRun, .empty: (0, 0, 0)
-        case .library, .karanFromIPhone: (3, 2, 5)
+        case .library, .karanFromIPhone, .modelsSyncOff: (3, 2, 5)
         case .twoSpeakersUnnamed: (1, 1, 3)
         case .askKaran: (4, 2, 5)
         case .shortKaran: (4, 2, 5)
@@ -162,6 +163,9 @@ public enum Seeds {
         case .summaries:
             try s.library()
             try s.summaries(now: clock.now)
+        case .modelsSyncOff:
+            try s.library()
+            s.modelListDevices(now: clock.now, account: FakeCloud.uiTestAccount)
         }
         s.linkSamplesToSpeakers()
         try context.save()

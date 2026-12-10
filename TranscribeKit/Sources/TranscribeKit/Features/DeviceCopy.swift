@@ -1,4 +1,5 @@
 import Foundation
+import TranscribeCore
 
 /// The kind of device the app runs on, for user-facing wording ("this iPhone", "this Mac").
 public enum DevicePlatform: String, Sendable, Codable, CaseIterable {
@@ -283,17 +284,32 @@ public struct DeviceCopy: Sendable, Equatable {
         other == platform ? "your other \(other.noun)" : "your \(other.noun)"
     }
 
-    /// The Summary section's line while another device makes the summary, or none can (`SummaryWait`). `now` is the
-    /// app's clock; "last active" is relative to it ("2 hours ago", "yesterday") and left out when the device's clock ran
-    /// ahead of this one. `.here` (never shown: this device then reports its own hold) reads as the in-line hold.
+    /// Another device as the summary wording names it: the list's label (D19) when it has one, else "your other Mac"
+    /// when it is of this device's kind, else "your iPhone".
+    private func device(_ info: DeviceInfo) -> String { info.label ?? yourOther(info.platform) }
+
+    /// The text with its first letter in capitals ("your Mac" → "Your Mac").
+    private func capitalised(_ s: String) -> String { s.prefix(1).uppercased() + s.dropFirst() }
+
+    /// The Summary section's line while another device or a higher row makes the summary, or none can
+    /// (`SummaryWait`, `model-providers.md` §8 "Wording elsewhere"). The model is named as the list names it, never
+    /// capitalised ("qwen3:14b", "Apple's model"), the device by its label. `now` is the app's clock; "last active" is
+    /// relative to it ("2 hours ago", "yesterday") and left out when the device's clock ran ahead of this one. `.here`
+    /// (never shown: this device then reports its own hold) reads as the in-line hold.
     public func summaryWait(_ wait: SummaryWait, now: Date, locale: Locale = .current) -> String {
         switch wait {
         case .here:
             return SummaryCopy(platform: platform).hold(.inLine)
-        case .making(let info):
-            return "Transcribe is open on \(yourOther(info.platform)), so it will make the summary soon."
-        case .waiting(let info):
-            let start = "Waiting for \(yourOther(info.platform)) to make the summary. It does when Transcribe is open there"
+        case .elsewhere(let info, let model, _):
+            return "\(model) on \(device(info)) will make this summary soon."
+        case .working(let info, _):
+            return capitalised("\(device(info)) is making this summary.")
+        case .waitingHigher(let info, let model, let until):
+            let minutes = max(1, Int((until.timeIntervalSince(now) / 60).rounded(.up)))
+            let place = info.map(device) ?? "this \(noun)"
+            return "Waiting up to \(SummaryCopy.waitDuration(minutes)) for \(model) on \(place) before using the next model that's ready."
+        case .notOpen(let info, let model):
+            let start = "\(model) on \(device(info)) will make this summary when Transcribe is open there"
             guard info.activeAt < now else { return start + "." }
             let f = RelativeDateTimeFormatter()
             f.locale = locale
@@ -301,34 +317,79 @@ public struct DeviceCopy: Sendable, Equatable {
             f.unitsStyle = .full
             return start + "; last active \(f.localizedString(for: info.activeAt, relativeTo: now))."
         case .offElsewhere(let info):
-            return "Summaries are off on \(yourOther(info.platform)). Turn them on in Transcribe's Settings there."
+            return "Summaries are off on \(device(info)). Turn them on in Transcribe's Settings there."
         case .aiOffElsewhere(let info):
-            let other = yourOther(info.platform)
-            return other.prefix(1).uppercased() + other.dropFirst()
-                + " can make the summary once Apple Intelligence is turned on there."
+            return capitalised(device(info)) + " can make the summary once Apple Intelligence is turned on there."
         case .preparingElsewhere(let info):
-            return "Apple Intelligence is still getting ready on \(yourOther(info.platform)). The summary is made when it's done."
+            return "Apple Intelligence is still getting ready on \(device(info)). The summary is made when it's done."
         case .needsSync:
             return "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can."
-        case .noDevice:
-            return "This \(noun) can't make summaries. A Mac with Transcribe, or an iPhone with Apple Intelligence, can make them and sync them here."
+        case .noModel:
+            return "No model is ready to make this summary. Summaries start when one is."
         }
     }
 
-    /// The provenance line under an expanded summary: "Made on this Mac." when `device` is this device's id
-    /// (`selfDeviceID`, the derived device id), "Made on your other Mac." for another device of this kind, "Made on your
-    /// iPhone." otherwise (its `channel`), "Made on another device." for a channel this build does not know; then
-    /// " Check important details in the transcript."
-    public func summaryMadeOn(device: UUID, channel: String, selfDeviceID: UUID?) -> String {
-        let place: String
-        if device == selfDeviceID {
-            place = "this \(noun)"
-        } else if let other = DevicePlatform(channel: channel) {
-            place = yourOther(other)
-        } else {
-            place = "another device"
+    /// The provenance line under an expanded summary (`model-providers.md` §8): "Made by qwen3:14b on this Mac." when
+    /// `device` is this device's id (`selfDeviceID`, the derived device id), "… on your other Mac." for another device of
+    /// this kind, "… on your iPhone." otherwise (its `channel`, or its list label when given), "… on another device."
+    /// for a channel this build does not know; then " Check important details in the transcript." Without a model
+    /// (a provider this build does not know) it reads "Made on this Mac.".
+    public func summaryMadeOn(device: UUID, channel: String, selfDeviceID: UUID?, model: String? = nil,
+                              label: String? = nil) -> String {
+        summaryMadeBy(device: device, channel: channel, selfDeviceID: selfDeviceID, model: model, label: label)
+            + SummaryCopy.checkDetails
+    }
+
+    /// Where a summary was made, as the provenance names it: "this Mac" for this device, else its list label when
+    /// given, "your other Mac" for another device of this kind, "your iPhone" for another kind, "another device" for a
+    /// channel this build does not know.
+    public func summaryPlace(device: UUID, channel: String, selfDeviceID: UUID?, label: String? = nil) -> String {
+        if device == selfDeviceID { return "this \(noun)" }
+        if let label { return label }
+        if let other = DevicePlatform(channel: channel) { return yourOther(other) }
+        return "another device"
+    }
+
+    /// The provenance as a sentence, for VoiceOver and the old line: "Made by qwen3:14b on this Mac.", or "Made on
+    /// this Mac." without a model (a provider this build does not know).
+    public func summaryMadeBy(device: UUID, channel: String, selfDeviceID: UUID?, model: String? = nil,
+                              label: String? = nil) -> String {
+        let place = summaryPlace(device: device, channel: channel, selfDeviceID: selfDeviceID, label: label)
+        return model.map { "Made by \($0) on \(place)." } ?? "Made on \(place)."
+    }
+
+    /// The Summary section's provenance line (Liam, 2026-12-11), shown with every ready summary, collapsed too: the
+    /// exact model and the place, "qwen3:14b · this Mac", "Apple's model · your iPhone"; "Made on your Mac" without a
+    /// model.
+    public func summaryProvenance(device: UUID, channel: String, selfDeviceID: UUID?, model: String? = nil,
+                                  label: String? = nil) -> String {
+        let place = summaryPlace(device: device, channel: channel, selfDeviceID: selfDeviceID, label: label)
+        return model.map { SummaryCopy.provenance(model: $0, place: place) } ?? "Made on \(place)"
+    }
+
+    /// A shared transcript's provenance line: the recipient's own summary as `summaryProvenance` says it; the sender's
+    /// ("Apple's model · Sam's Mac") names the sender's device kind from its channel, since the sender's device id is
+    /// never sent ("Sam's device" for a channel this build does not know).
+    public func sharedSummaryProvenance(_ by: RecordingSummary.Provenance, sender: String?,
+                                        selfDeviceID: UUID?) -> (line: String, spoken: String) {
+        let model = Self.madeByModel(by)
+        guard let sender else {
+            return (summaryProvenance(device: by.device, channel: by.channel, selfDeviceID: selfDeviceID, model: model),
+                    summaryMadeBy(device: by.device, channel: by.channel, selfDeviceID: selfDeviceID, model: model))
         }
-        return "Made on \(place)." + SummaryCopy.checkDetails
+        let place = "\(sender)'s \(DevicePlatform(channel: by.channel)?.noun ?? "device")"
+        return (model.map { SummaryCopy.provenance(model: $0, place: place) } ?? "Made on \(place)",
+                model.map { "Made by \($0) on \(place)." } ?? "Made on \(place).")
+    }
+
+    /// The model a summary's `by` names, as the model list names it: "Apple's model" for Apple's (or the fake engine's),
+    /// the model id for a model server's; nil for a provider this build does not know.
+    public static func madeByModel(_ by: RecordingSummary.Provenance) -> String? {
+        switch LanguageProviderKind(rawValue: by.provider) {
+        case .apple?, .fake?: ModelList.displayModel(.apple)
+        case .localServer?: by.model.isEmpty ? nil : by.model
+        case .remoteAPI?, nil: nil
+        }
     }
 
     /// Settings → Acknowledgements, first line.

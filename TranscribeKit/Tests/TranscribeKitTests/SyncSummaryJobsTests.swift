@@ -80,17 +80,18 @@ extension SyncSuites {
 
             let id = try Self.record(on: p.phone)
             await phoneJobs.drain()
-            // The phone knows the Mac makes summaries and is running now: it waits for it, and asks its own model nothing.
-            guard case .elsewhere(.making(let info)) = phoneJobs.status(of: try #require(p.phone.recording(id))) else {
+            // The phone knows the Mac has a row that is available now: it waits for it, and asks its own model nothing.
+            guard case .elsewhere(.elsewhere(let info, let model, _)) = phoneJobs.status(of: try #require(p.phone.recording(id)))
+            else {
                 Issue.record("the phone does not wait for the Mac: \(phoneJobs.status(of: try #require(p.phone.recording(id))))")
                 return
             }
-            #expect(info.platform == .mac && info.id == p.mac.store.deviceRecordID)
+            #expect(info.platform == .mac && info.id == p.mac.store.deviceRecordID && model == "Apple's model")
 
             await p.settleBoth()
             await macJobs.drain()
             await p.settleBoth()
-            // No handoff wait: no other device of the phone's channel makes summaries, so the Mac made it at once.
+            // No hand-over wait: the Mac's row is the first that can run, so the Mac made it at once.
             #expect(p.clock.date == Seeds.Dates.d)
             guard case .ready(let made)? = p.phone.recording(id)?.storedSummary else {
                 Issue.record("no summary reached the phone")
@@ -120,7 +121,7 @@ extension SyncSuites {
             await macJobs.drain()
             await p.settleBoth()
             let first = try #require(p.mac.recording(id)?.summaryData)
-            #expect(try p.mac.store.readySummarizerChannels(syncOn: true).isEmpty)
+            #expect(!macJobs.routeContext(now: p.clock.date).otherReadyDevice)
 
             _ = try p.phone.store.nameSpeaker(recordingID: id, key: "S2", as: .newPerson(name: "Liam Wynne"),
                                               remember: false)
@@ -143,7 +144,11 @@ extension SyncSuites {
             #expect(remade.by.channel == CaptureChannel.mac)
         }
 
-        @Test func capablePhoneRecordingWaitsThirtyMinutesOnTheMac() async throws {
+        /// The ranked hand-over (`model-providers.md` D9): the phone's row is at the top of the list and available
+        /// (ready, its switch on, fresh), so the Mac waits for it until its hand-over time: 20 minutes from when the Mac
+        /// had the recording, plus the 2-minute stagger of the Mac's own row (second in the list), or until the phone
+        /// was last seen 20 minutes ago, whichever comes first. Then the Mac makes it.
+        @Test func capablePhoneRecordingIsHandedOverToTheMac() async throws {
             let p = try Pair()
             defer { p.cleanup() }
             // The phone can make summaries but went to the background after recording: its jobs do not start there.
@@ -151,15 +156,27 @@ extension SyncSuites {
             let phoneJobs = p.phone.startSummaries()
             let macJobs = p.mac.startSummaries()
             await p.join()
+            let phoneID = try #require(p.phone.store.deviceRecordID)
+            #expect(phoneJobs.ranking.moveToTop(RowRef(device: phoneID, key: .apple)) == .saved)
+            await p.settleBoth()
+            macJobs.ranking.refresh()
+            #expect(macJobs.ranking.effective.rows.map(\.ref.device) == [phoneID, try #require(p.mac.store.deviceRecordID)])
 
             let id = try Self.record(on: p.phone)
             await p.settleBoth()
             await macJobs.drain()
             let r = try #require(p.mac.recording(id))
-            let until = r.createdAt.addingTimeInterval(r.duration + SummaryPolicy.handoffWait)
-            #expect(r.summaryData == nil, "its own device usually summarises it first")
+            let seen = try #require(macJobs.firstSeen[id])
+            let phoneActive = try #require(try p.mac.store.deviceRow(phoneID)).activeAt
+            let until = min(seen.addingTimeInterval(SummaryPolicy.handOverAfter + SummaryPolicy.staggerStep),
+                            phoneActive.addingTimeInterval(SummaryPolicy.freshFor))
+            #expect(r.summaryData == nil, "the phone's row comes first")
             #expect(macJobs.wakeAt == until)
-            #expect(macJobs.status(of: r) == .held(.inLine))
+            guard case .elsewhere(.elsewhere(let info, let model, let waitUntil)) = macJobs.status(of: r) else {
+                Issue.record("the Mac does not wait for the phone: \(macJobs.status(of: r))")
+                return
+            }
+            #expect(info.id == phoneID && model == "Apple's model" && waitUntil == until)
             p.clock.set(until.addingTimeInterval(-1))
             await macJobs.drain()
             #expect(p.mac.recording(id)?.summaryData == nil)
@@ -173,9 +190,11 @@ extension SyncSuites {
             #expect(made.by.channel == CaptureChannel.mac)
             #expect(await p.phone.generator.requests.isEmpty)
 
-            // Back in front, the phone summarises its next recording itself within the 30 minutes, and the Mac, once
-            // the wait is over, has nothing left to do.
+            // Back in front, the phone (its row first) summarises its next recording itself, and the Mac, once the
+            // hand-over time is over, has nothing left to do.
             p.phone.inFront = true
+            #expect(p.phone.heartbeat?.noteForeground() == true, "coming to the front writes the phone's row again")
+            await p.settleBoth()
             let next = try Self.record(on: p.phone)
             await p.settleBoth()
             await phoneJobs.drain()
@@ -186,7 +205,7 @@ extension SyncSuites {
             }
             #expect(own.by.channel == CaptureChannel.iphone)
             let macRequests = await p.mac.generator.requests.count
-            p.clock.advance(SummaryPolicy.handoffWait + 60)
+            p.clock.advance(30 * 60 + 60)
             await macJobs.drain()
             #expect(await p.mac.generator.requests.count == macRequests)
             #expect(macJobs.jobsRun == 1)
@@ -231,7 +250,7 @@ extension SyncSuites {
             let requests = (await p.phone.generator.requests.count, await p.mac.generator.requests.count)
             await phoneJobs.drain()
             await macJobs.drain()
-            p.clock.advance(SummaryPolicy.handoffWait + 60)
+            p.clock.advance(30 * 60 + 60)
             await phoneJobs.drain()
             await macJobs.drain()
             #expect(await p.phone.generator.requests.count == requests.0)
@@ -249,8 +268,13 @@ extension SyncSuites {
             let macJobs = p.mac.startSummaries()
             #expect(phoneJobs.localCapability == .appleIntelligenceOff)
             await p.join()
+            // The phone's row is first in the list: once it is ready it makes the phone's recordings itself.
+            let phoneRow = RowRef(device: try #require(p.phone.store.deviceRecordID), key: .apple)
+            #expect(phoneJobs.ranking.moveToTop(phoneRow) == .saved)
+            await p.settleBoth()
 
-            // The Mac summarises; the phone turns Apple Intelligence on afterwards and leaves the summary alone.
+            // The Mac summarises (the phone's row is not ready); the phone turns Apple Intelligence on afterwards and
+            // leaves the summary alone.
             let id = try Self.record(on: p.phone)
             await p.settleBoth()
             await macJobs.drain()
@@ -266,6 +290,10 @@ extension SyncSuites {
             // A phone that became capable after the Mac's summary reached iCloud, but before it fetched it, makes one
             // of its own; its next fetch replaces it with the one already in iCloud, and nothing goes back.
             phoneProvider.setAvailability(.unavailable(.appleIntelligenceOff))
+            phoneJobs.refreshCapability()
+            // A row that left ready is reported so after 120 s (`ModelReporter.leaveReadyAfter`), at the poll tick.
+            p.clock.advance(ModelReporter.leaveReadyAfter + 1)
+            p.phone.jobs.reporter?.flush()
             let late = try Self.record(on: p.phone)
             await p.phone.sync.syncNow()
             await p.mac.sync.syncNow()
@@ -411,13 +439,13 @@ extension SyncSuites {
             p.phone.summariesBusy = false
             p.mac.summariesBusy = false
             for _ in 0..<3 {
-                p.clock.advance(SummaryPolicy.handoffWait + 60)
+                p.clock.advance(30 * 60 + 60)
                 await phoneJobs.drain()
                 await macJobs.drain()
                 await p.settleBoth()
             }
             let runs = phoneJobs.jobsRun + macJobs.jobsRun
-            p.clock.advance(SummaryPolicy.handoffWait + 60)
+            p.clock.advance(30 * 60 + 60)
             await phoneJobs.drain()
             await macJobs.drain()
             #expect(phoneJobs.jobsRun + macJobs.jobsRun == runs, "a summary is remade again and again")
@@ -459,6 +487,10 @@ extension SyncSuites {
             let macRefuses = JobFlag()
             let macJobs = p.mac.startSummaries(FakeLanguageProvider(generator: Self.generator(context: 8192, refuse: macRefuses)))
             await p.join()
+            // The phone's row is first in the list, so the phone tries first.
+            #expect(phoneJobs.ranking.moveToTop(RowRef(device: try #require(p.phone.store.deviceRecordID), key: .apple))
+                    == .saved)
+            await p.settleBoth()
 
             let id = try Self.record(on: p.phone)
             await p.phone.sync.syncNow()

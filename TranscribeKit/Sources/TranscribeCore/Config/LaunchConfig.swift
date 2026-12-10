@@ -7,6 +7,7 @@ public enum SeedName: String, Sendable, CaseIterable {
     case voiceGroups       // library + Tom: three sound groups on this device, one on an iPad, a saved label
     case voiceGroupsCalls  // voiceGroups + a Teams call recorded with Mac audio: Tom's call group, labelled "Teams"
     case summaries         // library + D and E, summaries of every kind, and a Mac that makes them (`Seeds`)
+    case modelsSyncOff     // library + `modelsAcrossDevices`' other devices, stored here, for the model list with sync off
 }
 public enum FakeScriptName: String, Sendable, CaseIterable {
     case newVoices, knownVoices, askKaran, noSpeech, failSeparation, holdAtSeparating
@@ -26,6 +27,10 @@ public enum FakeSyncScenario: String, Sendable, CaseIterable {
     /// Run with the `empty` seed, like `remoteLibrary`: the iPhone's library is in iCloud, recording B with a summary
     /// the Mac made, and the Mac's `Device` record (ready, active 5 minutes ago), so A and C show the Mac making theirs.
     case summaryFromMac
+    /// The model list across devices (`model-providers.md` §8 "Fake runs"): a "MacBook Pro" with Apple's model and
+    /// qwen3:14b ready, an iPhone with Apple Intelligence off seen 3 hours ago, an older Mac that reports no models
+    /// (its summarizer ready), and the account's choices: an order at rev 3, one removed row and custom instructions.
+    case modelsAcrossDevices
 }
 /// What this device can do about summaries in a fake-engine or UI-test run (`TRANSCRIBE_SUMMARIZER`): `ready` (the fake
 /// model is available) or `unsupported` (it cannot run here, as on an iPhone 15). `TRANSCRIBE_LLM` wins when both are set.
@@ -113,14 +118,18 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
     case hold
 }
 
-/// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn` and
-/// `troubleshooting` and `sharing` and opens the Settings root for the Mac-only names and `summaries` (a section of the
-/// iPhone's root, not a page); the Mac selects the matching tab (`icloud` → iCloud, `alwaysOn` → Recording,
-/// `troubleshooting` → About, `summaries` → Summaries, `sharing` → Sharing).
+/// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn`,
+/// `troubleshooting`, `sharing`, `models` and `summaryInstructions` and opens the Settings root for the Mac-only names
+/// and `summaries` (a section of the iPhone's root, not a page); the Mac selects the matching tab (`icloud` → iCloud,
+/// `alwaysOn` → Recording, `troubleshooting` → About, `summaries`, `models` and `summaryInstructions` → Summaries,
+/// `sharing` → Sharing).
 public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
     case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about, summaries
     /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing tab.
     case sharing
+    /// Settings → Summaries → Models and → Summary instructions (`model-providers.md` §8): the iPhone's pages for the
+    /// model list and the instructions; on the Mac, both are on the Summaries tab.
+    case models, summaryInstructions
 }
 
 public enum LaunchRoute: Sendable, Equatable {
@@ -165,6 +174,19 @@ public enum LaunchRoute: Sendable, Equatable {
     }
 }
 
+/// One model server of a fake run (`TRANSCRIBE_LOCAL_SERVERS`): its kind, and its models with their status in the order
+/// they were found.
+public struct FakeLocalServer: Sendable, Equatable {
+    public struct Model: Sendable, Equatable {
+        public var name: String
+        public var status: RowStatus
+        public init(name: String, status: RowStatus) { self.name = name; self.status = status }
+    }
+    public var kind: ServerKind
+    public var models: [Model]
+    public init(kind: ServerKind, models: [Model]) { self.kind = kind; self.models = models }
+}
+
 public struct LaunchConfig: Sendable, Equatable {
     public static let argUseFakeEngine = "-useFakeEngine"
     public static let argUITesting = "-uiTesting"
@@ -194,6 +216,10 @@ public struct LaunchConfig: Sendable, Equatable {
                                                                    // (fake engine and UI tests only)
     public static let envSummaries = "TRANSCRIBE_SUMMARIES"        // off (fake engine and UI tests only)
     public static let envSummarizer = "TRANSCRIBE_SUMMARIZER"      // ready | unsupported (fake engine and UI tests only)
+    public static let envLocalServers = "TRANSCRIBE_LOCAL_SERVERS" // ollama:qwen3:14b=ready,gemma3:12b;lmstudio:qwen/qwen3-8b=notLoaded
+                                                                   // (fake engine and UI tests only)
+    public static let envServerApps = "TRANSCRIBE_SERVER_APPS"     // ollama,lmstudio: the server apps the fake opener
+                                                                   // calls installed (fake engine and UI tests only)
     public static let envCompletingHold = "TRANSCRIBE_COMPLETING_HOLD" // seconds, 1–30 (UI tests only)
     public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
     public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (UI tests only)
@@ -203,9 +229,6 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing | chat | listed (UI tests only)
     public static let envSharingWithdrawOne = "TRANSCRIBE_SHARING_WITHDRAW_ONE" // 1 (UI tests only)
     public static let envSharingLowerOne = "TRANSCRIBE_SHARING_LOWER_ONE" // 1 (UI tests only)
-    /// DEBUG fake-engine and UI-test runs only: the Mac's Settings → Summaries shows the model picker with the two stub
-    /// providers, and the saved choice is honoured (`LanguageProviders`); without it the Mac always uses Apple's model.
-    public static let argShowModelProviders = "-showModelProviders"
     /// The fake model's context sizes `TRANSCRIBE_LLM_CONTEXT` accepts.
     public static let llmContextRange = 1_024...65_536
     /// DEBUG only: honour the always-on setting in a Debug build running the real engine.
@@ -299,10 +322,15 @@ public struct LaunchConfig: Sendable, Equatable {
     /// when `TRANSCRIBE_LLM` is absent, `llm` takes `languageBehaviour` from it. Read only with the fake engine or
     /// `-uiTesting`, like `channel`.
     public var summarizer: FakeSummarizer?
-    /// `-showModelProviders`: the Mac shows the hidden model picker and honours the saved provider (Liam,
-    /// 2026-12-03: the stubs stay hidden until they work, reachable for testing only). Read only with the fake engine
-    /// or `-uiTesting`, in DEBUG builds; Release ignores it, so a stray saved choice can never stop summaries there.
-    public var showModelProviders: Bool
+    /// The model servers a fake run shows on this Mac (`TRANSCRIBE_LOCAL_SERVERS`, `parseLocalServers`), played by
+    /// `FakeLocalModelSource` with no network; nil without it. Read only with the fake engine or `-uiTesting`: no other
+    /// run ever gets the fake source.
+    public var localServers: [FakeLocalServer]?
+    /// The model servers' apps a fake run's `FakeServerAppOpener` calls installed (`TRANSCRIBE_SERVER_APPS`, a comma
+    /// list of `ServerKind` names, `parseServerApps`), so Settings' "Open Ollama" and the question can be seen with no
+    /// real app; none are running, and the fake opens nothing. nil without it. Read only with the fake engine or
+    /// `-uiTesting`.
+    public var serverApps: Set<ServerKind>?
     /// How long, in seconds, a transcript keeps its processing layout after its recording turns ready (the
     /// "completing" hold, 0.8 s without this) (`TRANSCRIBE_COMPLETING_HOLD`, 1–30, else ignored). UI tests only:
     /// `SummaryFlowTests.testNoSectionWhileProcessing` needs the hold long enough to look at (M14 review).
@@ -384,6 +412,8 @@ public struct LaunchConfig: Sendable, Equatable {
         sharingWithdrawOne = uiTesting && Self.trimmed(environment[Self.envSharingWithdrawOne]) == "1"
         sharingLowerOne = uiTesting && Self.trimmed(environment[Self.envSharingLowerOne]) == "1"
         summarizer = testRun ? Self.trimmed(environment[Self.envSummarizer]).flatMap(FakeSummarizer.init(rawValue:)) : nil
+        localServers = testRun ? Self.parseLocalServers(environment[Self.envLocalServers]) : nil
+        serverApps = testRun ? Self.parseServerApps(environment[Self.envServerApps]) : nil
         llm = testRun ? (Self.trimmed(environment[Self.envLLM]).flatMap(FakeLanguageBehaviour.init(rawValue:))
             ?? summarizer?.languageBehaviour) : nil
         llmContext = testRun ? Self.trimmed(environment[Self.envLLMContext]).flatMap { Int($0) }.flatMap {
@@ -395,14 +425,12 @@ public struct LaunchConfig: Sendable, Equatable {
         } : nil
         alwaysOnDebug = arguments.contains(Self.argAlwaysOnDebug)
         alwaysOnSessionMode = Self.parseSessionMode(arguments)
-        showModelProviders = testRun && arguments.contains(Self.argShowModelProviders)
         #else
         // A Release build has the real engine even with `-useFakeEngine`, so a condition fact or `otherCopy` would
         // only blind real always-on listening to Low Power Mode, heat or storage.
         alwaysOnFact = nil
         alwaysOnDebug = false
         alwaysOnSessionMode = nil
-        showModelProviders = false
         #endif
     }
 
@@ -424,6 +452,54 @@ public struct LaunchConfig: Sendable, Equatable {
         }
         return result
     }
+
+    /// `TRANSCRIBE_LOCAL_SERVERS`: servers split by ";", each `<kind>:<model>=<status>,<model>=<status>…` in the order
+    /// the models were found. The kind is a `ServerKind` (`ollama`, `lmstudio`, `llamacpp`, `mlx`, `other`), up to the
+    /// first ":" (a model name may hold more). The status, after the last "=", is one of `localStatusNames` (`ready`
+    /// when left out). Spaces around each part are ignored; an unknown kind or status skips its part. nil when nothing
+    /// is left.
+    public static func parseLocalServers(_ raw: String?) -> [FakeLocalServer]? {
+        guard let raw else { return nil }
+        var servers: [FakeLocalServer] = []
+        for group in raw.split(separator: ";") {
+            let text = group.trimmingCharacters(in: .whitespaces)
+            guard let colon = text.firstIndex(of: ":"),
+                  let kind = ServerKind(rawValue: text[..<colon].trimmingCharacters(in: .whitespaces).lowercased())
+            else { continue }
+            var models: [FakeLocalServer.Model] = []
+            for part in text[text.index(after: colon)...].split(separator: ",") {
+                let entry = part.trimmingCharacters(in: .whitespaces)
+                var name = entry
+                var status = RowStatus.ready
+                if let equals = entry.lastIndex(of: "=") {
+                    name = entry[..<equals].trimmingCharacters(in: .whitespaces)
+                    guard let named = localStatusNames[entry[entry.index(after: equals)...]
+                        .trimmingCharacters(in: .whitespaces)] else { continue }
+                    status = named
+                }
+                guard !name.isEmpty else { continue }
+                models.append(FakeLocalServer.Model(name: name, status: status))
+            }
+            if !models.isEmpty { servers.append(FakeLocalServer(kind: kind, models: models)) }
+        }
+        return servers.isEmpty ? nil : servers
+    }
+
+    /// `TRANSCRIBE_SERVER_APPS`: "ollama,lmstudio", any order, spaces and case around each name ignored. A name that is
+    /// not a `ServerKind` is skipped; nil when none is left.
+    public static func parseServerApps(_ raw: String?) -> Set<ServerKind>? {
+        guard let raw else { return nil }
+        let kinds = Set(raw.split(separator: ",").compactMap {
+            ServerKind(rawValue: $0.trimmingCharacters(in: .whitespaces).lowercased())
+        })
+        return kinds.isEmpty ? nil : kinds
+    }
+
+    /// The statuses `TRANSCRIBE_LOCAL_SERVERS` names, as `RowStatus` reads them.
+    public static let localStatusNames: [String: RowStatus] = [
+        "ready": .ready, "notRunning": .notRunning, "notDownloaded": .notDownloaded, "notLoaded": .notLoaded,
+        "preparing": .preparing, "unavailable": .unavailable,
+    ]
 
     /// The value after `-alwaysOnSessionMode` when it is `measurement` or `default`; else nil.
     static func parseSessionMode(_ arguments: [String]) -> String? {

@@ -59,10 +59,11 @@ public actor ScriptedTextGenerator: TextGenerating {
     public init(contextSize: Int = 4096, supportsGuidedGeneration: Bool = true, modelID: String? = nil,
                 charsPerToken: Int = 4, enforcesContext: Bool = true, limitsResponses: Bool = true,
                 callDelay: Duration = .zero,
-                snapshotDelay: Duration = .zero, wordsPerSnapshot: Int = 4,
+                snapshotDelay: Duration = .zero, wordsPerSnapshot: Int = 4, supportsTools: Bool = true,
                 responder: @escaping Responder = ScriptedTextGenerator.defaultReply) {
         self.info = LanguageModelInfo(kind: .fake, modelID: modelID ?? "fake.\(contextSize)",
-                                      contextSize: contextSize, supportsGuidedGeneration: supportsGuidedGeneration)
+                                      contextSize: contextSize, supportsGuidedGeneration: supportsGuidedGeneration,
+                                      supportsTools: supportsTools)
         self.charsPerToken = max(1, charsPerToken)
         self.enforcesContext = enforcesContext
         self.limitsResponses = limitsResponses

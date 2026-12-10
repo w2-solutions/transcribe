@@ -32,7 +32,14 @@ public final class WAVFileWriter {
     public func append(_ samples: [Float]) throws {
         guard !samples.isEmpty else { return }
         precondition(!isFinished, "WAVFileWriter: append after finish")
-        let bytes = [UInt8](unsafeUninitializedCapacity: samples.count * WAVFileWriter.bytesPerFrame) { dst, initialised in
+        try handle.write(contentsOf: WAVFileWriter.pcm16(samples))
+        framesWritten += samples.count
+    }
+
+    /// The bytes `append` writes for `samples`: each clamped to -1...1, as 16-bit little-endian PCM. Fakes that write the
+    /// same synthetic second many times convert it once and pass the bytes to `appendPCM16`.
+    public static func pcm16(_ samples: [Float]) -> [UInt8] {
+        [UInt8](unsafeUninitializedCapacity: samples.count * WAVFileWriter.bytesPerFrame) { dst, initialised in
             samples.withUnsafeBufferPointer { src in
                 guard let s = src.baseAddress, let d = dst.baseAddress else { return }
                 for i in 0..<src.count {
@@ -44,8 +51,6 @@ public final class WAVFileWriter {
             }
             initialised = samples.count * WAVFileWriter.bytesPerFrame
         }
-        try handle.write(contentsOf: bytes)
-        framesWritten += samples.count
     }
 
     /// Appends raw 16-bit little-endian PCM as it is (always-on saves copy buffer files through this).

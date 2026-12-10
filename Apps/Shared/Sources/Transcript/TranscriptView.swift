@@ -199,7 +199,12 @@ struct TranscriptView: View {
                                        if let next = afterChat { afterChat = nil; next() }
                                    },
                                    onOpenSettings: openSummariesSettings,
-                                   ensureChat: { ensureChat(recording, state) }))
+                                   ensureChat: { ensureChat(recording, state) },
+                                   newChat: { ensureChat(recording, state, replacing: true) }))
+        // D18: an empty chat picks its model again when the list changes or a model's availability does.
+        .onChange(of: env.ranking?.listStamp) { repickIfEmpty(recording, state) }
+        .onChange(of: env.ranking?.marksRevision) { repickIfEmpty(recording, state) }
+        .onChange(of: env.providers?.availabilityRevision) { repickIfEmpty(recording, state) }
         // A launch route asked for this transcript's chat (`chat:<ref>`, iPhone): it opens once the transcript is
         // ready (now, or when its processing ends).
         .onChange(of: router.chatRequest, initial: true) { _, _ in
@@ -939,13 +944,35 @@ struct TranscriptView: View {
         showsChat = false
     }
 
-    /// Makes the chat once, when its panel first shows, with the provider this device uses now. Only stored values
-    /// are read here, and the turns decoded already tell whether there is text: the chat builds its lines and index
-    /// off the main actor when it prepares (F1).
-    private func ensureChat(_ recording: Recording, _ state: TranscriptViewState) {
-        guard chat == nil, let providers = env.providers else { return }
-        chat = TranscriptChat(recording: recording, turns: state.turns, provider: providers.current,
-                              jobs: env.summaries)
+    /// Makes the chat when its panel first shows, pinned to the first model in the list that is ready on this device
+    /// (`ModelRanking.chatPick`, D18), else Apple's model, whose unavailable line the panel then shows. `replacing`:
+    /// New Chat, or an empty chat picking again; the old chat is stopped and a new one, with a new pick and a new mode
+    /// and budget, takes its place. Only stored values are read here, and the turns decoded already tell whether there
+    /// is text: the chat builds its lines and index off the main actor when it prepares (F1).
+    private func ensureChat(_ recording: Recording, _ state: TranscriptViewState, replacing: Bool = false) {
+        guard chat == nil || replacing, let providers = env.providers else { return }
+        chat?.stop()
+        if let ranking = env.ranking {
+            chat = TranscriptChat(recording: recording, turns: state.turns, ranking: ranking, jobs: env.summaries)
+        } else {
+            chat = TranscriptChat(recording: recording, turns: state.turns, provider: providers.onDevice,
+                                  jobs: env.summaries)
+        }
+    }
+
+    /// D18: while nothing has been asked, the chat picks its model again when its row is removed, or stops being ready
+    /// while another row is (`TranscriptChat.wantsNewPick`). Called when the list or a provider's availability changes.
+    private func repickIfEmpty(_ recording: Recording, _ state: TranscriptViewState) {
+        guard let chat, chat.wantsNewPick else { return }
+        ensureChat(recording, state, replacing: true)
+    }
+
+    /// The provider a new chat uses (`ModelRanking.chatPick`): the first ready row of this device in the list, else
+    /// Apple's model while its row is in the list (the panel shows why it can't run). With Apple's row removed and
+    /// nothing ready, a provider that is never available stands in, so a model not in the list is never used (D18; the
+    /// wording comes with M5).
+    private func chatProvider(_ providers: LanguageProviders) -> any LanguageProviding {
+        env.ranking?.chatPick().provider ?? providers.onDevice
     }
 
     /// ⋯ Chat about this recording, the Summary section's button and `chat:<ref>`: the sheet (iPhone) or the
@@ -968,8 +995,9 @@ struct TranscriptView: View {
         guard let providers = env.providers else { return nil }
         _ = providers.availabilityRevision
         // The same input the chat reads (filler-only turns have no text), from the turns decoded already.
+        _ = env.ranking?.effective
         let availability = TranscriptChat.availability(recording: recording, turns: state.turns,
-                                                       provider: providers.current)
+                                                       provider: chatProvider(providers))
         return availability == .available ? { openChat(recording, state) } : nil
         #else
         return nil
@@ -1160,6 +1188,9 @@ struct ChatPresentation: ViewModifier {
     let onDismiss: () -> Void
     let onOpenSettings: (() -> Void)?
     let ensureChat: () -> Void
+    /// New Chat (D18): a new chat, with the model the list picks now, replaces this one. Nil (a shared copy): New Chat
+    /// clears the chat.
+    var newChat: (() -> Void)? = nil
 
     /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
     static let restDelay: Duration = .milliseconds(400)
@@ -1171,8 +1202,8 @@ struct ChatPresentation: ViewModifier {
             .inspector(isPresented: Binding(get: { shown }, set: { macPresented?.wrappedValue = $0 })) {
                 Group {
                     if let chat {
-                        ChatPanel(chat: chat, onOpenSettings: onOpenSettings, answerText: citations.answerText,
-                                  onPlayAt: citations.playAt)
+                        ChatPanel(chat: chat, onOpenSettings: onOpenSettings, onNewChat: newChat,
+                                  answerText: citations.answerText, onPlayAt: citations.playAt)
                     }
                 }
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
@@ -1192,8 +1223,9 @@ struct ChatPresentation: ViewModifier {
             .sheet(isPresented: Binding(get: { showsChat && ready }, set: { showsChat = $0 }), onDismiss: onDismiss) {
                 Group {
                     if let chat {
-                        ChatPanel(chat: chat, onDone: { showsChat = false }, answerText: citations.answerText,
-                                  onPlayAt: citations.playAt, playbackURL: citations.audioURL)
+                        ChatPanel(chat: chat, onDone: { showsChat = false }, onNewChat: newChat,
+                                  answerText: citations.answerText, onPlayAt: citations.playAt,
+                                  playbackURL: citations.audioURL)
                     }
                 }
                 .presentationDetents([.medium, .large], selection: $detent)

@@ -183,19 +183,23 @@ extension SyncSuites {
         @Test func ownSummaryNeverUsesARemoteProvider() async throws {
             let f = try await F.make()
             defer { f.cleanup() }
-            // S is a Mac launched to show the provider choice.
-            f.s.startSummaries(showsChoice: true)
+            // S is a Mac with a model server's row at the top of its list: another person's transcript still only
+            // goes to Apple's model, and only while that row is in the list (`model-providers.md` §4 "Shared copies").
+            let qwen = ModelKey.local(.ollama, "qwen3:14b")
+            let local = FakeLocalModelSource(rows: [LocalRow(key: qwen, status: .ready, displayName: "qwen3:14b")])
+            f.s.startSummaries(local: local)
+            let ranking = f.s.jobs.ranking
+            let selfID = ranking.selfID
+            #expect(ranking.moveToTop(RowRef(device: selfID, key: qwen)) == .saved)
             let key = try #require(f.copy(f.s, f.o.r1)).key
-            for kind in [LanguageProviderKind.remoteAPI, .localServer] {
-                f.s.settings.languageProvider = kind
-                #expect(f.s.jobs.providers.chosenKind == kind)
-                #expect(f.s.jobs.makeOwnSummary(copyKey: key) == .notOnDevice)
-                await f.s.jobs.drain()
-            }
+            #expect(ranking.remove(RowRef(device: selfID, key: .apple)) == .saved)
+            #expect(f.s.jobs.makeOwnSummary(copyKey: key) == .notOnDevice)
+            await f.s.jobs.drain()
             #expect(await f.s.generator.requests.isEmpty)
+            #expect(await local.fakeProvider(for: qwen)?.textGenerator.requests.isEmpty == true)
             #expect(!f.hasOwnSummary(f.s, f.o.r1))
+            #expect(ranking.add(RowRef(device: selfID, key: .apple)) == .saved)
             // The model not here: refused too.
-            f.s.settings.languageProvider = .apple
             f.s.provider!.setAvailability(.unavailable(.modelNotReady))
             #expect(f.s.jobs.makeOwnSummary(copyKey: key) == .unavailable(.modelNotReady))
             f.s.provider!.setAvailability(.available)

@@ -179,7 +179,9 @@ public final class SyncCoordinator {
 
     var context: ModelContext { store.context }
     /// The projector the sync paths use: it knows which device row is this device's own (the only one sent).
-    var projector: RecordProjector { RecordProjector(context: context, localDeviceID: store.deviceRecordID) }
+    var projector: RecordProjector {
+        RecordProjector(context: context, localDeviceID: store.deviceRecordID, joiningAccount: store.joiningAccountHash)
+    }
 
     /// Sync is off and the iCloud copy was kept ("Keep the iCloud Copy"): transcripts and voices synced earlier are
     /// still in iCloud and on the other devices.
@@ -548,6 +550,10 @@ public final class SyncCoordinator {
 
     private func run(hash: String, joining: Bool) async {
         var fetched = false, sent = false
+        // Until `accountHash` is set below, the records this run fetches belong to `hash` (D29): this device's own
+        // `Device` record among them is that account's copy of its choices.
+        store.joiningAccountHash = hash
+        defer { store.joiningAccountHash = nil }
         defer { roundEnded(fetched: fetched, sent: sent) }
         runGeneration += 1
         account.pausedReason = nil
@@ -746,13 +752,15 @@ public final class SyncCoordinator {
     /// device fetched on a build that did not know them (`RecordingFieldsBackfill`); the share owner gates on it too.
     /// `"sharing.v9"`: every `SharePerson`, `ShareRule` and `ReceivedSummary` record, which a build before V9 dropped
     /// while its change tokens moved past them (`sharing.md` "Catch-up"); set only when all three went through, and the
-    /// share owner gates on it too.
-    static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing]
+    /// share owner gates on it too. `"devices.v10"`: every `Device` record again, whose `models` and `choices` a build
+    /// before V10 dropped from the records it fetched (`model-providers.md` §2.4).
+    static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing, CatchUp.devicesV10]
 
     public enum CatchUp {
         public static let devices = "devices"
         public static let recordingFields = "recordingFields.v8"
         public static let sharing = "sharing.v9"
+        public static let devicesV10 = "devices.v10"
     }
 
     /// The record types the `"sharing.v9"` catch-up fetches again, in apply order.
@@ -793,7 +801,7 @@ public final class SyncCoordinator {
 
     private func runCatchUp(_ name: String, generation: Int) async throws {
         switch name {
-        case CatchUp.devices: try await transport.refetchAll(.device)
+        case CatchUp.devices, CatchUp.devicesV10: try await transport.refetchAll(.device)
         case CatchUp.recordingFields: try await backfillRecordingFields(generation: generation)
         case CatchUp.sharing:
             for type in Self.sharingTypes {
@@ -993,6 +1001,25 @@ public final class SyncCoordinator {
             await self?.flushAndEnqueue()
             await self?.sendLocalChanges()
         }
+    }
+
+    /// What the device heartbeat reads about sync (`model-providers.md` D3a, D7, D29): sync is on (not paused, not
+    /// crashed; signed out reads as paused), the account the store syncs with, and whether the account's list is known:
+    /// this run's first fetch has ended and `"devices.v10"` is done or was attempted.
+    public var heartbeatState: HeartbeatSyncState {
+        let on = settings.syncEnabled && !crashed && !status.isPaused
+        let row = Self.accountRow(context, create: false)
+        let v10 = catchUpsAttempted || (row?.catchUpsDone ?? []).contains(CatchUp.devicesV10)
+        return HeartbeatSyncState(syncOn: on, account: row?.accountHash, listReady: on && running && firstFetchEnded && v10)
+    }
+
+    /// Sends this device's row, and whatever else a local change queued, at once rather than after the debounce
+    /// (`model-providers.md` §4 "Sending at once"): the heartbeat calls it after an `away` write, which must reach
+    /// iCloud before the Mac sleeps or quits. Best effort: nothing happens while sync is not running.
+    public func sendDeviceNow() async {
+        guard running, !crashed else { return }
+        await flushAndEnqueue()
+        await sendLocalChanges()
     }
 
     /// Sends what a local change just queued, now. `CKSyncEngine` schedules its own send, but on the iPhone that can

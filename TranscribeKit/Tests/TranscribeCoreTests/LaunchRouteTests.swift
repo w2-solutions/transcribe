@@ -17,7 +17,7 @@ struct LaunchRouteTests {
     @Test func settingsPageNamesAreTheSpecsRawValues() {
         #expect(SettingsPage.allCases.map(\.rawValue)
                 == ["icloud", "alwaysOn", "troubleshooting", "general", "recording", "shortcuts", "claude", "updates", "about",
-                   "summaries", "sharing"])
+                   "summaries", "sharing", "models", "summaryInstructions"])
     }
 
     /// Settings → Summaries (M14): the iPhone's root (the section is on it), the Mac's Summaries tab.

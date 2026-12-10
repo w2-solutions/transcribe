@@ -13,6 +13,7 @@
 #
 # --delta F: a delta update to this version from make-mac-delta.sh (Transcribe-<from>-<version>.delta), signed and
 # listed in latest.json ("deltas") and in the appcast (<sparkle:deltas>), so a copy on <from> downloads only F.
+# Give it once per delta (ci-mac-delta.sh makes one from each of the last five published versions).
 #
 # Key: SPARKLE_ED_PRIVATE_KEY (base64 32-byte seed) in the environment, or --use-keychain (a person approves the
 # keychain prompt; refused with --test and in CI). There is no silent keychain fallback. The key reaches
@@ -196,9 +197,23 @@ write_appcast() {
     [ -n "$from" ] || continue
     deltas="$deltas
         <enclosure url=\"$(printf '%s' "$prefix$dfile" | xml_escape)\" sparkle:deltaFrom=\"$fbuild\" length=\"$dbytes\" type=\"application/octet-stream\" sparkle:edSignature=\"$dsig\"/>"
-    size="From version $from the download is $(about_mb "$dbytes"). $size"
   done < <(jq -r '.deltas // [] | .[] | "\(.from) \(.fromBuild) \(.bytes) \(.edSignature) \(.file)"' "$json")
-  [ -z "$deltas" ] || size="${size/The download is/From older versions it is}"
+  # One sentence for every delta: "From version 0.3.0 the download is under 1 MB." or "From versions 0.3.0, 0.3.1
+  # and 0.3.2 the download is up to about 2 MB." (oldest first; the largest delta's size).
+  if [ -n "$deltas" ]; then
+    local froms maxbytes count
+    froms="$(jq -r '[.deltas | sort_by(.fromBuild) | .[].from] | if length == 1 then .[0]
+      else (.[:-1] | join(", ")) + " and " + .[-1] end' "$json")"
+    count="$(jq '.deltas | length' "$json")"
+    maxbytes="$(jq '[.deltas[].bytes] | max' "$json")"
+    if [ "$count" = 1 ]; then
+      size="From version $froms the download is $(about_mb "$maxbytes"). ${size/The download is/From older versions it is}"
+    elif [ "$maxbytes" -lt 1000000 ]; then
+      size="From versions $froms the download is under 1 MB. ${size/The download is/From older versions it is}"
+    else
+      size="From versions $froms the download is up to $(about_mb "$maxbytes"). ${size/The download is/From older versions it is}"
+    fi
+  fi
   [ -z "$deltas" ] || deltas="
       <sparkle:deltas>$deltas
       </sparkle:deltas>"

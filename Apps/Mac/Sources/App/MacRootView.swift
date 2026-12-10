@@ -146,6 +146,8 @@ struct MacRootView: View {
         }
         // Copies no open transcript shows (a row's Copy Transcript for a recording other than the selected one).
         .copyFeedbackToast()
+        // "Open Ollama when Transcribe needs it?", once per app, while Transcribe is in front and not recording (D23).
+        .modifier(ServerAppQuestion())
         .onAppear { opener.fill(open: openWindow, dismiss: dismissWindow, settings: openSettings) }
         // While this window is closed the Settings window asks about held removals (`HeldRemovalsPrompt`).
         .onAppear { SharingNavigation.shared.mainWindowShown = true }

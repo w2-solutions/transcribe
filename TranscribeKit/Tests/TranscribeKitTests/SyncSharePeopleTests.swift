@@ -211,7 +211,8 @@ extension SyncSuites {
             #expect(try t.b.store.people().map(\.id) == [sam])
             #expect(try t.b.store.effectiveShares(recordingID: t.r1) == [sam: .summary])
             #expect(try t.b.store.receivedSummary(ownerKey: owner, recordingID: shared) != nil)
-            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // In any order: "sharing.v9" is done after "devices.v10" here (`updateB` takes out only the sharing marker).
+            #expect(Set(t.b.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)
             expectConverged(t.devices)
@@ -260,7 +261,8 @@ extension SyncSuites {
             #expect(try t.b.store.people().map(\.id) == [sam])
             #expect(try t.b.store.effectiveShares(recordingID: t.r1) == [sam: .summary])
             #expect(try t.b.store.receivedSummary(ownerKey: owner, recordingID: shared) != nil)
-            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // In any order: "sharing.v9" is done after "devices.v10" here (`updateB` takes out only the sharing marker).
+            #expect(Set(t.b.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)
             expectConverged(t.devices)

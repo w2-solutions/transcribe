@@ -70,11 +70,11 @@ extension LibraryStore {
             return .dictationWord(w)
         case .device:
             // V8. Another device's row, or this device's own after its store was replaced (a reinstall keeps the
-            // iPhone's Keychain install id): the body group brings every value.
+            // iPhone's Keychain install id): the body group brings every value, V10's `models` and `choices` too.
             let d = LibraryDevice(id: id, kind: f["kind"]?.stringValue ?? "", appVersion: f["appVersion"]?.stringValue ?? "",
                                   summarizerRaw: f["summarizer"]?.stringValue ?? "", now: f["createdAt"]?.dateValue ?? clock.now)
             context.insert(d)
-            return .device(d, isLocal: id == deviceRecordID)
+            return .device(d, isLocal: id == deviceRecordID, account: syncAccountHash)
         case .sharePerson:
             // V9. The groups bring every value.
             let p = SharePerson(id: id, label: f["label"]?.stringValue ?? "", senderName: f["senderName"]?.stringValue ?? "",
@@ -242,7 +242,7 @@ extension LibraryStore {
             if let d = v["editedAt"]?.dateValue { w.editedAt = d }
             w.learnedAliases = Self.learnedAliases(v, createdAt: w.createdAt)
 
-        case (.device(let d, _), G.body):
+        case (.device(let d, let isLocal, let account), G.body):
             // Exactly what the server holds, so the row projects back to the server's hash.
             d.kind = v["kind"]?.stringValue ?? ""
             d.appVersion = v["appVersion"]?.stringValue ?? ""
@@ -250,6 +250,7 @@ extension LibraryStore {
             d.summaryModel = v["summaryModel"]?.stringValue
             if let at = v["activeAt"]?.dateValue { d.activeAt = at }
             if let at = v["createdAt"]?.dateValue { d.createdAt = at }
+            Self.applyModelFields(v, to: d, isLocal: isLocal, account: account)
 
         case (.sharePerson(let p), G.name):
             p.label = v["label"]?.stringValue ?? ""
@@ -283,6 +284,67 @@ extension LibraryStore {
         default:
             break   // a group this build does not know (never sent by a build with the same `sv`)
         }
+    }
+
+    /// The V10 `Device` fields (`model-providers.md` §2.3). Another device's row takes exactly what the server holds
+    /// (a record without a field means that device has none). This device's own row never loses a value to a missing
+    /// field (a record a V9 build wrote, missing, is never a clear), and `choicesAccount` is never cleared: the
+    /// server's `choices` are this account's own record of this device's choices (`adoptOwnChoices`).
+    static func applyModelFields(_ v: [String: SyncValue], to d: LibraryDevice, isLocal: Bool, account: String?) {
+        let models = v["models"]?.bytesValue, choices = v["choices"]?.bytesValue
+        guard isLocal else {
+            d.modelsData = models
+            d.choicesData = choices
+            return
+        }
+        if let models { d.modelsData = models }
+        adoptOwnChoices(choices, to: d, account: account)
+    }
+
+    /// This device's own `choices` as the account's zone holds them (D29). That record was written by this install
+    /// while it synced with that account, so it is the account's copy of this device's choices: a fetch of it (a
+    /// reinstall, a join again after an account switch or Remove iCloud Copy) never loses newer stamps to an older
+    /// winner of another device, nor is overwritten by a fresh seed.
+    ///
+    /// - A missing field is never a clear.
+    /// - No copy here, or another account's copy: the server's copy is taken and marked as the account's (another
+    ///   account's copy is still in that account's zone).
+    /// - The account's copy here, or a copy edited with sync off (no account): both are this device's own edits, so
+    ///   they are merged by their stamps (`ModelList.merged`) and marked as the account's; the server's alone when
+    ///   either does not read or the merge is over the limits. The account's copy is never replaced outright: a fetched
+    ///   or conflict copy of this device's own record can be an older save of it (the change feed returns this
+    ///   device's own saves, and a local-change send does not fetch), so a newer edit here keeps its stamps and is
+    ///   sent.
+    /// - No account known: only a row with no copy takes it.
+    ///
+    /// Returns whether the copy here changed.
+    @discardableResult
+    static func adoptOwnChoices(_ choices: Data?, to d: LibraryDevice, account: String?) -> Bool {
+        guard let choices else { return false }
+        let before = (d.choicesData, d.choicesAccount)
+        if let account {
+            if d.choicesData != nil, d.choicesAccount == nil || d.choicesAccount == account,
+               let local = ModelRowCodec.decodeChoices(d.choicesData),
+               let server = ModelRowCodec.decodeChoices(choices) {
+                let merged = ModelList.merged(local, server)
+                // Unchanged bytes when the server's copy adds nothing (an echo of this device's own save).
+                if merged != local {
+                    if let bytes = ModelRowCodec.encode(merged) { d.choicesData = bytes } else { d.choicesData = choices }
+                }
+            } else {
+                d.choicesData = choices
+            }
+            d.choicesAccount = account
+        } else if d.choicesData == nil {
+            d.choicesData = choices
+        }
+        return before.0 != d.choicesData || before.1 != d.choicesAccount
+    }
+
+    /// The account the store syncs with (`SyncAccountState.accountHash`), or the one it is joining (D29); nil when it
+    /// has none.
+    var syncAccountHash: String? {
+        SyncCoordinator.accountRow(context, create: false)?.accountHash ?? joiningAccountHash
     }
 
     /// A link field: the target when it exists; nil (and the id kept in `unresolved`) when it has not arrived.
@@ -447,7 +509,7 @@ extension LibraryStore {
             context.delete(l)
         case .dictationWord(let w):
             context.delete(w)
-        case .device(let d, _):
+        case .device(let d, _, _):
             // Only a removed iCloud copy deletes device records; this device's own row is written again by the
             // heartbeat when it next finds none.
             context.delete(d)

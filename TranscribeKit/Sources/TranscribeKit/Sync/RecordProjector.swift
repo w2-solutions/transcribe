@@ -8,7 +8,9 @@ enum SyncEntity {
     case recording(Recording), speaker(RecordingSpeaker), profile(VoiceProfile), sample(VoiceSample)
     case negative(VoiceNegative), folder(Folder), groupLabel(VoiceGroupLabel), dictationWord(DictationWord)
     /// A device of the library (V8). `isLocal`: it is this device's own row (`RecordProjector.localDeviceID`).
-    case device(LibraryDevice, isLocal: Bool)
+    /// `account` (V10): the account the store syncs with (`SyncAccountState.accountHash`), so this device's own row
+    /// sends its `choices` only while they belong to that account (`LibraryDevice.choicesAccount`; nil sends none).
+    case device(LibraryDevice, isLocal: Bool, account: String? = nil)
     /// Sharing (V9): a person, a share rule, and the recipient's own summary of a shared recording.
     case sharePerson(SharePerson), shareRule(ShareRule), receivedSummary(ReceivedSummary)
 
@@ -22,7 +24,7 @@ enum SyncEntity {
         case .folder(let f): SyncRecordID(type: .folder, entityID: f.id)
         case .groupLabel(let l): SyncRecordID(type: .groupLabel, entityID: l.id)
         case .dictationWord(let w): SyncRecordID(type: .dictationWord, entityID: w.id)
-        case .device(let d, _): SyncRecordID(type: .device, entityID: d.id)
+        case .device(let d, _, _): SyncRecordID(type: .device, entityID: d.id)
         case .sharePerson(let p): SyncRecordID(type: .sharePerson, entityID: p.id)
         case .shareRule(let r): SyncRecordID(type: .shareRule, entityID: r.id)
         case .receivedSummary(let r): SyncRecordID(type: .receivedSummary, entityID: r.id)
@@ -39,7 +41,7 @@ enum SyncEntity {
         case .folder(let m): m
         case .groupLabel(let m): m
         case .dictationWord(let m): m
-        case .device(let m, _): m
+        case .device(let m, _, _): m
         case .sharePerson(let m): m
         case .shareRule(let m): m
         case .receivedSummary(let m): m
@@ -63,7 +65,7 @@ enum SyncEntity {
         switch self {
         case .recording(let r): r.stage == .ready
         case .speaker(let s): s.recording?.stage == .ready
-        case .device(_, let isLocal): isLocal
+        case .device(_, let isLocal, _): isLocal
         default: true
         }
     }
@@ -82,13 +84,24 @@ struct RecordProjector {
     /// This device's `LibraryDevice` id (`LibraryStore.deviceRecordID`): the one device row that syncs from here. nil
     /// (no install id, or a projector that only reads) makes every device row not syncable.
     var localDeviceID: UUID?
+    /// The account sync is joining while the account row has none yet (`LibraryStore.joiningAccountHash`).
+    var joiningAccount: String?
 
-    init(context: ModelContext, localDeviceID: UUID? = nil) {
+    init(context: ModelContext, localDeviceID: UUID? = nil, joiningAccount: String? = nil) {
         self.context = context
         self.localDeviceID = localDeviceID
+        self.joiningAccount = joiningAccount
     }
 
-    private func device(_ d: LibraryDevice) -> SyncEntity { .device(d, isLocal: localDeviceID != nil && d.id == localDeviceID) }
+    private func device(_ d: LibraryDevice, account: String?) -> SyncEntity {
+        .device(d, isLocal: localDeviceID != nil && d.id == localDeviceID, account: account)
+    }
+
+    /// The account the store syncs with (`SyncAccountState.accountHash`), or the one it is joining; nil when it has
+    /// none.
+    private func accountHash() -> String? {
+        SyncCoordinator.accountRow(context, create: false)?.accountHash ?? joiningAccount
+    }
 
     // MARK: Lookup
 
@@ -112,7 +125,8 @@ struct RecordProjector {
         case .dictationWord:
             return first(FetchDescriptor<DictationWord>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.dictationWord)
         case .device:
-            return first(FetchDescriptor<LibraryDevice>(predicate: #Predicate { $0.id == uuid })).map(device)
+            return first(FetchDescriptor<LibraryDevice>(predicate: #Predicate { $0.id == uuid }))
+                .map { device($0, account: accountHash()) }
         case .sharePerson:
             return first(FetchDescriptor<SharePerson>(predicate: #Predicate { $0.id == uuid })).map(SyncEntity.sharePerson)
         case .shareRule:
@@ -141,7 +155,7 @@ struct RecordProjector {
         case .folder: try context.fetch(FetchDescriptor<Folder>()).map(SyncEntity.folder)
         case .groupLabel: try context.fetch(FetchDescriptor<VoiceGroupLabel>()).map(SyncEntity.groupLabel)
         case .dictationWord: try context.fetch(FetchDescriptor<DictationWord>()).map(SyncEntity.dictationWord)
-        case .device: try context.fetch(FetchDescriptor<LibraryDevice>()).map(device)
+        case .device: try context.fetch(FetchDescriptor<LibraryDevice>()).map { [account = accountHash()] in device($0, account: account) }
         case .sharePerson: try context.fetch(FetchDescriptor<SharePerson>()).map(SyncEntity.sharePerson)
         case .shareRule: try context.fetch(FetchDescriptor<ShareRule>()).map(SyncEntity.shareRule)
         case .receivedSummary: try context.fetch(FetchDescriptor<ReceivedSummary>()).map(SyncEntity.receivedSummary)
@@ -220,6 +234,13 @@ struct RecordProjector {
         SyncSchema.hashes(fields(e, unresolved: unresolved), type: e.recordID.type)
     }
 
+    /// V10 (D29): this device's copy of the choices counts for `account`, the account the store syncs with: it was
+    /// written or adopted for that account. nil on either side never counts.
+    static func choicesCount(_ d: LibraryDevice, account: String?) -> Bool {
+        guard let account, let owner = d.choicesAccount else { return false }
+        return owner == account
+    }
+
     static func fields(_ e: SyncEntity, unresolved: [String: String] = [:]) -> [String: SyncValue] {
         func link(_ field: String, _ id: UUID?) -> SyncValue {
             if let id { return .string(id.uuidString) }
@@ -291,9 +312,16 @@ struct RecordProjector {
             f = ["key": .string(w.key), "text": .string(w.text), "createdAt": .date(w.createdAt), "editedAt": .date(w.editedAt),
                  "aliases": .strings(aliases.map(\.text)),
                  "aliasLearnedAt": .doubles(aliases.map { Double(SyncValue.millis($0.learnedAt)) })]
-        case .device(let d, _):
+        case .device(let d, let isLocal, let account):
             f = ["kind": .string(d.kind), "appVersion": .string(d.appVersion), "summarizer": .string(d.summarizerRaw),
-                 "summaryModel": .string(d.summaryModel), "activeAt": .date(d.activeAt), "createdAt": .date(d.createdAt)]
+                 "summaryModel": .string(d.summaryModel), "activeAt": .date(d.activeAt), "createdAt": .date(d.createdAt),
+                 // V10. The stored JSON exactly as written or received; nil hashes as missing and is never sent
+                 // (`SyncSchema.addedFields`), so a V9 row hashes as before.
+                 "models": .bytes(d.modelsData),
+                 // V10 (`model-providers.md` D29): another device's row as stored; this device's own only while its copy
+                 // belongs to the account the store syncs with. Otherwise left out (missing, never a clear), so one
+                 // account's list never reaches another account's devices.
+                 "choices": isLocal && !Self.choicesCount(d, account: account) ? .null : .bytes(d.choicesData)]
         case .sharePerson(let p):
             f = ["label": .string(p.label), "senderName": .string(p.senderName), "createdAt": .date(p.createdAt)]
         case .shareRule(let r):

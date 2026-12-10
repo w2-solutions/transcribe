@@ -13,7 +13,10 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     // Limits, applied by `limited()` and so by `encode()`.
     public static let titleLimit = 60
     public static let overviewLimit = 1_200
-    public static let itemsPerListLimit = 8
+    /// A storage guard only (the prompts ask for no number of points; raised from 8 on 2026-12-11): a list of 20 items
+    /// of 300 characters stays far under the record's size, older builds decode any count, and the chat's
+    /// instructions take at most `ChatPrompts.summaryItemsInChat` of a list.
+    public static let itemsPerListLimit = 20
     public static let itemLimit = 300
     public static let ownerLimit = 60
 
@@ -43,13 +46,19 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
         public var inputs: String           // SummaryInput.hash the summary was made from
         public var inputsVersion: Int       // SummaryInput.version
         public var promptVersion: Int
+        /// The user's summary instructions it was made with (D25): `SummaryPrompts.promptID`, "p1:" and 16 hex digits;
+        /// nil for the default and in summaries from before them. Never the text. Not part of the inputs hash, so an
+        /// edit of the instructions never makes a summary stale.
+        public var prompt: String?
         public var madeAt: Int64            // milliseconds since 1970; display only
         public var how: How
 
         public init(device: UUID, channel: String, provider: String, model: String, inputs: String,
-                    inputsVersion: Int = SummaryInput.version, promptVersion: Int, madeAt: Date, how: How) {
+                    inputsVersion: Int = SummaryInput.version, promptVersion: Int, prompt: String? = nil, madeAt: Date,
+                    how: How) {
             self.device = device; self.channel = channel; self.provider = provider; self.model = model
             self.inputs = inputs; self.inputsVersion = inputsVersion; self.promptVersion = promptVersion
+            self.prompt = prompt
             self.madeAt = Int64((madeAt.timeIntervalSince1970 * 1000).rounded()); self.how = how
         }
 
@@ -97,7 +106,7 @@ public struct RecordingSummary: Codable, Sendable, Equatable {
     // MARK: Limits and encoding
 
     /// The summary within the limits: the title on one line and at most 60 characters (empty becomes nil); the
-    /// overview at most 1,200 characters; at most 8 items per list, each on one line and at most 300 characters
+    /// overview at most 1,200 characters; at most 20 items per list, each on one line and at most 300 characters
     /// (empty items dropped); an owner at most 60 characters (empty becomes nil). Everything trimmed.
     public func limited() -> RecordingSummary {
         var s = self
