@@ -361,6 +361,38 @@ struct StreamAlignerTests {
         #expect(c.system == chunk(800, 0.2) + chunk(1_600, 0) + chunk(800, 0.3))
     }
 
+    /// 2026-12-08: a microphone lost in a Both recording is filled with zeros while Mac audio carries on, and placed
+    /// by its host time again once it is back.
+    @Test func aLostMicrophoneIsFilledWhileMacAudioCarriesOn() {
+        var a = StreamAligner()
+        var c = Collected()
+        c.add(a.push(.mic, chunk(800, 0.1), hostSeconds: 10.0))
+        c.add(a.push(.system, chunk(800, 0.2), hostSeconds: 10.0))
+        c.add(a.markLost(.mic))
+        c.add(a.push(.system, chunk(1_600, 0.2), hostSeconds: 10.05))   // no wait for the microphone
+        c.add(a.push(.mic, chunk(800, 0.9), hostSeconds: 10.05))        // ignored while lost
+        #expect(a.isLost(.mic) && a.position(of: .system) == 2_400)
+        #expect(c.mic == chunk(800, 0.1) + chunk(1_600, 0) && c.system == chunk(2_400, 0.2))
+        c.add(a.markRestored(.mic))
+        c.add(a.push(.mic, chunk(800, 0.1), hostSeconds: 10.15))
+        c.add(a.push(.system, chunk(800, 0.2), hostSeconds: 10.15))
+        #expect(c.mic == chunk(800, 0.1) + chunk(1_600, 0) + chunk(800, 0.1) && c.system == chunk(3_200, 0.2))
+    }
+
+    /// A microphone lost after a pause (before the timeline is anchored again): Mac audio anchors it at once, held
+    /// audio included, instead of waiting 500 ms for the microphone.
+    @Test func aLostMicrophoneLetsMacAudioAnchorAtOnce() {
+        var a = StreamAligner()
+        var c = Collected()
+        c.add(a.push(.system, chunk(800, 0.2), hostSeconds: 10.0))      // held for the microphone
+        #expect(a.position(of: .system) == 0)
+        c.add(a.markLost(.mic))
+        #expect(c.mic == chunk(800, 0) && c.system == chunk(800, 0.2))
+        c.add(a.rebase())
+        c.add(a.push(.system, chunk(800, 0.3), hostSeconds: 20.0))
+        #expect(c.mic == chunk(1_600, 0) && c.system == chunk(800, 0.2) + chunk(800, 0.3))
+    }
+
     @Test func aPauseLeavesNoZeros() {
         var a = StreamAligner()
         var c = Collected()

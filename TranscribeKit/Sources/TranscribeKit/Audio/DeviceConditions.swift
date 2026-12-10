@@ -17,15 +17,17 @@ public enum NetworkKind: String, Sendable, Equatable {
 public protocol DeviceConditions: AnyObject, Sendable {
     var network: NetworkKind { get }
     var lowPowerMode: Bool { get }
-    /// Volume capacity at `url` (opportunistic or important usage); nil when unknown.
-    func freeBytes(at url: URL, opportunistic: Bool) -> Int64?
+    /// Free space on the volume at `url` (its capacity for important usage, about what Settings shows); nil when
+    /// unknown. Automatic work keeps the larger reserve (`AudioPolicy.autoReserveBytes`) instead of a smaller reading:
+    /// iOS's opportunistic capacity read under 1 GB on an iPhone with over 50 GB free (2026-12-06).
+    func freeBytes(at url: URL) -> Int64?
     /// Adds `handler`, which runs (any thread) when the network or power state changes. Every handler added runs:
     /// audio sync and the recipient's downloads share one instance, so adding one never replaces another.
     func addOnChange(_ handler: @escaping @Sendable () -> Void)
 }
 
 /// NWPathMonitor (status → offline, isConstrained → constrained, isExpensive → metered), ProcessInfo low power and its
-/// notification, URLResourceValues volumeAvailableCapacityFor{Opportunistic,Important}Usage.
+/// notification, URLResourceValues volumeAvailableCapacityForImportantUsage.
 public final class LiveDeviceConditions: DeviceConditions, @unchecked Sendable {
     private struct State {
         var network: NetworkKind
@@ -62,12 +64,11 @@ public final class LiveDeviceConditions: DeviceConditions, @unchecked Sendable {
     public var network: NetworkKind { state.withLock { $0.network } }
     public var lowPowerMode: Bool { state.withLock { $0.lowPower } }
 
-    public func freeBytes(at url: URL, opportunistic: Bool) -> Int64? {
-        let key: URLResourceKey = opportunistic ? .volumeAvailableCapacityForOpportunisticUsageKey
-                                                : .volumeAvailableCapacityForImportantUsageKey
-        guard let values = try? url.resourceValues(forKeys: [key]) else { return nil }
-        return opportunistic ? values.volumeAvailableCapacityForOpportunisticUsage
-                             : values.volumeAvailableCapacityForImportantUsage
+    public func freeBytes(at url: URL) -> Int64? {
+        guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]) else {
+            return nil
+        }
+        return values.volumeAvailableCapacityForImportantUsage
     }
 
     public func addOnChange(_ handler: @escaping @Sendable () -> Void) {

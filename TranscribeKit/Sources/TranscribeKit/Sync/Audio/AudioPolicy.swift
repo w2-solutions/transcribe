@@ -4,7 +4,7 @@ import Foundation
 public enum AudioPolicy {
     /// The iPhone and iPad download by themselves only audio of recordings made in the last 30 days.
     public static let iPhoneAutoWindow: TimeInterval = 30 * 86_400
-    /// Free space an automatic download leaves (opportunistic capacity ≥ file + 1 GB).
+    /// Free space an automatic download or move leaves (important capacity ≥ file + 1 GB).
     public static let autoReserveBytes: Int64 = 1_000_000_000
     /// Free space Download Now leaves (important capacity ≥ file + 300 MB).
     public static let demandReserveBytes: Int64 = 300_000_000

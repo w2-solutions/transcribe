@@ -1,0 +1,5 @@
+A recording of your microphone and Mac audio keeps going when your microphone drops out.
+
+If your microphone stopped partway through a recording (for example a Bluetooth headset switching to call mode when you join a Teams call), the whole recording paused. Now the sound of the call keeps recording, a note says your microphone stopped, and your microphone joins again by itself as soon as it's back.
+
+Transcribe also tries for a few seconds to restart the microphone after your audio devices change, instead of giving up after one try.

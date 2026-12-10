@@ -312,10 +312,10 @@ extension AudioSync {
 
     func roomToDownload(_ id: UUID, _ s: Snapshot, userInitiated: Bool) -> Bool {
         let bytes = s.rows[id]?.descriptor.bytes ?? 0
-        let free = dependencies.conditions.freeBytes(at: paths.audioDirectory, opportunistic: !userInitiated)
+        let free = dependencies.conditions.freeBytes(at: paths.audioDirectory)
         guard AudioPolicy.hasRoom(free: free, bytes: bytes, userInitiated: userInitiated) else {
             if !lowStorage.contains(id) {
-                log.notice("audio download skipped: storage low for au.\(id.uuidString, privacy: .public)")
+                log.notice("audio download skipped: storage low for au.\(id.uuidString, privacy: .public), \(Self.mb(free ?? 0), privacy: .public) free")
                 lowStorage.insert(id)
                 revision += 1
             }
@@ -569,9 +569,9 @@ extension AudioSync {
             tooLong.insert(id)
             return .next
         }
-        let free = dependencies.conditions.freeBytes(at: paths.audioOutgoingDirectory, opportunistic: false)
+        let free = dependencies.conditions.freeBytes(at: paths.audioOutgoingDirectory)
         guard AudioPolicy.hasRoom(free: free, bytes: estimate, userInitiated: true) else {
-            log.notice("audio upload skipped: storage low")
+            log.notice("audio upload skipped: storage low, \(Self.mb(free ?? 0), privacy: .public) free")
             uploadsLowStorage = true
             return .next
         }
@@ -966,9 +966,9 @@ extension AudioSync {
                 return .next
             }
         } else {
-            let free = dependencies.conditions.freeBytes(at: paths.audioOutgoingDirectory, opportunistic: !userInitiated)
+            let free = dependencies.conditions.freeBytes(at: paths.audioOutgoingDirectory)
             guard AudioPolicy.hasRoom(free: free, bytes: facts.descriptor.bytes, userInitiated: userInitiated) else {
-                log.notice("audio move \(name, privacy: .public) skipped: storage low")
+                log.notice("audio move \(name, privacy: .public) skipped: storage low, \(Self.mb(free ?? 0), privacy: .public) free")
                 backoff(id)
                 return .next
             }

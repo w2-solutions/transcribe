@@ -96,6 +96,9 @@ public enum RecordingSourceCopy {
     /// Mac audio stopped mid-recording; in Both mode the microphone carries on.
     public static let lostNote = "Mac audio stopped. Recording the microphone only."
 
+    /// The microphone stopped mid-recording; in Both mode Mac audio carries on while it is tried again.
+    public static let microphoneLostNote = "Your microphone stopped. Recording Mac audio until it's back."
+
     /// The status of a recording paused because its input went away: a Mac-audio-only recording pauses when Mac audio
     /// stops (the output device went away and the tap could not be rebuilt), and uses no microphone at all.
     public static func pausedRouteLost(_ sources: CaptureSources) -> String {
@@ -109,7 +112,8 @@ public enum RecordingSourceCopy {
         case .systemAudioSilent?: silentNote
         case .systemAudioMuted?: mutedNote
         case .systemAudioLost?: sources == .both ? lostNote : nil
-        case .systemAudioUnmuted?, .systemAudioRestored?, nil: nil
+        case .microphoneLost?: sources == .both ? microphoneLostNote : nil
+        case .systemAudioUnmuted?, .systemAudioRestored?, .microphoneRestored?, nil: nil
         }
     }
 

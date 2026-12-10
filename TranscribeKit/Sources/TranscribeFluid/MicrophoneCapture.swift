@@ -33,6 +33,11 @@ enum CaptureSourceEvent: Sendable, Equatable {
     case systemAudioLost
     /// Mac audio came back after `systemAudioLost` (rebuilt after a later device change, a retry, or a resume).
     case systemAudioRestored
+    /// Both only (`MixedCaptureSource`): the microphone stopped and could not be restarted; Mac audio carries on and
+    /// the microphone is tried again. A microphone's own loss is `routeLost`.
+    case microphoneLost
+    /// Both only: the microphone's audio arrives again after `microphoneLost`.
+    case microphoneRestored
 }
 
 /// The latest level of each stream of a source that captures two (the microphone and Mac audio), 0...1 like
@@ -285,6 +290,8 @@ actor MicrophoneCapture: StampedCaptureSource {
     private var running = false
     private var stopped = false
     private var observers: [any NSObjectProtocol] = []
+    /// The tries to restart after an engine configuration change (`MicrophoneRestartPolicy`), while they run.
+    private var restartTask: Task<Void, Never>?
     /// The input this capture started on, plus whether it changed while recording (log-only).
     private var detail: CaptureDetail?
 
@@ -314,6 +321,8 @@ actor MicrophoneCapture: StampedCaptureSource {
     }
 
     func pause() async {
+        // A pause during the restart tries ends them: the engine stays stopped until resume.
+        if let task = restartTask { task.cancel(); restartTask = nil }
         guard running else { return }
         engine.pause()
         running = false
@@ -321,6 +330,8 @@ actor MicrophoneCapture: StampedCaptureSource {
 
     func resume() async throws {
         guard !stopped, deliver != nil else { return }
+        // A resume during the restart tries (a lost microphone tried again) makes the next try itself.
+        if let task = restartTask { task.cancel(); restartTask = nil }
         guard !running else { return }
         do {
             try activateSession()
@@ -420,6 +431,8 @@ actor MicrophoneCapture: StampedCaptureSource {
     #endif
 
     private func teardown() {
+        restartTask?.cancel()
+        restartTask = nil
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
         if tapInstalled {
@@ -602,23 +615,61 @@ actor MicrophoneCapture: StampedCaptureSource {
         #endif
     }
 
-    /// The engine stops itself when the hardware configuration changes (sample rate, device). If we were
-    /// capturing, rebuild the tap for the new format and restart; if that fails, report the route as lost.
+    /// The engine stops itself when the hardware configuration changes (sample rate, device). If we were capturing,
+    /// rebuild the tap for the new format and restart, trying again along `MicrophoneRestartPolicy.delays` (a
+    /// Bluetooth headset switching to call mode as a call app takes it settles over a second or more, and a restart
+    /// straight away fails with -10868; 2026-12-08). Only when every try failed is the route lost. A change during
+    /// the tries starts them again; a pause, resume or stop ends them.
     private func engineConfigurationChanged() {
-        guard running, !stopped else { return }
+        guard running || restartTask != nil, !stopped else { return }
         detail?.routeChanged = true
         log.info("Audio engine configuration changed; restarting capture")
-        do {
-            try installTapIfNeeded()
-            engine.prepare()
-            try engine.start()
-            #if os(iOS)
-            checkAlwaysOnInput()
-            #endif
-        } catch {
-            running = false
-            log.error("Restart after configuration change failed: \(FluidErrorMapping.describe(error), privacy: .public)")
-            deliver?(.event(.routeLost))
-        }
+        restartTask?.cancel()
+        running = false
+        restartTask = Task { await self.restartAfterConfigurationChange() }
     }
+
+    private func restartAfterConfigurationChange() async {
+        let delays = MicrophoneRestartPolicy.delays
+        for (attempt, delay) in delays.enumerated() {
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            guard !Task.isCancelled, !stopped else { return }
+            do {
+                try rebuildAndStart()
+                running = true
+                restartTask = nil
+                if attempt > 0 { log.notice("Microphone restarted after \(attempt + 1, privacy: .public) tries") }
+                #if os(iOS)
+                checkAlwaysOnInput()
+                #endif
+                return
+            } catch {
+                log.error("Restart after configuration change failed (try \(attempt + 1, privacy: .public) of \(delays.count, privacy: .public)): \(FluidErrorMapping.describe(error), privacy: .public)")
+            }
+        }
+        guard !Task.isCancelled, !stopped else { return }
+        restartTask = nil
+        deliver?(.event(.routeLost))
+    }
+
+    /// A fresh start on the new configuration: the engine stopped, the old tap removed and the format read again.
+    private func rebuildAndStart() throws {
+        engine.stop()
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        converter = nil
+        try installTapIfNeeded()
+        engine.prepare()
+        try engine.start()
+    }
+}
+
+/// When the microphone is tried again after an engine configuration change: at once, then after 0.3, 0.7, 1.5 and
+/// 3 s (about 5.5 s in all) before its route counts as lost (2026-12-08).
+enum MicrophoneRestartPolicy {
+    static let delays: [Duration] = [.zero, .milliseconds(300), .milliseconds(700), .milliseconds(1_500), .seconds(3)]
 }

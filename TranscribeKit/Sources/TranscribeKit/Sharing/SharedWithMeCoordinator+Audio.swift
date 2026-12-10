@@ -68,7 +68,7 @@ extension SharedWithMeCoordinator {
         case .some: return .network
         case nil: break
         }
-        let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: true)
+        let free = conditions.freeBytes(at: paths.sharedAudioDirectory)
         return AudioPolicy.hasRoom(free: free, bytes: c.audioBytes, userInitiated: false) ? .queued : .room
     }
 
@@ -179,9 +179,9 @@ extension SharedWithMeCoordinator {
               let sender = try? sharingStore.sender(scope, ownerKey: first.ownerKey, zoneName: first.zoneName),
               let zone = try? zoneID(of: sender) else { return }
         let id = first.recordingID
-        let free = conditions.freeBytes(at: paths.sharedAudioDirectory, opportunistic: !userInitiated)
+        let free = conditions.freeBytes(at: paths.sharedAudioDirectory)
         guard AudioPolicy.hasRoom(free: free, bytes: first.audioBytes, userInitiated: userInitiated) else {
-            log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public) skipped: storage low")
+            log.notice("shared audio \(zone.logName, privacy: .public)/xa.\(id, privacy: .public) skipped: storage low, \(AudioSync.mb(free ?? 0), privacy: .public) free")
             askedDownloads.removeAll { $0 == key }
             return
         }

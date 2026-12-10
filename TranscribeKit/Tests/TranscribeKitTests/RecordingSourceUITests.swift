@@ -105,6 +105,11 @@ struct RecordingSourceCopyTests {
         #expect(RecordingSourceCopy.pausedRouteLost(.both) == "Paused · microphone disconnected")
         // Mac audio only: losing it pauses the recording, which the status says; no note claims the microphone carries on.
         #expect(RecordingSourceCopy.note(.systemAudioLost, sources: .macAudio) == nil)
+        // 2026-12-08: the microphone lost in a Both recording, Mac audio carrying on; its return takes the note away.
+        #expect(RecordingSourceCopy.note(.microphoneLost, sources: .both)
+                == "Your microphone stopped. Recording Mac audio until it's back.")
+        #expect(RecordingSourceCopy.note(.microphoneLost, sources: .microphone) == nil)
+        #expect(RecordingSourceCopy.note(.microphoneRestored, sources: .both) == nil)
     }
 }
 

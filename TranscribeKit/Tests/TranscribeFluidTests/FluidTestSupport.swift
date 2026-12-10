@@ -412,6 +412,9 @@ actor StampedScriptedSource: StampedCaptureSource {
     func stop() async { calls.append("stop"); deliver = nil }
     func captureDetail() async -> CaptureDetail? { detail }
 
+    /// Whether later resumes fail (a lost microphone that comes back).
+    func setFailResume(_ fail: Bool) { failResume = fail }
+
     /// Delivers a chunk stamped `host` unless paused or stopped. Returns whether it was delivered.
     @discardableResult
     func send(_ samples: [Float], host: Double?) -> Bool {
