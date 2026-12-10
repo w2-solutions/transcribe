@@ -403,4 +403,19 @@ enum OpenAIWire {
         guard let data = object["data"] as? [[String: Any]] else { return nil }
         return data.compactMap { $0["id"] as? String }.filter { !$0.isEmpty }
     }
+
+    /// The context `GET /v1/models` gives each model that says one, under any of the names servers use (`contextKeys`);
+    /// the smallest when an entry has more than one. None is part of OpenAI's format, so many servers say nothing.
+    static func modelContexts(in body: Data) -> [String: Int] {
+        guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let data = object["data"] as? [[String: Any]] else { return [:] }
+        var contexts: [String: Int] = [:]
+        for entry in data {
+            guard let id = entry["id"] as? String else { continue }
+            contexts[id] = contextKeys.compactMap { entry[$0] as? Int }.filter { $0 > 0 }.min()
+        }
+        return contexts
+    }
+
+    private static let contextKeys = ["context_length", "max_model_len", "context_window", "max_context_length"]
 }
