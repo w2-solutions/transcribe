@@ -1,0 +1,13 @@
+Choose which models make your summaries. Settings → Summaries now has one list of models across all your devices, in the order Transcribe tries them: Apple's on-device model on each device, and the models of servers running on your Mac, such as Ollama and LM Studio. A summary is made by the first model in the list that's ready. Drag to change the order. Models found on your Mac are added at the bottom by themselves.
+
+Models on your Mac. Transcribe finds model servers running on your Mac and can open Ollama or LM Studio when it needs them, after asking once. A server gets only the transcript text and your summary instructions, on your Mac. Transcribe can't tell whether a server passes them on.
+
+Say what goes in a summary. Edit the summary instructions in Settings → Summaries. They apply to new summaries on all your devices, and summaries no longer stop at seven points.
+
+Every summary names the model and device that made it. Choose that line to make the summary again with another model that's ready.
+
+A clearer summary. Show more and Show less say what is hidden, and key points, decisions and action items each have their own section.
+
+Chat can use a model on your Mac too, and it can look things up in the transcript while it answers.
+
+Update Transcribe on every device that syncs with iCloud. Once a device has 0.7.0, its library can't be opened by an older version.
