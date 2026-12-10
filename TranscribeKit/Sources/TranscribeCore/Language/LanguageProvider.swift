@@ -1,7 +1,8 @@
 import Foundation
 
 // The language-model protocols (`summaries-engine.md` "Protocols in TranscribeCore"). Foundation only: Apple's model
-// lives in `TranscribeAppleModel`, the stubs in TranscribeKit and the scripted fakes in TranscribeFakes, so chunking,
+// lives in `TranscribeAppleModel`, a model server on this Mac in `TranscribeLocalModel`, the stub of a hosted model in
+// TranscribeKit and the scripted fakes in TranscribeFakes, so chunking,
 // prompts, retries and parsing are tested in `swift test`, as `SpeechEngine` is.
 
 /// Which kind of model makes a summary or answers a chat. The raw value is stored in `RecordingSummary.by.provider`
@@ -9,7 +10,7 @@ import Foundation
 public enum LanguageProviderKind: String, Sendable, Codable, CaseIterable {
     /// Apple's on-device model (Foundation Models).
     case apple
-    /// A model server the user runs (stub only: never available, never generates).
+    /// A model server the user runs on this Mac (`TranscribeLocalModel`; `model-providers.md`).
     case localServer
     /// A hosted model with an API key (stub only: never available, never generates).
     case remoteAPI
@@ -25,8 +26,12 @@ public enum LanguageUnavailableReason: String, Sendable, Codable, CaseIterable {
     case appleIntelligenceOff
     /// The model is still downloading or getting ready.
     case modelNotReady
-    /// A provider that needs setting up (the stubs).
+    /// A provider that needs setting up (no address or model name yet; the hosted-model stub).
     case notSetUp
+    /// Nothing answers at the model server's address on this Mac (it is not running).
+    case serverNotRunning
+    /// The model server is running but does not have this model (not downloaded, or another name).
+    case modelNotDownloaded
     /// The model does not support the input's language.
     case unsupportedLanguage
 }
@@ -51,10 +56,15 @@ public struct LanguageModelInfo: Sendable, Equatable {
     public var contextSize: Int
     /// Whether `generateDraft` can run (guided generation); without it the summariser uses the labelled plain text.
     public var supportsGuidedGeneration: Bool
+    /// Whether a chat session offers the model its toolbox. Without it the chat's instructions name no tools, and a
+    /// long transcript is answered from the passages sent with each question.
+    public var supportsTools: Bool
 
-    public init(kind: LanguageProviderKind, modelID: String, contextSize: Int, supportsGuidedGeneration: Bool) {
+    public init(kind: LanguageProviderKind, modelID: String, contextSize: Int, supportsGuidedGeneration: Bool,
+                supportsTools: Bool = true) {
         self.kind = kind; self.modelID = modelID; self.contextSize = contextSize
         self.supportsGuidedGeneration = supportsGuidedGeneration
+        self.supportsTools = supportsTools
     }
 }
 

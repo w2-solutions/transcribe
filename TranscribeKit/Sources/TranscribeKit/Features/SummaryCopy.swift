@@ -71,6 +71,8 @@ public struct SummaryCopy: Sendable, Equatable {
         case .modelNotReady: "Apple Intelligence is still getting ready on this \(noun). Summaries start when it's done."
         case .deviceNotEligible: "This \(noun) can't make summaries."
         case .notSetUp: Self.notSetUp
+        case .serverNotRunning: "The model server on this Mac isn't running. Summaries start when it is."
+        case .modelNotDownloaded: "The model server on this Mac doesn't have this model. Summaries start when it does."
         case .unsupportedLanguage: Self.declinedLanguage
         }
     }
@@ -139,6 +141,8 @@ public struct SummaryCopy: Sendable, Equatable {
         case .appleIntelligenceOff: "Turn on Apple Intelligence to chat about this transcript."
         case .modelNotReady: "Apple Intelligence is still getting ready."
         case .notSetUp: Self.notSetUp
+        case .serverNotRunning: "The model server on this Mac isn't running."
+        case .modelNotDownloaded: "The model server on this Mac doesn't have this model."
         case .unsupportedLanguage: "Chat isn't available in this recording's language."
         }
     }
@@ -153,6 +157,24 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let apiKeyField = "API key"
     public static let apiKeyNote = "Kept until Transcribe quits."
     public static let stubStatus = "Not set up. Connecting to other models isn't available in this version."
+    /// A local model's status (`model-providers.md` "The model list").
+    public static let localStatusRow = "Status"
+    public static let localReady = "Ready"
+    public static let serverNotRunning = "Server not running"
+    public static let modelNotDownloaded = "Model not downloaded"
+    public static let localAddressInvalid = "Not on this Mac"
+    /// Under the local server's fields: what the loopback check can and cannot promise.
+    public static let localServerNote = "Transcribe sends transcript text only to this Mac. It can't tell whether that server passes it on."
+
+    /// The status line of the local model server: its availability in the spec's words.
+    public static func localStatus(_ availability: LanguageAvailability) -> String {
+        switch availability {
+        case .available: localReady
+        case .unavailable(.serverNotRunning): serverNotRunning
+        case .unavailable(.modelNotDownloaded): modelNotDownloaded
+        case .unavailable: "Not set up"
+        }
+    }
 
     /// The Model row's value: what the chosen provider can do on this device.
     public func modelValue(_ availability: LanguageAvailability) -> String {
@@ -162,6 +184,8 @@ public struct SummaryCopy: Sendable, Equatable {
         case .unavailable(.modelNotReady): "Getting ready"
         case .unavailable(.deviceNotEligible): "Not available on this \(noun)"
         case .unavailable(.notSetUp): "Not set up"
+        case .unavailable(.serverNotRunning): Self.serverNotRunning
+        case .unavailable(.modelNotDownloaded): Self.modelNotDownloaded
         }
     }
 

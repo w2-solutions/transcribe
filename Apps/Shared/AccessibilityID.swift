@@ -582,6 +582,9 @@ enum AX {
         static let modelName = "settings.summaries.modelName"
         static let apiKey = "settings.summaries.apiKey"
         static let stubStatus = "settings.summaries.stubStatus"
+        /// The local model server's live status (label = text) and the note under it.
+        static let localStatus = "settings.summaries.localStatus"
+        static let localNote = "settings.summaries.localNote"
     }
 
     /// Settings → Recording (Mac only): what New Recording captures.

@@ -96,7 +96,8 @@ public final class AppEnvironment {
                 alwaysOnInThisBuild: Bool = true, alwaysOnConditions: (any AlwaysOnConditions)? = nil,
                 alwaysOnSeeder: AlwaysOnSeeder? = nil, paths: AppPaths? = nil, defaults: UserDefaults? = nil,
                 appVersion: String = "0", platform: DevicePlatform = .iPhone,
-                languageProvider: (any LanguageProviding)? = nil, autoSummariesDefault: Bool = true,
+                languageProvider: (any LanguageProviding)? = nil, localServerFactory: LocalServerFactory? = nil,
+                autoSummariesDefault: Bool = true,
                 summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
                 shareTransport: (any ShareTransport)? = nil) throws {
         self.config = config
@@ -230,7 +231,8 @@ public final class AppEnvironment {
         self.heartbeat = heartbeat
         // The Mac honours the saved provider only with `-showModelProviders` (DEBUG test runs); the iPhone never.
         self.providers = languageProvider.map {
-            LanguageProviders(onDevice: $0, settings: settings, platform: platform, showsChoice: config.showModelProviders)
+            LanguageProviders(onDevice: $0, settings: settings, platform: platform, showsChoice: config.showModelProviders,
+                              localServer: localServerFactory)
         }
         // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
         // in fake-engine and UI-test runs.

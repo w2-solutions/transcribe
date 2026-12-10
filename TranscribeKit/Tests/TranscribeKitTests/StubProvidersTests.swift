@@ -17,7 +17,7 @@ struct StubProvidersTests {
     }
 
     @Test func stubsAreNeverAvailableAndNeverGenerate() {
-        let stubs: [any LanguageProviding] = [LocalServerProvider(), RemoteAPIProvider()]
+        let stubs: [any LanguageProviding] = [NoLocalServerProvider(), RemoteAPIProvider()]
         #expect(stubs.map(\.kind) == [.localServer, .remoteAPI])
         for stub in stubs {
             #expect(stub.availability() == .unavailable(.notSetUp), "\(stub.kind)")
@@ -168,6 +168,139 @@ struct StubProvidersTests {
         let stored = defaults.dictionaryRepresentation().values.compactMap { $0 as? String }
         #expect(!stored.contains { $0.contains("sk-test") })
         #expect(stored.contains("a-model"))
+    }
+
+    // MARK: The local server's provider (`model-providers.md`)
+
+    /// Waits on the main actor until `condition` holds (the providers follow the settings through a main-actor task).
+    private func settle(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    @Test func theLocalServerIsMadeFromTheSettingsAndMadeAgainWhenTheyChange() async {
+        let settings = Self.settings()
+        settings.localModelURL = "http://127.0.0.1:11434"
+        settings.localModelName = "qwen3:14b"
+        let made = LocalServerFactoryLog()
+        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
+                                          showsChoice: true, localServer: made.factory)
+        #expect(made.calls.map(\.address) == ["http://127.0.0.1:11434"])
+        #expect(made.calls.map(\.model) == ["qwen3:14b"])
+        #expect(providers.localServer === made.calls[0].provider)
+        settings.languageProvider = .localServer
+        #expect(providers.current === made.calls[0].provider)
+        var told = 0
+        providers.addAvailabilityObserver { told += 1 }
+
+        settings.localModelName = "llama3.2"
+        await settle { made.calls.count == 2 }
+        #expect(made.calls.count == 2)
+        #expect(made.calls.last?.address == "http://127.0.0.1:11434")
+        #expect(made.calls.last?.model == "llama3.2")
+        #expect(providers.localServer === made.calls.last?.provider)
+        #expect(providers.current === made.calls.last?.provider)
+        #expect(told == 1)
+        #expect(providers.availabilityRevision == 1)
+
+        settings.localModelURL = "http://localhost:1234"
+        await settle { made.calls.count == 3 }
+        #expect(made.calls.map(\.address).last == "http://localhost:1234")
+        #expect(made.calls.map(\.model).last == "llama3.2")
+        #expect(told == 2)
+        #expect(providers.availabilityRevision == 2)
+
+        // An unrelated setting makes nothing again.
+        settings.remoteModelName = "something"
+        settings.localModelURL = "http://localhost:1234"
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(made.calls.count == 3)
+    }
+
+    @Test func theLocalServersAvailabilityReachesTheObserversAndAReplacedOneIsIgnored() async {
+        let settings = Self.settings()
+        settings.localModelURL = "http://127.0.0.1:11434"
+        settings.localModelName = "qwen3"
+        let made = LocalServerFactoryLog(availability: .unavailable(.serverNotRunning))
+        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
+                                          showsChoice: true, localServer: made.factory)
+        var told = 0
+        providers.addAvailabilityObserver { told += 1 }
+        let first = made.calls[0].provider
+        first.setAvailability(.available)
+        await settle { told == 1 }
+        #expect(told == 1)
+        #expect(providers.availabilityRevision == 1)
+        #expect(providers.localServer.availability() == .available)
+
+        settings.localModelName = "qwen3:14b"
+        await settle { made.calls.count == 2 && told == 2 }
+        #expect(told == 2, "the replacement is announced")
+        let second = made.calls[1].provider
+        // The replaced provider's late change says nothing.
+        first.setAvailability(.unavailable(.modelNotDownloaded))
+        try? await Task.sleep(for: .milliseconds(50))
+        await Task.yield()
+        #expect(told == 2)
+        #expect(providers.availabilityRevision == 2)
+        second.setAvailability(.available)
+        await settle { told == 3 }
+        #expect(told == 3)
+        #expect(providers.availabilityRevision == 3)
+    }
+
+    @Test func theLocalServerFactoryIsNeverCalledWithoutTheChoiceOrOffTheMac() async {
+        let settings = Self.settings()
+        settings.localModelURL = "http://127.0.0.1:11434"
+        settings.localModelName = "qwen3"
+        settings.languageProvider = .localServer
+        let made = LocalServerFactoryLog()
+        let plain = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
+                                      showsChoice: false, localServer: made.factory)
+        #expect(plain.localServer is NoLocalServerProvider)
+        var others: [LanguageProviders] = []
+        for platform in [DevicePlatform.iPhone, .iPad] {
+            let phone = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: platform,
+                                          showsChoice: true, localServer: made.factory)
+            #expect(phone.localServer is NoLocalServerProvider, "\(platform)")
+            #expect(phone.current.kind == .fake, "\(platform)")
+            others.append(phone)
+        }
+        settings.localModelName = "llama3.2"
+        settings.localModelURL = "http://127.0.0.1:1234"
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(made.calls.isEmpty)
+        // A Mac with the choice but no factory has the placeholder, which never looks for a server.
+        let noFactory = LanguageProviders(onDevice: FakeLanguageProvider(), settings: settings, platform: .mac,
+                                          showsChoice: true)
+        #expect(noFactory.localServer is NoLocalServerProvider)
+        #expect(noFactory.current.availability() == .unavailable(.notSetUp))
+        _ = others
+    }
+}
+
+/// A `LocalServerFactory` that makes a `FakeLanguageProvider` of the local server's kind and records each call.
+@MainActor
+final class LocalServerFactoryLog {
+    struct Call {
+        var address: String
+        var model: String
+        var provider: FakeLanguageProvider
+    }
+
+    private(set) var calls: [Call] = []
+    private let availability: LanguageAvailability
+
+    init(availability: LanguageAvailability = .available) { self.availability = availability }
+
+    var factory: LocalServerFactory {
+        { [self] address, model in
+            let provider = FakeLanguageProvider(kind: .localServer, availability: availability)
+            calls.append(Call(address: address, model: model, provider: provider))
+            return provider
+        }
     }
 }
 

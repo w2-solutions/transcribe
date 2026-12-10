@@ -125,4 +125,26 @@ struct SummaryStatusTests {
         #expect(Self.status { $0.here = .unsupported; $0.available = false; $0.wait = .needsSync } == .elsewhere(.needsSync))
         #expect(Self.status { $0.here = .unsupported; $0.available = false; $0.wait = .noDevice } == .elsewhere(.noDevice))
     }
+
+    /// A Mac whose chosen model server is not running (or lacks its model) says so, rather than that it cannot make
+    /// summaries; another device that will make the summary still wins.
+    @Test func aModelServerThatIsDownSaysSo() {
+        for reason in [LanguageUnavailableReason.serverNotRunning, .modelNotDownloaded] {
+            for wait in [SummaryWait.here, .needsSync, .noDevice] {
+                #expect(Self.status { $0.here = .unsupported; $0.available = false; $0.wait = wait; $0.serverDown = reason }
+                        == .notHere(reason), "\(reason) \(wait)")
+            }
+            #expect(Self.status { $0.here = .unsupported; $0.wait = .making(Self.mac); $0.serverDown = reason }
+                    == .elsewhere(.making(Self.mac)))
+            #expect(Self.status { $0.here = .unsupported; $0.wait = .waiting(Self.mac); $0.serverDown = reason }
+                    == .elsewhere(.waiting(Self.mac)))
+            // A ready summary is still shown.
+            #expect(Self.status { $0.stored = .ready(Self.readySummary); $0.here = .unsupported; $0.serverDown = reason }
+                    == .ready(Self.readySummary, update: nil))
+        }
+        // Nil keeps today's result.
+        for wait in [SummaryWait.here, .needsSync, .noDevice] {
+            #expect(Self.status { $0.here = .unsupported; $0.wait = wait } == .elsewhere(wait))
+        }
+    }
 }

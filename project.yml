@@ -210,6 +210,8 @@ targets:
       - package: TranscribeKit
         product: TranscribeAppleModel
       - package: TranscribeKit
+        product: TranscribeLocalModel
+      - package: TranscribeKit
         product: TranscribeFakes
       - package: TranscribeKit
         product: TranscribeCloudKit

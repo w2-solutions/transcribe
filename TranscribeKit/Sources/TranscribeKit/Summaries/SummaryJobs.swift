@@ -226,12 +226,15 @@ public final class SummaryJobs {
 
     // MARK: Capability
 
-    /// What this device can do about summaries: a stub provider chosen → unsupported; available → ready (switch on)
-    /// or off; Apple Intelligence off; the model not ready → preparing; anything else → unsupported.
+    /// What this device can do about summaries: the hosted-model stub chosen → unsupported; available → ready
+    /// (switch on) or off; Apple Intelligence off; the model not ready → preparing; anything else → unsupported. A
+    /// model server on this Mac that is not running, or lacks its model, is unsupported too: another device's wait
+    /// wording is about Apple Intelligence, which would be wrong for it.
     public nonisolated static func capability(kind: LanguageProviderKind, availability: LanguageAvailability,
                                   autoSummaries: Bool) -> SummarizerState {
         switch kind {
-        case .localServer, .remoteAPI: return .unsupported
+        case .remoteAPI: return .unsupported
+        case .localServer: return availability.isAvailable ? (autoSummaries ? .ready : .off) : .unsupported
         case .apple, .fake: break
         }
         switch availability {
@@ -249,7 +252,9 @@ public final class SummaryJobs {
         let provider = providers.current
         let availability = provider.availability()
         let state = Self.capability(kind: kind, availability: availability, autoSummaries: settings.autoSummaries)
-        let key = "\(kind.rawValue)|\(availability)|\(state.rawValue)"
+        // The provider itself is part of the key: the local server's is replaced when its address or model changes,
+        // and the model's name must then be read again even when it is as available as the last one.
+        let key = "\(kind.rawValue)|\(availability)|\(state.rawValue)|\(ObjectIdentifier(provider).hashValue)"
         guard key != capabilityKey || force else { return }
         capabilityKey = key
         modelID = availability.isAvailable ? (try? provider.generator())?.info.modelID : nil
@@ -357,7 +362,17 @@ public final class SummaryJobs {
             ready: r.stage == .ready, noSpeech: r.noSpeech, stored: stored, eligibility: eligibility(r, entry),
             stale: stale, running: running, here: here, available: providers.current.availability().isAvailable,
             wait: wait, decision: decision, hold: hashes.isDirty(r.id) ? .namesChanging : automaticHold(),
-            failure: failure))
+            failure: failure, serverDown: serverDown()))
+    }
+
+    /// Why the chosen model server cannot run now, when that is what holds summaries here.
+    private func serverDown() -> LanguageUnavailableReason? {
+        guard providers.chosenKind == .localServer else { return nil }
+        switch providers.current.availability().unavailableReason {
+        case .serverNotRunning: return .serverNotRunning
+        case .modelNotDownloaded: return .modelNotDownloaded
+        default: return nil
+        }
     }
 
     /// What holds automatic jobs on this device now, if anything.

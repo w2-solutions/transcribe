@@ -4,6 +4,9 @@ import TranscribeCore
 import TranscribeKit
 import TranscribeFluid
 import TranscribeAppleModel
+#if os(macOS)
+import TranscribeLocalModel
+#endif
 import TranscribeCloudKit
 #if DEBUG
 import TranscribeFakes
@@ -62,6 +65,7 @@ import TranscribeFakes
                                       // The Mac's 60 s check runs whenever Transcribe runs (`syncPollsWhileRunning`).
                                       platform: PlatformServices.platform,
                                       languageProvider: Self.languageProvider(config: config),
+                                      localServerFactory: Self.localServerFactory,
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
                                       shareTransport: shareTransport)
         // The iPhone's always-on notices (none on the Mac or in UI tests).
@@ -207,6 +211,17 @@ import TranscribeFakes
         }
         #endif
         return AppleLanguageProvider()
+    }
+
+    /// A model server on this Mac (`model-providers.md`: local servers are Mac only), made from the address and model
+    /// name in Settings. `LanguageProviders` uses it only where the choice of provider is shown, so nothing looks for
+    /// a server otherwise; an empty or non-loopback address makes a provider that never connects.
+    static var localServerFactory: LocalServerFactory? {
+        #if os(macOS)
+        { address, model in LocalServerProvider(address: address, model: model) }
+        #else
+        nil
+        #endif
     }
 
     /// "Summarise recordings automatically" is on by default, except in a Debug build running the real engine outside

@@ -8,7 +8,7 @@ import Foundation
 /// Prompts hold transcript text or notes: never log them.
 public enum SummaryPrompts {
     /// Stored with every summary as `by.promptVersion`.
-    public static let promptVersion = 1
+    public static let promptVersion = 2
 
     // MARK: Sampling
 
@@ -105,7 +105,10 @@ public enum SummaryPrompts {
         "Summarise the conversation these notes were taken on:\n\n" + notes.joined(separator: "\n\n")
     }
 
-    /// The labelled plain text, the fallback when the draft fails (`SummaryTextParser` reads it).
+    /// The labelled plain text, the fallback when the draft fails and the only form for a model without guided
+    /// generation (`SummaryTextParser` reads it). Each list line says what the list holds, never a one-item example:
+    /// a local model copies an example literally (measured on qwen3:14b, 2026-12-10: "- Name: a task" came back as
+    /// the owner "Name", and "- a key point" as exactly one key point, 3 runs of 3 each).
     public static func labelledInstructions(language code: String?, softened: Bool = false) -> String {
         soften("""
         You write the summary of a recorded conversation from notes taken on it. \(contentRule) \
@@ -113,11 +116,11 @@ public enum SummaryPrompts {
         TITLE: a title of at most 6 words
         OVERVIEW: two to four sentences
         POINTS:
-        - a key point
+        - the main points, at most 7, most important first, each a short sentence on its own line
         DECISIONS:
-        - a decision
+        - what was decided, each a short sentence on its own line
         ACTIONS:
-        - Name: a task
+        - the name of the person who will do it: the task (start with the task when nobody owns it)
         Write "None" under a label with nothing for it. \(language(code))
         """, softened)
     }

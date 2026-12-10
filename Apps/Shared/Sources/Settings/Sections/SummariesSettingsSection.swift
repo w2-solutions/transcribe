@@ -5,14 +5,19 @@ import TranscribeKit
 
 /// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries"): "Summarise recordings automatically",
 /// the Model row and the footnote. The iPhone's root shows it after Transcripts; the Mac has it as its own tab, where
-/// `-showModelProviders` turns the Model row into the hidden provider picker with the stub fields (which never connect
-/// anywhere). Turning the switch off never deletes a summary. The switch is disabled on a device that cannot run
+/// `-showModelProviders` turns the Model row into the hidden provider picker: a model server on this Mac, with its
+/// address, model name and live status (`model-providers.md`), or the hosted-model stub, whose fields never connect
+/// anywhere. Turning the switch off never deletes a summary. The switch is disabled on a device that cannot run
 /// Apple's model (the "Sync audio" precedent), with the ineligible footnote.
 struct SummariesSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
-    /// The stub fields: kept in memory only, never used to connect.
+    /// What is being typed in the server's fields. A local server's are saved (and looked at) when the field is
+    /// submitted or left, not on every keystroke; the hosted stub's are kept in memory only and never used.
     @State private var serverAddress = ""
     @State private var modelName = ""
+    @FocusState private var focusedField: LocalField?
+
+    private enum LocalField { case address, model }
 
     private let copy = SummaryCopy()
 
@@ -42,7 +47,9 @@ struct SummariesSettingsSection: View {
                              value: copy.modelValue(availability), accessory: .none)
                         .accessibilityIdentifier(AX.Summaries.model)
                 }
-                if kind == .localServer || kind == .remoteAPI {
+                if kind == .localServer {
+                    localServerFields(availability: availability)
+                } else if kind == .remoteAPI {
                     stubFields(providers, kind: kind)
                 }
             }
@@ -77,6 +84,53 @@ struct SummariesSettingsSection: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AX.Summaries.provider)
+    }
+
+    /// A model server on this Mac: its address, the model's name as the server lists it, the live status and what the
+    /// loopback check can promise. The fields are saved when submitted or left; `LanguageProviders` then makes the
+    /// provider again, which looks at the server.
+    @ViewBuilder
+    private func localServerFields(availability: LanguageAvailability) -> some View {
+        fieldRow(SummaryCopy.localServerField, id: AX.Summaries.serverAddress) {
+            TextField(SummaryCopy.localServerField, text: $serverAddress, prompt: Text(verbatim: "http://localhost:11434"))
+                .focused($focusedField, equals: .address)
+                .onSubmit(saveLocalServer)
+        }
+        fieldRow(SummaryCopy.modelNameField, id: AX.Summaries.modelName) {
+            TextField(SummaryCopy.modelNameField, text: $modelName, prompt: Text(verbatim: "qwen3:14b"))
+                .focused($focusedField, equals: .model)
+                .onSubmit(saveLocalServer)
+        }
+        ValueRow(systemImage: "server.rack", tint: .neutral, title: SummaryCopy.localStatusRow, value: localStatus(availability), accessory: .none)
+            .accessibilityIdentifier(AX.Summaries.localStatus)
+        Text(SummaryCopy.localServerNote)
+            .font(DS.Typo.meta)
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .accessibilityIdentifier(AX.Summaries.localNote)
+            .onAppear {
+                serverAddress = env.settings.localModelURL
+                modelName = env.settings.localModelName
+            }
+            .onChange(of: focusedField) { saveLocalServer() }
+            .onDisappear(perform: saveLocalServer)
+    }
+
+    /// An address and a name that still read "not set up" were not accepted: the address is not on this Mac.
+    private func localStatus(_ availability: LanguageAvailability) -> String {
+        let typedBoth = !env.settings.localModelURL.isEmpty && !env.settings.localModelName.isEmpty
+        if availability == .unavailable(.notSetUp), typedBoth { return SummaryCopy.localAddressInvalid }
+        return SummaryCopy.localStatus(availability)
+    }
+
+    private func saveLocalServer() {
+        let address = serverAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = modelName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if env.settings.localModelURL != address { env.settings.localModelURL = address }
+        if env.settings.localModelName != model { env.settings.localModelName = model }
     }
 
     /// A stub's fields and its fixed status. Nothing here connects anywhere; the API key stays in memory

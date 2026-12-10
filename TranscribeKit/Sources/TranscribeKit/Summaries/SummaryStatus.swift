@@ -75,15 +75,19 @@ public enum SummaryStatus: Sendable, Equatable {
         public var hold: SummaryHold?
         /// The last transient failure, while its backoff lasts.
         public var failure: SummaryFailure?
+        /// Why the model server chosen on this device cannot run now (`serverNotRunning`, `modelNotDownloaded`);
+        /// nil for every other provider and state. The device still reads `unsupported` to the other devices.
+        public var serverDown: LanguageUnavailableReason?
 
         public init(ready: Bool = true, noSpeech: Bool = false, stored: StoredSummary = .none,
                     eligibility: SummaryEligibility = .eligible, stale: Bool = false,
                     running: ChunkedSummariser.Progress? = nil, here: SummarizerState = .ready, available: Bool = true,
                     wait: SummaryWait = .here, decision: SummaryPlanner.Decision = .nothing, hold: SummaryHold? = nil,
-                    failure: SummaryFailure? = nil) {
+                    failure: SummaryFailure? = nil, serverDown: LanguageUnavailableReason? = nil) {
             self.ready = ready; self.noSpeech = noSpeech; self.stored = stored; self.eligibility = eligibility
             self.stale = stale; self.running = running; self.here = here; self.available = available
             self.wait = wait; self.decision = decision; self.hold = hold; self.failure = failure
+            self.serverDown = serverDown
         }
     }
 
@@ -131,7 +135,11 @@ public enum SummaryStatus: Sendable, Equatable {
         case .off: return .off(canSummarise: f.available)
         case .appleIntelligenceOff: return .notHere(.appleIntelligenceOff)
         case .preparing: return .notHere(.modelNotReady)
-        case .ready, .unsupported: break
+        case .unsupported:
+            // This Mac makes summaries with its own model server, which is not answering: say that, not that the
+            // Mac cannot make summaries.
+            if let reason = f.serverDown { return .notHere(reason) }
+        case .ready: break
         }
         return .elsewhere(f.wait)
     }

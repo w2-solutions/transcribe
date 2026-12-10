@@ -170,7 +170,13 @@ struct SummaryPlannerTests {
                 == .preparing)
         #expect(SummaryJobs.capability(kind: .apple, availability: .unavailable(.deviceNotEligible), autoSummaries: true)
                 == .unsupported)
-        #expect(SummaryJobs.capability(kind: .localServer, availability: .available, autoSummaries: true) == .unsupported)
+        // A model server on this Mac makes summaries while it is ready; without its server or model it cannot.
+        #expect(SummaryJobs.capability(kind: .localServer, availability: .available, autoSummaries: true) == .ready)
+        #expect(SummaryJobs.capability(kind: .localServer, availability: .available, autoSummaries: false) == .off)
+        for reason in [LanguageUnavailableReason.notSetUp, .serverNotRunning, .modelNotDownloaded] {
+            #expect(SummaryJobs.capability(kind: .localServer, availability: .unavailable(reason), autoSummaries: true)
+                    == .unsupported)
+        }
         #expect(SummaryJobs.capability(kind: .remoteAPI, availability: .available, autoSummaries: true) == .unsupported)
     }
 }

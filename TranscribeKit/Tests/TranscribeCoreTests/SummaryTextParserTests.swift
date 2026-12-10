@@ -106,6 +106,79 @@ import Testing
         #expect(draft.decisions == ["Go with the second supplier", "Meet again on Monday"])
     }
 
+    /// A model that copies the form's placeholder, or says nobody owns the task, writes "Name:" or "None:" in the
+    /// owner's place: the task keeps its text and gets no owner.
+    @Test func anOwnerPlaceholderIsDroppedFromTheTask() throws {
+        let text = """
+        ACTIONS:
+        - Name: Add captions
+        - None: Book the room
+        - **None**: x
+        - NOBODY : chase the invoice
+        - No one: water the plants
+        - unassigned: tidy the shared drive
+        - N/A: print the agenda
+        - Someone: follow up
+        - anyone: bring snacks
+        - Unknown: check the lift
+        - TBD: pick a caterer
+        - Liam: send it
+        - Note: bring ID
+        - Name:
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: names))
+        #expect(draft.actionItems == [
+            .init(text: "Add captions"),
+            .init(text: "Book the room"),
+            .init(text: "x"),
+            .init(text: "chase the invoice"),
+            .init(text: "water the plants"),
+            .init(text: "tidy the shared drive"),
+            .init(text: "print the agenda"),
+            .init(text: "follow up"),
+            .init(text: "bring snacks"),
+            .init(text: "check the lift"),
+            .init(text: "pick a caterer"),
+            .init(text: "send it", owner: "Liam"),
+            .init(text: "Note: bring ID"),
+            .init(text: "Name:"),
+        ])
+    }
+
+    /// A speaker really called "Name" or "None" is an owner: speaker names are checked first.
+    @Test func aSpeakerNamedLikeAPlaceholderStillOwnsTheTask() throws {
+        let text = """
+        ACTIONS:
+        - Name: Add captions
+        - none: Book the room
+        """
+        let draft = try #require(SummaryTextParser.parse(text, speakerNames: ["Name", "None"]))
+        #expect(draft.actionItems == [.init(text: "Add captions", owner: "Name"),
+                                      .init(text: "Book the room", owner: "None")])
+    }
+
+    @Test func theLabelledFormAsksForTheOwnersNameNotAPlaceholder() {
+        let instructions = SummaryPrompts.labelledInstructions(language: nil)
+        #expect(instructions.contains(
+            "- the name of the person who will do it: the task (start with the task when nobody owns it)"))
+        #expect(!instructions.contains("- Name: a task"))
+        #expect(SummaryPrompts.promptVersion == 2)
+    }
+
+    /// A one-item example line under a list makes a local model write one item (qwen3:14b, 3 of 3): the form names
+    /// what each list holds instead.
+    @Test func theLabelledFormHasNoOneItemExampleLines() {
+        for softened in [false, true] {
+            let instructions = SummaryPrompts.labelledInstructions(language: nil, softened: softened)
+            for example in ["- a key point", "- a decision", "- Name: a task"] {
+                #expect(!instructions.contains(example), "\(example) softened \(softened)")
+            }
+            #expect(instructions.contains(
+                "- the main points, at most 7, most important first, each a short sentence on its own line"))
+            #expect(instructions.contains("- what was decided, each a short sentence on its own line"))
+        }
+    }
+
     @Test func noneItemsAreDropped() throws {
         let text = """
         OVERVIEW: Talk.

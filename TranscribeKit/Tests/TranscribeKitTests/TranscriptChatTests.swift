@@ -66,6 +66,40 @@ import TranscribeCore
         #expect(chat.messages.last?.status == .done)
     }
 
+    /// The retrieval instructions name the tools only for a model that has them (`LanguageModelInfo.supportsTools`).
+    @Test func retrievalInstructionsNameToolsOnlyWhenTheModelHasThem() {
+        let with = ChatPrompts.retrievalInstructions(ChatFixtures.long, summary: nil, tools: true)
+        #expect(with.contains("searchTranscript") && with.contains("readTranscript"))
+        let without = ChatPrompts.retrievalInstructions(ChatFixtures.long, summary: "They planned the launch.",
+                                                        tools: false)
+        #expect(!without.contains("searchTranscript") && !without.contains("readTranscript"))
+        #expect(!without.lowercased().contains("tool"))
+        #expect(without.contains("Each question comes with the passages of the transcript that match it best."))
+        #expect(without.contains("Answer from those passages and the summary"))
+        #expect(without.contains("They planned the launch."))
+        #expect(ChatPrompts.retrievalInstructions(ChatFixtures.long, summary: nil)
+                == with, "tools by default")
+    }
+
+    /// A model without tools (a local server) in retrieval mode: its instructions name no tool, and the passages
+    /// still come with each question.
+    @Test func aModelWithoutToolsGetsPassagesAndNoToolNames() async throws {
+        let provider = FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 4_096, supportsTools: false),
+                                            chatEnforcesContext: true)
+        let chat = TranscriptChat(transcript: ChatFixtures.long, summary: nil, provider: provider, jobs: nil)
+        await Self.ask(chat, "Which hall are they booking?")
+        #expect(chat.engine.mode == .retrieval)
+        let session = try #require(provider.chatSessions.last)
+        #expect(!session.info.supportsTools)
+        #expect(!session.instructions.contains("searchTranscript") && !session.instructions.contains("readTranscript"))
+        #expect(session.instructions.contains("Answer from those passages"))
+        let asked = try #require(session.questions.last)
+        #expect(asked.hasPrefix("Passages from the transcript that may help:\n"))
+        #expect(asked.contains("Harbourside Hall"))
+        #expect(asked.hasSuffix("\n\nQuestion: Which hall are they booking?"))
+        #expect(chat.messages.last?.status == .done)
+    }
+
     @Test func searchRanksSpeakerAndRareTerms() async throws {
         let t = ChatFixtures.transcript([
             (0, "Karan", "The venue quote is late again."),

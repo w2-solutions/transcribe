@@ -17,7 +17,8 @@ import Foundation
 /// `•`, `*`, `–`, `1.`, `1)`; a line without a bullet continues the item above, and a list with no bullets at all
 /// has one item per line. "None", "N/A" and "No decisions were made" are dropped. An action "Karan: send the quote"
 /// gets owner Karan only when the prefix is one of the speaker names (case and accents ignored), written as the
-/// speaker list writes it.
+/// speaker list writes it. A prefix that only stands in for an owner ("Name: …", "None: …", "Nobody: …"; a model
+/// copying the form's placeholder, or saying nobody owns the task) is dropped and the task has no owner.
 ///
 /// Returns nil when no label is found, or when there is no overview and no item (a title alone is not a summary).
 public enum SummaryTextParser {
@@ -61,15 +62,28 @@ public enum SummaryTextParser {
         return draft.isEmpty ? nil : draft
     }
 
-    /// An action line: "Karan: send the quote" gets owner Karan when the prefix is a speaker name; else the whole
-    /// line is the text with no owner.
+    /// An action line: "Karan: send the quote" gets owner Karan when the prefix is a speaker name. A prefix that is
+    /// an owner placeholder ("Name: add captions", "None: book the room") gives the rest as the text with no owner;
+    /// a speaker really called "None" still wins, since speaker names are checked first. Anything else, and a prefix
+    /// with nothing after its colon, keeps the whole line as the text with no owner.
     static func actionItem(_ item: String, speakerNames: [String]) -> RecordingSummary.ActionItem {
         guard let colon = item.firstIndex(of: ":") else { return .init(text: item) }
         let rest = stripMarkers(item[item.index(after: colon)...])
-        guard !rest.isEmpty, let name = speakerName(String(item[..<colon]), in: speakerNames) else {
-            return .init(text: item)
-        }
-        return .init(text: rest, owner: name)
+        guard !rest.isEmpty else { return .init(text: item) }
+        let prefix = String(item[..<colon])
+        if let name = speakerName(prefix, in: speakerNames) { return .init(text: rest, owner: name) }
+        if isOwnerPlaceholder(prefix) { return .init(text: rest) }
+        return .init(text: item)
+    }
+
+    /// Words a model writes in the owner's place when it copies the form's placeholder or nobody owns the task,
+    /// folded as `speakerName` folds them.
+    private static let ownerPlaceholders: Set<String> = ["name", "none", "nobody", "no one", "unassigned", "n/a",
+                                                         "someone", "anyone", "unknown", "tbd"]
+
+    /// Whether `text` (case, accents, Markdown and spacing ignored) is an owner placeholder rather than a name.
+    static func isOwnerPlaceholder(_ text: String) -> Bool {
+        ownerPlaceholders.contains(fold(stripMarkers(Substring(text))))
     }
 
     /// The speaker name `text` names (case, accents, Markdown and spacing ignored), written as the list writes it.

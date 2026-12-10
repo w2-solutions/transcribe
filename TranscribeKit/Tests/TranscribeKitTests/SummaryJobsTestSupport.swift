@@ -171,7 +171,8 @@ final class SummaryApp {
 
     init(platform: DevicePlatform = .mac, provider: FakeLanguageProvider? = nil, arguments: [String] = [],
          syncTransport: (any SyncTransport)? = nil, phased: Bool = false, installID: String = "summary-app",
-         beforePrepareStage: (@Sendable (PrepareStage) async -> Void)? = nil) throws {
+         beforePrepareStage: (@Sendable (PrepareStage) async -> Void)? = nil,
+         localServerFactory: LocalServerFactory? = nil) throws {
         let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting] + arguments,
                                   environment: [:])
         let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
@@ -187,7 +188,8 @@ final class SummaryApp {
                                      background: bridge, deviceIdentity: FixedDeviceIdentity(installID), seeder: nil,
                                      syncTransport: syncTransport, activityPhase: phase,
                                      alwaysOnInThisBuild: false, paths: paths, defaults: UserDefaults(suiteName: suite)!,
-                                     platform: platform, languageProvider: provider, summaryConditions: conditions,
+                                     platform: platform, languageProvider: provider,
+                                     localServerFactory: localServerFactory, summaryConditions: conditions,
                                      clock: clock.appClock)
         self.app = app
         guard let jobs = app.summaries else { throw CocoaError(.featureUnsupported) }
