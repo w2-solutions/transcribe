@@ -11,6 +11,8 @@ struct WaitCard: View {
     let ranking: ModelRanking
     /// What saving answered (the section shows "Your model list is full…").
     var onResult: (ModelRanking.EditResult) -> Void = { _ in }
+    /// The field got or lost the keyboard (the iPhone page scrolls the whole row above the keyboard's Done).
+    var onFocus: (Bool) -> Void = { _ in }
 
     @State private var text = ""
     @State private var invalid = false
@@ -70,6 +72,20 @@ struct WaitCard: View {
             if !focused { text = String(minutes); invalid = false }
         }
         .onChange(of: focused) { _, isFocused in
+            onFocus(isFocused)
+            #if os(iOS)
+            // The number pad's caret can land before the "0", so typing 15 would read 150: start from an empty field
+            // (the prompt still shows 0), and an entry left empty keeps the saved value.
+            if isFocused {
+                if text == "0" { text = "" }
+                return
+            }
+            if text.trimmingCharacters(in: .whitespaces).isEmpty {
+                text = String(ranking.waitMinutes)
+                invalid = false
+                return
+            }
+            #endif
             if !isFocused { save() }
         }
     }

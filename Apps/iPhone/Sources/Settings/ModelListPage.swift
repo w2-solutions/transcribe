@@ -34,6 +34,7 @@ struct ModelListPage: View {
             let actions = ModelListCard.Actions.make(ranking: ranking, summaries: env.summaries, addServer: nil) {
                 note($0)
             }
+            ScrollViewReader { scroll in
             List {
                 Section {
                     if let empty = model.emptyText {
@@ -72,9 +73,19 @@ struct ModelListPage: View {
                 Section {
                     VStack(alignment: .leading, spacing: 0) {
                         SettingsSectionHeader(SummaryCopy.waitingHeader)
-                        WaitCard(ranking: ranking) { note($0) }
+                        WaitCard(ranking: ranking, onResult: { note($0) }, onFocus: { focused in
+                            // The list brings the field to just above the keyboard, which is where the keyboard's
+                            // Done floats: once the keyboard is up, bring the whole row (its footnote too) into view,
+                            // so the field sits clear above Done.
+                            guard focused else { return }
+                            Task { @MainActor in
+                                try? await Task.sleep(for: .milliseconds(450))
+                                withAnimation { scroll.scrollTo(Self.waitRowID, anchor: .bottom) }
+                            }
+                        })
                     }
                     .plainListRow()
+                    .id(Self.waitRowID)
                 }
             }
             .listStyle(.insetGrouped)
@@ -92,6 +103,7 @@ struct ModelListPage: View {
                     ModelListEditButton(canStart: model.canEdit && model.rows.count >= 2)
                 }
             }
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Summaries.modelsPage)
@@ -99,6 +111,8 @@ struct ModelListPage: View {
         .inlineNavigationTitle()
         .screenBackground()
     }
+
+    private static let waitRowID = "wait"
 
     private func note(_ result: ModelRanking.EditResult) {
         listFull = ModelListCard.Actions.showsListFull(after: result, was: listFull)
