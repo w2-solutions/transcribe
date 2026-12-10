@@ -303,3 +303,6 @@ public final class LocalModelHub: LocalModelSource {
         if changed { onChange?() }
     }
 }
+
+/// Settings' "Add a Server Address…" (the Mac only) adds through `addAddress`.
+extension LocalModelHub: LocalServerAddressBook {}

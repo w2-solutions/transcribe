@@ -82,19 +82,20 @@ struct StubProvidersTests {
         #expect(RequestRecorder.seen(token) == [url])
     }
 
-    /// The argument is read in DEBUG test runs only, and the environment passes it to the providers on the Mac only
-    /// (Settings keeps it until the model list's own UI, M5).
-    @Test func theEnvironmentHonoursTheArgumentOnTheMacOnly() throws {
+    /// The model list shows on every build (M5): the environment makes the providers and the list on the Mac and the
+    /// iPhone alike, with no gate; without a language provider there is neither.
+    @Test func theEnvironmentMakesTheListOnEveryPlatform() throws {
         func environment(_ arguments: [String], platform: DevicePlatform) throws -> AppEnvironment {
             let config = LaunchConfig(arguments: arguments + [LaunchConfig.argUITesting], environment: [:])
             return try AppEnvironment(config: config, engine: FakeSpeechEngine(config: config, script: FakeScript.named(config.script)),
                                       background: NoopBackgroundTaskBridge(), deviceIdentity: FixedDeviceIdentity("providers"),
                                       seeder: nil, platform: platform, languageProvider: FakeLanguageProvider())
         }
-        #expect(!LaunchConfig(arguments: [LaunchConfig.argShowModelProviders], environment: [:]).showModelProviders)
-        #expect(try environment([LaunchConfig.argShowModelProviders], platform: .mac).providers?.showsChoice == true)
-        #expect(try environment([], platform: .mac).providers?.showsChoice == false)
-        #expect(try environment([LaunchConfig.argShowModelProviders], platform: .iPhone).providers?.showsChoice == false)
+        for platform in [DevicePlatform.mac, .iPhone] {
+            let env = try environment([], platform: platform)
+            #expect(env.providers != nil && env.ranking != nil, "\(platform)")
+            #expect(env.ranking?.effective.rows.map(\.ref.key) == [.apple], "\(platform)")
+        }
         let none = try AppEnvironment(config: LaunchConfig(arguments: [LaunchConfig.argUITesting], environment: [:]),
                                       engine: FakeSpeechEngine(config: LaunchConfig(arguments: [], environment: [:]),
                                                                script: FakeScript.named(.newVoices)),

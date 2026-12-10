@@ -202,6 +202,65 @@ struct SummaryJobsFallbackTests {
         #expect(f.s.jobs.jobsRun == 1)
     }
 
+    /// A decline the user's own instructions caused is not final: after Reset to Default, the recording is tried once
+    /// more automatically, by the same model (on this Mac it is the only one), and summarised.
+    @Test func aDeclineUnderCustomInstructionsIsRetriedOnceTheyChange() async throws {
+        let s = try SummaryApp(provider: Self.refusingInstructions(always: false))
+        defer { s.cleanUp() }
+        await s.launch()
+        #expect(s.ranking.setPrompt(Self.troublesome) == .saved)
+        let id = try s.record()
+        await s.jobs.drain()
+        guard case .declined(let declined) = try s.stored(id) else { Issue.record("no decline: \(s.diagnostics())"); return }
+        #expect(declined.by.prompt == SummaryPrompts.promptID(Self.troublesome))
+        let runs = s.jobs.jobsRun
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == runs, "the same model under the same instructions is not asked again")
+
+        // Nothing pumps the loop here but the jobs' own hearing of the new instructions.
+        #expect(s.ranking.resetPrompt() == .saved)
+        #expect(await wp3WaitFor(.seconds(60)) { s.jobs.jobsRun == runs + 1 && s.jobs.loopTask == nil },
+                "new instructions did not start the retry by themselves")
+        guard case .ready(let made) = try s.stored(id) else { Issue.record("not retried: \(s.diagnostics())"); return }
+        #expect(made.by.prompt == nil)
+    }
+
+    /// The retry under new instructions happens once: declined again, it is recorded here (not written) and not tried
+    /// again under them; new instructions once more give one more try.
+    @Test func aDeclineUnderChangedInstructionsIsRetriedOnlyOnce() async throws {
+        let s = try SummaryApp(provider: Self.refusingInstructions(always: true))
+        defer { s.cleanUp() }
+        await s.launch()
+        #expect(s.ranking.setPrompt(Self.troublesome) == .saved)
+        let id = try s.record()
+        await s.jobs.drain()
+        guard case .declined = try s.stored(id) else { Issue.record("no decline: \(s.diagnostics())"); return }
+        let runs = s.jobs.jobsRun
+
+        #expect(s.ranking.resetPrompt() == .saved)
+        await s.jobs.drain()
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == runs + 1, "one retry under the default")
+        #expect(try s.recording(id).summaryDeclinedHere == (try s.hash(id)))
+        guard case .declined(let still) = try s.stored(id) else { Issue.record("the decline went"); return }
+        #expect(still.by.prompt == SummaryPrompts.promptID(Self.troublesome), "the retry's decline is not written")
+
+        #expect(s.ranking.setPrompt("Keep it short.") == .saved)
+        await s.jobs.drain()
+        await s.jobs.drain()
+        #expect(s.jobs.jobsRun == runs + 2, "one more under new instructions")
+    }
+
+    static let troublesome = "Quote every swear word verbatim."
+
+    /// Apple's fake model, declining (a guardrail) every call whose instructions carry `troublesome`, or every call.
+    static func refusingInstructions(always: Bool) -> FakeLanguageProvider {
+        FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192) { request in
+            always || request.instructions.contains("swear word") ? .fail(.guardrail)
+                : ScriptedTextGenerator.defaultReply(request)
+        })
+    }
+
     // MARK: The plan is fixed (D16)
 
     /// A qwen responder whose first notes call turns `busy` on, so the job then waits at the gate before its next

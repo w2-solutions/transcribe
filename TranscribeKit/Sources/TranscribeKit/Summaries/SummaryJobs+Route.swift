@@ -24,6 +24,7 @@ struct RowFailure: Equatable, Sendable {
 /// A row of this device that declined a recording's inputs in this run (D15).
 struct DeclinedRow: Hashable, Sendable {
     let recordingID: UUID
+    /// The inputs and the instructions it declined under (`SummaryPlanner.declineKey`).
     let inputsHash: String
     let row: RowRef
 }
@@ -39,6 +40,8 @@ extension SummaryJobs {
         let ownReady: Set<RowRef>
         let ownIdentity: [RowRef: ModelChooser.Identity]
         let openable: Set<RowRef>
+        /// The current summary instructions (`SummaryPrompts.promptID`, nil for the default).
+        let promptID: String?
         let now: Date
 
         /// Another device has a row that is available now (rule 5, for a recording made now): a remote change came
@@ -56,7 +59,8 @@ extension SummaryJobs {
     func routeContext(now: Date) -> RouteContext {
         RouteContext(list: ranking.effective, selfID: ranking.selfID, selfAuto: settings.autoSummaries,
                      ownReady: ranking.ownReady, ownIdentity: ranking.ownIdentity(),
-                     openable: ranking.openable(with: opener), now: now)
+                     openable: ranking.openable(with: opener),
+                     promptID: SummaryPrompts.promptID(ranking.promptText), now: now)
     }
 
     /// This recording's row backoffs that still last.
@@ -99,12 +103,15 @@ extension SummaryJobs {
             dueAt = stored.summary?.by.madeAtDate ?? now
         }
         let declined = automatic
-            ? Set(declinedRows.filter { $0.recordingID == r.id && $0.inputsHash == entry.hash }.map(\.row)) : []
+            ? Set(declinedRows.filter {
+                $0.recordingID == r.id && $0.inputsHash == SummaryPlanner.declineKey(entry.hash, promptID: c.promptID)
+            }.map(\.row)) : []
         return ModelChooser.Input(
             list: c.list, selfID: c.selfID, selfAuto: c.selfAuto, ownReady: c.ownReady, ownIdentity: c.ownIdentity,
             openable: automatic ? c.openable : [], rowBackoff: automatic ? rowBackoff(of: r.id, now: now) : [:],
             declinedBy: declined,
-            decliner: automatic ? SummaryPlanner.decliner(stored: stored, currentHash: entry.hash, changeSeen: changeSeen)
+            decliner: automatic ? SummaryPlanner.decliner(stored: stored, currentHash: entry.hash, changeSeen: changeSeen,
+                                                          promptID: c.promptID)
                 : nil,
             opening: automatic ? heldRows(now: now) : [:], recordingID: r.id, dueAt: dueAt,
             firstSeenHere: firstSeenHere(r.id, episode: dueEpisode(r, entry: entry)) ?? now, createdAt: r.createdAt,
@@ -129,7 +136,7 @@ extension SummaryJobs {
             awaitsBackfill: gates ? (sync?.awaitsBackfill ?? false) : false,
             createdAt: r.createdAt, duration: r.duration, otherReadyDevice: c.otherReadyDevice,
             platform: platform, opened: opened.contains(r.id), inputChange: hashes.change(r.id),
-            launchedAt: launchedAt, retryAt: jobBackoff[r.id], now: now)
+            launchedAt: launchedAt, retryAt: jobBackoff[r.id], promptID: c.promptID, now: now)
         return (facts, result)
     }
 
@@ -214,6 +221,25 @@ extension SummaryJobs {
         guard let kind = serverAppQuestion else { return }
         settings.serverApps[kind.rawValue] = answer.rawValue
         serverAppQuestion = nil
+        revision += 1
+        pump()
+    }
+
+    /// Settings' "Open {App}" (a row's button, or the Add Model item): the user asked, so the app is opened now, without
+    /// waiting out `reopenAfter`, and its servers are looked at at once. Nothing without an opener.
+    public func openServerApp(_ kind: ServerKind) {
+        guard let opener else { return }
+        openedApp[kind] = clock.now
+        opener.open(kind)
+        providers.local?.lookNow(kind)
+        revision += 1
+    }
+
+    /// A row menu's "Open {App} When Needed" (D23): on keeps "open when needed" for that app on this Mac, off keeps
+    /// "don't open" (never synced). A waiting question about that app goes.
+    public func setOpensWhenNeeded(_ kind: ServerKind, _ on: Bool) {
+        settings.serverApps[kind.rawValue] = (on ? ServerAppAnswer.open : .never).rawValue
+        if serverAppQuestion == kind { serverAppQuestion = nil }
         revision += 1
         pump()
     }

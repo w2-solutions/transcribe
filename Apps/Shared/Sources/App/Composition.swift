@@ -70,7 +70,7 @@ import TranscribeFakes
                                       // UI-test run never gets the real detector or the real app opener.
                                       localModelSource: Self.fakeLocalModelSource(localPlan),
                                       localModelSourceFactory: Self.localModelSourceFactory(localPlan),
-                                      serverAppOpener: Self.serverAppOpener(localPlan),
+                                      serverAppOpener: Self.serverAppOpener(localPlan, config: config),
                                       deviceName: Self.deviceName(config: config),
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
                                       shareTransport: shareTransport)
@@ -259,13 +259,15 @@ import TranscribeFakes
 
     /// Opens Ollama.app or LM Studio when a job needs it (D23): the Mac's `ServerAppOpener` in a real run, the fake
     /// (which opens nothing) in a DEBUG fake-engine or UI-test run, none on the iPhone.
-    static func serverAppOpener(_ plan: LocalSourcePlan) -> (any ServerAppOpening)? {
+    static func serverAppOpener(_ plan: LocalSourcePlan, config: LaunchConfig) -> (any ServerAppOpening)? {
         switch plan {
         case .none:
             return nil
         case .fake:
             #if DEBUG
-            return FakeServerAppOpener()
+            // `TRANSCRIBE_SERVER_APPS` says which apps it calls installed, so Settings' "Open Ollama" and the question
+            // can be seen; it opens nothing.
+            return FakeServerAppOpener(installed: config.serverApps ?? [])
             #else
             return nil
             #endif

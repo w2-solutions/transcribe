@@ -574,19 +574,67 @@ enum AX {
         static let section = "settings.summaries.section"
         /// "Summarise recordings automatically".
         static let auto = "settings.summaries.auto"
-        /// The Model row: label holds its value ("Apple Intelligence", "Not available on this iPhone", …).
+        /// The iPhone root's Models row: label holds its value ("qwen3:14b on MacBook Pro", "No model ready"); it opens
+        /// the Models page.
         static let model = "settings.summaries.model"
         static let footnote = "settings.summaries.footnote"
-        // The Mac's hidden provider picker (`-showModelProviders`) and the stub fields.
-        static let provider = "settings.summaries.provider"
-        static func providerOption(_ raw: String) -> String { "settings.summaries.providerOption.\(raw)" }
-        static let serverAddress = "settings.summaries.serverAddress"
-        static let modelName = "settings.summaries.modelName"
-        static let apiKey = "settings.summaries.apiKey"
-        static let stubStatus = "settings.summaries.stubStatus"
-        /// The local model server's live status (label = text) and the note under it.
-        static let localStatus = "settings.summaries.localStatus"
-        static let localNote = "settings.summaries.localNote"
+        // The model list card (`model-providers.md` §8). `i` is the row's 0-based place in the list.
+        static let models = "settings.summaries.models"
+        /// A row: label = its title and subtitle, value = its status.
+        static func modelRow(_ i: Int) -> String { "settings.summaries.modelRow.\(i)" }
+        static func modelMenu(_ i: Int) -> String { "settings.summaries.modelMenu.\(i)" }
+        static func moveTop(_ i: Int) -> String { "settings.summaries.moveTop.\(i)" }
+        static func moveUp(_ i: Int) -> String { "settings.summaries.moveUp.\(i)" }
+        static func moveDown(_ i: Int) -> String { "settings.summaries.moveDown.\(i)" }
+        static func remove(_ i: Int) -> String { "settings.summaries.remove.\(i)" }
+        /// The iPhone's swipe action Remove on a row of the Models page.
+        static func removeSwipe(_ i: Int) -> String { "settings.summaries.removeSwipe.\(i)" }
+        /// The iPhone Models page's Edit (shows the reorder handles).
+        static let editList = "settings.summaries.editList"
+        /// The row menu's "Open {App} When Needed".
+        static func openWhenNeeded(_ i: Int) -> String { "settings.summaries.openWhenNeeded.\(i)" }
+        /// A row's trailing "Open {App}".
+        static func openServerApp(_ i: Int) -> String { "settings.summaries.openServerApp.\(i)" }
+        static let emptyList = "settings.summaries.emptyList"
+        static let addModel = "settings.summaries.addModel"
+        /// The Add Model menu's items, top first (removed rows, found models, apps), `i` 0-based.
+        static func addModelOption(_ i: Int) -> String { "settings.summaries.addModelOption.\(i)" }
+        static let addNothing = "settings.summaries.addNothing"
+        /// "Add a Server Address…" and its sheet (the Mac).
+        static let addServer = "settings.summaries.addServer"
+        static let addServerSheet = "settings.summaries.addServerSheet"
+        static let serverAddressField = "settings.summaries.serverAddressField"
+        static let serverAddressError = "settings.summaries.serverAddressError"
+        static let addServerConfirm = "settings.summaries.addServerConfirm"
+        static let addServerCancel = "settings.summaries.addServerCancel"
+        // The notes under the card.
+        static let removedNote = "settings.summaries.removedNote"
+        static let listNote = "settings.summaries.listNote"
+        static let syncOffNote = "settings.summaries.syncOffNote"
+        static let serverNote = "settings.summaries.serverNote"
+        static let listLoading = "settings.summaries.listLoading"
+        static let listFull = "settings.summaries.listFull"
+        /// The Mac's row order for the UI tests (`macStateProbe`): "key on device; …", top first.
+        static let order = "settings.summaries.order"
+        // The wait (D10).
+        static let waitMinutes = "settings.summaries.waitMinutes"
+        static let waitHint = "settings.summaries.waitHint"
+        /// The iPhone's Done above the number pad.
+        static let waitDone = "settings.summaries.waitDone"
+        // The summary instructions (D25): the row (on the iPhone it opens the page), the Mac's sheet and the editor.
+        static let instructionsRow = "settings.summaries.instructionsRow"
+        /// The Mac's Edit… beside it.
+        static let instructionsEdit = "settings.summaries.instructionsEdit"
+        static let instructionsSheet = "settings.summaries.instructionsSheet"
+        static let instructionsEditor = "settings.summaries.instructionsEditor"
+        static let instructionsCount = "settings.summaries.instructionsCount"
+        static let instructionsLineHint = "settings.summaries.instructionsLineHint"
+        static let instructionsReset = "settings.summaries.instructionsReset"
+        static let instructionsSave = "settings.summaries.instructionsSave"
+        static let instructionsCancel = "settings.summaries.instructionsCancel"
+        // The iPhone's pages (`SettingsPages`): Models and Summary instructions.
+        static let modelsPage = "settings.summaries.modelsPage"
+        static let instructionsPage = "settings.summaries.instructionsPage"
         /// "Open {App} when Transcribe needs it?" on the Mac's main window (D23) and its two buttons.
         static let openAppQuestion = "summaries.openAppQuestion"
         static let openAppAllow = "summaries.openAppQuestion.open"

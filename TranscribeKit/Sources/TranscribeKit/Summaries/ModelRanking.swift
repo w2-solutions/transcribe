@@ -31,6 +31,15 @@ public final class ModelRanking {
     /// The winning `list` part's stamp. Stored, and set only when it changes, so whoever observes it (the summary jobs'
     /// `followSettings`) hears an edit, never a rebuild that changed nothing it reads.
     public private(set) var listStamp: SharedChoices.Stamp?
+    /// The id of the winning summary instructions (`SummaryPrompts.promptID`; nil for the default). Stored, and set only
+    /// when it changes: a change of the instructions alone moves neither `listStamp` nor the marks, and the summary
+    /// jobs must hear it to retry what was declined under the old ones.
+    public private(set) var promptStamp: String?
+    /// `canEdit` as the last `refresh()` read it, observed by Settings (the sync state itself is not observable): whoever
+    /// learns that it may have changed (a sync round, the switch) calls `refresh()`.
+    public private(set) var editable = false
+    /// `syncOn` as the last `refresh()` read it, observed by Settings for the sync-off note (D7).
+    public private(set) var listsOtherDevices = false
 
     @ObservationIgnored public let providers: LanguageProviders
     @ObservationIgnored let store: LibraryStore
@@ -69,8 +78,13 @@ public final class ModelRanking {
             if next.marks != effective.marks { marksRevision += 1 }
             if next.listStamp != listStamp { listStamp = next.listStamp }
             effective = next
+            let prompt = SummaryPrompts.promptID(next.promptText)
+            if prompt != promptStamp { promptStamp = prompt }
             chooseOffered()
         }
+        let state = syncState
+        if editable != canEdit { editable = canEdit }
+        if listsOtherDevices != state.syncOn { listsOtherDevices = state.syncOn }
         pinFirstWhenFound()
     }
 
@@ -213,8 +227,13 @@ public final class ModelRanking {
         return store.deviceRecordID != nil && (!state.syncOn || (state.listReady && state.account != nil))
     }
 
-    /// The custom prompt, nil for the default (D25).
-    public var promptText: String? { effective.promptText }
+    /// The custom prompt, cleaned (`SummaryPrompts.customGuidance`: a text from another device or a newer build is
+    /// cleaned before use too), nil for the default (D25). What the summary jobs copy into each job at its start.
+    public var promptText: String? { SummaryPrompts.customGuidance(effective.promptText) }
+    /// The summary instructions are the user's own, not the default ("Custom" in Settings).
+    public var promptIsCustom: Bool { promptText != nil }
+    /// What the instructions editor starts with: the custom text, else the default text.
+    public var promptEditorText: String { promptText ?? SummaryPrompts.defaultGuidance }
     public var waitMinutes: Int { effective.waitMinutes }
 
     /// The first of this device's rows that is ready and has a provider: what Summarise by hand and a new chat use.
@@ -238,11 +257,14 @@ public final class ModelRanking {
     }
 
     /// What a new chat pins (D18): the first ready row of this device (`chatProvider()`); with none ready, Apple's row
-    /// while it is in the list, whose provider says why it can't run; with Apple's row removed too, no row and a
-    /// provider that is never available, so a model not in the list is never used.
+    /// while it is in the list, whose provider says why it can't run; on a device that can't run Apple's model at all
+    /// (it has no Apple row), no row and Apple's provider, which is never available and says so ("Chat isn't available
+    /// on this iPhone: it needs Apple Intelligence."); with Apple's row removed too, no row and a provider that is never
+    /// available, so a model not in the list is never used.
     public func chatPick() -> (row: RowRef?, provider: any LanguageProviding) {
         if let (ref, provider) = chatProvider() { return (ref, provider) }
         if hasOwnAppleRow { return (RowRef(device: selfID, key: .apple), providers.onDevice) }
+        if providers.onDevice.availability() == .unavailable(.deviceNotEligible) { return (nil, providers.onDevice) }
         return (nil, RemoteAPIProvider())
     }
 
@@ -326,19 +348,68 @@ public final class ModelRanking {
         return d.platform == selfPlatform ? "your other \(d.platform.noun)" : "your \(d.platform.noun)"
     }
 
+    // MARK: Settings
+
+    /// What Settings → Summaries shows (`ModelListPresentation`), from the list as last built and this Mac's servers
+    /// and their apps (`opener`: none on the iPhone and in a Release fake run). Whether edits can be made and whether
+    /// sync is on are read from the observed mirrors (`editable`, `listsOtherDevices`), never from the sync state
+    /// itself, which is not observable: a view that builds this hears a change of either at the `refresh()` that
+    /// makes it, even when the list itself did not change (the first fetch ending, sync turned on or off).
+    public func presentation(opener: (any ServerAppOpening)?, locale: Locale = .current) -> ModelListPresentation {
+        let platform = DevicePlatform(channel: store.localChannel) ?? providers.platform
+        var inputs = ModelListPresentation.Inputs(list: effective, selfID: selfID, platform: platform, labels: labels(),
+                                                  syncOn: listsOtherDevices, canEdit: editable, now: clock.now)
+        inputs.locale = locale
+        inputs.appleIneligible = providers.onDevice.availability() == .unavailable(.deviceNotEligible)
+        if let local = providers.local {
+            inputs.offered = local.offered
+            for row in effective.rows where row.isThisDevice {
+                if let kind = local.serverKind(of: row.ref.key) { inputs.serverKinds[row.ref.key] = kind }
+            }
+        }
+        for row in effective.rows where row.isThisDevice && row.status == .unavailable {
+            if case .unavailable(let reason)? = providers.provider(for: row.ref.key)?.availability() {
+                inputs.ownReasons[row.ref.key] = reason
+            }
+        }
+        if let opener, platform == .mac {
+            for kind in ModelListPresentation.openableApps {
+                if opener.isInstalled(kind) { inputs.installedApps.insert(kind) }
+                if opener.isRunning(kind) { inputs.runningApps.insert(kind) }
+                inputs.answers[kind] = settings.serverAppAnswer(kind)
+            }
+        }
+        inputs.takesAddresses = (providers.local as? any LocalServerAddressBook) != nil
+        return ModelListPresentation.make(inputs)
+    }
+
+    /// This device's rows in the list are Apple's model alone: chat gives Apple Intelligence's own reasons when it
+    /// can't run (`SummaryCopy.chatUnavailable(_:onlyApple:)`). With no rows of its own, only on a device that can't
+    /// run Apple's model (it never has an Apple row, so "it needs Apple Intelligence" is the reason); a device whose
+    /// rows were all removed is pointed at the list instead ("Chat needs a model that's ready on this Mac…").
+    public var ownRowsAreOnlyApple: Bool {
+        let own = effective.rows.filter(\.isThisDevice)
+        guard !own.isEmpty else { return providers.onDevice.availability() == .unavailable(.deviceNotEligible) }
+        return own.allSatisfy { $0.ref.key == .apple }
+    }
+
     // MARK: Editing
 
     @discardableResult public func moveToTop(_ row: RowRef) -> EditResult { userEdit(.moveToTop(row)) }
     @discardableResult public func moveUp(_ row: RowRef) -> EditResult { userEdit(.moveUp(row)) }
     @discardableResult public func moveDown(_ row: RowRef) -> EditResult { userEdit(.moveDown(row)) }
+    /// The iPhone's drag in Edit (`.onMove`): the row to its new 0-based place among the visible rows, in one write.
+    @discardableResult public func move(_ row: RowRef, to place: Int) -> EditResult { userEdit(.move(row, to: place)) }
     /// D6: the row is hidden on every device and never comes back by itself.
     @discardableResult public func remove(_ row: RowRef) -> EditResult { userEdit(.remove(row)) }
     /// Add Model: brings a removed (or offered) row back, at the bottom.
     @discardableResult public func add(_ row: RowRef) -> EditResult { userEdit(.add(row)) }
     /// D10: minutes to wait for a higher row, 0 to 1,440.
     @discardableResult public func setWait(_ minutes: Int) -> EditResult { userEdit(.setWait(minutes)) }
-    /// D25: the custom prompt; nil is the default.
+    /// D25: the custom prompt, cleaned (control characters removed, trimmed, within the limits); nil, an empty text or
+    /// the default text stores the default (nil). Waits like any edit while the list loads (`canEdit`, D3a).
     @discardableResult public func setPrompt(_ text: String?) -> EditResult { apply(.setPrompt(text)) }
+    /// Reset to Default: the default prompt (nil) on every device.
     @discardableResult public func resetPrompt() -> EditResult { apply(.setPrompt(nil)) }
 
     /// An edit of the list by the user: once one is saved, milestone 1's pin is forgotten (the user chose the order).

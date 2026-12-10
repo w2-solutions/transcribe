@@ -19,10 +19,13 @@ struct SummaryPlannerTests {
     static let fakeIdentity = ModelChooser.Identity(provider: "fake", model: "fake.8192")
 
     static func by(inputs: String = hash, version: Int = SummaryInput.version, provider: String = "apple",
-                   model: String = "apple.core3") -> RecordingSummary.Provenance {
+                   model: String = "apple.core3", prompt: String? = nil) -> RecordingSummary.Provenance {
         RecordingSummary.Provenance(device: device, channel: "iphone", provider: provider, model: model, inputs: inputs,
-                                    inputsVersion: version, promptVersion: 1, madeAt: now, how: .auto)
+                                    inputsVersion: version, promptVersion: 1, prompt: prompt, madeAt: now, how: .auto)
     }
+    /// Custom summary instructions (`SummaryPrompts.promptID`).
+    static let p1 = "p1:00112233445566aa"
+    static let p2 = "p1:00112233445566bb"
     static func ready(_ by: RecordingSummary.Provenance = by()) -> StoredSummary {
         .ready(.ready(title: "T", overview: "O", method: .structured, by: by))
     }
@@ -119,6 +122,36 @@ struct SummaryPlannerTests {
                 expected: .wait(.retryDeclined, .higherRow(until: later))),
             Row(name: "current declined, the route's identity unknown: nothing",
                 facts: facts { $0.stored = declined(); $0.routeIdentity = nil }, expected: .nothing),
+            // A decline made under other summary instructions may have been caused by them: one more try, by any model
+            // (the decliner's too), once per device and instructions.
+            Row(name: "current declined under custom instructions, now the default, same model: retry",
+                facts: facts { $0.stored = declined(by(provider: "fake", model: "fake.8192", prompt: p1)) },
+                expected: .run(.retryDeclined)),
+            Row(name: "current declined under the default, now custom, same model: retry",
+                facts: facts { $0.stored = declined(by(provider: "fake", model: "fake.8192")); $0.promptID = p2 },
+                expected: .run(.retryDeclined)),
+            Row(name: "current declined under other instructions, the route's identity unknown: retry",
+                facts: facts { $0.stored = declined(by(prompt: p1)); $0.routeIdentity = nil },
+                expected: .run(.retryDeclined)),
+            Row(name: "current declined under other instructions, already declined here under these: nothing",
+                facts: facts { $0.stored = declined(by(provider: "fake", model: "fake.8192", prompt: p1)); $0.declinedHere = hash },
+                expected: .nothing),
+            Row(name: "current declined under other instructions, declined here under the old ones: retry",
+                facts: facts {
+                    $0.stored = declined(by(provider: "fake", model: "fake.8192", prompt: p1))
+                    $0.declinedHere = hash + "|" + p1
+                    $0.promptID = p2
+                }, expected: .run(.retryDeclined)),
+            Row(name: "current declined under these custom instructions, same model: nothing",
+                facts: facts { $0.stored = declined(by(provider: "fake", model: "fake.8192", prompt: p2)); $0.promptID = p2 },
+                expected: .nothing),
+            Row(name: "current declined under these custom instructions, another model, tried here under them: nothing",
+                facts: facts { $0.stored = declined(by(prompt: p2)); $0.promptID = p2; $0.declinedHere = hash + "|" + p2 },
+                expected: .nothing),
+            Row(name: "current declined under other instructions, the route goes to another device: nothing here",
+                facts: facts {
+                    $0.stored = declined(by(prompt: p1)); $0.route = .elsewhere(otherApple, until: later); $0.routeIdentity = nil
+                }, expected: .nothing),
             Row(name: "stale declined is remade",
                 facts: facts { $0.stored = declined(by(inputs: "h1:old", provider: "fake", model: "fake.8192")) },
                 expected: .run(.remake)),
@@ -226,6 +259,17 @@ struct SummaryPlannerTests {
         #expect(SummaryPlanner.decliner(stored: Self.declined(Self.by(inputs: "h1:old")), currentHash: Self.hash,
                                         changeSeen: false) == nil)
         #expect(SummaryPlanner.decliner(stored: Self.ready(), currentHash: Self.hash, changeSeen: false) == nil)
+        // A decline under other instructions has no decliner (any model may retry it); under these, it does.
+        #expect(SummaryPlanner.decliner(stored: Self.declined(Self.by(prompt: Self.p1)), currentHash: Self.hash,
+                                        changeSeen: false) == nil)
+        #expect(SummaryPlanner.decliner(stored: Self.declined(), currentHash: Self.hash, changeSeen: false,
+                                        promptID: Self.p1) == nil)
+        #expect(SummaryPlanner.decliner(stored: Self.declined(Self.by(prompt: Self.p1)), currentHash: Self.hash,
+                                        changeSeen: false, promptID: Self.p1)
+                == ModelChooser.Identity(provider: "apple", model: "apple.core3"))
+        // The default's key is the hash alone (as an older build recorded it); custom instructions are added to it.
+        #expect(SummaryPlanner.declineKey(Self.hash, promptID: nil) == Self.hash)
+        #expect(SummaryPlanner.declineKey(Self.hash, promptID: Self.p1) == Self.hash + "|" + Self.p1)
     }
 
     @Test func policyConstants() {

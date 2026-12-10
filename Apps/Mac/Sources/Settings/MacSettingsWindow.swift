@@ -22,6 +22,8 @@ struct MacSettingsWindow: View {
     @State private var toastText: String?
     @State private var toastIcon = "checkmark"
     @State private var toastID = AX.Settings.copiedToast
+    /// Settings → Summaries → Add Model… → "Add a Server Address…".
+    @State private var addingServer = false
 
     static let paneSize = CGSize(width: 600, height: 560)
 
@@ -30,7 +32,10 @@ struct MacSettingsWindow: View {
         TabView(selection: $navigator.tab) {
             pane(.general) { general }
             pane(.recording) { recording }
-            pane(.summaries) { SummariesSettingsSection().settingsSectionHeaderHidden() }
+            // The model list, the wait and the summary instructions (`model-providers.md` §8).
+            pane(.summaries) {
+                SummariesSettingsSection(onAddServer: { addingServer = true }).settingsSectionHeaderHidden()
+            }
             // A tab that is one section, or opens with the section of its own name, does not repeat that name as
             // a header under the tab.
             pane(.icloud) { SyncSettingsSection().settingsSectionHeaderHidden() }
@@ -44,6 +49,7 @@ struct MacSettingsWindow: View {
             pane(.about) { about }
         }
         .environment(router)
+        .sheet(isPresented: $addingServer) { AddServerSheet { addingServer = false } }
         .toast(toastText, systemImage: toastIcon, id: toastID)
         // Turning always-on off while Keep going holds audio saves it first: "Saved 1 h 14 min" with Open and Delete.
         .alwaysOnToast(onOpen: openSavedRecording)

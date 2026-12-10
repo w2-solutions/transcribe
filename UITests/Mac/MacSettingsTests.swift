@@ -27,7 +27,7 @@ final class MacSettingsTests: FlowTestCase {
 
         app.openSettings(tab: "summaries")
         app.waitFor(AX.Summaries.auto)
-        app.waitFor(AX.Summaries.model)
+        app.waitFor(AX.Summaries.models)
         XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "Always-on is on the Recording tab")
 
         app.openSettings(tab: "icloud")
@@ -126,40 +126,49 @@ final class MacSettingsTests: FlowTestCase {
         app.button(nil, title: "Done").click()
         app.waitForGone(AX.Attributions.screen)
     }
-    // MARK: Summaries (M14: written and compiled, not run)
+    // MARK: Summaries (M14: written and compiled, not run; the model list since M5, compiled, not run)
 
-    /// Settings → Summaries: the switch (on), the Model row, the footnote; no provider picker without
-    /// `-showModelProviders`. `settings:summaries` opens the tab.
+    /// Settings → Summaries: the switch (on), the model list with this Mac's Apple model as its one row, Waiting, the
+    /// Summary instructions row ("Default"), and Apple's footnote while the list holds only Apple's model.
+    /// `settings:summaries` opens the tab.
     @MainActor func testSummariesTab() {
         let app = UITestApp.launch(seed: "library", route: "settings:summaries")
         let auto = app.waitFor(AX.Summaries.auto, timeout: 20)
         Wait.switchState(auto, on: true)
-        Wait.label(app.waitFor(AX.Summaries.model), contains: "Apple Intelligence")
+        app.waitFor(AX.Summaries.models)
+        // The row's label is its title and subtitle (its value is the status).
+        MacModelListTests.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1  Apple's model")
+        Wait.value(app.waitFor(AX.Summaries.order), equals: "apple on this Mac")
         Wait.label(app.waitFor(AX.Summaries.footnote), contains: "made on this Mac by Apple's on-device model")
-        XCTAssertFalse(app.element(AX.Summaries.provider).exists, "The provider picker is hidden")
+        app.scrollTo(AX.Summaries.waitMinutes)
+        Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
+        XCTAssertFalse(app.element(AX.Summaries.modelRow(1)).exists, "One row: this Mac's Apple model")
         auto.flipSwitch()
         Wait.switchState(auto, on: false)
         auto.flipSwitch()
         Wait.switchState(auto, on: true)
     }
 
-    /// With `-showModelProviders` the Model row is a picker; a stub shows its fields and its fixed status, the hosted
-    /// one an API key field too, and Apple's hides them again.
-    @MainActor func testProviderPickerShowsTheStubFields() {
-        let app = UITestApp.launch(seed: "library", route: "settings:summaries", extraArguments: ["-showModelProviders"])
-        app.waitFor(AX.Summaries.provider, timeout: 20).click()
-        app.chooseMenuItem("Local model server", id: AX.Summaries.providerOption("localServer"))
-        app.waitFor(AX.Summaries.serverAddress)
-        app.waitFor(AX.Summaries.modelName)
-        XCTAssertFalse(app.element(AX.Summaries.apiKey).exists, "No key for a local server")
-        Wait.label(app.waitFor(AX.Summaries.stubStatus), contains: "Connecting to other models isn't available")
+    /// Add Model → Add a Server Address…: an address off this Mac is refused with the error under the field, and the
+    /// sheet stays; one on this Mac is added and closes it. (This replaces milestone 1's hidden provider picker, whose
+    /// stub fields are gone.)
+    @MainActor func testAddAServerAddressTakesOnlyThisMac() {
+        let app = UITestApp.launch(seed: "library", route: "settings:summaries")
+        app.waitFor(AX.Summaries.addModel, timeout: 20).click()
+        app.chooseMenuItem("Add a Server Address…", id: AX.Summaries.addServer)
+        app.waitFor(AX.Summaries.addServerSheet)
+        let field = app.dialogTextField(AX.Summaries.serverAddressField)
+        field.click()
+        field.typeText("http://example.com:11434")
+        app.button(AX.Summaries.addServerConfirm, title: "Add").click()
+        Wait.label(app.waitFor(AX.Summaries.serverAddressError),
+                   contains: "Enter an address on this Mac, such as http://localhost:11434.")
+        XCTAssertTrue(app.element(AX.Summaries.addServerSheet).exists, "A refused address keeps the sheet")
 
-        app.waitFor(AX.Summaries.provider).click()
-        app.chooseMenuItem("Hosted model (API key)", id: AX.Summaries.providerOption("remoteAPI"))
-        app.waitFor(AX.Summaries.apiKey)
-
-        app.waitFor(AX.Summaries.provider).click()
-        app.chooseMenuItem("Apple (on this Mac)", id: AX.Summaries.providerOption("apple"))
-        app.waitForGone(AX.Summaries.stubStatus)
+        field.click()
+        field.typeKey("a", modifierFlags: .command)
+        field.typeText("http://localhost:8080")
+        app.button(AX.Summaries.addServerConfirm, title: "Add").click()
+        app.waitForGone(AX.Summaries.addServerSheet)
     }
 }

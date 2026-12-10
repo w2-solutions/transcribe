@@ -303,12 +303,13 @@ public final class SummaryJobs {
 
     /// Follows the switch and the list: turning the switch off drops an automatic job; a list change drops the job
     /// only when its row is no longer in the list (a reorder never does, D16). Neither counts as a failure. It observes
-    /// only stored values that change with an edit (`ModelRanking.listStamp`, `marksRevision`), never `effective`,
-    /// which its own `rowsChanged()` rebuilds.
+    /// only stored values that change with an edit (`ModelRanking.listStamp`, `marksRevision`, `promptStamp`), never
+    /// `effective`, which its own `rowsChanged()` rebuilds. New summary instructions pump the loop, so a recording
+    /// declined under the old ones gets its one retry without waiting for some other event.
     private func followSettings() {
         settingsFollows += 1
         let snapshot = withObservationTracking {
-            (settings.autoSummaries, ranking.listStamp, ranking.marksRevision)
+            (settings.autoSummaries, ranking.listStamp, ranking.marksRevision, ranking.promptStamp)
         } onChange: { [weak self] in
             Task { @MainActor in self?.followSettings() }
         }

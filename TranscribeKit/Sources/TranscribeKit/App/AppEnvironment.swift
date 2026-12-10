@@ -244,15 +244,13 @@ public final class AppEnvironment {
         }
         let heartbeat = DeviceHeartbeat(store: store, appVersion: appVersion)
         self.heartbeat = heartbeat
-        // `-showModelProviders` (DEBUG test runs, the Mac only) is kept for Settings until the model list's UI (M5).
         // The model servers on this Mac: a source handed in (tests, a fake run), or the real one built here, once the
         // store and settings exist, from this Mac's local rows as last reported (`Composition`, the Mac only).
         let localSource = localModelSource ?? localModelSourceFactory.map {
             $0(LocalSourceSetup(settings: settings, known: store.ownReportedLocalKeys()))
         }
         self.providers = languageProvider.map {
-            LanguageProviders(onDevice: $0, local: localSource, platform: platform,
-                              showsChoice: config.showModelProviders)
+            LanguageProviders(onDevice: $0, local: localSource, platform: platform)
         }
         // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
         // in fake-engine and UI-test runs.

@@ -54,3 +54,11 @@ public protocol ServerAppOpening: Sendable {
     /// Opens the server's app without bringing it to the front.
     func open(_ kind: ServerKind)
 }
+
+/// A source that also watches server addresses the user types (Settings → Summaries → "Add a Server Address…", the Mac
+/// only). The real source keeps them in this Mac's settings, never synced.
+@MainActor public protocol LocalServerAddressBook: AnyObject {
+    /// Adds a typed address and looks at it. Throws `LanguageError.unavailable(.addressRefused)` for an address that is
+    /// not on this Mac's loopback; an address already watched adds nothing.
+    func addAddress(_ typed: String) throws
+}

@@ -113,7 +113,9 @@ extension SummaryJobs {
             return
         }
         progress[id] = .preparing
-        log.notice("summary \(id, privacy: .public) (shared): \(String(describing: job.kind), privacy: .public) (asked)")
+        // D25: the recipient's own summary instructions, as they are now. Logged only as custom or not.
+        let guidance = SummaryPrompts.customGuidance(ranking.promptText)
+        log.notice("summary \(id, privacy: .public) (shared): \(String(describing: job.kind), privacy: .public) (asked), prompt v\(SummaryPrompts.promptVersion, privacy: .public) \(guidance == nil ? "default" : "custom", privacy: .public)")
         let hash = input.hash
         let outcome: ChunkedSummariser.Outcome
         do {
@@ -121,7 +123,7 @@ extension SummaryJobs {
             if let code = input.language, !provider.supports(languageCode: code) {
                 outcome = .declined(.language, method: generator.info.supportsGuidedGeneration ? .structured : .plainText)
             } else {
-                let summariser = ChunkedSummariser(generator: generator, gate: { [weak self] in
+                let summariser = ChunkedSummariser(generator: generator, guidance: guidance, gate: { [weak self] in
                     guard let self else { throw CancellationError() }
                     try await self.gate(token: token, byHand: true)
                 }, wait: retryWait)
@@ -143,7 +145,8 @@ extension SummaryJobs {
         guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else { return }
         let by = RecordingSummary.Provenance(device: device, channel: store.localChannel, provider: provider.kind.rawValue,
                                              model: generator.info.modelID, inputs: hash,
-                                             promptVersion: SummaryPrompts.promptVersion, madeAt: clock.now, how: .asked)
+                                             promptVersion: SummaryPrompts.promptVersion,
+                                             prompt: SummaryPrompts.promptID(guidance), madeAt: clock.now, how: .asked)
         saveShared(outcome.summary(by: by), outcome: outcome, job: job, source: source)
     }
 

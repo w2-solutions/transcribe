@@ -13,8 +13,13 @@ public final class FakeLocalModelSource: LocalModelSource {
     public private(set) var offered: [ModelKey]
     /// Every `lookNow` call, in order.
     public private(set) var looks: [ServerKind] = []
-    /// The offered models the model list says the user added (recorded only: the fake's rows stay as set).
-    public var chosenOffered: Set<ModelKey> = []
+    /// The offered models the model list says the user added. As the real source does, each one that is offered becomes
+    /// a ready row (at the bottom) and leaves `offered`; one taken out of the set is offered again.
+    public var chosenOffered: Set<ModelKey> = [] {
+        didSet { if chosenOffered != oldValue { applyChosen(from: oldValue) } }
+    }
+    /// The typed server addresses added (`addAddress`), in order.
+    public private(set) var addresses: [String] = []
     private var providers: [ModelKey: FakeLanguageProvider] = [:]
     private var onChange: (@MainActor () -> Void)?
 
@@ -82,6 +87,19 @@ public final class FakeLocalModelSource: LocalModelSource {
         onChange?()
     }
 
+    private func applyChosen(from old: Set<ModelKey>) {
+        for key in offered where chosenOffered.contains(key) && !rows.contains(where: { $0.key == key }) {
+            rows.append(LocalRow(key: key, status: .ready, displayName: key.model ?? key.raw))
+        }
+        offered.removeAll { chosenOffered.contains($0) }
+        for key in old.subtracting(chosenOffered) where rows.contains(where: { $0.key == key }) {
+            rows.removeAll { $0.key == key }
+            if !offered.contains(key) { offered.append(key) }
+        }
+        syncProviders()
+        onChange?()
+    }
+
     /// What a provider says for a row's status.
     public nonisolated static func availability(for status: RowStatus) -> LanguageAvailability {
         switch status {
@@ -105,5 +123,19 @@ public final class FakeLocalModelSource: LocalModelSource {
             providers[row.key] = provider
             provider.setAvailability(Self.availability(for: row.status))
         }
+    }
+}
+
+/// Settings' "Add a Server Address…" in a fake run: an address is taken when it is `http` on this Mac's loopback
+/// (`localhost`, `127.0.0.1`, `[::1]`), as the real source's check reads it in short; nothing is looked at.
+extension FakeLocalModelSource: LocalServerAddressBook {
+    public func addAddress(_ typed: String) throws {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: text), url.scheme?.lowercased() == "http",
+              let host = url.host(percentEncoded: false)?.lowercased(),
+              ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) else {
+            throw LanguageError.unavailable(.addressRefused)
+        }
+        if !addresses.contains(text) { addresses.append(text) }
     }
 }

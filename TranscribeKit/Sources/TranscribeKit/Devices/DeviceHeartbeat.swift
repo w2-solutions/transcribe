@@ -296,6 +296,9 @@ public final class DeviceHeartbeat {
         } else {
             next = own ?? SharedChoices()
         }
+        // A winning prompt over this build's limits is not copied (`ModelList.withoutUnwritablePrompt`), so the rest of
+        // the winners still are.
+        next = ModelList.withoutUnwritablePrompt(next)
         if next.list == nil, composedReport != nil {
             let seedDevices = sync.syncOn ? devices : devices.filter { $0.id == selfID }
             let seed = ModelList.seed(selfID: selfID, devices: seedDevices)

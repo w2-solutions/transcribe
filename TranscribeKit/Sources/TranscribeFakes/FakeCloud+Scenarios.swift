@@ -148,6 +148,16 @@ public extension FakeCloud {
             }
             let cloud = FakeCloud(accounts: [account: records])
             return FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: true)
+
+        case .modelsAcrossDevices?:
+            // The model list's other devices (`modelListDevices`): their `Device` records, with the MacBook Pro's copy
+            // of the account's choices. This device joins and adopts that list at its first fetch (D29); its own rows
+            // (Apple's model, and the servers of `TRANSCRIBE_LOCAL_SERVERS`) are added below it.
+            let records = iPhoneRecords(clock: clock) { context, paths in
+                SeedBuilder(context: context, paths: paths).modelListDevices(now: clock.now, account: account)
+            }
+            let cloud = FakeCloud(accounts: [account: records])
+            return FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: true)
         }
     }
 

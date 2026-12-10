@@ -45,7 +45,7 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
         case .shortcuts: self = .shortcuts
         case .claude: self = .claude
         case .updates: self = .updates
-        case .summaries: self = .summaries
+        case .summaries, .models, .summaryInstructions: self = .summaries
         case .sharing: self = .sharing
         }
     }

@@ -49,7 +49,11 @@ struct ChatPanel: View {
             case .unavailable where chat.rowRemoved:
                 unavailable(SummaryCopy.chatRowRemoved, settings: nil)
             case .unavailable(let reason):
-                unavailable(copy.chatUnavailable(reason), settings: reason == .notSetUp ? onOpenSettings : nil)
+                // Apple Intelligence's own reasons while this device lists only Apple's model; otherwise the list is
+                // where to look ("Chat needs a model that's ready on this Mac. Check Settings → Summaries.").
+                let onlyApple = env.ranking?.ownRowsAreOnlyApple ?? true
+                unavailable(copy.chatUnavailable(reason, onlyApple: onlyApple),
+                            settings: reason == .notSetUp || !onlyApple ? onOpenSettings : nil)
             case .noText:
                 unavailable(SummaryCopy.noText, settings: nil)
             }

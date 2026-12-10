@@ -874,6 +874,47 @@ import TranscribeCore
         #expect(shared.row == nil && !shared.rowRemoved && !shared.offersNewChat && !shared.wantsNewPick)
     }
 
+    /// A device that can't run Apple's model has no Apple row; with nothing else ready, a new chat pins no row and
+    /// says why in Apple's words (the ineligible line), never "This model isn't set up yet.".
+    @Test func aDeviceThatCantRunApplesModelSaysSo() throws {
+        let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
+        defer { d.cleanup() }
+        let beat = DeviceHeartbeat(store: d.store, appVersion: "0.6.0")
+        let apple = FakeLanguageProvider(availability: .unavailable(.deviceNotEligible))
+        let providers = LanguageProviders(onDevice: apple, local: nil, platform: .iPhone)
+        let ranking = ModelRanking(store: d.store, providers: providers, heartbeat: beat, settings: d.settings,
+                                   clock: d.clock.appClock)
+        #expect(ranking.effective.rows.isEmpty && ranking.ownRowsAreOnlyApple)
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: ranking, jobs: nil)
+        #expect(chat.row == nil && chat.availability == .unavailable(.deviceNotEligible))
+        #expect(SummaryCopy(platform: .iPhone).chatUnavailable(.deviceNotEligible, onlyApple: ranking.ownRowsAreOnlyApple)
+                == "Chat isn't available on this iPhone: it needs Apple Intelligence.")
+    }
+
+    /// A device that can run Apple's model, whose only row (Apple's) was removed: chat has no row and no model, and
+    /// says to look at the list ("Chat needs a model that's ready on this iPhone…"), never "This model isn't set up
+    /// yet." nor Apple Intelligence's own reasons.
+    @Test func aDeviceWhoseRowsWereAllRemovedPointsAtTheList() throws {
+        let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
+        defer { d.cleanup() }
+        let beat = DeviceHeartbeat(store: d.store, appVersion: "0.6.0")
+        let providers = LanguageProviders(onDevice: FakeLanguageProvider(), local: nil, platform: .iPhone)
+        let ranking = ModelRanking(store: d.store, providers: providers, heartbeat: beat, settings: d.settings,
+                                   clock: d.clock.appClock)
+        let apple = RowRef(device: ranking.selfID, key: .apple)
+        #expect(ranking.effective.rows.map(\.ref) == [apple] && ranking.ownRowsAreOnlyApple)
+        #expect(ranking.remove(apple) == .saved)
+        #expect(ranking.effective.rows.isEmpty && !ranking.ownRowsAreOnlyApple)
+        let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: ranking, jobs: nil)
+        guard case .unavailable(let reason) = chat.availability else {
+            Issue.record("a chat with no model in the list ran")
+            return
+        }
+        #expect(chat.row == nil && !chat.rowRemoved)
+        #expect(SummaryCopy(platform: .iPhone).chatUnavailable(reason, onlyApple: ranking.ownRowsAreOnlyApple)
+                == "Chat needs a model that's ready on this iPhone. Check Settings → Summaries.")
+    }
+
     /// An empty chat picks again (D18) when its row stops being ready while another is, or is removed; with nothing
     /// else ready it keeps its row; a chat with no row picks once one is ready; after the first message, never.
     @Test func anEmptyChatPicksAgain() async throws {

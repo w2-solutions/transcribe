@@ -41,20 +41,16 @@ public final class LanguageProviders {
     public let platform: DevicePlatform
     /// Bumped whenever a provider's availability or the local source's rows may have changed.
     public private(set) var availabilityRevision = 0
-    /// The Mac with `-showModelProviders` (DEBUG test runs): kept for Settings until the model list's own UI (M5).
-    public let showsChoice: Bool
 
     @ObservationIgnored private var observers: [@MainActor () -> Void] = []
     /// The model id Apple's provider last named while available (`by.model`), and the availability it was read at.
     @ObservationIgnored private var onDeviceModel: (availability: LanguageAvailability, id: String?)?
 
-    /// `local` and `showsChoice` count on a Mac only: local servers are Mac only.
-    public init(onDevice: any LanguageProviding, local: (any LocalModelSource)? = nil, platform: DevicePlatform,
-                showsChoice: Bool = false) {
+    /// `local` counts on a Mac only: local servers are Mac only.
+    public init(onDevice: any LanguageProviding, local: (any LocalModelSource)? = nil, platform: DevicePlatform) {
         self.onDevice = onDevice
         self.local = platform == .mac ? local : nil
         self.platform = platform
-        self.showsChoice = showsChoice && platform == .mac
         onDevice.setOnAvailabilityChange { [weak self] in
             Task { @MainActor in self?.availabilityChanged() }
         }

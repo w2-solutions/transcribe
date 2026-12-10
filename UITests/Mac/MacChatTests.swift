@@ -12,9 +12,11 @@ final class MacChatTests: FlowTestCase {
     /// A part of the answer while it streams, never the whole of it (still `answering` for 3 s once complete).
     static let partialAnswer = "label BEGINSWITH 'Karan' AND label != %@ AND %@ BEGINSWITH label"
 
-    @MainActor private func launch(route: String, llm: String? = nil, seed: String = "summaries") -> XCUIApplication {
+    @MainActor private func launch(route: String, llm: String? = nil, seed: String = "summaries",
+                                   extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         var environment = ["TRANSCRIBE_SUMMARIES": "off"]
         if let llm { environment["TRANSCRIBE_LLM"] = llm }
+        environment.merge(extraEnvironment) { _, new in new }
         let app = UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
         app.waitFor(AX.Transcript.screen, timeout: 20)
         return app
@@ -100,25 +102,19 @@ final class MacChatTests: FlowTestCase {
         app.waitForGone(AX.Chat.panel)
     }
 
-    /// A model that is not set up (a stub chosen with `-showModelProviders`): the panel says so, and Open Settings
-    /// lands on Settings → Summaries.
-    @MainActor func testNotSetUpOpensTheSummariesSettings() {
-        let app = UITestApp.launch(seed: "summaries", route: "settings:summaries",
-                                   extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"],
-                                   extraArguments: ["-showModelProviders"])
-        app.waitFor(AX.Summaries.provider, timeout: 20).click()
-        app.chooseMenuItem("Local model server", id: AX.Summaries.providerOption("localServer"))
-        app.waitFor(AX.Summaries.serverAddress)
-        app.shortcut("w")
-        app.waitForGone(AX.Summaries.provider)
-
-        app.openCard(2)
+    /// No model on this Mac is ready (Apple Intelligence off, and a model server's only model not running): the panel
+    /// points to the list, and Open Settings lands on Settings → Summaries with the list. (This replaces milestone 1's
+    /// stub chosen with `-showModelProviders`, which is gone.)
+    @MainActor func testNoReadyModelOpensTheSummariesSettings() {
+        let app = launch(route: "transcript:2", llm: "notEnabled",
+                         extraEnvironment: ["TRANSCRIBE_LOCAL_SERVERS": "ollama:qwen3:14b=notRunning"])
         app.waitFor(AX.Transcript.toolbarChat).click()
-        Wait.label(app.waitFor(AX.Chat.unavailable), equals: "This model isn't set up yet.")
+        Wait.label(app.waitFor(AX.Chat.unavailable),
+                   equals: "Chat needs a model that's ready on this Mac. Check Settings → Summaries.")
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         app.waitFor(AX.Chat.openSettings).click()
-        app.waitFor(AX.Summaries.provider)
-        app.waitFor(AX.Summaries.serverAddress)
+        app.waitFor(AX.Summaries.models)
+        Wait.until(app.waitFor(AX.Summaries.order), "value CONTAINS %@", "local|ollama|qwen3:14b on this Mac")
     }
 
     /// ⋯ Chat About This Recording opens the inspector; where Apple Intelligence is off it says so, with no input.

@@ -218,6 +218,28 @@ struct ModelListTests {
         #expect(c.list?.rev == 3 && c.list?.by == Self.mac)
     }
 
+    /// The iPhone's drag (`.move`): one write puts the row at its new place among the visible rows, and with sync off
+    /// the other devices' rows keep theirs (D7), as the menu's moves do.
+    @Test func aDragMovesTheRowToItsPlaceInOneEdit() throws {
+        let own = SharedChoices(list: Self.list(Self.mac, rev: 2, [Self.ref(Self.mac, .apple), Self.ref(Self.phone, .apple),
+                                                                  Self.ref(Self.mac, Self.qwen), Self.ref(Self.mac, Self.gemma)]))
+        let devices = [Self.device(Self.mac, .mac, rows: [Self.row(.apple), Self.row(Self.qwen), Self.row(Self.gemma)],
+                                   choices: own),
+                       Self.device(Self.phone, .iPhone, rows: [Self.row(.apple)])]
+        let l = Self.effective(devices)
+        let down = try ModelList.edit(l, .move(Self.ref(Self.mac, .apple), to: 2), selfID: Self.mac, now: Self.now).get()
+        #expect(down.list?.rows == [Self.s(Self.phone, .apple), Self.s(Self.mac, Self.qwen), Self.s(Self.mac, .apple),
+                                    Self.s(Self.mac, Self.gemma)])
+        #expect(down.list?.rev == 3 && down.list?.by == Self.mac)
+        let past = try ModelList.edit(l, .move(Self.ref(Self.mac, .apple), to: 99), selfID: Self.mac, now: Self.now).get()
+        #expect(past.list?.rows.last == Self.s(Self.mac, .apple), "clamped to the bottom")
+        let filtered = Self.effective(devices, syncOn: false)
+        let up = try ModelList.edit(filtered, .move(Self.ref(Self.mac, Self.gemma), to: 0), selfID: Self.mac, now: Self.now)
+            .get()
+        #expect(up.list?.rows == [Self.s(Self.mac, Self.gemma), Self.s(Self.phone, .apple), Self.s(Self.mac, .apple),
+                                  Self.s(Self.mac, Self.qwen)])
+    }
+
     // MARK: Edits
 
     @Test func editsStampOnlyThePartTheyChange() throws {
@@ -243,6 +265,32 @@ struct ModelListTests {
         #expect(added.list?.rows == [Self.s(Self.mac, .apple), Self.s(Self.mac, Self.qwen), Self.s(Self.mac, Self.gemma)])
         let after = Self.effective([devices[0], Self.device(Self.phone, .iPhone, rows: [], choices: added)])
         #expect(order(after).last == Self.ref(Self.mac, Self.gemma))
+    }
+
+    /// A winning prompt over this build's limits (a later build's longer instructions) is received as it is and used
+    /// cleaned, but it never blocks an edit of the list: it is left out of this device's copy (never cut, never
+    /// restamped), and every edit is saved.
+    @Test func aReceivedPromptOverTheLimitsNeverBlocksAnEdit() throws {
+        let long = String(repeating: "Keep it short. ", count: 80)   // 1,200 characters
+        let copy = SharedChoices(list: Self.list(Self.phone, rev: 4, [Self.ref(Self.mac, .apple), Self.ref(Self.mac, Self.qwen)]),
+                                 prompt: .init(rev: 5, by: Self.phone, text: long))
+        let devices = [Self.device(Self.mac, .mac, rows: [Self.row(.apple), Self.row(Self.qwen)]),
+                       Self.device(Self.phone, .iPhone, rows: [], choices: copy)]
+        let l = Self.effective(devices)
+        #expect(l.promptText == long, "received as it is")
+        #expect(SummaryPrompts.customGuidance(l.promptText)?.count == 1_000, "used cleaned")
+        for op: ModelList.Edit in [.moveUp(Self.ref(Self.mac, Self.qwen)), .remove(Self.ref(Self.mac, Self.qwen)),
+                                   .add(Self.ref(Self.mac, Self.gemma)), .setWait(10)] {
+            let edited = try ModelList.edit(l, op, selfID: Self.mac, now: Self.now).get()
+            #expect(edited.prompt == nil, "\(op): left out of this device's copy")
+            #expect(ModelRowCodec.encode(edited) != nil, "\(op): the copy can be written")
+            // The other device's copy still holds the text, so the list keeps it.
+            let after = Self.effective([devices[0], devices[1], Self.device(Self.mac2, .mac, rows: [], choices: edited)])
+            #expect(after.promptText == long)
+        }
+        // A new text of the user's own replaces it, within the limits.
+        let set = try ModelList.edit(l, .setPrompt("Lead with the decisions."), selfID: Self.mac, now: Self.now).get()
+        #expect(set.prompt == .init(rev: 6, by: Self.mac, text: "Lead with the decisions."))
     }
 
     // MARK: Seed

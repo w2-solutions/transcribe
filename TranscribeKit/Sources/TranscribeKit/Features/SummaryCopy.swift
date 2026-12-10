@@ -140,7 +140,19 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let play = "Play"
     public static let pause = "Pause"
 
-    /// Why chat cannot run here (the panel shows it instead of the input bar).
+    /// Chat with no model ready here, while this device's list holds a model other than Apple's (`model-providers.md`
+    /// §8 "Wording elsewhere").
+    public var chatNeedsModel: String { "Chat needs a model that's ready on this \(noun). Check Settings → Summaries." }
+
+    /// Why chat cannot run here (the panel shows it instead of the input bar). `onlyApple`: this device's rows in the
+    /// list are Apple's model alone, so Apple Intelligence's own reasons are the ones to give; otherwise any reason
+    /// reads `chatNeedsModel`, except a language the model doesn't take.
+    public func chatUnavailable(_ reason: LanguageUnavailableReason, onlyApple: Bool) -> String {
+        if !onlyApple, reason != .unsupportedLanguage { return chatNeedsModel }
+        return chatUnavailable(reason)
+    }
+
+    /// Why chat cannot run here, by the reason alone.
     public func chatUnavailable(_ reason: LanguageUnavailableReason) -> String {
         switch reason {
         case .deviceNotEligible: "Chat isn't available on this \(noun): it needs Apple Intelligence."
@@ -160,14 +172,10 @@ public struct SummaryCopy: Sendable, Equatable {
 
     public static let settingsTitle = "Summaries"
     public static let autoSwitch = "Summarise recordings automatically"
-    public static let modelRow = "Model"
-    public static let localServerField = "Server address"
-    public static let modelNameField = "Model name"
-    public static let apiKeyField = "API key"
-    public static let apiKeyNote = "Kept until Transcribe quits."
-    public static let stubStatus = "Not set up. Connecting to other models isn't available in this version."
-    /// A local model's status (`model-providers.md` "The model list").
-    public static let localStatusRow = "Status"
+    /// The iPhone root's row that opens the model list, and the Mac's header above it.
+    public static let modelsRow = "Models"
+    /// The iPhone root's Models row with no row ready anywhere.
+    public static let noModelReady = "No model ready"
     public static let localReady = "Ready"
     public static let serverNotRunning = "Server not running"
     public static let modelNotDownloaded = "Model not downloaded"
@@ -191,10 +199,8 @@ public struct SummaryCopy: Sendable, Equatable {
     }
     public static let openWhenNeeded = "Open When Needed"
     public static let dontOpen = "Don't Open"
-    /// Under the local server's fields: what the loopback check can and cannot promise.
-    public static let localServerNote = "Transcribe sends transcript text only to this Mac. It can't tell whether that server passes it on."
 
-    /// The status line of the local model server: its availability in the spec's words.
+    /// The status line of one local model server's model: its availability in the spec's words.
     public static func localStatus(_ availability: LanguageAvailability) -> String {
         switch availability {
         case .available: localReady
@@ -207,40 +213,112 @@ public struct SummaryCopy: Sendable, Equatable {
         }
     }
 
-    /// The Model row's value: what the chosen provider can do on this device.
-    public func modelValue(_ availability: LanguageAvailability) -> String {
-        switch availability {
-        case .available, .unavailable(.unsupportedLanguage): "Apple Intelligence"
-        case .unavailable(.appleIntelligenceOff): "Turn on Apple Intelligence"
-        case .unavailable(.modelNotReady): "Getting ready"
-        case .unavailable(.deviceNotEligible): "Not available on this \(noun)"
-        case .unavailable(.notSetUp): "Not set up"
-        case .unavailable(.serverNotRunning): Self.serverNotRunning
-        case .unavailable(.modelNotDownloaded): Self.modelNotDownloaded
-        case .unavailable(.notLoaded): Self.notLoadedInLMStudio
-        case .unavailable(.notOnThisMac): Self.cloudModel
-        case .unavailable(.addressRefused): Self.addressNotOnThisMac
-        }
-    }
+    // MARK: Settings → Summaries: the model list (`model-providers.md` §8)
 
-    /// The Mac's hidden provider picker (`-showModelProviders`). The fake is never offered there; it reads as Apple's.
-    public static func providerOption(_ kind: LanguageProviderKind) -> String {
-        switch kind {
-        case .apple, .fake: "Apple (on this Mac)"
-        case .localServer: "Local model server"
-        case .remoteAPI: "Hosted model (API key)"
-        }
-    }
+    /// A row's title: its place, two spaces, its model ("1  qwen3:14b", "2  Apple's model").
+    public static func rowTitle(_ place: Int, model: String) -> String { "\(place)  \(model)" }
+    /// A row's subtitle: "on this Mac · Ready", "on MacBook Pro · Ready · seen 2 minutes ago".
+    public static func rowSubtitle(device: String, status: String) -> String { "on \(device) · \(status)" }
+    /// The removed or found model an Add Model item brings back: "qwen3:14b on this Mac".
+    public static func modelOnDevice(_ model: String, device: String) -> String { "\(model) on \(device)" }
 
-    /// Under the switch.
+    public var moveToTop: String { isMac ? "Move to Top" : "Move to top" }
+    public var moveUp: String { isMac ? "Move Up" : "Move up" }
+    public var moveDown: String { isMac ? "Move Down" : "Move down" }
+    public var removeFromList: String { isMac ? "Remove from List" : "Remove from list" }
+    /// The iPhone's swipe action on a row of the Models page.
+    public static let removeSwipe = "Remove"
+    /// The VoiceOver label of a row's dots menu (as the transcript's "More options").
+    public static let rowOptions = "More options"
+    /// The rows' VoiceOver actions.
+    public static let moveUpAction = "Move up"
+    public static let moveDownAction = "Move down"
+    /// The row menu's switch for a model server's app (D23), checked while the answer kept for it is `open`.
+    public func openWhenNeeded(_ app: String) -> String { isMac ? "Open \(app) When Needed" : "Open \(app) when needed" }
+    /// The trailing button of a row whose server is not running while its app is installed, and the Add Model item
+    /// for an installed server app with no rows here.
+    public static func openApp(_ app: String) -> String { "Open \(app)" }
+    public var addModel: String { isMac ? "Add Model…" : "Add Model" }
+    /// The Add Model menu's section of models found on this Mac but not added by themselves (`mlx_lm.server`, D21).
+    public var foundHere: String { "Found on this \(noun)" }
+    public static let addServerAddress = "Add a Server Address…"
+    /// The one, disabled, item of an Add Model menu with nothing to add.
+    public static let addedByThemselves = "Models on your devices are added by themselves."
+    /// The one row of an empty list. Only a Mac finds models by itself (model servers run on a Mac); an iPhone or iPad
+    /// lists the Mac's models through iCloud, and a removed row comes back from Add Model (the removed note says so).
+    public var emptyList: String {
+        isMac ? "No models yet. Models on this Mac are added by themselves when found."
+            : "No models yet. Models on your Mac are listed here when Sync with iCloud is on."
+    }
+    public static let listLoading = "Loading your list from iCloud…"
+    public static let listFull = "Your model list is full. Remove a model first."
+    public static let removedNote = "Removed models aren't added again by themselves. Use Add Model to bring one back."
+    public var listNote: String {
+        "Summaries use the first model in this list that's ready, on any of your devices. Chat uses the first one that's ready on this \(noun). New models on your devices are added at the bottom."
+    }
+    public var syncOffNote: String { "Sync with iCloud is off, so only this \(noun)'s models are listed." }
+    public static let serverNote = "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on."
+
+    // Row statuses (the table in §8 "Row statuses").
+    public static let ready = "Ready"
+    public static func readySeen(_ relative: String) -> String { "Ready · seen \(relative)" }
+    public static let gettingReady = "Getting ready"
+    public static let aiOff = "Apple Intelligence is off"
+    public static func notAvailableOn(_ device: String) -> String { "Not available on \(device)" }
+    public static let offThere = "Summaries are off there"
+    public static func notOpenSeen(_ relative: String) -> String { "Not open now · seen \(relative)" }
+    public static func notSeenSince(_ date: String) -> String { "Not seen since \(date)" }
+    public static let needsNewer = "Needs a newer version of Transcribe"
+    public static let notReported = "Not reported"
+
+    // The wait (D10).
+    public static let waitingHeader = "Waiting"
+    public static let waitRow = "Wait for a model higher up"
+    public static let minutesUnit = "min"
+    public static let waitFootnote = "When a model higher in the list isn't ready, summaries wait this long for it before using the next one. 0 uses whatever is ready now."
+    public static let waitHint = "Enter a whole number of minutes, 0 to 1440."
+
+    // The summary instructions (D25).
+    public static let instructionsHeader = "Summary instructions"
+    public static let instructionsTitle = "Summary instructions"
+    public static let instructionsRow = "What to put in a summary"
+    public static let instructionsDefault = "Default"
+    public static let instructionsCustom = "Custom"
+    public var editInstructions: String { isMac ? "Edit…" : "Edit" }
+    /// "250 of 1,000".
+    public static func instructionsCount(_ characters: Int) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.locale = Locale(identifier: "en_AU")
+        let limit = f.string(from: NSNumber(value: SummaryPrompts.guidanceCharacterLimit)) ?? "1,000"
+        let n = f.string(from: NSNumber(value: characters)) ?? "\(characters)"
+        return "\(n) of \(limit)"
+    }
+    public static let instructionsLineHint = "Use at most 20 lines."
+    public static let instructionsFootnote = "Transcribe still asks for a title, an overview, key points, decisions and action items, so it can show them. Your instructions apply to new summaries on all your devices; summaries already made don't change."
+    public var resetToDefault: String { isMac ? "Reset to Default" : "Reset to default" }
+    public static let cancel = "Cancel"
+    public static let save = "Save"
+
+    // Add a server address (the Mac).
+    public static let addServerTitle = "Add a Model Server"
+    public static let serverAddressField = "Server address"
+    public static let serverAddressPrompt = "http://localhost:11434"
+    public static let add = "Add"
+    public static let serverAddressError = "Enter an address on this Mac, such as http://localhost:11434."
+
+    /// Under the switch, while the visible list holds only Apple's model.
     public var footnote: String {
         "Summaries and titles are made on this \(noun) by Apple's on-device model; nothing is sent anywhere to make them. With Sync with iCloud on, they sync to your other devices, and a device that can't make them gets them from one that can. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript."
     }
 
-    /// Under the disabled switch on a device that cannot run Apple's model.
+    /// Under the disabled switch on a device that cannot run Apple's model, while the visible list holds only Apple's.
     public var ineligibleFootnote: String {
         "This \(noun) can't run Apple's on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here."
     }
+
+    /// The footnote while the list holds any model other than Apple's.
+    public static let listFootnote = "Summaries and titles are made on your own devices by the models in this list. A model server on your Mac gets the transcript text there. With Sync with iCloud on, summaries sync to your other devices. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript."
 
     // MARK: Copy summary
 

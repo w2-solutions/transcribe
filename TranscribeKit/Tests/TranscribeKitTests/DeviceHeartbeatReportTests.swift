@@ -424,6 +424,27 @@ extension SyncSuites {
             #expect(r.choices == theirs)
         }
 
+        /// A winning prompt over this build's limits (a later build's longer instructions) does not stop the winners
+        /// being copied: the list is adopted, and the prompt is left out of this device's copy.
+        @Test func aWinningPromptOverTheLimitsDoesNotStopAdoption() throws {
+            let state = Box(HeartbeatSyncState(syncOn: true, account: Self.account, listReady: false))
+            let r = try rig()
+            defer { r.cleanup() }
+            r.beat.sync = { state.value }
+            let long = String(repeating: "Keep it short. ", count: 80)
+            let theirs = SharedChoices(list: .init(rev: 7, by: Self.other, rows: [RowRef(device: Self.other, key: .apple).string],
+                                                   waitMin: 10),
+                                       prompt: .init(rev: 3, by: Self.other, text: long))
+            #expect(ModelRowCodec.encode(theirs) == nil, "over this build's limits")
+            let other = try addOther(r)
+            other.choicesData = try JSONEncoder().encode(theirs)
+            try r.d.context.save()
+            r.reporter.update(rows: [Self.own(.apple)], auto: true)
+            state.value.listReady = true
+            #expect(r.beat.noteListReady())
+            #expect(r.choices?.list == theirs.list && r.choices?.prompt == nil && r.row?.choicesAccount == Self.account)
+        }
+
         @Test func withNoListInTheAccountThisDevicesCopyIsPublishedAtItsOwnStamps() throws {
             let r = try rig(sync: Self.on)
             defer { r.cleanup() }

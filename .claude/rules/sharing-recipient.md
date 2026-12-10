@@ -48,7 +48,7 @@ Built on the branch `summaries-sharing` on 2026-12-04, tested with fakes only (`
 - `LibraryReaderTests.sharedNeverReachesClaude`: a copy in `Sharing.store` and two `ReceivedSummary` rows (one under one of the user's own recording ids) never reach either tool or a search, and the reader's schema has no sharing model.
 - Full `swift test` green on 2026-12-04 (`TranscribeKitTests` 1,988 tests in 195 suites; the other targets as before, one known issue); `make build-mac` and `make build` green.
 - After the review fixes (2026-12-04): full `swift test` green (`TranscribeKitTests` 2,002 tests in 195 suites; the other targets as before, one known issue), the M21 suites filter (45 tests, and `LibraryReaderTests` 26), `make build-mac` and `make build` green.
-- `FakeDevice.startSharedWithMe` (on the owner's `Sharing.store` and transport when the device runs one), `recipient`, `recipientStore`, `recipientTransport`, `environment`; `startSummaries(showsChoice:)`.
+- `FakeDevice.startSharedWithMe` (on the owner's `Sharing.store` and transport when the device runs one), `recipient`, `recipientStore`, `recipientTransport`, `environment`; `startSummaries(_:local:)` (a fake provider and a fake local model source).
 
 ## Not yet verified (M21)
 

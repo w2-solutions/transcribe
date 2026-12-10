@@ -8,9 +8,11 @@ import TranscribeCore
 /// - A newer or unreadable summary: nothing (never replaced automatically).
 /// - A current ready summary: nothing.
 /// - A current declined summary: nothing, except the retry once by another model: `summaryDeclinedHere` is not the
-///   current inputs hash, and the route runs a row whose identity (`by.provider`, `by.model`) differs from the
-///   decliner's (the chooser already passes over rows with the decliner's identity, D15), or waits out this device's
-///   backoff or a higher row before it can.
+///   current inputs hash (with the current summary instructions, `declineKey`), and the route runs a row whose
+///   identity (`by.provider`, `by.model`) differs from the decliner's (the chooser already passes over rows with the
+///   decliner's identity, D15), or waits out this device's backoff or a higher row before it can. A decline made
+///   under other summary instructions (`by.prompt` is not the current `promptID`: the user's own instructions may have
+///   caused it) may be retried by any model, the decliner's too, once per device and instructions.
 /// - A stale summary (ready or declined) is remade; no summary at all is made.
 /// - Then, in order: a route with no model waits (`notReadyHere`); the recording must be settled with iCloud; while
 ///   sync runs, the run's first late-upgrade backfill attempt must have ended; on the iPhone and iPad an unopened
@@ -78,7 +80,10 @@ public enum SummaryPlanner {
         public var eligibility: SummaryEligibility
         public var stored: StoredSummary
         public var currentHash: String
+        /// `summaryDeclinedHere`: `declineKey` of the inputs and the instructions this device last declined.
         public var declinedHere: String?
+        /// The current summary instructions (`SummaryPrompts.promptID`, nil for the default).
+        public var promptID: String?
         /// The chooser's route for this recording (`ModelChooser.choose`).
         public var route: ModelChooser.Choice
         /// What the route's `.run` row writes in `by` (nil for any other route, or when unknown).
@@ -108,13 +113,13 @@ public enum SummaryPlanner {
                     routeIdentity: ModelChooser.Identity? = nil, settled: Bool = true, awaitsBackfill: Bool = false,
                     createdAt: Date, duration: TimeInterval = 60, otherReadyDevice: Bool = true,
                     platform: DevicePlatform = .mac, opened: Bool = false, inputChange: InputChange? = nil,
-                    launchedAt: Date, retryAt: Date? = nil, now: Date) {
+                    launchedAt: Date, retryAt: Date? = nil, promptID: String? = nil, now: Date) {
             self.ready = ready; self.eligibility = eligibility; self.stored = stored; self.currentHash = currentHash
             self.declinedHere = declinedHere; self.route = route; self.routeIdentity = routeIdentity
             self.settled = settled; self.awaitsBackfill = awaitsBackfill; self.createdAt = createdAt
             self.duration = duration; self.otherReadyDevice = otherReadyDevice
             self.platform = platform; self.opened = opened; self.inputChange = inputChange
-            self.launchedAt = launchedAt; self.retryAt = retryAt; self.now = now
+            self.launchedAt = launchedAt; self.retryAt = retryAt; self.promptID = promptID; self.now = now
         }
     }
 
@@ -129,12 +134,22 @@ public enum SummaryPlanner {
         }
     }
 
-    /// The stored summary is a current decline: the model that declined it (D15), for the chooser's `decliner`.
-    public static func decliner(stored: StoredSummary, currentHash: String, changeSeen: Bool) -> ModelChooser.Identity? {
-        guard case .declined(let s) = stored, !isStale(s, currentHash: currentHash, changeSeen: changeSeen) else {
+    /// The stored summary is a current decline: the model that declined it (D15), for the chooser's `decliner`. None
+    /// for a decline made under other summary instructions than `promptID`: any model may retry that one.
+    public static func decliner(stored: StoredSummary, currentHash: String, changeSeen: Bool,
+                                promptID: String? = nil) -> ModelChooser.Identity? {
+        guard case .declined(let s) = stored, !isStale(s, currentHash: currentHash, changeSeen: changeSeen),
+              s.by.prompt == promptID else {
             return nil
         }
         return ModelChooser.Identity(provider: s.by.provider, model: s.by.model)
+    }
+
+    /// What `summaryDeclinedHere` (and this run's declined rows) record of a decline: the inputs hash, and the summary
+    /// instructions it was made under when they are custom. The default's key is the hash alone, as before custom
+    /// instructions existed, so a decline recorded by an older build still counts.
+    public static func declineKey(_ inputsHash: String, promptID: String?) -> String {
+        promptID.map { inputsHash + "|" + $0 } ?? inputsHash
     }
 
     public static func decide(_ f: Facts) -> Decision {
@@ -186,13 +201,15 @@ public enum SummaryPlanner {
         return s.by.inputsVersion < SummaryInput.version && changeSeen
     }
 
-    /// The retry once by another model: this device has not declined these inputs itself, and the route runs a row
-    /// whose identity differs from the decliner's, or waits out a backoff or a higher row before one can. A route to
-    /// another device (or none) leaves the retry to that device.
+    /// The retry once by another model: this device has not declined these inputs itself under the current
+    /// instructions, and the route runs a row whose identity differs from the decliner's (any row, when the decline was
+    /// made under other instructions), or waits out a backoff or a higher row before one can. A route to another
+    /// device (or none) leaves the retry to that device.
     static func retriesDeclined(_ s: RecordingSummary, _ f: Facts) -> Bool {
-        guard f.declinedHere != f.currentHash else { return false }
+        guard f.declinedHere != declineKey(f.currentHash, promptID: f.promptID) else { return false }
         switch f.route {
         case .run:
+            if s.by.prompt != f.promptID { return true }
             guard let identity = f.routeIdentity else { return false }
             return identity != ModelChooser.Identity(provider: s.by.provider, model: s.by.model)
         case .backoff, .waitForHigher: return true

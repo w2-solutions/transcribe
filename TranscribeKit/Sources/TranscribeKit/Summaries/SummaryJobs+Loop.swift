@@ -272,6 +272,10 @@ extension SummaryJobs {
             return
         }
         let byHand = job.how == .asked
+        // D25: the user's summary instructions as they are when the job starts, for every row of its plan; an edit
+        // meanwhile is used from the next job. Logged only as custom or not, never the text.
+        let guidance = SummaryPrompts.customGuidance(ranking.promptText)
+        log.notice("summary \(id, privacy: .public): prompt v\(SummaryPrompts.promptVersion, privacy: .public) \(guidance == nil ? "default" : "custom", privacy: .public)")
         if job.reported { reporter?.setJob(id) }
         // D30: a ready summary written clears the report with the next write; otherwise (nothing written, or a decline
         // written, which another device's model is to retry) it is written cleared at once.
@@ -293,7 +297,8 @@ extension SummaryJobs {
                 return
             }
             current?.row = row
-            let attempt = await run(job, row: row, provider: provider, input: input, language: code, token: token)
+            let attempt = await run(job, row: row, provider: provider, input: input, language: code,
+                                    guidance: guidance, token: token)
             switch attempt {
             case .stopped:
                 return
@@ -308,12 +313,15 @@ extension SummaryJobs {
                 noteFailure(id, row: row, e)
                 failed = true
             case .declined(let outcome, let generator):
-                declinedRows.insert(DeclinedRow(recordingID: id, inputsHash: hash, row: row))
-                lastDecline = (outcome.summary(by: provenance(provider, generator, row: row, device: device, hash: hash, job: job)),
+                declinedRows.insert(DeclinedRow(recordingID: id, inputsHash: SummaryPlanner.declineKey(
+                    hash, promptID: SummaryPrompts.promptID(guidance)), row: row))
+                lastDecline = (outcome.summary(by: provenance(provider, generator, row: row, device: device, hash: hash,
+                                                              guidance: guidance, job: job)),
                                outcome)
                 log.notice("summary \(id, privacy: .public): declined; the next row")
             case .ready(let outcome, let generator):
-                let by = provenance(provider, generator, row: row, device: device, hash: hash, job: job)
+                let by = provenance(provider, generator, row: row, device: device, hash: hash, guidance: guidance,
+                                    job: job)
                 clearBackoffs(of: id)
                 savedReady = save(outcome.summary(by: by), outcome: outcome, job: job, expected: job.expected,
                                   hash: hash, source: source)
@@ -343,9 +351,9 @@ extension SummaryJobs {
         case stopped
     }
 
-    /// Runs one row: its generator, the language pre-check, then a new chunked summariser.
+    /// Runs one row: its generator, the language pre-check, then a new chunked summariser with the job's guidance.
     func run(_ job: Job, row: RowRef, provider: any LanguageProviding, input: SummaryInput, language: String?,
-             token: Int) async -> Attempt {
+             guidance: String?, token: Int) async -> Attempt {
         let id = job.id
         let byHand = job.how == .asked
         let generator: any TextGenerating
@@ -365,7 +373,7 @@ extension SummaryJobs {
             if let language, !provider.supports(languageCode: language) {
                 return .declined(.declined(.language, method: method), generator)
             }
-            let summariser = ChunkedSummariser(generator: generator, gate: { [weak self] in
+            let summariser = ChunkedSummariser(generator: generator, guidance: guidance, gate: { [weak self] in
                 guard let self else { throw CancellationError() }
                 try await self.gate(token: token, byHand: byHand)
             }, wait: retryWait)
@@ -397,12 +405,14 @@ extension SummaryJobs {
         }
     }
 
-    /// `by` for a result: the device, its channel, the provider kind and the model id of the row that made it.
+    /// `by` for a result: the device, its channel, the provider kind and the model id of the row that made it, and
+    /// the guidance it was made with (`SummaryPrompts.promptID`, nil for the default).
     func provenance(_ provider: any LanguageProviding, _ generator: any TextGenerating, row: RowRef, device: UUID,
-                    hash: String, job: Job) -> RecordingSummary.Provenance {
+                    hash: String, guidance: String?, job: Job) -> RecordingSummary.Provenance {
         RecordingSummary.Provenance(device: device, channel: store.localChannel, provider: provider.kind.rawValue,
                                     model: Self.byModel(row: row, generator: generator), inputs: hash,
-                                    promptVersion: SummaryPrompts.promptVersion, madeAt: clock.now, how: job.how)
+                                    promptVersion: SummaryPrompts.promptVersion,
+                                    prompt: SummaryPrompts.promptID(guidance), madeAt: clock.now, how: job.how)
     }
 
     /// The model a row writes in `by.model`. A model server's row writes the model of its key (a bare Ollama name with
@@ -432,7 +442,9 @@ extension SummaryJobs {
             try beforeWrite?()
             if case .declined(let reason, _) = outcome {
                 if job.kind == .retryDeclined, job.how == .auto {
-                    try store.markDeclinedHere(recordingID: id, inputsHash: hash)
+                    // Recorded with the instructions it declined under: other instructions may be retried once more.
+                    try store.markDeclinedHere(recordingID: id,
+                                               inputsHash: SummaryPlanner.declineKey(hash, promptID: summary.by.prompt))
                     log.notice("summary \(id, privacy: .public): declined again (\(reason.rawValue, privacy: .public)); not written")
                     return false
                 }

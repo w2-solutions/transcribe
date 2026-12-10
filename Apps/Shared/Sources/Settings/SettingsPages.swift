@@ -11,7 +11,11 @@ import TranscribeKit
 ///   the footnotes, the toast after a Keep going save);
 /// - Troubleshooting: Copy voice matching log and Copy sync log;
 /// - Sharing: `SharingSettingsSection` (people, Add Person…, Shared with me, the footnotes), whose person rows push
-///   `Route.sharePerson`.
+///   `Route.sharePerson`;
+/// - Models (Summaries): `ModelListPage`, the model list as a `List` (Edit to drag, swipe to remove, Add Model), its
+///   notes and Waiting;
+/// - Summary instructions (Summaries): `InstructionsPage`, the editor with Save.
+/// The last two are pages of their own (a `List`, a text editor), not sections in this page's scroll view.
 /// The Mac-only pages (General, Recording, Shortcuts, Claude, Updates, About) are tabs of the Mac's Settings window
 /// (`MacSettingsWindow`); here they show the Settings root.
 struct SettingsPageView: View {
@@ -21,7 +25,11 @@ struct SettingsPageView: View {
     @State private var toast = SettingsToast()
 
     var body: some View {
-        if let title = Self.title(page) {
+        if page == .models {
+            ModelListPage()
+        } else if page == .summaryInstructions {
+            InstructionsPage()
+        } else if let title = Self.title(page) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     content
@@ -68,6 +76,8 @@ struct SettingsPageView: View {
         case .alwaysOn: "Always-on"
         case .troubleshooting: "Troubleshooting"
         case .sharing: SharingCopy.settingsTitle
+        case .models: SummaryCopy.modelsRow
+        case .summaryInstructions: SummaryCopy.instructionsTitle
         // Summaries is a section of the root, not a page.
         case .general, .recording, .shortcuts, .claude, .updates, .about, .summaries: nil
         }

@@ -3,52 +3,220 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries"): "Summarise recordings automatically",
-/// the Model row and the footnote. The iPhone's root shows it after Transcripts; the Mac has it as its own tab. The
-/// Model row names the first model in the list that is ready on this device (`ModelRanking.firstReadyOwn`), else what
-/// Apple's model says. The model list's own card comes with milestone 5 (`model-providers.md`). Turning the switch off
-/// never deletes a summary. The switch is disabled on a device that cannot run Apple's model (the "Sync audio"
-/// precedent), with the ineligible footnote.
+/// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries", `model-providers.md` §8). The Mac's tab,
+/// top to bottom: "Summarise recordings automatically"; Models, the one list across devices (`ModelListCard`) and its
+/// notes; Waiting (`WaitCard`); Summary instructions, "Default" or "Custom" with Edit… (`SummaryInstructionsSheet`);
+/// the footnote. The iPhone's root shows the switch, a Models row naming the first ready model, which opens the Models
+/// page (`ModelListPage`), a Summary instructions row ("Default" or "Custom"), which opens its page
+/// (`InstructionsPage`), and the footnote.
+///
+/// Everything shown comes from `ModelRanking.presentation`; this view only lays it out and hands each choice to the
+/// ranking or the summary jobs. Turning the switch off never deletes a summary. The switch is disabled on a device
+/// that cannot run Apple's model (the "Sync audio" precedent). While the list holds only Apple's model the footnotes
+/// are Apple's ("nothing is sent anywhere"); otherwise the list's footnote.
 struct SummariesSettingsSection: View {
+    /// "Add a Server Address…" (the Mac's sheet, presented by its Settings window). Nil: not offered.
+    var onAddServer: (() -> Void)? = nil
+
     @Environment(AppEnvironment.self) private var env
+    @State private var listFull = false
+    @State private var editingInstructions = false
 
     private let copy = SummaryCopy()
 
     var body: some View {
-        if let providers = env.providers {
-            section(providers)
+        if let providers = env.providers, let ranking = env.ranking {
+            section(providers, ranking)
+                .followsModelList(ranking)
         }
     }
 
-    private func section(_ providers: LanguageProviders) -> some View {
+    private func section(_ providers: LanguageProviders, _ ranking: ModelRanking) -> some View {
         @Bindable var settings = env.settings
-        // Observed, so the Model row and the switch follow Apple Intelligence being turned on or getting ready, and the
-        // list changing.
+        // Observed, so the rows follow a model or Apple Intelligence becoming ready, the list changing, and a server
+        // app's answer or opening.
         _ = providers.availabilityRevision
-        _ = env.ranking?.effective
-        let availability = providers.onDevice.availability()
-        let ineligible = availability == .unavailable(.deviceNotEligible)
-        return VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(SummaryCopy.settingsTitle)
-            SettingsCard {
-                ToggleRow(systemImage: "text.append", tint: .accent, title: SummaryCopy.autoSwitch,
-                          isOn: $settings.autoSummaries, isEnabled: !ineligible)
-                    .accessibilityIdentifier(AX.Summaries.auto)
-                ValueRow(systemImage: "cpu", tint: .neutral, title: SummaryCopy.modelRow,
-                         value: modelValue(availability), accessory: .none)
-                    .accessibilityIdentifier(AX.Summaries.model)
+        _ = env.summaries?.revision
+        let ineligible = providers.onDevice.availability() == .unavailable(.deviceNotEligible)
+        return TimelineView(.periodic(from: .now, by: 60)) { _ in
+            // Each minute, so "seen 2 minutes ago" keeps up.
+            let model = ranking.presentation(opener: env.summaries?.opener)
+            VStack(alignment: .leading, spacing: 0) {
+                SettingsSectionHeader(SummaryCopy.settingsTitle)
+                SettingsCard {
+                    ToggleRow(systemImage: "text.append", tint: .accent, title: SummaryCopy.autoSwitch,
+                              isOn: $settings.autoSummaries, isEnabled: !ineligible)
+                        .accessibilityIdentifier(AX.Summaries.auto)
+                    #if os(iOS)
+                    SummariesPageRows(firstReady: model.firstReady, instructions: instructionsValue(ranking))
+                    #endif
+                }
+                #if os(macOS)
+                models(model, ranking)
+                waiting(ranking)
+                instructions(ranking)
+                #endif
+                SettingsFootnote(footnote(model, ineligible: ineligible))
+                    .padding(.top, 8)
+                    .accessibilityIdentifier(AX.Summaries.footnote)
             }
-            SettingsFootnote(ineligible ? copy.ineligibleFootnote : copy.footnote)
-                .accessibilityIdentifier(AX.Summaries.footnote)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Summaries.section)
+        #if os(macOS)
+        .sheet(isPresented: $editingInstructions) {
+            SummaryInstructionsSheet(ranking: ranking) { editingInstructions = false }
+        }
+        #endif
     }
 
-    /// The first ready model of this device in the list: Apple's model reads as before ("Apple Intelligence"), a model
-    /// server's by its name. With none ready, what Apple's model says ("Turn on Apple Intelligence", "Getting ready").
-    private func modelValue(_ availability: LanguageAvailability) -> String {
-        if let ref = env.ranking?.firstReadyOwn(), let name = ref.key.model { return name }
-        return copy.modelValue(availability)
+    private func instructionsValue(_ ranking: ModelRanking) -> String {
+        ranking.promptIsCustom ? SummaryCopy.instructionsCustom : SummaryCopy.instructionsDefault
+    }
+
+    private func footnote(_ model: ModelListPresentation, ineligible: Bool) -> String {
+        guard model.appleOnly else { return SummaryCopy.listFootnote }
+        return ineligible ? copy.ineligibleFootnote : copy.footnote
+    }
+
+    // MARK: The Mac's tab
+
+    private func header(_ title: String) -> some View {
+        SectionHeader(title).padding(.top, 14).padding(.bottom, 6)
+    }
+
+    /// The Models header, the list card and its notes.
+    @ViewBuilder
+    private func models(_ model: ModelListPresentation, _ ranking: ModelRanking) -> some View {
+        header(SummaryCopy.modelsRow)
+        ModelListCard(model: model, actions: actions(ranking))
+        ModelListNotes(model: model, listFull: listFull)
+    }
+
+    @ViewBuilder
+    private func waiting(_ ranking: ModelRanking) -> some View {
+        header(SummaryCopy.waitingHeader)
+        WaitCard(ranking: ranking) { note($0) }
+    }
+
+    @ViewBuilder
+    private func instructions(_ ranking: ModelRanking) -> some View {
+        header(SummaryCopy.instructionsHeader)
+        SettingsCard {
+            HStack(spacing: 8) {
+                ValueRow(systemImage: "text.badge.star", tint: .neutral, title: SummaryCopy.instructionsRow,
+                         value: instructionsValue(ranking), accessory: .none)
+                    .accessibilityIdentifier(AX.Summaries.instructionsRow)
+                Button(copy.editInstructions) { editingInstructions = true }
+                    .padding(.trailing, ModelListCard.inset)
+                    .accessibilityIdentifier(AX.Summaries.instructionsEdit)
+            }
+        }
+    }
+
+    private func actions(_ ranking: ModelRanking) -> ModelListCard.Actions {
+        .make(ranking: ranking, summaries: env.summaries, addServer: onAddServer) { note($0) }
+    }
+
+    private func note(_ result: ModelRanking.EditResult) {
+        listFull = ModelListCard.Actions.showsListFull(after: result, was: listFull)
     }
 }
+
+extension ModelListCard.Actions {
+    /// Every choice of the list goes to the ranking (the list) or the summary jobs (a server's app); what an edit
+    /// answered goes to `onResult`.
+    @MainActor
+    static func make(ranking: ModelRanking, summaries: SummaryJobs?, addServer: (() -> Void)?,
+                     onResult: @escaping (ModelRanking.EditResult) -> Void) -> ModelListCard.Actions {
+        ModelListCard.Actions(
+            moveToTop: { onResult(ranking.moveToTop($0)) },
+            moveUp: { onResult(ranking.moveUp($0)) },
+            moveDown: { onResult(ranking.moveDown($0)) },
+            remove: { onResult(ranking.remove($0)) },
+            add: { onResult(ranking.add($0)) },
+            openApp: { summaries?.openServerApp($0) },
+            setOpensWhenNeeded: { summaries?.setOpensWhenNeeded($0, $1) },
+            addServer: addServer)
+    }
+
+    /// "Your model list is full. Remove a model first." shows after a refused edit, until the next one is saved.
+    static func showsListFull(after result: ModelRanking.EditResult, was shown: Bool) -> Bool {
+        switch result {
+        case .saved: false
+        case .listFull: true
+        case .notNow: shown
+        }
+    }
+}
+
+/// The notes under the model list, top to bottom: "Loading your list from iCloud…" while it can't be edited, the amber
+/// "Your model list is full…" after a refused edit, the removed note, the list note, the sync-off note and, on the
+/// Mac, what a model server receives (the presentation leaves that one out on the iPhone).
+struct ModelListNotes: View {
+    let model: ModelListPresentation
+    let listFull: Bool
+
+    var body: some View {
+        if let loading = model.loadingNote {
+            SettingsFootnote(loading).accessibilityIdentifier(AX.Summaries.listLoading)
+        }
+        if listFull {
+            AmberNote(text: SummaryCopy.listFull).accessibilityIdentifier(AX.Summaries.listFull)
+        }
+        if let removed = model.removedNote {
+            SettingsFootnote(removed).accessibilityIdentifier(AX.Summaries.removedNote)
+        }
+        SettingsFootnote(model.listNote).accessibilityIdentifier(AX.Summaries.listNote)
+        if let off = model.syncOffNote {
+            SettingsFootnote(off).accessibilityIdentifier(AX.Summaries.syncOffNote)
+        }
+        if let server = model.serverNote {
+            SettingsFootnote(server).accessibilityIdentifier(AX.Summaries.serverNote)
+        }
+    }
+}
+
+extension View {
+    /// Keeps the model list current while it shows: its sync state is not observable, so it is read again when the
+    /// view appears and when sync is turned on or off or changes state.
+    func followsModelList(_ ranking: ModelRanking) -> some View {
+        modifier(FollowsModelList(ranking: ranking))
+    }
+}
+
+private struct FollowsModelList: ViewModifier {
+    let ranking: ModelRanking
+    @Environment(AppEnvironment.self) private var env
+
+    func body(content: Content) -> some View {
+        content
+            .task { ranking.refresh() }
+            .onChange(of: env.settings.syncEnabled) { ranking.refresh() }
+            .onChange(of: env.sync?.status) { ranking.refresh() }
+    }
+}
+
+#if os(iOS)
+/// The iPhone root's two rows under the switch: Models (the first ready row anywhere, or "No model ready"), which pushes
+/// the Models page, and Summary instructions ("Default" or "Custom"), which pushes its page.
+private struct SummariesPageRows: View {
+    let firstReady: String
+    let instructions: String
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        Button { router.path.append(.settingsPage(.models)) } label: {
+            ValueRow(systemImage: "cpu", tint: .neutral, title: SummaryCopy.modelsRow, value: firstReady)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(AX.Summaries.model)
+        Button { router.path.append(.settingsPage(.summaryInstructions)) } label: {
+            ValueRow(systemImage: "text.badge.star", tint: .neutral, title: SummaryCopy.instructionsHeader,
+                     value: instructions)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(AX.Summaries.instructionsRow)
+    }
+}
+#endif

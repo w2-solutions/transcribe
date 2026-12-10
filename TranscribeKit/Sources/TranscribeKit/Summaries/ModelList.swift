@@ -90,6 +90,8 @@ public enum ModelList {
     /// One edit of the list.
     public enum Edit: Sendable, Equatable {
         case moveToTop(RowRef), moveUp(RowRef), moveDown(RowRef)
+        /// The iPhone's drag in Edit: the row's new 0-based place among the visible rows (clamped to the list).
+        case move(RowRef, to: Int)
         /// D6: a stamped `gone` mark; detection never writes one.
         case remove(RowRef)
         /// Add Model: a newer stamped mark that brings the row back, at the bottom.
@@ -242,7 +244,9 @@ public enum ModelList {
     /// and marks it gone; Add marks it back and puts it at the bottom. A list write leaves out rows whose winning mark
     /// is gone (the mark keeps them hidden).
     public static func edit(_ list: EffectiveList, _ op: Edit, selfID: UUID, now: Date) -> Result<SharedChoices, ListFull> {
-        var c = merged(own: nil, winners: list)
+        // A winning prompt this build can't write (a newer build's longer instructions) is left out, so it never
+        // blocks an edit of the list; its own device's copy still holds it.
+        var c = withoutUnwritablePrompt(merged(own: nil, winners: list))
         let rev = list.maxRev + 1
         let gone = Set(list.marks.filter(\.value.gone).keys)
         let visible = list.rows.map(\.ref.string)
@@ -269,6 +273,7 @@ public enum ModelList {
         case .moveToTop(let r): c.list = .init(rev: rev, by: selfID, rows: move(r) { _ in 0 }, waitMin: wait)
         case .moveUp(let r): c.list = .init(rev: rev, by: selfID, rows: move(r) { $0 - 1 }, waitMin: wait)
         case .moveDown(let r): c.list = .init(rev: rev, by: selfID, rows: move(r) { $0 + 1 }, waitMin: wait)
+        case .move(let r, let place): c.list = .init(rev: rev, by: selfID, rows: move(r) { _ in place }, waitMin: wait)
         case .remove(let r):
             c.marks[r.string] = .init(rev: rev, by: selfID, gone: true)
             c.list = .init(rev: rev, by: selfID, rows: full.filter { $0 != r.string }, waitMin: wait)
@@ -278,10 +283,26 @@ public enum ModelList {
         case .setWait(let minutes):
             c.list = .init(rev: rev, by: selfID, rows: full, waitMin: min(max(minutes, 0), ModelRowCodec.maxWaitMinutes))
         case .setPrompt(let text):
-            c.prompt = .init(rev: rev, by: selfID, text: text)
+            // D25: stored cleaned (`SummaryPrompts.cleanGuidance`); the default text, or none, is stored as nil.
+            c.prompt = .init(rev: rev, by: selfID, text: SummaryPrompts.customGuidance(text))
         }
         guard let fitted = fit(c, list: list, now: now) else { return .failure(ListFull()) }
         return .success(fitted)
+    }
+
+    /// `c` without its prompt part when this build can't write it: over `ModelRowCodec`'s limits, which only another
+    /// build can produce (a decoded copy is not checked). The text is never cut, since a cut copy at the winner's stamp
+    /// could win on the devices that can read it whole; it is only left out of this device's copy (the device that
+    /// wrote it holds it, and this device uses it cleaned, `ModelRanking.promptText`). Otherwise every edit of the list,
+    /// and the heartbeat's copying of the winners, would be refused as "list full" with no way out.
+    static func withoutUnwritablePrompt(_ c: SharedChoices) -> SharedChoices {
+        guard let text = c.prompt?.text,
+              text.count > ModelRowCodec.maxPromptCharacters || text.utf8.count > ModelRowCodec.maxPromptBytes else {
+            return c
+        }
+        var out = c
+        out.prompt = nil
+        return out
     }
 
     /// `c` within D28's limits: a mark may be trimmed only when its device is not one of `list.devices` or was last
