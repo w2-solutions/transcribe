@@ -244,11 +244,7 @@ extension LibraryStore {
         let kind = ShareTarget.Kind.tag.rawValue, id = tag.id
         let rules = try shareRules().filter { $0.targetKindRaw == kind && $0.targetID == id }
         guard !rules.isEmpty else { return }
-        let key = Folder.nameKey(tag.name)
-        let survivor = try tagIndex().values
-            .filter { $0.id != id && !$0.isDeleted && Folder.nameKey($0.name) == key && Folder.olderFirst($0, tag) }
-            .sorted(by: Folder.olderFirst).first
-        if let survivor {
+        if let survivor = try sameNameSurvivor(of: tag) {
             try moveShareRules(fromTag: id, to: survivor)
         } else {
             for r in rules { context.delete(r) }

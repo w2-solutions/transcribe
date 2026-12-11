@@ -8,6 +8,7 @@ public enum SeedName: String, Sendable, CaseIterable {
     case voiceGroupsCalls  // voiceGroups + a Teams call recorded with Mac audio: Tom's call group, labelled "Teams"
     case summaries         // library + D and E, summaries of every kind, and a Mac that makes them (`Seeds`)
     case modelsSyncOff     // library + `modelsAcrossDevices`' other devices, stored here, for the model list with sync off
+    case voiceTags         // voiceGroups + tags on saved voices (V11): Karan Work and Ideas, Tom Work and Personal
 }
 public enum FakeScriptName: String, Sendable, CaseIterable {
     case newVoices, knownVoices, askKaran, noSpeech, failSeparation, holdAtSeparating

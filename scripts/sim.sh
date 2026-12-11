@@ -5,6 +5,7 @@
 #   ./scripts/sim.sh --mockups                            the nine mockup screens, then the redesign shots
 #   ./scripts/sim.sh --redesign                           the redesign shots only (10 to 13)
 #   ./scripts/sim.sh --summaries                          the summary and chat shots only (14 to 17)
+#   ./scripts/sim.sh --voice-tags                         tags on voices (18 to 22, `voice-tags.md`)
 #
 # Mockup 5 types "Karan" into the focused name field and presses Return (needs axe), as in the mockup.
 # The redesign shots (chip bar, group by tag, tag picker, live strip) tap controls by accessibility identifier
@@ -112,7 +113,7 @@ shoot() {
   echo "$SHOTS/$name.png"
 }
 
-[ $# -ge 1 ] || { echo "usage: $0 <seed> [route] [script] [speed] | --mockups | --redesign | --summaries" >&2; exit 2; }
+[ $# -ge 1 ] || { echo "usage: $0 <seed> [route] [script] [speed] | --mockups | --redesign | --summaries | --voice-tags" >&2; exit 2; }
 
 # The redesign's own shots (spec section 9, F0), numbered after the nine mockups.
 redesign_shots() {
@@ -133,6 +134,17 @@ summary_shots() {
   shoot summaries transcript:3 - instant "${P}16-summary-waiting-for-mac" "" "" \
     "TRANSCRIBE_LLM=ineligible,TRANSCRIBE_SYNC=fake:summaryWaitingForMac"
   shoot summaries chat:0       - instant "${P}17-chat" "" chat.suggestion.0
+}
+
+# Tags on voices (`voice-tags.md`), with the `voiceTags` seed (Karan: Work and Ideas; Tom: Work and Personal; Liam:
+# none; chips Ideas, Personal, Work): the chip row, Work selected, grouped by tag, Karan's profile, and its tag picker.
+voice_tag_shots() {
+  local P="${PREFIX:-}"
+  shoot voiceTags voices      - instant "${P}18-voices-chips"
+  shoot voiceTags voices      - instant "${P}19-voices-filtered" "" voices.filter.tag.2
+  shoot voiceTags voices      - instant "${P}20-voices-grouped"  "" voices.groupToggle
+  shoot voiceTags voice:Karan - instant "${P}21-voice-tags"
+  shoot voiceTags voice:Karan - instant "${P}22-voice-tag-picker" "" voiceDetail.addTag
 }
 
 xcrun simctl boot "$UDID" 2>/dev/null || true
@@ -158,6 +170,8 @@ elif [ "$1" = "--redesign" ]; then
   redesign_shots
 elif [ "$1" = "--summaries" ]; then
   summary_shots
+elif [ "$1" = "--voice-tags" ]; then
+  voice_tag_shots
 else
   shoot "$@"
 fi

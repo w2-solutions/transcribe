@@ -98,7 +98,7 @@ public enum Seeds {
         switch seed {
         case .firstRun, .empty, .twoSpeakersUnnamed, .processingHeld, .failedProcessing: []
         case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls, .summaries,
-             .modelsSyncOff:
+             .modelsSyncOff, .voiceTags:
             ["💡 Ideas", "Personal", "💼 Work"]
         }
     }
@@ -113,7 +113,7 @@ public enum Seeds {
         case .shortKaran: (4, 2, 5)
         case .processingHeld: (1, 2, 5)
         case .failedProcessing: (1, 0, 0)
-        case .voiceGroups: (5, 3, 15)
+        case .voiceGroups, .voiceTags: (5, 3, 15)
         case .voiceGroupsCalls: (6, 3, 18)
         case .summaries: (5, 2, 5)
         }
@@ -166,6 +166,10 @@ public enum Seeds {
         case .modelsSyncOff:
             try s.library()
             s.modelListDevices(now: clock.now, account: FakeCloud.uiTestAccount)
+        case .voiceTags:
+            try s.library()
+            try s.tomGroups()
+            try s.voiceTags()
         }
         s.linkSamplesToSpeakers()
         try context.save()
@@ -439,6 +443,18 @@ struct SeedBuilder {
                                     anchors: close.compactMap(\.vector))
         context.insert(label)
         label.profile = p
+    }
+
+    /// `voiceTags` (V11, `voice-tags.md`): on top of `voiceGroups`, Karan tagged Work and Ideas, Tom Work and Personal,
+    /// Liam untagged, so the Voices screen shows its chip row, a filter and every kind of section.
+    mutating func voiceTags() throws {
+        let profiles = try context.fetch(FetchDescriptor<VoiceProfile>())
+        let tags: [UUID: [UUID]] = [Seeds.ID.karan: [Seeds.ID.tagWork, Seeds.ID.tagIdeas],
+                                    Seeds.ID.tom: [Seeds.ID.tagWork, Seeds.ID.tagPersonal]]
+        for p in profiles {
+            guard let ids = tags[p.id] else { continue }
+            p.tagIDs = ids.sorted { $0.uuidString < $1.uuidString }
+        }
     }
 
     /// `voiceGroupsCalls`: on top of `voiceGroups`, a Teams call (T3) recorded on this device with the microphone and

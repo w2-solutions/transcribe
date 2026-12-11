@@ -353,12 +353,12 @@ extension SyncSuites {
             #expect(await t.b.transport.refetchCount == 1)
 
             // The next start: the record arrives once, nothing is sent, and the marker is set. The "sharing.v9"
-            // catch-up (V9) refetches its three types after it, and "devices.v10" (V10) the devices again, so five
-            // refetches in all.
+            // catch-up (V9) refetches its three types after it, "devices.v10" (V10) the devices again and
+            // "profiles.v11" (V11) the voices, so six refetches in all.
             await t.b.relaunch()
             let sequence = await t.cloud.sequence(account: Self.account)
             await t.b.sync.start()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 1)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2)
             #expect(row(t.b, try id(t.a))?.summarizerRaw == "ready")
             #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(t.b.pending == 0)
@@ -368,7 +368,7 @@ extension SyncSuites {
 
             // Never again: not later in this run, nor after a relaunch.
             await t.b.sync.syncNow()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 1)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2)
             await t.b.relaunch()
             await t.b.sync.syncNow()
             #expect(await t.b.transport.refetchCount == 0)
@@ -420,7 +420,8 @@ extension SyncSuites {
             #expect(row(t.b, aID)?.modelsData == models && row(t.b, aID)?.choicesData == choices)
             // `choicesAccount` is local only: another device's row never holds one.
             #expect(row(t.b, aID)?.choicesAccount == nil)
-            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // In any order: "devices.v10" is done after "profiles.v11" here (only the V10 marker was taken out).
+            #expect(Set(t.b.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
             expectDevicesConverged(t.devices)

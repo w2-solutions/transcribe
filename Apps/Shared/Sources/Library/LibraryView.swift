@@ -75,6 +75,7 @@ struct LibraryView: View {
         var id: String {
             switch mode {
             case .apply(let id): "apply-\(id.uuidString)"
+            case .applyVoice(let id): "voice-\(id.uuidString)"
             case .manage: "manage"
             }
         }

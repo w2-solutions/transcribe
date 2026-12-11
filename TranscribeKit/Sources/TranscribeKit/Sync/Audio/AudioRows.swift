@@ -54,7 +54,7 @@ enum AudioRowRead {
     case malformed
 }
 
-extension TranscribeSchemaV10.SyncRecordState {
+extension TranscribeSchemaV11.SyncRecordState {
     var isAudioRow: Bool { typeRaw == AudioRows.typeRaw }
 
     /// Only `.malformed` rows are deleted (next derive); `.newer` rows are kept untouched.

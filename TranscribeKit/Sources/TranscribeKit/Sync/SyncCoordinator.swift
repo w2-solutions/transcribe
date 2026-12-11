@@ -753,14 +753,17 @@ public final class SyncCoordinator {
     /// `"sharing.v9"`: every `SharePerson`, `ShareRule` and `ReceivedSummary` record, which a build before V9 dropped
     /// while its change tokens moved past them (`sharing.md` "Catch-up"); set only when all three went through, and the
     /// share owner gates on it too. `"devices.v10"`: every `Device` record again, whose `models` and `choices` a build
-    /// before V10 dropped from the records it fetched (`model-providers.md` §2.4).
-    static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing, CatchUp.devicesV10]
+    /// before V10 dropped from the records it fetched (`model-providers.md` §2.4). `"profiles.v11"`: every saved voice
+    /// again, whose tags a build before V11 dropped from the records it fetched (`voice-tags.md`).
+    static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing, CatchUp.devicesV10,
+                           CatchUp.profilesV11]
 
     public enum CatchUp {
         public static let devices = "devices"
         public static let recordingFields = "recordingFields.v8"
         public static let sharing = "sharing.v9"
         public static let devicesV10 = "devices.v10"
+        public static let profilesV11 = "profiles.v11"
     }
 
     /// The record types the `"sharing.v9"` catch-up fetches again, in apply order.
@@ -802,6 +805,7 @@ public final class SyncCoordinator {
     private func runCatchUp(_ name: String, generation: Int) async throws {
         switch name {
         case CatchUp.devices, CatchUp.devicesV10: try await transport.refetchAll(.device)
+        case CatchUp.profilesV11: try await transport.refetchAll(.profile)
         case CatchUp.recordingFields: try await backfillRecordingFields(generation: generation)
         case CatchUp.sharing:
             for type in Self.sharingTypes {
@@ -1106,9 +1110,13 @@ public final class SyncCoordinator {
     ///
     /// A create that goes through means the server had no such record: it was deleted elsewhere, and `handleSent`
     /// lets the delete win, as for `unknownItem`.
+    /// A saved voice's first written tag list (V11) goes out the same way as a recording's, for the same reason: a
+    /// device that fetched the voice on 0.7.0 holds no list, and its first tag edit must unite with the tags other
+    /// devices gave the voice since, not replace them.
     static func forcesCreate(type: SyncRecordType, row: SyncRecordState, sending hashes: [String: String]) -> Bool {
-        guard type == .recording, row.systemFields != nil else { return false }
+        guard type == .recording || type == .profile, row.systemFields != nil else { return false }
         func first(_ group: String) -> Bool { row.baseHashes[group] == nil && hashes[group] != nil }
+        if type == .profile { return first(SyncSchema.Group.tags) }
         return first(SyncSchema.Group.tags) || first(SyncSchema.Group.summary)
     }
 
