@@ -220,6 +220,16 @@ struct LocalModelHubTests {
         #expect(hub.provider(for: .local(.ollama, "gpt-oss:120b-cloud"))?.availability() == .unavailable(.notOnThisMac))
     }
 
+    /// The context an offered model's entry lists goes into its row once the user chose it.
+    @Test func anOfferedModelsListedContextReachesItsRow() async throws {
+        let mlx = try await ScriptedServer()
+        mlx.route("/v1/models", .json(#"{"data":[{"id":"qwen","context_length":1048576}]}"#))
+        let hub = Self.hub([.init(port: mlx.port, kind: nil)])
+        await hub.lookAll()
+        hub.chosenOffered = [.local(.mlx, "qwen")]
+        #expect(hub.rows.map(\.contextSize) == [1_048_576])
+    }
+
     /// `mlx_lm.server`'s models are offered until the user chooses one; two addresses with one key: the first ready one
     /// serves it.
     @Test func offeredModelsAndTwoServersOfOneKind() async throws {

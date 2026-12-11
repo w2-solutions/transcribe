@@ -57,6 +57,8 @@ struct ServerSnapshot: Sendable, Equatable {
     var models: [ModelFacts] = []
     /// Models listed but never added by themselves: `mlx_lm.server` lists every model in its cache (D21).
     var offered: [String] = []
+    /// The context the model list gave an offered model, by name; none for one that said nothing.
+    var offeredContext: [String: Int] = [:]
     /// Listed models that run on another machine (Ollama's cloud models): never used.
     var elsewhere: Set<String> = []
     /// Listed models that cannot chat (embedding models): never added.
@@ -118,6 +120,7 @@ enum ServerProbe {
                      shown: [String: OllamaShow] = [:]) async -> Look {
         guard !client.strayed else { return Look(snapshot: ServerSnapshot(kind: rule.kind, state: .strayed, failure: .strayed)) }
         let names: [String]
+        let listedContext: [String: Int]
         switch await fetch(client, "/v1/models") {
         case .failed(let failure):
             return Look(snapshot: ServerSnapshot(kind: rule.kind, state: failure == .strayed ? .strayed : .notRunning,
@@ -134,6 +137,7 @@ enum ServerProbe {
                                                      failure: .invalidResponse(status: status)))
             }
             names = listed
+            listedContext = OpenAIWire.modelContexts(in: body)
         }
         let kind: ServerKind
         switch rule {
@@ -158,10 +162,13 @@ enum ServerProbe {
             let usable = names.filter { !elsewhere.contains($0) }
             switch kind {
             case .llamacpp: look = await llamaCppLook(client, names: usable)
-            case .mlx: look = Look(snapshot: ServerSnapshot(kind: .mlx, state: .running, offered: usable))
+            case .mlx:
+                look = Look(snapshot: ServerSnapshot(kind: .mlx, state: .running, offered: usable,
+                                                     offeredContext: listedContext))
             default:
-                look = Look(snapshot: ServerSnapshot(kind: .other, state: .running,
-                                                     models: usable.map { ModelFacts(name: $0) }))
+                look = Look(snapshot: ServerSnapshot(
+                    kind: .other, state: .running,
+                    models: usable.map { ModelFacts(name: $0, context: listedContext[$0]) }))
             }
             look.snapshot.elsewhere.formUnion(elsewhere)
         }

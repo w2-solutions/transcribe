@@ -240,6 +240,14 @@ struct LocalServerProbeListTests {
         #expect(try await Self.look(server, .typed).snapshot.kind == .other)
     }
 
+    /// llama.cpp's context is what `/props` says a request gets, never what its model list says.
+    @Test func llamaCppIgnoresAListedContext() async throws {
+        let server = try await ScriptedServer()
+        server.route("/v1/models", .json(#"{"data":[{"id":"model.gguf","context_length":1048576}]}"#))
+        server.route("/props", .json(#"{"default_generation_settings":{"n_ctx":8192}}"#))
+        #expect(try await Self.look(server, .known(.llamacpp)).snapshot.models.map(\.context) == [8_192])
+    }
+
     /// Something that answers but is not an OpenAI-compatible server (a web app on 8080) is looked at every 5 min at a
     /// usual port; a typed address keeps the 10 s pace. Before anything has answered at a usual port, 30 s.
     @Test func aPortThatIsNotAModelServerIsPacedAtFiveMinutes() async throws {
