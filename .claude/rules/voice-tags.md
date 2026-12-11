@@ -19,7 +19,7 @@ A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use
 ## Decisions
 
 - **One tag set.** A voice's tags are `Folder` records (`Tag`), the same ones recordings carry: no second namespace, no new record type. A tag made from a voice profile appears in the Library's chip bar and Manage tags too (with no recordings), and a tag made for recordings can go on a voice.
-- **Tags never touch matching.** Nothing in matching, curation, the cohort or the matching log reads a voice's tags (`VoiceTagStoreTests.tagsNeverChangeWhatMatchingReads`); they never decide who is recognised, suggested or auto-labelled. Nothing tags a voice by itself.
+- **Tags never touch matching.** Nothing in matching, curation, the cohort or the matching log reads a voice's tags (`VoiceTagStoreTests.tagsNeverChangeWhatMatchingReads`); they never decide who is recognised, suggested or auto-labelled. Nothing tags a voice by itself. Decided 2026-12-11: tags only organise. Letting a recording's tags narrow who is named was considered and not chosen.
 - **Not shared, not Claude.** A voice's tags are never in a share zone (`ShareProjector` reads recordings only; `VoiceTagStoreTests.aSharedTagOnAVoiceSharesNothing`), and the Claude access code was not changed: it reads a saved voice only for its name. Limit, left as it is because the Claude access code is being changed on another branch: when Claude passes a `tag` it does not know, the reply lists every tag's name (`knownTags`), so a tag made only for voices is named there; which voices carry it never is.
 
 ## Schema V11
