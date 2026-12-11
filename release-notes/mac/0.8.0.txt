@@ -1,0 +1,5 @@
+Shorter summaries. Key points are now grouped by topic: each is a short headline you can open to see its details. Action items are grouped the same way, often by the person who will do them. Copy Summary keeps the details under their headline. This applies to new summaries; summaries made before stay as they are.
+
+Claude can read what's shared with you. With Claude access on, Claude can also read the recordings others share with you, marked with who shared them, as far as each share allows: a summary-only share gives Claude the summary and nothing more. Audio is never read.
+
+Summaries with other model servers. For a model server other than Ollama, LM Studio or llama.cpp, Transcribe now reads how much text the model can take from the server's model list, so long recordings are summarised in larger pieces.

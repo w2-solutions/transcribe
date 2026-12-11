@@ -12,13 +12,19 @@ import TranscribeCore
 struct AppleDraftGuardTests {
     static let sentence = "The team agreed to move the launch to March."
 
-    static func partial(overview: String, keyPoints: [String], decisions: [String],
+    /// Each key point is a headline with no details unless `details` gives some (by index).
+    static func partial(overview: String, keyPoints: [String], details: [[String]] = [], decisions: [String],
                         actions: [String]) throws -> SummaryDraft.PartiallyGenerated {
-        let items = actions.map { GeneratedContent(properties: ["text": $0]) }
+        let tasks = actions.map { GeneratedContent(properties: ["text": $0]) }
+        let items = [GeneratedContent(properties: ["topic": "Tasks", "items": tasks])]
+        let points = keyPoints.indices.map { i in
+            GeneratedContent(properties: ["headline": keyPoints[i],
+                                          "details": details.indices.contains(i) ? details[i] : []])
+        }
         let content = GeneratedContent(properties: [
             "title": "Launch planning",
             "overview": overview,
-            "keyPoints": keyPoints,
+            "keyPoints": points,
             "decisions": decisions,
             "actionItems": items,
         ])
@@ -29,10 +35,11 @@ struct AppleDraftGuardTests {
         let s = Self.sentence
         let draft = try Self.partial(overview: "A planning meeting. \(s)", keyPoints: [s, "Budget is on track for the quarter."],
                                      decisions: [s], actions: ["Send the revised plan to the board by Friday."])
-        #expect(draft.keyPoints == [s, "Budget is on track for the quarter."], "the content reads as a partial draft")
+        #expect(draft.keyPoints?.map(\.headline) == [s, "Budget is on track for the quarter."],
+                "the content reads as a partial draft")
         #expect(!draft.loops())
         // The same lines read as one text, as before the fix, do trip the guard: this is the case it got wrong.
-        let joined = [draft.overview ?? ""] + (draft.keyPoints ?? []) + (draft.decisions ?? [])
+        let joined = [draft.overview ?? ""] + (draft.keyPoints ?? []).compactMap(\.headline) + (draft.decisions ?? [])
         #expect(RepetitionGuard.standard.check(joined.joined(separator: "\n")) != nil)
     }
 
@@ -43,6 +50,9 @@ struct AppleDraftGuardTests {
         #expect(try Self.partial(overview: "Fine.", keyPoints: [], decisions: [s, s, s], actions: []).loops())
         #expect(try Self.partial(overview: "Fine.", keyPoints: [], decisions: [], actions: [s, s, s]).loops())
         #expect(!(try Self.partial(overview: "Fine.", keyPoints: [s, s], decisions: [], actions: []).loops()))
+        // A key point's details are read with the key points: a detail repeated under a point is a loop.
+        #expect(try Self.partial(overview: "Fine.", keyPoints: ["Launch"], details: [[s, s, s]], decisions: [],
+                                 actions: []).loops())
     }
 
     @Test func sectionsNotWrittenYetAreEmpty() {

@@ -277,4 +277,42 @@ import TranscribeCore
         #expect(SummaryCopy.plainText(s, title: nil) == "Karan and Liam tested the app.",
                 "with no title shown, none is copied")
     }
+
+    /// Copy summary writes a grouped key point's details under it, indented.
+    @Test func plainTextNestsKeyPointDetails() {
+        let s = RecordingSummary.ready(
+            title: nil, overview: "The team went over Excalibur.", keyPoints: ["Naming", "Rollout next week"],
+            keyPointDetails: [["Second brain became Excalibur", "The reason is unclear"]], method: .plainText,
+            by: Self.by())
+        #expect(SummaryCopy.plainText(s, title: nil) == """
+        The team went over Excalibur.
+
+        Key points
+        - Naming
+          - Second brain became Excalibur
+          - The reason is unclear
+        - Rollout next week
+        """)
+        #expect(SummaryCopy.pointDetailsHint(1) == "Shows 1 detail.")
+        #expect(SummaryCopy.pointDetailsHint(3) == "Shows 3 details.")
+    }
+
+    /// Copy summary writes an action topic's tasks under it, indented, with their owners; flat tasks stay flat.
+    @Test func plainTextNestsActionTopics() {
+        let s = RecordingSummary.ready(
+            title: nil, overview: "x", actionItems: [.init(text: "Write the rules", owner: "Karan"),
+                                                    .init(text: "Review it"), .init(text: "Book the demo")],
+            actionGroups: [.init(title: "Governance", count: 2)], method: .plainText, by: Self.by())
+        #expect(SummaryCopy.plainText(s, title: nil) == """
+        x
+
+        Action items
+        - Governance
+          - Write the rules — Karan
+          - Review it
+        - Book the demo
+        """)
+        #expect(SummaryCopy.groupHint(2, actions: true) == "Shows 2 action items.")
+        #expect(SummaryCopy.groupHint(1, actions: false) == "Shows 1 detail.")
+    }
 }

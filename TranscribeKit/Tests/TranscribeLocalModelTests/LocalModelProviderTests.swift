@@ -127,6 +127,35 @@ struct LocalModelProviderTests {
         #expect(ServerSnapshot.match("", in: ["qwen3"]) == nil)
     }
 
+    /// A typed server that says its context in `/v1/models` is budgeted with it, up to the largest
+    /// used, whether its models are added by themselves (`other`) or only offered (a `/health` like
+    /// `mlx_lm.server`'s). One that says none keeps the cautious context.
+    @Test func aTypedServersListedContextIsUsed() async throws {
+        let cases: [(health: String?, entry: String, listed: Int, used: Int)] = [
+            (#"{"status":"ok"}"#, #","context_length":1048576,"max_model_len":1048576"#, 1_048_576, 32_768),
+            (nil, #","context_length":1048576"#, 1_048_576, 32_768),
+            (#"{"status":"ok"}"#, #","max_model_len":8192"#, 8_192, 8_192),
+            (nil, #","context_length":16384,"max_model_len":8192"#, 8_192, 8_192),
+            (nil, #","context_window":16384"#, 16_384, 16_384),
+            (#"{"status":"ok"}"#, #","max_context_length":12000"#, 12_000, 12_000),
+            (#"{"status":"ok"}"#, "", 4_096, 4_096),
+            (nil, #","context_length":0,"max_model_len":"big""#, 4_096, 4_096),
+        ]
+        for (health, entry, listed, used) in cases {
+            let server = try await ScriptedServer()
+            server.route("/v1/models", .json(#"{"object":"list","data":[{"id":"qwen"\#(entry)}]}"#))
+            if let health { server.route("/health", .json(health)) }
+            let monitor = LocalServerMonitor(endpoint: try #require(LoopbackEndpoint(server.address)), rule: .typed,
+                                             polls: false)
+            let provider = LocalModelProvider(monitor: monitor, model: "qwen")
+            #expect(await provider.refresh() == .ready(model: "qwen", serverContext: listed), "\(entry)")
+            #expect(monitor.kind == (health == nil ? .other : .mlx))
+            #expect(try provider.generator().info.contextSize
+                    == LocalModelProfile(model: "qwen", serverContext: used).contextSize(thinks: false), "\(entry)")
+            server.stop()
+        }
+    }
+
     @Test func aReadyServerGivesAGeneratorWithTheCautiousContext() async throws {
         let server = try await ScriptedServer()
         server.route("/v1/models", .json(SSE.models(["qwen3:14b"])))

@@ -119,7 +119,7 @@ public struct SharingCopy: Sendable, Equatable {
     public static let accountNotReady = "Checking iCloud… Sharing carries on once iCloud is ready."
 
     public static let footnote = "Each person gets a copy of what you share, on their own devices, through iCloud. Voices are never shared; speaker names go as text. Shared audio is kept once in your iCloud, even when Sync audio is off. When you stop sharing, the copies are removed from their devices, but they may keep what they've already seen or copied. Update Transcribe on all your devices before you share."
-    public static let receivingFootnote = "Recordings shared with you are kept apart from your own: they're never read by Claude and never used to learn voices, and they're removed when the sender stops sharing. They reach every device signed in to your Apple Account that has accepted or has Sync with iCloud on."
+    public static let receivingFootnote = "Recordings shared with you are kept apart from your own: they're never used to learn voices, and they're removed when the sender stops sharing. If you let Claude read transcripts on a Mac, it can read these too. They reach every device signed in to your Apple Account that has accepted or has Sync with iCloud on."
 
     // MARK: Add Person
 

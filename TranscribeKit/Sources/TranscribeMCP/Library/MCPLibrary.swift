@@ -15,10 +15,12 @@ public struct MCPSpeaker: Sendable, Equatable {
     public var status: MCPNameStatus
     public var suggestedName: String?   // .suggested only: VoiceProfile.name for suggestedProfileID
     public var isUser: Bool             // profile?.isMe ?? false
+    /// Who the name comes from when not the user: the sender of a shared recording.
+    public var namedBy: String?
     public init(key: SpeakerKey, ordinal: Int, name: String, status: MCPNameStatus, suggestedName: String? = nil,
-                isUser: Bool = false) {
+                isUser: Bool = false, namedBy: String? = nil) {
         self.key = key; self.ordinal = ordinal; self.name = name; self.status = status
-        self.suggestedName = suggestedName; self.isUser = isUser
+        self.suggestedName = suggestedName; self.isUser = isUser; self.namedBy = namedBy
     }
 }
 
@@ -37,13 +39,24 @@ public struct MCPActionItem: Sendable, Equatable {
     public init(text: String, owner: String? = nil) { self.text = text; self.owner = owner }
 }
 
+/// `count` action items under one topic, from where the run before it ends.
+public struct MCPActionGroup: Sendable, Equatable {
+    public var title: String?
+    public var count: Int
+    public init(title: String?, count: Int) { self.title = title; self.count = count }
+}
+
 /// A recording's summary as Claude reads it (`summaries.md` "Decisions: Claude access"): only a ready summary, made
-/// by a model on one of the user's devices. A declined, newer or unreadable summary is never one of these.
+/// by a model on one of the user's devices, or on the sender's for a shared recording (`writtenBy`). A declined, newer or unreadable summary is never one of these.
 public struct MCPGeneratedSummary: Sendable, Equatable {
     public var overview: String
     public var keyPoints: [String]
+    /// The details under each key point, by index (may be shorter than `keyPoints`; empty when the points are flat).
+    public var keyPointDetails: [[String]]
     public var decisions: [String]
     public var actionItems: [MCPActionItem]
+    /// The action items' topics as runs over `actionItems` (a nil title: a run with no topic); empty when flat.
+    public var actionGroups: [MCPActionGroup]
     /// The kind of device that made it ("Mac", "iPhone", "iPad"), from the summary's own provenance; nil when this
     /// build does not know the channel.
     public var madeOn: String?
@@ -56,10 +69,15 @@ public struct MCPGeneratedSummary: Sendable, Equatable {
     public var outOfDate: Bool
     /// Part of the conversation was left out of the summary (`RecordingSummary.partial`).
     public var partial: Bool
-    public init(overview: String, keyPoints: [String] = [], decisions: [String] = [], actionItems: [MCPActionItem] = [],
-                madeOn: String? = nil, autoNames: [String] = [], outOfDate: Bool = false, partial: Bool = false) {
-        self.overview = overview; self.keyPoints = keyPoints; self.decisions = decisions; self.actionItems = actionItems
+    /// Whose device made it when not one of the user's: the sender of a shared recording.
+    public var writtenBy: String?
+    public init(overview: String, keyPoints: [String] = [], keyPointDetails: [[String]] = [], decisions: [String] = [],
+                actionItems: [MCPActionItem] = [], actionGroups: [MCPActionGroup] = [], madeOn: String? = nil, autoNames: [String] = [],
+                outOfDate: Bool = false, partial: Bool = false, writtenBy: String? = nil) {
+        self.overview = overview; self.keyPoints = keyPoints; self.keyPointDetails = keyPointDetails
+        self.decisions = decisions; self.actionItems = actionItems; self.actionGroups = actionGroups
         self.madeOn = madeOn; self.autoNames = autoNames; self.outOfDate = outOfDate; self.partial = partial
+        self.writtenBy = writtenBy
     }
 }
 
@@ -79,12 +97,17 @@ public struct MCPRecordingSummary: Sendable, Equatable {
     public var snippet: MCPSnippet?
     /// The ready summary, if any.
     public var generated: MCPGeneratedSummary?
+    /// The sender's name for a recording someone else shared with the user; nil for the user's own.
+    public var sharedBy: String?
+    /// Shared with its summary only: there is no transcript and no speaker.
+    public var summaryOnly: Bool
     public init(id: UUID, title: String, titleIsAuto: Bool = false, createdAt: Date, duration: Double, tags: [String] = [],
                 language: String? = nil, device: String? = nil, speakers: [MCPSpeaker] = [], snippet: MCPSnippet? = nil,
-                generated: MCPGeneratedSummary? = nil) {
+                generated: MCPGeneratedSummary? = nil, sharedBy: String? = nil, summaryOnly: Bool = false) {
         self.id = id; self.title = title; self.titleIsAuto = titleIsAuto; self.createdAt = createdAt
         self.duration = duration; self.tags = tags; self.language = language; self.device = device
         self.speakers = speakers; self.snippet = snippet; self.generated = generated
+        self.sharedBy = sharedBy; self.summaryOnly = summaryOnly
     }
 }
 
@@ -124,7 +147,7 @@ public struct MCPTranscript: Sendable {
     public init(summary: MCPRecordingSummary, document: TranscriptDocument) { self.summary = summary; self.document = document }
 }
 
-/// Read-only access to finished (`.ready`) recordings.
+/// Read-only access to the user's finished (`.ready`) recordings and the recordings others share with them.
 public protocol MCPLibrary: Sendable {
     func recordings(_ q: MCPRecordingQuery) async throws -> MCPRecordingPage
     func transcript(id: UUID) async throws -> MCPTranscript?   // nil: missing or not .ready

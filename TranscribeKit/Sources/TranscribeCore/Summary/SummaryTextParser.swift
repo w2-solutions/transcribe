@@ -6,7 +6,8 @@ import Foundation
 ///     TITLE: Supplier quote and drawings
 ///     OVERVIEW: Karan and Liam went over the supplier quote …
 ///     POINTS:
-///     - The quote comes on Friday
+///     - Supplier quote
+///       - The quote comes on Friday
 ///     DECISIONS:
 ///     1. Go with the second supplier
 ///     ACTIONS:
@@ -15,7 +16,9 @@ import Foundation
 /// Labels in any case, with Markdown around them (`**Title:**`, `## Key points`), the text on the label's line or
 /// after it; synonyms "summary" (overview), "key points", "main points", "action items", "next steps". Bullets `-`,
 /// `•`, `*`, `–`, `1.`, `1)`; a line without a bullet continues the item above, and a list with no bullets at all
-/// has one item per line. "None", "N/A" and "No decisions were made" are dropped. An action "Karan: send the quote"
+/// has one item per line. Key points can be grouped (2026-12-11): a bullet indented further than the list's own
+/// bullets is a detail of the point above it, and so is a bullet under a heading-like line ("**Budget**",
+/// "Budget:"), which becomes the point. Bold markers ("**") and a headline's closing colon are dropped. "None", "N/A" and "No decisions were made" are dropped. An action "Karan: send the quote"
 /// gets owner Karan only when the prefix is one of the speaker names (case and accents ignored), written as the
 /// speaker list writes it. A prefix that only stands in for an owner ("Name: …", "None: …", "Nobody: …"; a model
 /// copying the form's placeholder, or saying nobody owns the task) is dropped and the task has no owner.
@@ -47,7 +50,10 @@ public enum SummaryTextParser {
                 continue
             }
             guard let current, !line.isEmpty else { continue }
-            lines[current, default: []].append(line)
+            // The leading whitespace is kept (trailing dropped): the points read it to nest details.
+            var kept = Substring(raw)
+            while let last = kept.last, last.isWhitespace { kept.removeLast() }
+            lines[current, default: []].append(String(kept))
         }
         guard found else { return nil }
 
@@ -56,10 +62,39 @@ public enum SummaryTextParser {
             .map { bulletContent(Substring($0)).map(String.init) ?? $0 }
             .joined(separator: " ")
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        let actions = items(lines[.actions] ?? []).map { actionItem($0, speakerNames: speakerNames) }
-        let draft = SummaryDraftValue(title: title, overview: overview, keyPoints: items(lines[.points] ?? []),
-                                      decisions: items(lines[.decisions] ?? []), actionItems: actions)
+        let actions = actionGroups(lines[.actions] ?? [], speakerNames: speakerNames)
+        let storedActions = RecordingSummary.actionStorage(actions)
+        let groups = pointGroups(lines[.points] ?? [])
+        let draft = SummaryDraftValue(title: title, overview: overview, keyPoints: groups.map(\.point),
+                                      keyPointDetails: groups.contains { !$0.details.isEmpty } ? groups.map(\.details) : [],
+                                      decisions: items(lines[.decisions] ?? []), actionItems: storedActions.items,
+                                      actionGroups: storedActions.groups ?? [])
         return draft.isEmpty ? nil : draft
+    }
+
+    /// The action items, grouped as the key points are (`pointGroups`): a line with tasks under it is their topic,
+    /// and a line with none is a task of its own, shown flat. With no task under any line, every line is a task, as
+    /// before grouping.
+    static func actionGroups(_ lines: [String], speakerNames: [String]) -> [RecordingSummary.ActionItemGroup] {
+        let groups = pointGroups(lines)
+        guard groups.contains(where: { !$0.details.isEmpty }) else {
+            let flat = items(lines).map { actionItem($0, speakerNames: speakerNames) }
+            return flat.isEmpty ? [] : [.init(title: nil, items: flat)]
+        }
+        var out: [RecordingSummary.ActionItemGroup] = []
+        for g in groups {
+            if g.details.isEmpty {
+                let task = actionItem(g.point, speakerNames: speakerNames)
+                if let last = out.indices.last, out[last].title == nil {
+                    out[last].items.append(task)
+                } else {
+                    out.append(.init(title: nil, items: [task]))
+                }
+            } else {
+                out.append(.init(title: g.point, items: g.details.map { actionItem($0, speakerNames: speakerNames) }))
+            }
+        }
+        return out
     }
 
     /// An action line: "Karan: send the quote" gets owner Karan when the prefix is a speaker name. A prefix that is
@@ -129,7 +164,67 @@ public enum SummaryTextParser {
         stripMarkers(s).lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 
+    /// The key points with their details. A bullet indented further than the least-indented bullet is a detail of
+    /// the point above; a line without a bullet that reads as a heading ("**Budget**", "Budget:") starts a point whose
+    /// bullets at the list's own indent are its details, until the next heading. Any other line without a bullet
+    /// continues the item above. A point that is "None" goes with its details; a "None" detail is dropped.
+    static func pointGroups(_ lines: [String]) -> [RecordingSummary.KeyPointGroup] {
+        let bulletIndents = lines.filter { bulletContent(Substring($0)) != nil }.map(indent)
+        guard let base = bulletIndents.min() else {
+            return items(lines).map { .init(point: pointText($0)) }
+        }
+        var groups: [RecordingSummary.KeyPointGroup] = []
+        var underHeading = false
+        for line in lines {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let content = bulletContent(Substring(line)).map({ pointText(String($0)) }) {
+                if (indent(line) > base || underHeading), let last = groups.indices.last {
+                    groups[last].details.append(content)
+                } else {
+                    groups.append(.init(point: content))
+                }
+            } else if isHeading(trimmed) {
+                groups.append(.init(point: pointText(trimmed)))
+                underHeading = true
+            } else if let last = groups.indices.last {
+                let text = pointText(trimmed)
+                if let d = groups[last].details.indices.last {
+                    groups[last].details[d] += " " + text
+                } else {
+                    groups[last].point += " " + text
+                }
+            } else {
+                groups.append(.init(point: pointText(trimmed)))
+            }
+        }
+        return groups.compactMap { g in
+            let point = g.point.trimmingCharacters(in: .whitespaces)
+            guard !point.isEmpty, !isNone(point) else { return nil }
+            let details = g.details.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty && !isNone($0) }
+            return .init(point: point, details: details)
+        }
+    }
+
+    /// Columns of leading whitespace (a tab counts 4).
+    private static func indent(_ line: String) -> Int {
+        line.prefix(while: { $0 == " " || $0 == "\t" }).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
+    }
+
+    /// A line without a bullet that reads as a group's heading: wholly bold ("**Budget**") or ending with a colon.
+    private static func isHeading(_ line: String) -> Bool {
+        let bold = line.hasPrefix("**") && line.hasSuffix("**") && line.count > 4
+        return bold || (line.hasSuffix(":") && line.count > 1)
+    }
+
+    /// A point or detail as shown: bold markers dropped, a closing colon dropped, trimmed.
+    private static func pointText(_ text: String) -> String {
+        var t = text.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+        while t.hasSuffix(":") { t.removeLast(); t = t.trimmingCharacters(in: .whitespaces) }
+        return t
+    }
+
     private static func items(_ lines: [String]) -> [String] {
+        let lines = lines.map { $0.trimmingCharacters(in: .whitespaces) }
         let anyBullet = lines.contains { bulletContent(Substring($0)) != nil }
         var items: [String] = []
         for line in lines {

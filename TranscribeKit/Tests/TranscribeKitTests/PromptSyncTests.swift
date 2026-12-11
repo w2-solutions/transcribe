@@ -43,7 +43,7 @@ extension SyncSuites {
             await p.settleBoth()
             let made = try #require(Self.summary(p.phone, first), "no summary reached the phone")
             #expect(made.by.device == p.macID)
-            #expect(made.by.promptVersion == SummaryPrompts.promptVersion && made.by.promptVersion == 3)
+            #expect(made.by.promptVersion == SummaryPrompts.promptVersion && made.by.promptVersion == 4)
             #expect(made.by.prompt == SummaryPrompts.promptID(Self.custom) && made.by.prompt != nil)
             // The Mac's model got the phone's instructions: in the notes, and in the draft's guidance block.
             let notes = try #require(await Self.last(.notes, of: p.mac.generator))
@@ -72,7 +72,7 @@ extension SyncSuites {
             await p.macJobs.drain()
             await p.settleBoth()
             let next = try #require(Self.summary(p.phone, second), "no second summary")
-            #expect(next.by.device == p.macID && next.by.prompt == nil && next.by.promptVersion == 3)
+            #expect(next.by.device == p.macID && next.by.prompt == nil && next.by.promptVersion == 4)
             let defaultNotes = try #require(await Self.last(.notes, of: p.mac.generator))
             #expect(!defaultNotes.instructions.contains(Self.notesLine))
             let defaultDraft = try #require(await Self.last(.draft, of: p.mac.generator))

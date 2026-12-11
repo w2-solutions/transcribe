@@ -36,7 +36,8 @@ public enum LocalModelStatus: Sendable, Equatable {
                 // `mlx_lm.server` offers every model in its cache; a provider for one exists only once the user chose
                 // it (`LocalModelHub.chosenOffered`).
                 let name = ServerSnapshot.match(model, in: snapshot.offered) ?? model
-                self = .ready(model: name, serverContext: LocalModelProfile.cautiousContext)
+                self = .ready(model: name,
+                              serverContext: snapshot.offeredContext[name] ?? LocalModelProfile.cautiousContext)
             } else if ServerSnapshot.contains(model, in: snapshot.elsewhere) {
                 self = .notOnThisMac
             } else {
