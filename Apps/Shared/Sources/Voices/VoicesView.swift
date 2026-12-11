@@ -6,15 +6,20 @@ import TranscribeKit
 
 /// Voices (redesign §2.5): the saved voices as plain rows, and the voices nobody has named yet folded away under
 /// "Unnamed voices · 3" (collapsed by default, remembered per device), quiet and last: an unnamed voice is a finished
-/// state, not a to-do. Then the privacy sentence and the Speaker settings link.
+/// state, not a to-do. Then the privacy sentence and the Speaker settings link. Once a saved voice carries a tag
+/// (V11, `voice-tags.md`), a chip row filters the saved voices by tag and its toggle groups them by tag, as the
+/// Library does; a selected tag hides the unnamed voices, which carry none.
 struct VoicesView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Query private var profiles: [VoiceProfile]
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query private var tagModels: [Tag]
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var mergeRequest: MergeRequest?
+    /// The selected tag chip (nil: All). Not remembered, as the Library's filter.
+    @State private var tagFilter: UUID?
 
     /// Avatar 40 at a 16 pt inset, then 16 pt to the text: hairlines start under the name.
     private static let avatar: CGFloat = 40
@@ -22,6 +27,11 @@ struct VoicesView: View {
 
     var body: some View {
         let model = VoicesListModel(profiles: profiles, recordings: recordings)
+        let chipTags = VoiceTagGrouping.chipTags(model.saved, tags: tagModels.filter { !GoneModels.isGone($0) })
+        // A chip that went (its last voice untagged, or the tag deleted) reads as All.
+        let selected = tagFilter.flatMap { id in chipTags.contains { $0.id == id } ? id : nil }
+        let grouped = env.settings.voicesGroupByTag && !chipTags.isEmpty && selected == nil
+        @Bindable var settings = env.settings
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 // After sync (§8.6): two voices with one name, and another device on a different build.
@@ -39,16 +49,27 @@ struct VoicesView: View {
                 if model.saved.isEmpty {
                     emptyState.padding(.top, 20)
                 } else {
-                    SectionHeader("Saved")
-                        .padding(.horizontal, 4)
-                        .padding(.top, 20)
-                        .padding(.bottom, 4)
-                    HairlineStack(inset: Self.textInset) {
-                        ForEach(model.saved) { row in savedRow(row) }
+                    if !chipTags.isEmpty {
+                        // The bar reads the chip that still exists, so All shows selected once a chosen tag went.
+                        VoiceTagChipBar(tags: chipTags, selected: Binding(get: { selected }, set: { tagFilter = $0 }),
+                                        groupByTag: $settings.voicesGroupByTag, showsGroupToggle: true)
+                            .padding(.top, 12)
+                    }
+                    if grouped {
+                        groupedSaved(model.saved, chipTags: chipTags)
+                            .padding(.top, 12)
+                    } else {
+                        SectionHeader("Saved")
+                            .padding(.horizontal, 4)
+                            .padding(.top, chipTags.isEmpty ? 20 : 12)
+                            .padding(.bottom, 4)
+                        HairlineStack(inset: Self.textInset) {
+                            ForEach(VoiceTagGrouping.filtered(model.saved, tagID: selected)) { row in savedRow(row) }
+                        }
                     }
                 }
 
-                if !model.waiting.isEmpty {
+                if !model.waiting.isEmpty, selected == nil {
                     unnamedSection(model.waiting)
                         .padding(.top, 20)
                 }
@@ -65,6 +86,37 @@ struct VoicesView: View {
         .sheet(item: $mergeRequest) { request in
             VoiceMergeSheet(profileID: request.id) { mergeRequest = nil }
                 .sheetSizing(minWidth: 480, minHeight: 560)
+        }
+        .animation(reduceMotion ? nil : .snappy, value: env.collapsedVoiceTagSections.set)
+        .onChange(of: tagModels.map(\.id)) { _, ids in env.collapsedVoiceTagSections.prune(existing: ids) }
+        // A tag chip on a voice profile ("Show voices tagged Work"): select that tag's chip.
+        .onChange(of: router.voicesTagRequest, initial: true) { _, id in
+            guard let id else { return }
+            if tagModels.contains(where: { $0.id == id }) { tagFilter = id }
+            router.voicesTagRequest = nil
+        }
+    }
+
+    // MARK: Grouped by tag
+
+    /// "Group by tag" (V11): a section per tag a saved voice carries, then "No tag"; a voice with several tags shows in
+    /// each. Each section collapses on its own (remembered on this device, apart from the Library's sections).
+    private func groupedSaved(_ saved: [SavedVoiceRow], chipTags: [Tag]) -> some View {
+        let collapsed = env.collapsedVoiceTagSections
+        let sections = VoiceTagGrouping.sections(saved, tags: chipTags)
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(sections.enumerated()), id: \.element.id) { i, section in
+                let isCollapsed = collapsed.isCollapsed(section.tag?.id)
+                VoiceTagSectionHeader(tag: section.tag, count: section.voices.count, isCollapsed: isCollapsed, index: i) {
+                    withAnimation(reduceMotion ? nil : .snappy) { collapsed.toggle(section.tag?.id) }
+                }
+                .padding(.top, i == 0 ? 0 : 8)
+                if !isCollapsed {
+                    HairlineStack(inset: Self.textInset) {
+                        ForEach(section.voices) { row in savedRow(row) }
+                    }
+                }
+            }
         }
     }
 

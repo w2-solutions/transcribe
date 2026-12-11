@@ -32,6 +32,7 @@ public final class AppSettings {
         static let macAudioFallbackSeen = "settings.macAudioFallbackSeen"
         static let libraryGroupByTag = "settings.libraryGroupByTag"
         static let unnamedVoicesExpanded = "voices.unnamedExpanded"
+        static let voicesGroupByTag = "settings.voicesGroupByTag"
         static let syncCloudEnvironment = "sync.cloudEnvironment"
         static let syncAudio = "settings.syncAudio"
         static let syncAudioLastSweep = "sync.audio.lastSweep"
@@ -101,6 +102,9 @@ public final class AppSettings {
     /// The Library lists recordings in sections by tag (under All only). Per device, never synced. Which sections are
     /// collapsed is `CollapsedTagSections`.
     public var libraryGroupByTag: Bool { didSet { defaults.set(libraryGroupByTag, forKey: Key.libraryGroupByTag) } }  // default false
+    /// Voices (V11, `voice-tags.md`): the saved voices in sections by tag (under All only), apart from the Library's
+    /// setting. Per device, never synced. Which sections are collapsed is `AppEnvironment.collapsedVoiceTagSections`.
+    public var voicesGroupByTag: Bool { didSet { defaults.set(voicesGroupByTag, forKey: Key.voicesGroupByTag) } }  // default false
     /// Voices: the "Unnamed voices" group is expanded. Per device, never synced.
     public var unnamedVoicesExpanded: Bool {
         didSet { defaults.set(unnamedVoicesExpanded, forKey: Key.unnamedVoicesExpanded) }
@@ -248,6 +252,7 @@ public final class AppSettings {
         macAudioFallbackSeen = defaults.object(forKey: Key.macAudioFallbackSeen) as? Bool ?? false
         libraryGroupByTag = defaults.object(forKey: Key.libraryGroupByTag) as? Bool ?? false
         unnamedVoicesExpanded = defaults.object(forKey: Key.unnamedVoicesExpanded) as? Bool ?? false
+        voicesGroupByTag = defaults.object(forKey: Key.voicesGroupByTag) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault

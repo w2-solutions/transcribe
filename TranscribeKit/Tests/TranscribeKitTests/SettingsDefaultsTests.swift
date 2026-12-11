@@ -23,13 +23,14 @@ struct SettingsDefaultsTests {
         #expect(s.autoCopy == .withSpeakers)
         #expect(AppSettings.defaultAutoCopy == .withSpeakers)
         #expect(!s.libraryGroupByTag)
+        #expect(!s.voicesGroupByTag)
         #expect(!s.macAudioFallbackSeen)
         #expect(!s.unnamedVoicesExpanded)
         #expect(!s.macAudioExplained)
         #expect(AskDismissals(defaults: defaults).list.entries.isEmpty)
         // Reading the defaults writes nothing, so a later default change still reaches a user who never chose.
         for key in ["settings.recordingSource", "settings.autoCopy", "settings.libraryGroupByTag",
-                    "settings.macAudioFallbackSeen", "voices.unnamedExpanded", "transcript.dismissedAsks"] {
+                    "settings.voicesGroupByTag", "settings.macAudioFallbackSeen", "voices.unnamedExpanded", "transcript.dismissedAsks"] {
             #expect(defaults.object(forKey: key) == nil, "\(key)")
         }
     }
@@ -57,6 +58,10 @@ struct SettingsDefaultsTests {
         s.unnamedVoicesExpanded = true
         s.autoCopy = .off
         #expect(defaults.bool(forKey: "settings.libraryGroupByTag"))
+        #expect(defaults.object(forKey: "settings.voicesGroupByTag") == nil, "the Voices screen groups on its own")
+        s.voicesGroupByTag = true
+        #expect(defaults.bool(forKey: "settings.voicesGroupByTag"))
+        #expect(AppSettings(defaults: defaults).voicesGroupByTag)
         #expect(defaults.bool(forKey: "settings.macAudioFallbackSeen"))
         #expect(defaults.bool(forKey: "voices.unnamedExpanded"))
         #expect(defaults.string(forKey: "settings.autoCopy") == "off")

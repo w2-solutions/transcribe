@@ -5,7 +5,7 @@ import TranscribeCore
 public struct TagOption: Sendable, Equatable, Identifiable {
     public var id: UUID
     public var name: String
-    /// How many recordings carry it.
+    /// How many recordings carry it; in the picker opened from a voice profile, how many saved voices (V11).
     public var count: Int
     /// The recordings being tagged all carry it (apply mode).
     public var isApplied: Bool
@@ -153,22 +153,27 @@ public enum TagCopy {
     /// "Delete the tag “Work”?"
     public static func deleteTitle(_ name: String) -> String { "Delete the tag “\(name)”?" }
 
-    /// What deleting a tag does to the recordings that carry it; with sync on, on every device.
-    public static func deleteMessage(count: Int, syncOn: Bool) -> String {
+    /// What deleting a tag does to the recordings that carry it, and (V11, `voice-tags.md`) to the saved voices that
+    /// do; with sync on, on every device. With no voice carrying it the wording is as before V11.
+    public static func deleteMessage(count: Int, voiceCount: Int = 0, syncOn: Bool) -> String {
         let everywhere = syncOn ? " on all your devices" : ""
-        switch count {
-        case ..<1: return "No recordings use it."
-        case 1: return "It comes off 1 recording\(everywhere). The recording stays."
-        default: return "It comes off \(count) recordings\(everywhere). The recordings stay."
+        let recordings = switch count {
+        case ..<1: "No recordings use it."
+        case 1: "It comes off 1 recording\(everywhere). The recording stays."
+        default: "It comes off \(count) recordings\(everywhere). The recordings stay."
         }
+        guard voiceCount > 0 else { return recordings }
+        let voices = voiceCount == 1 ? "1 saved voice" : "\(voiceCount) saved voices"
+        return count < 1 ? "\(recordings) It comes off \(voices)\(everywhere)." : "\(recordings) It also comes off \(voices)."
     }
 
     /// "Merge with “Work”?"
     public static func mergeTitle(_ name: String) -> String { "Merge with “\(name)”?" }
 
-    /// "Recordings tagged Wrok will be tagged Work instead."
-    public static func mergeMessage(from: String, into: String) -> String {
-        "Recordings tagged \(from) will be tagged \(into) instead."
+    /// "Recordings tagged Wrok will be tagged Work instead.", or "Recordings and voices tagged …" when a saved voice
+    /// carries the tag (V11, `voice-tags.md`).
+    public static func mergeMessage(from: String, into: String, includesVoices: Bool = false) -> String {
+        "\(includesVoices ? "Recordings and voices" : "Recordings") tagged \(from) will be tagged \(into) instead."
     }
 
     /// "Create “Client X”"
@@ -176,8 +181,10 @@ public enum TagCopy {
 
     /// What VoiceOver hears as the Mac picker's arrow keys move the highlight: "Work, applied, 2 recordings" (apply
     /// mode says whether the recording carries it), "Ideas, 1 recording" (managing tags).
-    public static func highlightAnnouncement(_ option: TagOption, applies: Bool) -> String {
-        let count = "\(option.count) \(option.count == 1 ? "recording" : "recordings")"
+    /// Opened from a voice profile (`countsVoices`, V11) the count is of voices: "Work, applied, 2 voices".
+    public static func highlightAnnouncement(_ option: TagOption, applies: Bool, countsVoices: Bool = false) -> String {
+        let count = countsVoices ? VoiceTagCopy.count(option.count)
+            : "\(option.count) \(option.count == 1 ? "recording" : "recordings")"
         let title = option.title.isEmpty ? option.name : option.title
         guard applies else { return "\(title), \(count)" }
         return "\(title), \(option.isApplied ? "applied" : "not applied"), \(count)"

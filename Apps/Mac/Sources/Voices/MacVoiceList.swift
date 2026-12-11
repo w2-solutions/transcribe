@@ -7,7 +7,9 @@ import TranscribeKit
 /// The middle column for People → Voices (redesign §3.9, as the iPhone's 2.5): saved voices, then the unnamed voices
 /// in a collapsed "Unnamed voices · N" group (remembered per Mac), from the shared `VoicesListModel`. Nothing is
 /// amber and nothing nags: an unnamed voice is a finished state. Selecting a saved voice shows its profile in the
-/// detail column; "Name" opens the name sheet; "Speaker settings" opens Settings at the Recording tab.
+/// detail column; "Name" opens the name sheet; "Speaker settings" opens Settings at the Recording tab. Once a saved
+/// voice carries a tag (V11, `voice-tags.md`), a chip row under the search field filters by tag and the header's
+/// toggle groups by tag, as the recordings list does (flat while searching; a selected tag hides the unnamed voices).
 struct MacVoiceList: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -16,9 +18,13 @@ struct MacVoiceList: View {
     @Environment(\.openSettings) private var openSettings
     @Query private var profiles: [VoiceProfile]
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query private var tagModels: [Tag]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var searchText = ""
     @State private var mergeRequest: MergeRequest?
+    /// The selected tag chip (nil: All). Not remembered, as the iPhone's.
+    @State private var tagFilter: UUID?
 
     /// Mac wording, sync-aware.
     private var macCopy: DeviceCopy { DeviceCopy(platform: .mac, syncOn: env.copy.syncOn, macAudio: env.macAudioAvailable) }
@@ -26,14 +32,26 @@ struct MacVoiceList: View {
     var body: some View {
         let model = VoicesListModel(profiles: profiles, recordings: recordings, platform: .mac)
         let term = searchText.trimmingCharacters(in: .whitespaces).lowercased()
-        let saved = term.isEmpty ? model.saved : model.saved.filter { $0.name.lowercased().contains(term) }
+        let chipTags = VoiceTagGrouping.chipTags(model.saved, tags: tagModels.filter { !GoneModels.isGone($0) })
+        // A chip that went (its last voice untagged, or the tag deleted) reads as All.
+        let selected = tagFilter.flatMap { id in chipTags.contains { $0.id == id } ? id : nil }
+        let grouped = env.settings.voicesGroupByTag && !chipTags.isEmpty && selected == nil && term.isEmpty
+        let searched = term.isEmpty ? model.saved : model.saved.filter { $0.name.lowercased().contains(term) }
+        let saved = VoiceTagGrouping.filtered(searched, tagID: selected)
+        @Bindable var settings = env.settings
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                header(count: model.saved.count)
+                header(count: model.saved.count, showsGroupToggle: !chipTags.isEmpty && selected == nil)
                 searchField
                     .padding(.horizontal, 16)
                     .padding(.top, 10)
-                    .padding(.bottom, 8)
+                    .padding(.bottom, chipTags.isEmpty ? 8 : 4)
+                if !chipTags.isEmpty {
+                    // The bar reads the chip that still exists, so All shows selected once a chosen tag went.
+                    VoiceTagChipBar(tags: chipTags, selected: Binding(get: { selected }, set: { tagFilter = $0 }),
+                                    groupByTag: $settings.voicesGroupByTag, showsGroupToggle: false)
+                        .padding(.bottom, 6)
+                }
 
                 // After sync (§8.6): two voices with one name, and another device on a different build.
                 ForEach(DuplicateVoiceBanner.duplicates(profiles), id: \.newer) { d in
@@ -56,6 +74,9 @@ struct MacVoiceList: View {
                         .padding(.horizontal, 20)
                         .padding(.vertical, 12)
                         .accessibilityIdentifier(AX.Voices.emptyState)
+                } else if grouped {
+                    groupedSaved(saved, chipTags: chipTags)
+                        .padding(.horizontal, 8)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(saved) { row in
@@ -65,7 +86,7 @@ struct MacVoiceList: View {
                     .padding(.horizontal, 8)
                 }
 
-                if !model.waiting.isEmpty {
+                if !model.waiting.isEmpty, selected == nil {
                     unnamedSection(model.waiting)
                         .padding(.horizontal, 8)
                         .padding(.top, 12)
@@ -89,12 +110,42 @@ struct MacVoiceList: View {
             // Forgotten by sync while its Merge sheet is open: close the sheet.
             if let id = mergeRequest?.id, !ids.contains(id) { mergeRequest = nil }
         }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: env.collapsedVoiceTagSections.set)
+        .onChange(of: tagModels.map(\.id)) { _, ids in env.collapsedVoiceTagSections.prune(existing: ids) }
+        // A tag chip on the voice profile beside this list ("Show Voices Tagged Work"): select that tag's chip.
+        .onChange(of: router.voicesTagRequest, initial: true) { _, id in
+            guard let id else { return }
+            if tagModels.contains(where: { $0.id == id }) { tagFilter = id }
+            router.voicesTagRequest = nil
+        }
+    }
+
+    /// "Group by tag" (V11): a section per tag a saved voice carries, then "No tag"; a voice with several tags shows in
+    /// each. Each section collapses on its own (remembered on this Mac, apart from the recordings' sections).
+    private func groupedSaved(_ saved: [SavedVoiceRow], chipTags: [Tag]) -> some View {
+        let collapsed = env.collapsedVoiceTagSections
+        let sections = VoiceTagGrouping.sections(saved, tags: chipTags)
+        return VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(sections.enumerated()), id: \.element.id) { i, section in
+                let isCollapsed = collapsed.isCollapsed(section.tag?.id)
+                VoiceTagSectionHeader(tag: section.tag, count: section.voices.count, isCollapsed: isCollapsed, index: i) {
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { collapsed.toggle(section.tag?.id) }
+                }
+                if !isCollapsed {
+                    ForEach(section.voices) { row in
+                        savedRow(row, isSelected: selection.voice == row.id)
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Header
 
-    private func header(count: Int) -> some View {
-        HStack(alignment: .center, spacing: 8) {
+    /// "Voices · 3 saved", then the group toggle while a saved voice carries a tag and no tag is selected.
+    private func header(count: Int, showsGroupToggle: Bool) -> some View {
+        @Bindable var settings = env.settings
+        return HStack(alignment: .center, spacing: 8) {
             Text("Voices")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DS.Colour.ink)
@@ -103,6 +154,12 @@ struct MacVoiceList: View {
                 .font(DS.Typo.listMeta)
                 .foregroundStyle(DS.Colour.secondary)
             Spacer(minLength: 4)
+            if showsGroupToggle {
+                IconToggleButton(systemImage: "rectangle.stack", label: "Group by tag",
+                                 isOn: $settings.voicesGroupByTag, diameter: 24)
+                    .help("Group by tag")
+                    .accessibilityIdentifier(AX.Voices.groupToggle)
+            }
         }
         .frame(minHeight: 24)
         .padding(.horizontal, 16)

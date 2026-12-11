@@ -336,6 +336,13 @@ enum AX {
         static func sampleGroup(_ channel: String) -> String { "voices.sampleGroup.\(channel)" }
         /// The collapsible "Unnamed voices · N" section (redesign, F0).
         static let waitingSection = "voices.waitingSection"
+        // Tags on voices (V11, `voice-tags.md`): the chip row (shown once a saved voice carries a tag), its group
+        // toggle, the "All" chip, one chip per carried tag in display order, and the grouped view's section headers.
+        static let filterBar = "voices.filterBar"
+        static let groupToggle = "voices.groupToggle"
+        static let filterAll = "voices.filter.all"
+        static func tagFilter(_ i: Int) -> String { "voices.filter.tag.\(i)" }
+        static func section(_ i: Int) -> String { "voices.section.\(i)" }
     }
 
     enum VoiceDetail {
@@ -359,6 +366,10 @@ enum AX {
         static let removeSampleConfirm = "voiceDetail.removeSampleConfirm"
         /// The Voice profile's "Colour" row (round 2, D4), holding `SpeakerColourPicker`.
         static let colourRow = "voiceDetail.colourRow"
+        /// The voice's tags line (V11, `voice-tags.md`): the container, each chip, and "Add tag".
+        static let tags = "voiceDetail.tags"
+        static func tag(_ j: Int) -> String { "voiceDetail.tag.\(j)" }
+        static let addTag = "voiceDetail.addTag"
         // Voice sample groups (§7). `n` is the group's 0-based position within its channel.
         static let samplesNote = "voiceDetail.samplesNote"                                      // grouping note / default note
         static func group(_ channel: String, _ n: Int) -> String { "voiceDetail.group.\(channel).\(n)" }   // "Close · 3"

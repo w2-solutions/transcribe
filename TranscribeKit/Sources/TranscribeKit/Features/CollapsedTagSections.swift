@@ -39,17 +39,22 @@ public struct CollapsedSectionSet: Equatable, Sendable {
 }
 
 /// The collapsed "Group by tag" sections of this device, kept in `UserDefaults` under "library.collapsedTagSections"
-/// (the settings' suite; a fresh suite in UI tests). Never synced: collapsing Work on the Mac leaves it open on the
-/// iPhone. Owned by the app environment, like `AskDismissals`.
+/// (the settings' suite; a fresh suite in UI tests), or for the Voices screen under "voices.collapsedTagSections"
+/// (V11). Never synced: collapsing Work on the Mac leaves it open on the iPhone. Owned by the app environment, like
+/// `AskDismissals`.
 @MainActor @Observable public final class CollapsedTagSections {
     public static let key = "library.collapsedTagSections"
+    /// The Voices screen's sections (V11, `voice-tags.md`), kept apart from the Library's.
+    public static let voicesKey = "voices.collapsedTagSections"
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let storageKey: String
     public private(set) var set: CollapsedSectionSet
 
-    public init(defaults: UserDefaults) {
+    public init(defaults: UserDefaults, key: String = CollapsedTagSections.key) {
         self.defaults = defaults
-        set = CollapsedSectionSet(keys: defaults.stringArray(forKey: Self.key) ?? [])
+        self.storageKey = key
+        set = CollapsedSectionSet(keys: defaults.stringArray(forKey: key) ?? [])
     }
 
     public func isCollapsed(_ tagID: UUID?) -> Bool { set.isCollapsed(tagID) }
@@ -78,6 +83,6 @@ public struct CollapsedSectionSet: Equatable, Sendable {
     private func write(_ next: CollapsedSectionSet) {
         guard next != set else { return }
         set = next
-        defaults.set(next.stored, forKey: Self.key)
+        defaults.set(next.stored, forKey: storageKey)
     }
 }
