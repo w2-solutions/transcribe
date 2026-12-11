@@ -812,12 +812,15 @@ extension DeviceCopyTests {
         #expect(off.sharingPeople == 0 && !off.privacyDetail.contains(shareLine))
         #expect(off.privacyValue == "On this iPhone only")
         // Received shares, with or without sync.
-        let receives = " Recordings others share with you are kept apart from your own and never read by Claude; they download through iCloud."
+        let receives = " Recordings others share with you are kept apart from your own; they download through iCloud."
         for c in [DeviceCopy(platform: .iPhone, receivesShares: true), DeviceCopy(platform: .mac, syncOn: true, receivesShares: true),
                   DeviceCopy(platform: .mac, claudeOn: true, receivesShares: true),
                   DeviceCopy(platform: .iPhone, cloudCopyKept: true, receivesShares: true)] {
             #expect(c.privacyDetail.contains(receives), "\(c)")
         }
+        #expect(DeviceCopy(platform: .mac, claudeOn: true, receivesShares: true).privacyDetail
+            .contains(receives + " Claude can read them too."))
+        #expect(!DeviceCopy(platform: .mac, receivesShares: true).privacyDetail.contains("Claude can read them too."))
         #expect(!DeviceCopy(platform: .iPhone).privacyDetail.contains("others share with you"))
         for c in [one(.iPhone), one(.mac), kept] {
             #expect(!c.privacyDetail.lowercased().contains("end-to-end"))

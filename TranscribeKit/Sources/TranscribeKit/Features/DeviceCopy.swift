@@ -450,9 +450,9 @@ public struct DeviceCopy: Sendable, Equatable {
 
     /// The receiving sentence of the privacy explanation, after the sharing sentence.
     private var receivingLine: String {
-        receivesShares
-            ? " Recordings others share with you are kept apart from your own and never read by Claude; they download through iCloud."
-            : ""
+        guard receivesShares else { return "" }
+        let line = " Recordings others share with you are kept apart from your own; they download through iCloud."
+        return claudeOn ? line + " Claude can read them too." : line
     }
 
     /// The first statement of the privacy explanation while nothing syncs and no iCloud copy was kept.

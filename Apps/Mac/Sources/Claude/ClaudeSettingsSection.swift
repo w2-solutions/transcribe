@@ -168,7 +168,7 @@ struct ClaudeSettingsSection: View {
     }
 
     private var explanation: String {
-        let base = "Claude Code and Claude Desktop on this Mac can list your recordings and read their transcripts and summaries, with times and speaker names. They can't change anything or play audio. What Claude reads is sent to Anthropic, and Claude keeps it in its own chats and logs; deleting a recording here doesn't remove those copies."
+        let base = "Claude Code and Claude Desktop on this Mac can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can't change anything or play audio. What Claude reads is sent to Anthropic, and Claude keeps it in its own chats and logs; deleting a recording here doesn't remove those copies."
         let syncOn = env.sync != nil && env.settings.syncEnabled
         return syncOn ? base + " This includes recordings synced from your other devices." : base
     }
