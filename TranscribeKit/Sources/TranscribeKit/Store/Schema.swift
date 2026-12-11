@@ -2602,10 +2602,10 @@ public enum TranscribeSchemaV11: VersionedSchema {
     }
 
     /// The recipient's own summary of a recording shared with them (V9): the user's own data, so it lives here and
-    /// syncs across their devices, but it is not a `Recording`, so Claude access, voice matching and processing never
-    /// see it. `id` is derived from (`ownerKey`, `recordingID`) (`ReceivedSummaryID`), so the same summary made on two
-    /// of the recipient's devices is one record and the first in iCloud is kept. Synced as record type
-    /// `ReceivedSummary` (`rsm.<UUID>`).
+    /// syncs across their devices, but it is not a `Recording`, so voice matching and processing never see it, and
+    /// Claude access reads it only with its shared copy. `id` is derived from (`ownerKey`, `recordingID`)
+    /// (`ReceivedSummaryID`), so the same summary made on two of the recipient's devices is one record and the first in
+    /// iCloud is kept. Synced as record type `ReceivedSummary` (`rsm.<UUID>`).
     @Model public final class ReceivedSummary {
         @Attribute(.unique) public var id: UUID
         public var ownerKey: String = ""             // SHA-256 hex of the owner's user record name

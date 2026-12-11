@@ -14,7 +14,7 @@ paths:
 
 # Tags on voices (schema V11)
 
-A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use, so the Voices screen can filter and group people the way the Library does recordings. Built on the branch `feat/voice-tags` on 2026-12-11 from 0.7.0 (f440633), not pushed or released, tested with fakes only (`swift test`, the iPhone simulator, both app builds; the Mac app was never launched). The recording side this follows is `schema-v6.md`; sync in general is `sync.md`; the UI it matches is `ui-redesign.md` and `ui-redesign-rounds.md`.
+A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use, so the Voices screen can filter and group people the way the Library does recordings. Built on the branch `feat/voice-tags` on 2026-12-11 from 0.7.0 (f440633) and brought up to 0.8.0 (also V10) before its pull request, not released, tested with fakes only (`swift test`, the iPhone simulator, both app builds; the Mac app only with sample data under a preview bundle id). The recording side this follows is `schema-v6.md`; sync in general is `sync.md`; the UI it matches is `ui-redesign.md` and `ui-redesign-rounds.md`.
 
 ## Decisions
 
@@ -24,7 +24,7 @@ A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use
 
 ## Schema V11
 
-- `TranscribeSchemaV11` copies V10 (frozen) and adds `VoiceProfile.tagIDs: [UUID]?` (a lightweight V10 → V11 stage; marker `Library.schema-v11`, backup `Library.pre-v11-backup.store`). `Fixtures/V10Library` was written by `V10FixtureWriter` (gated by `TRANSCRIBE_WRITE_V10_FIXTURE`) on unchanged V10 code before the schema changed (commit fb74a48), and `MigrationV11Tests` upgrades it. Builds from before V11 (0.7.0 and earlier) cannot open a V11 store: launch a V11 Debug Mac build only with `-useFakeEngine` until a V11 release is out.
+- `TranscribeSchemaV11` copies V10 (frozen) and adds `VoiceProfile.tagIDs: [UUID]?` (a lightweight V10 → V11 stage; marker `Library.schema-v11`, backup `Library.pre-v11-backup.store`). `Fixtures/V10Library` was written by `V10FixtureWriter` (gated by `TRANSCRIBE_WRITE_V10_FIXTURE`) on unchanged V10 code before the schema changed (commit fb74a48), and `MigrationV11Tests` upgrades it. Builds from before V11 (0.8.0 and earlier) cannot open a V11 store: launch a V11 Debug Mac build only with `-useFakeEngine` until a V11 release is out.
 - nil means never written and reads as no tags; every new voice starts nil, so the upgrade writes nothing. `[]` is a real "no tags" (the last tag removed). A written list is stored sorted by `uuidString`.
 - The older migration tests (V8 to V10) compare on-disk hashes without `VoiceProfile`, as V10's did without `LibraryDevice`; V10's backup, marker and fresh-install tests moved to `MigrationV11Tests`.
 
@@ -42,8 +42,8 @@ A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use
 - Merge: one side changed the group, it wins as usual; both changed it, the union (`MergePolicy` `.union`). A record without the field never clears a list this device holds (kept and sent back, `RemoteApplier.merge`). Known limit, as for recordings: a tag removed on one device while another changes the same voice's tags in the same sync window comes back (a resurrection, never a loss).
 - A voice's first written list on a record whose agreed base has no `tags` group goes out as a create (`SyncCoordinator.forcesCreate`), so it meets the server's copy and unites with the tags other devices gave the voice since; it costs one round trip per voice's first tag edit on each device.
 - Catch-up `"profiles.v11"` (last in `SyncCoordinator.catchUps`; a fresh join marks it done): every `VoiceProfile` record is fetched again once after the upgrade, for the lists a V10 build dropped from what it fetched.
-- Older builds (V10, 0.7.0 and earlier) decode the field by type and ignore it; their saves rebuild the record from its system fields and set only the fields they know, so the list stays on the server (`CKRecordCodecTests.anOlderBuildsUpdateNeverTouchesAVoicesTagIDs`, `SyncVoiceTagTests.anOlderBuildResavingTheVoiceNeverClearsItsTags`).
-- Known limits while a 0.7.0 device still syncs, each a tag lost and never a voice: it renames a tag onto a taken name (voices lose the old tag; the survivor has another name, so nothing links them), it merges two people (the loser's tags go with the loser), or it deletes a tag only voices carry (it says no recordings use it). A V11 device that has not finished `profiles.v11` can drop the loser's tags in a people merge the same way.
+- Older builds (V10, 0.8.0 and earlier) decode the field by type and ignore it; their saves rebuild the record from its system fields and set only the fields they know, so the list stays on the server (`CKRecordCodecTests.anOlderBuildsUpdateNeverTouchesAVoicesTagIDs`, `SyncVoiceTagTests.anOlderBuildResavingTheVoiceNeverClearsItsTags`).
+- Known limits while a V10 device (0.8.0 or earlier) still syncs, each a tag lost and never a voice: it renames a tag onto a taken name (voices lose the old tag; the survivor has another name, so nothing links them), it merges two people (the loser's tags go with the loser), or it deletes a tag only voices carry (it says no recordings use it). A V11 device that has not finished `profiles.v11` can drop the loser's tags in a people merge the same way.
 - Two narrow windows, as other records have: a first tag on a voice just forgotten elsewhere re-creates its record until the follow-up delete (a device fetching in between sees it briefly, and if it was "me" the repair can move "me" to it); a voice forgotten while the `profiles.v11` page holding it is in flight can reappear on that device, with no samples, until it is edited there.
 - `CKRecordCodec.kinds(.profile)` lists `tagIDs: .strings`, so `CloudSchemaSeeder` fills it (`CKRecordCodecTests.theSchemaSeedFillsAVoicesTagIDs`).
 
@@ -67,11 +67,11 @@ A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use
 ## Not yet done
 
 - **The CloudKit schema**: `VoiceProfile.tagIDs` (Encrypted String (List)) is not in Development or Production, and `cloudkit/schema.ckdb` is unchanged. Before any release with V11: add it to Development, `pull-dev`, `diff-production` (it must show exactly that one field), deploy, `diff-production` again (`sync.md` "Who deploys the schema"). Until then no team-signed V11 build should run against real iCloud.
-- No version bump or release notes. Both apps must ship V11 together (0.7.0 cannot open a V11 store).
+- No version bump or release notes. Both apps must ship V11 together (0.8.0 cannot open a V11 store).
 
 ## Not yet verified (as of 2026-12-11)
 
-- The V10 → V11 upgrade has run on the committed fixture only; voice tags have synced against the fake iCloud only, never real CloudKit; what 0.7.0 does with the field rests on the codec test and the same reading as `schema-v5.md` and `schema-v6.md`.
-- The Mac UI: compiled only (the Mac app was never launched; no Mac UI test was written or run): the chip row in the narrow list column, the header toggle, the sections, the profile's popover picker, the sidebar's delete and merge wording.
+- The V10 → V11 upgrade has run on the committed fixture only; voice tags have synced against the fake iCloud only, never real CloudKit; what a V10 build does with the field rests on the codec test and the same reading as `schema-v5.md` and `schema-v6.md`.
+- The Mac UI: no Mac UI test was written or run. Tom looked at the Voices screen with sample data on 2026-12-11; the sidebar's delete and merge wording is compiled only.
 - VoiceOver and Switch Control on the chips, section headers and the profile's tags line; accessibility text sizes; Dark Mode.
 - The iPhone screens were checked on an iPhone 17 simulator (iOS 27.2), not the iPhone 15 the project targets.
