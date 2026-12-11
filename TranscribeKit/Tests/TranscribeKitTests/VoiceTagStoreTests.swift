@@ -189,6 +189,20 @@ struct VoiceTagStoreTests {
         #expect(detector.hasCollected)
     }
 
+    /// A tag shared with someone shares recordings only: a voice carrying it adds nothing to what the people get (the
+    /// projection reads recordings, never voices).
+    @Test func aSharedTagOnAVoiceSharesNothing() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        try h.store.setShare(personID: sam, target: .tag(ID.tagPersonal), level: .audio)   // Personal is on no recording
+        let before = try h.store.shareProjectionInput()
+        #expect(before.recordings.isEmpty)
+        try h.store.setVoiceTags(profileID: ID.liam, tagIDs: [ID.tagPersonal])
+        try h.store.setVoiceTags(profileID: ID.karan, tagIDs: [ID.tagPersonal, ID.tagWork])
+        #expect(try h.store.shareProjectionInput() == before)
+    }
+
     /// Tags never reach voice matching: the candidates the matcher reads and the voice matching log are the same with
     /// and without tags on every voice.
     @Test func tagsNeverChangeWhatMatchingReads() throws {

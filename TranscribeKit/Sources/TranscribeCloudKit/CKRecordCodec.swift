@@ -14,9 +14,10 @@ import TranscribeKit
 ///   its CloudKit type.
 /// - Dates travel as their canonical Int64 milliseconds, so they round-trip exactly. Empty lists are stored as
 ///   absent and read back as empty: the projector never writes a list as `.null`, except an added list field (V6
-///   `tagIDs`), whose `.null` means unknown and is never sent (see `encode`). It reads back as an empty list, which
-///   `SyncSchema` hashes as missing. The projector never writes `tagIDs` empty: a recording with no tags sends
-///   `SyncSchema.noTagsMarker`, so a clear is a value and an absent field always means unknown.
+///   `tagIDs`, and a saved voice's `tagIDs` from V11), whose `.null` means unknown and is never sent (see `encode`). It
+///   reads back as an empty list, which `SyncSchema` hashes as missing. The projector never writes `tagIDs` empty: a
+///   recording or voice with no tags sends `SyncSchema.noTagsMarker`, so a clear is a value and an absent field always
+///   means unknown.
 /// - `systemFields` is `CKRecord.encodeSystemFields` (secure keyed archive). A save with no system fields goes out as a
 ///   new record, so a record already on the server fails with `serverRecordChanged` and the coordinator merges.
 public struct CKRecordCodec: Sendable {
@@ -67,7 +68,8 @@ public struct CKRecordCodec: Sendable {
                  "captureSource": .string]
         case .profile:
             k = ["name": .string, "namedAt": .dateMillis, "isMe": .int, "autoLabel": .int, "colourSlot": .int,
-                 "createdAt": .dateMillis, "embeddingModelKey": .string]
+                 "createdAt": .dateMillis, "embeddingModelKey": .string,
+                 "tagIDs": .strings]   // V11 (2026-12-11): the voice's tag (Folder) ids
         case .sample:
             k = ["profileID": .string, "vector": .bytes, "embeddingModelKey": .string, "origin": .string,
                  "addedAt": .dateMillis, "speechSeconds": .double, "sourceRecordingID": .string,
@@ -138,7 +140,7 @@ public struct CKRecordCodec: Sendable {
                 ck[name] = try writeAsset(data, recordName: record.id.recordName)
             case .null where added.contains(name):
                 // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`, V8 `summary`, V10
-                // a device's `models` and `choices`) is
+                // a device's `models` and `choices`, V11 a voice's `tagIDs`) is
                 // never sent as a clear while null (unknown; a recording with no tags sends `SyncSchema.noTagsMarker`
                 // instead, and nothing clears a summary: a remake replaces it):
                 // setting nil puts the key in `changedKeys()` and the save would delete the server's value. A device

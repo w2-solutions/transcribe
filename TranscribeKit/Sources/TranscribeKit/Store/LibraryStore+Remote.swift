@@ -197,6 +197,15 @@ extension LibraryStore {
             if let d = v["createdAt"]?.dateValue { p.createdAt = d }
         case (.profile(let p), G.model):
             if let k = v["embeddingModelKey"]?.stringValue { p.embeddingModelKey = k }
+        case (.profile(let p), G.tags):
+            // V11, as a recording's list (V6): a missing list is unknown, never a clear (a record a V10 build created
+            // has none, and a device that never tagged the voice never sends one), so nil stays nil and a list this
+            // device holds is kept (`RemoteApplier.merge` sends it back). The marker reads as an empty list. Ids of tags
+            // that have not arrived are kept, and noted so they can expire.
+            guard let list = v["tagIDs"]?.stringsValue else { break }
+            let ids = Self.sortedIDs(list.compactMap(UUID.init(uuidString:)))
+            if p.tagIDs != ids { p.tagIDs = ids }
+            noteMissingTags(of: p, unresolved: &unresolved)
 
         case (.sample(let s), G.body):
             s.profile = resolve("profileID", v, &unresolved) { id in try? self.profile(id) }
