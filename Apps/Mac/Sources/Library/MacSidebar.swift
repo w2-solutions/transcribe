@@ -468,10 +468,12 @@ private struct TagSidebarRow: View {
                 }
             }
         } icon: {
-            Text(tag.displayEmoji)
+            TagGlyph(tag.displayEmoji)
                 .font(.system(size: 13))
                 .accessibilityHidden(true)
         }
+            // A tag's symbol takes the title's colour (a sidebar tints icons with the accent); an emoji is unaffected.
+            .listItemTint(.monochrome)
             .lineLimit(1)
             .modifier(OnInkWhileTargeted(isTargeted: isTargeted))
             .background {
@@ -523,8 +525,9 @@ private struct NewTagForm: View {
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
                 Button { choosingEmoji = true } label: {
-                    Text(emoji)
+                    TagGlyph(emoji)
                         .font(.system(size: 18))
+                        .foregroundStyle(DS.Colour.ink)
                         .frame(width: 30, height: 28)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
                         .contentShape(Rectangle())

@@ -659,8 +659,9 @@ struct TagPicker: View {
     /// A tag row's emoji: a tap opens the emoji picker for that tag.
     private func emojiButton(_ option: TagOption, index i: Int, size: CGFloat) -> some View {
         Button { emojiTarget = .tag(option.id) } label: {
-            Text(option.displayEmoji)
+            TagGlyph(option.displayEmoji)
                 .font(.system(size: size * 0.82))
+                .foregroundStyle(DS.Colour.ink)
                 .frame(width: size + 4, height: size + 4)
                 .contentShape(Rectangle())
         }
@@ -672,7 +673,7 @@ struct TagPicker: View {
     private func createEmojiButton(_ name: String, size: CGFloat) -> some View {
         let emoji = createRowEmoji(name)
         return Button { emojiTarget = .create } label: {
-            Text(emoji).font(.system(size: size * 0.82))
+            TagGlyph(emoji).font(.system(size: size * 0.82)).foregroundStyle(DS.Colour.ink)
             .frame(width: size + 4, height: size + 4)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
             .contentShape(Rectangle())

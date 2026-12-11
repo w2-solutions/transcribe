@@ -133,12 +133,16 @@ struct SearchFilterRow: View {
             }
             ForEach(Array(context.tags.enumerated()), id: \.element.id) { i, tag in
                 if tag.id == scopeTagID {
-                    Toggle(tag.displayName, isOn: .constant(true))
-                        .disabled(true)
-                        .accessibilityIdentifier(AX.Search.tagItem(i))
+                    Toggle(isOn: .constant(true)) {
+                        TagMenuLabel(emoji: tag.emoji, title: tag.title, emojiLine: tag.displayName)
+                    }
+                    .disabled(true)
+                    .accessibilityIdentifier(AX.Search.tagItem(i))
                 } else {
-                    Toggle(tag.displayName, isOn: binding(.tag(tag.id)))
-                        .accessibilityIdentifier(AX.Search.tagItem(i))
+                    Toggle(isOn: binding(.tag(tag.id))) {
+                        TagMenuLabel(emoji: tag.emoji, title: tag.title, emojiLine: tag.displayName)
+                    }
+                    .accessibilityIdentifier(AX.Search.tagItem(i))
                 }
             }
         } label: {
@@ -296,14 +300,28 @@ struct SearchChipView: View {
     let chip: SearchChip
     let index: Int
     let onRemove: () -> Void
+    @Environment(\.tagIconStyle) private var tagIconStyle
+
+    /// A tag's emoji while Tag icons is Symbols and it has one: the symbol leads and the label loses the emoji.
+    private var tagSymbolEmoji: String? {
+        guard case .tag = chip.filter, let emoji = chip.emoji, TagSymbol.drawn(emoji, style: tagIconStyle) != nil
+        else { return nil }
+        return emoji
+    }
 
     var body: some View {
         Button(action: onRemove) {
             HStack(spacing: 6) {
                 leading
-                Text(chip.label)
-                    .font(Metrics.chipFont)
-                    .lineLimit(1)
+                if let emoji = tagSymbolEmoji {
+                    TagGlyph(emoji).font(Metrics.chipFont)
+                }
+                let label = tagSymbolEmoji.map { SearchCopy.tagChipTitle(chip.label, emoji: $0) } ?? chip.label
+                if !label.isEmpty {
+                    Text(label)
+                        .font(Metrics.chipFont)
+                        .lineLimit(1)
+                }
                 Image(systemName: "xmark")
                     .font(.system(size: Metrics.height * 0.3, weight: .bold))
                     .opacity(0.7)

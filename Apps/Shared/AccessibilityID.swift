@@ -396,6 +396,7 @@ enum AX {
         static let languageRow = "settings.languageRow"
         static let removeFillers = "settings.removeFillers"
         static let appearanceRow = "settings.appearanceRow"     // Menu picker
+        static let tagIconsRow = "settings.tagIconsRow"         // Menu picker: Emoji or Symbols
         static let autoCopyRow = "settings.autoCopyRow"         // Menu picker
         static let acknowledgementsRow = "settings.acknowledgementsRow"
         static let privacyRow = "settings.privacyRow"

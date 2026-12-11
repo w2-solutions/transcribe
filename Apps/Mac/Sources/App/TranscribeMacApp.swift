@@ -234,7 +234,8 @@ import TranscribeMCPHost
 }
 
 /// What every scene gets: the app environment, Claude access, the updater, the router, the Mac selection, the
-/// shortcuts and dictation services, the SwiftData container, tint and appearance, and (UI tests) no animations.
+/// shortcuts and dictation services, the SwiftData container, tint, appearance and tag icons, and (UI tests) no
+/// animations.
 private struct SceneEnvironment: ViewModifier {
     let env: AppEnvironment
     let claude: ClaudeAccess
@@ -262,6 +263,7 @@ private struct SceneEnvironment: ViewModifier {
             .modelContainer(env.container)
             .tint(DS.Colour.accent)
             .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
+            .environment(\.tagIconStyle, env.settings.tagIconStyle)
             .transaction { if env.config.uiTesting { $0.disablesAnimations = true } }
     }
 }

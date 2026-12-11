@@ -65,7 +65,7 @@ struct SearchSuggestionList: View {
         case .person:
             SpeakerDot(slot: suggestion.slot, diameter: 10)
         case .tag:
-            Text(suggestion.emoji ?? "🏷️").font(Metrics.titleFont)
+            TagGlyph(suggestion.emoji ?? "🏷️").font(Metrics.titleFont).foregroundStyle(DS.Colour.ink)
         case .when:
             let timeOnly = suggestion.filters.allSatisfy { if case .timeOfDay = $0 { true } else { false } }
             Image(systemName: timeOnly ? "clock" : "calendar")

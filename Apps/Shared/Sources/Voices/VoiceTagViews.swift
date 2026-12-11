@@ -32,7 +32,7 @@ struct VoiceTagChipBar: View {
                             .id(Self.allID)
                             .accessibilityIdentifier(AX.Voices.filterAll)
                         ForEach(Array(tags.enumerated()), id: \.element.id) { i, tag in
-                            FilterChip(title: tag.title.isEmpty ? tag.displayEmoji : "\(tag.displayEmoji) \(tag.title)",
+                            FilterChip(title: tag.title, tagEmoji: tag.displayEmoji,
                                        isSelected: selected == tag.id, size: .compact) {
                                 select(selected == tag.id ? nil : tag.id)
                             }
@@ -95,7 +95,7 @@ struct VoiceTagSectionHeader: View {
             HStack(spacing: 6) {
                 Group {
                     if let tag {
-                        Text(tag.displayEmoji).font(DS.Typo.listMeta)
+                        TagGlyph(tag.displayEmoji).font(DS.Typo.listMeta).foregroundStyle(DS.Colour.ink)
                     } else {
                         Circle()
                             .strokeBorder(DS.Colour.tertiary, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))

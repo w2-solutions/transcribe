@@ -45,6 +45,7 @@ struct MacRecordingList: View {
     @State private var isDropTargeted = false
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tagIconStyle) private var tagIconStyle
 
     /// Mac wording, sync-aware ("Delete from all your devices?" while sync is on).
     private var macCopy: DeviceCopy { DeviceCopy(platform: .mac, syncOn: env.copy.syncOn, cloudCopyKept: env.copy.cloudCopyKept) }
@@ -280,11 +281,20 @@ struct MacRecordingList: View {
         }
     }
 
+    /// The header's title as drawn: a selected tag's symbol then its title while Tag icons is Symbols, else `title`.
+    private var titleText: Text {
+        if case .tag(let id) = selection.sidebar, let tag = tagModels.first(where: { $0.id == id }), !tag.title.isEmpty,
+           TagSymbol.drawn(tag.displayEmoji, style: tagIconStyle) != nil {
+            return Text("\(TagGlyph.text(tag.displayEmoji, style: tagIconStyle)) \(tag.title)")
+        }
+        return Text(title)
+    }
+
     /// "All Recordings" · "3 recordings", then the group toggle while a tag exists and no tag is selected.
     private func header(count: Int) -> some View {
         @Bindable var settings = env.settings
         return HStack(alignment: .center, spacing: 8) {
-            Text(title)
+            titleText
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DS.Colour.ink)
                 .lineLimit(1)
@@ -490,7 +500,7 @@ struct MacRecordingList: View {
                 // The emoji's slot is kept for "No tag" too (a dashed circle, as on the iPhone), so every title lines up.
                 Group {
                     if let tag = section.tag {
-                        Text(tag.displayEmoji).font(.system(size: 13))
+                        TagGlyph(tag.displayEmoji).font(.system(size: 13)).foregroundStyle(DS.Colour.secondary)
                     } else {
                         Circle()
                             .strokeBorder(DS.Colour.tertiary, style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
