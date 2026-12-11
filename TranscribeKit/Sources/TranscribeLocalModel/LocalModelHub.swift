@@ -274,7 +274,7 @@ public final class LocalModelHub: LocalModelSource {
                 let key = ModelKey.local(kind, name)
                 if chosenOffered.contains(key) {
                     if listedBy[key] == nil { listedBy[key] = entry.id }
-                    consider(key, .ready, ModelFacts(name: name), by: entry.id)
+                    consider(key, .ready, ModelFacts(name: name, context: snapshot.offeredContext[name]), by: entry.id)
                 } else if !offeredNow.contains(key) {
                     offeredNow.append(key)
                 }

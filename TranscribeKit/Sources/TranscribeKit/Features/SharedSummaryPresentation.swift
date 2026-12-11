@@ -7,8 +7,8 @@ import TranscribeCore
 ///
 /// Making one's own summary of a copy is always by hand, so neither offer depends on the automatic-summaries switch
 /// (Liam, 2026-12-03, as Summarise on the user's own recordings). Both need the copy's transcript (transcript level or
-/// higher), an eligible recording, an on-device provider that is available now (another person's transcript never
-/// leaves the device), no pending delete of the same `ReceivedSummary` id (`sharing.md` rule 1) and nothing being made.
+/// higher), an eligible recording, an on-device provider that is available now (no other model gets another
+/// person's transcript; only Claude access reads it besides), no pending delete of the same `ReceivedSummary` id (`sharing.md` rule 1) and nothing being made.
 public struct SharedSummaryPresentation: Equatable, Sendable {
     public enum Block: Equatable, Sendable {
         /// The recipient's own summary, open.

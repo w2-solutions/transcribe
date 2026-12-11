@@ -29,12 +29,13 @@ public enum SpeakerLabelText {
 
     /// For the get_transcript header: "- Liam: the user; named by the user".
     public static func headerLine(_ s: MCPSpeaker) -> String {
+        let namer = s.namedBy.map(TranscriptText.oneLine) ?? "the user"
         switch s.status {
         case .named:
-            return "- \(s.name): " + (s.isUser ? "the user; named by the user" : "named by the user")
+            return "- \(s.name): " + (s.isUser ? "the user; named by the user" : "named by \(namer)")
         case .autoLabelled:
             return "- \(s.name) (auto): " + (s.isUser ? "the user; recognised automatically by voice; not confirmed"
-                                                      : "recognised automatically by voice; not confirmed by the user")
+                                                      : "recognised automatically by voice; not confirmed by \(namer)")
         case .suggested:
             let guess = s.suggestedName.map { "; Transcribe's guess is \($0), not confirmed" } ?? ""
             return "- Speaker \(s.ordinal): unnamed\(guess)"

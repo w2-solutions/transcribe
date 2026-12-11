@@ -74,7 +74,8 @@ public final class ClaudeAccess {
     private var persists: Bool { options.fixedPort == nil && !options.startOn && !options.autoAllow }
 
     /// `ports` are the ones to try in order (tests pass their own; the app uses the well-known ones).
-    public init(container: ModelContainer, root: URL, serverVersion: String, options: ClaudeAccessOptions = .init(),
+    public init(container: ModelContainer, shared: SharedRecordingsSource? = nil, root: URL, serverVersion: String,
+                options: ClaudeAccessOptions = .init(),
                 ports: [UInt16] = WellKnownPorts.all, limits: PairingRegistry.Limits = .init(),
                 otherCopyRunning: @escaping @MainActor () -> Bool) {
         self.root = root
@@ -95,7 +96,7 @@ public final class ClaudeAccess {
         self.state = state
         self.boundPort = box
         endpoint = MCPEndpoint(port: { box.get() }, state: state, pairing: registry, replay: ReplayGuard(),
-                               server: MCPServer(version: serverVersion, library: LibraryReader(container: container)))
+                               server: MCPServer(version: serverVersion, library: LibraryReader(container: container, shared: shared)))
         allowedApps = registry.allowedClients
         registry.setOnChange { [weak self] change in
             Task { @MainActor in self?.registryChanged(change) }
