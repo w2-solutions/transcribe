@@ -252,13 +252,14 @@ extension LibraryStore {
         if r.folder?.id != primary { r.folder = primary.flatMap { index[$0] } }
     }
 
-    /// Takes the tag `id` off every recording before the tag itself is deleted (here or by sync): explicit tag lists
-    /// lose it and get a primary tag inside what is left (`writeTags`), and a recording whose tags were never written
-    /// here only loses its folder. Recordings are kept. Does not save.
+    /// Takes the tag `id` off every recording and every saved voice (V11) before the tag itself is deleted (here or
+    /// by sync): explicit tag lists lose it and get a primary tag inside what is left (`writeTags`), and a recording
+    /// whose tags were never written here only loses its folder; a voice's list just loses the id. Recordings and
+    /// voices are kept. Does not save.
     ///
     /// The local delete and a delete that arrives from another device (`remoteDelete`) both use it, so every device
-    /// strips the id the same way, and the writes sync as ordinary recording edits (a device that fetched the
-    /// recording with the id before the delete reached it strips it and sends the list again).
+    /// strips the id the same way, and the writes sync as ordinary recording and voice edits (a device that fetched
+    /// the record with the id before the delete reached it strips it and sends the list again).
     func removeTagEverywhere(_ id: UUID) throws {
         var index = try tagIndex()
         index[id] = nil
@@ -269,13 +270,15 @@ extension LibraryStore {
                 r.folder = nil
             }
         }
+        for p in try voices(withTag: id) { writeVoiceTags(p.tagIDSet.subtracting([id]), to: p) }
     }
 
     /// Moves every recording from tag `loserID` to `survivor`, before the loser is deleted: a rename onto a taken name
     /// here, and sync's same-name repair (`InvariantRepair`), so both reach the same lists. An explicit list swaps the
     /// id (de-duplicated) and keeps the survivor as primary where the loser was; a recording whose tags were never
     /// written here only moves its folder. The loser's share rules move onto the survivor too (V9,
-    /// `moveShareRules`), so a merge never stops a share. Does not save.
+    /// `moveShareRules`), so a merge never stops a share, and every saved voice's list swaps the id too (V11). Does
+    /// not save.
     func retag(from loserID: UUID, to survivor: Folder) throws {
         try moveShareRules(fromTag: loserID, to: survivor)
         var index = try tagIndex()
@@ -290,6 +293,12 @@ extension LibraryStore {
             } else {
                 r.folder = survivor
             }
+        }
+        for p in try voices(withTag: loserID) {
+            var next = p.tagIDSet
+            next.remove(loserID)
+            next.insert(survivor.id)
+            writeVoiceTags(next, to: p)
         }
     }
 

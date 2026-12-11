@@ -98,3 +98,18 @@ public extension TranscribeSchemaV11.Recording {
         return tags(resolvingIn: Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }))
     }
 }
+
+public extension TranscribeSchemaV11.VoiceProfile {
+    /// The voice's tag ids (V11, `voice-tags.md`): `tagIDs`, nil read as none. Ids of tags that have not arrived, or
+    /// were deleted, are included; resolving them (`tags(resolvingIn:)`) skips them.
+    var tagIDSet: Set<UUID> { Set(tagIDs ?? []) }
+
+    /// Whether the voice carries the tag.
+    func hasTag(_ id: UUID) -> Bool { tagIDs?.contains(id) ?? false }
+
+    /// The voice's tags in display order (`Folder.displayOrder`), resolved against `byID`; ids with no tag in `byID`
+    /// are skipped. Use this in lists, with one dictionary built from a `@Query` of the tags.
+    func tags(resolvingIn byID: [UUID: Folder]) -> [Folder] {
+        tagIDSet.compactMap { byID[$0] }.sorted(by: Folder.displayOrder)
+    }
+}

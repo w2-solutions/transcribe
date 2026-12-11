@@ -412,19 +412,32 @@ extension LibraryStore {
 
     /// Notes which of the recording's tag ids have no tag on this device (or forgets the note when none are missing).
     func noteMissingTags(of r: Recording, unresolved: inout [String: String]) {
-        let missing = missingTagIDs(of: r)
-        if missing.isEmpty {
-            unresolved.removeValue(forKey: Self.missingTagsKey)
-        } else {
-            unresolved[Self.missingTagsKey] = missing.map(\.uuidString).joined(separator: ",")
-        }
+        Self.note(missing: missingTagIDs(of: r), in: &unresolved)
     }
 
     /// The recording's explicit tag ids that have no tag on this device, sorted.
-    func missingTagIDs(of r: Recording) -> [UUID] {
-        guard let ids = r.tagIDs, !ids.isEmpty else { return [] }
+    func missingTagIDs(of r: Recording) -> [UUID] { missingTagIDs(in: r.tagIDs) }
+
+    /// Notes which of the voice's tag ids have no tag on this device, as for a recording (V11).
+    func noteMissingTags(of p: VoiceProfile, unresolved: inout [String: String]) {
+        Self.note(missing: missingTagIDs(of: p), in: &unresolved)
+    }
+
+    /// The voice's tag ids that have no tag on this device, sorted (V11).
+    func missingTagIDs(of p: VoiceProfile) -> [UUID] { missingTagIDs(in: p.tagIDs) }
+
+    private func missingTagIDs(in ids: [UUID]?) -> [UUID] {
+        guard let ids, !ids.isEmpty else { return [] }
         let index = (try? tagIndex()) ?? [:]
         return Self.sortedIDs(ids.filter { index[$0] == nil })
+    }
+
+    private static func note(missing: [UUID], in unresolved: inout [String: String]) {
+        if missing.isEmpty {
+            unresolved.removeValue(forKey: missingTagsKey)
+        } else {
+            unresolved[missingTagsKey] = missing.map(\.uuidString).joined(separator: ",")
+        }
     }
 
     // MARK: Link resolution
