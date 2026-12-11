@@ -692,6 +692,8 @@ struct LibraryReaderTests {
             overview: "Liam and Karan checked whether the app remembers who is speaking.",
             keyPoints: ["The app labelled both voices by itself.", "Karan started speaking near the end.",
                         "The recording was short, about twenty seconds."],
+            keyPointDetails: [["Liam was matched to his saved voice.",
+                               "Karan was recognised from a sample made on this Mac."]],
             decisions: ["Keep testing with longer conversations."],
             actionItems: [MCPActionItem(text: "Try a longer recording", owner: "Karan"),
                           MCPActionItem(text: "Check the speaker labels")],

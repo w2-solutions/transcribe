@@ -44,8 +44,10 @@ public struct ChunkedSummariser: Sendable {
         public func summary(by: RecordingSummary.Provenance) -> RecordingSummary {
             switch self {
             case .ready(let d, let method, let partial):
-                .ready(title: d.title, overview: d.overview, keyPoints: d.keyPoints, decisions: d.decisions,
-                       actionItems: d.actionItems, partial: partial ? true : nil, method: method, by: by)
+                .ready(title: d.title, overview: d.overview, keyPoints: d.keyPoints,
+                       keyPointDetails: RecordingSummary.detailsField(d.keyPointDetails), decisions: d.decisions,
+                       actionItems: d.actionItems, actionGroups: d.actionGroups.isEmpty ? nil : d.actionGroups,
+                       partial: partial ? true : nil, method: method, by: by)
             case .declined(let reason, let method):
                 .declined(reason, method: method, by: by)
             }
@@ -507,16 +509,40 @@ public struct ChunkedSummariser: Sendable {
         var d = draft
         d.title = draft.title.flatMap(TitleCleaner.clean)
         d.overview = draft.overview.trimmingCharacters(in: .whitespacesAndNewlines)
-        d.keyPoints = list(draft.keyPoints)
-        d.decisions = list(draft.decisions)
-        d.actionItems = draft.actionItems.compactMap { item -> RecordingSummary.ActionItem? in
-            let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, !SummaryTextParser.isNone(text) else { return nil }
-            if let owner = item.owner, !owner.trimmingCharacters(in: .whitespaces).isEmpty {
-                return .init(text: text, owner: SummaryTextParser.speakerName(owner, in: speakerNames))
-            }
-            return SummaryTextParser.actionItem(text, speakerNames: speakerNames)
+        // Each point keeps its own details; a dropped point takes its details with it.
+        let groups = draft.keyPoints.indices.compactMap { i -> (String, [String])? in
+            let point = draft.keyPoints[i].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !point.isEmpty, !SummaryTextParser.isNone(point) else { return nil }
+            return (point, list(draft.details(ofPoint: i)))
         }
+        d.keyPoints = groups.map(\.0)
+        d.keyPointDetails = groups.contains { !$0.1.isEmpty } ? groups.map(\.1) : []
+        d.decisions = list(draft.decisions)
+        // Each action keeps its topic; a topic that is "None" or blank, or holds a single task (a headline over one task
+        // only adds a click: qwen3:14b gave every task its own topic, 2026-12-11), leaves its actions without one.
+        // A topic that names a speaker (qwen3:14b grouped the tasks by person, 2026-12-11) is that person's: it is
+        // written as the speaker list writes it, and gives its tasks with no owner that owner.
+        let actionGroups = draft.actionItemGroups.map { g -> RecordingSummary.ActionItemGroup in
+            let raw = g.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let person = raw.flatMap { SummaryTextParser.speakerName($0, in: speakerNames) }
+            let title = person ?? raw
+            var items = g.items.compactMap { item -> RecordingSummary.ActionItem? in
+                let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty, !SummaryTextParser.isNone(text) else { return nil }
+                if let owner = item.owner, !owner.trimmingCharacters(in: .whitespaces).isEmpty {
+                    return .init(text: text, owner: SummaryTextParser.speakerName(owner, in: speakerNames))
+                }
+                return SummaryTextParser.actionItem(text, speakerNames: speakerNames)
+            }
+            if let person {
+                items = items.map { $0.owner == nil ? .init(text: $0.text, owner: person) : $0 }
+            }
+            let topic = items.count < 2 ? nil : title.flatMap { $0.isEmpty || SummaryTextParser.isNone($0) ? nil : $0 }
+            return .init(title: topic, items: items)
+        }
+        let stored = RecordingSummary.actionStorage(actionGroups)
+        d.actionItems = stored.items
+        d.actionGroups = stored.groups ?? []
         return d
     }
 

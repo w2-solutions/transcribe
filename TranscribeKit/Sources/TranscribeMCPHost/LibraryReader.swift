@@ -352,8 +352,10 @@ public actor LibraryReader: MCPLibrary {
 
     private static func mcp(_ s: RecordingSummary, autoNames: [String], outOfDate: Bool,
                             writtenBy: String? = nil) -> MCPGeneratedSummary {
-        MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints, decisions: s.decisions,
+        MCPGeneratedSummary(overview: s.overview, keyPoints: s.keyPoints,
+                            keyPointDetails: s.keyPointDetails ?? [], decisions: s.decisions,
                             actionItems: s.actionItems.map { MCPActionItem(text: $0.text, owner: $0.owner) },
+                            actionGroups: (s.actionGroups ?? []).map { MCPActionGroup(title: $0.title, count: $0.count) },
                             madeOn: DevicePlatform(channel: s.by.channel)?.noun, autoNames: autoNames,
                             outOfDate: outOfDate, partial: s.partial ?? false, writtenBy: writtenBy)
     }

@@ -397,4 +397,25 @@ struct TranscriptPagerTests {
         #expect(!plain.contains("Names recognised automatically"))
         #expect(plain.contains("- Book a room\n\nTeam sync\n"))
     }
+
+    /// Claude reads a grouped key point's details indented under it, each on one line.
+    @Test func groupedKeyPointsShowTheirDetails() throws {
+        let g = MCPGeneratedSummary(overview: "Short.", keyPoints: ["Naming", "Rollout"],
+                                    keyPointDetails: [["Second brain\nbecame Excalibur", "Reason unclear"]], madeOn: "Mac")
+        let block = TranscriptPager.summaryBlock(g)
+        #expect(Array(block.dropFirst()) == ["Overview: Short.", "Key points:",
+                                             "- Naming\n  - Second brain became Excalibur\n  - Reason unclear",
+                                             "- Rollout"])
+    }
+
+    /// Claude reads an action topic with its tasks indented under it; tasks with no topic stay flat.
+    @Test func actionTopicsShowTheirTasks() throws {
+        let g = MCPGeneratedSummary(overview: "Short.",
+                                    actionItems: [MCPActionItem(text: "Write the rules", owner: "Karan"),
+                                                  MCPActionItem(text: "Book the demo")],
+                                    actionGroups: [MCPActionGroup(title: "Governance", count: 1)], madeOn: "Mac")
+        let block = TranscriptPager.summaryBlock(g)
+        #expect(Array(block.dropFirst()) == ["Overview: Short.", "Action items:",
+                                             "- Governance\n  - Write the rules (owner: Karan)", "- Book the demo"])
+    }
 }
