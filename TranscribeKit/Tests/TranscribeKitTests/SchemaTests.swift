@@ -8,14 +8,14 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV10() {
+    @Test func migrationPlanListsV1ToV11() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 10)
+        #expect(schemas.count == 11)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
                 && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self
                 && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self && schemas[8] == TranscribeSchemaV9.self
-                && schemas[9] == TranscribeSchemaV10.self)
-        #expect(TranscribeMigrationPlan.stages.count == 9)
+                && schemas[9] == TranscribeSchemaV10.self && schemas[10] == TranscribeSchemaV11.self)
+        #expect(TranscribeMigrationPlan.stages.count == 10)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -54,16 +54,21 @@ struct SchemaTests {
         #expect(TranscribeSchemaV10.models.count == 14)
         #expect(Set(TranscribeSchemaV10.models.map { String(describing: $0) })
                 == Set(TranscribeSchemaV9.models.map { String(describing: $0) }))
+        // V11 adds a field to saved voices (their tags), no entity.
+        #expect(TranscribeSchemaV11.versionIdentifier == Schema.Version(11, 0, 0))
+        #expect(TranscribeSchemaV11.models.count == 14)
+        #expect(Set(TranscribeSchemaV11.models.map { String(describing: $0) })
+                == Set(TranscribeSchemaV10.models.map { String(describing: $0) }))
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV10.Recording.self && VoiceNegative.self == TranscribeSchemaV10.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV10.SyncRecordState.self)
-        #expect(SyncAccountState.self == TranscribeSchemaV10.SyncAccountState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV10.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV10.VoiceSample.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV10.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV10.VoiceGroupLabel.self)
-        #expect(Folder.self == TranscribeSchemaV10.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV10.Folder.self)
-        #expect(DictationWord.self == TranscribeSchemaV10.DictationWord.self && LibraryDevice.self == TranscribeSchemaV10.LibraryDevice.self)
-        #expect(SharePerson.self == TranscribeSchemaV10.SharePerson.self && ShareRule.self == TranscribeSchemaV10.ShareRule.self)
-        #expect(ReceivedSummary.self == TranscribeSchemaV10.ReceivedSummary.self)
+        #expect(Recording.self == TranscribeSchemaV11.Recording.self && VoiceNegative.self == TranscribeSchemaV11.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV11.SyncRecordState.self)
+        #expect(SyncAccountState.self == TranscribeSchemaV11.SyncAccountState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV11.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV11.VoiceSample.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV11.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV11.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV11.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV11.Folder.self)
+        #expect(DictationWord.self == TranscribeSchemaV11.DictationWord.self && LibraryDevice.self == TranscribeSchemaV11.LibraryDevice.self)
+        #expect(SharePerson.self == TranscribeSchemaV11.SharePerson.self && ShareRule.self == TranscribeSchemaV11.ShareRule.self)
+        #expect(ReceivedSummary.self == TranscribeSchemaV11.ReceivedSummary.self)
     }
 
     /// V8's `summary` is a group of its own made only of an added field, so every recording without a summary (all of

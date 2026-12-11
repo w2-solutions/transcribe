@@ -464,9 +464,23 @@ struct SyncRandomRun {
                 try store.move(recordingID: r.id, toFolder: f?.id)
                 label = "move"
             case 64..<67:
-                // V6 tags: add one, remove one, or set a random subset (the last tag removed included).
+                // V6 tags: add one, remove one, or set a random subset (the last tag removed included). V11: the same
+                // on a saved voice.
+                let op = Int.random(in: 0..<5, using: &rng)
+                if op >= 3 {
+                    guard let p = pick(profiles) else { return "voice tag (none)" }
+                    if op == 3, let f = pick(folders) {
+                        if p.hasTag(f.id) { try store.removeTag(f.id, fromVoice: p.id) } else { try store.addTag(f.id, toVoice: p.id) }
+                        label = "voice tag toggle"
+                    } else {
+                        let subset = folders.filter { _ in Bool.random(using: &rng) }.map(\.id)
+                        try store.setVoiceTags(profileID: p.id, tagIDs: Set(subset))
+                        label = "voice tag set \(subset.count)"
+                    }
+                    break
+                }
                 guard let r = pick(ready) else { return "tag (none)" }
-                switch Int.random(in: 0..<3, using: &rng) {
+                switch op {
                 case 0:
                     guard let f = pick(folders) else { return "tag add (none)" }
                     try store.addTag(f.id, toRecording: r.id)

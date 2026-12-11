@@ -29,6 +29,7 @@ struct CKRecordCodecTests {
         let folder = Folder(name: "Work ✓", createdAt: Date(timeIntervalSince1970: 1_763_500_000.123_4))
         context.insert(folder)
         recording.folder = folder
+        profile.tagIDs = [folder.id]                           // V11: a voice's tags
         recording.marks = []                                   // an empty list of doubles
         recording.peaks = [0, 0.333_333_34, 1, -0.0]
         recording.summaryData = Data(#"{"by":{"inputs":"h1:ab"},"status":"ready","title":"Plan ✓","v":1}"#.utf8)   // V8
@@ -154,10 +155,12 @@ struct CKRecordCodecTests {
             }
             let back = try #require(try codec.decode(try overTheWire(ck)))
             #expect(back.id == record.id)
-            // A recording whose tags were never written here (V6 `tagIDs` nil) sends nothing for them, and an absent
-            // list reads back empty; both hash the same, as missing (`SyncSchema.values`).
+            // A recording or voice whose tags were never written here (V6 or V11 `tagIDs` nil) sends nothing for them,
+            // and an absent list reads back empty; both hash the same, as missing (`SyncSchema.values`).
             var expected = record.fields
-            if record.id.type == .recording, expected["tagIDs"] == .null { expected["tagIDs"] = .strings([]) }
+            if record.id.type == .recording || record.id.type == .profile, expected["tagIDs"] == .null {
+                expected["tagIDs"] = .strings([])
+            }
             #expect(back.fields == expected, "\(record.id.recordName)")
             #expect(SyncSchema.hashes(back) == SyncSchema.hashes(record))
             #expect(back.systemFields != nil)
@@ -355,6 +358,54 @@ struct CKRecordCodecTests {
     @Test func theSchemaSeedFillsTagIDs() {
         let recording = CloudSchemaSeeder.records().first { $0.id.type == .recording }
         #expect(recording?.fields["tagIDs"] == .strings(["seed"]))
+    }
+
+    // MARK: V11 tags on voices
+
+    /// A voice's `tagIDs` (V11) is an encrypted string list, round-trips as sent, and is never sent while null, so a
+    /// device that never wrote the voice's tags cannot clear the list another device set.
+    @Test func aVoicesTagIDsRoundTripAndANullIsNeverSentAsAClear() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        #expect(CKRecordCodec.kinds(.profile)["tagIDs"] == .strings)
+        #expect(SyncSchema.addedFields(.profile) == ["tagIDs"])
+        let id = SyncRecordID(type: .profile, entityID: UUID())
+        let tags = [UUID(), UUID()].map(\.uuidString).sorted()
+        let saved = try codec.encode(SyncRecord(id: id, fields: ["name": .string("Karan"), "tagIDs": .strings(tags),
+                                                                 "sv": .int(1)]))
+        #expect(saved.encryptedValues.object(forKey: "tagIDs") as? [String] == tags)
+        #expect(saved["tagIDs"] == nil)   // never a plain value
+        let back = try #require(try codec.decode(try overTheWire(saved)))
+        #expect(back.fields["tagIDs"] == .strings(tags))
+        #expect(SyncSchema.hashes(back)[SyncSchema.Group.tags] != nil)
+
+        let update = try codec.encode(SyncRecord(id: id, fields: ["name": .string("Karan S"), "tagIDs": .null, "sv": .int(1)],
+                                                 systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("tagIDs"))
+        #expect(update.changedKeys().contains("name"))
+
+        let cleared = try codec.encode(SyncRecord(id: id, fields: ["tagIDs": .strings([SyncSchema.noTagsMarker]), "sv": .int(1)],
+                                                  systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(cleared.encryptedValues.object(forKey: "tagIDs") as? [String] == [SyncSchema.noTagsMarker])
+    }
+
+    /// An update from 0.7.0 (V10) rebuilds the voice from its system fields and sets only the fields it knows, so
+    /// CloudKit keeps the server's `tagIDs`.
+    @Test func anOlderBuildsUpdateNeverTouchesAVoicesTagIDs() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        let id = SyncRecordID(type: .profile, entityID: UUID())
+        let fields: [String: SyncValue] = ["name": .string("Karan"), "tagIDs": .strings([UUID().uuidString]), "sv": .int(1)]
+        let saved = try codec.encode(SyncRecord(id: id, fields: fields))
+        var older = fields
+        older.removeValue(forKey: "tagIDs")
+        older["name"] = .string("Karan S")
+        let update = try codec.encode(SyncRecord(id: id, fields: older, systemFields: CKRecordCodec.systemFields(saved)))
+        #expect(!update.changedKeys().contains("tagIDs"))
+        #expect(update.changedKeys().contains("name"))
+    }
+
+    @Test func theSchemaSeedFillsAVoicesTagIDs() {
+        let profile = CloudSchemaSeeder.records().first { $0.id.type == .profile }
+        #expect(profile?.fields["tagIDs"] == .strings(["seed"]))
     }
 
     // MARK: V8 summary

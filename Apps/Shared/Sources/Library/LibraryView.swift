@@ -56,6 +56,9 @@ struct LibraryView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.accessibilitySwitchControlEnabled) private var switchControlEnabled
+    @Environment(\.tagIconStyle) private var tagIconStyle
+    /// A section header's glyph column while tags draw as symbols, whose widths differ (emoji are all one width).
+    @ScaledMetric(relativeTo: .footnote) private var symbolSlot: CGFloat = 18
 
     /// `entryID`: the row that asked (in the grouped view a recording has a row in each of its tags' sections), so the
     /// confirmation points at the row the user swiped, which is on screen.
@@ -75,6 +78,7 @@ struct LibraryView: View {
         var id: String {
             switch mode {
             case .apply(let id): "apply-\(id.uuidString)"
+            case .applyVoice(let id): "voice-\(id.uuidString)"
             case .manage: "manage"
             }
         }
@@ -386,7 +390,7 @@ struct LibraryView: View {
                             .id(ChipID.all)
                             .accessibilityIdentifier(AX.Library.filter("all"))
                         ForEach(Array(tags.enumerated()), id: \.element.id) { i, tag in
-                            FilterChip(title: tag.title.isEmpty ? tag.displayEmoji : "\(tag.displayEmoji) \(tag.title)",
+                            FilterChip(title: tag.title, tagEmoji: tag.displayEmoji,
                                        isSelected: query.filter == .tag(tag.id), size: .compact) {
                                 toggle(.tag(tag.id))
                             }
@@ -469,8 +473,9 @@ struct LibraryView: View {
             withAnimation(reduceMotion ? nil : .snappy) { env.collapsedTagSections.toggle(section.tag?.id) }
         } label: {
             HStack(spacing: 6) {
-                Text(section.tag?.displayEmoji ?? "🏷️")
+                TagGlyph(section.tag?.displayEmoji ?? "🏷️")
                     .font(DS.Typo.listMeta)
+                    .foregroundStyle(DS.Colour.ink)
                     .opacity(section.tag == nil ? 0 : 1)
                     .overlay {
                         if section.tag == nil {
@@ -478,6 +483,7 @@ struct LibraryView: View {
                                 .padding(2)
                         }
                     }
+                    .frame(width: tagIconStyle == .symbols ? symbolSlot : nil)
                 HStack(spacing: 0) {
                     Text(title ?? TagCopy.noTag)
                         .font(DS.Typo.listMeta.weight(.semibold))

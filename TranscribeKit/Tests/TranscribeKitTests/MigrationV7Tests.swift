@@ -31,7 +31,7 @@ struct MigrationV7Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The frozen V7 schema's entity hashes (the current schema's are `MigrationV10Tests.v10VersionHashes()`); the
+    /// The frozen V7 schema's entity hashes (the current schema's are `MigrationV11Tests.v11VersionHashes()`); the
     /// committed V7 fixture is checked against these.
     static func v7VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV7.self))
@@ -89,7 +89,7 @@ struct MigrationV7Tests {
         }
 
         // The store on disk is now a store of the current schema, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -129,7 +129,7 @@ struct MigrationV7Tests {
         let (root, storeURL, _) = try copyV6Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         // The frozen V7 schema against the frozen V6 schema.
         let hashes = try Self.v7VersionHashes()
         let v6 = try V6FixtureWriter.v6VersionHashes()

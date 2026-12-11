@@ -58,6 +58,7 @@ struct RootView: View {
         .overlay(alignment: .topLeading) { if env.config.uiTesting { PlaybackStateProbe() } }
         #endif
         .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
+        .environment(\.tagIconStyle, env.settings.tagIconStyle)
         .tint(DS.Colour.accent)
         .environment(router)
         .task {

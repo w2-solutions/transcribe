@@ -88,7 +88,7 @@ struct MigrationV3Tests {
         }
 
         // The store on disk is now a store of the current schema.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         let again = try Self.manifest(reopened.mainContext)
         #expect(again.recordings == expected.recordings && again.speakers == expected.speakers)
@@ -123,7 +123,7 @@ struct MigrationV3Tests {
             #expect(try store.stampCaptureChannels() == m.counts.recordings + m.counts.samples)
             #expect(try context.fetchCount(FetchDescriptor<VoiceSample>()) == m.counts.samples)
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
     }
 
     // MARK: Backup and marker

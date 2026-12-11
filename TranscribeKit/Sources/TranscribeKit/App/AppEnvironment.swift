@@ -26,6 +26,9 @@ public final class AppEnvironment {
     public let askDismissals: AskDismissals
     /// The "Group by tag" sections collapsed on this device (redesign round 2, D3).
     public let collapsedTagSections: CollapsedTagSections
+    /// The Voices screen's "Group by tag" sections collapsed on this device (V11, `voice-tags.md`), kept apart from
+    /// the Library's.
+    public let collapsedVoiceTagSections: CollapsedTagSections
     public let monitor: ProcessingMonitor
     public let coordinator: ProcessingCoordinator
     public let models: ModelManager
@@ -153,6 +156,7 @@ public final class AppEnvironment {
         ModelSettingsMigration.run(settings: settings, now: clock.now)
         self.askDismissals = AskDismissals(defaults: defaults)
         self.collapsedTagSections = CollapsedTagSections(defaults: defaults)
+        self.collapsedVoiceTagSections = CollapsedTagSections(defaults: defaults, key: CollapsedTagSections.voicesKey)
         let monitor = ProcessingMonitor()
         self.monitor = monitor
         let store = LibraryStore(context: container.mainContext, paths: paths, deviceIdentity: deviceIdentity, clock: clock,

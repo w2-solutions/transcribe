@@ -231,7 +231,7 @@ struct MacRootView: View {
     /// `TRANSCRIBE_COLLAPSED_TAGS=<title>,…` collapses those tag sections (`untagged` is "No tag"),
     /// `TRANSCRIBE_UNNAMED_EXPANDED=1` opens "Unnamed voices", `TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN=1` shows "Mac audio
     /// needs a one-time OK". `TRANSCRIBE_MAC_SELECT=<index>` selects that recording (newest first), so its transcript
-    /// shows beside the list.
+    /// shows beside the list; `TRANSCRIBE_MAC_TAGS=<index>` opens the tag picker on that recording's row.
     private func applyScreenshotHooks() {
         guard env.config.useFakeEngine || env.config.uiTesting else { return }
         DebugWindowSnapshot.scheduleIfAsked()
@@ -262,12 +262,16 @@ struct MacRootView: View {
                 selection.sidebar = .tag(t.id)
             }
         }
-        if let raw = environment["TRANSCRIBE_MAC_SELECT"], let index = Int(raw) {
+        func recording(at raw: String?) -> UUID? {
+            guard let raw, let index = Int(raw) else { return nil }
             var d = FetchDescriptor<Recording>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
             d.fetchLimit = index + 1
             let recordings = (try? env.container.mainContext.fetch(d)) ?? []
-            if recordings.indices.contains(index) { selection.recording = recordings[index].id }
+            return recordings.indices.contains(index) ? recordings[index].id : nil
         }
+        if let id = recording(at: environment["TRANSCRIBE_MAC_SELECT"]) { selection.recording = id }
+        // The tag picker on that recording's row, as its row menu's Tags… opens it.
+        if let id = recording(at: environment["TRANSCRIBE_MAC_TAGS"]) { selection.tagPickerRequest = id }
     }
     #endif
 

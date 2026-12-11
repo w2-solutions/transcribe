@@ -4,7 +4,8 @@ import SwiftUI
 /// makes tags distinct; there is no tag glyph). Never dashed, never a speaker colour, so a tag never reads as a person.
 /// Selected (an active filter or a drop target) is ink with `onInk` text. Not a button: the caller wraps it (a row's
 /// chip filters, a header's chip has a menu). Pass `Folder.displayEmoji` and `Folder.title` (TranscribeKit), so a tag
-/// without its own emoji draws its default one.
+/// without its own emoji draws its default one. The emoji draws through `TagGlyph`, so Tag icons set to Symbols shows
+/// its symbol.
 public struct TagChip: View {
     public enum Size: Sendable { case row /*22 iPhone, 18 Mac*/, header /*24 iPhone, 20 Mac*/ }
 
@@ -45,7 +46,7 @@ public struct TagChip: View {
 
     public var body: some View {
         HStack(spacing: 4) {
-            Text(emoji)
+            TagGlyph(emoji)
                 .font(Self.font)
             if !title.isEmpty {
                 Text(Self.displayName(title, size: size))

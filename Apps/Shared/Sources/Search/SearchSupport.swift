@@ -109,6 +109,14 @@ enum SearchCopy {
         return String(suggestion.title.dropFirst(emoji.count + 1))
     }
 
+    /// A tag chip's label without its leading emoji, while the chip draws the tag's symbol instead ("💼 Work" → "Work";
+    /// a tag named only by its emoji → "").
+    static func tagChipTitle(_ label: String, emoji: String) -> String {
+        if label == emoji { return "" }
+        guard label.hasPrefix(emoji + " ") else { return label }
+        return String(label.dropFirst(emoji.count + 1))
+    }
+
     /// The empty result's line, naming what was searched: "Nothing found for “budget” · Karan · Yesterday."
     static func noResults(keyword: String, chips: [SearchChip]) -> String {
         var parts: [String] = []

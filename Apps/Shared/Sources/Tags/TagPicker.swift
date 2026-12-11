@@ -6,7 +6,8 @@ import TranscribeKit
 
 /// The one home for tagging (redesign §4.4, §2.4): find or create in one field, and a checklist that applies at once
 /// (no Save). Typing filters the tags; a name no tag has offers "Create “X”", which in apply mode also tags the
-/// recording. Manage mode lists every tag to rename (merging when the name is taken) or delete.
+/// recording. Manage mode lists every tag to rename (merging when the name is taken) or delete. Voice mode (V11,
+/// `voice-tags.md`) tags a saved voice the same way, from the same tags, and counts voices.
 ///
 /// Round 2 (D2): every row leads with its tag's emoji, itself a button that opens `TagEmojiPicker` for that tag (also
 /// "Change emoji…" in the row's menu). "Create “X”" shows the emoji the new tag will get (one typed before the name,
@@ -18,6 +19,8 @@ import TranscribeKit
 struct TagPicker: View {
     enum Mode: Equatable {
         case apply(recordingID: UUID)
+        /// Tags on a saved voice (V11, `voice-tags.md`).
+        case applyVoice(profileID: UUID)
         case manage
     }
 
@@ -30,6 +33,7 @@ struct TagPicker: View {
     @Environment(Router.self) private var router
     @Query private var allTags: [Tag]
     @Query private var recordings: [Recording]
+    @Query private var profiles: [VoiceProfile]
 
     @State private var query = ""
     @FocusState private var fieldFocused: Bool
@@ -66,15 +70,34 @@ struct TagPicker: View {
         return recordings.first { $0.id == recordingID && !GoneModels.isGone($0) }
     }
 
-    private var counts: [UUID: Int] { LibraryQuery.tagCounts(recordings) }
+    private var profileID: UUID? {
+        if case .applyVoice(let id) = mode { return id }
+        return nil
+    }
+
+    private var profile: VoiceProfile? {
+        guard let profileID else { return nil }
+        return profiles.first { $0.id == profileID && !GoneModels.isGone($0) }
+    }
+
+    /// Apply mode, for a recording or a saved voice: rows toggle, and "Create “X”" also applies the new tag.
+    private var applies: Bool { recordingID != nil || profileID != nil }
+
+    /// The rows' counts: voices in voice mode, else recordings.
+    private var counts: [UUID: Int] { profileID != nil ? voiceCounts : recordingCounts }
+    private var recordingCounts: [UUID: Int] { LibraryQuery.tagCounts(recordings) }
+    private var voiceCounts: [UUID: Int] { VoiceTagGrouping.counts(profiles.filter { !GoneModels.isGone($0) }) }
+
+    /// The tags the recording or voice carried when the picker opened.
+    private var openingTags: Set<UUID> { recording?.tagIDSet ?? profile?.tagIDSet ?? [] }
 
     private var model: TagPickerModel {
         let counts = counts
-        let ordered = appliedOrder ?? recording.map(\.tagIDSet) ?? []
+        let ordered = appliedOrder ?? openingTags
         let options = allTags.filter { !GoneModels.isGone($0) }.map {
             TagOption($0, count: counts[$0.id] ?? 0, isApplied: ordered.contains($0.id))
         }
-        return TagPickerModel(options: options, query: query, mode: recordingID == nil ? .manage : .apply)
+        return TagPickerModel(options: options, query: query, mode: applies ? .apply : .manage)
     }
 
     /// What the list shows, top to bottom: the create row (when the name is new), then the tags.
@@ -86,9 +109,9 @@ struct TagPicker: View {
         return rows
     }
 
-    private func isApplied(_ id: UUID) -> Bool { recording?.hasTag(id) ?? false }
+    private func isApplied(_ id: UUID) -> Bool { recording?.hasTag(id) ?? profile?.hasTag(id) ?? false }
 
-    private var title: String { recordingID == nil ? TagCopy.manageTitle : TagCopy.title }
+    private var title: String { applies ? TagCopy.title : TagCopy.manageTitle }
 
     /// The tags that share recordings with someone (their rows show the shared glyph), read once per redraw.
     private var sharedTagIDs: Set<UUID> {
@@ -97,7 +120,7 @@ struct TagPicker: View {
     }
 
     /// Manage mode offers Share… while a share transport exists.
-    private var offersShare: Bool { recordingID == nil && env.sync?.sharing != nil }
+    private var offersShare: Bool { !applies && env.sync?.sharing != nil }
 
     // MARK: Body
 
@@ -112,7 +135,7 @@ struct TagPicker: View {
                 #endif
             }
             .onAppear {
-                if appliedOrder == nil { appliedOrder = recording?.tagIDSet ?? [] }
+                if appliedOrder == nil { appliedOrder = openingTags }
             }
             .task {
                 #if os(macOS)
@@ -137,6 +160,10 @@ struct TagPicker: View {
             .onChange(of: recordings.map(\.id)) { _, ids in
                 if let recordingID, !ids.contains(recordingID) { dismiss() }
             }
+            // A voice forgotten or merged away (here or by sync) closes the picker too.
+            .onChange(of: profiles.map(\.id)) { _, ids in
+                if let profileID, !ids.contains(profileID) { dismiss() }
+            }
             .sensoryFeedback(.selection, trigger: feedback)
             .alert(TagCopy.renameTitle, isPresented: present($renaming)) {
                 TextField(TagCopy.nameLabel, text: $renameText)
@@ -158,7 +185,8 @@ struct TagPicker: View {
             } message: {
                 // A merge moves the losing tag's shares (the core keeps the higher level): said when it has any.
                 Text(merging.map {
-                    TagCopy.mergeMessage(from: $0.fromName, into: $0.intoName)
+                    TagCopy.mergeMessage(from: $0.fromName, into: $0.intoName,
+                                         includesVoices: (voiceCounts[$0.id] ?? 0) > 0)
                         + SharingAsks.mergeSuffix(env, loser: $0.id, into: $0.intoID, loserTitle: TagName.split($0.fromName).title)
                 } ?? "")
             }
@@ -168,7 +196,7 @@ struct TagPicker: View {
                 Button(TagCopy.cancel, role: .cancel) { deleting = nil }
             } message: {
                 Text(deleting.map {
-                    TagCopy.deleteMessage(count: $0.count, syncOn: env.settings.syncEnabled)
+                    TagCopy.deleteMessage(count: $0.count, voiceCount: $0.voiceCount, syncOn: env.settings.syncEnabled)
                         + SharingAsks.deleteTagSuffix(env, tagID: $0.id)
                 } ?? "")
             }
@@ -319,7 +347,7 @@ struct TagPicker: View {
         case .option(let option, _):
             TagCopy.highlightAnnouncement(TagOption(id: option.id, name: option.name, count: option.count,
                                                     isApplied: isApplied(option.id), createdAt: option.createdAt),
-                                          applies: recordingID != nil)
+                                          applies: applies, countsVoices: profileID != nil)
         }
     }
 
@@ -366,7 +394,7 @@ struct TagPicker: View {
     @ViewBuilder private func optionRow(_ option: TagOption, index i: Int, highlighted: Bool, shared: Bool) -> some View {
         let applied = isApplied(option.id)
         let label = HStack(spacing: 8) {
-            if recordingID != nil {
+            if applies {
                 Image(systemName: "checkmark")
                     .font(DS.Typo.listMeta.weight(.semibold))
                     .foregroundStyle(DS.Colour.ink)
@@ -508,7 +536,7 @@ struct TagPicker: View {
     @ViewBuilder private func optionRow(_ option: TagOption, index i: Int, shared: Bool) -> some View {
         let applied = isApplied(option.id)
         let label = HStack(spacing: 12) {
-            if recordingID != nil {
+            if applies {
                 Image(systemName: "checkmark")
                     .font(DS.Typo.rowTitle.weight(.semibold))
                     .foregroundStyle(DS.Colour.ink)
@@ -564,12 +592,13 @@ struct TagPicker: View {
     /// The row as a toggle (apply mode) or plain (manage mode), with Change emoji…, Rename… and Delete… in its
     /// context menu. Its emoji is a button of its own (the rest of the row toggles), so the row is not one Button.
     @ViewBuilder private func optionContainer(_ option: TagOption, index i: Int, label: some View, shared: Bool) -> some View {
-        let count = option.count == 1 ? "1 recording" : "\(option.count) recordings"
+        let count = profileID != nil ? VoiceTagCopy.count(option.count)
+            : option.count == 1 ? "1 recording" : "\(option.count) recordings"
         // A shared tag says so after its count ("2 recordings, shared"; `sharing-ui.md` "Markers").
         let countText = shared ? count + ", " + SharingCopy.sharedValue.lowercased() : count
         let name = option.title.isEmpty ? option.displayEmoji : option.title
         Group {
-            if recordingID != nil {
+            if applies {
                 label
                     .onTapGesture { toggle(option.id) }
                     .accessibilityElement(children: .ignore)
@@ -630,8 +659,9 @@ struct TagPicker: View {
     /// A tag row's emoji: a tap opens the emoji picker for that tag.
     private func emojiButton(_ option: TagOption, index i: Int, size: CGFloat) -> some View {
         Button { emojiTarget = .tag(option.id) } label: {
-            Text(option.displayEmoji)
+            TagGlyph(option.displayEmoji)
                 .font(.system(size: size * 0.82))
+                .foregroundStyle(DS.Colour.ink)
                 .frame(width: size + 4, height: size + 4)
                 .contentShape(Rectangle())
         }
@@ -643,7 +673,7 @@ struct TagPicker: View {
     private func createEmojiButton(_ name: String, size: CGFloat) -> some View {
         let emoji = createRowEmoji(name)
         return Button { emojiTarget = .create } label: {
-            Text(emoji).font(.system(size: size * 0.82))
+            TagGlyph(emoji).font(.system(size: size * 0.82)).foregroundStyle(DS.Colour.ink)
             .frame(width: size + 4, height: size + 4)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
             .contentShape(Rectangle())
@@ -727,21 +757,24 @@ struct TagPicker: View {
         let model = model
         if let name = model.createName {
             create(name)
-        } else if recordingID != nil, let exact = model.exactMatch {
+        } else if applies, let exact = model.exactMatch {
             toggle(exact.id)
             fieldFocused = true
         }
         // Return on an empty field puts the keyboard away (iPhone).
     }
 
-    /// "Create “X”": in apply mode the new tag goes on the recording at once (the store returns the existing tag when
-    /// the name was taken meanwhile). The field clears and keeps the focus for the next name.
+    /// "Create “X”": in apply mode the new tag goes on the recording or voice at once (the store returns the existing
+    /// tag when the name was taken meanwhile). The field clears and keeps the focus for the next name.
     private func create(_ name: String) {
         let title = TagName.split(name).title
         let emoji = createRowEmoji(name)
         do {
             if let recordingID {
                 let id = try env.store.addTag(named: title, emoji: emoji, toRecording: recordingID)
+                appliedOrder = (appliedOrder ?? []).union([id])
+            } else if let profileID {
+                let id = try env.store.addTag(named: title, emoji: emoji, toVoice: profileID)
                 appliedOrder = (appliedOrder ?? []).union([id])
             } else {
                 _ = try env.store.createTag(name: title, emoji: emoji)
@@ -758,6 +791,7 @@ struct TagPicker: View {
 
     /// Applies or removes the tag at once; with a query typed, the field clears so the next name can be typed.
     private func toggle(_ id: UUID) {
+        if profileID != nil { toggleOnVoice(id); return }
         guard let recordingID, let recording else { return }
         // Taking off a tag that shares the recording with someone asks first (`sharing-ui.md`).
         if isApplied(id) {
@@ -777,6 +811,23 @@ struct TagPicker: View {
                 try env.store.removeTag(id, fromRecording: recordingID)
             } else {
                 try env.store.addTag(id, toRecording: recordingID)
+            }
+            feedback += 1
+            if !query.isEmpty { query = "" }
+        } catch {
+            errorMessage = LibraryErrors.message(for: error)
+        }
+    }
+
+    /// Voice mode: applies or removes the tag at once. Nothing is shared through a voice's tags, so a removal never
+    /// asks.
+    private func toggleOnVoice(_ id: UUID) {
+        guard let profileID, profile != nil else { return }
+        do {
+            if isApplied(id) {
+                try env.store.removeTag(id, fromVoice: profileID)
+            } else {
+                try env.store.addTag(id, toVoice: profileID)
             }
             feedback += 1
             if !query.isEmpty { query = "" }
@@ -823,7 +874,8 @@ struct TagPicker: View {
     }
 
     private func askDelete(_ option: TagOption) {
-        deleting = TagDeletion(id: option.id, name: option.name, count: counts[option.id] ?? 0)
+        deleting = TagDeletion(id: option.id, name: option.name, count: recordingCounts[option.id] ?? 0,
+                               voiceCount: voiceCounts[option.id] ?? 0)
     }
 
     /// Deletes the tag; its recordings stay.
@@ -876,7 +928,10 @@ private struct TagMerge: Equatable {
 private struct TagDeletion: Equatable {
     let id: UUID
     let name: String
+    /// Recordings that carry it.
     let count: Int
+    /// Saved voices that carry it (V11).
+    let voiceCount: Int
 }
 
 #if os(macOS)
