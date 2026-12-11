@@ -54,7 +54,15 @@ import TranscribeMCPHost
         let options = ClaudeAccessOptions()
         #endif
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        let claude = ClaudeAccess(container: env.container, root: env.paths.root, serverVersion: version, options: options,
+        // What others share with this account, read where it is, for the pair the app is showing.
+        var shared: SharedRecordingsSource?
+        if let sharingStore = env.sharingStore, let sharedWithMe = env.sharedWithMe {
+            shared = SharedRecordingsSource(container: sharingStore.context.container) { [weak sharedWithMe] in
+                await sharedWithMe?.scope
+            }
+        }
+        let claude = ClaudeAccess(container: env.container, shared: shared, root: env.paths.root, serverVersion: version,
+            options: options,
             otherCopyRunning: {
                 NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
                     .contains { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }

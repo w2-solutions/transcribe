@@ -114,8 +114,8 @@ public final class TranscriptChat {
     /// A shared copy's chat (`sharing-ui.md` "The shared transcript"): only stored values are read here
     /// (`ChatTranscript.source(sharedCopyKey:…)`), the lines and index are built off the main actor when it first
     /// prepares, exactly as for a stored recording, and it holds the summary jobs the same way while it prepares and
-    /// answers (F1: `chatStarted()` / `chatEnded()`). `provider` is always the on-device one (another person's
-    /// transcript never leaves the device); `summary` is the one shown first (the recipient's own, else the sender's).
+    /// answers (F1: `chatStarted()` / `chatEnded()`). `provider` is always the on-device one (no other model gets
+    /// another person's transcript; only Claude access reads it besides); `summary` is the one shown first (the recipient's own, else the sender's).
     public convenience init(shared source: ChatTranscript.Source, turns: [Turn], summary: RecordingSummary?,
                             provider: any LanguageProviding, jobs: SummaryJobs?) {
         self.init(input: .source(source), hasText: ChatTranscript.hasText(turns.lazy.map(\.text)), summary: summary,

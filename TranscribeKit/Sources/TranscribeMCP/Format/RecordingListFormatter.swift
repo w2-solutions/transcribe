@@ -60,6 +60,9 @@ enum RecordingListFormatter {
     /// left out (no tags, no field).
     static func recordedFields(_ r: MCPRecordingSummary, timeZone: TimeZone, tagLimit: Int) -> [String] {
         var fields = [MCPTime.iso(r.createdAt, timeZone: timeZone), "length \(MCPTime.length(r.duration))"]
+        if let sender = r.sharedBy {
+            fields.append("shared by \(shortName(sender))" + (r.summaryOnly ? " (summary only)" : ""))
+        }
         if let device = r.device { fields.append("on \(device)") }
         if let tags = tagsField(r.tags, limit: tagLimit) { fields.append(tags) }
         if let language = r.language { fields.append("language: \(language)") }
