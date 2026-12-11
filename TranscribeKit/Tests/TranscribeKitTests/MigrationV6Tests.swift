@@ -31,7 +31,7 @@ struct MigrationV6Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The frozen V6 schema's entity hashes (the current schema's are `MigrationV10Tests.v10VersionHashes()`).
+    /// The frozen V6 schema's entity hashes (the current schema's are `MigrationV11Tests.v11VersionHashes()`).
     static func v6VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV6.self))
     }
@@ -80,7 +80,7 @@ struct MigrationV6Tests {
         }
 
         // The store on disk is now a store of the current schema, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -118,7 +118,7 @@ struct MigrationV6Tests {
         let (root, storeURL, _) = try copyV5Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         // The frozen V6 schema against the frozen V5 schema.
         let hashes = try Self.v6VersionHashes()
         let v5 = try V5FixtureWriter.v5VersionHashes()
@@ -261,7 +261,7 @@ struct MigrationV6Tests {
             let a = try #require(all.first { $0.id == V4FixtureWriter.ID.recordingA })
             #expect(a.tags.map(\.name) == ["Work"])
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
     }
 
     @Test func v3ToV6ReadsFoldersAsTags() throws {
@@ -277,7 +277,7 @@ struct MigrationV6Tests {
                 #expect(all.first { $0.id == row.id }?.tags.map(\.id) == [row.folderID!])
             }
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
     }
 
     // MARK: Backup and marker

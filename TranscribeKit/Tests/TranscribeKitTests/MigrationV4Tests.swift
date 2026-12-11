@@ -80,7 +80,7 @@ struct MigrationV4Tests {
         }
 
         // The store on disk is now a store of the current schema, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         let again = try Self.manifest(reopened.mainContext)
         #expect(again.syncRecords == expected.syncRecords && again.samples == expected.samples)
@@ -135,7 +135,7 @@ struct MigrationV4Tests {
         let (root, storeURL, _) = try copyV3Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         // The frozen V4 schema against the frozen V3 schema.
         let hashes = try Self.v4VersionHashes()
         let v3 = try V3FixtureWriter.v3VersionHashes()
@@ -160,7 +160,7 @@ struct MigrationV4Tests {
             #expect(try context.fetch(FetchDescriptor<VoiceProfile>()).allSatisfy { $0.groupLabels.isEmpty })
             #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 0)
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
     }
 
     @Test func v1ToV4() throws {
@@ -175,7 +175,7 @@ struct MigrationV4Tests {
             #expect(try context.fetchCount(FetchDescriptor<VoiceGroupLabel>()) == 0)
             #expect(try context.fetch(FetchDescriptor<VoiceProfile>()).allSatisfy { $0.groupLabels.isEmpty })
         }
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
     }
 
     // MARK: Backup and marker
