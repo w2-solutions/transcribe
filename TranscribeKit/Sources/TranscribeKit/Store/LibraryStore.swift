@@ -1054,7 +1054,7 @@ public final class LibraryStore: LibraryStoring {
         copyGroupLabels(from: src, into: dst)
         try mergeNegatives(from: src, into: dst)
         // V11: the merged voice keeps both voices' tags.
-        if src.tagIDs != nil { writeVoiceTags(dst.tagIDSet.union(src.tagIDSet), to: dst) }
+        if src.tagIDs != nil { changeVoiceTags(of: dst, to: dst.tagIDSet.union(src.tagIDSet)) }
         if src.isMe { dst.isMe = true }
         dst.namedAt = max(dst.namedAt, src.namedAt)
         context.delete(src)

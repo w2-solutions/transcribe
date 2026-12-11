@@ -83,6 +83,16 @@ extension LibraryStore {
         return try? context.fetch(FetchDescriptor<SyncRecordState>(predicate: #Predicate { $0.recordName == name })).first
     }
 
+    /// A tag delete arrived from another device. When an older tag of the same name is here, that device merged the two
+    /// (the same-name repair; in a fetch the survivor is applied before the delete), so voices move onto it, as `retag`
+    /// does. A build before V11 merges recordings only and never sends a voice's new list. Does not save.
+    func settleVoiceTags(ofRemovedTag tag: Folder) throws {
+        guard let survivor = try sameNameSurvivor(of: tag) else { return }
+        for p in try voices(withTag: tag.id) {
+            writeVoiceTags(p.tagIDSet.subtracting([tag.id]).union([survivor.id]), to: p)
+        }
+    }
+
     /// Every saved voice that carries the tag. Does not save.
     func voices(withTag id: UUID) throws -> [VoiceProfile] {
         try context.fetch(FetchDescriptor<VoiceProfile>()).filter { $0.hasTag(id) }

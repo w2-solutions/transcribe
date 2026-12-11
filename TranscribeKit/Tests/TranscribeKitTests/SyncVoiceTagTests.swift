@@ -253,6 +253,43 @@ extension SyncSuites {
             expectConverged(t.devices)
         }
 
+        /// 0.7.0 merges two same-name tags with its recordings only. The device that gave a voice the losing tag moves
+        /// the voice to the survivor when the delete arrives, instead of dropping the tag. A is made to behave as
+        /// 0.7.0 by never receiving `tagIDs`.
+        @Test func aSameNameMergeByAnOlderBuildMovesVoicesToTheSurvivor() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            await t.a.transport.dropFields(["tagIDs"])
+            let older = try tags(["Clients"], on: t.a)[0]
+            let newer = try tags(["Clients"], on: t.b)[0]
+            try t.b.store.addTag(newer, toVoice: t.karan)
+            await t.b.sync.flushAndEnqueue()
+            try await t.b.transport.sendChanges()   // before B fetches A's tag
+            await t.a.sync.syncNow()
+            await t.settleBoth()
+            #expect(voice(t.b, t.karan)?.tagIDSet == [older])
+            #expect(try await server(t, t.karan).fields["tagIDs"] == wire([older]))
+        }
+
+        /// A voice forgotten on one device while another gives it its first tag stays forgotten: the forced create
+        /// that goes through is deleted again.
+        @Test func aFirstVoiceTagNeverBringsBackAForgottenVoice() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let work = try tags(["Work"], on: t.a)[0]
+            await t.settleBoth()
+            try t.a.store.forgetProfile(t.karan)
+            await t.a.sync.syncNow()
+            try t.b.store.addTag(work, toVoice: t.karan)
+            await t.b.sync.flushAndEnqueue()
+            try await t.b.transport.sendChanges()   // before B fetches the delete
+            #expect(voice(t.b, t.karan) == nil)
+            await t.settleBoth()
+            for d in t.devices { #expect(voice(d, t.karan) == nil, "\(d.name)") }
+            #expect(await t.cloud.record(account: Self.account, recordName: recordName(t.karan)) == nil)
+            expectConverged(t.devices)
+        }
+
         /// Merging two people on one device: the other device sees one voice carrying both people's tags.
         @Test func mergingTwoPeopleKeepsBothTagsEverywhere() async throws {
             let t = try await TwoDevices.make()

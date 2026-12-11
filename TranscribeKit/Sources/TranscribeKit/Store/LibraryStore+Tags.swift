@@ -273,6 +273,15 @@ extension LibraryStore {
         for p in try voices(withTag: id) { writeVoiceTags(p.tagIDSet.subtracting([id]), to: p) }
     }
 
+    /// The older live tag of the same name as `tag`, if there is one: what a same-name merge on another device kept.
+    /// Does not save.
+    func sameNameSurvivor(of tag: Folder) throws -> Folder? {
+        let id = tag.id, key = Folder.nameKey(tag.name)
+        return try tagIndex().values
+            .filter { $0.id != id && !$0.isDeleted && Folder.nameKey($0.name) == key && Folder.olderFirst($0, tag) }
+            .sorted(by: Folder.olderFirst).first
+    }
+
     /// Moves every recording from tag `loserID` to `survivor`, before the loser is deleted: a rename onto a taken name
     /// here, and sync's same-name repair (`InvariantRepair`), so both reach the same lists. An explicit list swaps the
     /// id (de-duplicated) and keeps the survivor as primary where the loser was; a recording whose tags were never

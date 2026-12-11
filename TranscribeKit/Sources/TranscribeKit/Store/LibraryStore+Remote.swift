@@ -520,6 +520,7 @@ extension LibraryStore {
             // Its share rules still here (V9) move to a same-name merge survivor or go with it, decided now
             // (`settleShareRules(ofRemovedTag:)`).
             try? settleShareRules(ofRemovedTag: f)
+            try? settleVoiceTags(ofRemovedTag: f)
             // A tag deleted elsewhere leaves every list here too (`removeTagEverywhere`), with a new primary inside
             // what is left; recordings are kept.
             if (try? removeTagEverywhere(f.id)) == nil {
