@@ -69,6 +69,20 @@ struct SettingsDefaultsTests {
         #expect(again.libraryGroupByTag && again.macAudioFallbackSeen && again.unnamedVoicesExpanded && again.autoCopy == .off)
     }
 
+    /// Tag icons (Settings → General) start on emoji, write nothing until chosen, and keep a choice; a value this
+    /// build does not know reads as emoji.
+    @Test func tagIconsDefaultToEmojiAndKeepAChoice() {
+        let defaults = Self.freshDefaults()
+        let s = AppSettings(defaults: defaults)
+        #expect(s.tagIconStyle == .emoji)
+        #expect(defaults.object(forKey: "settings.tagIcons") == nil, "reading the default writes nothing")
+        s.tagIconStyle = .symbols
+        #expect(defaults.string(forKey: "settings.tagIcons") == "symbols")
+        #expect(AppSettings(defaults: defaults).tagIconStyle == .symbols)
+        defaults.set("stickers", forKey: "settings.tagIcons")
+        #expect(AppSettings(defaults: defaults).tagIconStyle == .emoji)
+    }
+
     @Test func macAudioNeedsOKAfterAFallbackUntilExplained() {
         let s = AppSettings(defaults: Self.freshDefaults())
         #expect(!s.macAudioNeedsOK, "no fallback yet")
