@@ -61,8 +61,11 @@ import TranscribeFluid
         startWatching()
     }
 
+    /// The released app's bundle id: a copy under another one (a Debug preview copy) never counts it as a call either.
+    static let releasedBundleID = "ai.w2solutions.transcribe.mac"
+
     private func startWatching() {
-        let watch = CallWatch(ownBundleID: Bundle.main.bundleIdentifier)
+        let watch = CallWatch(ownBundleIDs: Set([Bundle.main.bundleIdentifier, Self.releasedBundleID].compactMap { $0 }))
         self.watch = watch
         Task { await watch.start() }
     }

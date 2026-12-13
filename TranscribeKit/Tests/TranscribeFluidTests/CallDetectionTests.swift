@@ -10,7 +10,7 @@ struct CallDetectionTests {
     static let ownPID: pid_t = 100
     static let ownBundleID = "ai.w2solutions.transcribe.mac"
 
-    func rule() -> CallRule { CallRule(ownPID: Self.ownPID, ownBundleID: Self.ownBundleID) }
+    func rule() -> CallRule { CallRule(ownPID: Self.ownPID, ownBundleIDs: [Self.ownBundleID]) }
 
     func process(_ pid: pid_t, _ bundleID: String?, input: Bool, output: Bool) -> AudioProcessState {
         AudioProcessState(pid: pid, bundleID: bundleID, runsInput: input, runsOutput: output)
@@ -69,6 +69,15 @@ struct CallDetectionTests {
         let events = run(&r, [(0, [own, otherCopy, byPID]), (10, [own, otherCopy, byPID]), (60, [own, otherCopy, byPID])])
         #expect(events.isEmpty)
         #expect(r.nextCheck == nil)
+    }
+
+    @Test func theInstalledAppNeverCountsBesideACopyUnderAnotherBundleID() {
+        // A Debug copy under its own bundle id runs beside the installed app, whose always-on listening and playback
+        // record and play at once.
+        var r = CallRule(ownPID: Self.ownPID, ownBundleIDs: ["ai.w2solutions.transcribe.mac.preview", Self.ownBundleID])
+        let installed = process(300, Self.ownBundleID, input: true, output: true)
+        let events = run(&r, [(0, [installed, zoom()]), (10, [installed, zoom()])])
+        #expect(events.map(\.1) == [.started(bundleID: "us.zoom.xos", pid: 200)])
     }
 
     @Test func aProcessThatQuitsDuringACallEndsAfterTheDwellUnderItsBundleID() {
