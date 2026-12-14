@@ -14,6 +14,11 @@ public enum RecordStartOrigin: Sendable, CaseIterable {
     case shortcut
     /// New Recording in the menu bar item.
     case menuBarItem
+    /// Record in the prompt that shows when another app on this Mac starts a call (`CallPromptRules`).
+    case callPrompt
+
+    /// Origins that work from any app and never bring Transcribe forward by themselves.
+    public var isBackground: Bool { self == .shortcut || self == .menuBarItem || self == .callPrompt }
 }
 
 /// What starting a recording does on the Mac (redesign §5.5). Pure.
@@ -27,12 +32,19 @@ public enum RecordStartPlan: Equatable, Sendable {
     case startMicrophoneFallback
 
     /// A source without Mac audio, or one already explained, starts. Otherwise the explainer shows first, except from
-    /// the shortcut or the menu bar item with another app in front, which never bring Transcribe forward: those record
-    /// the microphone instead.
+    /// a background origin (the shortcut, the menu bar item, the call prompt) with another app in front, which never
+    /// brings Transcribe forward: those record the microphone instead.
     public static func decide(source: CaptureSources, explained: Bool, origin: RecordStartOrigin,
                               appIsActive: Bool) -> RecordStartPlan {
         if !source.includesSystemAudio || explained { return .start(source) }
-        let background = origin == .shortcut || origin == .menuBarItem
-        return background && !appIsActive ? .startMicrophoneFallback : .explainFirst(source)
+        return origin.isBackground && !appIsActive ? .startMicrophoneFallback : .explainFirst(source)
+    }
+
+    /// What this plan records once it runs (the explainer's Continue for `explainFirst`).
+    public var sources: CaptureSources {
+        switch self {
+        case .start(let sources), .explainFirst(let sources): sources
+        case .startMicrophoneFallback: .microphone
+        }
     }
 }

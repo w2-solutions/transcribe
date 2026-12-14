@@ -31,8 +31,11 @@ import TranscribeMCPHost
     /// Sleep and wake, fast user switching, the other copy quitting and display changes, for always-on. Always-on
     /// itself arms at the end of `env.onLaunch()` below; another copy's check is `env.otherCopyRunning` (MacShortcuts).
     @State private var alwaysOnWatcher: MacAlwaysOnWatcher
-    /// Logs when another app starts or ends a call (detection only). Started from this init's task with the shortcuts.
+    /// Notices when another app starts or ends a call and hands it to the call prompt. Started from this init's task
+    /// with the shortcuts.
     @State private var callDetection: MacCallDetection
+    /// Asks whether to record a call another app starts (Settings → Recording → Ask to record calls).
+    @State private var callPrompt: MacCallPrompt
     @Environment(\.scenePhase) private var scenePhase
     @NSApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
 
@@ -107,7 +110,11 @@ import TranscribeMCPHost
         let alwaysOnWatcher = MacAlwaysOnWatcher(alwaysOn: env.alwaysOn, settings: env.settings)
         alwaysOnWatcher.start()
         _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
-        let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() })
+        let callPrompt = MacCallPrompt(env: env, starter: shortcuts.starter, dictation: dictation,
+                                       offScreen: env.config.fakeCall?.offScreen == true)
+        _callPrompt = State(initialValue: callPrompt)
+        let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() },
+                                             onEvent: { [callPrompt] event in callPrompt.handle(event) })
         _callDetection = State(initialValue: callDetection)
         // iCloud pushes sync whichever windows are open (a background launch may open none): a private-database push
         // syncs the library, a shared-database push fetches what others share, an unknown one does both.
@@ -127,6 +134,7 @@ import TranscribeMCPHost
             // registers shortcuts and binds Claude's ports without meeting it.
             await AppRelauncher.waitForPreviousCopy()
             shortcuts.start()
+            callPrompt.start()
             callDetection.start()
             await claude.start()
             // Launch does not wait for a window: a shortcut works with every window closed, and the seed of the smoke

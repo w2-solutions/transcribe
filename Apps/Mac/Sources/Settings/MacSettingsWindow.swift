@@ -78,9 +78,10 @@ struct MacSettingsWindow: View {
         }
     }
 
-    /// Default source and language, speakers, speech models, always-on.
+    /// Default source and language, asking to record calls, speakers, speech models, always-on.
     @ViewBuilder private var recording: some View {
         RecordingSourceSection().settingsSectionHeaderHidden()
+        CallPromptSettingsSection()
         SpeakersSettingsSection(includesLanguage: false) { showToast($0, systemImage: $1) }
         VStack(alignment: .leading, spacing: 0) {
             SectionHeader("Speech models").padding(.top, 14).padding(.bottom, 6)

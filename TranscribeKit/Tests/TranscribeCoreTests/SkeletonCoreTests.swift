@@ -183,6 +183,31 @@ struct LaunchConfigTests {
         }
     }
 
+    /// `TRANSCRIBE_CALL_PROMPT` (a call played out, test runs only) and `-callDetectionLive` (real detection in a fake
+    /// run). Both are DEBUG hooks; `swift test` builds DEBUG.
+    @Test func callPromptHooks() {
+        #expect(LaunchConfig.envCallPrompt == "TRANSCRIBE_CALL_PROMPT")
+        let teams = ["TRANSCRIBE_CALL_PROMPT": "com.microsoft.teams2"]
+        #expect(LaunchConfig(arguments: [], environment: teams).fakeCall == nil, "the real app never plays a call")
+        for args in [["-useFakeEngine"], ["-uiTesting"]] {
+            #expect(LaunchConfig(arguments: args, environment: teams).fakeCall
+                    == FakeCall(bundleID: "com.microsoft.teams2", after: 1, ends: nil, offScreen: false), "\(args)")
+        }
+        let full = LaunchConfig(arguments: ["-uiTesting"],
+                                environment: ["TRANSCRIBE_CALL_PROMPT": " us.zoom.xos , after:0, ENDS:8 ,offscreen,loud "])
+        #expect(full.fakeCall == FakeCall(bundleID: "us.zoom.xos", after: 0, ends: 8, offScreen: true))
+        let outOfRange = LaunchConfig(arguments: ["-uiTesting"],
+                                      environment: ["TRANSCRIBE_CALL_PROMPT": "us.zoom.xos,after:601,ends:0"])
+        #expect(outOfRange.fakeCall == FakeCall(bundleID: "us.zoom.xos", after: 1, ends: nil, offScreen: false))
+        for bad in ["", " ", ",ends:5", "two words"] {
+            #expect(LaunchConfig(arguments: ["-uiTesting"], environment: ["TRANSCRIBE_CALL_PROMPT": bad]).fakeCall == nil, "\(bad)")
+        }
+
+        #expect(LaunchConfig.argCallDetectionLive == "-callDetectionLive")
+        #expect(LaunchConfig(arguments: ["-useFakeEngine", "-callDetectionLive"], environment: [:]).callDetectionLive)
+        #expect(!LaunchConfig(arguments: ["-useFakeEngine"], environment: [:]).callDetectionLive)
+    }
+
     /// `TRANSCRIBE_COMPLETING_HOLD` (M14 review): whole seconds 1–30, read only with `-uiTesting`.
     @Test func completingHoldHook() {
         #expect(LaunchConfig.envCompletingHold == "TRANSCRIBE_COMPLETING_HOLD")

@@ -43,6 +43,7 @@ public final class AppSettings {
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
         static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
         static let autoSummaries = "settings.autoSummaries"
+        static let askToRecordCalls = "settings.askToRecordCalls"
         // The model list's per-Mac keys (`model-providers.md` §2.4): never synced, each behind `fakeKeyPrefix`.
         static let localServerAddresses = "settings.localServerAddresses"
         static let serverKinds = "settings.serverKinds"
@@ -53,7 +54,8 @@ public final class AppSettings {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Put before the four always-on keys, the summary switch and the model list's six keys: "fake." (`fakeKeyPrefix`)
+    /// Put before the four always-on keys, the summary switch, the call prompt's switch and the model list's six keys:
+    /// "fake." (`fakeKeyPrefix`)
     /// in plain fake-engine runs (not UI tests, which have a suite of their own), so a fake run's switches, choices,
     /// consent and Keep going never change the installed app's (a Debug Mac build shares this Mac's defaults with
     /// /Applications/Transcribe.app, while its buffer is in `Transcribe-Fake/`). Empty otherwise.
@@ -117,6 +119,14 @@ public final class AppSettings {
     /// default (`autoSummariesDefault`) is on, except in Debug builds with the real engine; the key is written only
     /// when the switch flips, so an absent key keeps reading the default. Turning it off never deletes a summary.
     public var autoSummaries: Bool { didSet { defaults.set(autoSummaries, forKey: fakeKeyPrefix + Key.autoSummaries) } }
+    /// "Ask to record calls" on this Mac (Settings → Recording): when another app starts a call, a prompt asks whether
+    /// to record it (`CallPromptRules`). Per Mac, never synced; the iPhone never reads it. Default
+    /// `defaultAskToRecordCalls`; the key is written only when the switch flips.
+    public var askToRecordCalls: Bool {
+        didSet { defaults.set(askToRecordCalls, forKey: fakeKeyPrefix + Key.askToRecordCalls) }
+    }
+    /// On, as the approved mock-up's Settings → Meetings showed it (decided 2026-12-14).
+    public static let defaultAskToRecordCalls = true
     /// Model server addresses the user added on this Mac (Settings → Summaries → Add a Server Address…, M3), beside the
     /// three standard ports Transcribe looks at by itself. Per Mac, never synced: an address never leaves the device.
     public var localServerAddresses: [String] {
@@ -251,6 +261,7 @@ public final class AppSettings {
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
+        askToRecordCalls = defaults.object(forKey: fakeKeyPrefix + Key.askToRecordCalls) as? Bool ?? Self.defaultAskToRecordCalls
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
         serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]

@@ -13,7 +13,7 @@ struct AudioProcessState: Equatable, Sendable {
 }
 
 /// A call starting or ending in one process (the bundle id it had when last read).
-enum CallEvent: Equatable, Sendable {
+public enum CallEvent: Equatable, Sendable {
     case started(bundleID: String?, pid: pid_t)
     case ended(bundleID: String?, pid: pid_t)
 }
@@ -109,9 +109,9 @@ struct CallRule {
     }
 }
 
-/// Watches Core Audio's client processes for calls (`CallRule`) and logs each start and end with the app's bundle id
-/// (category `callDetection`, notice, public). Detection only (2026-12-01): it shows nothing, offers nothing and
-/// changes no recording.
+/// Watches Core Audio's client processes for calls (`CallRule`), logs each start and end with the app's bundle id
+/// (category `callDetection`, notice, public) and hands each to `onEvent` (the Mac's call prompt, which asks whether to
+/// record). It changes no recording itself.
 ///
 /// It reads `kAudioHardwarePropertyProcessObjectList` and, per process, its pid, `kAudioProcessPropertyIsRunningInput`
 /// and `kAudioProcessPropertyIsRunningOutput` (and the bundle id of those running either). It reads on notices, not on a
@@ -136,6 +136,7 @@ public actor CallWatch {
     private let listenerQueue = DispatchQueue(label: "ai.w2solutions.transcribe.call-detection")
     private let origin = ContinuousClock.now
     private var rule: CallRule
+    private let onEvent: @Sendable (CallEvent) -> Void
     private var listeners: [Listener] = []
     /// The process objects watched, with the pid each had when its listeners were added (object ids are reused).
     private var watched: [AudioObjectID: pid_t] = [:]
@@ -149,10 +150,13 @@ public actor CallWatch {
         let block: AudioObjectPropertyListenerBlock
     }
 
-    /// - Parameter ownBundleIDs: Transcribe's bundle ids (this copy's and the installed app's), so another copy of it
-    ///   never counts either.
-    public init(ownBundleIDs: Set<String>) {
+    /// - Parameters:
+    ///   - ownBundleIDs: Transcribe's bundle ids (this copy's and the installed app's), so another copy of it never
+    ///     counts either.
+    ///   - onEvent: Every start and end, in the order the rule gives them, from the watcher's actor.
+    public init(ownBundleIDs: Set<String>, onEvent: @escaping @Sendable (CallEvent) -> Void) {
         rule = CallRule(ownPID: getpid(), ownBundleIDs: ownBundleIDs)
+        self.onEvent = onEvent
     }
 
     /// Starts watching for the life of the app. Calling it again does nothing.
@@ -191,6 +195,7 @@ public actor CallWatch {
             case .ended(let bundleID, let pid):
                 Self.log.notice("Call ended: \(bundleID ?? "unknown", privacy: .public) (pid \(pid, privacy: .public))")
             }
+            onEvent(event)
         }
         recheck?.cancel()
         recheck = nil
