@@ -53,7 +53,39 @@ struct CallPromptRulesTests {
         rules.callEnded(pid: 200, at: 300)
         rules.callStarted(pid: 200, bundleID: Self.teams, at: 300 + CallPromptRules.sameCallGap + 1)
         #expect(rules.prompt == prompt(200, Self.teams), "a call after a longer gap is a new call")
-        #expect(CallPromptRules.sameCallGap == 120)
+        #expect(CallPromptRules.sameCallGap == 30)
+    }
+
+    @Test func theNextMeetingInTheSameAppIsAskedAbout() throws {
+        // Teams keeps one process for every meeting: leaving one and joining the next a minute later is a new call.
+        var rules = Self.rules()
+        rules.callStarted(pid: 200, bundleID: Self.teams, at: 0)
+        rules.answer(try #require(rules.prompt))
+        rules.callEnded(pid: 200, at: 1_800)
+        rules.callStarted(pid: 200, bundleID: Self.teams, at: 1_860)
+        #expect(rules.prompt == prompt(200, Self.teams))
+    }
+
+    @Test func eachNewCallHasItsOwnNumberSoTheNameFieldStartsEmpty() {
+        // The same process gives an equal `Prompt` for its next call: the number is what tells the two apart.
+        var rules = Self.rules()
+        #expect(rules.promptCall == nil)
+        rules.callStarted(pid: 200, bundleID: Self.teams, at: 0)
+        let first = rules.promptCall
+        #expect(first != nil)
+        rules.callEnded(pid: 200, at: 10)
+        rules.callStarted(pid: 200, bundleID: Self.teams, at: 500)
+        #expect(rules.promptCall != nil && rules.promptCall != first)
+    }
+
+    @Test func choosingRecordAnswersEveryCallGoingOn() throws {
+        // Before the recorder says it is starting, or if the start stops at the explainer, no other call's prompt
+        // may come up in the chosen one's place.
+        var rules = Self.rules()
+        rules.callStarted(pid: 300, bundleID: Self.zoom, at: 0)
+        rules.callStarted(pid: 200, bundleID: Self.teams, at: 5)
+        rules.recordChosen(try #require(rules.prompt))
+        #expect(rules.prompt == nil)
     }
 
     @Test func anAnswerJustAfterTheCallEndedStillHolds() throws {
@@ -155,13 +187,13 @@ struct CallPromptCopyTests {
     }
 
     @Test func theLineSaysWhatTheRecordingWillHold() {
-        let both = "Records your microphone and the call. Let everyone know you're recording."
+        let both = "Records your microphone and Mac audio. Let everyone know you're recording."
         let microphone = "Records your microphone. Let everyone know you're recording."
         #expect(CallPromptCopy.body(.start(.both)) == both)
         #expect(CallPromptCopy.body(.explainFirst(.both)) == both)
         #expect(CallPromptCopy.body(.start(.microphone)) == microphone)
         #expect(CallPromptCopy.body(.startMicrophoneFallback) == microphone, "before Mac audio's one-time OK")
-        #expect(CallPromptCopy.body(.start(.macAudio)) == "Records the call. Let everyone know you're recording.")
+        #expect(CallPromptCopy.body(.start(.macAudio)) == "Records Mac audio. Let everyone know you're recording.")
     }
 
     @Test func everyOtherString() {
@@ -187,7 +219,7 @@ struct CallAppTests {
         ("com.tinyspeck.slackmacgap.helper", "com.tinyspeck.slackmacgap"),
         ("com.Google.Chrome.Helper", "com.Google.Chrome"),
         ("com.microsoft.teams2", "com.microsoft.teams2"),
-        // What a real Teams call reports (2026-12-15).
+        // What a real Teams call reports.
         ("com.microsoft.teams2.modulehost", "com.microsoft.teams2"),
         ("us.zoom.xos", "us.zoom.xos"),
         ("com.example.helperapp", "com.example.helperapp"),

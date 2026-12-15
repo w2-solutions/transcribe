@@ -80,6 +80,14 @@ struct CallDetectionTests {
         #expect(events.map(\.1) == [.started(bundleID: "us.zoom.xos", pid: 200)])
     }
 
+    @Test func theInstalledAppNeverCountsATestCopyOfItself() {
+        var r = rule()
+        let copy = process(300, Self.ownBundleID + ".preview", input: true, output: true)
+        let lookalike = process(400, Self.ownBundleID + "hine", input: true, output: true)
+        let events = run(&r, [(0, [copy, lookalike]), (10, [copy, lookalike])])
+        #expect(events.map(\.1) == [.started(bundleID: Self.ownBundleID + "hine", pid: 400)])
+    }
+
     @Test func aProcessThatQuitsDuringACallEndsAfterTheDwellUnderItsBundleID() {
         var r = rule()
         let events = run(&r, [(0, [zoom()]), (3, [zoom()]), (10, []), (14, []), (15, [])])

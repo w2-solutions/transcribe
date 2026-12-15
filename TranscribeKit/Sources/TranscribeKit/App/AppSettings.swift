@@ -92,7 +92,7 @@ public final class AppSettings {
     public static let defaultRecordingSource: CaptureSources = .both
     /// The Mac audio explainer sheet has been shown (and Continue chosen) once on this device.
     public var macAudioExplained: Bool { didSet { defaults.set(macAudioExplained, forKey: Key.macAudioExplained) } }   // default false
-    /// A shortcut or the menu bar item started a recording with another app in front before the explainer was
+    /// A shortcut, the menu bar item or the call prompt started a recording with another app in front before the explainer was
     /// answered, so it recorded the microphone only (`RecordStartPlan.startMicrophoneFallback`). Per device.
     public var macAudioFallbackSeen: Bool {
         didSet { defaults.set(macAudioFallbackSeen, forKey: Key.macAudioFallbackSeen) }

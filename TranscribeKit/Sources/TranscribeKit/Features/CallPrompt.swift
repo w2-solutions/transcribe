@@ -28,11 +28,13 @@ public struct CallPromptConditions: Equatable, Sendable {
 ///   starts during it, so a call that was recorded (or stopped being recorded) is never asked about afterwards.
 /// - The prompt goes when its call ends. The same process starting a call with the same bundle id within
 ///   `sameCallGap` of the end is the same call coming back (a mute that stops the call app's microphone for 5 s or
-///   more ends a call, and unmuting starts it again): it keeps its answer, so a dismissed call is not asked about again.
+///   more ends a call, and unmuting starts it again): it keeps its answer. The gap is short because one process can
+///   carry meeting after meeting (Teams' does): a muted call that comes back later is asked about again, which costs
+///   less than missing the next meeting.
 /// - Nothing records unless the user chooses Record: the rules only ever say what to ask.
 public struct CallPromptRules: Sendable {
     /// A call that starts again in the same process this soon after it ended is the same call.
-    public static let sameCallGap: TimeInterval = 120
+    public static let sameCallGap: TimeInterval = 30
 
     /// The call to ask about.
     public struct Prompt: Equatable, Sendable {
@@ -93,12 +95,21 @@ public struct CallPromptRules: Sendable {
         if ended[prompt.pid]?.bundleID == prompt.bundleID { ended[prompt.pid]?.answered = true }
     }
 
+    /// Record: the recording it starts answers every call going on, so they are answered at once.
+    public mutating func recordChosen(_ prompt: Prompt) {
+        answer(prompt)
+        answerAll()
+    }
+
     /// The call to ask about now, if any.
-    public var prompt: Prompt? {
+    public var prompt: Prompt? { asked.map { Prompt(pid: $0.key, bundleID: $0.value.bundleID) } }
+
+    /// Tells the call asked about from every other, an earlier one of the same process included.
+    public var promptCall: Int? { asked?.value.order }
+
+    private var asked: (key: Int32, value: Call)? {
         guard conditions.enabled, conditions.launched, !conditions.recording, !conditions.dictating else { return nil }
-        return calls.filter { !$0.value.answered }
-            .max { $0.value.order < $1.value.order }
-            .map { Prompt(pid: $0.key, bundleID: $0.value.bundleID) }
+        return calls.filter { !$0.value.answered }.max { $0.value.order < $1.value.order }
     }
 
     private mutating func answerAll() {
@@ -135,8 +146,8 @@ public enum CallPromptCopy {
     public static func body(_ plan: RecordStartPlan) -> String {
         let what = switch plan.sources {
         case .microphone: "Records your microphone."
-        case .macAudio: "Records the call."
-        default: "Records your microphone and the call."
+        case .macAudio: "Records Mac audio."
+        default: "Records your microphone and Mac audio."
         }
         return what + " Let everyone know you're recording."
     }
@@ -145,7 +156,7 @@ public enum CallPromptCopy {
 /// Which app a call's process stands for.
 public enum CallApp {
     /// The parts of a bundle id that mark a helper process: a browser's or an Electron app's ".helper", and Teams'
-    /// ".modulehost" (`com.microsoft.teams2.modulehost` carried both real Teams calls seen on 2026-12-15).
+    /// ".modulehost" (real Teams calls run in `com.microsoft.teams2.modulehost`).
     private static let helperParts: Set<String> = ["helper", "modulehost"]
 
     /// An app's audio may run in a helper whose bundle id is the app's with a helper part and more after it

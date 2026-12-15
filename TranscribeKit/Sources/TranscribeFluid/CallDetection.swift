@@ -105,7 +105,10 @@ struct CallRule {
     }
 
     private func isTranscribe(_ process: AudioProcessState) -> Bool {
-        process.pid == ownPID || process.bundleID.map(ownBundleIDs.contains) == true
+        guard process.pid != ownPID else { return true }
+        guard let id = process.bundleID else { return false }
+        // A test copy's id is one of ours with more after it (`…mac.preview`).
+        return ownBundleIDs.contains { id == $0 || id.hasPrefix($0 + ".") }
     }
 }
 

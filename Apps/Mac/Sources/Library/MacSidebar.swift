@@ -305,7 +305,7 @@ struct MacSidebar: View {
         .accessibilityIdentifier(AX.Mac.sidebarUpdate)
     }
 
-    /// "Mac audio needs a one-time OK": a shortcut or the menu bar item recorded the microphone only because Mac audio
+    /// "Mac audio needs a one-time OK": a shortcut, the menu bar item or the call prompt recorded the microphone only because Mac audio
     /// had not been explained yet. A click shows the explainer, which records nothing from here.
     private var macAudioNote: some View {
         Button { starter.explainWithoutRecording() } label: {

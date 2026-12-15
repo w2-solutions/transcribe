@@ -393,7 +393,7 @@ public enum DictationHUD {
                           tone: .record, seconds: 2.5)
     }
 
-    /// A shortcut or the menu bar item started a recording with another app in front before Mac audio was explained,
+    /// A shortcut, the menu bar item or the call prompt started a recording with another app in front before Mac audio was explained,
     /// so it records the microphone only; a click opens Transcribe, where the explainer can be answered.
     public static let recordingMicrophoneFallback = HUDMessage(symbol: "mic.fill", title: "Recording the microphone",
                                                                detail: "Open Transcribe once to add Mac audio.",

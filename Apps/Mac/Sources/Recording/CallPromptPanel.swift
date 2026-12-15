@@ -7,6 +7,8 @@ import TranscribeKit
 /// What the call prompt shows for one call.
 struct CallPromptContent: Equatable {
     let prompt: CallPromptRules.Prompt
+    /// `CallPromptRules.promptCall`: a new number is a new call, even from the same process.
+    let call: Int
     /// "Microsoft Teams is in a call" (`CallPromptCopy.title`).
     let title: String
     /// What Record captures (`CallPromptCopy.body`).
@@ -76,7 +78,7 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     @discardableResult
     func show(_ content: CallPromptContent) -> Bool {
         guard content != shown else { return false }
-        let isNewCall = content.prompt != shown?.prompt
+        let isNewCall = content.call != shown?.call
         shown = content
         let view = CallPromptView(content: content,
                                   onNotNow: { [weak self] in self?.onNotNow?(content.prompt) },
@@ -186,7 +188,7 @@ struct CallPromptView: View {
         .environment(\.controlActiveState, .key)
         .onExitCommand(perform: onNotNow)
         // A new call starts with an empty name; the same call keeps what was typed when its line changes.
-        .onChange(of: content.prompt) { name = "" }
+        .onChange(of: content.call) { name = "" }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.CallPrompt.panel)
     }

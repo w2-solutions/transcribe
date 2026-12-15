@@ -16,7 +16,7 @@ import TranscribeFluid
 @MainActor final class MacCallDetection {
     /// How long after another copy quit the check runs a second time.
     static let otherCopyRecheck: Duration = .seconds(1)
-    /// The pid a played-out call reports (never a real process's: the prompt only keys calls by it).
+    /// The pid a played-out call reports (the prompt only keys calls by it, and no real process is watched while a call is played out).
     static let fakeCallPID: pid_t = 99_999
 
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "callDetection")

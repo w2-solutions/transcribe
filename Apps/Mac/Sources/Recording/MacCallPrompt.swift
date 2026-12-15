@@ -78,13 +78,13 @@ import TranscribeKit
     }
 
     private func refresh() {
-        guard let prompt = rules.prompt else {
+        guard let prompt = rules.prompt, let call = rules.promptCall else {
             presenter.hide()
             return
         }
         let plan = RecordStartPlan.decide(source: env.recordingSource, explained: env.settings.macAudioExplained,
                                           origin: .callPrompt, appIsActive: NSApplication.shared.isActive)
-        let content = CallPromptContent(prompt: prompt,
+        let content = CallPromptContent(prompt: prompt, call: call,
                                         title: CallPromptCopy.title(appName: CallAppName.resolve(prompt.bundleID)),
                                         body: CallPromptCopy.body(plan))
         if presenter.show(content) {
@@ -101,7 +101,7 @@ import TranscribeKit
     /// The name typed in the prompt is never logged.
     private func record(_ prompt: CallPromptRules.Prompt, name: String) {
         Self.log.notice("Call prompt: Record for \(prompt.bundleID, privacy: .public)")
-        rules.answer(prompt)
+        rules.recordChosen(prompt)
         refresh()
         starter.start(origin: .callPrompt, title: name)
     }
