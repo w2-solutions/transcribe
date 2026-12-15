@@ -11,10 +11,22 @@ final class MacCallPromptTests: XCTestCase {
         return app
     }
 
+    /// A prompt that exists and can be queried can still lie past the screen's edge, where nobody sees it. Both frames
+    /// are in Core Graphics' coordinates (top left of the main display).
+    private func assertOnOneScreen(_ frame: CGRect, file: StaticString = #filePath, line: UInt = #line) {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(UInt32(ids.count), &ids, &count)
+        let screens = ids.prefix(Int(count)).map(CGDisplayBounds)
+        XCTAssertTrue(screens.contains { $0.contains(frame) }, "\(frame) is not wholly on one of \(screens)",
+                      file: file, line: line)
+    }
+
     @MainActor func testTheCallIsAskedAboutAndNotNowDismissesIt() {
         let app = launch("com.apple.FaceTime")
         Wait.label(app.waitFor(AX.CallPrompt.title), equals: "FaceTime is in a call")
         Wait.label(app.element(AX.CallPrompt.body), equals: "Records your microphone. Let everyone know you're recording.")
+        assertOnOneScreen(app.element(AX.CallPrompt.panel).frame)
         app.element(AX.CallPrompt.notNow).click()
         app.waitForGone(AX.CallPrompt.panel, timeout: 5)
         XCTAssertFalse(app.element(AX.CallPrompt.panel).waitForExistence(timeout: 4),

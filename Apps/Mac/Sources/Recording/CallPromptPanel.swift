@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import TranscribeDesign
 import TranscribeKit
@@ -57,6 +58,8 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     /// How much of an off-screen prompt stays on the main screen: `screencapture -l` cannot take a window wholly off it.
     static let offScreenSliver: CGFloat = 20
 
+    private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "callDetection")
+
     var onNotNow: ((CallPromptRules.Prompt) -> Void)?
     var onRecord: ((CallPromptRules.Prompt, String) -> Void)?
 
@@ -80,11 +83,13 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
                                   onRecord: { [weak self] name in self?.onRecord?(content.prompt, name) })
         let panel = self.panel ?? makePanel(view)
         host?.rootView = view
-        if let host {
-            host.layoutSubtreeIfNeeded()
-            place(panel, size: host.fittingSize)
-        }
+        // Measured apart from the panel's hosting view: with `sizingOptions` empty its `fittingSize` is zero, and a
+        // prompt placed as if it had no width lies past the screen's right edge but for `edgeInset`.
+        let size = NSHostingController(rootView: view)
+            .sizeThatFits(in: CGSize(width: Self.width, height: .greatestFiniteMagnitude))
+        place(panel, size: size)
         panel.orderFrontRegardless()
+        Self.log.notice("Call prompt: shown at \(NSStringFromRect(panel.frame), privacy: .public)")
         return isNewCall
     }
 
