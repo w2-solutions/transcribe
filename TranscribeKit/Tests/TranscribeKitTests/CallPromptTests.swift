@@ -187,6 +187,8 @@ struct CallAppTests {
         ("com.tinyspeck.slackmacgap.helper", "com.tinyspeck.slackmacgap"),
         ("com.Google.Chrome.Helper", "com.Google.Chrome"),
         ("com.microsoft.teams2", "com.microsoft.teams2"),
+        // What a real Teams call reports (2026-12-15).
+        ("com.microsoft.teams2.modulehost", "com.microsoft.teams2"),
         ("us.zoom.xos", "us.zoom.xos"),
         ("com.example.helperapp", "com.example.helperapp"),
         ("helper", "helper"),

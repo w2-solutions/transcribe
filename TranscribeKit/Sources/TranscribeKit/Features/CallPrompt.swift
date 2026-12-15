@@ -144,11 +144,15 @@ public enum CallPromptCopy {
 
 /// Which app a call's process stands for.
 public enum CallApp {
-    /// A browser's or an Electron app's audio runs in a helper whose bundle id is the app's with ".helper" and more
-    /// after it (`com.google.Chrome.helper.renderer`): the app's bundle id is what comes before. Any other id is its own.
+    /// The parts of a bundle id that mark a helper process: a browser's or an Electron app's ".helper", and Teams'
+    /// ".modulehost" (`com.microsoft.teams2.modulehost` carried both real Teams calls seen on 2026-12-15).
+    private static let helperParts: Set<String> = ["helper", "modulehost"]
+
+    /// An app's audio may run in a helper whose bundle id is the app's with a helper part and more after it
+    /// (`com.google.Chrome.helper.renderer`): the app's bundle id is what comes before. Any other id is its own.
     public static func appBundleID(_ bundleID: String) -> String {
         let parts = bundleID.split(separator: ".", omittingEmptySubsequences: false)
-        guard let helper = parts.indices.dropFirst().first(where: { parts[$0].lowercased() == "helper" }) else {
+        guard let helper = parts.indices.dropFirst().first(where: { helperParts.contains(parts[$0].lowercased()) }) else {
             return bundleID
         }
         return parts[..<helper].joined(separator: ".")
