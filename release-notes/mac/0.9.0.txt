@@ -1,0 +1,5 @@
+Ask to record calls. When another app on your Mac starts a call, Transcribe asks whether to record it, with a field for an optional meeting name. Nothing records unless you choose Record. The prompt is left out of screen sharing.
+
+Asks before stopping. When a call you're recording ends, Transcribe asks whether to stop the recording or keep going. It never stops by itself.
+
+Both are on by default. Turn them off in Settings → Recording → Calls → Ask to record calls.
