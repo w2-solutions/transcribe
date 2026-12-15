@@ -77,6 +77,22 @@ struct SettingsDefaultsTests {
         #expect(!s.macAudioNeedsOK, "answered")
     }
 
+    @Test func askToRecordCallsIsOnByDefaultAndAFakeRunKeepsItsOwn() {
+        let defaults = Self.freshDefaults()
+        let s = AppSettings(defaults: defaults)
+        #expect(s.askToRecordCalls && AppSettings.defaultAskToRecordCalls)
+        #expect(defaults.object(forKey: "settings.askToRecordCalls") == nil, "reading the default writes nothing")
+        s.askToRecordCalls = false
+        #expect(defaults.object(forKey: "settings.askToRecordCalls") as? Bool == false)
+        #expect(!AppSettings(defaults: defaults).askToRecordCalls)
+        let fake = AppSettings(defaults: defaults, fakeKeyPrefix: AppSettings.fakeKeyPrefix)
+        #expect(fake.askToRecordCalls, "a fake run never reads the installed app's switch")
+        fake.askToRecordCalls = false
+        fake.askToRecordCalls = true
+        #expect(defaults.object(forKey: "fake.settings.askToRecordCalls") as? Bool == true)
+        #expect(defaults.object(forKey: "settings.askToRecordCalls") as? Bool == false, "nor writes it")
+    }
+
     @Test func theIPhoneStillRecordsTheMicrophone() {
         let s = AppSettings(defaults: Self.freshDefaults())
         #expect(s.effectiveRecordingSource(systemAudioAvailable: false) == .microphone)

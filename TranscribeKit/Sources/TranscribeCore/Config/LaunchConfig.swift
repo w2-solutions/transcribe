@@ -187,6 +187,20 @@ public struct FakeLocalServer: Sendable, Equatable {
     public init(kind: ServerKind, models: [Model]) { self.kind = kind; self.models = models }
 }
 
+/// A call the Mac plays out instead of detecting one (`TRANSCRIBE_CALL_PROMPT`), so the call prompt can be seen and
+/// tested with no call: `<bundle id>[,after:<seconds>][,ends:<seconds>][,offscreen]`.
+public struct FakeCall: Sendable, Equatable {
+    /// The bundle id the call's process reports, such as `com.microsoft.teams2`.
+    public var bundleID: String
+    /// Seconds after launch the call starts (0 to 600; 1 when left out).
+    public var after: Int
+    /// Seconds after it starts that it ends (1 to 3,600); nil: it goes on.
+    public var ends: Int?
+    /// For screenshots: the prompt is put past the main screen's right edge with a 20 pt sliver left on it, and may be
+    /// taken by `screencapture -l`, so the Mac's own screen shows next to nothing.
+    public var offScreen: Bool
+}
+
 public struct LaunchConfig: Sendable, Equatable {
     public static let argUseFakeEngine = "-useFakeEngine"
     public static let argUITesting = "-uiTesting"
@@ -229,6 +243,13 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing | chat | listed (UI tests only)
     public static let envSharingWithdrawOne = "TRANSCRIBE_SHARING_WITHDRAW_ONE" // 1 (UI tests only)
     public static let envSharingLowerOne = "TRANSCRIBE_SHARING_LOWER_ONE" // 1 (UI tests only)
+    public static let envCallPrompt = "TRANSCRIBE_CALL_PROMPT"     // a `FakeCall` (fake engine and UI tests, DEBUG only)
+    /// DEBUG only: `-callDetectionLive` runs real call detection in a fake-engine run, so the call prompt can be tried on
+    /// a real call without the real library.
+    public static let argCallDetectionLive = "-callDetectionLive"
+    /// The seconds `TRANSCRIBE_CALL_PROMPT` accepts before its call starts, and before it ends.
+    public static let fakeCallAfterRange = 0...600
+    public static let fakeCallEndsRange = 1...3_600
     /// The fake model's context sizes `TRANSCRIBE_LLM_CONTEXT` accepts.
     public static let llmContextRange = 1_024...65_536
     /// DEBUG only: honour the always-on setting in a Debug build running the real engine.
@@ -360,6 +381,12 @@ public struct LaunchConfig: Sendable, Equatable {
     /// In place of the withdrawal, Sam lowers only A to the summary level (`TRANSCRIBE_SHARING_LOWER_ONE=1`; with
     /// `sharingWithdrawWhen=chat`, the chat of A is dropped while open). Read only with `-uiTesting`.
     public var sharingLowerOne = false
+    /// A call played out instead of detected (`TRANSCRIBE_CALL_PROMPT`, `FakeCall`), for the call prompt's UI tests and
+    /// screenshots. Read only with the fake engine or `-uiTesting`, in DEBUG builds; Release ignores it.
+    public var fakeCall: FakeCall?
+    /// `-callDetectionLive`: a fake-engine run watches for real calls (call detection is otherwise off in fake-engine
+    /// and UI-test runs). Read only in DEBUG builds; Release ignores it.
+    public var callDetectionLive: Bool
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
@@ -425,13 +452,40 @@ public struct LaunchConfig: Sendable, Equatable {
         } : nil
         alwaysOnDebug = arguments.contains(Self.argAlwaysOnDebug)
         alwaysOnSessionMode = Self.parseSessionMode(arguments)
+        fakeCall = testRun ? Self.parseFakeCall(environment[Self.envCallPrompt]) : nil
+        callDetectionLive = arguments.contains(Self.argCallDetectionLive)
         #else
         // A Release build has the real engine even with `-useFakeEngine`, so a condition fact or `otherCopy` would
         // only blind real always-on listening to Low Power Mode, heat or storage.
         alwaysOnFact = nil
         alwaysOnDebug = false
         alwaysOnSessionMode = nil
+        fakeCall = nil
+        callDetectionLive = false
         #endif
+    }
+
+    /// `TRANSCRIBE_CALL_PROMPT`: the bundle id first, then any of `after:<0-600>`, `ends:<1-3600>` and `offscreen`, comma
+    /// separated, spaces around each part ignored. nil without a bundle id (empty, or holding a space); an unknown part
+    /// or a number out of range is left out.
+    static func parseFakeCall(_ raw: String?) -> FakeCall? {
+        let parts = (raw ?? "").split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let bundleID = parts.first, !bundleID.isEmpty, !bundleID.contains(" ") else { return nil }
+        var call = FakeCall(bundleID: bundleID, after: 1, ends: nil, offScreen: false)
+        for part in parts.dropFirst() {
+            let value = part.lowercased()
+            if value == "offscreen" {
+                call.offScreen = true
+            } else if value.hasPrefix("after:"), let seconds = Int(value.dropFirst("after:".count)),
+                      fakeCallAfterRange.contains(seconds) {
+                call.after = seconds
+            } else if value.hasPrefix("ends:"), let seconds = Int(value.dropFirst("ends:".count)),
+                      fakeCallEndsRange.contains(seconds) {
+                call.ends = seconds
+            }
+        }
+        return call
     }
 
     /// "on,consent,buffer:20": a comma list, any order, spaces and case around each value ignored. Unknown values are

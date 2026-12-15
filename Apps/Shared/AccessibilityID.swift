@@ -887,6 +887,22 @@ enum AX {
         }
     }
 
+    /// The Mac's prompt when another app starts a call (`CallPromptView`).
+    enum CallPrompt {
+        static let panel = "callPrompt.panel"
+        static let title = "callPrompt.title"
+        static let body = "callPrompt.body"
+        static let name = "callPrompt.name"
+        static let notNow = "callPrompt.notNow"
+        static let record = "callPrompt.record"
+        /// When a recorded call ends.
+        static let keepRecording = "callPrompt.keepRecording"
+        static let stopRecording = "callPrompt.stopRecording"
+        /// Settings → Recording → Calls: "Ask to record calls" and its footnote.
+        static let setting = "settings.recording.askToRecordCalls"
+        static let footnote = "settings.recording.callsFootnote"
+    }
+
     /// The Mac app's own screens. Recording rows on the Mac reuse `Library.card(i)`.
     enum Mac {
         static let main = "screen.mac.main"

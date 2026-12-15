@@ -62,7 +62,7 @@ public enum RecordingSourceCopy {
     public static let explainerMicrophoneOnly = "Microphone Only"
     public static let explainerCancel = "Cancel"
 
-    /// The sidebar notice after a shortcut or the menu bar item recorded the microphone only because Mac audio had not
+    /// The sidebar notice after a shortcut, the menu bar item or the call prompt recorded the microphone only because Mac audio had not
     /// been explained yet (`AppSettings.macAudioNeedsOK`).
     public static let needsOKNotice = "Mac audio needs a one-time OK"
     public static let needsOKHelp = "Click to allow Mac audio in new recordings."

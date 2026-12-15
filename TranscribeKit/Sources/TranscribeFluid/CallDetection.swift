@@ -13,7 +13,7 @@ struct AudioProcessState: Equatable, Sendable {
 }
 
 /// A call starting or ending in one process (the bundle id it had when last read).
-enum CallEvent: Equatable, Sendable {
+public enum CallEvent: Equatable, Sendable {
     case started(bundleID: String?, pid: pid_t)
     case ended(bundleID: String?, pid: pid_t)
 }
@@ -21,8 +21,8 @@ enum CallEvent: Equatable, Sendable {
 /// When another app on this Mac is in a call (detection only, 2026-12-01; pure, `CallDetectionTests`). A call is one
 /// process that records and plays at once: it starts once that process has run input and output IO together for
 /// `startDwell`, and ends once its input has been stopped (or the process gone) for `endDwell`. Transcribe never counts,
-/// by pid or by bundle id (its always-on listening and dictation hold the microphone, and a second copy may run).
-/// Each process is judged on its own.
+/// by pid or by any of its bundle ids (its always-on listening and dictation hold the microphone, and a second copy may
+/// run, under this copy's bundle id or the installed app's). Each process is judged on its own.
 ///
 /// Limits, not solved: a voice memo or video editor that records while it plays, a screen recorder with the
 /// microphone on, another dictation tool with sound, and system daemons that hold the microphone (corespeechd for
@@ -38,7 +38,8 @@ struct CallRule {
     static let inCallRecheck: TimeInterval = 5
 
     let ownPID: pid_t
-    let ownBundleID: String?
+    /// Transcribe's bundle ids: this copy's, and the installed app's when this copy runs under another.
+    let ownBundleIDs: Set<String>
 
     /// A process with something pending: a dwell running, or a call.
     private struct Tracked {
@@ -52,9 +53,9 @@ struct CallRule {
     private var tracked: [pid_t: Tracked] = [:]
     private var lastObserved: TimeInterval?
 
-    init(ownPID: pid_t, ownBundleID: String?) {
+    init(ownPID: pid_t, ownBundleIDs: Set<String>) {
         self.ownPID = ownPID
-        self.ownBundleID = ownBundleID
+        self.ownBundleIDs = ownBundleIDs
     }
 
     /// Takes a snapshot of every audio process at `now` (seconds on a monotonic clock) and returns what started or
@@ -104,13 +105,16 @@ struct CallRule {
     }
 
     private func isTranscribe(_ process: AudioProcessState) -> Bool {
-        process.pid == ownPID || (ownBundleID != nil && process.bundleID == ownBundleID)
+        guard process.pid != ownPID else { return true }
+        guard let id = process.bundleID else { return false }
+        // A test copy's id is one of ours with more after it (`…mac.preview`).
+        return ownBundleIDs.contains { id == $0 || id.hasPrefix($0 + ".") }
     }
 }
 
-/// Watches Core Audio's client processes for calls (`CallRule`) and logs each start and end with the app's bundle id
-/// (category `callDetection`, notice, public). Detection only (2026-12-01): it shows nothing, offers nothing and
-/// changes no recording.
+/// Watches Core Audio's client processes for calls (`CallRule`), logs each start and end with the app's bundle id
+/// (category `callDetection`, notice, public) and hands each to `onEvent` (the Mac's call prompt, which asks whether to
+/// record). It changes no recording itself.
 ///
 /// It reads `kAudioHardwarePropertyProcessObjectList` and, per process, its pid, `kAudioProcessPropertyIsRunningInput`
 /// and `kAudioProcessPropertyIsRunningOutput` (and the bundle id of those running either). It reads on notices, not on a
@@ -135,6 +139,7 @@ public actor CallWatch {
     private let listenerQueue = DispatchQueue(label: "ai.w2solutions.transcribe.call-detection")
     private let origin = ContinuousClock.now
     private var rule: CallRule
+    private let onEvent: @Sendable (CallEvent) -> Void
     private var listeners: [Listener] = []
     /// The process objects watched, with the pid each had when its listeners were added (object ids are reused).
     private var watched: [AudioObjectID: pid_t] = [:]
@@ -148,9 +153,13 @@ public actor CallWatch {
         let block: AudioObjectPropertyListenerBlock
     }
 
-    /// - Parameter ownBundleID: Transcribe's bundle id, so a second copy of it never counts either.
-    public init(ownBundleID: String?) {
-        rule = CallRule(ownPID: getpid(), ownBundleID: ownBundleID)
+    /// - Parameters:
+    ///   - ownBundleIDs: Transcribe's bundle ids (this copy's and the installed app's), so another copy of it never
+    ///     counts either.
+    ///   - onEvent: Every start and end, in the order the rule gives them, from the watcher's actor.
+    public init(ownBundleIDs: Set<String>, onEvent: @escaping @Sendable (CallEvent) -> Void) {
+        rule = CallRule(ownPID: getpid(), ownBundleIDs: ownBundleIDs)
+        self.onEvent = onEvent
     }
 
     /// Starts watching for the life of the app. Calling it again does nothing.
@@ -189,6 +198,7 @@ public actor CallWatch {
             case .ended(let bundleID, let pid):
                 Self.log.notice("Call ended: \(bundleID ?? "unknown", privacy: .public) (pid \(pid, privacy: .public))")
             }
+            onEvent(event)
         }
         recheck?.cancel()
         recheck = nil

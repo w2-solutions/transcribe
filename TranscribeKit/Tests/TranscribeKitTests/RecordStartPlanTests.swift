@@ -12,7 +12,7 @@ struct RecordStartPlanTests {
     static func expected(_ source: CaptureSources, explained: Bool, origin: RecordStartOrigin,
                          active: Bool) -> RecordStartPlan {
         if source == .microphone || explained { return .start(source) }
-        if (origin == .shortcut || origin == .menuBarItem) && !active { return .startMicrophoneFallback }
+        if [.shortcut, .menuBarItem, .callPrompt].contains(origin) && !active { return .startMicrophoneFallback }
         return .explainFirst(source)
     }
 
@@ -39,8 +39,8 @@ struct RecordStartPlanTests {
         }
     }
 
-    @Test func shortcutOrMenuBarItemInTheBackgroundFallsBackToTheMicrophone() {
-        for origin in [RecordStartOrigin.shortcut, .menuBarItem] {
+    @Test func shortcutMenuBarItemOrCallPromptInTheBackgroundFallsBackToTheMicrophone() {
+        for origin in [RecordStartOrigin.shortcut, .menuBarItem, .callPrompt] {
             #expect(RecordStartPlan.decide(source: .both, explained: false, origin: origin, appIsActive: false)
                     == .startMicrophoneFallback)
             #expect(RecordStartPlan.decide(source: .macAudio, explained: false, origin: origin, appIsActive: false)
@@ -49,6 +49,16 @@ struct RecordStartPlanTests {
             #expect(RecordStartPlan.decide(source: .both, explained: false, origin: origin, appIsActive: true)
                     == .explainFirst(.both))
         }
+    }
+
+    @Test func onlyTheOriginsThatWorkFromAnyAppAreBackground() {
+        #expect(RecordStartOrigin.allCases.filter(\.isBackground) == [.shortcut, .menuBarItem, .callPrompt])
+    }
+
+    @Test func eachPlanSaysWhatItRecords() {
+        #expect(RecordStartPlan.start(.both).sources == .both)
+        #expect(RecordStartPlan.explainFirst(.macAudio).sources == .macAudio)
+        #expect(RecordStartPlan.startMicrophoneFallback.sources == .microphone)
     }
 
     @Test func anyOtherOriginExplainsFirst() {

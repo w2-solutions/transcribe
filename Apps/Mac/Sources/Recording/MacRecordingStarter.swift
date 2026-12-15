@@ -1,19 +1,24 @@
 import AppKit
 import Observation
+import os
 import TranscribeCore
 import TranscribeKit
 
 /// One starter for every way of starting a recording on the Mac (redesign §3.5.3): the toolbar record control and its
 /// menu, ⌘N and File → Record From, the empty list, the `recording` launch route, the "Start or stop a recording"
-/// shortcut and the menu bar item. It asks the pure `RecordStartPlan` what to do with this Mac's source:
+/// shortcut, the menu bar item and the call prompt's Record. It asks the pure `RecordStartPlan` what to do with this
+/// Mac's source:
 ///
 /// - `.start`: records; with Transcribe in front (or from inside the app) the Recording window shows, otherwise the HUD
 ///   says what started (the shortcut names its key, the menu bar item does not).
 /// - `.explainFirst`: the main window shows the Mac audio explainer (`explainer`), which then records, records the
 ///   microphone (Microphone Only) or records nothing (Cancel).
-/// - `.startMicrophoneFallback`: the shortcut or the menu bar item with another app in front before the explainer was
-///   answered. Records the microphone only, never brings Transcribe forward, leaves the setting alone and remembers
-///   the fallback, so the sidebar asks for the one-time OK (`AppSettings.macAudioNeedsOK`).
+/// - `.startMicrophoneFallback`: the shortcut, the menu bar item or the call prompt with another app in front before the
+///   explainer was answered. Records the microphone only, never brings Transcribe forward, leaves the setting alone and
+///   remembers the fallback, so the sidebar asks for the one-time OK (`AppSettings.macAudioNeedsOK`).
+///
+/// A start may carry a title typed before the recording existed (the call prompt's meeting name): it is given to the
+/// recording as soon as the recording starts.
 ///
 /// A denied microphone and a dictation in progress behave as before: in the app, the microphone sheet or "Can't
 /// record"; from another app, the HUD.
@@ -21,8 +26,9 @@ import TranscribeKit
 final class MacRecordingStarter {
     /// What the explainer sheet does with its buttons.
     enum ExplainerMode: Equatable {
-        /// Before a recording: Continue records `sources`, Microphone Only records the microphone, Cancel nothing.
-        case record(CaptureSources, origin: RecordStartOrigin)
+        /// Before a recording: Continue records `sources`, Microphone Only records the microphone, Cancel nothing. Either
+        /// recording gets `title` when one was typed.
+        case record(CaptureSources, origin: RecordStartOrigin, title: String? = nil)
         /// From the sidebar's "Mac audio needs a one-time OK": the same choices, recording nothing.
         case saveOnly
     }
@@ -53,6 +59,7 @@ final class MacRecordingStarter {
     @ObservationIgnored private let dictation: DictationController
     @ObservationIgnored private let hud: HUDPresenter
     @ObservationIgnored private let shortcutSettings: ShortcutSettings
+    private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "recording")
     /// A start is on its way: the recorder only reports `.starting` once its task runs, so a second request in between
     /// must not start another.
     private(set) var isStarting = false
@@ -68,9 +75,10 @@ final class MacRecordingStarter {
 
     // MARK: Starting
 
-    /// Starts a recording with this Mac's source, from `origin`. While a recording runs, an in-app origin brings the
-    /// Recording window to the front instead (the shortcut and the menu bar item stop it through `MeetingShortcut`).
-    func start(origin: RecordStartOrigin) {
+    /// Starts a recording with this Mac's source, from `origin`, titled `title` when one was typed. While a recording
+    /// runs, an in-app origin brings the Recording window to the front instead (the shortcut and the menu bar item stop
+    /// it through `MeetingShortcut`).
+    func start(origin: RecordStartOrigin, title: String? = nil) {
         if env.recorder.isActive {
             if !origin.isBackground { showRecordingWindow() }
             return
@@ -84,11 +92,11 @@ final class MacRecordingStarter {
                                           origin: origin, appIsActive: NSApplication.shared.isActive)
         switch plan {
         case .start(let sources):
-            run(sources, origin: origin, fallback: false)
+            run(sources, origin: origin, fallback: false, title: title)
         case .explainFirst(let sources):
-            explain(.record(sources, origin: origin))
+            explain(.record(sources, origin: origin, title: title))
         case .startMicrophoneFallback:
-            run(.microphone, origin: origin, fallback: true)
+            run(.microphone, origin: origin, fallback: true, title: title)
         }
     }
 
@@ -114,8 +122,8 @@ final class MacRecordingStarter {
         guard let request = explainer else { return }
         explainer = nil
         env.settings.macAudioExplained = true
-        if case .record(let sources, let origin) = request.mode {
-            run(sources, origin: origin, fallback: false)
+        if case .record(let sources, let origin, let title) = request.mode {
+            run(sources, origin: origin, fallback: false, title: title)
         }
     }
 
@@ -127,8 +135,8 @@ final class MacRecordingStarter {
         // A save-only explainer left open when a recording began (fn Z from another app) changes nothing now.
         if case .saveOnly = request.mode, env.recorder.isActive { return }
         env.settings.recordingSource = .microphone
-        if case .record(_, let origin) = request.mode {
-            run(.microphone, origin: origin, fallback: false)
+        if case .record(_, let origin, let title) = request.mode {
+            run(.microphone, origin: origin, fallback: false, title: title)
         }
     }
 
@@ -157,6 +165,17 @@ final class MacRecordingStarter {
 
     // MARK: Private
 
+    /// A title typed before the recording began. Blank leaves it untitled; a failed save leaves it untitled too (the
+    /// recording itself goes on).
+    private func name(_ id: UUID, _ title: String) {
+        guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            try env.store.rename(id: id, title: title)
+        } catch {
+            Self.log.error("Couldn't title the new recording: \(String(describing: error), privacy: .public)")
+        }
+    }
+
     private func explain(_ mode: ExplainerMode) {
         // Only ever reached with Transcribe in front, or from inside it; the sheet needs the main window.
         if !NSApplication.shared.isActive { NSApplication.shared.activate() }
@@ -170,14 +189,15 @@ final class MacRecordingStarter {
         opener.open("recording")
     }
 
-    private func run(_ sources: CaptureSources, origin: RecordStartOrigin, fallback: Bool) {
+    private func run(_ sources: CaptureSources, origin: RecordStartOrigin, fallback: Bool, title: String? = nil) {
         guard !isStarting else { return }
         isStarting = true
         env.player.stop()
         Task {
             defer { isStarting = false }
             do {
-                try await env.recorder.start(sources: sources)
+                let id = try await env.recorder.start(sources: sources)
+                if let title { name(id, title) }
                 if fallback {
                     env.settings.macAudioFallbackSeen = true
                     hud.show(DictationHUD.recordingMicrophoneFallback)
@@ -206,11 +226,6 @@ final class MacRecordingStarter {
             }
         }
     }
-}
-
-extension RecordStartOrigin {
-    /// Origins that work from any app and never bring Transcribe forward by themselves.
-    var isBackground: Bool { self == .shortcut || self == .menuBarItem }
 }
 
 /// The order of the source choices in the record control's menu and File → Record From (redesign §3.5.1): the default
