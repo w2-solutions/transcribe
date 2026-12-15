@@ -11,13 +11,18 @@ import TranscribeKit
 /// already answered, gone when the call ends); `CallPromptPresenter` shows the prompt at the top right of the screen
 /// without taking focus from the call app. Record starts through `MacRecordingStarter` with this Mac's source and origin
 /// `.callPrompt`, as every other start does (so before Mac audio's one-time OK, with another app in front, it records
-/// the microphone and the HUD says so). Nothing records unless the user chooses Record; no calendar, no joining.
+/// the microphone and the HUD says so). Nothing records unless the user chooses Record; no calendar, no joining. When a
+/// call the recording covered ends and stays ended for `CallPromptRules.sameCallGap`, the same panel asks whether to
+/// stop recording (Keep Recording, Stop Recording); Stop goes through `MacRecordingStarter.stop()` as fn Z does.
 @MainActor final class MacCallPrompt {
     private static let log = Logger(subsystem: "ai.w2solutions.transcribe", category: "callDetection")
     private let env: AppEnvironment
     private let starter: MacRecordingStarter
     private let dictation: DictationController
+    private let hud: HUDPresenter
     private let presenter: CallPromptPresenter
+    /// Asks again once a recorded call's end is `sameCallGap` old, since nothing else may happen by then.
+    private var stopCheck: Task<Void, Never>?
     private let origin = ContinuousClock.now
     private var rules = CallPromptRules()
     private var observers: [NSObjectProtocol] = []
@@ -25,13 +30,17 @@ import TranscribeKit
 
     /// - Parameter offScreen: `TRANSCRIBE_CALL_PROMPT`'s `offscreen` (DEBUG): the prompt is put past the screen's edge
     ///   but for a sliver, and may be captured, for screenshots.
-    init(env: AppEnvironment, starter: MacRecordingStarter, dictation: DictationController, offScreen: Bool) {
+    init(env: AppEnvironment, starter: MacRecordingStarter, dictation: DictationController, hud: HUDPresenter,
+         offScreen: Bool) {
         self.env = env
         self.starter = starter
         self.dictation = dictation
+        self.hud = hud
         presenter = CallPromptPresenter(offScreen: offScreen)
         presenter.onNotNow = { [weak self] prompt in self?.notNow(prompt) }
         presenter.onRecord = { [weak self] prompt, name in self?.record(prompt, name: name) }
+        presenter.onKeepRecording = { [weak self] stop in self?.keepRecording(stop) }
+        presenter.onStop = { [weak self] stop in self?.stopRecording(stop) }
     }
 
     /// Follows the setting, launch, the recorder and dictation for the life of the app. Once, from `App.init`'s task.
@@ -78,13 +87,23 @@ import TranscribeKit
     }
 
     private func refresh() {
+        scheduleStopCheck()
+        if let stop = rules.stopPrompt(at: now()) {
+            let content = CallPromptContent(kind: .stop(stop), call: stop.call,
+                                            title: CallPromptCopy.endedTitle(appName: CallAppName.resolve(stop.bundleID)),
+                                            body: CallPromptCopy.endedBody)
+            if presenter.show(content) {
+                Self.log.notice("Call prompt: \(stop.bundleID, privacy: .public)'s call ended, asking whether to stop")
+            }
+            return
+        }
         guard let prompt = rules.prompt, let call = rules.promptCall else {
             presenter.hide()
             return
         }
         let plan = RecordStartPlan.decide(source: env.recordingSource, explained: env.settings.macAudioExplained,
                                           origin: .callPrompt, appIsActive: NSApplication.shared.isActive)
-        let content = CallPromptContent(prompt: prompt, call: call,
+        let content = CallPromptContent(kind: .record(prompt), call: call,
                                         title: CallPromptCopy.title(appName: CallAppName.resolve(prompt.bundleID)),
                                         body: CallPromptCopy.body(plan))
         if presenter.show(content) {
@@ -104,6 +123,36 @@ import TranscribeKit
         rules.recordChosen(prompt)
         refresh()
         starter.start(origin: .callPrompt, title: name)
+    }
+
+    private func keepRecording(_ stop: CallPromptRules.StopPrompt) {
+        Self.log.notice("Call prompt: Keep Recording after \(stop.bundleID, privacy: .public)'s call")
+        rules.answerStop(stop)
+        refresh()
+    }
+
+    private func stopRecording(_ stop: CallPromptRules.StopPrompt) {
+        Self.log.notice("Call prompt: Stop Recording after \(stop.bundleID, privacy: .public)'s call")
+        rules.answerStop(stop)
+        refresh()
+        Task { [starter, hud] in
+            guard await starter.stop() != nil else { return }
+            if !NSApplication.shared.isActive { hud.show(DictationHUD.meetingSaved) }
+        }
+    }
+
+    /// Refreshes once the pending stop question is due. Called from every refresh, so the latest end decides.
+    private func scheduleStopCheck() {
+        stopCheck?.cancel()
+        stopCheck = nil
+        guard let due = rules.stopPromptDue else { return }
+        let wait = due - now()
+        guard wait > 0 else { return }
+        stopCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait + 0.25))
+            guard !Task.isCancelled else { return }
+            self?.refresh()
+        }
     }
 
     /// Seconds on the continuous clock since this prompt was made.

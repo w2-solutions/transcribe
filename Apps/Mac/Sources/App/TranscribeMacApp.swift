@@ -110,7 +110,7 @@ import TranscribeMCPHost
         let alwaysOnWatcher = MacAlwaysOnWatcher(alwaysOn: env.alwaysOn, settings: env.settings)
         alwaysOnWatcher.start()
         _alwaysOnWatcher = State(initialValue: alwaysOnWatcher)
-        let callPrompt = MacCallPrompt(env: env, starter: shortcuts.starter, dictation: dictation,
+        let callPrompt = MacCallPrompt(env: env, starter: shortcuts.starter, dictation: dictation, hud: shortcuts.hud,
                                        offScreen: env.config.fakeCall?.offScreen == true)
         _callPrompt = State(initialValue: callPrompt)
         let callDetection = MacCallDetection(config: env.config, otherCopyRunning: { [env] in env.otherCopyRunning() },

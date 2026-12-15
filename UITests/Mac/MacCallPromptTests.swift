@@ -47,6 +47,18 @@ final class MacCallPromptTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Weekly sync"].waitForExistence(timeout: 10), "the recording has the typed name")
     }
 
+    @MainActor func testARecordedCallThatEndsAsksWhetherToStop() {
+        // The call ends 6 s after it starts; the question waits `CallPromptRules.sameCallGap` (30 s) in case of a mute.
+        let app = launch("com.apple.FaceTime,ends:6")
+        app.waitFor(AX.CallPrompt.record).click()
+        app.waitFor(AX.Mac.recordingWindow)
+        Wait.label(app.waitFor(AX.CallPrompt.title, timeout: 50), equals: "The FaceTime call ended")
+        Wait.label(app.element(AX.CallPrompt.body), equals: "Transcribe is still recording.")
+        app.element(AX.CallPrompt.stopRecording).click()
+        app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
+        app.waitForGone(AX.CallPrompt.panel, timeout: 5)
+    }
+
     @MainActor func testThePromptGoesWhenTheCallEnds() {
         let app = launch("com.apple.FaceTime,ends:4")
         app.waitFor(AX.CallPrompt.panel)

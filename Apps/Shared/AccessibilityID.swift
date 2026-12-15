@@ -895,6 +895,9 @@ enum AX {
         static let name = "callPrompt.name"
         static let notNow = "callPrompt.notNow"
         static let record = "callPrompt.record"
+        /// When a recorded call ends.
+        static let keepRecording = "callPrompt.keepRecording"
+        static let stopRecording = "callPrompt.stopRecording"
         /// Settings → Recording → Calls: "Ask to record calls" and its footnote.
         static let setting = "settings.recording.askToRecordCalls"
         static let footnote = "settings.recording.callsFootnote"

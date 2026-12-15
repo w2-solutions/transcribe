@@ -6,13 +6,25 @@ import TranscribeKit
 
 /// What the call prompt shows for one call.
 struct CallPromptContent: Equatable {
-    let prompt: CallPromptRules.Prompt
-    /// `CallPromptRules.promptCall`: a new number is a new call, even from the same process.
+    enum Kind: Equatable {
+        /// A call started: record it?
+        case record(CallPromptRules.Prompt)
+        /// A call the recording covered ended: stop recording?
+        case stop(CallPromptRules.StopPrompt)
+    }
+
+    let kind: Kind
+    /// `CallPromptRules.promptCall`, or the ended call's number: a new number is a new call, even from the same process.
     let call: Int
-    /// "Microsoft Teams is in a call" (`CallPromptCopy.title`).
+    /// "Microsoft Teams is in a call" (`CallPromptCopy.title`), or "The Microsoft Teams call ended" (`endedTitle`).
     let title: String
-    /// What Record captures (`CallPromptCopy.body`).
+    /// What Record captures (`CallPromptCopy.body`), or `endedBody`.
     let body: String
+
+    var asksToStop: Bool {
+        if case .stop = kind { return true }
+        return false
+    }
 }
 
 /// The call prompt's window: a borderless panel at the top right of the screen that shows without activating
@@ -64,6 +76,8 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 
     var onNotNow: ((CallPromptRules.Prompt) -> Void)?
     var onRecord: ((CallPromptRules.Prompt, String) -> Void)?
+    var onKeepRecording: ((CallPromptRules.StopPrompt) -> Void)?
+    var onStop: ((CallPromptRules.StopPrompt) -> Void)?
 
     private let offScreen: Bool
     private var panel: CallPromptPanel?
@@ -78,11 +92,21 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     @discardableResult
     func show(_ content: CallPromptContent) -> Bool {
         guard content != shown else { return false }
-        let isNewCall = content.call != shown?.call
+        let isNewCall = content.call != shown?.call || content.asksToStop != shown?.asksToStop
         shown = content
         let view = CallPromptView(content: content,
-                                  onNotNow: { [weak self] in self?.onNotNow?(content.prompt) },
-                                  onRecord: { [weak self] name in self?.onRecord?(content.prompt, name) })
+                                  onDismiss: { [weak self] in
+                                      switch content.kind {
+                                      case .record(let prompt): self?.onNotNow?(prompt)
+                                      case .stop(let stop): self?.onKeepRecording?(stop)
+                                      }
+                                  },
+                                  onConfirm: { [weak self] name in
+                                      switch content.kind {
+                                      case .record(let prompt): self?.onRecord?(prompt, name)
+                                      case .stop(let stop): self?.onStop?(stop)
+                                      }
+                                  })
         let panel = self.panel ?? makePanel(view)
         host?.rootView = view
         // Measured apart from the panel's hosting view: with `sizingOptions` empty its `fittingSize` is zero, and a
@@ -130,17 +154,20 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 
 /// The prompt (the approved mock-up's call with no calendar): the app in a call, an optional meeting name, what Record
 /// captures with the reminder to tell everyone, then Not Now and Record. Return in the name field records; Esc is Not
-/// Now once the panel has the keyboard.
+/// Now once the panel has the keyboard. When a recorded call ends it asks instead whether to stop: the title, "Transcribe
+/// is still recording.", then Keep Recording (also Esc) and Stop Recording, with no name field.
 struct CallPromptView: View {
     let content: CallPromptContent
-    let onNotNow: () -> Void
-    let onRecord: (String) -> Void
+    /// Not Now, or Keep Recording.
+    let onDismiss: () -> Void
+    /// Record with the typed name, or Stop Recording.
+    let onConfirm: (String) -> Void
     @State private var name = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "phone.fill")
+                Image(systemName: content.asksToStop ? "phone.down.fill" : "phone.fill")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(DS.Colour.ink)
                     .frame(width: 24, height: 22)
@@ -151,12 +178,14 @@ struct CallPromptView: View {
                         .foregroundStyle(DS.Colour.ink)
                         .lineLimit(1)
                         .accessibilityIdentifier(AX.CallPrompt.title)
-                    TextField(CallPromptCopy.namePlaceholder, text: $name)
-                        .textFieldStyle(.roundedBorder)
-                        .font(DS.Typo.subheadline)
-                        .padding(.top, 6)
-                        .onSubmit { onRecord(name) }
-                        .accessibilityIdentifier(AX.CallPrompt.name)
+                    if !content.asksToStop {
+                        TextField(CallPromptCopy.namePlaceholder, text: $name)
+                            .textFieldStyle(.roundedBorder)
+                            .font(DS.Typo.subheadline)
+                            .padding(.top, 6)
+                            .onSubmit { onConfirm(name) }
+                            .accessibilityIdentifier(AX.CallPrompt.name)
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -169,11 +198,19 @@ struct CallPromptView: View {
                 .accessibilityIdentifier(AX.CallPrompt.body)
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Button(CallPromptCopy.notNow, action: onNotNow)
-                    .accessibilityIdentifier(AX.CallPrompt.notNow)
-                Button(CallPromptCopy.record) { onRecord(name) }
-                    .buttonStyle(.borderedProminent)
-                    .accessibilityIdentifier(AX.CallPrompt.record)
+                if content.asksToStop {
+                    Button(CallPromptCopy.keepRecording, action: onDismiss)
+                        .accessibilityIdentifier(AX.CallPrompt.keepRecording)
+                    Button(CallPromptCopy.stopRecording) { onConfirm(name) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier(AX.CallPrompt.stopRecording)
+                } else {
+                    Button(CallPromptCopy.notNow, action: onDismiss)
+                        .accessibilityIdentifier(AX.CallPrompt.notNow)
+                    Button(CallPromptCopy.record) { onConfirm(name) }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier(AX.CallPrompt.record)
+                }
             }
             .padding(.top, 14)
         }
@@ -186,9 +223,10 @@ struct CallPromptView: View {
         // The prompt shows while another app is in front: draw its controls as active, since greyed buttons would read
         // as disabled.
         .environment(\.controlActiveState, .key)
-        .onExitCommand(perform: onNotNow)
+        .onExitCommand(perform: onDismiss)
         // A new call starts with an empty name; the same call keeps what was typed when its line changes.
         .onChange(of: content.call) { name = "" }
+        .onChange(of: content.asksToStop) { name = "" }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.CallPrompt.panel)
     }

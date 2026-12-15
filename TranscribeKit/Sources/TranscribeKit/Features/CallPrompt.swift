@@ -32,6 +32,9 @@ public struct CallPromptConditions: Equatable, Sendable {
 ///   carry meeting after meeting (Teams' does): a muted call that comes back later is asked about again, which costs
 ///   less than missing the next meeting.
 /// - Nothing records unless the user chooses Record: the rules only ever say what to ask.
+/// - While a recording runs, a call it covered (going on when it started, or begun during it) that ends and stays ended
+///   for `sameCallGap` asks whether to stop recording (`stopPrompt`; decided 2026-12-15 by Liam), once no other covered
+///   call goes on. The wait keeps a mute from asking. Keep Recording answers that end; nothing stops by itself.
 public struct CallPromptRules: Sendable {
     /// A call that starts again in the same process this soon after it ended is the same call.
     public static let sameCallGap: TimeInterval = 30
@@ -43,20 +46,41 @@ public struct CallPromptRules: Sendable {
         public init(pid: Int32, bundleID: String) { self.pid = pid; self.bundleID = bundleID }
     }
 
+    /// A call the recording covered has ended: whether to stop recording.
+    public struct StopPrompt: Equatable, Sendable {
+        public let bundleID: String
+        /// The ended call's number: tells one call's end from another's.
+        public let call: Int
+        public init(bundleID: String, call: Int) { self.bundleID = bundleID; self.call = call }
+    }
+
     private struct Call {
         var bundleID: String
         var order: Int
         var answered: Bool
+        /// Going on during the recording that runs now.
+        var recorded = false
     }
 
     private struct Ended {
         var bundleID: String
         var at: TimeInterval
         var answered: Bool
+        var recorded: Bool
+        var order: Int
+    }
+
+    private struct RecordedEnd {
+        var bundleID: String
+        var order: Int
+        var at: TimeInterval
     }
 
     private var calls: [Int32: Call] = [:]
     private var ended: [Int32: Ended] = [:]
+    /// The last covered call to end during the recording that runs now, until it comes back or is answered.
+    private var recordedEnd: RecordedEnd?
+    private var wasRecording = false
     private var nextOrder = 0
     /// Nothing is asked before the first conditions arrive.
     private var conditions = CallPromptConditions(enabled: false, launched: false, recording: false, dictating: false)
@@ -66,7 +90,16 @@ public struct CallPromptRules: Sendable {
     /// The Mac's state changed. A recording answers every call going on.
     public mutating func update(_ conditions: CallPromptConditions) {
         self.conditions = conditions
-        if conditions.recording { answerAll() }
+        if conditions.recording {
+            answerAll()
+            for pid in calls.keys { calls[pid]?.recorded = true }
+        } else if wasRecording {
+            // The recording ended: what it covered no longer asks anything.
+            for pid in calls.keys { calls[pid]?.recorded = false }
+            for pid in ended.keys { ended[pid]?.recorded = false }
+            recordedEnd = nil
+        }
+        wasRecording = conditions.recording
     }
 
     /// A process started a call (`now`: seconds on a monotonic clock).
@@ -75,10 +108,14 @@ public struct CallPromptRules: Sendable {
         guard let bundleID else { return }
         if calls[pid]?.bundleID == bundleID { return }
         var answered = conditions.recording
+        var recorded = conditions.recording
         if let previous = ended.removeValue(forKey: pid), previous.bundleID == bundleID {
             answered = answered || previous.answered
+            recorded = recorded || previous.recorded
+            // The same call came back (a mute): it did not end after all.
+            if recordedEnd?.order == previous.order { recordedEnd = nil }
         }
-        calls[pid] = Call(bundleID: bundleID, order: nextOrder, answered: answered)
+        calls[pid] = Call(bundleID: bundleID, order: nextOrder, answered: answered, recorded: recorded)
         nextOrder += 1
     }
 
@@ -86,7 +123,11 @@ public struct CallPromptRules: Sendable {
     public mutating func callEnded(pid: Int32, at now: TimeInterval) {
         forgetEnded(before: now - Self.sameCallGap)
         guard let call = calls.removeValue(forKey: pid) else { return }
-        ended[pid] = Ended(bundleID: call.bundleID, at: now, answered: call.answered)
+        ended[pid] = Ended(bundleID: call.bundleID, at: now, answered: call.answered, recorded: call.recorded,
+                           order: call.order)
+        if call.recorded && conditions.recording {
+            recordedEnd = RecordedEnd(bundleID: call.bundleID, order: call.order, at: now)
+        }
     }
 
     /// Not Now or Record. An answer that comes just after its call ended still holds if the call comes back.
@@ -99,6 +140,22 @@ public struct CallPromptRules: Sendable {
     public mutating func recordChosen(_ prompt: Prompt) {
         answer(prompt)
         answerAll()
+    }
+
+    /// Whether to stop recording because a call it covered ended (`now`: the same clock as the events). Only while
+    /// recording, with the setting on, `sameCallGap` after the end and while no other covered call goes on.
+    public func stopPrompt(at now: TimeInterval) -> StopPrompt? {
+        guard conditions.enabled, conditions.launched, conditions.recording, let end = recordedEnd,
+              now - end.at >= Self.sameCallGap, !calls.values.contains(where: \.recorded) else { return nil }
+        return StopPrompt(bundleID: end.bundleID, call: end.order)
+    }
+
+    /// When `stopPrompt` may first ask about the covered call that ended, if one did.
+    public var stopPromptDue: TimeInterval? { recordedEnd.map { $0.at + Self.sameCallGap } }
+
+    /// Keep Recording, or Stop Recording: that call's end asks nothing more.
+    public mutating func answerStop(_ stop: StopPrompt) {
+        if recordedEnd?.order == stop.call { recordedEnd = nil }
     }
 
     /// The call to ask about now, if any.
@@ -129,9 +186,20 @@ public enum CallPromptCopy {
     public static let settingsHeader = "Calls"
     public static let settingTitle = "Ask to record calls"
     public static let settingsFootnote = "When another app on this Mac starts a call, Transcribe asks at the top right "
-        + "of the screen whether to record it. Nothing is recorded unless you choose Record. It notices a call only "
-        + "from which apps are using the microphone and speakers, without listening to the call or reading your screen "
-        + "or calendar."
+        + "of the screen whether to record it, and when a call it is recording ends, whether to stop. Nothing is "
+        + "recorded unless you choose Record. It notices a call only from which apps are using the microphone and "
+        + "speakers, without listening to the call or reading your screen or calendar."
+    public static let keepRecording = "Keep Recording"
+    public static let stopRecording = "Stop Recording"
+    public static let endedBody = "Transcribe is still recording."
+
+    /// "The Microsoft Teams call ended", or "The call ended" when the app has no name to show.
+    public static func endedTitle(appName: String?) -> String {
+        guard let name = appName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else {
+            return "The call ended"
+        }
+        return "The \(name) call ended"
+    }
 
     /// "Microsoft Teams is in a call", or "A call started" when the app has no name to show.
     public static func title(appName: String?) -> String {
