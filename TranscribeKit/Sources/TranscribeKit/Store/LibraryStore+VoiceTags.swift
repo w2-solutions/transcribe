@@ -35,6 +35,8 @@ public extension LibraryStore {
     @discardableResult
     func addTag(named name: String, emoji: String?, toVoice profileID: UUID) throws -> UUID {
         let full = try Self.validTagName(name, emoji: emoji)
+        // V11: a space's name is refused, never reused as a tag (`spaces.md`).
+        if try existingSpace(named: full, excluding: nil) != nil { throw StoreError.invalidName }
         let p = try profile(profileID)
         var inserted = false
         let tag: Folder

@@ -91,6 +91,8 @@ public struct MCPRecordingSummary: Sendable, Equatable {
     public var duration: Double
     /// The recording's tag names in display order (by name, case ignored), one per name; empty when it has none.
     public var tags: [String]
+    /// The readable space the recording is in; nil for none and for shared copies.
+    public var space: String?
     public var language: String?
     public var device: String?          // "iPhone"/"iPad"/"Mac"
     public var speakers: [MCPSpeaker]   // ordinal order
@@ -102,10 +104,10 @@ public struct MCPRecordingSummary: Sendable, Equatable {
     /// Shared with its summary only: there is no transcript and no speaker.
     public var summaryOnly: Bool
     public init(id: UUID, title: String, titleIsAuto: Bool = false, createdAt: Date, duration: Double, tags: [String] = [],
-                language: String? = nil, device: String? = nil, speakers: [MCPSpeaker] = [], snippet: MCPSnippet? = nil,
+                space: String? = nil, language: String? = nil, device: String? = nil, speakers: [MCPSpeaker] = [], snippet: MCPSnippet? = nil,
                 generated: MCPGeneratedSummary? = nil, sharedBy: String? = nil, summaryOnly: Bool = false) {
         self.id = id; self.title = title; self.titleIsAuto = titleIsAuto; self.createdAt = createdAt
-        self.duration = duration; self.tags = tags; self.language = language; self.device = device
+        self.duration = duration; self.tags = tags; self.space = space; self.language = language; self.device = device
         self.speakers = speakers; self.snippet = snippet; self.generated = generated
         self.sharedBy = sharedBy; self.summaryOnly = summaryOnly
     }

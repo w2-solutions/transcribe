@@ -110,6 +110,7 @@ public extension TranscribeSchemaV11.VoiceProfile {
     /// The voice's tags in display order (`Folder.displayOrder`), resolved against `byID`; ids with no tag in `byID`
     /// are skipped. Use this in lists, with one dictionary built from a `@Query` of the tags.
     func tags(resolvingIn byID: [UUID: Folder]) -> [Folder] {
-        tagIDSet.compactMap { byID[$0] }.sorted(by: Folder.displayOrder)
+        // V11: a voice's spaces are in `tagIDs` too (`spaces.md`); they are never shown as its tags.
+        tagIDSet.compactMap { byID[$0] }.filter { !$0.isSpace }.sorted(by: Folder.displayOrder)
     }
 }

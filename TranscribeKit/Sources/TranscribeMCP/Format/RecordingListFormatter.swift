@@ -56,7 +56,7 @@ enum RecordingListFormatter {
         return overview.count > summaryLineLimit ? String(overview.prefix(summaryLineLimit - 1)) + "…" : overview
     }
 
-    /// "2026-11-18T14:31:00+11:00", "length 12:48", "on Mac", "tags: Clients, Work", "language: en"; missing ones
+    /// "2026-11-18T14:31:00+11:00", "length 12:48", "on Mac", "space: Work", "tags: Clients, Work", "language: en"; missing ones
     /// left out (no tags, no field).
     static func recordedFields(_ r: MCPRecordingSummary, timeZone: TimeZone, tagLimit: Int) -> [String] {
         var fields = [MCPTime.iso(r.createdAt, timeZone: timeZone), "length \(MCPTime.length(r.duration))"]
@@ -64,6 +64,7 @@ enum RecordingListFormatter {
             fields.append("shared by \(shortName(sender))" + (r.summaryOnly ? " (summary only)" : ""))
         }
         if let device = r.device { fields.append("on \(device)") }
+        if let space = r.space { fields.append("space: \(shortName(space))") }
         if let tags = tagsField(r.tags, limit: tagLimit) { fields.append(tags) }
         if let language = r.language { fields.append("language: \(language)") }
         return fields

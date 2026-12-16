@@ -25,7 +25,7 @@ public enum VoiceTagGrouping {
     /// (`Folder.displayOrder`). A tag only recordings carry is left out, so a chip never filters to nothing.
     public static func chipTags(_ voices: [SavedVoiceRow], tags: [Tag]) -> [Tag] {
         let carried = Set(voices.flatMap(\.tagIDs))
-        return tags.filter { carried.contains($0.id) }.sorted(by: Folder.displayOrder)
+        return tags.filter { carried.contains($0.id) && !$0.isSpace }.sorted(by: Folder.displayOrder)   // V11: never a space
     }
 
     /// The saved voices carrying the tag, in their incoming order; all of them for nil.

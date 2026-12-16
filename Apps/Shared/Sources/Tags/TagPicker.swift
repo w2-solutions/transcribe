@@ -94,7 +94,7 @@ struct TagPicker: View {
     private var model: TagPickerModel {
         let counts = counts
         let ordered = appliedOrder ?? openingTags
-        let options = allTags.filter { !GoneModels.isGone($0) }.map {
+        let options = allTags.filter { !GoneModels.isGone($0) && !$0.isSpace }.map {   // V11: never a space
             TagOption($0, count: counts[$0.id] ?? 0, isApplied: ordered.contains($0.id))
         }
         return TagPickerModel(options: options, query: query, mode: applies ? .apply : .manage)

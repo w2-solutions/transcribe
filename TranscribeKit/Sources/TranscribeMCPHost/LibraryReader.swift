@@ -142,7 +142,7 @@ public actor LibraryReader: MCPLibrary {
                     decoded = .some(d)
                     return d
                 }
-                summary = Self.summary(r, profiles: profiles, tags: tags, document: document)
+                summary = Self.summary(r, profiles: profiles, tags: tags, gate: gate, document: document)
             case .shared(let e):
                 document = { e.document }
                 summary = try Self.summary(e, context: context)
@@ -170,7 +170,7 @@ public actor LibraryReader: MCPLibrary {
             let decoded = r.transcript
             let document = decoded ?? TranscriptDocument(words: [], turns: [], asrModelID: r.asrModelID ?? "")
             return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: folders.tags,
-                                                       document: { decoded }),
+                                                       gate: folders.gate, document: { decoded }),
                                  document: document)
         }
         let received = await visibleShared()
@@ -364,9 +364,11 @@ public actor LibraryReader: MCPLibrary {
     /// `document` gives the decoded transcript (nil when there is none or it does not decode); it is asked only for a
     /// recording with a ready summary.
     private static func summary(_ r: Recording, profiles: [UUID: (name: String, isMe: Bool)],
-                                tags: [UUID: Tag], document: () -> TranscriptDocument?) -> MCPRecordingSummary {
+                                tags: [UUID: Tag], gate: ClaudeSpaceGate,
+                                document: () -> TranscriptDocument?) -> MCPRecordingSummary {
         MCPRecordingSummary(id: r.id, title: r.displayTitle, titleIsAuto: r.isTitleAuto, createdAt: r.createdAt,
-                            duration: r.duration, tags: names(r.tags(resolvingIn: tags)), language: r.languageRaw,
+                            duration: r.duration, tags: names(r.tags(resolvingIn: tags)),
+                            space: gate.visibleName(of: r.spaceID), language: r.languageRaw,
                             device: DevicePlatform(channel: r.captureChannel)?.noun,
                             speakers: r.sortedSpeakers.map { speaker($0, profiles: profiles) },
                             generated: generated(r, document: document))

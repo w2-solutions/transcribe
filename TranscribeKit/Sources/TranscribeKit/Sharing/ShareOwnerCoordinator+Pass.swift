@@ -259,7 +259,8 @@ extension ShareOwnerCoordinator {
         return { id in
             if recordings.contains(id) { return true }
             guard !tags.isEmpty, let r = try? store.recording(id) else { return false }
-            return !r.tagIDSet.isDisjoint(with: tags)
+            // V11: a space rule is a tag rule whose id is the recording's space (`ShareProjector.reaches`).
+            return !r.tagIDSet.isDisjoint(with: tags) || (r.spaceID.map(tags.contains) ?? false)
         }
     }
 

@@ -29,7 +29,7 @@ enum Rematcher {
             guard !present else { continue }
             let open = r.sortedSpeakers.filter {
                 $0.label == .unnamed && $0.embeddingModelKey == modelKey && $0.vectorData != nil
-                    && !$0.rejectedProfileIDs.contains(changed.id)
+                    && !$0.rejectedProfileIDs.contains(changed.id) && !$0.isDiscarded   // Discard Voice: never asked again
             }
             guard !open.isEmpty else { continue }
             // Profiles already in this recording cannot be suggested again; the greedy pass needs them excluded.

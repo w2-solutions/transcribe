@@ -17,6 +17,8 @@ public extension LibraryStore {
     @discardableResult
     func createTag(name: String, emoji: String?) throws -> UUID {
         let full = try Self.validTagName(name, emoji: emoji)
+        // V11: tags and spaces share one namespace; a space's name is refused, never reused (`spaces.md`).
+        if try existingSpace(named: full, excluding: nil) != nil { throw StoreError.invalidName }
         if let existing = try existingTag(named: full) { return existing.id }
         let tag = Folder(name: full, createdAt: clock.now)
         context.insert(tag)
@@ -29,6 +31,7 @@ public extension LibraryStore {
         let tag = try folder(id)
         let typed = TagName.split(name)
         let full = try Self.validTagName(typed.title, emoji: typed.emoji ?? tag.emoji)
+        if try existingSpace(named: full, excluding: id) != nil { throw StoreError.invalidName }
         guard let survivor = try existingTag(named: full, excluding: id) else {
             guard tag.name != full else { return }
             tag.name = full
@@ -69,6 +72,8 @@ public extension LibraryStore {
         let index = try tagIndex()
         let current = currentTagIDs(of: r)
         for id in tagIDs where !current.contains(id) && index[id] == nil { throw StoreError.notFound("tag \(id)") }
+        // V11: a space is never one of a recording's tags (`setSpace` places a recording in one).
+        for id in tagIDs where index[id]?.isSpace == true { throw StoreError.notFound("tag \(id)") }
         let pending = current.filter { index[$0] == nil }
         if changeTags(of: r, to: tagIDs.union(pending), index: index) { try context.save() }
     }
@@ -76,7 +81,7 @@ public extension LibraryStore {
     func addTag(_ tagID: UUID, toRecording recordingID: UUID) throws {
         let r = try recording(recordingID)
         let index = try tagIndex()
-        guard index[tagID] != nil else { throw StoreError.notFound("tag \(tagID)") }
+        guard index[tagID] != nil, index[tagID]?.isSpace != true else { throw StoreError.notFound("tag \(tagID)") }
         if changeTags(of: r, to: currentTagIDs(of: r).union([tagID]), index: index) { try context.save() }
     }
 
@@ -89,6 +94,7 @@ public extension LibraryStore {
     @discardableResult
     func addTag(named name: String, emoji: String?, toRecording recordingID: UUID) throws -> UUID {
         let full = try Self.validTagName(name, emoji: emoji)
+        if try existingSpace(named: full, excluding: nil) != nil { throw StoreError.invalidName }
         let r = try recording(recordingID)
         var index = try tagIndex()
         var inserted = false
@@ -108,7 +114,7 @@ public extension LibraryStore {
 
     func addTag(_ tagID: UUID, toRecordings recordingIDs: [UUID]) throws {
         let index = try tagIndex()
-        guard index[tagID] != nil else { throw StoreError.notFound("tag \(tagID)") }
+        guard index[tagID] != nil, index[tagID]?.isSpace != true else { throw StoreError.notFound("tag \(tagID)") }
         var changed = false
         for r in try recordings(recordingIDs) {
             changed = changeTags(of: r, to: currentTagIDs(of: r).union([tagID]), index: index) || changed
@@ -162,7 +168,7 @@ extension LibraryStore {
     func existingTag(named name: String, excluding: UUID? = nil) throws -> Folder? {
         let key = Folder.nameKey(name)
         let candidates = try context.fetch(FetchDescriptor<Folder>())
-            .filter { $0.id != excluding && Folder.sameTag($0.name, name) }
+            .filter { !$0.isSpace && $0.id != excluding && Folder.sameTag($0.name, name) }
             .sorted(by: Folder.olderFirst)
         return candidates.first { Folder.nameKey($0.name) == key } ?? candidates.first
     }
@@ -278,7 +284,10 @@ extension LibraryStore {
     func sameNameSurvivor(of tag: Folder) throws -> Folder? {
         let id = tag.id, key = Folder.nameKey(tag.name)
         return try tagIndex().values
-            .filter { $0.id != id && !$0.isDeleted && Folder.nameKey($0.name) == key && Folder.olderFirst($0, tag) }
+            .filter {
+                $0.id != id && !$0.isDeleted && $0.kind == tag.kind && Folder.nameKey($0.name) == key
+                    && Folder.olderFirst($0, tag)
+            }
             .sorted(by: Folder.olderFirst).first
     }
 

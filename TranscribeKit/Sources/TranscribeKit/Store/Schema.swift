@@ -2721,7 +2721,10 @@ public extension TranscribeSchemaV11.Recording {
     }
     /// Speakers that still need a name (unnamed or suggested) with ≥ 3 s clean speech.
     var speakersNeedingName: [RecordingSpeaker] {
-        sortedSpeakers.filter { ($0.label == .unnamed || $0.label == .suggested) && $0.cleanSeconds >= MatchPolicy.default.minIdentifySeconds }
+        sortedSpeakers.filter {
+            ($0.label == .unnamed || $0.label == .suggested) && $0.cleanSeconds >= MatchPolicy.default.minIdentifySeconds
+                && !$0.isDiscarded
+        }
     }
 }
 public extension TranscribeSchemaV11.RecordingSpeaker {

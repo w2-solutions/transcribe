@@ -104,7 +104,7 @@ struct LibraryView: View {
 
     // MARK: Derived
 
-    private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
+    private var tags: [Tag] { tagModels.filter { !$0.isSpace }.sorted(by: Folder.displayOrder) }   // V11: never a space
     private var tagsByID: [UUID: Tag] { Dictionary(tagModels.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
     private var selectedTag: UUID? { if case .tag(let id) = query.filter { id } else { nil } }
 

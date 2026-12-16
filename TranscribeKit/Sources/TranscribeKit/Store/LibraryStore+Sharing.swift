@@ -137,12 +137,12 @@ public extension LibraryStore {
     func effectiveShares(recordingID: UUID) throws -> [UUID: ShareLevel] {
         guard let r = try? recording(recordingID), r.stage == .ready else { return [:] }
         let tags = r.tagIDSet
+        // V11: a rule on a space reaches recordings by their space, never by their tags (`ShareProjector.reaches`).
+        let spaceIDs = Spaces.spaceIDs(Array(try tagIndex().values))
         var out: [UUID: ShareLevel] = [:]
         for rule in try activeShareRules() {
-            switch rule.target {
-            case .recording(let id): guard id == recordingID else { continue }
-            case .tag(let id): guard tags.contains(id) else { continue }
-            }
+            guard ShareProjector.reaches(rule.target, recordingID: recordingID, tagIDs: tags, spaceID: r.spaceID,
+                                         spaceIDs: spaceIDs) else { continue }
             out[rule.personID] = max(out[rule.personID] ?? rule.level, rule.level)
         }
         return out

@@ -38,7 +38,7 @@ struct MacSidebar: View {
     @State private var leaveFailed = false
 
     /// Tags in display order (by name), the order of `mac.sidebar.tag.<i>`.
-    private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
+    private var tags: [Tag] { tagModels.filter { !$0.isSpace }.sorted(by: Folder.displayOrder) }   // V11: never a space
 
     var body: some View {
         receivingPrompts(sidebarList)

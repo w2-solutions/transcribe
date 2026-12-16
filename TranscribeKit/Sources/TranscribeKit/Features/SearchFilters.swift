@@ -127,7 +127,7 @@ public enum SearchMenus {
     @MainActor
     public static func tags(_ tags: [Tag], recordings: [Recording]) -> [SearchTag] {
         let counts = LibraryQuery.tagCounts(recordings)
-        return tags.sorted(by: Folder.displayOrder).map {
+        return tags.filter { !$0.isSpace }.sorted(by: Folder.displayOrder).map {   // V11: never a space
             SearchTag(id: $0.id, emoji: $0.displayEmoji, title: $0.title, recordingCount: counts[$0.id] ?? 0)
         }
     }

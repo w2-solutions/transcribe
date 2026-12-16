@@ -59,6 +59,8 @@ public final class AppSettings {
         static let timelineGrouping = "home.timelineGrouping"
         static let spaceExplainerSeen = "spaces.explainerSeen"
         static let discardHintSeen = "people.discardHintSeen"
+        static let claudeReadsNoSpace = "settings.claudeReadsNoSpace"
+        static let macSettingsPane = "settings.macSettingsPane"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -192,6 +194,16 @@ public final class AppSettings {
     public var spaceExplainerSeen: Bool { didSet { defaults.set(spaceExplainerSeen, forKey: Key.spaceExplainerSeen) } }
     /// The user has discarded a voice once, so People's discard footnote no longer shows (`people.md`). Default false.
     public var discardHintSeen: Bool { didSet { defaults.set(discardHintSeen, forKey: Key.discardHintSeen) } }
+    /// "Let Claude read recordings in no space" (Mac, Settings → Claude; `spaces.md`). Per Mac, never synced.
+    public var claudeReadsNoSpace: Bool {
+        didSet { defaults.set(claudeReadsNoSpace, forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) }
+    }
+    public static let defaultClaudeReadsNoSpace = true
+    /// The Mac Settings pane shown last (`MacSettingsPane.rawValue`; read through `SettingsPanes.restored(_:)`). Per
+    /// Mac, never synced; nil = Overview.
+    public var macSettingsPane: String? {
+        didSet { defaults.set(macSettingsPane, forKey: fakeKeyPrefix + Key.macSettingsPane) }
+    }
 
     /// The kept answer for a server app kind (D23): `ask` when there is none, or one this build does not know.
     public func serverAppAnswer(_ kind: ServerKind) -> ServerAppAnswer {
@@ -305,6 +317,9 @@ public final class AppSettings {
         timelineGrouping = defaults.string(forKey: Key.timelineGrouping).flatMap(TimelineGrouping.init(rawValue:)) ?? .day
         spaceExplainerSeen = defaults.object(forKey: Key.spaceExplainerSeen) as? Bool ?? false
         discardHintSeen = defaults.object(forKey: Key.discardHintSeen) as? Bool ?? false
+        claudeReadsNoSpace = defaults.object(forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) as? Bool
+            ?? Self.defaultClaudeReadsNoSpace
+        macSettingsPane = defaults.string(forKey: fakeKeyPrefix + Key.macSettingsPane)
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

@@ -98,7 +98,7 @@ struct MacRecordingList: View {
         SearchContext(profiles: profiles, tags: tagModels, recordings: recordings, now: env.clock.now)
     }
 
-    private var tags: [Tag] { tagModels.sorted(by: Folder.displayOrder) }
+    private var tags: [Tag] { tagModels.filter { !$0.isSpace }.sorted(by: Folder.displayOrder) }   // V11: never a space
 
     /// Grouping applies under All Recordings, never inside a tag (redesign §0), and never while searching: results are
     /// flat, each recording once and none hidden in a collapsed section (as on the iPhone). It comes back when the

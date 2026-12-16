@@ -187,7 +187,7 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// Puts the spaces in this order (`spaceOrder` 0, 1, 2…); ids that name no space are skipped.
     func reorderSpaces(_ ids: [UUID]) throws
     /// Deletes a space: its recordings stay, with no space and `spaceSetByHand` cleared; its id leaves every voice's
-    /// `tagIDs`; the `Folder` goes. Share rules on it are the caller's to confirm and remove first.
+    /// `tagIDs`; its share rules are deleted (the caller confirms first); the `Folder` goes. One save.
     func deleteSpace(id: UUID) throws
     /// Puts a recording in a space (nil = in no space), by the user (`byHand`) or by filing (`Recording.setSpace`).
     func setSpace(_ spaceID: UUID?, for recordingID: UUID, byHand: Bool) throws

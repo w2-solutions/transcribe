@@ -623,6 +623,8 @@ public final class LibraryStore: LibraryStoring {
         r.attemptCount = 0
         r.noSpeech = false
         rebuildSearchText(r)
+        // V11: file the finished recording into a space (`spaces.md` "Filing"), in the same save.
+        _ = applyFiling(to: r, trigger: .ready)
         try context.save()
         if !keepsStems { removeStems(of: r) }   // temporary: every speaker has been embedded from them
         return Self.outcome(of: r)
@@ -654,6 +656,8 @@ public final class LibraryStore: LibraryStoring {
         r.failureMessage = nil
         r.attemptCount = 0
         rebuildSearchText(r)
+        // V11: a recording with no speech still gets the device rule (`spaces.md` "Filing").
+        _ = applyFiling(to: r, trigger: .ready)
         try context.save()
         if !keepsStems { removeStems(of: r) }
         return ProcessingOutcome(noSpeech: noSpeech)
@@ -833,12 +837,16 @@ public final class LibraryStore: LibraryStoring {
         s.suggestedProfileID = nil
         s.matchScore = nil
         s.matchMargin = nil
+        // V11: naming a discarded voice takes back the discard (`people.md` "Discard Voice").
+        s.undoDiscard()
         // `namedAt` is when the person was first named (set when the profile is made). Naming or confirming a saved
         // voice leaves the profile record alone: it syncs, and rewriting it on every naming made two devices naming
         // the same person conflict on it.
         if let previous, previous.id != s.profile?.id { pruneAfterRollBack(previous, movedAway: s) }
         r.hasUnseenResult = r.speakers.contains { $0.label == .autoLabelled }
         rebuildSearchText(r)
+        // V11: a naming can file a recording made here into a space (`spaces.md` "Filing").
+        _ = applyFiling(to: r, trigger: .naming)
         if let changedProfile {
             try Rematcher.run(changed: changedProfile, excludingRecording: r.id, context: context, policy: policy)
         }
@@ -1057,6 +1065,8 @@ public final class LibraryStore: LibraryStoring {
         if src.tagIDs != nil { changeVoiceTags(of: dst, to: dst.tagIDSet.union(src.tagIDSet)) }
         if src.isMe { dst.isMe = true }
         dst.namedAt = max(dst.namedAt, src.namedAt)
+        // V11: the contact and the people you share with joined to src go to dst (`LibraryStore+MergeV11.swift`).
+        try carryV11Links(from: src, into: dst)
         context.delete(src)
         for r in touched.values { rebuildSearchText(r) }
         try context.save()

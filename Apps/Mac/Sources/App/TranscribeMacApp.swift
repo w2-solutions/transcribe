@@ -64,7 +64,8 @@ import TranscribeMCPHost
                 await sharedWithMe?.scope
             }
         }
-        let claude = ClaudeAccess(container: env.container, shared: shared, root: env.paths.root, serverVersion: version,
+        let claude = ClaudeAccess(container: env.container, shared: shared,
+            readsNoSpace: { [settings = env.settings] in await settings.claudeReadsNoSpace }, root: env.paths.root, serverVersion: version,
             options: options,
             otherCopyRunning: {
                 NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
