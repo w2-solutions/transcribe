@@ -224,6 +224,12 @@ struct SearchTabView: View {
 /// field then sits on the keyboard. Mac: `.searchable`.
 private struct SearchTabField: ViewModifier {
     @Binding var text: String
+    #if os(iOS)
+    /// The tab bar's height over the bottom safe area (`TabShell`): its `safeAreaInset` does not reach a bar placed
+    /// inside the tab's `NavigationStack`, so without this the field sat behind the tab bar and the record key
+    /// (G3, 2026-12-16; a tap on the field started a recording). 0 while the keyboard is up (the bar steps aside).
+    @Environment(\.tabBarClearance) private var tabBarClearance
+    #endif
     let onSubmit: () -> Void
 
     func body(content: Content) -> some View {
@@ -231,7 +237,7 @@ private struct SearchTabField: ViewModifier {
         content.safeAreaBar(edge: .bottom) {
             SearchTabBottomField(text: $text, onSubmit: onSubmit)
                 .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                .padding(.bottom, 8 + tabBarClearance)
         }
         #else
         content
@@ -342,3 +348,10 @@ struct SearchTabContext {
                                          limit: SearchCopy.suggestionLimit)
     }
 }
+
+#if os(iOS)
+extension EnvironmentValues {
+    /// How far `TabShell`'s floating bar reaches above the bottom safe area of a tab's content; 0 while it is hidden.
+    @Entry var tabBarClearance: CGFloat = 0
+}
+#endif

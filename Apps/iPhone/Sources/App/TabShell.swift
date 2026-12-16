@@ -44,6 +44,7 @@ struct TabShell: View {
                 if opened.contains(slot) {
                     let isOn = slot == selection
                     stack(slot)
+                        .environment(\.tabBarClearance, showsBar ? Self.barClearance : 0)
                         .modifier(HiddenUnless(isOn: isOn))
                         .opacity(isOn ? 1 : 0)
                         .allowsHitTesting(isOn)
@@ -240,6 +241,8 @@ struct TabShell: View {
     private static let selectedWidth: CGFloat = 64
     private static let selectedHeight: CGFloat = 52
     private static let fadeHeight: CGFloat = 150
+    /// How far the bar reaches above the bottom safe area: the 84 pt key over the 64 pt capsule, plus the 4 pt under it.
+    private static let barClearance: CGFloat = 88
 
     private static func title(_ slot: Slot) -> String {
         switch slot {
