@@ -22,7 +22,4 @@ extension AX.Settings {
         static let copyLink = "settings.person.copyLink"
         static let stopSharing = "settings.person.stopSharing"
     }
-
-    /// The Debug "Use new home" switch (`SettingsRootView`, DEBUG builds only).
-    static let useNewHome = "settings.debug.useNewHome"
 }

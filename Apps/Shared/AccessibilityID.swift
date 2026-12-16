@@ -35,26 +35,9 @@ enum AX {
     }
 
     enum Library {
-        static let screen = "library.screen"
-        static let searchButton = "library.searchButton"
-        static let settingsButton = "library.settingsButton"
-        static func filter(_ f: String) -> String { "library.filter.\(f)" }        // all (tags: tagFilter)
-        static func card(_ i: Int) -> String { "library.card.\(i)" }
-        static func cardStatus(_ i: Int) -> String { "library.card.\(i).status" } // value: new | ready | processing | waiting | failed | recording
-        static func cardDelete(_ i: Int) -> String { "library.card.\(i).delete" }       // swipe action
-        static let deleteConfirm = "library.deleteConfirm"
-        static let importButton = "library.importButton"
-        static let recordButton = "library.recordButton"
-        static let voicesButton = "library.voicesButton"
-        static let recordingPill = "library.recordingPill"
         static let modelsCard = "library.modelsCard"
         static let modelsRetryButton = "library.modelsCard.retryButton"
-        static let emptyState = "library.emptyState"
         static let noResults = "library.noResults"
-        /// A row's keyword excerpt while searching (round 3; label "Match: …").
-        static func cardExcerpt(_ i: Int) -> String { "library.card.\(i).excerpt" }
-        /// A row's line 2 when it is the summary's overview (O1; label "Summary: …").
-        static func cardOverview(_ i: Int) -> String { "library.card.\(i).overview" }
         enum MicDenied {
             static let sheet = "micDenied.sheet"
             static let openSettings = "micDenied.openSettings"
@@ -64,35 +47,8 @@ enum AX {
             static let macAudioOnly = "micDenied.macAudioOnly"
         }
 
-        // Redesign (F0): the title menu's items (the title menu itself has no id: tests tap the title "Recordings"), the
-        // chip bar, grouping, row tags, status slot and the record key's menu.
-        enum TitleMenu {
-            static let groupByTag = "library.titleMenu.groupByTag"
-            static let manageTags = "library.titleMenu.manageTags"
-            static let alwaysOn = "library.titleMenu.alwaysOn"
-        }
-        static let filterBar = "library.filterBar"
-        /// One chip per tag, in `Folder.displayOrder`.
-        static func tagFilter(_ i: Int) -> String { "library.filter.tag.\(i)" }
-        /// The Group by tag toggle (iPhone chip bar; Mac list header).
-        static let groupToggle = "library.groupToggle"
-        static func section(_ i: Int) -> String { "library.section.\(i)" }
-        static func cardTag(_ i: Int, _ j: Int) -> String { "library.card.\(i).tag.\(j)" }
-        static func cardUnseen(_ i: Int) -> String { "library.card.\(i).unseen" }
-        /// The row's Tags swipe action.
-        static func cardTags(_ i: Int) -> String { "library.card.\(i).tags" }
-        /// The row menu's "Share with…" (M23; ready recordings, while a share transport exists).
-        static let rowMenuShareWith = "library.rowMenu.shareWith"
-        static let statusSlot = "library.statusSlot"
-        static let importing = "library.importing"
-        static let syncCapsule = "library.syncCapsule"
-        static let setupSheet = "library.setupSheet"
-        /// The idle record key's long-press menu (iPhone).
-        enum KeyMenu {
-            static let importAudio = "library.keyMenu.import"
-            static let language = "library.keyMenu.language"
-            static let alwaysOn = "library.keyMenu.alwaysOn"
-        }
+        // The old Library's screen, rows, chip bar, title and key menus and status slot went with it at the swap
+        // (2026-12-16); `noResults`, the setup card and the microphone sheet are still shown by the new screens.
     }
 
     enum Recording {
@@ -100,7 +56,6 @@ enum AX {
         static let minimiseButton = "recording.minimiseButton"
         static let statusCapsule = "recording.statusCapsule"
         static let elapsed = "recording.elapsed"
-        static let liveTranscript = "recording.liveTranscript"
         static let liveTextNote = "recording.liveTextNote"
         static let levelMeter = "recording.levelMeter"            // the one meter (microphone, or Mac audio only)
         // Mac audio (Mac only): what this recording captures, the Both mode's two meters and its notes.
@@ -125,14 +80,10 @@ enum AX {
     }
 
     enum Processing {
-        static let panel = "processing.panel"
         static let heading = "processing.heading"
-        static func step(_ s: String) -> String { "processing.step.\(s)" }   // transcribing | separating | matching
         static let progressBar = "processing.progressBar"
         static let stepCounter = "processing.stepCounter"
         static let continueInBackground = "processing.continueInBackground"
-        static let showTranscriptNow = "processing.showTranscriptNow"
-        static let collapsedPill = "processing.collapsedPill"
         /// "Try again" when the recording waits for a setup that failed.
         static let retrySetup = "processing.retrySetup"
     }
@@ -260,7 +211,6 @@ enum AX {
         /// M23: the iPhone Copy menu's "Share with…", the Mac toolbar's "Share With…", and the sharing line after the
         /// tags line ("Shared with Sam · Sending…"; a tap opens the share sheet).
         static let copyMenuShareWith = "transcript.copyMenu.shareWith"
-        static let toolbarShareWith = "transcript.toolbar.shareWith"
         static let sharedLine = "transcript.sharedLine"
     }
 
@@ -325,65 +275,17 @@ enum AX {
     }
 
     enum Voices {
-        static let screen = "voices.screen"
-        static func profile(_ slug: String) -> String { "voices.profile.\(slug)" }
-        static func waiting(_ i: Int) -> String { "voices.waiting.\(i)" }
-        static func waitingName(_ i: Int) -> String { "voices.waiting.\(i).nameButton" }
-        static let privacyCard = "voices.privacyCard"
-        static let speakerSettingsLink = "voices.speakerSettingsLink"
-        static let emptyState = "voices.emptyState"
-        static func waitingAsk(_ i: Int) -> String { "voices.waiting.\(i).ask" }   // other-device ask copy
         static let duplicateBanner = "voices.duplicateBanner"
         static let duplicateBannerMerge = "voices.duplicateBanner.merge"
         static let updateBanner = "voices.updateBanner"
-        /// Voice samples grouped by capture channel ("On this Mac · 2", "On your iPhone · 3").
-        static func sampleGroup(_ channel: String) -> String { "voices.sampleGroup.\(channel)" }
-        /// The collapsible "Unnamed voices · N" section (redesign, F0).
-        static let waitingSection = "voices.waitingSection"
-        // Tags on voices (V11, `voice-tags.md`): the chip row (shown once a saved voice carries a tag), its group
-        // toggle, the "All" chip, one chip per carried tag in display order, and the grouped view's section headers.
-        static let filterBar = "voices.filterBar"
-        static let groupToggle = "voices.groupToggle"
-        static let filterAll = "voices.filter.all"
-        static func tagFilter(_ i: Int) -> String { "voices.filter.tag.\(i)" }
-        static func section(_ i: Int) -> String { "voices.section.\(i)" }
+        // The banners show on People since the swap (2026-12-16, `PeopleSyncBanners`); the old Voices list's ids went
+        // with it.
     }
 
     enum VoiceDetail {
-        static let screen = "voiceDetail.screen"
-        static let editButton = "voiceDetail.editButton"
-        static let name = "voiceDetail.name"
-        static let status = "voiceDetail.status"
-        static func sample(_ i: Int) -> String { "voiceDetail.sample.\(i)" }
-        static func samplePlay(_ i: Int) -> String { "voiceDetail.sample.\(i).play" }
-        static let addSample = "voiceDetail.addSample"
-        static func appearance(_ i: Int) -> String { "voiceDetail.appearance.\(i)" }
-        static let mergeButton = "voiceDetail.mergeButton"
-        static let autoLabelToggle = "voiceDetail.autoLabelToggle"
-        static let forgetButton = "voiceDetail.forgetButton"
-        static let forgetConfirm = "voiceDetail.forgetConfirm"
-        static let footnote = "voiceDetail.footnote"
-        static let toast = "voiceDetail.toast"                    // WP7 addition: "Sample added" / skip reason
-        static let showAllAppearances = "voiceDetail.showAllAppearances"   // WP7 addition
-        static func sampleOrigin(_ i: Int) -> String { "voiceDetail.sample.\(i).origin" }      // "Named by you" …
-        static func sampleRemove(_ i: Int) -> String { "voiceDetail.sample.\(i).remove" }      // context-menu item
-        static let removeSampleConfirm = "voiceDetail.removeSampleConfirm"
-        /// The Voice profile's "Colour" row (round 2, D4), holding `SpeakerColourPicker`.
-        static let colourRow = "voiceDetail.colourRow"
-        /// The voice's tags line (V11, `voice-tags.md`): the container, each chip, and "Add tag".
-        static let tags = "voiceDetail.tags"
-        static func tag(_ j: Int) -> String { "voiceDetail.tag.\(j)" }
-        static let addTag = "voiceDetail.addTag"
-        // Voice sample groups (§7). `n` is the group's 0-based position within its channel.
-        static let samplesNote = "voiceDetail.samplesNote"                                      // grouping note / default note
-        static func group(_ channel: String, _ n: Int) -> String { "voiceDetail.group.\(channel).\(n)" }   // "Close · 3"
-        static func groupPlay(_ channel: String, _ n: Int) -> String { group(channel, n) + ".play" }
-        static func groupSubtitle(_ channel: String, _ n: Int) -> String { group(channel, n) + ".subtitle" }
-        static func groupLabelButton(_ channel: String, _ n: Int) -> String { group(channel, n) + ".label" }   // "Label" / "Edit"
-        static func groupMacAudio(_ channel: String, _ n: Int) -> String { group(channel, n) + ".macAudio" }   // "Heard through Mac audio"
-        static func ungrouped(_ channel: String) -> String { "voiceDetail.ungrouped.\(channel)" }             // "Not grouped · 2"
+        // The old voice page went at the swap (2026-12-16); these sheets and the group label alert serve the person
+        // page (`PersonView`).
         enum GroupLabel { static let field = "voiceDetail.groupLabel.field"; static let save = "voiceDetail.groupLabel.save"; static let remove = "voiceDetail.groupLabel.remove"; static let cancel = "voiceDetail.groupLabel.cancel" }
-        enum Edit { static let sheet = "voiceEdit.sheet"; static let nameField = "voiceEdit.nameField"; static let isMeToggle = "voiceEdit.isMeToggle"; static let saveButton = "voiceEdit.saveButton"; static let cancelButton = "voiceEdit.cancelButton" }
         enum Merge { static let sheet = "voiceMerge.sheet"; static func target(_ slug: String) -> String { "voiceMerge.target.\(slug)" }; static let confirm = "voiceMerge.confirm"; static let cancelButton = "voiceMerge.cancelButton" }
         enum AddSample { static let sheet = "voiceAddSample.sheet"; static func candidate(_ i: Int) -> String { "voiceAddSample.candidate.\(i)" }; static let cancelButton = "voiceAddSample.cancelButton"; static let emptyState = "voiceAddSample.emptyState" }
     }
@@ -405,14 +307,8 @@ enum AX {
         static let copyMatchLogRow = "settings.copyMatchLogRow"
         static let copiedToast = "settings.copiedToast"
         static let privacyDetail = "settings.privacyDetail"
-        // Redesign (F0): the iPhone root's page rows and the Mac Settings tabs.
-        static let syncRow = "settings.syncRow"
-        static let alwaysOnRow = "settings.alwaysOnRow"
+        // Redesign (F0): the Troubleshooting row (`AboutSettingsSection`).
         static let troubleshootingRow = "settings.troubleshootingRow"
-        /// The iPhone root's Sharing row (value "None", "1 person", "2 people", "Receiving from Sam").
-        static let sharingRow = "settings.sharingRow"
-        /// A Mac Settings tab: general | recording | summaries | icloud | sharing | shortcuts | claude | updates | about.
-        static func tab(_ name: String) -> String { "settings.tab.\(name)" }
     }
 
     /// Settings → Sharing (`sharing-ui.md` "Accessibility identifiers"): the page, Add Person and the person detail; the
@@ -472,24 +368,6 @@ enum AX {
         /// Level options in a level menu.
         static func level(_ raw: String) -> String { "sharing.level.\(raw)" }
 
-        /// The share sheet (`ShareWithSheet`, M23): one row per person in people order. A row's level menu is
-        /// `sheet.person.<i>` (label the person's name, value the level's title: "Not shared" with no rule on this
-        /// target); `.state` is a Mac Debug probe with the same value (a Mac menu publishes none reliably).
-        static let sheet = "sharing.sheet"
-        static func sheetPerson(_ i: Int) -> String { "sharing.sheet.person.\(i)" }
-        static func sheetPersonState(_ i: Int) -> String { "sharing.sheet.person.\(i).state" }
-        /// "Also shared through 💼 Work: …" / "Still shared through 💼 Work."
-        static func sheetPersonVia(_ i: Int) -> String { "sharing.sheet.person.\(i).via" }
-        /// The copy's status line ("Sent", "Waiting for Sam to accept.").
-        static func sheetPersonStatus(_ i: Int) -> String { "sharing.sheet.person.\(i).status" }
-        static func sheetPersonInvite(_ i: Int) -> String { "sharing.sheet.person.\(i).invite" }
-        static let sheetAddPerson = "sharing.sheet.addPerson"
-        static let sheetDone = "sharing.sheet.done"
-        static let sheetSyncNeeded = "sharing.sheet.syncNeeded"
-        static let sheetOpenICloud = "sharing.sheet.openICloud"
-        static let sheetError = "sharing.sheet.error"
-        /// The confirm button of a level change that takes something away ("Stop Sharing" / "Share Less").
-        static let unshareConfirm = "sharing.sheet.unshareConfirm"
         /// "Remove Tag" in the untag question (the tag picker, the row menu, the transcript's tag chip).
         static let untagConfirm = "sharing.untagConfirm"
 
@@ -524,36 +402,13 @@ enum AX {
         static let fakeInviteCancel = "sharing.fakeInvite.cancel"
     }
 
-    /// The recipient's lists (`sharing-ui.md` "Recipient screens", M24): the iPhone's entry row and Shared with me
-    /// screen, the Mac's sidebar section and list. Senders `<s>` in list order (by name); cards `<i>` counted across
-    /// the senders from 0, as the `shared:<n>` launch route.
+    /// The recipient's prompts (`sharing-ui.md` "Recipient screens", M24). The old Shared with me screens (iPhone entry
+    /// row and screen, Mac sidebar section and list) and their ids went at the swap (2026-12-16): shared copies are on
+    /// the home under Show → Shared with me.
     enum SharedWithMe {
-        /// The Library's entry row (iPhone): label "Shared with me" and "From Sam and Priya", value `unseen` / `seen`.
-        static let entry = "library.sharedEntry"
-        static let screen = "sharedWithMe.screen"
-        /// iCloud gave no account (signed out, offline at launch, or still starting): "Checking iCloud…".
-        static let signedOut = "sharedWithMe.signedOut"
-        static func sender(_ s: Int) -> String { "sharedWithMe.sender.\(s)" }
-        static func senderMenu(_ s: Int) -> String { "sharedWithMe.sender.\(s).menu" }
-        static func senderLeave(_ s: Int) -> String { "sharedWithMe.sender.\(s).leave" }
-        /// "Nothing shared by Sam yet."
-        static func senderEmpty(_ s: Int) -> String { "sharedWithMe.sender.\(s).empty" }
-        static func card(_ i: Int) -> String { "sharedWithMe.card.\(i)" }
-        /// Value `new` or `seen`.
-        static func cardStatus(_ i: Int) -> String { "sharedWithMe.card.\(i).status" }
-        /// The level's short form ("Summary", "Transcript", "Audio") or "Update needed".
-        static func cardLevel(_ i: Int) -> String { "sharedWithMe.card.\(i).level" }
         static let leaveConfirm = "sharedWithMe.leaveConfirm"
         /// "You stopped receiving recordings from Sam." and the withdrawal notices.
         static let removedToast = "sharedWithMe.removedToast"
-        static let error = "sharedWithMe.error"
-        /// Mac: the sidebar's "Shared with Me" section, its sender rows (value `unseen` / `seen`) and their Stop
-        /// Receiving…, and the list column.
-        static let macSection = "mac.sidebar.sharedSection"
-        static func macSender(_ s: Int) -> String { "mac.sidebar.sender.\(s)" }
-        static func macSenderLeave(_ s: Int) -> String { "mac.sidebar.sender.\(s).leave" }
-        static let macList = "mac.list.shared"
-        static let macListHeader = "mac.list.shared.header"
     }
 
     /// The shared transcript (`sharing-ui.md` "The shared transcript"; M24 shows its title, sender line and level
@@ -564,8 +419,6 @@ enum AX {
         static let from = "sharedTranscript.from"
         static let levelNote = "sharedTranscript.levelNote"
         static let newerFormat = "sharedTranscript.newerFormat"
-        /// The Mac's in-place notice for a copy withdrawn while on screen ("Sam stopped sharing this recording.").
-        static let withdrawn = "sharedTranscript.withdrawn"
         /// The summary section (iPhone value: the notice's slug, or `summaries`); the Mac reads `summaryState`.
         static let summarySection = "sharedTranscript.summary"
         static let summaryState = "sharedTranscript.summary.state"
@@ -707,9 +560,6 @@ enum AX {
         static let audioNow = "settings.sync.audioNow"      // Sync Audio Now
         static let quotaAudio = "settings.sync.quotaAudio"  // "Synced audio uses about …" under the quota pause
         static let downloadAudioFirst = "settings.sync.downloadAudioFirst" // button in the remove and leave dialogs
-        static let audioIntro = "library.audioIntro"        // the one-time "Audio now syncs with iCloud" card
-        static let audioIntroTurnOff = "library.audioIntro.turnOff"
-        static let audioIntroOK = "library.audioIntro.ok"
         enum Leave {
             static let keep = "sync.leave.keep"
             static let remove = "sync.leave.remove"
@@ -864,7 +714,6 @@ enum AX {
         static let consentSheet = "alwaysOn.consentSheet"
         static let consentTurnOn = "alwaysOn.consent.turnOn"
         static let consentNotNow = "alwaysOn.consent.notNow"
-        static let pill = "alwaysOn.pill"                               // label = the status line
         static let panel = "alwaysOn.panel"
         static let panelStatus = "alwaysOn.panel.status"                // value = the status line; label = it and the note
         static let panelClose = "alwaysOn.panel.close"                  // iPhone only
@@ -918,55 +767,15 @@ enum AX {
     /// The Mac app's own screens. Recording rows on the Mac reuse `Library.card(i)`.
     enum Mac {
         static let main = "screen.mac.main"
-        static let sidebarAll = "mac.sidebar.all"
         /// Retired in round 2 (favourites removed): nothing carries it; tests check it stays gone.
         static let sidebarFavourites = "mac.sidebar.favourites"
-        static let sidebarVoices = "mac.sidebar.voices"
-        static let sidebarFooter = "mac.sidebar.footer"
-        /// "Update available · 0.3.1" above the footer while an update waits (D23).
-        static let sidebarUpdate = "mac.sidebar.update"
-        /// "Shortcuts need permission", below the update reminder.
-        static let sidebarShortcuts = "mac.sidebar.shortcuts"
-        /// The always-on chip above the privacy line while the setting is on; a click opens the panel in a popover.
-        static let sidebarAlwaysOn = "mac.sidebar.alwaysOn"
-        static let recordingList = "mac.list.recordings"
-        static let voiceList = "mac.list.voices"
-        static let detailEmpty = "mac.detail.empty"
-        /// The record button on a Mac that cannot record Mac audio (no source menu).
-        static let toolbarRecord = "mac.toolbar.record"
-        /// The toolbar record control: a click records with the current source; touch and hold (or the chevron) opens the
-        /// source menu. Its accessibility value is the source.
-        static let toolbarRecordSourceMenu = "mac.toolbar.record.sourceMenu"
-        /// The record control's chevron: the same menu on a click.
-        static let toolbarRecordMenu = "mac.toolbar.record.menu"
         static func toolbarRecordSource(_ raw: String) -> String { "mac.toolbar.record.source.\(raw)" }
         /// The menu bar item (`MacMenuBarLabel`).
         static let menuBarItem = "mac.menuBar.item"
         static let toolbarRecordingPill = "mac.toolbar.recordingPill"
         static let recordingWindow = "mac.recordingWindow"
-        static let recordingSearch = "mac.list.recordings.search"
-        static let recordingSearchClear = "mac.list.recordings.searchClear"
-        static let voiceSearch = "mac.list.voices.search"
-        // Redesign (F0): the Settings row and the stop button, the list header, sidebar Tags and the Mac audio notice.
-        /// The "Settings" row at the foot of the sidebar (round 2, D6; the toolbar gear before).
-        static let settingsButton = "mac.settingsButton"
+        // Redesign (F0): the stop button (the old sidebar, list header and record control went at the swap, 2026-12-16).
         static let toolbarStop = "mac.toolbar.stop"
-        static let listHeader = "mac.list.header"
-        static let sidebarTags = "mac.sidebar.tags"
-        static let sidebarNewTag = "mac.sidebar.newTag"
-        static func sidebarTag(_ i: Int) -> String { "mac.sidebar.tag.\(i)" }
-        static func sidebarTagRename(_ i: Int) -> String { "mac.sidebar.tag.\(i).rename" }
-        /// A sidebar tag's Change Emoji… (round 2): `TagEmojiPicker` in a popover.
-        static func sidebarTagEmoji(_ i: Int) -> String { "mac.sidebar.tag.\(i).emoji" }
-        static func sidebarTagDelete(_ i: Int) -> String { "mac.sidebar.tag.\(i).delete" }
-        /// A sidebar tag's "Share…" (M23); a shared tag's row has the value "Shared" and `.shared`, a Debug probe with
-        /// the same value.
-        static func sidebarTagShare(_ i: Int) -> String { "mac.sidebar.tag.\(i).share" }
-        static func sidebarTagShared(_ i: Int) -> String { "mac.sidebar.tag.\(i).shared" }
-        static let tagDeleteConfirm = "mac.sidebar.tagDelete.confirm"
-        static let tagDeleteCancel = "mac.sidebar.tagDelete.cancel"
-        /// "Mac audio needs a one-time OK", after a background start fell back to the microphone.
-        static let sidebarMacAudioNote = "mac.sidebar.macAudioNote"
         /// View → Show Chat / Hide Chat (⌘J).
         static let menuChat = "mac.menuChat"
     }

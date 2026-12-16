@@ -11,7 +11,7 @@ extension AX.Recording {
 
 extension AX.Processing {
     static let card = "processing.card"
-    /// A step of the card, by place; value done | running | waiting. (`step(_:)` names the old panel's steps.)
+    /// A step of the card, by place; value done | running | waiting.
     static func cardStep(_ i: Int) -> String { "processing.step.\(i)" }
     static let showTranscript = "processing.showTranscript"
     static let pill = "processing.pill"
