@@ -9,7 +9,7 @@ final class ShareSheetRedesignTests: FlowTestCase {
     @MainActor private func openSheet() -> XCUIApplication {
         // Automatic summaries off: the fake model would retitle the recording the rules name.
         let app = UITestApp.launch(seed: "canvas", route: "transcript:1", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"])
         app.waitFor(AX.Transcript.sharedLine, timeout: 20).press()
         app.waitFor(AX.Share.sheet, timeout: 10)
         // Sam reads paired once the owner's first pass has read his participant.

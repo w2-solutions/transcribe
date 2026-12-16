@@ -44,7 +44,6 @@ struct TabShell: View {
                 if opened.contains(slot) {
                     let isOn = slot == selection
                     stack(slot)
-                        .environment(\.tabBarClearance, showsBar ? Self.barClearance : 0)
                         .modifier(HiddenUnless(isOn: isOn))
                         .opacity(isOn ? 1 : 0)
                         .allowsHitTesting(isOn)
@@ -98,8 +97,14 @@ struct TabShell: View {
             get: { slot == selection ? router.path : paths.path(for: slot) },
             set: { if slot == selection { router.path = $0 } })
         return NavigationStack(path: path) {
+            // The bar's room at the bottom of every screen of the tab: its `safeAreaInset` below does not reach the
+            // content of a `NavigationStack`, so the last rows of a list stayed behind the bar and the record key
+            // (G3, 2026-12-16). Search's field sits above it the same way.
             root(slot)
-                .navigationDestination(for: Route.self) { route in PhoneRouteDestination(route: route) }
+                .safeAreaPadding(.bottom, clearance)
+                .navigationDestination(for: Route.self) { route in
+                    PhoneRouteDestination(route: route).safeAreaPadding(.bottom, clearance)
+                }
         }
     }
 
@@ -243,6 +248,9 @@ struct TabShell: View {
     private static let fadeHeight: CGFloat = 150
     /// How far the bar reaches above the bottom safe area: the 84 pt key over the 64 pt capsule, plus the 4 pt under it.
     private static let barClearance: CGFloat = 88
+    /// The room the bar takes over the bottom safe area of the selected tab's screens; none while the bar is hidden
+    /// (a transcript, the keyboard).
+    private var clearance: CGFloat { showsBar ? Self.barClearance : 0 }
 
     private static func title(_ slot: Slot) -> String {
         switch slot {
