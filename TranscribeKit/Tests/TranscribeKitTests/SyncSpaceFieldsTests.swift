@@ -29,7 +29,8 @@ extension SyncSuites {
             try #require(await t.cloud.record(account: Self.account, recordName: SyncRecordID(type: type, entityID: id).recordName))
         }
 
-        static let rules = SpaceRules(filingDeviceIDs: ["device-b", "device-a"], claudeCanRead: false)
+        /// In stored order: `encoded()` sorts the device ids, so the rules read back sorted.
+        static let rules = SpaceRules(filingDeviceIDs: ["device-a", "device-b"], claudeCanRead: false)
 
         /// On A: "Work" made a space (order 1, rules), r1 filed in it by hand, r2's stranger discarded, and Sam linked to
         /// Karan. Returns the space's and Sam's ids.
