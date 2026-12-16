@@ -283,7 +283,7 @@ final class ChatFlowTests: FlowTestCase {
         // Closed, the player bar shows where it played from: 0:12 or a moment later.
         app.waitFor(AX.Chat.done).press()
         app.waitForGone(AX.Chat.panel)
-        Wait.until(app.waitFor(AX.Player.scrubber), "value MATCHES %@", "0:1[2-9] of 0:20", timeout: 5,
+        Wait.until(app.waitFor(AX.Transcript.playerPosition), "value MATCHES %@", "0:1[2-9] of 0:20", timeout: 5,
                    "Playback started at the answer's 0:12")
     }
 
@@ -304,7 +304,7 @@ final class ChatFlowTests: FlowTestCase {
         XCTAssertFalse(app.links["0:04"].exists, "No link without the audio here")
         XCTAssertFalse(app.links["0:12"].exists, "No link without the audio here")
         XCTAssertFalse(app.element(AX.Chat.playPause).exists, "No play/pause: nothing plays")
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player without local audio")
     }
 
     /// Checks `condition` every 0.2 s until it holds (true) or `timeout` passes (false).

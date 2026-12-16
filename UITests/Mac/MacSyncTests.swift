@@ -106,7 +106,7 @@ final class MacSyncTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         // Copy works without the audio: it sits at the top right whatever the bottom slot shows.
         app.waitFor(AX.Transcript.copyButton)
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player without local audio")
         XCTAssertFalse(app.element(AX.Player.playButton).exists)
 
         // Karan's samples were heard on the iPhone: his page groups them under that device.
@@ -121,7 +121,7 @@ final class MacSyncTests: FlowTestCase {
         app.assertCount(3, of: AX.Home.row, timeout: 20)
         app.portBOpenRow(1)
         app.waitFor(AX.Transcript.screen)
-        app.waitFor(AX.Player.bar, timeout: 20)
+        app.waitFor(AX.Transcript.player, timeout: 20)
         app.waitForGone(AX.Transcript.audioElsewhere)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
 
@@ -157,7 +157,7 @@ final class MacSyncTests: FlowTestCase {
         app.portBOpenRow(1)
         app.waitFor(AX.Transcript.screen)
         Wait.label(app.waitFor(AX.Transcript.audioElsewhere, timeout: 15), contains: "Turn on Sync audio", timeout: 15)
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "Nothing downloads with Sync audio off")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "Nothing downloads with Sync audio off")
         XCTAssertFalse(app.element(AX.Transcript.audioBannerAction).exists)
     }
 

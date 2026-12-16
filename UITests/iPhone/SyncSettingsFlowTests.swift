@@ -219,7 +219,7 @@ final class SyncSettingsFlowTests: FlowTestCase {
         let copy = app.waitFor(AX.Transcript.copyButton)
         XCTAssertLessThan(copy.frame.midY, app.windows.firstMatch.frame.midY / 2, "Copy sits at the top")
         XCTAssertGreaterThan(copy.frame.midX, app.windows.firstMatch.frame.midX, "Copy sits on the right")
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player without local audio")
     }
 
     /// The other iPhone's audio is in iCloud: on Wi-Fi it downloads by itself, the banner goes and the player plays it.
@@ -227,7 +227,7 @@ final class SyncSettingsFlowTests: FlowTestCase {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibraryWithAudio")
         app.portBWaitForHome()
         app.portBOpenRow(0)
-        app.waitFor(AX.Player.bar, timeout: 20)
+        app.waitFor(AX.Transcript.player, timeout: 20)
         app.waitForGone(AX.Transcript.audioElsewhere)
         let play = app.waitFor(AX.Player.playButton)
         Wait.label(play, equals: "Play")
@@ -244,11 +244,11 @@ final class SyncSettingsFlowTests: FlowTestCase {
         app.portBWaitForHome()
         app.portBOpenRow(0)
         Wait.label(app.waitFor(AX.Transcript.audioElsewhere, timeout: 15), contains: "It downloads on Wi-Fi", timeout: 15)
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player until the audio is here")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player until the audio is here")
         let action = app.waitFor(AX.Transcript.audioBannerAction)
         Wait.label(action, equals: "Download Now")
         action.press()
-        app.waitFor(AX.Player.bar, timeout: 20)
+        app.waitFor(AX.Transcript.player, timeout: 20)
         app.waitForGone(AX.Transcript.audioElsewhere)
     }
 
