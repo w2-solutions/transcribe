@@ -120,14 +120,15 @@ private struct MacDictationPrivacyLink: View {
 }
 
 /// About (board S-Mac-About): "Transcribe" with the version and the update button, the automatic switch and its note
-/// (`UpdatesSettingsSection(inAboutPane:)`), Acknowledgements…, Troubleshooting (both logs), and the closing line.
+/// (`UpdatesSettingsSection(inAboutPane:)`), Acknowledgements…, Troubleshooting (both logs, each with Copy at its
+/// right), and the closing line.
 /// There is no Updates pane.
 private struct MacAboutPane: View {
     let showToast: (String, String) -> Void
     @State private var isShowingAcknowledgements = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             UpdatesSettingsSection(inAboutPane: true)
             ListCard {
                 Button { isShowingAcknowledgements = true } label: {
@@ -141,7 +142,6 @@ private struct MacAboutPane: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(AX.Settings.acknowledgementsRow)
             }
-            .padding(.top, 10)
             TroubleshootingSettingsSection(showToast: showToast)
             SettingsFooter()
         }
