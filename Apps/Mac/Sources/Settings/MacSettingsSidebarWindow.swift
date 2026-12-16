@@ -279,11 +279,11 @@ struct MacSettingsSidebarWindow: View {
         router.path = []
         switch first {
         case .settingsPage(let page): navigator.show(page)
-        case .modelSettings, .language: navigator.show(.recording)
-        case .attributions: navigator.show(.about)
+        case .modelSettings, .language: navigator.show(MacSettingsPane.recording)
+        case .attributions: navigator.show(MacSettingsPane.about)
         case .settings: break
         case .sharePerson(let id):
-            navigator.show(.sharing)
+            navigator.show(MacSettingsPane.sharing)
             navigator.sharePerson = id
         case .voices:
             selection.sidebar = .voices
