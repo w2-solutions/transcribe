@@ -201,7 +201,7 @@ extension XCUIApplication {
         let text = waitFor(AX.Transcript.turnText(i), file: file, line: line)
         #if os(iOS)
         let window = windows.firstMatch.frame
-        let bottomBar = element(AX.Player.bar).exists ? element(AX.Player.bar).frame.minY : window.maxY - 150
+        let bottomBar = element(AX.Transcript.player).exists ? element(AX.Transcript.player).frame.minY : window.maxY - 150
         for _ in 0..<6 {
             let f = text.frame
             let start = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
