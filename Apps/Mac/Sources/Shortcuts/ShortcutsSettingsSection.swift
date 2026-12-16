@@ -13,6 +13,11 @@ import TranscribeKit
 /// again every 2 s, so a grant made in System Settings shows here without a relaunch where macOS allows it. "On screen"
 /// is scroll visibility inside the Shortcuts tab's scroll pane (`MacSettingsWindow`), which is on screen only while its
 /// tab is selected. Whatever asks for Shortcuts selects the tab (`MacSettingsNavigator`).
+///
+/// In the sidebar window's Shortcuts pane (`inPane`, board S-Mac-Shortcuts) the dictation word list moves to the
+/// Dictation pane, the privacy note keeps its first two sentences with "More" for the dictation part
+/// (`dictationPrivacy`, which the Dictation pane shows too), and the fn-key help opens from "No fn key, or one macOS
+/// can't see?".
 struct ShortcutsSettingsSection: View {
     @Environment(ShortcutSettings.self) private var settings
     @Environment(ShortcutCenter.self) private var center
@@ -20,6 +25,12 @@ struct ShortcutsSettingsSection: View {
     @State private var problem: String?
     @State private var problemExpiry: Task<Void, Never>?
     @State private var isOnScreen = false
+    @State private var keyboardHelpShown = false
+    let inPane: Bool
+
+    init(inPane: Bool = false) {
+        self.inPane = inPane
+    }
 
     static let problemLifetime: Duration = .seconds(6)
     /// How much of the section must be in the window to count as seen (it can be taller than the window).
@@ -43,12 +54,21 @@ struct ShortcutsSettingsSection: View {
             if let problem {
                 note(problem, id: AX.Shortcuts.problem, colour: DS.Colour.destructive)
             }
-            DictationWordsSettings()
+            if !inPane {
+                DictationWordsSettings()
+            }
             if showsPermissions {
                 permissionsCard
             }
-            note(ShortcutCopy.keyboardNote, id: AX.Shortcuts.keyboardNote)
-            note(ShortcutCopy.privacy, id: AX.Shortcuts.privacy)
+            if inPane {
+                MoreText(Self.privacyLead, more: Self.dictationPrivacy, id: AX.Shortcuts.privacy)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+                keyboardHelp
+            } else {
+                note(ShortcutCopy.keyboardNote, id: AX.Shortcuts.keyboardNote)
+                note(ShortcutCopy.privacy, id: AX.Shortcuts.privacy)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Shortcuts.section)
@@ -60,6 +80,37 @@ struct ShortcutsSettingsSection: View {
             guard isOnScreen else { return }
             await center.refreshWhileVisible()
         }
+    }
+
+    // MARK: Pane notes
+
+    /// The first two sentences of `ShortcutCopy.privacy`: the Shortcuts pane's footnote before "More".
+    static let privacyLead = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type."
+    /// The rest of `ShortcutCopy.privacy`, about dictation: "More" in the Shortcuts pane, and the Dictation pane's
+    /// "How dictation pastes, and what stays on this Mac".
+    static let dictationPrivacy = "Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the dictation word list syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
+    static let keyboardHelpTitle = "No fn key, or one macOS can't see?"
+
+    /// "No fn key, or one macOS can't see?": a link that shows the existing help under it.
+    private var keyboardHelp: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { keyboardHelpShown.toggle() } label: {
+                Text(Self.keyboardHelpTitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.accentText)
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(keyboardHelpShown ? "expanded" : "collapsed")
+            .accessibilityIdentifier(AX.MacSettings.keyboardHelp)
+            if keyboardHelpShown {
+                Text(ShortcutCopy.keyboardNote)
+                    .font(DS.Typo.meta)
+                    .lineSpacing(2)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(AX.Shortcuts.keyboardNote)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
     }
 
     // MARK: Rows

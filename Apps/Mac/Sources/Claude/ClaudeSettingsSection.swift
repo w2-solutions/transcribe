@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 import TranscribeCore
 import TranscribeDesign
@@ -10,6 +11,11 @@ import TranscribeMCPHost
 /// without a prompt), any Claude app waiting for permission (with its code, Allow and Don't Allow), and the Allowed
 /// apps, each with Remove. Read-only access; what Claude reads goes to Anthropic, and the text under the
 /// card says so.
+///
+/// With the redesign of 2026-12-16 (`env.usesNewHome`; `spaces.md` "Let Claude read"): "Let Claude read recordings in
+/// no space" under the main switch (`AppSettings.claudeReadsNoSpace`, per Mac), and under the card the spaces Claude
+/// can't read ("Claude doesn't read: Personal", `ClaudeSpaceGate.unreadableSpaceNames`), each name opening that
+/// space's page in a sheet.
 struct ClaudeSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(ClaudeAccess.self) private var claude
@@ -18,6 +24,10 @@ struct ClaudeSettingsSection: View {
     @State private var showDesktopHelp = false
     @State private var removing: AllowedClient?
     @State private var claudeInstalled = ClaudeDesktopInstaller.claudeURL != nil
+    /// Every tag and space here; the spaces decide what Claude can't read.
+    @Query private var tagModels: [Tag]
+    /// The space whose page a name in "Claude doesn't read" opened.
+    @State private var openSpace: OpenSpace?
 
     var body: some View {
         let on = claude.isEnabled
@@ -28,6 +38,12 @@ struct ClaudeSettingsSection: View {
                 ToggleRow(systemImage: "sparkle", tint: .accent, title: "Let Claude read transcripts",
                           isOn: Binding(get: { claude.isEnabled }, set: { on in Task { await claude.setEnabled(on) } }))
                     .accessibilityIdentifier(AX.Claude.master)
+                if on, showsSpaces {
+                    ToggleRow(systemImage: "tray", tint: .neutral, title: Self.noSpaceTitle,
+                              isOn: Binding(get: { env.settings.claudeReadsNoSpace },
+                                            set: { env.settings.claudeReadsNoSpace = $0 }))
+                        .accessibilityIdentifier(AX.MacSettings.Claude.noSpace)
+                }
                 if on {
                     ValueRow(systemImage: "dot.radiowaves.left.and.right", tint: .neutral, title: "Status",
                              value: Self.statusValue(claude.status), accessory: .none)
@@ -37,6 +53,9 @@ struct ClaudeSettingsSection: View {
                     }
                     setupRows(setupDisabled: Self.setupDisabled(problem))
                 }
+            }
+            if on, showsSpaces {
+                unreadSpaces
             }
             if on {
                 allowedApps
@@ -63,6 +82,15 @@ struct ClaudeSettingsSection: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Claude.section)
         .onAppear { claudeInstalled = ClaudeDesktopInstaller.claudeURL != nil }
+        .sheet(item: $openSpace) { space in
+            NavigationStack {
+                SpaceDetailView(spaceID: space.id)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) { Button("Done") { openSpace = nil } }
+                    }
+            }
+            .frame(minWidth: 480, minHeight: 520)
+        }
         .confirmationDialog(removing.map { "Remove “\($0.name)”?" } ?? "", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible, presenting: removing) { app in
             Button("Remove", role: .destructive) {
@@ -73,6 +101,51 @@ struct ClaudeSettingsSection: View {
             Button("Cancel", role: .cancel) {}
         } message: { app in
             Text("\(app.name) won't be able to read your transcripts. If it asks again, Transcribe shows a new request.")
+        }
+    }
+
+    // MARK: Spaces
+
+    /// The redesign's spaces show only with the new home (`redesign-skeleton.md`), so the tabbed window is unchanged.
+    private var showsSpaces: Bool { env.usesNewHome }
+
+    static let noSpaceTitle = "Let Claude read recordings in no space"
+    static let unreadLead = "Claude doesn't read:"
+
+    /// The spaces Claude can't read, in space order; empty when it reads every space.
+    private var unreadableSpaces: [UnreadSpace] {
+        let gate = ClaudeSpaceGate(folders: tagModels, readsNoSpace: env.settings.claudeReadsNoSpace)
+        let spaces = tagModels.filter(\.isSpace)
+        return gate.unreadableSpaceNames.compactMap { name in
+            spaces.first(where: { $0.name == name }).map { UnreadSpace(id: $0.id, name: name) }
+        }
+    }
+
+    /// "Claude doesn't read: Personal, Family", each name a link to its space's page. Nothing when every space is read.
+    @ViewBuilder private var unreadSpaces: some View {
+        let spaces = unreadableSpaces
+        if !spaces.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(Self.unreadLead).foregroundStyle(DS.Colour.secondary)
+                ForEach(spaces.indices, id: \.self) { index in
+                    let space = spaces[index]
+                    Button { openSpace = OpenSpace(id: space.id) } label: {
+                        Text(index < spaces.count - 1 ? space.name + "," : space.name)
+                            .foregroundStyle(DS.Colour.accentText)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(space.name)
+                    .accessibilityHint("Opens the space")
+                    .accessibilityIdentifier(AX.MacSettings.Claude.unreadSpace(index))
+                }
+            }
+            .font(DS.Typo.meta)
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Self.unreadLead)
+            .accessibilityValue(spaces.map(\.name).joined(separator: ", "))
+            .accessibilityIdentifier(AX.MacSettings.Claude.unreadSpaces)
         }
     }
 
@@ -229,6 +302,18 @@ struct ClaudeSettingsSection: View {
         }
     }
 
+    /// Claude access as Settings' overview and sidebar read it (`SettingsOverview.ClaudeState`): off while the switch
+    /// is off; starting until the server answers (also the moment before it starts); on when ready; another copy,
+    /// ports in use and a failed start are unavailable, with the status value above ("On · Ports in use").
+    static func overviewState(isEnabled: Bool, status: ClaudeAccess.Status) -> SettingsOverview.ClaudeState {
+        guard isEnabled else { return .off }
+        switch status {
+        case .off, .starting: return .starting
+        case .ready: return .on
+        case .otherCopy, .portsInUse, .failed: return .unavailable(statusValue(status))
+        }
+    }
+
     static func problemText(_ status: ClaudeAccess.Status) -> String? {
         switch status {
         case .otherCopy:
@@ -267,4 +352,15 @@ struct ClaudeSettingsSection: View {
             ? "Move Transcribe to your Applications folder and open it from there, then add it to Claude." : nil
         #endif
     }
+}
+
+/// A space Claude can't read, for the line under the card.
+private struct UnreadSpace {
+    let id: UUID
+    let name: String
+}
+
+/// The space a name in "Claude doesn't read" opened (`sheet(item:)` needs an `Identifiable`).
+private struct OpenSpace: Identifiable {
+    let id: UUID
 }
