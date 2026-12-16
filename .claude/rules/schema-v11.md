@@ -91,7 +91,7 @@ A device that fetched records on V10 dropped the V11 fields and holds bases that
 
 - Deleting a space (`deleteTag`, a fetched delete through `removeTagEverywhere`) does not yet clear `Recording.spaceID` of its recordings; readers must treat a `spaceID` naming no space here as no space (it may also be a space that has not arrived yet).
 - Sync's same-name repair (`InvariantRepair`, by `Folder.nameKey`) does not look at the kind: a space and a tag with the same name merge into the oldest. The spaces feature should decide whether that is wanted (and `retag` does not move `spaceID`).
-- Merging two people (`LibraryStore` person merge) does not carry `contactIdentifier` or re-point `SharePerson.voiceProfileID` from the loser yet.
+- Merging two people: `LibraryStore.carryV11Links(from:into:)` (`LibraryStore+MergeV11.swift`, tranche 1.6) carries `contactIdentifier` to a survivor without one and re-points `SharePerson.voiceProfileID`; `mergeProfiles` calls it once the lead applies 1.6's one-line change.
 - Claude access should honour `SpaceRules.claudeCanRead` and decide how spaces appear among tags.
 
 ## Not yet verified (as of 2026-12-16)
