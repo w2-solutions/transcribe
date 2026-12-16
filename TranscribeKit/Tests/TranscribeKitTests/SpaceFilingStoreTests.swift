@@ -167,9 +167,10 @@ struct SpaceFilingStoreTests {
     @Test func aNamingNeverFilesARecordingFromBeforeSpaces() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }
+        // Ready before any space existed, so the ready filing wrote nothing: its space fields are nil.
+        let id = try recording(h)
         let work = try space(h, "Work", order: 0)
         let karan = try person(h, "Karan", in: [work])
-        let id = try recording(h)   // never filed: its space fields are nil
         _ = try label(h, id, "S1", as: karan)
         #expect(try h.store.fileIntoSpace(recordingID: id, trigger: .naming) == .unchanged)
         #expect(try h.recording(id).spaceID == nil)

@@ -97,7 +97,7 @@ struct SpacesStoreTests {
 
         // An ordinary tag is not a space.
         #expect(throws: StoreError.self) { try h.store.renameSpace(id: ID.tagWork, name: "Office") }
-        #expect(try folder(h, ID.tagWork).name == "Work")
+        #expect(try folder(h, ID.tagWork).title == "Work")
     }
 
     /// A share rule on a space follows its name, as a tag's does.
@@ -183,7 +183,7 @@ struct SpacesStoreTests {
 
         // An ordinary tag is not deleted through deleteSpace.
         #expect(throws: StoreError.self) { try h.store.deleteSpace(id: ID.tagWork) }
-        #expect(try h.store.folder(ID.tagWork).name == "Work")
+        #expect(try h.store.folder(ID.tagWork).title == "Work")
     }
 
     // MARK: A recording's space
