@@ -13,6 +13,10 @@ paths:
   - "Apps/Mac/Sources/People/**"
   - "Apps/Shared/AccessibilityIDs/AX+People.swift"
   - "Apps/Shared/AccessibilityIDs/AX+NameSpeaker.swift"
+  - "Apps/Shared/AccessibilityIDs/AX+NameSpeaker2.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/NameSpeakerModel*.swift"
+  - "TranscribeKit/Tests/TranscribeKitTests/*NameSpeaker*.swift"
+  - "UITests/iPhone/NameSpeaker*.swift"
 ---
 
 # People, a person, naming a speaker (redesign of 2026-12-16)
@@ -107,10 +111,23 @@ Kit logic only (`TranscribeKit`), written without a Swift compiler; screens use 
 - **`Store/LibraryStore+MergeV11.swift`:** `carryV11Links(from:into:)`, called by `mergeProfiles` before it deletes the merged voice: the survivor takes the merged voice's `contactIdentifier` when it has none; every `SharePerson` linked to the merged voice is linked to the survivor (a person already linked to the survivor stays, so two people may share a voice). Tests `MergeV11Tests` (`mergeProfilesCarriesTheLinks` needs the lead change).
 - Tests: `DiscardVoiceTests`, `DiscardVoiceWiringTests`, `SyncSuites.SyncDiscardVoiceTests`, `RowAskTests`, `PeopleListModelTests`, `MergeV11Tests`.
 
+## As built (tranche 2.5, 2026-12-16, the Name a speaker sheet)
+
+Branch `rd/t2-name`, written without a Swift compiler. The sheet is restyled in place to T-iPhone-Name and serves the old and new roots, on iPhone and Mac; `NameSpeakerModel.swift` is unchanged and every old id stays, so `NameSpeakerFlowTests` and `MacNameSpeakerTests` are meant to keep passing.
+
+- **`Features/NameSpeakerModel+Redesign.swift` (kit):** `DiscardUndo` (`voice: DiscardedVoice`, `speakerName`, `toast` "Discarded “Speaker 2”"). `NameSpeakerCopy`: `discardTitle`, `notNowTitle`, `undoTitle`, `undoSeconds` (5), `discardNote(_:)`, `discardedToast(_:)`, `audioLine(_:copy:)` (nil with local audio; "Audio is in iCloud. It plays once it's downloaded." while downloading, in iCloud or failed; otherwise the transcript's audio banner text), `discardMessage(for:)` (plain words for `notFound`, `invariant` and anything else). On `NameSpeakerModel`: `offersDiscard(hasName:isDiscarded:)` (only in `.name` mode, for an unnamed or suggested voice with no name, not already discarded; never when correcting a turn), `discardNote`, `discard(using:) -> DiscardUndo` (calls `discardSpeaker`), `savedVoicesInSheetOrder(lastHeard:)` and the pure `sheetOrder(_:suggested:lastHeard:)` (the suggestion first, then the most recently heard, never-heard after, then by name; "You" last), `lastHeard(_:)` (each voice's newest recording date).
+- **`NameSpeaker/NameSpeakerSheet.swift`:** `NameSpeakerSheet(context:onDiscard:)`; `NameSpeakerInline(context:onFinish:onDiscard:)` for the Mac People pane (the same form, no close button); `NameSpeakerLookup.recording(_:env:)`. Layout as above: header, Listen card with the audio line, Name field (focused only when empty), Saved voices pills and "+ New person" (in correct mode the recording's other speakers too, as before), scope picker and remember card as before, then a bottom bar with Save (accent, as drawn), "Not now" and "Discard Voice" side by side with the footnote, or "Not now" alone. Discard reports the `DiscardUndo` (to `onDiscard`, else the environment's `showDiscardUndo`), then moves to the walk's next speaker or closes, as Not now does. A failed discard shows its message under Save (`nameSpeaker.discardError`).
+- **`NameSpeaker/DiscardUndoToast.swift`:** the environment value `showDiscardUndo` and `View.discardUndoHost(bottomInset:toastID:undoID:)`, which the root applies outside its `.sheet` so the toast outlives the sheet: a glass capsule "Discarded “Speaker 2”" with Undo (`undoDiscardSpeaker`), for at least 5 s (longer under `TRANSCRIBE_TOAST_HOLD`), announced to VoiceOver. People's swipe (2.4) and the transcript chip's "Discard Voice…" can call `showDiscardUndo` too.
+- **Lead wiring (handed back):** `.discardUndoHost(...)` on RootView's and MacRootView's sheet host. Without it the discard still works but no toast or Undo shows.
+- Ids (`AX+NameSpeaker2.swift`): `nameSpeaker.audioLine`, `.discardError`, `.discardToast`, `.discardUndo`, besides 1.6's `discardButton` and `discardNote`.
+- Tests: `NameSpeakerRedesignTests` (kit: when Discard is offered, the note's words, discarding an unnamed and a suggested voice and undoing it, a named voice refused, the pill order, the audio line) and `UITests/iPhone/NameSpeakerRedesignTests.swift` (canvas seed, `-newHome`: a suggested voice opens prefilled with Discard, an unnamed one starts empty, Not now changes nothing, Discard keeps "Speaker 2" and is not offered again, Undo brings "Priya?" back; the last two need the lead wiring).
+
 ## Not yet verified
 
 - The tranche 1.6 logic has not been compiled or run (no Swift toolchain in the container): `swift test` on the Mac is the first run.
-- The screens are not built. Everything here is tested with fakes only (`swift test`, the iPhone simulator, the canvas seed), never on a real device with the real engine before the swap. Discard has never synced through real CloudKit (`RecordingSpeaker.discardedAt` is not in either CloudKit environment).
+- The tranche 2.5 sheet has not been compiled or run: the Mac toggle's look in the remember card, the 640 iPhone detent with the taller bottom bar, and `NameSpeakerFlowTests`/`MacNameSpeakerTests` against the restyle are unchecked.
+- Open (2.5): Save is accent blue as the board draws it, though the kit keeps accent for playback, selection and links (picked: the board). The Mac sheet is still 480 wide in MacRootView; this file says 440 (picked: 440, a lead change).
+- The other screens are not built. Everything here is tested with fakes only (`swift test`, the iPhone simulator, the canvas seed), never on a real device with the real engine before the swap. Discard has never synced through real CloudKit (`RecordingSpeaker.discardedAt` is not in either CloudKit environment).
 - Open: whether a discarded voice should also leave the matching cohort (kept in, as specified, because that protects other people from wrong labels; nothing here changes matching).
 - Open: Undo after Yes or No on a home row (`home-timeline.md` asks for one): there is no store path that takes back a naming or a rejection (the negative and the rejected id stay). Picked for now: the toast without Undo for Yes/No, Undo only for Discard; a real undo needs a store method that rolls back the sample, the negative and the label.
 - Open: a `mixed` voice is not asked on a home row (as the 1.6 brief asked), only in the transcript.
