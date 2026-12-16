@@ -16,9 +16,8 @@ import TranscribeKit
 /// with Undo. ⌘F is the header's (it owns the search field).
 ///
 /// The selected saved voice is `MacSelection.voice`, so a `.person(id)` push turned into that selection by
-/// `MacRootView.absorb` (a transcript's speaker, the Name sheet) shows here. A "Shared With You" row asks for that
-/// sender's copies through `MacSelection.sidebar = .sharedFrom(owner)`, which the new home turns into Recordings
-/// under All with Whose → Shared with me (`home-timeline.md`).
+/// `MacRootView.absorb` (a transcript's speaker, the Name sheet) shows here. A "Shared With You" row shows that
+/// sender's copies on Recordings under All with Whose → Shared with me (`MacRootView.showShared`).
 struct MacPeopleView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -357,10 +356,10 @@ struct MacPeopleView: View {
         router.showTranscript(voice.recordingID)
     }
 
-    /// That sender's copies: Recordings under All with Whose → Shared with me, filtered to them (the new home reads
-    /// the request from the selection, as the old sidebar did).
+    /// That sender's copies: Recordings under All with Whose → Shared with me (`MacRootView.showShared`, as an
+    /// accepted share), the sender's copies as the selection's sender.
     private func openSender(_ sender: PeopleListModel.Sender) {
-        macSelection.sidebar = .sharedFrom(sender.ownerKey)
+        MacRootView.showShared(copyKey: nil, ownerKey: sender.ownerKey, selection: macSelection, env: env)
     }
 
     /// Discards one voice (keeps "Speaker N", learns nothing, never asked about again) and offers Undo. The selection
