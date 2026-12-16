@@ -8,8 +8,8 @@ import XCTest
 ///
 /// Ported by tranche 3.2b. The old test read the difference from the Library search's Tag menu ("💼 Work" with Emoji,
 /// "Work" with Symbols, the symbol being the item's image). Search's tag pills read "Tag, Work" either way, so the
-/// glyph is read from the pill's value, which the hand-back proposes (`PortBProposedAX.tagPillGlyph`): until the app
-/// sets it, the two `tagPillGlyph` checks fail. The Voices filter and its grouped sections are gone (decision 9: no
+/// glyph is read from the pill's value: "emoji" with Emoji, "symbol" with Symbols (`PillAccessibility`, tranche 3b). The
+/// Voices filter and its grouped sections are gone (decision 9: no
 /// voice tags in People), so their screenshots are too.
 final class TagIconsFlowTests: FlowTestCase {
     @MainActor private func keep(_ name: String) {
@@ -53,7 +53,7 @@ final class TagIconsFlowTests: FlowTestCase {
         app.portBWaitForHome()
         app.waitFor(AX.Home.rowStatus(2), timeout: 20)
         keep("emoji-home")
-        workInSearch(app, draws: PortBProposedAX.tagPillGlyph(symbols: false), keeping: "emoji-search")
+        workInSearch(app, draws: "emoji", keeping: "emoji-search")
 
         // Settings → General → Tag icons: Symbols.
         app.portBOpenSettingsPage("general")
@@ -71,7 +71,7 @@ final class TagIconsFlowTests: FlowTestCase {
         // Home draws symbols at once; Search's pill too, still reading its title.
         app.portBOpenRecordings()
         keep("symbols-home")
-        workInSearch(app, draws: PortBProposedAX.tagPillGlyph(symbols: true), keeping: "symbols-search")
+        workInSearch(app, draws: "symbol", keeping: "symbols-search")
 
         // The tag picker, its create row and the emoji picker draw what the tag will look like.
         app.portBOpenRecordings()

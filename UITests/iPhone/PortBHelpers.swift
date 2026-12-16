@@ -190,16 +190,3 @@ extension XCUIApplication {
         return n
     }
 }
-
-/// Identifiers the ported tests need that the app does not set yet (tranche 3.2b's hand-back proposes each). Kept as
-/// strings here so the tests compile today; when the lead adds them to `AX`, these can point at the real names.
-enum PortBProposedAX {
-    /// A sample's quote and origin caption on a person's page, one combined element ("“…”, Named by you"):
-    /// `PersonView.sampleRow`'s caption VStack.
-    static func sampleOrigin(_ i: Int) -> String { "person.sample.\(i).origin" }
-
-    /// A Search tag pill's value naming the glyph it draws: "emoji" with Tag icons on Emoji, "symbol" on Symbols (the
-    /// label reads "Tag, Work" either way). Proposed on `PillAccessibility` (`SearchTabOffers.swift`) for tag pills:
-    /// `.accessibilityValue(pill.emoji == nil ? "" : (tagIconStyle == .symbols ? "symbol" : "emoji"))`.
-    static func tagPillGlyph(symbols: Bool) -> String { symbols ? "symbol" : "emoji" }
-}

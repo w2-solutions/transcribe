@@ -26,14 +26,14 @@ final class VoiceDetailFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Person.status), contains: "Auto-label off")
     }
 
-    /// How each sample was learned. The caption has no identifier of its own yet (`PortBProposedAX.sampleOrigin`): the
-    /// quote and the caption are one element, so its label ends with the caption.
+    /// How each sample was learned: the quote and the caption are one element (`AX.Person.sampleOrigin`), so its label
+    /// ends with the caption.
     @MainActor func testSampleOriginsShown() {
         let app = launchKaran()
         app.portBExpandAllSampleGroups()
-        Wait.until(app.waitFor(PortBProposedAX.sampleOrigin(0)), "label ENDSWITH %@", ", Named by you")
+        Wait.until(app.waitFor(AX.Person.sampleOrigin(0)), "label ENDSWITH %@", ", Named by you")
         // The 4.6 s seed sample from recording A.
-        Wait.until(app.waitFor(PortBProposedAX.sampleOrigin(1)), "label ENDSWITH %@", ", Named by you · short sample")
+        Wait.until(app.waitFor(AX.Person.sampleOrigin(1)), "label ENDSWITH %@", ", Named by you · short sample")
     }
 
     @MainActor func testRemoveSample() {

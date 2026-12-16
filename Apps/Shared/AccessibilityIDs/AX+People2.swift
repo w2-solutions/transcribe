@@ -33,6 +33,8 @@ extension AX.Person {
     /// A sample's "Sample options" menu and its Remove item; the confirmation's Remove.
     static func sampleOptions(_ i: Int) -> String { "person.sample.\(i).options" }
     static func sampleRemove(_ i: Int) -> String { "person.sample.\(i).remove" }
+    /// A sample's quote and how it was learned, one combined element ("“…”, Named by you").
+    static func sampleOrigin(_ i: Int) -> String { "person.sample.\(i).origin" }
     static let removeSampleConfirm = "person.removeSampleConfirm"
     /// The samples card's explainer (Mac).
     static let samplesNote = "person.samplesNote"

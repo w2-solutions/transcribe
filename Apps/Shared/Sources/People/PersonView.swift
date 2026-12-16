@@ -624,6 +624,7 @@ struct PersonView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(AX.Person.sampleOrigin(i))
 
             Text(DisplayFormat.duration(duration))
                 .font(DS.Typo.mono)

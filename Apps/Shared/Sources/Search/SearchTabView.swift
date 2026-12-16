@@ -261,6 +261,8 @@ private struct SearchTabBottomField: View {
                 .focused($focused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
+                // Search words are typed as they are found (the system search field did not capitalise either).
+                .textInputAutocapitalization(.never)
                 .onSubmit(onSubmit)
                 .accessibilityLabel(SearchTabCopy.fieldLabel)
                 .accessibilityAddTraits(.isSearchField)

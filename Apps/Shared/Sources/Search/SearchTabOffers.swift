@@ -254,10 +254,19 @@ struct SearchTabPillLabel: View {
 private struct PillAccessibility: ViewModifier {
     let pill: SearchPill
     let id: String
+    @Environment(\.tagIconStyle) private var tagIconStyle
+
+    /// A tag pill's glyph for UI tests (the label reads "Tag, Work" either way): "symbol" while Tag icons is Symbols and
+    /// its emoji has one, else "emoji"; empty for a pill with no emoji.
+    private var glyphValue: String {
+        guard let emoji = pill.emoji else { return "" }
+        return TagSymbol.drawn(emoji, style: tagIconStyle) == nil ? "emoji" : "symbol"
+    }
 
     func body(content: Content) -> some View {
         content
             .accessibilityLabel(pill.accessibilityLabel)
+            .accessibilityValue(glyphValue)
             .accessibilityAddTraits(pill.isSelected ? .isSelected : [])
             .accessibilityHint(pill.isMenu ? "Shows choices" : pill.isSelected ? "Removes this filter" : "Adds this filter")
             .accessibilityIdentifier(id)
