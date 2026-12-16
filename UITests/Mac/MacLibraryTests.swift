@@ -279,6 +279,19 @@ final class MacLibraryTests: FlowTestCase {
         app.waitFor(AX.Tags.emojiPicker, file: file, line: line)
     }
 
+    /// Scrolls the emoji picker's grid down until option `index` is drawn. The grid is lazy: an option far down (87 is
+    /// 🌱, in the last groups) is not in the tree until scrolled to, and macOS XCUITest never scrolls by itself. In the
+    /// test, not the app: a scroll to the chosen emoji on opening broke the iPhone's emoji test (G4).
+    @MainActor private func scrollEmojiPicker(_ app: XCUIApplication, toShow index: Int,
+                                              file: StaticString = #filePath, line: UInt = #line) {
+        let option = app.element(AX.Tags.emojiOption(index))
+        let picker = app.waitFor(AX.Tags.emojiPicker, file: file, line: line)
+        for _ in 0..<20 where !option.exists {
+            picker.scroll(byDeltaX: 0, deltaY: -100)
+        }
+        XCTAssertTrue(option.waitForExistence(timeout: 2), "Emoji option \(index) never drawn", file: file, line: line)
+    }
+
     /// The identifiers of the emoji picker's selected options (none: Default).
     @MainActor private func selectedEmoji(_ app: XCUIApplication) -> [String] {
         app.descendants(matching: .any).matching(NSPredicate(
@@ -327,6 +340,7 @@ final class MacLibraryTests: FlowTestCase {
         createTag(app, "Garden")
         XCTAssertEqual(manageTagNames(app), ["Garden", "Ideas", "Personal", "Work"])
         openEmojiPicker(app, tag: "Garden")
+        scrollEmojiPicker(app, toShow: 87)
         Wait.check(app.element(AX.Tags.emojiOption(87)), "Garden got 🌱") { _ in
             self.selectedEmoji(app) == [AX.Tags.emojiOption(87)]
         }

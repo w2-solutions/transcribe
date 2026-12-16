@@ -252,6 +252,30 @@ the run environment (toasts read after they went, drags too fast, screen capture
     opens 350 ms after the field lets go; the picker modifier sits on the form, not the field's row. Likely, unproven.
   - `SettingsFlowTests.testRootRows`: checked against the app; every choice is read from the value. No change.
 
+### T5 (blind fixes, not yet run)
+
+Read from the code only (no toolchain here); none has run. Branch `rd/t5-mac`.
+
+- **Tags… and Copy Transcript from a menu (3 tests):** the Mac helpers `contextMenu(on:choose:)` and `chooseMenuItem`
+  took `menuItems[title].firstMatch`, and the menu bar's closed menus keep their items in the tree: File → Tags… and
+  Edit → Copy Transcript share those titles (the only context-menu titles tests use that do), so the tests clicked the
+  menu bar's item (disabled with nothing selected, or acting on another recording). `openMenuItem(matching:)` leaves
+  out the menu bar's matches (by frame) and prefers a hittable item. Covers `testTagAndTagFilter`,
+  `testTagWhileRecording` and `testRowCopyTranscript`; G4's deferred opens are kept. Fairly confident.
+- **Emoji option 87:** `testANewTagGetsAnEmojiAndRenameKeepsIt` scrolls the picker until the option is drawn (test only).
+- **People chip menus:** cause not found. On the Mac the chips are a plain row while they fit (`ViewThatFits`), the
+  flow only when they wrap, keeping the menus out of the custom `FlowLayout` (the one thing they share with no menu
+  that works). A guess; low confidence.
+- **`testSpacePlaysRightAfterRenaming`:** runs with automatic summaries off, as its passing sibling
+  `testOneClickRenamesTheTitleInPlace` does (the only difference between them; the fake model titles B as the title is
+  clicked). An app race with the arriving title is not ruled out. Medium confidence.
+- **Esc on the Now card's always-on popover:** the Mac popover wraps the panel in `MacAlwaysOnPopover` (focusable,
+  focused on appearing, `onExitCommand` dismisses); with every control disabled nothing in the popover took the focus,
+  so Esc went to the main window. `AlwaysOnPanel` itself is unchanged. Medium confidence.
+- **Sam's D never opening (3 tests):** `openSams` scrolls until the title is clear of the record control too:
+  `isHittable` alone let the last row's title be clicked under the record area that floats over the column's foot.
+  Test only; medium confidence (the seed and the open path read right).
+
 ## Not yet verified (as of 2026-12-17)
 
 - **UI tests:** G4 ("G4" above): the whole iPhone suite 255 of 267 and the whole Mac suite 182 of 200 at their runs of

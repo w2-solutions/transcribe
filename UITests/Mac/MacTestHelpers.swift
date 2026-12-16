@@ -72,11 +72,35 @@ extension XCUIApplication {
                                 file: StaticString = #filePath, line: UInt = #line) {
         target.rightClick()
         for (i, title) in path.enumerated() {
-            let item = menuItems[title].firstMatch
-            XCTAssertTrue(item.waitForExistence(timeout: 5), "No menu item “\(title)”", file: file, line: line)
+            let item = openMenuItem(matching: NSPredicate(format: "identifier == %@ OR title == %@ OR label == %@",
+                                                          title, title, title))
+            XCTAssertTrue(item.exists, "No menu item “\(title)”", file: file, line: line)
             if i < path.count - 1 { item.hover() }
             item.click()
         }
+    }
+
+    /// The first menu item matching `predicate` in a menu that is open (a context menu, a button's menu), waiting up
+    /// to `timeout` for one. The menu bar's menus keep their items in the tree while closed, and some share a title
+    /// with a context menu's or a button menu's item (File → Tags…, Edit → Copy Transcript): `firstMatch` took the
+    /// closed menu bar's item, which was disabled or acted on another recording, so a row's Tags… and Copy Transcript
+    /// and the recording window's ⋯ Tags… seemed to do nothing (T5). So the menu bar's own matches are left out (by
+    /// frame), and a hittable item is preferred; failing both, the first match, as before.
+    @MainActor func openMenuItem(matching predicate: NSPredicate, timeout: TimeInterval = 5) -> XCUIElement {
+        let query = menuItems.matching(predicate)
+        let first = query.firstMatch
+        guard first.waitForExistence(timeout: timeout) else { return first }
+        let deadline = Date().addingTimeInterval(2)
+        var outsideBar: XCUIElement?
+        repeat {
+            let barFrames = menuBars.menuItems.matching(predicate).allElementsBoundByIndex.map { $0.frame }
+            for item in query.allElementsBoundByIndex where item.exists && !barFrames.contains(item.frame) {
+                if item.isHittable { return item }
+                if outsideBar == nil { outsideBar = item }
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        return outsideBar ?? first
     }
 }
 
@@ -184,9 +208,9 @@ extension XCUIApplication {
     /// The open menu's item with this identifier or title.
     @MainActor func chooseMenuItem(_ title: String, id itemID: String? = nil,
                                    file: StaticString = #filePath, line: UInt = #line) {
-        let item = menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@", itemID ?? title, title))
-            .firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "No menu item “\(title)”", file: file, line: line)
+        // Never a closed menu bar menu's item of the same title (`openMenuItem`).
+        let item = openMenuItem(matching: NSPredicate(format: "identifier == %@ OR title == %@", itemID ?? title, title))
+        XCTAssertTrue(item.exists, "No menu item “\(title)”", file: file, line: line)
         item.click()
     }
 
