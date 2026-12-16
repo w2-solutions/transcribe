@@ -74,8 +74,9 @@ final class SummaryFlowTests: FlowTestCase {
         app.waitForGone(AX.Transcript.Summary.point(0))
         app.waitForGone(AX.Transcript.Summary.checkDetails)
 
-        // Tapping the collapsed overview expands it too.
-        app.scrollTo(AX.Transcript.Summary.overview, up: false).press()
+        // The header's chevron opens it too. (A's overview fits in two lines, so it is whole, selectable text that a
+        // tap does not toggle; only an overview cut at three lines expands on a tap: `SummarySection.overviewText`.)
+        app.scrollTo(AX.Transcript.Summary.header, up: false).press()
         Wait.value(toggle, equals: "Expanded")
         app.waitFor(AX.Transcript.Summary.point(0))
     }

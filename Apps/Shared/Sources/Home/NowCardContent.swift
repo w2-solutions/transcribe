@@ -318,6 +318,11 @@ struct NowCardContent: View {
                         .foregroundStyle(tone.foreground)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
+                        // The notice's id is on its heading: a `.contain` container here was the card's only child,
+                        // and SwiftUI folded the two into one element with the card's id (G3b).
+                        .accessibilityLabel(notice.accessibilityLabel)
+                        .accessibilityValue(notice.accessibilityValue)
+                        .accessibilityIdentifier(AX.NowCard.notice)
                     if let detail = actions.audioIntroDetail {
                         Text(detail)
                             .modifier(NowText(iPhone: 13, mac: 12, weight: .regular, style: .footnote))
@@ -340,10 +345,6 @@ struct NowCardContent: View {
                 .fixedSize()
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(notice.accessibilityLabel)
-        .accessibilityValue(notice.accessibilityValue)
-        .accessibilityIdentifier(AX.NowCard.notice)
     }
 
     private func noticeSymbol(_ notice: NowCardNotice) -> some View {

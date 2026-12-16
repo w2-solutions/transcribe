@@ -209,7 +209,9 @@ struct HomeView: View {
             .frame(maxWidth: .infinity)
             .homePlainRow()
             // A new identity when the card's parts change: the List did not grow the row when the card appeared in it.
-            .id("now." + nowCardKind)
+            // (The empty state and the setup card share the row, so they join its identity too.)
+            .id("now." + nowCardKind + (sections.isEmpty ? ".empty" : "")
+                + (recordings.isEmpty && ModelsCard.isShown(env.models) ? ".setup" : ""))
             ForEach(Array(sections.enumerated()), id: \.element.id) { s, section in
                 Section {
                     ForEach(Array(section.rows.enumerated()), id: \.element.id) { r, row in
