@@ -178,6 +178,37 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// The word list as the speech engine takes it, in display order, each word's aliases oldest first.
     func dictationVocabulary() throws -> [VocabularyTerm]
 
+    // MARK: Spaces (V11, `spaces.md`; `LibraryStore+Spaces.swift`, tranche 1.3)
+    /// Creates a space (a `Folder` of kind space) named `name` (1 to 40 characters after trimming; a tag's or another
+    /// space's name refused, `StoreError.invalidName`), last in space order. Returns its id.
+    @discardableResult func createSpace(name: String) throws -> UUID
+    /// Renames a space under the tag name rules.
+    func renameSpace(id: UUID, name: String) throws
+    /// Puts the spaces in this order (`spaceOrder` 0, 1, 2…); ids that name no space are skipped.
+    func reorderSpaces(_ ids: [UUID]) throws
+    /// Deletes a space: its recordings stay, with no space and `spaceSetByHand` cleared; its id leaves every voice's
+    /// `tagIDs`; the `Folder` goes. Share rules on it are the caller's to confirm and remove first.
+    func deleteSpace(id: UUID) throws
+    /// Puts a recording in a space (nil = in no space), by the user (`byHand`) or by filing (`Recording.setSpace`).
+    func setSpace(_ spaceID: UUID?, for recordingID: UUID, byHand: Bool) throws
+    /// The voices in a space: exactly these profiles carry its id in `VoiceProfile.tagIDs`.
+    func setPeople(_ profileIDs: Set<UUID>, inSpace spaceID: UUID) throws
+    /// A space's rules (`Folder.spaceRules`).
+    func setRules(_ rules: SpaceRules, forSpace spaceID: UUID) throws
+    /// The spaces in switcher order (`Spaces.ordered`).
+    func spaces() throws -> [Tag]
+    /// Recordings and people per space, by space id.
+    func spaceCounts() throws -> [UUID: SpaceCounts]
+    /// Library recordings in no space (Manage Spaces' "No space").
+    func noSpaceCount() throws -> Int
+
+    // MARK: Discard Voice (V11, `people.md`; `LibraryStore+Discard.swift`, tranche 1.6)
+    /// Discards one recording's speaker: keeps "Speaker N", clears its suggestion, learns nothing. Returns what Undo
+    /// needs.
+    @discardableResult func discardSpeaker(recordingID: UUID, key: SpeakerKey) throws -> DiscardedVoice
+    /// Undoes a discard: clears it (`RecordingSpeaker.undoDiscard()`) and restores the suggestion it had.
+    func undoDiscardSpeaker(_ discarded: DiscardedVoice) throws
+
     // MARK: Diagnostics
     /// JSON of match scores and decisions for tuning: no names, titles, text or vectors.
     func matchingLog() throws -> String
@@ -235,4 +266,31 @@ public extension LibraryStoring {
     }
     func undoLearnedFix(_ fix: LearnedFix) throws { throw StoreError.notImplemented("undoLearnedFix") }
     func dictationVocabulary() throws -> [VocabularyTerm] { throw StoreError.notImplemented("dictationVocabulary") }
+
+    // Spaces and Discard Voice (redesign skeleton): stores other than `LibraryStore` (test spies) need not implement
+    // them.
+    @discardableResult func createSpace(name: String) throws -> UUID { throw StoreError.notImplemented("createSpace") }
+    func renameSpace(id: UUID, name: String) throws { throw StoreError.notImplemented("renameSpace") }
+    func reorderSpaces(_ ids: [UUID]) throws { throw StoreError.notImplemented("reorderSpaces") }
+    func deleteSpace(id: UUID) throws { throw StoreError.notImplemented("deleteSpace") }
+    func setSpace(_ spaceID: UUID?, for recordingID: UUID, byHand: Bool) throws {
+        throw StoreError.notImplemented("setSpace")
+    }
+    func setPeople(_ profileIDs: Set<UUID>, inSpace spaceID: UUID) throws {
+        throw StoreError.notImplemented("setPeople(inSpace:)")
+    }
+    func setRules(_ rules: SpaceRules, forSpace spaceID: UUID) throws {
+        throw StoreError.notImplemented("setRules(forSpace:)")
+    }
+    func spaces() throws -> [Tag] { [] }
+    func spaceCounts() throws -> [UUID: SpaceCounts] { [:] }
+    func noSpaceCount() throws -> Int { 0 }
+    /// Moves a recording to a space (nil = no space) as the user's choice: `setSpace(_:for:byHand: true)`.
+    func moveRecording(_ recordingID: UUID, toSpace spaceID: UUID?) throws {
+        try setSpace(spaceID, for: recordingID, byHand: true)
+    }
+    @discardableResult func discardSpeaker(recordingID: UUID, key: SpeakerKey) throws -> DiscardedVoice {
+        throw StoreError.notImplemented("discardSpeaker")
+    }
+    func undoDiscardSpeaker(_ discarded: DiscardedVoice) throws { throw StoreError.notImplemented("undoDiscardSpeaker") }
 }
