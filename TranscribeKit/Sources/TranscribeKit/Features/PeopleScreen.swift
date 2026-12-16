@@ -10,15 +10,13 @@ public enum PeopleScreen {
     public static let undoSeconds: Double = 5
 
     /// The footnote under Unnamed voices until the user has discarded once (`AppSettings.discardHintSeen`). One voice
-    /// is one recording's speaker, so it says "The recording" (the board's "Its recordings" read as many).
-    public static let discardHint = "Swipe an unnamed voice left to discard it: it leaves this list, nothing is learned and it is never asked about again. The recording keeps “Speaker 3”. Undo shows for a few seconds."
-
-    /// The Mac's version of the hint: its rows show Discard on the row, so there is nothing to swipe.
-    public static let discardHintMac = "Discard an unnamed voice to take it off this list: nothing is learned and it is never asked about again. The recording keeps “Speaker 3”. Undo shows for a few seconds."
-
-    /// The hint for this platform.
-    public static func discardHint(platform: DevicePlatform) -> String {
-        platform == .mac ? discardHintMac : discardHint
+    /// is one recording's speaker, so it says "The recording" (the board's "Its recordings" read as many). It names the
+    /// speaker of the first row it explains ("The recording keeps “Speaker 2”."), or "this voice" without one.
+    public static func discardHint(platform: DevicePlatform, ordinal: Int?) -> String {
+        let keeps = ordinal.map { "The recording keeps “Speaker \($0)”." } ?? "The recording keeps this voice."
+        return platform == .mac
+            ? "Discard an unnamed voice to take it off this list: nothing is learned and it is never asked about again. \(keeps) Undo shows for a few seconds."
+            : "Swipe an unnamed voice left to discard it: it leaves this list, nothing is learned and it is never asked about again. \(keeps) Undo shows for a few seconds."
     }
 
     /// "Discarded “Speaker 3”": the transcript keeps the speaker's number, whatever the row showed ("Priya?").

@@ -238,9 +238,9 @@ struct TimelineRowView: View {
             .lineLimit(1)
     }
 
-    /// A divider, then "Is this Priya?" with No and Yes. The answer is the screen's (it shows the toast).
+    /// "Is this Priya?" with No and Yes, under the bar's own hairline (a second divider here drew it twice, G3).
+    /// The answer is the screen's (it shows the toast).
     @ViewBuilder private func askBar(_ ask: RowAsk) -> some View {
-        Divider().overlay(DS.Colour.divider)
         InlineAskBar(question: ask.question, id: AX.Home.rowAsk(index), noID: AX.Home.rowAskNo(index),
                      yesID: AX.Home.rowAskYes(index),
                      onNo: { onAsk?(ask, .no) }, onYes: { onAsk?(ask, .yes) })

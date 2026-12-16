@@ -46,9 +46,11 @@ struct PeopleScreenTests {
         #expect(S.discard == "Discard")
         #expect(S.discardLabel == "Discard this voice")
         #expect(S.undoSeconds == 5)
-        #expect(S.discardHint(platform: .iPhone).hasPrefix("Swipe an unnamed voice left to discard it"))
-        #expect(S.discardHint(platform: .iPhone).contains("The recording keeps “Speaker 3”."))
-        #expect(!S.discardHint(platform: .mac).contains("Swipe"))
+        #expect(S.discardHint(platform: .iPhone, ordinal: 3).hasPrefix("Swipe an unnamed voice left to discard it"))
+        #expect(S.discardHint(platform: .iPhone, ordinal: 2).contains("The recording keeps “Speaker 2”."))
+        #expect(S.discardHint(platform: .iPhone, ordinal: nil).contains("The recording keeps this voice."))
+        #expect(!S.discardHint(platform: .mac, ordinal: 3).contains("Swipe"))
+        #expect(S.discardHint(platform: .mac, ordinal: 4).contains("“Speaker 4”"))
     }
 
     @Test func emptyTextUnderAllAndUnderASpace() {
