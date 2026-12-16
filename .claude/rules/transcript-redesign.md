@@ -6,6 +6,10 @@ paths:
   - "Apps/Shared/Sources/Transcript/TranscriptPlayer.swift"
   - "Apps/Shared/Sources/Transcript/ChatPanel.swift"
   - "Apps/Shared/Sources/Transcript/SummarySection.swift"
+  - "Apps/Shared/Sources/Transcript/Chat*.swift"
+  - "Apps/Shared/AccessibilityIDs/AX+Chat2.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/ChatPanelRules.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/SummaryCardLayout.swift"
   - "Apps/Shared/Sources/Recording/RecordingView.swift"
   - "Apps/Shared/Sources/Processing/**"
   - "Apps/Mac/Sources/Recording/MacRecordingWindow.swift"
@@ -63,6 +67,25 @@ Ids (new, `AX+Transcript.swift`): `transcript.subtitle`, `transcript.space`, `tr
 - Behaviour, model choice and what is sent are unchanged (`summaries-ui.md` "Chat", `model-providers.md`). Chats are never saved.
 - Ids: `chat.sheet` (iPhone), `chat.panel` (Mac), `chat.done`, `chat.new`, `chat.field`, `chat.send`, `chat.stop`, `chat.suggestion.<i>`, `chat.answer.<i>`, `chat.answer.<i>.copy`, `chat.time.<i>.<j>`, `chat.openSettings`; existing chat ids stay where they match.
 
+### Chat and summary card as built (tranche 2.7, 2026-12-16, branch `rd/t2-chat`; not compiled, not run)
+
+- Restyled in place in `ChatPanel.swift` and `SummarySection.swift`, for both platforms and both roots; every existing id, label, value and behaviour is kept (`chat.panel`, `chat.newChat`, `chat.done`, `chat.field`, `chat.send`, `chat.stop`, `chat.note`, `chat.suggestion.<i>`, `chat.message.<i>`, `chat.unavailable`, `chat.openSettings`, and the `transcript.summary.*` ids). The spec's `chat.new` was not added: the id stays `chat.newChat`.
+- Rules are in the kit, tested by `ChatPanelRulesTests` and `SummaryCardLayoutTests`:
+  - `ChatPanelRules` (Copy under a finished, non-empty answer; the copied text without the brackets of its times; Open Settings only when the reason is `notSetUp`, or the list holds more than Apple's model; a spinner only for `modelNotReady`).
+  - `ChatRedesignCopy` holds the wording.
+  - `ChatExplainerStore` keeps the explainer's seen flag in `AppSettings.userDefaults` under the settings' fake prefix plus `chat.explainerSeen`. It is not an `AppSettings` property, so no lead change was needed. It shows on the first chat a device ever opens, on both platforms, and is marked seen when the panel appears.
+  - `SummaryCardLayout.startsExpanded` decides the Mac's default: expanded only on the Mac, only under the new home (`env.usesNewHome`), and only when the card is 600 or more wide (about a 640-wide pane). It is decided once, at the first measured width; otherwise the card is collapsed, as decided on 2026-12-11. The old root therefore keeps collapsed, and `MacSummaryTests` still expect Collapsed.
+  - `SummaryOwnerColours` tints an action item's owner chip with the colour of the named or auto-labelled speaker of that name (folded, first wins), or leaves it neutral.
+- Views: `ChatStyle` (sizes per platform, `ChatPillLabel`, `ChatDisc`), `ChatCopyButton` ("Copy" → "Copied" for 1.5 s, announced, id `chat.answer.<i>.copy`), and in `SummarySection.swift` `SummaryStyle`, `SummaryDisclosureLink` and `SummaryLists(ownerSlots:)`. Group headings are now in sentence case. `SummaryDisclosureButton` is kept for `SharedSummarySection`.
+- Chat: the empty state is a white card holding the explainer, the note and the suggestion pills. The field is a rounded capsule with a Send disc (accent; grey when it can't send) that becomes an ink Stop disc. The question bubble is ink at 7%. The answer is wrapped in `chat.answer.<i>` (a container) with Copy under it. On iPhone the panel itself carries `chat.sheet` when it has `onDone`: TranscriptView must not apply it again.
+- Summary card: the heading row has a chevron button (`transcript.summary.header`, value Expanded or Collapsed) and the row toggles on a tap. "Show more" and "Show less" stay as accent links with a chevron. On iPhone the card is a white `surfaceCard`; on the Mac it is a grey card with radius 14.
+- iPhone "Open Settings": when no `onOpenSettings` is passed, the sheet closes and `.settings` is pushed (Summaries is a section of the Settings root). TranscriptView should pass it explicitly.
+- Not done:
+  - `chat.time.<i>.<j>`: a time is a link inside one `Text`, so it can't carry an id.
+  - Times in weight 600 without an underline: that needs `ChatCitations`, which another workstream owns.
+  - `transcript.summaryCard`: it duplicates `transcript.summary`.
+- Tests: `UITests/iPhone/ChatRedesignTests.swift`, 5 tests on the canvas seed with `-newHome`: explainer and suggestions, Copy, Done, an ineligible phone, and the summary heading toggles. `modelNotReady` is not UI-tested, because the spinner may keep XCUITest from going idle.
+
 ## Recording (R-iPhone-Recording, R-Mac-Recording; `RecordingView.swift`, `MacRecordingWindow.swift`)
 
 - **Dark always:** ground ink `#0E1116`, white text, controls on 12 to 14 % white; record red only for the dot and the live caret. Colours and the live text from `TranscribeDesign/Components/RecordingDarkPalette.swift` (`RecordingDarkPalette`, `RecordingLiveText`; tranche 1.10, `redesign-kit.md`).
@@ -89,4 +112,5 @@ Shipped in Mac 0.9.0 (`call-prompt.md`); tranche 2.14 only compares the shipped 
 ## Not yet verified
 
 - Nothing here is built. It will be built and tested with fakes only (the fake engine's scripted live text and processing, the canvas seed's "Site handover with Karan" for the transcript and chat, `swift test`, the iPhone simulator), never on a real device with the real engine before the swap. The large live text has not been tried with the real engine's 2 s steps, and the dark recording screen not in bright light or with Increase Contrast.
-- Open: whether the Mac's summary card should start expanded (specified: expanded when the pane is wide) or collapsed as on the iPhone and as `summaries-ui-section.md` decided on 2026-12-11 ("Collapsed by default each time a transcript opens"); until Liam decides, follow the Mac board.
+- Open: whether the Mac's summary card should start expanded (specified: expanded when the pane is wide) or collapsed as on the iPhone and as `summaries-ui-section.md` decided on 2026-12-11 ("Collapsed by default each time a transcript opens"); until Liam decides, follow the Mac board. Built (2.7): expanded on the Mac under the new home when the card is 600 or more wide. After the swap, `MacSummaryTests.testSummaryExpandsWithShowMore` must expect Expanded on a wide window.
+- Chat and summary card (2.7): never compiled or run. Not verified: the nested `chat.sheet` and `chat.answer.<i>` containers as XCUITest sees them, the Mac's first-width decision, the sentence-case headings and new look in the shared transcript's summary, Dynamic Type at the largest sizes, and dark mode.
