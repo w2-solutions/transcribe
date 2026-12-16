@@ -11,7 +11,8 @@ import UIKit
 ///
 /// Each tab keeps its own navigation stack and path (`TabPaths`): the selected tab's stack follows `Router.path` (the
 /// shared views push there), the others keep the path they had. Choosing the tab on screen again pops it to its root.
-/// A tab's stack is made the first time it is chosen and then kept, so its scroll position and state survive a switch.
+/// A tab's stack is made the first time it is chosen; a tab not shown is `hidden()` (`HiddenUnless`), so its path
+/// survives a switch but not its scroll position.
 /// A tab asked for from elsewhere (`Router.tabRequest`: a launch route, an accepted share, a transcript's tag chip) is
 /// selected with the path it names.
 ///
@@ -43,6 +44,7 @@ struct TabShell: View {
                 if opened.contains(slot) {
                     let isOn = slot == selection
                     stack(slot)
+                        .modifier(HiddenUnless(isOn: isOn))
                         .opacity(isOn ? 1 : 0)
                         .allowsHitTesting(isOn)
                         .accessibilityHidden(!isOn)
@@ -264,5 +266,17 @@ struct TabShell: View {
         case .search: AX.Tabs.search
         case .settings: AX.Tabs.settings
         }
+    }
+}
+
+/// Takes a tab that is not selected out of the accessibility tree. `accessibilityHidden` does not reach the views UIKit
+/// hosts inside a `NavigationStack` (checked on iOS 27 with axe and XCUITest, on the stack and on its root and
+/// destinations), so a hidden tab's rows stayed visible to VoiceOver and every id on two tabs matched twice. `hidden()`
+/// does, at a cost: the stack is made again when its tab is chosen, so its path (`TabPaths`) is kept but not its scroll
+/// position. (G3, 2026-12-16.)
+private struct HiddenUnless: ViewModifier {
+    let isOn: Bool
+    func body(content: Content) -> some View {
+        if isOn { content } else { content.hidden() }
     }
 }
