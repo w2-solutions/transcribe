@@ -44,7 +44,7 @@ All optional, all nil after the upgrade; the V10 → V11 stage stays lightweight
 - `TranscribeKit/Store/SchemaV11Fields.swift`:
   - `Folder.kind: TagKind { get set }` (nil and unknown raw values read `.tag`; an unknown value from a newer build is kept as it came), `Folder.isSpace`, `Folder.spaceRules: SpaceRules { get set }` (stores `encoded()`).
   - `Recording.isSpaceSetByHand`, `Recording.setSpace(_ space: UUID?, byHand: Bool)`: always writes both fields, so the `space` group is written and taking a recording out of its space syncs. Filing checks `isSpaceSetByHand` first.
-  - `RecordingSpeaker.discardUndone` (a `Date` at 1970), `isDiscarded`, `markDiscarded(at:)`, `undoDiscard()`. Read `isDiscarded`, never `discardedAt != nil`.
+  - `RecordingSpeaker.discardUndone` (a `Date` at 1970), `isDiscarded`, `markDiscarded(at:)`, `undoDiscard()`. Read `isDiscarded`, never `discardedAt != nil`; a voice with a name (`hasName`, only from a discard meeting a naming on another device) is never discarded.
   - `SharePerson.unlinkedVoice` (= `SyncSchema.clearedID`), `linkedVoiceProfileID: UUID? { get set }` (nil on a linked person writes `unlinkedVoice`).
   - Every setter writes nothing that is already so.
 - Feature logic (creating a space, filing, discarding, linking a person) belongs in each feature's own `LibraryStore+<Feature>.swift`, not here.
