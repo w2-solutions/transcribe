@@ -84,31 +84,6 @@ final class MacSettingsTests: FlowTestCase {
         Wait.switchState(fillers, on: true)
     }
 
-    /// People names a waiting voice in the main window (its sheet), and "Speaker settings" opened Settings at the
-    /// Recording pane, whichever pane was last open.
-    @MainActor func testSpeakerSettingsInVoicesOpensTheRecordingTab() throws {
-        let app = UITestApp.launch(seed: "askKaran", route: "voices")
-        app.waitFor(AX.People.macScreen, timeout: 20)
-        // Settings was last on General.
-        app.openSettings(tab: "general")
-        app.closeSettingsWindow()
-
-        app.openUnnamedVoices()
-        app.waitFor(AX.People.unnamedRowName(0)).click()
-        app.waitFor(AX.NameSpeaker.sheet)
-        Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 2")
-        app.element(AX.NameSpeaker.closeButton).click()
-        app.waitForGone(AX.NameSpeaker.sheet)
-
-        try XCTSkipIf(!app.element(AX.People.speakerSettings).exists,
-                      "Lost in the redesign: the Mac's People (`MacPeopleView`) has no footer and no “Speaker settings” link (`people.speakerSettings`; the iPhone's People has both)")
-        app.scrollTo(AX.People.speakerSettings).click()
-        app.waitFor(AX.Settings.screen)
-        app.waitFor(AX.Settings.identifySpeakers)
-        app.waitFor(AX.RecordingSource.picker)
-        XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at Recording, not General")
-    }
-
     /// The header's gear (the sidebar's Settings row before the redesign of 2026-12-16) opens the same window as ⌘,.
     @MainActor func testSettingsRowAndCommandCommaOpenTheSameWindow() {
         let app = UITestApp.launch(seed: "library")

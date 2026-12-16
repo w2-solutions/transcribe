@@ -1,7 +1,7 @@
 import XCTest
 
-/// The Mac's new home (redesign of 2026-12-16, board A2-Mac; `home-timeline.md` "Mac home as built"), behind `-newHome`
-/// on the canvas seed at a fixed clock (Wed 16 Dec 2026, 3:30 pm, en_AU) with Sam's shared copy (`TRANSCRIBE_SHARING=
+/// The Mac's home (redesign of 2026-12-16, board A2-Mac; `home-timeline-built.md` "Mac home as built"), the only home
+/// since the swap, on the canvas seed at a fixed clock (Wed 16 Dec 2026, 3:30 pm, en_AU) with Sam's shared copy (`TRANSCRIBE_SHARING=
 /// canvas`; read only in UI-test runs). Written in tranche 2.12 without a compiler; first run in tranche 3.3.
 ///
 /// The timeline under All, Day: 0 "Physio appointment" (today 2:24 pm, Personal, "Is this Priya?"), 1 "Quote for the

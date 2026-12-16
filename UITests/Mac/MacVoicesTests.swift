@@ -14,7 +14,7 @@ final class MacVoicesTests: FlowTestCase {
 
     /// "Unnamed voices · 2" (D's suggested Speaker 2 reads "Karan?", then C's Speaker 2), then the saved voices with
     /// their count; nothing selected; no badge or count on the header's People (redesign §1.3: nothing nags).
-    @MainActor func testListShowsSavedAndWaitingVoices() throws {
+    @MainActor func testListShowsSavedAndWaitingVoices() {
         let app = launchVoices()
         app.peopleVoice(named: "Liam")
         app.peopleVoice(named: "Karan")
@@ -40,26 +40,26 @@ final class MacVoicesTests: FlowTestCase {
         app.element(AX.NameSpeaker.closeButton).click()
         app.waitForGone(AX.NameSpeaker.sheet)
 
-        try XCTSkipIf(!app.element(AX.People.footer).exists, """
-            Lost in the redesign: the Mac People list has no privacy line (`people.footer`, "… this Mac only"); the \
-            old Voices list showed it.
-            """)
-        Wait.label(app.element(AX.People.footer), contains: "this Mac only")
+        // Board P-Mac-People: the foot of the list is the home's record control and privacy footer (no voices line
+        // and no "Speaker settings" link on the Mac).
+        app.waitFor(AX.MacHome.recordControl)
+        app.waitFor(AX.MacHome.footer)
+        XCTAssertFalse(app.element(AX.People.footer).exists, "No separate voices line on the Mac")
     }
 
-    /// The search narrows the saved voices.
-    @MainActor func testSearchNarrowsTheSavedVoices() throws {
+    /// The header's "Search People" (board P-Mac-People) narrows the saved voices; Esc clears it.
+    @MainActor func testSearchNarrowsTheSavedVoices() {
         let app = launchVoices()
         app.peopleVoice(named: "Liam")
-        try XCTSkipIf(true, """
-            Lost in the redesign: the Mac header hides its search field while People shows, and `MacHomeView` builds \
-            `MacPeopleView()` with no search text, so nothing narrows the voices ("Search People" is not wired).
-            """)
         let field = app.waitFor(AX.MacHome.search)
+        XCTAssertEqual(field.placeholderValue, "Search People")
         field.click()
         field.typeText("kar")
         app.peopleVoice(named: "Karan")
         XCTAssertFalse(app.peopleHasVoice(named: "Liam"))
+        field.typeKey(.escape, modifierFlags: [])
+        app.peopleVoice(named: "Liam")
+        app.peopleVoice(named: "Karan")
     }
 
     @MainActor func testSelectingAVoiceShowsItsProfile() {

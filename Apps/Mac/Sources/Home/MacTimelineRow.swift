@@ -6,7 +6,8 @@ import TranscribeKit
 /// One row of the Mac timeline (board A2-Mac; `home-timeline.md` "A row" and "Mac home as built"): the gutter
 /// (`TimelineRail`: the time, and under All the space) and the card (`TimelineCard`: no fill, the accent tint while
 /// selected; a shared copy outlined and headed "From Sam"). The card holds the title and length, the preview, the
-/// people stack and line with the first tag, and the inline ask ("Is this Priya?"). Every word comes from
+/// people stack and line with the first tag, and the inline ask ("Is this Priya?"). While words are typed the preview
+/// gives way to the transcript's excerpt round the match (`home.row.<i>.excerpt`). Every word comes from
 /// `TimelineRow`; the live status (processing, waiting, failed, recording) from `LibraryRowStatus` as the old rows.
 ///
 /// A click selects the row (`onOpen`). Right-click: Open, Copy Transcript, Share…, Tags…, Move to Space ▸, Rename…,
@@ -23,6 +24,11 @@ struct MacTimelineRow: View {
     let tagsByID: [UUID: Folder]
     let spaces: [SpaceItem]
     let keyword: String
+    /// The people an own recording is shared with, by label (`SharingAsks.sharedNames`), for its VoiceOver summary
+    /// (", shared with Sam"); empty for a shared copy or a recording shared with nobody.
+    let sharedWith: [String]
+    /// A shared copy's searchable text while words are typed (for its excerpt); nil otherwise.
+    let sharedSearch: SearchSharedCopy?
     let actions: MacTimelineActions
     let onOpen: () -> Void
 
@@ -71,7 +77,7 @@ struct MacTimelineRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(row.accessibilitySummary(tagNames: tagNames))
+        .accessibilityLabel(row.accessibilitySummary(tagNames: tagNames, sharedWith: sharedWith))
         .accessibilityValue(row.kind)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
         .accessibilityAction(named: "Open", onOpen)
@@ -80,6 +86,20 @@ struct MacTimelineRow: View {
         .tint(DS.Colour.ink)
         .modifier(MacRowTagPicker(recordingID: recording?.id))
         .modifier(MacRowDragSource(recording: recording))
+    }
+
+    /// With words typed: the transcript's excerpt round the first match (a ready recording's through
+    /// `KeywordExcerptCache`, a copy's within one turn), else nil and the row shows its preview. Worked out only for
+    /// rows on screen (the timeline is lazy).
+    private var excerpt: KeywordExcerpt? {
+        let term = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return nil }
+        if let recording {
+            guard recording.stage == .ready else { return nil }
+            return KeywordExcerptCache.shared.excerpt(for: recording, keyword: term,
+                                                      hideFillers: env.settings.removeFillers)
+        }
+        return sharedSearch?.excerpt(keyword: term)
     }
 
     private var tagNames: [String] {
@@ -119,7 +139,18 @@ struct MacTimelineRow: View {
                 .foregroundStyle(status == .failed ? DS.Colour.warningText : DS.Colour.secondary)
                 .lineLimit(1)
         }
-        if !row.preview.isEmpty {
+        if let excerpt {
+            // While searching: the words round the first match, marked, in the preview's place (as Search's results
+            // and the old Mac list's rows).
+            MarkedText(text: excerpt.text, range: excerpt.matchRange, onSelectedRow: isSelected)
+                .font(.system(size: 13))
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel("Match: \(excerpt.text)")
+                .accessibilityIdentifier(AX.Home.rowExcerpt(index))
+                .staticTextOnMac()
+        } else if !row.preview.isEmpty {
             Text(row.preview)
                 .font(.system(size: 13))
                 .foregroundStyle(DS.Colour.secondary)

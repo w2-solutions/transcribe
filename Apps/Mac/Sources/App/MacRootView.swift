@@ -308,11 +308,18 @@ struct MacRootView: View {
         Self.showShared(copyKey: copyKey, ownerKey: nil, selection: selection, env: env)
     }
 
-    /// The copies shared with this account, on Recordings: a copy selected in the timeline (its sender and it, marked
-    /// seen), else a sender with nothing selected yet; the user's own recordings when there is no such sender.
+    /// The copies shared with this account, on Recordings at All (shared copies show only there): a copy selected in
+    /// the timeline (its sender and it, marked seen), else a sender with nothing selected yet and the timeline at
+    /// Whose → Shared with me (an accepted share, People's "Shared With You", the `shared` route; product pick of
+    /// 2026-12-16); the user's own recordings when there is no such sender. The search is cleared, since a person, tag
+    /// or When choice would hide the copies.
     static func showShared(copyKey: String?, ownerKey: String?, selection: MacSelection, env: AppEnvironment) {
-        MacHomeState.shared.show(.recordings)
+        let home = MacHomeState.shared
+        home.show(.recordings)
         guard let shared = env.sharedWithMe else { selection.sidebar = .all; return }
+        env.settings.selectedSpaceID = nil
+        home.clearSearch()
+        if copyKey == nil { home.query.add(.whose(.sharedWithMe)) }
         let sections = shared.sections()
         if let copyKey, let copy = shared.copy(key: copyKey) {
             selection.sidebar = .sharedFrom(copy.ownerKey)

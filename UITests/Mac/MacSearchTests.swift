@@ -87,7 +87,7 @@ final class MacSearchTests: FlowTestCase {
         app.assertCount(2, of: AX.Home.row)
         app.chooseFromHeaderMenu("when", item: "Yesterday", id: AX.MacHome.menuItem("when", "yesterday"))
         Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "noResults")
-        app.button(nil, title: "Clear Search").click()
+        app.button(AX.MacHome.timelineEmptyClear, title: "Clear Search").click()
         app.assertCount(3, of: AX.Home.row)
         Wait.value(app.element(AX.MacHome.menu("tag")), equals: "None")
         Wait.value(app.element(AX.MacHome.menu("when")), equals: "None")
@@ -122,7 +122,7 @@ final class MacSearchTests: FlowTestCase {
 
     /// A keyword narrows the timeline; selecting the row opens its transcript with Find on the keyword; the row shows
     /// the excerpt.
-    @MainActor func testKeywordExcerptOpensFindAtTheMatch() throws {
+    @MainActor func testKeywordExcerptOpensFindAtTheMatch() {
         let app = launchLibrary()
         let field = focusSearch(app)
         field.typeText("captions")
@@ -130,11 +130,9 @@ final class MacSearchTests: FlowTestCase {
         app.openHomeRow(0)
         let find = app.waitFor(AX.Transcript.searchField, timeout: 5)
         Wait.check(find, "Find to show the keyword") { ($0.value as? String) == "captions" }
-        try XCTSkipIf(true, """
-            Lost in the redesign: a Mac timeline row shows its plain preview while searching, never the keyword's \
-            excerpt (no `library.card.<i>.excerpt` counterpart on `MacTimelineRow`).
-            """)
-        Wait.label(app.waitFor(AX.Home.rowPreview(0)), contains: "captions")
+        // While searching the row's second line is the transcript round the match, not its preview.
+        Wait.label(app.waitFor(AX.Home.rowExcerpt(0)), contains: "captions")
+        XCTAssertFalse(app.element(AX.Home.rowPreview(0)).exists, "The excerpt takes the preview's place")
     }
 
     /// When ▸ Custom range…: Apply keeps the last seven days (12 to 18 Nov): all three.

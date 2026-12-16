@@ -150,24 +150,11 @@ extension XCUIApplication {
         arrow.click()
     }
 
-    /// Opens the record menu (pick a source, Import Audio…, Always-On Listening…). Under the home of 2026-12-16 it
-    /// is the record key's right-click menu (`mac.home.recordControl`; the capsule's "New Recording" words open the
-    /// same menu when Mac audio is offered). A click on the key itself records. Falls back to the old key and chevron
-    /// (`mac.toolbar.record.menu`) where they are still drawn.
+    /// Opens the record menu (pick a source, Import Audio…, Always-On Listening…): the record key's right-click menu
+    /// (`mac.home.recordControl`, the home of 2026-12-16). The capsule's source words (`mac.home.source`) open the same
+    /// menu with a click when Mac audio is offered. A click on the key itself records.
     @MainActor func openRecordMenu(file: StaticString = #filePath, line: UInt = #line) {
-        let key = element(AX.MacHome.recordControl)
-        if key.waitForExistence(timeout: 3) {
-            key.rightClick()
-            return
-        }
-        let chevron = element(AX.Mac.toolbarRecordMenu)
-        if chevron.waitForExistence(timeout: 2) {
-            chevron.click()
-        } else {
-            let oldKey = element(AX.Mac.toolbarRecordSourceMenu).exists ? element(AX.Mac.toolbarRecordSourceMenu)
-                : waitFor(AX.Mac.toolbarRecord, file: file, line: line)
-            oldKey.rightClick()
-        }
+        waitFor(AX.MacHome.recordControl, file: file, line: line).rightClick()
     }
 
     /// Opens the record key's menu (`openRecordMenu()`) and chooses an item by identifier or title.

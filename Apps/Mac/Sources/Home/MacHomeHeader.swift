@@ -7,7 +7,8 @@ import TranscribeKit
 /// The Mac home's header row (board A2-Mac; `home-timeline.md` "Mac home as built"): the Sections control
 /// "Recordings | People" (⌘1, ⌘2 through `MacHomeCommands`), the search field with "Person ▾", "Tag ▾", "When ▾" and
 /// "Whose ▾" inside it, and the Settings gear. The search narrows the timeline itself (`MacHomeState.query`); while
-/// People shows, the field and its menus are hidden (People has its own search).
+/// People shows, a plain "Search People" field takes its place (board P-Mac-People; no menus), whose words narrow the
+/// People list (`MacHomeState.peopleSearchText`).
 ///
 /// Keys in the field, as the old Mac search: ↓ and ↑ move a highlight through the suggestions, Return takes the
 /// highlighted one (else keeps the words), Esc clears the words and then leaves the field, Delete in an empty field
@@ -26,12 +27,16 @@ struct MacHomeHeader: View {
                                     valueText: { $0.rawValue })
                 .help("Recordings (⌘1) or People (⌘2)")
             Spacer(minLength: 8)
-            if home.pane == .recordings {
+            switch home.pane {
+            case .recordings:
                 MacHomeSearchField()
                     .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
                     .zIndex(1)
-                Spacer(minLength: 8)
+            case .people:
+                MacPeopleSearchField()
+                    .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
             }
+            Spacer(minLength: 8)
             Button {
                 openSettings()
             } label: {
@@ -212,6 +217,50 @@ private struct MacHomeSearchField: View {
     }
 }
 
+/// People's search (board P-Mac-People): "Search People", no menus and no suggestions. Esc clears the words, then
+/// leaves the field; ⌘F (Find) focuses it while People shows. The People list reads the words as they are typed (it is
+/// a short list, so no debounce).
+private struct MacPeopleSearchField: View {
+    @Environment(MacSelection.self) private var selection
+    @State private var home = MacHomeState.shared
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        @Bindable var home = home
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DS.Colour.secondary)
+                .accessibilityHidden(true)
+            TextField("Search People", text: $home.peopleSearchText)
+                .textFieldStyle(.plain)
+                .font(DS.Typo.listBody)
+                .focused($focused)
+                .onKeyPress(.escape) {
+                    if !home.peopleSearchText.isEmpty { home.peopleSearchText = "" } else { focused = false }
+                    return .handled
+                }
+                .accessibilityLabel("Search People")
+                // The same id as Recordings' field: only one of the two shows at a time.
+                .accessibilityIdentifier(AX.MacHome.search)
+            if !home.peopleSearchText.isEmpty {
+                Button("Clear search", systemImage: "xmark.circle.fill") { home.peopleSearchText = "" }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DS.Colour.tertiary)
+                    .help("Clear the search")
+                    .accessibilityIdentifier(AX.MacHome.searchClear)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .frame(height: MacHomeMetrics.searchHeight)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
+        .onChange(of: selection.searchFocusRequest) { _, _ in focused = true }
+    }
+}
+
 /// The field's words: the text field, its clear button and the suggestions floating under it, with the field's keys
 /// and the 150 ms debounce into `MacHomeState.query`.
 private struct MacHomeSearchText: View {
@@ -349,6 +398,8 @@ private struct MacHomeSearchText: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.accessibilityLabel)
+                // The arrow keys' highlight, for VoiceOver and the tests (`isSelected`), as the old Mac search had.
+                .accessibilityAddTraits(highlighted == i ? .isSelected : [])
                 .accessibilityIdentifier(AX.MacHome.suggestion(i))
             }
         }
