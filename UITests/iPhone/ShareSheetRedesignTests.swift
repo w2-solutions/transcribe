@@ -1,11 +1,10 @@
 import XCTest
 
 /// The redesigned share sheet (tranche 2.15; `contact-sharing.md` "The share sheet as built"), over the canvas seed
-/// and the fake iCloud's `canvas` sharing scenario (never CloudKit), with the redesign's root. The sheet
+/// and the fake iCloud's `canvas` sharing scenario (never CloudKit). The sheet
 /// opens from the transcript's sharing line of "Site handover with Karan" (route `transcript:1`): Sam is paired and has
 /// it at the summary level by its own rule and at the transcript level through Work; Dana is not invited and has
-/// nothing. Without `-newHome` the old sheet shows (`LegacyShareWithSheet`), which `SharingFlowTests` and
-/// `MacSharingTests` keep covering.
+/// nothing. `SharingFlowTests` covers the sheet over the owner scenario's rules.
 final class ShareSheetRedesignTests: FlowTestCase {
     @MainActor private func openSheet() -> XCUIApplication {
         // Automatic summaries off: the fake model would retitle the recording the rules name.

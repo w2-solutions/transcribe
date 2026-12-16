@@ -1,12 +1,13 @@
 import XCTest
 
 /// People and a person's page (redesign of 2026-12-16, `people.md`; boards P-iPhone-People and P-iPhone-Person), on the
-/// canvas seed under the new home: three unnamed voices (Priya? from today's Physio appointment, Speaker 4, Speaker 3),
+/// canvas seed: three unnamed voices (Priya? from today's Physio appointment, Speaker 4, Speaker 3),
 /// five voices (Liam as You, Karan with two sample groups, Mei, Priya needing a new sample, Sam).
 final class PeopleRedesignTests: FlowTestCase {
     @MainActor private func launchOnPeople() -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00")
-        app.tabBars.buttons["People"].press()
+        // TabShell draws its own bar (no system tab bar): the tab by its id.
+        app.waitFor(AX.Tabs.people, timeout: 20).press()
         app.waitFor(AX.People.screen, timeout: 20)
         return app
     }

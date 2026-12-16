@@ -9,12 +9,8 @@ final class SearchTabRedesignTests: FlowTestCase {
     @MainActor private func openSearch(file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
                                    extraEnvironment: ["TRANSCRIBE_SHARING": "canvas"])
-        let tab = app.tabBars.buttons["Search"].firstMatch
-        if tab.waitForExistence(timeout: 20) {
-            tab.press()
-        } else {
-            app.waitFor(AX.Tabs.search, file: file, line: line).press()
-        }
+        // TabShell draws its own bar (no system tab bar): the tab by its id.
+        app.waitFor(AX.Tabs.search, timeout: 20, file: file, line: line).press()
         app.waitFor(AX.Search.offers, timeout: 10, file: file, line: line)
         return app
     }

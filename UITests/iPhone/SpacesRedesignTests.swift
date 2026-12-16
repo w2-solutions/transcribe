@@ -3,7 +3,7 @@ import XCTest
 /// The Spaces screens of the redesign of 2026-12-16 (tranche 2.9; boards Spaces-Manage and Spaces-How; `spaces.md`):
 /// Manage Spaces (order, counts, Move Down, No space), New Space (a taken name, then Create), a space's page (the
 /// explainer once, People, New recordings on, Let Claude read, Share all of, Delete). Over the `canvas` seed with
-/// `-newHome` and the fake engine; opened with `TRANSCRIBE_ROUTE=spaces` (Manage Spaces pushed on the Recordings tab).
+/// the fake engine; opened with `TRANSCRIBE_ROUTE=spaces` (Manage Spaces pushed on the Recordings tab).
 ///
 /// The canvas library: Work (Site handover, Weekly sync; Karan, Priya and Mei; new recordings on the MacBook Pro),
 /// Personal (Physio), Footy club (the committee), Renovation (Kitchen tiles; Sam), nothing in no space.
@@ -148,12 +148,13 @@ final class SpacesRedesignTests: FlowTestCase {
         Wait.value(app.scrollTo(AX.Space.share), equals: "No one")
     }
 
-    /// Opens the share sheet from "Share all of Work with" and closes it again with its Done.
+    /// Opens the share sheet from "Share all of Work with" and closes it again with its Cancel (the redesign's sheet,
+    /// `AX.Share`, has Cancel and Share, no Done).
     @MainActor private func openShareSheetAndClose(_ app: XCUIApplication) {
         app.element(AX.Space.share).press()
-        app.waitFor(AX.Sharing.sheet)
-        app.waitFor(AX.Sharing.sheetDone).press()
-        app.waitForGone(AX.Sharing.sheet)
+        app.waitFor(AX.Share.sheet)
+        app.waitFor(AX.Share.cancel).press()
+        app.waitForGone(AX.Share.sheet)
         app.waitFor(AX.Space.detail)
     }
 }

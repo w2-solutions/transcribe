@@ -1,14 +1,11 @@
 import XCTest
 
-/// The Now card on the new home (tranche 2.2, `home-timeline.md` "The Now card" and "As built (tranche
+/// The Now card on home (tranche 2.2, `home-timeline.md` "The Now card" and "As built (tranche
 /// 2.2)"), driven by the always-on fakes as `AlwaysOnFlowTests` is: absent when nothing is live, listening with its Save
 /// pills, the panel from the options button, Keep going and Stop and save, and the grey paused card.
 ///
 /// Every launch runs the real clock (`now: nil`), as `AlwaysOnFlowTests` explains: a 20-minute buffer reads "All 20" or,
 /// a few seconds later, "All 21".
-///
-/// Needs tranche 2.1's home to place `NowCardView()` (not the skeleton's `NowCardView(card: NowCard())`) and to host
-/// `homeAlwaysOnToast()`.
 final class NowCardRedesignTests: FlowTestCase {
     /// Nothing live or waiting: no card, and the home starts at the list.
     @MainActor func testNoCardWhenNothingIsLive() {
@@ -23,7 +20,8 @@ final class NowCardRedesignTests: FlowTestCase {
         let app = launchHome(alwaysOn: "on,buffer:20")
         let card = app.waitFor(AX.NowCard.card, timeout: 20)
         Wait.value(card, equals: "listening", timeout: 15)
-        Wait.label(app.waitFor(AX.NowCard.heading), contains: "Listening")
+        // The heading's label is the card's VoiceOver line, "Always-on is listening. Last 20 minutes kept on this iPhone."
+        Wait.label(app.waitFor(AX.NowCard.heading), contains: "Always-on is listening.")
         app.waitFor(AX.NowCard.save5)
         app.waitFor(AX.NowCard.save15)
         Wait.label(app.waitFor(AX.NowCard.saveAll), contains: "Save all")

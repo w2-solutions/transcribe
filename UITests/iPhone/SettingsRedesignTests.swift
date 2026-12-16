@@ -1,7 +1,7 @@
 import XCTest
 
 /// The redesigned iPhone Settings (redesign of 2026-12-16, tranche 2.10; `settings-redesign.md` "As built (tranche
-/// 2.10)"): the Settings tab of the new home over the canvas seed and the fake iCloud's canvas sharing
+/// 2.10)"): the Settings tab over the canvas seed and the fake iCloud's canvas sharing
 /// scenario (sync on, Sam accepted this account's share, Sam shares one recording with it). Never CloudKit.
 final class SettingsRedesignTests: FlowTestCase {
     @MainActor private func launchSettings() -> XCUIApplication {

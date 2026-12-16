@@ -1,9 +1,8 @@
 import XCTest
 
 /// The redesigned recording screen and processing card (redesign of 2026-12-16, tranche 2.8; `transcript-redesign.md`
-/// "Recording" and "Processing"; boards R-iPhone-Recording and R-iPhone-Processing), on the new root
-/// with the `canvas` seed at the boards' time. The old root's ids and behaviour stay covered by `RecordingFlowTests`
-/// and `ProcessingFlowTests`.
+/// "Recording" and "Processing"; boards R-iPhone-Recording and R-iPhone-Processing), with the `canvas` seed at the
+/// boards' time. `RecordingFlowTests` and `ProcessingFlowTests` cover the rest of their behaviour.
 final class RecordingRedesignTests: FlowTestCase {
     @MainActor private func startRecording(script: String = "newVoices") -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", script: script, now: "2026-12-16T15:30:00+11:00")
@@ -24,9 +23,7 @@ final class RecordingRedesignTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Recording.note),
                    equals: "Transcribed on this iPhone. Speakers are separated when you stop.")
 
-        // The new root names the live text `recording.liveText`; the old id is not used here.
         Wait.label(app.element(AX.Recording.liveText), contains: "Karan", timeout: 5)
-        XCTAssertFalse(app.element(AX.Recording.liveTranscript).exists, "One id per root")
 
         // The iPhone records the microphone only: no source line and no separate meters.
         XCTAssertFalse(app.element(AX.Recording.source).exists)
@@ -79,9 +76,8 @@ final class RecordingRedesignTests: FlowTestCase {
         app.element(AX.Recording.stopButton).press()
         app.waitFor(AX.Transcript.screen, timeout: 15)
 
-        // The card, with the new root's ids: steps by place, the running one "running".
+        // The card: steps by place, the running one "running".
         app.waitFor(AX.Processing.card, timeout: 15)
-        XCTAssertFalse(app.element(AX.Processing.panel).exists, "One id per root")
         Wait.value(app.element(AX.Processing.cardStep(0)), equals: "done")
         Wait.value(app.element(AX.Processing.cardStep(1)), equals: "running")
         Wait.value(app.element(AX.Processing.cardStep(2)), equals: "waiting")
@@ -92,7 +88,6 @@ final class RecordingRedesignTests: FlowTestCase {
         app.waitFor(AX.Processing.showTranscript).press()
         app.waitForGone(AX.Processing.card)
         app.waitFor(AX.Processing.pill)
-        XCTAssertFalse(app.element(AX.Processing.collapsedPill).exists, "One id per root")
     }
 
     /// Taps a menu item once it has stopped moving (as `RecordingFlowTests`: a menu still opening drops the tap).

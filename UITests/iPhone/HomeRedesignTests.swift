@@ -1,6 +1,6 @@
 import XCTest
 
-/// The iPhone's new home (redesign of 2026-12-16; board Main; `home-timeline.md`), on the canvas seed with `-newHome`
+/// The iPhone's new home (redesign of 2026-12-16; board Main; `home-timeline.md`), on the canvas seed
 /// at 2026-12-16 3:30 pm (a Wednesday). Rows, newest first: 0 "Physio appointment" (today, Personal, asks "Is this
 /// Priya?"), 1 "Site handover with Karan", 2 "Weekly sync" (both Work, yesterday), 3 "Kitchen tiles with Sam"
 /// (Renovation, yesterday), 4 "Footy club committee" (six days ago, last week). With `TRANSCRIBE_SHARING=canvas`

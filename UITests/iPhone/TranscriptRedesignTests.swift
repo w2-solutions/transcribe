@@ -1,6 +1,6 @@
 import XCTest
 
-/// The transcript of the redesign of 2026-12-16 (`transcript-redesign.md`, tranche 2.6), new home only: the subtitle
+/// The transcript of the redesign of 2026-12-16 (`transcript-redesign.md`, tranche 2.6): the subtitle
 /// with its space, the space sheet, the people chips and their menus, Discard Voice…, the ask field. The `canvas` seed at
 /// its clock (Wed 16 Dec 2026, 3:30 pm): newest first, 1 is "Site handover with Karan" (yesterday 4:10 pm, 42:10, in
 /// Work, Karan and Liam), 2 is "Weekly sync" (an unnamed Speaker 4).

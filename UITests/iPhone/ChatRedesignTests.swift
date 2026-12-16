@@ -1,7 +1,7 @@
 import XCTest
 
 /// The chat sheet and the Summary card as the redesign of 2026-12-16 draws them (`transcript-redesign.md` "Chat" and
-/// "Header"; boards T-iPhone-Chat, T-iPhone-ChatStates, T-iPhone-Transcript), under the new home. The `canvas` seed at
+/// "Header"; boards T-iPhone-Chat, T-iPhone-ChatStates, T-iPhone-Transcript). The `canvas` seed at
 /// the board's clock with automatic summaries off: recording 1 (newest first) is "Site handover with Karan", with a
 /// ready summary whose action items are owned by Liam and Karan. The fake model's chat answer is fixed
 /// (`FakeChatSession.answer`). UI-test settings are a fresh suite per launch, so every launch is this device's first
