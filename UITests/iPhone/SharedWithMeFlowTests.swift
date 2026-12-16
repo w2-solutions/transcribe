@@ -48,7 +48,12 @@ final class SharedWithMeFlowTests: FlowTestCase {
                                            file: StaticString = #filePath, line: UInt = #line) {
         if count > 0 {
             app.waitFor(AX.Home.row(0), timeout: timeout, file: file, line: line)
-            for i in 0..<count { app.portBShowRow(AX.Home.row(i), file: file, line: line) }
+            for i in 0..<count {
+                let row = app.element(AX.Home.row(i))
+                var swipes = 0
+                while !(row.exists && row.isHittable) && swipes < 8 { app.swipeUp(velocity: .slow); swipes += 1 }
+                XCTAssertTrue(row.exists, "Home shows row \(i)", file: file, line: line)
+            }
             app.swipeUp(velocity: .slow)
         }
         XCTAssertFalse(app.element(AX.Home.row(count)).waitForExistence(timeout: 2),

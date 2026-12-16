@@ -193,12 +193,37 @@ extension XCUIApplication {
     /// Opens a transcript turn's context menu (long press on the iPhone, right-click on the Mac) on the turn's text
     /// and chooses an item. `item` is the item's identifier (`AX.Transcript.TurnMenu.*`) or, when no element has
     /// that identifier, its title ("Copy turn"; macOS menus may not carry identifiers).
+    /// iPhone: scrolls the transcript until turn `i`'s text sits clear of the player and the ask field at the bottom
+    /// (and below the top bar), so a tap reaches the turn and not the bar over it: the redesign's header pushes the
+    /// turns down to the bottom of the screen (G3, 2026-12-16). Returns the turn's text. The Mac needs nothing.
+    @discardableResult
+    @MainActor func showTurn(_ i: Int, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let text = waitFor(AX.Transcript.turnText(i), file: file, line: line)
+        #if os(iOS)
+        let window = windows.firstMatch.frame
+        let bottomBar = element(AX.Player.bar).exists ? element(AX.Player.bar).frame.minY : window.maxY - 150
+        for _ in 0..<6 {
+            let f = text.frame
+            let start = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            if f.maxY > bottomBar - 8 {
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -min(f.maxY - bottomBar + 60, 300))))
+            } else if f.minY < window.minY + 140 {
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: min(window.minY + 200 - f.minY, 300))))
+            } else {
+                break
+            }
+        }
+        #endif
+        return text
+    }
+
     @MainActor func openTurnMenu(_ i: Int, choose item: String, file: StaticString = #filePath, line: UInt = #line) {
         let text = waitFor(AX.Transcript.turnText(i), file: file, line: line)
         #if os(macOS)
         text.rightClick()
         let choice = menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@", item, item)).firstMatch
         #else
+        showTurn(i, file: file, line: line)
         text.press(forDuration: 1.0)
         let byID = element(item)
         let choice = byID.waitForExistence(timeout: 2) ? byID : buttons[item].firstMatch

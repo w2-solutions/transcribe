@@ -132,7 +132,7 @@ final class SpacesRedesignTests: FlowTestCase {
 
         app.scrollTo(AX.Space.delete).press()
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["Delete Space"].tap()
+        alert.buttons["Delete Space"].firstMatch.tap()
         // The page closes; Manage Spaces lists three spaces and the recording in no space.
         app.waitFor(AX.Spaces.manageRow(0))
         app.assertCount(3, of: AX.Spaces.manageRow)

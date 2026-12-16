@@ -47,7 +47,7 @@ final class PlaybackFlowTests: FlowTestCase {
         let scrubber = app.waitFor(AX.Player.scrubber)
         Wait.label(play, equals: "Play")
 
-        let turn2 = app.waitFor(AX.Transcript.turnText(2))
+        let turn2 = app.showTurn(2)
         XCTAssertTrue(turn2.label.hasPrefix("Liam, "), "A turn's text names its speaker for VoiceOver: \(turn2.label)")
         turn2.press()
         Wait.label(play, equals: "Pause", timeout: 5)
@@ -60,7 +60,7 @@ final class PlaybackFlowTests: FlowTestCase {
         Wait.label(play, equals: "Play", timeout: 5)
 
         // Another turn plays from its own start.
-        app.element(AX.Transcript.turnText(0)).press()
+        app.showTurn(0).press()
         Wait.label(play, equals: "Pause", timeout: 5)
         Wait.until(scrubber, "value MATCHES %@", "0:0[0-6] of 0:24", timeout: 5,
                    "Tapping turn 0 should play from its start")
