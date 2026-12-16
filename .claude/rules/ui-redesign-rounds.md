@@ -26,6 +26,8 @@ paths:
 
 What later rounds of the redesign changed (`ui-redesign.md` holds the redesign of 2026-11-30 and its tests). Where an older bullet in `ui-redesign.md` disagrees, the later round wins.
 
+Since the swap of 2026-12-16 (`redesign-status.md`, `ui-redesign.md` "Removed at the swap") the screens these rounds changed are gone: the iPhone Library (its chip bar, collapsing tag sections, title menu, search row), the Mac sidebar, list column, floating key and Settings row, Voices and the voice profile. Group by tag and collapsible tag sections were kept as removed (Liam's picks, tranche 3b). What still holds: the title rules, tag emoji and tag icons, person colours (set on the person page now), the icon and the record key, the speaker bars in the transcript, and the search grammar (person, tag, date, time, keyword), which the Search tab and the Mac home's search reuse (`home-timeline-built.md`).
+
 ## Round 2 (2026-12-01, at Liam's request; no schema, migration or CloudKit change)
 
 His list: one click on a transcript's title to rename it; emoji on tags instead of the tag symbol; collapsible tag sections; customisable person colours with the app icon's colours as defaults; a Liquid Glass app icon with light and dark looks; a better place for the Mac's record button and Settings; no favourites.

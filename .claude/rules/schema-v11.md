@@ -18,7 +18,7 @@ paths:
 
 # Schema V11: tags on voices, spaces, Discard Voice, people joined to voices
 
-Store schema V11 as the redesign uses it, and how each V11 field syncs. V11 was opened by Tom for tags on voices (`VoiceProfile.tagIDs`, branch `feat/voice-tags`, `voice-tags.md`); the redesign's fields were added to the same, still unreleased V11 on 2026-12-16 (branch `rd/t0-schema`, workstream 0.2 of the redesign build; the contracts are `/mnt/project-files/redesign/contracts.md`), so there is no V12. Not released. Built with no Swift compiler in the container: nothing here has been compiled or run yet (see "Not yet verified"). Sync in general is `sync.md`; the tag rules this follows are `schema-v6.md`.
+Store schema V11 as the redesign uses it, and how each V11 field syncs. V11 was opened by Tom for tags on voices (`VoiceProfile.tagIDs`, branch `feat/voice-tags`, `voice-tags.md`); the redesign's fields were added to the same, still unreleased V11 on 2026-12-16 (branch `rd/t0-schema`, workstream 0.2 of the redesign build; the contracts are `/mnt/project-files/redesign/contracts.md`), so there is no V12. Not released. Built with no Swift compiler in the container; compiled and tested with `swift test` at gates G0 to G2 (see "Not yet verified"). The redesign that uses these fields is the only UI since the swap of 2026-12-16 (`redesign-status.md`). Sync in general is `sync.md`; the tag rules this follows are `schema-v6.md`.
 
 ## The V11 fields
 
@@ -92,10 +92,10 @@ A device that fetched records on V10 dropped the V11 fields and holds bases that
 - Deleting a space with `deleteSpace` (tranche 1.3, `spaces.md` "Store as built") clears `Recording.spaceID` of its recordings on that device; a fetched delete (`removeTagEverywhere`) does not, and the cleared recordings arrive as edits. Readers treat a `spaceID` naming no space here as no space (it may also be a space that has not arrived yet).
 - Sync's same-name repair (`InvariantRepair`) merges by kind and name since tranche 1.3: a space and a tag with the same name never merge; two spaces of the same name merge and their recordings' `spaceID` moves to the survivor (`retag` itself never moves `spaceID`).
 - Merging two people: `LibraryStore.carryV11Links(from:into:)` (`LibraryStore+MergeV11.swift`, tranche 1.6), called from `mergeProfiles`, carries `contactIdentifier` to a survivor without one and re-points `SharePerson.voiceProfileID`.
-- Claude access should honour `SpaceRules.claudeCanRead` and decide how spaces appear among tags.
+- Claude access honours `SpaceRules.claudeCanRead` and never lists a space as a tag (`spaces.md` "Let Claude read").
 
 ## Not yet verified (as of 2026-12-16)
 
-- None of this has been compiled or run: written without a Swift compiler. `swift test` must pass before anything merges, `SyncLateUpgradeTests` and `SyncDeviceTests` especially (the new catch-up adds three refetches per account).
-- Nothing has run against CloudKit; the fields are not in either environment.
+- Written without a Swift compiler; compiled and `swift test` passed at gate G2 (4,431 tests; G0 fixed `SyncSpaceFieldsTests`' rules order). The data review's sync fixes after G2 (a space set by hand beats another device's filing, a space merged away elsewhere moves this device's recordings) have not compiled yet (G3 running).
+- Nothing has run against CloudKit or on a real device; none of the fields in "CloudKit" above is in Development or Production.
 - The catch-up's cost on a large library (every speaker record fetched once).

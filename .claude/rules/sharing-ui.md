@@ -1,12 +1,8 @@
 ---
 paths:
   - "Apps/Shared/Sources/Sharing/**"
-  - "Apps/Mac/Sources/Library/MacSharedList.swift"
-  - "Apps/Mac/Sources/Library/MacSidebar.swift"
-  - "Apps/Mac/Sources/Library/MacRecordingList.swift"
   - "Apps/Mac/Sources/App/MacSelection.swift"
   - "Apps/Mac/Sources/App/MacCommands.swift"
-  - "Apps/Mac/Sources/Settings/MacSettingsWindow.swift"
   - "**/SharedTranscript*"
   - "**/SharingIndex*"
   - "**/SharedListModel*"
@@ -21,6 +17,8 @@ paths:
 # Sharing: the interface (iPhone and Mac)
 
 Designed on 2026-12-03 at Liam's request. **Built** on the branch `summaries-sharing` (all of it; documented in M26, 2026-12-05; not released): the kit types, Settings → Sharing, Add Person, the person detail, the fake invitation and the fake scenarios (M22, 2026-12-04), the owner's share sheet, markers and the prompts that name who loses a copy (M23, 2026-12-04 and 12-05), accepting, Paste Invite Link…, the routes and the recipient's lists on both platforms (M24, 2026-12-05), and the shared transcript on both platforms (M25, 2026-12-05); fakes only, `.claude/rules/sharing-ui-status.md` (M22 to M24) and `.claude/rules/sharing-transcript-status.md` (M25). How the owner shares a tag or a recording and manages people, and how the recipient accepts, finds and reads what was shared with them. It follows `.claude/rules/ui-redesign.md` (one status place; amber only for warnings; accent only for playing, selected, links and the unseen dot). The data, zones and coordinators are in `.claude/rules/sharing.md`; the summary card and chat it reuses are in `.claude/rules/summaries-ui.md`.
+
+**Since the swap of 2026-12-16** (`redesign-status.md`): the share sheet is the redesign's (`contact-sharing.md`; the per-person level menu below is gone); Shared with me, its entry row, the Mac sidebar's sender rows and the tabbed Settings are deleted. Shared copies show under All and in Search (Whose → Shared with me); an accept or a sender row opens Recordings there (`home-timeline.md` "Removed at the swap"). Settings → Sharing, the person page, accepting, the shared transcript, markers, prompts and wording below still hold.
 
 ## Decisions
 

@@ -16,7 +16,7 @@ Spaces-Manage, R-iPhone-Recording, S-iPhone-Settings, S-Mac-Overview, SH-iPhone-
 feature rules are `home-timeline.md`, `spaces.md`, `people.md`, `settings-redesign.md`, `transcript-redesign.md`,
 `contact-sharing.md`). Components hold no app rules: what to show comes from the kit models (`TimelineRow`, `NowCard`,
 `RowAsk`, `SettingsOverviewRow`, `ShareSheetModel`), and every control takes its accessibility id as a parameter (the
-ids live in the app's `AX+<Feature>.swift`). Built 2026-12-16 without a compiler; not yet built or run (see the end).
+ids live in the app's `AX+<Feature>.swift`). Built 2026-12-16 without a compiler; compiled and tested at gate G2 (see the end).
 
 ## Rules for the kit
 
@@ -64,8 +64,9 @@ Every component has a `#Preview` with the boards' sample values.
 
 ## Not yet verified
 
-- Nothing here has been compiled: written without a Swift toolchain on 2026-12-16, to be built with tranche 1 on
-  Liam's Mac (`swift build --build-tests`, `swift test --filter RedesignComponentsTests`).
+- Written without a Swift toolchain on 2026-12-16; compiled and `RedesignComponentsTests` passed with the rest at
+  gate G2. Seen on screen only in G2's iPhone simulator screenshots (`design/redesign-shots/G2/`); the Mac sizes
+  not at all (`redesign-status.md`).
 - Not yet compared with the boards on screen: the switcher's fade and scrolling, the rail's line through
   `fixedSize`, the segmented thumb's slide, the dark Now card on the dark ground, `MoreText`'s measuring, the live
   text's caret glyph (U+258F from a fallback font) at 26 pt.

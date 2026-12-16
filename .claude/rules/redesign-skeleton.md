@@ -30,7 +30,7 @@ paths:
 
 The compiling skeleton of the redesign of 2026-12-16 (boards and tranches in the project's `redesign/` files; feature
 rules in `home-timeline.md`, `spaces.md`, `people.md`, `settings-redesign.md`, `transcript-redesign.md`,
-`contact-sharing.md`, `schema-v11.md`). It fixes the names every tranche codes against. Names and signatures below are
+`contact-sharing.md`, `schema-v11.md`; what is built, what ran and what is not yet verified: `redesign-status.md`). It fixes the names every tranche codes against. Names and signatures below are
 final: change one only through the lead. Every stub says `SKELETON (workstream 0.3 …)` in its doc comment; the owner
 replaces the body and that line.
 
@@ -52,8 +52,8 @@ replaces the body and that line.
 Tranche 3.1 made `TabShell` (iPhone) and `MacHomeView` with `MacSettingsSidebarWindow` (Mac) the only roots in every
 build. Gone: `LaunchConfig.argNewHome` and `newHome`, `AppSettings.useNewHome` (the key `debug.useNewHome` is never
 read; a stored value stays harmlessly), `AppEnvironment.usesNewHome` with `Home/NewHome.swift`, the Debug "Use new
-home" bar and `AX.Settings.useNewHome`. The `"-newHome": false` lines in both schemes (`project.yml`) and the
-`-newHome` the redesign UI tests still pass are ignored. The bullets above are history. The old screens that went with
+home" bar and `AX.Settings.useNewHome`. Tranche 3a then removed `-newHome` from both schemes (`project.yml`) and
+from every UI test. The bullets above are history. The old screens that went with
 it are listed in `ui-redesign.md` "Removed at the swap (2026-12-16)".
 
 ## Stubs and their owners
@@ -79,19 +79,20 @@ App screens (tranche 2; each sets its top-level `accessibilityIdentifier`):
 
 | Stub | Owner |
 |---|---|
-| `Apps/iPhone/Sources/App/TabShell.swift` (`TabShell`; only the selected tab's stack follows `Router.path`, cleared on a tab change), `Home/HomeView.swift`, `Home/TimelineRowView.swift` (`init(row:index:)`), `Home/SpaceSwitcherView.swift` (`init(showsNewButton:onNew:)`), `Home/NewHome.swift` | 2.1 |
+| `Apps/iPhone/Sources/App/TabShell.swift` (`TabShell`; only the selected tab's stack follows `Router.path`, cleared on a tab change), `Home/HomeView.swift`, `Home/TimelineRowView.swift` (`init(row:index:)`), `Home/SpaceSwitcherView.swift` (`init(showsNewButton:onNew:)`), `Home/NewHome.swift` (deleted at the swap) | 2.1 |
 | `Home/NowCardView.swift` (`init(card:)`) | 2.2 |
 | `Search/SearchTabView.swift` | 2.3 |
 | `People/PeopleView.swift`, `People/PersonView.swift` (`init(profileID:)`) | 2.4 |
 | `Spaces/ManageSpacesView.swift`, `Spaces/SpaceDetailView.swift` (`init(spaceID:)`) | 2.9 |
-| `Apps/iPhone/Sources/Settings/SettingsRootView.swift` (today's `SettingsView` plus the Debug bar; `AX.Settings.root` is for the new root) | 2.10 |
-| `Apps/Mac/Sources/Settings/MacSettingsSidebarWindow.swift` (no scene shows it until the swap) | 2.11 |
+| `Apps/iPhone/Sources/Settings/SettingsRootView.swift` (`SettingsHome` only since the swap; `AX.Settings.root`) | 2.10 |
+| `Apps/Mac/Sources/Settings/MacSettingsSidebarWindow.swift` (the Settings scene since the swap) | 2.11 |
 | `Apps/Mac/Sources/Home/MacHomeView.swift` | 2.12 |
 | `Apps/Mac/Sources/People/MacPeopleView.swift` | 2.13 |
 
 Routes: `Route.person(UUID)`, `.space(UUID)` and `.manageSpaces` (`Router.swift`). The iPhone's stacks go through
 `PhoneRouteDestination` (`RootView.swift`); the Mac's `MacRootView.destination` shows the same views and
-`MacSettingsWindow.absorb` brings the main window forward for them. `Router.dropGone` drops a `.person` whose profile
+`MacSettingsSidebarWindow.absorb` (the tabbed `MacSettingsWindow`'s until the swap) brings the main window forward for
+them. `Router.dropGone` drops a `.person` whose profile
 went.
 
 Test ids: one file per feature in `Apps/Shared/AccessibilityIDs/` (`extension AX`: `AX+Home`, `AX+Search`, `AX+Spaces`,
@@ -103,7 +104,6 @@ seed writes about 2.7 h of synthetic audio (about 300 MB) each time it is applie
 
 ## Left for later (lead)
 
-- `Composition.swift` and `AppEnvironment` are unchanged: the timeline's data source (the library and `Sharing.store`
-  together) is wired in tranche 2 (TODO(tranche 2)).
-- `TabShell`'s per-tab navigation (each tab keeping its own path) is tranche 2.1's.
+- Done in tranche 2: the timeline's data source (the library and `Sharing.store` together) and `TabShell`'s per-tab
+  navigation (each tab keeping its own path; `home-timeline-built.md`).
 - Contacts test ids (`AX+Contacts`) come with release 2 (tranche 4).
