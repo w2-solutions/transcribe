@@ -2274,8 +2274,11 @@ public enum TranscribeSchemaV10: VersionedSchema {
 }
 
 /// V10 plus tags on voices (`voice-tags.md`): `VoiceProfile` gains `tagIDs` (synced as the `VoiceProfile` field
-/// `tagIDs`). Nothing else changes, so the V10 → V11 upgrade is lightweight, and since the new synced field is a
-/// `SyncSchema.addedFields` entry (nil hashes as missing) it changes no synced model's hashes.
+/// `tagIDs`). The redesign then adds, before V11 ships (`schema-v11.md`): spaces (`Folder.kindRaw`, `spaceOrder`,
+/// `spaceRulesData`; `Recording.spaceID`, `spaceSetByHand`), Discard Voice (`RecordingSpeaker.discardedAt`), a person
+/// you share with joined to their voice (`SharePerson.voiceProfileID`) and, local only, a voice's Apple Contacts link
+/// (`VoiceProfile.contactIdentifier`). Every new field is optional, so the V10 → V11 upgrade is lightweight, and every
+/// new synced field is a `SyncSchema.addedFields` entry (nil hashes as missing), so it changes no synced model's hashes.
 public enum TranscribeSchemaV11: VersionedSchema {
     public static var versionIdentifier: Schema.Version { Schema.Version(11, 0, 0) }
     public static var models: [any PersistentModel.Type] {
@@ -2326,6 +2329,15 @@ public enum TranscribeSchemaV11: VersionedSchema {
         /// Local only (V8): why this device's own model declined to summarise the recording, so it does not try again
         /// for the same inputs. nil = not declined here.
         public var summaryDeclinedHere: String?
+        /// The one space the recording is in (V11, `schema-v11.md`): the id of a `Folder` whose kind is `.space`, never
+        /// also in `tagIDs`. nil = in no space. Synced as the `Recording` field `spaceID` (with `spaceSetByHand`, the
+        /// `space` group); write both through `setSpace(_:byHand:)`, so a recording taken out of a space syncs as a clear.
+        /// An id whose space has not arrived (or was deleted) reads as no space.
+        public var spaceID: UUID?
+        /// V11: true once the user chose the recording's space (or chose no space); filing never changes such a
+        /// recording. false = filed by the app. nil = never written (every recording from before V11). Synced as the
+        /// `Recording` field `spaceSetByHand`.
+        public var spaceSetByHand: Bool?
 
         public init(id: UUID, createdAt: Date, audioFileName: String, source: RecordingSource) {
             self.id = id; self.createdAt = createdAt; self.audioFileName = audioFileName
@@ -2356,6 +2368,11 @@ public enum TranscribeSchemaV11: VersionedSchema {
         public var vectorCoherence: Double?      // span coherence of the speaker vector (§1.11); nil before V2 or on fallback
         public var matchTraceData: Data?          // MatchTrace JSON, written once by applyMatches
         public var captureSource: String?         // SpeakerSource raw value ("mic", "system", "mixed"); nil = mic (V5)
+        /// V11 (`schema-v11.md`), Discard Voice: when the user discarded this voice (it keeps "Speaker N", nothing is
+        /// learned from it and it is never asked about again). nil = never discarded; `discardUndone` (1970) = a discard
+        /// that was undone, kept as a value so the undo syncs. Read `isDiscarded`, never `discardedAt != nil`. Synced as
+        /// the `Speaker` field `discardedAt`.
+        public var discardedAt: Date?
 
         public init(id: UUID = UUID(), key: String, ordinal: Int, colourSlot: Int) {
             self.id = id; self.key = key; self.ordinal = ordinal; self.colourSlot = colourSlot
@@ -2387,6 +2404,10 @@ public enum TranscribeSchemaV11: VersionedSchema {
         /// a real "no tags" (the last one removed). Ids whose tag has not arrived (or was deleted) are kept and skipped
         /// when resolved. Tags never affect matching.
         public var tagIDs: [UUID]?
+        /// V11, LOCAL ONLY (`schema-v11.md`): the Apple Contacts `CNContact.identifier` this person is linked to on this
+        /// device. The contact's details are read live and never stored. Never synced, never in a CloudKit record, and
+        /// changing it never queues a sync (`RecordProjector` does not project it). Contact identifiers differ per device.
+        public var contactIdentifier: String?
 
         public init(id: UUID = UUID(), name: String, colourSlot: Int, embeddingModelKey: String, now: Date) {
             self.id = id; self.name = name; self.isMe = false; self.colourSlot = colourSlot
@@ -2427,6 +2448,15 @@ public enum TranscribeSchemaV11: VersionedSchema {
         public var createdAt: Date
         @Relationship(deleteRule: .nullify, inverse: \TranscribeSchemaV11.Recording.folder)
         public var recordings: [Recording] = []
+        /// V11 (`schema-v11.md`): what the tag is, `TagKind` raw ("tag" or "space"); nil = an ordinary tag (every tag from
+        /// before V11). Read and write `kind`. Synced as the `Folder` field `kind`.
+        public var kindRaw: String?
+        /// V11: the space's place in the space switcher (spaces only; ignored for a tag). nil = not ordered yet. Synced
+        /// as the `Folder` field `spaceOrder`.
+        public var spaceOrder: Int?
+        /// V11: the space's rules, `SpaceRules` JSON (`SpaceRules.encoded()`); nil = the defaults. Read and write
+        /// `spaceRules`. Synced as the `Folder` field `spaceRules`.
+        public var spaceRulesData: Data?
         public init(id: UUID = UUID(), name: String, createdAt: Date) { self.id = id; self.name = name; self.createdAt = createdAt }
     }
 
@@ -2573,6 +2603,11 @@ public enum TranscribeSchemaV11: VersionedSchema {
         public var label: String = ""                // trimmed, 1…40 characters
         public var senderName: String = ""           // trimmed, 1…40 characters
         public var createdAt: Date
+        /// V11 (`schema-v11.md`): the saved voice (`VoiceProfile.id`) this person is, joining them to their voice in
+        /// People. A plain id, never a link. nil = never linked; `SharePerson.unlinkedVoice` (all zeros) = unlinked after
+        /// a link, kept as a value so the unlink syncs. Read and write `linkedVoiceProfileID`. Synced as the
+        /// `SharePerson` field `voiceProfileID`.
+        public var voiceProfileID: UUID?
 
         public init(id: UUID = UUID(), label: String, senderName: String, createdAt: Date) {
             self.id = id; self.label = label; self.senderName = senderName; self.createdAt = createdAt

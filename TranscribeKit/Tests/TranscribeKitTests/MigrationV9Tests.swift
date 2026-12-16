@@ -121,8 +121,8 @@ struct MigrationV9Tests {
     }
 
     /// The frozen V8 schema against V9: three new entities with the fields `sharing.md` lists; every V8 entity is
-    /// exactly as it was in V9 (V10 then changes `LibraryDevice` only, `MigrationV10Tests`, and V11
-    /// `VoiceProfile` only, `MigrationV11Tests`).
+    /// exactly as it was in V9 (V10 then changes `LibraryDevice` only, `MigrationV10Tests`, and V11 the entities in
+    /// `MigrationV11Tests.changedEntities`).
     @Test func v9AddsPeopleRulesAndReceivedSummaries() throws {
         let (root, storeURL, _) = try copyV8Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -133,7 +133,7 @@ struct MigrationV9Tests {
         #expect(Set(hashes.keys) == Set(v8.keys).union(["SharePerson", "ShareRule", "ReceivedSummary"]))
         let v9 = try Self.v9VersionHashes()
         for (entity, hash) in v8 { #expect(v9[entity] == hash, "\(entity)") }
-        for (entity, hash) in v8 where entity != "LibraryDevice" && entity != "VoiceProfile" {
+        for (entity, hash) in v8 where entity != "LibraryDevice" && !MigrationV11Tests.changedEntities.contains(entity) {
             #expect(hashes[entity] == hash, "\(entity)")
         }
 

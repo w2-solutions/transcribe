@@ -45,6 +45,14 @@ public enum SyncSchema {
         public static let sender = "sender"
         // ShareRule (meta is shared)
         public static let tagKey = "tagKey", level = "level"
+        // V11 (`schema-v11.md`). Recording: the one space it is in and who chose it.
+        public static let space = "space"
+        // V11. Speaker: Discard Voice.
+        public static let discard = "discard"
+        // V11. Folder (a tag or a space): its kind, its place among the spaces and its rules, each merging apart.
+        public static let kind = "kind", spaceOrder = "spaceOrder", spaceRules = "spaceRules"
+        // V11. SharePerson: the saved voice the person is.
+        public static let voice = "voice"
     }
 
     /// group → fields, per type.
@@ -60,6 +68,9 @@ public enum SyncSchema {
              Group.tags: ["tagIDs"],
              // V8 (2026-12-03): one field, one merge unit; the first summary to reach iCloud is kept (`MergePolicy`).
              Group.summary: ["summary"],
+             // V11 (`schema-v11.md`): the recording's space and whether the user chose it, one merge unit (a space set
+             // by hand and its flag never pair with another device's filing).
+             Group.space: ["spaceID", "spaceSetByHand"],
              Group.result: ["duration", "noSpeech", "marks", "peaks", "asrModelID", "embeddingModelKey", "transcript"]]
         case .speaker:
             [Group.ident: ["recordingID", "key", "ordinal", "colourSlot", "cleanSeconds", "vector", "embeddingModelKey",
@@ -67,7 +78,9 @@ public enum SyncSchema {
              // `captureSource` (V5, Mac audio) is here because "Same as" changes it together with the turn counts.
              Group.stats: ["turnCount", "totalSeconds", "captureSource"],
              Group.label: ["label", "profileID", "suggestedProfileID", "nameSnapshot", "matchScore", "matchMargin"],
-             Group.rejected: ["rejectedProfileIDs"]]
+             Group.rejected: ["rejectedProfileIDs"],
+             // V11 (`schema-v11.md`): Discard Voice, a group of its own so it merges apart from naming.
+             Group.discard: ["discardedAt"]]
         case .profile:
             [Group.name: ["name", "namedAt"],
              Group.me: ["isMe"],
@@ -86,7 +99,10 @@ public enum SyncSchema {
             [Group.body: ["profileID", "vector", "embeddingModelKey", "addedAt", "speechSeconds", "sourceRecordingID",
                           "sourceSpeakerID", "captureChannel", "captureInput"]]
         case .folder:
-            [Group.name: ["name"], Group.meta: ["createdAt"]]
+            // V11 (`schema-v11.md`): a space's kind, order and rules, each a group of its own, so reordering spaces on
+            // one device and changing a space's rules on another never undo each other.
+            [Group.name: ["name"], Group.meta: ["createdAt"], Group.kind: ["kind"], Group.spaceOrder: ["spaceOrder"],
+             Group.spaceRules: ["spaceRules"]]
         case .groupLabel:
             // One group: a Save writes the text, the date and the anchor together, so they never merge apart.
             [Group.body: ["profileID", "text", "createdAt", "editedAt", "embeddingModelKey", "captureChannel", "anchor",
@@ -104,7 +120,8 @@ public enum SyncSchema {
         case .sharePerson:
             // V9 (2026-12-03). The owner's label for the person and the owner's name as the person sees it change
             // apart, so they merge apart.
-            [Group.name: ["label"], Group.sender: ["senderName"], Group.meta: ["createdAt"]]
+            // V11 (`schema-v11.md`): the saved voice the person is, a plain id, a group of its own.
+            [Group.name: ["label"], Group.sender: ["senderName"], Group.meta: ["createdAt"], Group.voice: ["voiceProfileID"]]
         case .shareRule:
             // V9. Person, target and creation never change after the create; the tag's name key follows renames and
             // merges, and the level changes on its own.
@@ -127,13 +144,21 @@ public enum SyncSchema {
     /// other string that is not a UUID, so it reads as no tags.
     public static let noTagsMarker = "none"
 
+    /// V11 (`schema-v11.md`): a plain id field cleared after it was written, all zeros: a recording taken out of its
+    /// space (`Recording.spaceID` on the wire while `spaceSetByHand` is written) and a person unlinked from a voice
+    /// (`SharePerson.voiceProfileID`, stored so too: `SharePerson.unlinkedVoice`). A nil added field is never sent, so a
+    /// clear has to be a value; it names no record.
+    public static let clearedID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
     /// Fields added to an existing group after its hashes were agreed (see the type's doc): omitted while null.
     public static func addedFields(_ type: SyncRecordType) -> Set<String> {
         switch type {
-        case .recording: ["tagIDs", "summary"]   // V6 (2026-11-30), V8 (2026-12-03)
-        case .speaker: ["captureSource"]   // V5 (2026-11-26)
+        case .recording: ["tagIDs", "summary", "spaceID", "spaceSetByHand"]   // V6 (2026-11-30), V8 (2026-12-03), V11
+        case .speaker: ["captureSource", "discardedAt"]   // V5 (2026-11-26), V11
         case .device: ["models", "choices"]   // V10 (2026-12-10)
         case .profile: ["tagIDs"]   // V11 (2026-12-11)
+        case .folder: ["kind", "spaceOrder", "spaceRules"]   // V11 (2026-12-16)
+        case .sharePerson: ["voiceProfileID"]   // V11 (2026-12-16)
         default: []
         }
     }

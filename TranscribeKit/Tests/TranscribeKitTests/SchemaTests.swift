@@ -77,8 +77,8 @@ struct SchemaTests {
     @Test func aRecordingWithoutASummaryHashesAsBefore() throws {
         typealias G = SyncSchema.Group
         #expect(SyncSchema.groups(.recording)[G.summary] == ["summary"])
-        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary"])
-        #expect(SyncSchema.groupNames(.recording) == ["fav", "folder", "meta", "result", "summary", "tags", "title"])
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary", "spaceID", "spaceSetByHand"])   // V11: the space
+        #expect(SyncSchema.groupNames(.recording) == ["fav", "folder", "meta", "result", "space", "summary", "tags", "title"])
 
         let v7: [String: SyncValue] = ["title": .string("Standup"), "isFavourite": .int(0), "folderID": .null,
                                        "tagIDs": .strings(["none"]), "sv": .int(1)]

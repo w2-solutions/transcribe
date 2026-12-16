@@ -85,6 +85,19 @@ final class RemoteApplier {
 
     // MARK: Merge
 
+    /// The V11 groups made only of added fields that a server copy without them never clears (`schema-v11.md`): a
+    /// space's kind, order and rules, a recording's space, a speaker's discard, a person's voice.
+    static func keptWhenServerLacks(_ type: SyncRecordType, group g: String) -> Bool {
+        typealias G = SyncSchema.Group
+        switch type {
+        case .folder: return g == G.kind || g == G.spaceOrder || g == G.spaceRules
+        case .recording: return g == G.space
+        case .speaker: return g == G.discard
+        case .sharePerson: return g == G.voice
+        default: return false
+        }
+    }
+
     /// The three-way merge of a server copy into the local entity (or a new local entity).
     ///
     /// - The entity's recording is being processed here: skipped, base unchanged. The row keeps its (now old) system
@@ -144,6 +157,13 @@ final class RemoteApplier {
                     }
                     // And for a saved voice's (V11): a record a V10 build created has no list.
                     if g == SyncSchema.Group.tags, case .profile(let p) = e, p.tagIDs != nil, serverHashes[g] == nil {
+                        touch(e, effects: &effects)
+                        continue
+                    }
+                    // And for the V11 space, discard and voice groups (`schema-v11.md`): a record without the group (one
+                    // a build before V11 created) is unknown, never a clear; `remoteApply` left the value here as it
+                    // was, and leaving the base at the server's sends it back.
+                    if Self.keptWhenServerLacks(id.type, group: g), local[g] != nil, serverHashes[g] == nil {
                         touch(e, effects: &effects)
                         continue
                     }

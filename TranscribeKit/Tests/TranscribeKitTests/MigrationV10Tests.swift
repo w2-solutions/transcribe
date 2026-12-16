@@ -127,7 +127,7 @@ struct MigrationV10Tests {
     }
 
     /// The frozen V9 schema against V10: `LibraryDevice` gains three optional fields and is the only entity that
-    /// changes; no entity is added (V11 then changes `VoiceProfile` only, `MigrationV11Tests`).
+    /// changes; no entity is added (V11 then changes `MigrationV11Tests.changedEntities`).
     @Test func v10AddsTheDeviceModelFields() throws {
         let (root, storeURL, _) = try copyV9Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -139,7 +139,9 @@ struct MigrationV10Tests {
         #expect(Set(hashes.keys) == Set(v9.keys) && Set(v10.keys) == Set(v9.keys))
         for (entity, hash) in v9 where entity != "LibraryDevice" { #expect(v10[entity] == hash, "\(entity)") }
         #expect(v10["LibraryDevice"] != v9["LibraryDevice"])
-        for (entity, hash) in v10 where entity != "VoiceProfile" { #expect(hashes[entity] == hash, "\(entity)") }
+        for (entity, hash) in v10 where !MigrationV11Tests.changedEntities.contains(entity) {
+            #expect(hashes[entity] == hash, "\(entity)")
+        }
 
         let fields = { (schema: Schema, entity: String) in
             Dictionary(uniqueKeysWithValues: (schema.entitiesByName[entity]?.attributes ?? []).map { ($0.name, $0.isOptional) })

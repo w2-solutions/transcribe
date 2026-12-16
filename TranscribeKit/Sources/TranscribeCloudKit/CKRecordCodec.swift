@@ -59,13 +59,15 @@ public struct CKRecordCodec: Sendable {
                  "noSpeech": .int, "marks": .doubles, "peaks": .bytes, "asrModelID": .string,
                  "embeddingModelKey": .string, "transcript": .asset,
                  "tagIDs": .strings,   // V6 (2026-11-30): the recording's tag (Folder) ids
-                 "summary": .bytes]    // V8 (2026-12-03): the summary's JSON, a few KB, encrypted inline
+                 "summary": .bytes,    // V8 (2026-12-03): the summary's JSON, a few KB, encrypted inline
+                 "spaceID": .string, "spaceSetByHand": .int]   // V11 (`schema-v11.md`): the recording's space
         case .speaker:
             k = ["recordingID": .string, "key": .string, "ordinal": .int, "colourSlot": .int, "cleanSeconds": .double,
                  "vector": .bytes, "embeddingModelKey": .string, "vectorCoherence": .double, "turnCount": .int,
                  "totalSeconds": .double, "label": .string, "profileID": .string, "suggestedProfileID": .string,
                  "nameSnapshot": .string, "matchScore": .double, "matchMargin": .double, "rejectedProfileIDs": .strings,
-                 "captureSource": .string]
+                 "captureSource": .string,
+                 "discardedAt": .dateMillis]   // V11: Discard Voice
         case .profile:
             k = ["name": .string, "namedAt": .dateMillis, "isMe": .int, "autoLabel": .int, "colourSlot": .int,
                  "createdAt": .dateMillis, "embeddingModelKey": .string,
@@ -80,7 +82,8 @@ public struct CKRecordCodec: Sendable {
                  "speechSeconds": .double, "sourceRecordingID": .string, "sourceSpeakerID": .string,
                  "captureChannel": .string, "captureInput": .string]
         case .folder:
-            k = ["name": .string, "createdAt": .dateMillis]
+            k = ["name": .string, "createdAt": .dateMillis,
+                 "kind": .string, "spaceOrder": .int, "spaceRules": .bytes]   // V11: a space's kind, order and rules
         case .groupLabel:
             k = ["profileID": .string, "text": .string, "createdAt": .dateMillis, "editedAt": .dateMillis,
                  "embeddingModelKey": .string, "captureChannel": .string, "anchor": .bytes, "anchorDimension": .int]
@@ -94,7 +97,8 @@ public struct CKRecordCodec: Sendable {
                  "activeAt": .dateMillis, "createdAt": .dateMillis, "models": .bytes, "choices": .bytes]
         case .sharePerson:
             // V9 (2026-12-03): a person the owner shares with.
-            k = ["label": .string, "senderName": .string, "createdAt": .dateMillis]
+            k = ["label": .string, "senderName": .string, "createdAt": .dateMillis,
+                 "voiceProfileID": .string]   // V11: the saved voice the person is, a plain id
         case .shareRule:
             // V9: one share; person and target are plain id strings, never references.
             k = ["personID": .string, "targetKind": .string, "targetID": .string, "tagNameKey": .string, "level": .string,
@@ -140,7 +144,7 @@ public struct CKRecordCodec: Sendable {
                 ck[name] = try writeAsset(data, recordName: record.id.recordName)
             case .null where added.contains(name):
                 // A field added after its group was first agreed (V5 `captureSource`, V6 `tagIDs`, V8 `summary`, V10
-                // a device's `models` and `choices`, V11 a voice's `tagIDs`) is
+                // a device's `models` and `choices`, V11 a voice's `tagIDs` and the space, discard and voice fields) is
                 // never sent as a clear while null (unknown; a recording with no tags sends `SyncSchema.noTagsMarker`
                 // instead, and nothing clears a summary: a remake replaces it):
                 // setting nil puts the key in `changedKeys()` and the save would delete the server's value. A device

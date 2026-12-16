@@ -353,12 +353,13 @@ extension SyncSuites {
             #expect(await t.b.transport.refetchCount == 1)
 
             // The next start: the record arrives once, nothing is sent, and the marker is set. The "sharing.v9"
-            // catch-up (V9) refetches its three types after it, "devices.v10" (V10) the devices again and
-            // "profiles.v11" (V11) the voices, so six refetches in all.
+            // catch-up (V9) refetches its three types after it, "devices.v10" (V10) the devices again, "spaces.v11"
+            // (V11) its three types (no space exists, so it reads no recording) and "profiles.v11" (V11) the voices,
+            // so nine refetches in all.
             await t.b.relaunch()
             let sequence = await t.cloud.sequence(account: Self.account)
             await t.b.sync.start()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2 + SyncCoordinator.spacesTypes.count)
             #expect(row(t.b, try id(t.a))?.summarizerRaw == "ready")
             #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(t.b.pending == 0)
@@ -368,7 +369,7 @@ extension SyncSuites {
 
             // Never again: not later in this run, nor after a relaunch.
             await t.b.sync.syncNow()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2 + SyncCoordinator.spacesTypes.count)
             await t.b.relaunch()
             await t.b.sync.syncNow()
             #expect(await t.b.transport.refetchCount == 0)

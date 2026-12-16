@@ -135,9 +135,11 @@ struct MigrationV8Tests {
         // V9's sharing models are in the store too, since the upgrade goes on to the current schema (`MigrationV9Tests`,
         // `MigrationV10Tests`).
         #expect(Set(hashes.keys) == Set(v7.keys).union(["LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
-        // V11 then changes `VoiceProfile` (`MigrationV11Tests`); the frozen V8 schema still has V7's.
+        // V11 then changes `VoiceProfile`, `Folder`, `Recording`, `RecordingSpeaker` and `SharePerson`
+        // (`MigrationV11Tests.changedEntities`); the frozen V8 schema still has V7's.
         #expect((try Self.v8VersionHashes())["VoiceProfile"] == v7["VoiceProfile"])
-        for (entity, hash) in v7 where entity != "Recording" && entity != "SyncAccountState" && entity != "VoiceProfile" {
+        for (entity, hash) in v7 where entity != "Recording" && entity != "SyncAccountState"
+            && !MigrationV11Tests.changedEntities.contains(entity) {
             #expect(hashes[entity] == hash, "\(entity)")
         }
         #expect(hashes["Recording"] != v7["Recording"] && hashes["SyncAccountState"] != v7["SyncAccountState"])

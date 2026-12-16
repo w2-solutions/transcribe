@@ -7,9 +7,11 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// Opens the committed V10 library (`Fixtures/V10Library`, written by `V10FixtureWriter`; 0.7.0 runs V10) under schema
-/// V11, which adds tags on voices (`voice-tags.md`): `VoiceProfile.tagIDs`. Nothing may be lost, the device model lists
-/// and choices included, the sync state must come through byte for byte so the upgrade sends nothing, every voice starts
-/// with no tags, and the one-time pre-V11 backup is taken exactly once. Older libraries reach V11 through
+/// V11, which adds tags on voices (`voice-tags.md`): `VoiceProfile.tagIDs`, and the redesign's fields (`schema-v11.md`):
+/// spaces (`Folder.kindRaw`, `spaceOrder`, `spaceRulesData`, `Recording.spaceID`, `spaceSetByHand`), Discard Voice
+/// (`RecordingSpeaker.discardedAt`), `SharePerson.voiceProfileID` and the local-only `VoiceProfile.contactIdentifier`.
+/// Nothing may be lost, the device model lists and choices included, the sync state must come through byte for byte so
+/// the upgrade sends nothing, every new field starts nil, and the one-time pre-V11 backup is taken exactly once. Older libraries reach V11 through
 /// `MigrationTests` and `MigrationV3Tests` to `MigrationV10Tests`.
 @Suite("Store migration to V11")
 @MainActor
@@ -62,6 +64,20 @@ struct MigrationV11Tests {
             let profiles = try context.fetch(FetchDescriptor<VoiceProfile>())
             #expect(profiles.count == 2 && profiles.allSatisfy { $0.tagIDs == nil })
 
+            // Every redesign field starts nil, and reads through its accessor as the old behaviour.
+            #expect(profiles.allSatisfy { $0.contactIdentifier == nil })
+            let folders = try context.fetch(FetchDescriptor<Folder>())
+            #expect(!folders.isEmpty)
+            #expect(folders.allSatisfy { $0.kindRaw == nil && $0.spaceOrder == nil && $0.spaceRulesData == nil })
+            #expect(folders.allSatisfy { $0.kind == .tag && !$0.isSpace && $0.spaceRules == SpaceRules() })
+            let recordings = try context.fetch(FetchDescriptor<Recording>())
+            #expect(recordings.count == 3)
+            #expect(recordings.allSatisfy { $0.spaceID == nil && $0.spaceSetByHand == nil && !$0.isSpaceSetByHand })
+            let speakers = try context.fetch(FetchDescriptor<RecordingSpeaker>())
+            #expect(!speakers.isEmpty && speakers.allSatisfy { $0.discardedAt == nil && !$0.isDiscarded })
+            let people = try context.fetch(FetchDescriptor<SharePerson>())
+            #expect(!people.isEmpty && people.allSatisfy { $0.voiceProfileID == nil && $0.linkedVoiceProfileID == nil })
+
             // The account keeps every catch-up done so far.
             let account = try #require(try context.fetch(FetchDescriptor<SyncAccountState>()).first)
             #expect(account.engineState == V9FixtureWriter.engineState && account.pausedReason == nil)
@@ -107,6 +123,15 @@ struct MigrationV11Tests {
             let row = try #require(rows.first { $0.entityID == id })
             #expect(row.baseHashes[SyncSchema.Group.tags] == nil, "\(id)")
         }
+        // No row's base or projection has a V11 redesign group (`schema-v11.md`).
+        let v11Groups: Set<String> = [SyncSchema.Group.space, SyncSchema.Group.discard, SyncSchema.Group.kind,
+                                      SyncSchema.Group.spaceOrder, SyncSchema.Group.spaceRules, SyncSchema.Group.voice]
+        for row in rows {
+            #expect(Set(row.baseHashes.keys).isDisjoint(with: v11Groups), "\(row.recordName)")
+            guard let id = row.recordID, let e = projector.entity(id) else { continue }
+            #expect(Set(RecordProjector.hashes(e, unresolved: row.unresolvedLinks).keys).isDisjoint(with: v11Groups),
+                    "\(row.recordName)")
+        }
 
         let detector = ChangeDetector(store: store, clock: .frozen(Seeds.Dates.d))
         let outcome = try await detector.fullScan()
@@ -116,9 +141,9 @@ struct MigrationV11Tests {
         #expect(try context.fetchCount(FetchDescriptor<SyncRecordState>()) == 25)
     }
 
-    /// The frozen V10 schema against V11: `VoiceProfile` gains one optional field and is the only entity that changes;
-    /// no entity is added.
-    @Test func v11AddsVoiceProfileTagIDs() throws {
+    /// The frozen V10 schema against V11: `VoiceProfile`, `Folder`, `Recording`, `RecordingSpeaker` and `SharePerson`
+    /// gain optional fields only, and are the only entities that change; no entity or relationship is added.
+    @Test func v11AddsOnlyOptionalFields() throws {
         let (root, storeURL, _) = try copyV10Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
@@ -126,22 +151,35 @@ struct MigrationV11Tests {
         let v10 = try V10FixtureWriter.v10VersionHashes()
         #expect(hashes == (try Self.v11VersionHashes()))
         #expect(Set(hashes.keys) == Set(v10.keys))
-        for (entity, hash) in v10 where entity != "VoiceProfile" { #expect(hashes[entity] == hash, "\(entity)") }
-        #expect(hashes["VoiceProfile"] != v10["VoiceProfile"])
+        for (entity, hash) in v10 where !Self.changedEntities.contains(entity) { #expect(hashes[entity] == hash, "\(entity)") }
+        for entity in Self.changedEntities { #expect(hashes[entity] != v10[entity], "\(entity)") }
 
         let fields = { (schema: Schema, entity: String) in
             Dictionary(uniqueKeysWithValues: (schema.entitiesByName[entity]?.attributes ?? []).map { ($0.name, $0.isOptional) })
         }
-        let before = fields(Schema(versionedSchema: TranscribeSchemaV10.self), "VoiceProfile")
-        let after = fields(Schema(versionedSchema: TranscribeSchemaV11.self), "VoiceProfile")
-        #expect(after.filter { before[$0.key] == nil } == ["tagIDs": true])
-        #expect(after.filter { before[$0.key] != nil } == before)
-        let relationships = { (schema: Schema) in
-            Set((schema.entitiesByName["VoiceProfile"]?.relationships ?? []).map(\.name))
+        let added: [String: [String: Bool]] = [
+            "VoiceProfile": ["tagIDs": true, "contactIdentifier": true],
+            "Folder": ["kindRaw": true, "spaceOrder": true, "spaceRulesData": true],
+            "Recording": ["spaceID": true, "spaceSetByHand": true],
+            "RecordingSpeaker": ["discardedAt": true],
+            "SharePerson": ["voiceProfileID": true],
+        ]
+        #expect(Set(added.keys) == Self.changedEntities)
+        for (entity, new) in added {
+            let before = fields(Schema(versionedSchema: TranscribeSchemaV10.self), entity)
+            let after = fields(Schema(versionedSchema: TranscribeSchemaV11.self), entity)
+            #expect(after.filter { before[$0.key] == nil } == new, "\(entity)")
+            #expect(after.filter { before[$0.key] != nil } == before, "\(entity)")
+            let relationships = { (schema: Schema) in
+                Set((schema.entitiesByName[entity]?.relationships ?? []).map(\.name))
+            }
+            #expect(relationships(Schema(versionedSchema: TranscribeSchemaV11.self))
+                    == relationships(Schema(versionedSchema: TranscribeSchemaV10.self)), "\(entity)")
         }
-        #expect(relationships(Schema(versionedSchema: TranscribeSchemaV11.self))
-                == relationships(Schema(versionedSchema: TranscribeSchemaV10.self)))
     }
+
+    /// The entities V11 changes (all by optional fields only).
+    static let changedEntities: Set<String> = ["VoiceProfile", "Folder", "Recording", "RecordingSpeaker", "SharePerson"]
 
     // MARK: Backup and marker
 
@@ -229,6 +267,51 @@ struct MigrationV11Tests {
         let profiles = try context.fetch(FetchDescriptor<VoiceProfile>())
         #expect(profiles.first { $0.id == ID.liam }?.tagIDs == liamTags)
         #expect(profiles.first { $0.id == ID.karan }?.tagIDs == [])
+        #expect(try Self.manifest(context) == expected)
+    }
+
+    /// Every redesign field written in an upgraded store (a space with order and rules, a recording filed by hand, a
+    /// discarded speaker, a linked person, a voice's contact) reads back exactly after a reopen, and every V10 row beside
+    /// them is untouched.
+    @Test func redesignFieldsRoundTripInAnUpgradedStore() throws {
+        let (root, storeURL, expected) = try copyV10Fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rules = SpaceRules(filingDeviceIDs: ["mac-device"], claudeCanRead: false)
+        let discarded = Date(timeIntervalSince1970: 1_765_000_000)
+        var spaceID: UUID?, recordingID: UUID?, speakerID: UUID?, personID: UUID?
+        do {
+            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+            let context = container.mainContext
+            let space = try #require(try context.fetch(FetchDescriptor<Folder>()).first)
+            space.kind = .space
+            space.spaceOrder = 0
+            space.spaceRules = rules
+            spaceID = space.id
+            let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).first)
+            recording.setSpace(space.id, byHand: true)
+            recordingID = recording.id
+            let speaker = try #require(try context.fetch(FetchDescriptor<RecordingSpeaker>()).first)
+            speaker.markDiscarded(at: discarded)
+            speakerID = speaker.id
+            let person = try #require(try context.fetch(FetchDescriptor<SharePerson>()).first)
+            person.linkedVoiceProfileID = ID.karan
+            personID = person.id
+            try #require(try context.fetch(FetchDescriptor<VoiceProfile>()).first { $0.id == ID.liam }).contactIdentifier = "contact-1"
+            try context.save()
+        }
+
+        let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
+        let context = reopened.mainContext
+        let space = try #require(try context.fetch(FetchDescriptor<Folder>()).first { $0.id == spaceID })
+        #expect(space.kind == .space && space.kindRaw == "space" && space.spaceOrder == 0 && space.spaceRules == rules)
+        let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).first { $0.id == recordingID })
+        #expect(recording.spaceID == spaceID && recording.spaceSetByHand == true && recording.isSpaceSetByHand)
+        let speaker = try #require(try context.fetch(FetchDescriptor<RecordingSpeaker>()).first { $0.id == speakerID })
+        #expect(speaker.discardedAt == discarded && speaker.isDiscarded)
+        let person = try #require(try context.fetch(FetchDescriptor<SharePerson>()).first { $0.id == personID })
+        #expect(person.voiceProfileID == ID.karan && person.linkedVoiceProfileID == ID.karan)
+        let liam = try #require(try context.fetch(FetchDescriptor<VoiceProfile>()).first { $0.id == ID.liam })
+        #expect(liam.contactIdentifier == "contact-1")
         #expect(try Self.manifest(context) == expected)
     }
 

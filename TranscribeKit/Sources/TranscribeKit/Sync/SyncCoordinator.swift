@@ -754,9 +754,12 @@ public final class SyncCoordinator {
     /// while its change tokens moved past them (`sharing.md` "Catch-up"); set only when all three went through, and the
     /// share owner gates on it too. `"devices.v10"`: every `Device` record again, whose `models` and `choices` a build
     /// before V10 dropped from the records it fetched (`model-providers.md` §2.4). `"profiles.v11"`: every saved voice
-    /// again, whose tags a build before V11 dropped from the records it fetched (`voice-tags.md`).
+    /// again, whose tags a build before V11 dropped from the records it fetched (`voice-tags.md`). `"spaces.v11"`:
+    /// every `Folder`, `Speaker` and `SharePerson` record again, and the space of recordings whose space is unknown here
+    /// (`SpaceFieldsBackfill`), for the V11 fields a build before V11 dropped (`schema-v11.md`). It runs before
+    /// `"profiles.v11"`, so that one stays last.
     static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing, CatchUp.devicesV10,
-                           CatchUp.profilesV11]
+                           CatchUp.spacesV11, CatchUp.profilesV11]
 
     public enum CatchUp {
         public static let devices = "devices"
@@ -764,7 +767,12 @@ public final class SyncCoordinator {
         public static let sharing = "sharing.v9"
         public static let devicesV10 = "devices.v10"
         public static let profilesV11 = "profiles.v11"
+        public static let spacesV11 = "spaces.v11"
     }
+
+    /// The record types the `"spaces.v11"` catch-up fetches again, in this order (the tags first, so the recordings'
+    /// backfill knows whether any space exists).
+    static let spacesTypes: [SyncRecordType] = [.folder, .speaker, .sharePerson]
 
     /// The record types the `"sharing.v9"` catch-up fetches again, in apply order.
     static let sharingTypes: [SyncRecordType] = [.sharePerson, .shareRule, .receivedSummary]
@@ -806,6 +814,12 @@ public final class SyncCoordinator {
         switch name {
         case CatchUp.devices, CatchUp.devicesV10: try await transport.refetchAll(.device)
         case CatchUp.profilesV11: try await transport.refetchAll(.profile)
+        case CatchUp.spacesV11:
+            for type in Self.spacesTypes {
+                try await transport.refetchAll(type)
+                guard isCurrent(generation) else { throw CancellationError() }
+            }
+            try await backfillSpaceFields(generation: generation)
         case CatchUp.recordingFields: try await backfillRecordingFields(generation: generation)
         case CatchUp.sharing:
             for type in Self.sharingTypes {
@@ -827,6 +841,21 @@ public final class SyncCoordinator {
         guard !ids.isEmpty else { return }
         log.notice("Backfill: reading the summaries and tags of \(ids.count, privacy: .public) recordings")
         let partials = try await transport.fetchFields(ids, keys: RecordingFieldsBackfill.keys)
+        beginApplyingRemote()
+        defer { endApplyingRemote() }
+        _ = try await backfill.apply(partials, stillCurrent: { [weak self] in self?.isCurrent(generation) ?? false })
+    }
+
+    /// The V11 space backfill (`SpaceFieldsBackfill`): only when a space exists here (after the folder refetch), reads
+    /// `spaceID` and `spaceSetByHand` of the recordings whose space is unknown here, by id, and applies them, with the
+    /// checks of `backfillRecordingFields`.
+    private func backfillSpaceFields(generation: Int) async throws {
+        let backfill = SpaceFieldsBackfill(store: store, detector: detector, clock: clock)
+        guard try backfill.anySpace() else { return }
+        let ids = try backfill.candidates()
+        guard !ids.isEmpty else { return }
+        log.notice("Backfill: reading the spaces of \(ids.count, privacy: .public) recordings")
+        let partials = try await transport.fetchFields(ids, keys: SpaceFieldsBackfill.keys)
         beginApplyingRemote()
         defer { endApplyingRemote() }
         _ = try await backfill.apply(partials, stillCurrent: { [weak self] in self?.isCurrent(generation) ?? false })
