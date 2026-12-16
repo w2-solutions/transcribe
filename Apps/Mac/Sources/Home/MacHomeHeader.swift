@@ -349,6 +349,8 @@ private struct MacHomeSearchText: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(s.accessibilityLabel)
+                // The arrow keys' highlight, for VoiceOver and the tests (`isSelected`), as the old Mac search had.
+                .accessibilityAddTraits(highlighted == i ? .isSelected : [])
                 .accessibilityIdentifier(AX.MacHome.suggestion(i))
             }
         }

@@ -29,4 +29,12 @@ extension AX.MacHome {
     static let deleteConfirm = "mac.home.deleteConfirm"
     /// A shared copy withdrawn while it was on screen ("Sam stopped sharing this recording.").
     static let withdrawn = "mac.home.withdrawn"
+    /// The timeline's "Clear Search" (under "No recordings match …").
+    static let timelineEmptyClear = "mac.home.timelineEmpty.clear"
+}
+
+extension AX.Home {
+    /// Mac: a timeline row's second line while words are typed, the transcript's excerpt round the first match in
+    /// place of the preview (label "Match: …").
+    static func rowExcerpt(_ i: Int) -> String { "home.row.\(i).excerpt" }
 }

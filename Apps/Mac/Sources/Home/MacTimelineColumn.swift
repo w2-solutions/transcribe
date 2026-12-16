@@ -244,13 +244,25 @@ struct MacTimelineColumn: View {
         @Bindable var settings = env.settings
         let keyword = home.query.library.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let firstIndex = Self.firstIndexes(content.sections)
+        // Who each own recording is shared with, for its row's VoiceOver summary (`sharing-ui.md` "Markers"): the
+        // owner's cached index, read once for the whole timeline (it moves with the coordinator's `revision`).
+        let shareIndex = env.sync?.sharing?.index()
+        // While words are typed, the copies with their transcripts (built when `Sharing.store` changes), for a shared
+        // row's excerpt.
+        let sharedSearch = keyword.isEmpty ? [:] : Dictionary(searchableShared.map { ($0.item.key, $0) },
+                                                               uniquingKeysWith: { a, _ in a })
         LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
             ForEach(Array(content.sections.enumerated()), id: \.element.id) { i, section in
                 Section {
                     ForEach(Array(section.rows.enumerated()), id: \.element.id) { j, row in
+                        let recordingID = Self.recordingID(row)
                         MacTimelineRow(row: row, index: firstIndex[i] + j,
-                                       recording: Self.recordingID(row).flatMap { content.recordingsByID[$0] },
+                                       recording: recordingID.flatMap { content.recordingsByID[$0] },
                                        tagsByID: content.tagsByID, spaces: content.spaces, keyword: keyword,
+                                       sharedWith: recordingID.map {
+                                           SharingAsks.sharedNames(shareIndex, recordingID: $0)
+                                       } ?? [],
+                                       sharedSearch: Self.sharedKey(row).flatMap { sharedSearch[$0] },
                                        actions: actions,
                                        onOpen: { open(MacHomeSelectable(row.item)) })
                             .id(row.id)
@@ -307,6 +319,7 @@ struct MacTimelineColumn: View {
                 Button("Clear Search") { withAnimation(reduceMotion ? nil : .snappy) { home.clearSearch() } }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .accessibilityIdentifier(AX.MacHome.timelineEmptyClear)
             }
         }
         .frame(maxWidth: 300)
@@ -327,6 +340,11 @@ struct MacTimelineColumn: View {
 
     private static func recordingID(_ row: TimelineRow) -> UUID? {
         if case .own(let r) = row.item { return r.id }
+        return nil
+    }
+
+    private static func sharedKey(_ row: TimelineRow) -> String? {
+        if case .shared(let item, _) = row.item { return item.key }
         return nil
     }
 
@@ -411,11 +429,16 @@ struct MacTimelineColumn: View {
 
 // MARK: - The record control and footer
 
-/// The bottom of the column (board A2-Mac): over a fade, the record key (58 pt) beside "New Recording" and the source
-/// ("Microphone and Mac audio ▾", the menu that chooses it, `mac-audio.md`) in one glass capsule; while recording the
-/// live strip and stop button (`MacLiveStripDock`) take its place. Under it the privacy footer, a button to Settings →
-/// iCloud (`SyncCopy.footer`).
-private struct MacHomeRecordArea: View {
+/// The bottom of the column (boards A2-Mac and P-Mac-People): over a fade, the record key (58 pt) beside "New
+/// Recording" and the source ("Microphone and Mac audio ▾", the record menu: the sources, Import Audio…, Always-On
+/// Listening…; `mac-audio.md`) in one glass capsule; while recording the live strip and stop button
+/// (`MacLiveStripDock`) take its place. Under it the privacy footer, a button to Settings → iCloud (`SyncCopy.footer`).
+/// The home's only record control since the swap (2026-12-16; the old `MacHomeRecordDock` and `MacRecordCapsule` went
+/// with the old root). People puts it at the foot of its list with `drawsFade: false` (People draws the fade).
+struct MacHomeRecordArea: View {
+    /// Draws its own fade and room above and below (Recordings' column); People's foot draws its own.
+    var drawsFade = true
+
     @Environment(AppEnvironment.self) private var env
     @Environment(MacSelection.self) private var selection
     @Environment(MacRecordingStarter.self) private var starter
@@ -435,14 +458,16 @@ private struct MacHomeRecordArea: View {
             .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: env.recorder.isActive)
             footer
         }
-        .padding(.top, 28)
-        .padding(.bottom, 10)
+        .padding(.top, drawsFade ? 28 : 0)
+        .padding(.bottom, drawsFade ? 10 : 0)
         .frame(maxWidth: .infinity)
         .background {
-            LinearGradient(stops: [.init(color: DS.Colour.ground.opacity(0), location: 0),
-                                   .init(color: DS.Colour.ground, location: 0.35)],
-                           startPoint: .top, endPoint: .bottom)
-                .allowsHitTesting(false)
+            if drawsFade {
+                LinearGradient(stops: [.init(color: DS.Colour.ground.opacity(0), location: 0),
+                                       .init(color: DS.Colour.ground, location: 0.35)],
+                               startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -456,6 +481,8 @@ private struct MacHomeRecordArea: View {
                           action: { starter.start(origin: .recordControl) })
                     .longPressMenu { menuContent }
                     .help(blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source))
+                    // The source it records from, as the capsule's words say it (`MacCallPromptRedesignTests`).
+                    .accessibilityValue(RecordingSourceCopy.title(source))
                     .accessibilityIdentifier(AX.MacHome.recordControl)
                 VStack(alignment: .leading, spacing: 1) {
                     Button { starter.start(origin: .recordControl) } label: {
@@ -467,7 +494,8 @@ private struct MacHomeRecordArea: View {
                     .disabled(blocked)
                     .accessibilityIdentifier(AX.MacHome.newRecording)
                     if env.macAudioAvailable {
-                        Menu { sourceItems } label: {
+                        // The record menu, as the key's right-click: the sources, Import Audio…, Always-On.
+                        Menu { menuContent } label: {
                             HStack(spacing: 3) {
                                 Text(RecordingSourceCopy.title(source))
                                     .font(.system(size: 12))
@@ -509,7 +537,8 @@ private struct MacHomeRecordArea: View {
         .disabled(env.recorder.isActive)
     }
 
-    /// The key's right-click menu: the sources, Import, Always-On (as the old record control's).
+    /// The record menu (the key's right-click and the source words): the sources, Import, Always-On (as the old
+    /// record control's).
     @ViewBuilder private var menuContent: some View {
         if env.macAudioAvailable {
             sourceItems
