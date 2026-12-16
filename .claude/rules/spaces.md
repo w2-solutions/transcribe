@@ -13,7 +13,7 @@ paths:
 
 # Spaces
 
-A space is a main category the user names (Work, Personal, Footy club, Renovation). A recording is in at most one space; tags stay as finer labels inside it. Decided 2026-12-16 with the rest of the redesign (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files is the source, decisions 2, 3 and 4). Boards: Spaces-How (a space's page) and Spaces-Manage (the list of spaces), with the space switcher drawn on Main, A2-Mac, P-iPhone-People and P-Mac-People. Status: specified 2026-12-16, not built (tranche 1.3, 1.4 and 1.8 for the logic, 2.9 for the screens). The home screen that shows the switcher is `home-timeline.md`; People in a space is `people.md`; the tag set it shares is `schema-v6.md` and `voice-tags.md`.
+A space is a main category the user names (Work, Personal, Footy club, Renovation). A recording is in at most one space; tags stay as finer labels inside it. Decided 2026-12-16 with the rest of the redesign (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files is the source, decisions 2, 3 and 4). Boards: Spaces-How (a space's page) and Spaces-Manage (the list of spaces), with the space switcher drawn on Main, A2-Mac, P-iPhone-People and P-Mac-People. Status: specified 2026-12-16; the store, the pure helpers, the share projection's space rules and the same-name repair built 2026-12-16 (tranche 1.3, branch `rd/t1-spaces`, no compiler: see "Store as built"); filing (1.4), Claude (1.8) and the screens (2.9) not built. The home screen that shows the switcher is `home-timeline.md`; People in a space is `people.md`; the tag set it shares is `schema-v6.md` and `voice-tags.md`.
 
 ## Decisions
 
@@ -112,9 +112,26 @@ Ids: `space.detail`, `space.people`, `space.devices`, `space.claude` (switch), `
 - The recording screen's space chip (R-iPhone-Recording "Work") shows the space the device rule will give, and choosing one there sets it by hand (`transcript-redesign.md`).
 - Shared copies have no space control.
 
-## Store API (`LibraryStore+Spaces.swift`, tranche 1.3)
+## Store as built (`LibraryStore+Spaces.swift`, `Features/Spaces.swift`; tranche 1.3, 2026-12-16)
 
-`createSpace(name:) throws -> Tag`, `renameSpace(_:to:) throws`, `reorderSpaces(_ ids: [UUID])`, `deleteSpace(_:)`, `setSpace(_ spaceID: UUID?, for recordingID: UUID, byHand: Bool)`, `setPeople(_ profileIDs: Set<UUID>, inSpace:)`, `setRules(_ rules: SpaceRules, for:)`, `spaces() -> [Tag]` (space order), `spaceCounts() -> [UUID: (recordings: Int, people: Int)]`, `noSpaceCount() -> Int`. Every write queues the changed `Folder`, `Recording` and `VoiceProfile` records for sync as tag and recording writes do today; nothing deletes a recording, a voice or audio.
+Each method is one transaction with at most one save and none when nothing changes, like the tag methods. Sync needs nothing more: the change detector finds the changed `Folder`, `Recording` and `VoiceProfile` rows from the save (`SpacesSyncTests`). Nothing deletes a recording, a voice or audio. Names are the skeleton's (`LibraryStoring` "Spaces"):
+
+- `createSpace(name:) throws -> UUID`: `Spaces.checkName` (the tag rules, an emoji typed first kept; a name any tag or space has by `Folder.sameTag` refused, never reused: `StoreError.invalidName`); kind space, `spaceOrder` = highest + 1 (0 for the first), rules nil (the defaults), `createdAt` the store clock.
+- `renameSpace(id:name:)`: the same check excluding itself (another case of its own name is a rename); never merges, unlike `renameTag`; share rules on it take the new name key (`refreshShareRuleKeys`).
+- `reorderSpaces(_:)`: the listed spaces first (unknown ids, tags and repeats skipped), then any not listed in their current order; writes `spaceOrder` 0, 1, 2… where it changes.
+- `deleteSpace(id:)`: in one save, deletes its share rules (as `deleteTag`: the UI confirms first), puts its recordings in no space with `spaceSetByHand` false (`Recording.setSpace(nil, byHand: false)`), takes the id off every voice (`removeTagEverywhere`), deletes the folder. Another device holding the space strips voices when the delete arrives; the cleared recordings arrive as edits, and until then a `spaceID` naming no space reads as no space.
+- `setSpace(_:for:byHand:)`: the id must be a space here (`notFound`; a tag is refused). By filing (`byHand` false) it never changes a recording whose space was set by hand (decision 2, kept here as well as in `SpaceFiling`). `moveRecording(_:toSpace:)` is the by-hand form.
+- `setPeople(_:inSpace:)`: exactly these voices carry the space; others lose it; each keeps its other tags; an unknown voice id is refused before anything is written. Goes through `changeVoiceTags`, so not-yet-arrived ids are noted as for tags.
+- `setRules(_:forSpace:)`: stores `SpaceRules.encoded()`; rules equal to what the space reads now (device ids compared as stored) write nothing, so the defaults on a space never given rules leave nil.
+- `spaces()` (`Spaces.ordered`), `spaceCounts()` (every space here, zeros included; recordings by `spaceID`, people by `tagIDs`, "You" included), `noSpaceCount()` (no `spaceID`, or one naming no space here, so the two add up to every recording).
+- Internal helpers for other store files: `spaceFolder(_:)` (a folder of kind space, else `notFound`), `existingSpace(named:excluding:)` (for the tag methods' refusal, below).
+- Pure (`Spaces`): `plainTags(_:)` (what any tag list must show), `spaceIDs(_:)`, `checkName(_:among:excluding:) -> SpaceNameCheck` (`.empty`, `.tooLong`, `.taken(kind:title:)` with `message` "A tag is already called “Work”." / "A space is already called “Work”.", `.valid(name:)`), `recordingsText`, `peopleText`, `SpaceCounts.line` ("42 recordings · 6 people").
+
+**Share all of a space** (`ShareProjector`): a `.tag` share rule whose folder is a space reaches the ready recordings whose `spaceID` is it, never by `tagIDs`; a rule on an ordinary tag reaches by `tagIDs` only. `ShareProjectionInput.spaceIDs` holds the rule targets that are spaces (read in `shareProjectionInput()`; an active rule's folder is always here), `ShareRecordingSnapshot.spaceID` the recording's space (never sent: a copy carries no space, its content hash unchanged), and `ShareProjector.reaches(_:recordingID:tagIDs:spaceID:spaceIDs:)` is the one rule for every reader. Still to follow it (not files of 1.3; in the hand-back): `LibraryStore.effectiveShares(recordingID:)` and the owner's local-intent check (`ShareOwnerCoordinator.localCheck`).
+
+**Same-name repair** (`InvariantRepair` step 2): folders merge by kind and name (`mergeKey`), so a space and an ordinary tag of the same name never merge. Two spaces of the same name (made on two devices at once) merge into the oldest like tags (`retag`: voices and share rules move), and also every recording in the loser moves to the survivor keeping whether it was set by hand (`retag` never touches `spaceID`, which is right for tag merges), and the survivor takes both spaces' rules (`mergedSpaceRules`: every listed device; Claude reads only if it could read both). The same on every device.
+
+**Tag methods and spaces** (not files of 1.3; exact changes in the hand-back of 2026-12-16, until they land these hold): `existingTag(named:)` still finds a space, so `createTag`/`addTag(named:)` with a space's name return the space's id and put it in `tagIDs`, and `renameTag` onto a space's name merges the tag into the space; `sameNameSurvivor` (a tag deleted elsewhere) ignores the kind; the tag lists (tag picker, Library, Mac sidebar, Search's tags, Voices chips) show spaces as tags until they filter with `Spaces.plainTags`.
 
 ## Seed
 
@@ -123,16 +140,16 @@ Ids: `space.detail`, `space.people`, `space.devices`, `space.claude` (switch), `
 ## Tests (to write with the logic)
 
 - `SpaceFilingTests`: each step above, including the tie, the multi-space person, "You" ignored, suggested and discarded voices ignored, the device rule with one, several and no spaces, and a set-by-hand recording left alone.
-- `SpacesStoreTests`: create, rename onto a tag's name refused, reorder, delete keeps recordings and people, removes the id from voices, counts, and the sync queue.
+- `SpacesStoreTests` (built): create (order, defaults, refused names), rename (no merge, share rule key), reorder (skips, ties), delete (recordings, voices, rules, one save), set a recording's space (by hand, filing never over a hand choice, refusals), people, rules, lists and counts (a dangling `spaceID` counts as no space). `SpacesTests` (built): order, `checkName` and its messages, `plainTags`, the count lines. `SpacesSyncTests` (built, in `SyncSuites`): every write and the delete reach the other device; two devices making the same space end with one. `ShareProjectorSpaceTests` (built): a space rule by `spaceID`, never by `tagIDs`; `reaches`; the copy carries no space. `InvariantRepairSpaceTests` (built): a space and a tag never merge; two spaces merge with recordings, people, rules and share rules; idempotent.
 - `SpaceRulesTests`: decoding nil, `{}`, unknown keys and the canvas literal.
 - `LibraryReaderTests` (MCP host): a space with Claude off disappears from list, search, read and counts; no-space recordings stay.
 
 ## Open
 
 - A switch for recordings in no space ("Let Claude read recordings in no space"): decision 3 says it starts on, but no synced place holds it. Recommended: a per-Mac setting shown in Settings → Claude, since only the Mac reads; not built until Liam picks.
-- The share projection (`ShareProjector`) matches tag rules by `Recording.tagIDs`; a rule on a space must match `Recording.spaceID`. No tranche owns that change yet (the nearest are 1.3 and 1.7); until it lands, "Share all of Work with" must not be shown.
+- The share projection matches a space rule by `Recording.spaceID` (built in 1.3), but `effectiveShares` and the owner's local-intent check still read tags only (hand-back); until those land, "Share all of Work with" should not be shown.
 - Whether a space can have a colour or emoji of its own (the boards show none).
 
 ## Not yet verified
 
-- Nothing here is built. Everything above is from the boards and the decisions of 2026-12-16 and will be built and tested with fakes only (`swift test`, the iPhone simulator); not on a real device, not against real CloudKit (the V11 fields are not in either CloudKit environment), and Claude access with a space turned off has never run against a real Claude client.
+- The 1.3 store, helpers, projection and repair were written without a Swift compiler (2026-12-16): none of it has been compiled or run; `swift test` must pass first (`SpacesStoreTests`, `SpacesTests`, `SpacesSyncTests`, `ShareProjectorSpaceTests`, `InvariantRepairSpaceTests`, and the existing `ShareProjectorTests`, `SyncInvariantTests`, `VoiceTagStoreTests`). The rest is from the boards and the decisions of 2026-12-16 and will be built and tested with fakes only (`swift test`, the iPhone simulator); not on a real device, not against real CloudKit (the V11 fields are not in either CloudKit environment), and Claude access with a space turned off has never run against a real Claude client.
