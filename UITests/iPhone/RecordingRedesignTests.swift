@@ -1,13 +1,12 @@
 import XCTest
 
 /// The redesigned recording screen and processing card (redesign of 2026-12-16, tranche 2.8; `transcript-redesign.md`
-/// "Recording" and "Processing"; boards R-iPhone-Recording and R-iPhone-Processing), on the new root (`-newHome`)
+/// "Recording" and "Processing"; boards R-iPhone-Recording and R-iPhone-Processing), on the new root
 /// with the `canvas` seed at the boards' time. The old root's ids and behaviour stay covered by `RecordingFlowTests`
 /// and `ProcessingFlowTests`.
 final class RecordingRedesignTests: FlowTestCase {
     @MainActor private func startRecording(script: String = "newVoices") -> XCUIApplication {
-        let app = UITestApp.launch(seed: "canvas", script: script, now: "2026-12-16T15:30:00+11:00",
-                                   extraArguments: ["-newHome"])
+        let app = UITestApp.launch(seed: "canvas", script: script, now: "2026-12-16T15:30:00+11:00")
         app.waitFor(AX.Home.recordKey, timeout: 20).press()
         app.waitFor(AX.Recording.screen)
         return app

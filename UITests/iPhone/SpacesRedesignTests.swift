@@ -12,8 +12,7 @@ final class SpacesRedesignTests: FlowTestCase {
 
     @MainActor private func launch(sharing: Bool = false) -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", route: "spaces", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: sharing ? ["TRANSCRIBE_SHARING": "canvas"] : [:],
-                                   extraArguments: ["-newHome"])
+                                   extraEnvironment: sharing ? ["TRANSCRIBE_SHARING": "canvas"] : [:])
         app.waitFor(AX.Spaces.manage, timeout: 30)
         app.waitFor(AX.Spaces.manageRow(3), timeout: 20)
         return app

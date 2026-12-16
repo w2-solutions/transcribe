@@ -5,7 +5,7 @@ import XCTest
 /// five voices (Liam as You, Karan with two sample groups, Mei, Priya needing a new sample, Sam).
 final class PeopleRedesignTests: FlowTestCase {
     @MainActor private func launchOnPeople() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00", extraArguments: ["-newHome"])
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00")
         app.tabBars.buttons["People"].press()
         app.waitFor(AX.People.screen, timeout: 20)
         return app

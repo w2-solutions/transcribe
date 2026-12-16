@@ -1,6 +1,6 @@
 import XCTest
 
-/// The Now card on the new home (`-newHome`; tranche 2.2, `home-timeline.md` "The Now card" and "As built (tranche
+/// The Now card on the new home (tranche 2.2, `home-timeline.md` "The Now card" and "As built (tranche
 /// 2.2)"), driven by the always-on fakes as `AlwaysOnFlowTests` is: absent when nothing is live, listening with its Save
 /// pills, the panel from the options button, Keep going and Stop and save, and the grey paused card.
 ///
@@ -74,6 +74,6 @@ final class NowCardRedesignTests: FlowTestCase {
         var env: [String: String] = [:]
         if let alwaysOn { env["TRANSCRIBE_ALWAYS_ON"] = alwaysOn }
         if let fact { env["TRANSCRIBE_ALWAYS_ON_FACT"] = fact }
-        return UITestApp.launch(seed: "empty", now: nil, extraEnvironment: env, extraArguments: ["-newHome"])
+        return UITestApp.launch(seed: "empty", now: nil, extraEnvironment: env)
     }
 }

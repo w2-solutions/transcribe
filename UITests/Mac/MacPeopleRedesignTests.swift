@@ -1,12 +1,12 @@
 import XCTest
 
-/// The Mac's People section in the new home (`-newHome`; board P-Mac-People; `people.md` "Mac People"), on the canvas
+/// The Mac's People section in the new home (board P-Mac-People; `people.md` "Mac People"), on the canvas
 /// seed at the boards' moment: three unnamed voices (Priya? from Physio appointment today, Speaker 4 from Weekly sync
 /// yesterday, Speaker 3 from Footy club committee on Thursday), five voices (Liam as You, Karan, Mei, Priya, Sam) and
 /// Dana under Sharing With.
 final class MacPeopleRedesignTests: FlowTestCase {
     @MainActor private func launchPeople() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00", extraArguments: ["-newHome"])
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00")
         app.waitFor(AX.MacHome.screen, timeout: 30)
         app.waitFor(AX.MacHome.people).click()
         app.waitFor(AX.People.macScreen, timeout: 20)

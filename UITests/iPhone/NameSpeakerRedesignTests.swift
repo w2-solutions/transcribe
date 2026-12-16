@@ -6,7 +6,7 @@ import XCTest
 final class NameSpeakerRedesignTests: FlowTestCase {
     @MainActor private func launch(route: String) -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", route: route, now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "10"], extraArguments: ["-newHome"])
+                                   extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "10"])
         app.waitFor(AX.NameSpeaker.sheet, timeout: 30)
         return app
     }

@@ -1,7 +1,7 @@
 import XCTest
 
 /// The redesigned share sheet (tranche 2.15; `contact-sharing.md` "The share sheet as built"), over the canvas seed
-/// and the fake iCloud's `canvas` sharing scenario (never CloudKit), with the redesign's root (`-newHome`). The sheet
+/// and the fake iCloud's `canvas` sharing scenario (never CloudKit), with the redesign's root. The sheet
 /// opens from the transcript's sharing line of "Site handover with Karan" (route `transcript:1`): Sam is paired and has
 /// it at the summary level by its own rule and at the transcript level through Work; Dana is not invited and has
 /// nothing. Without `-newHome` the old sheet shows (`LegacyShareWithSheet`), which `SharingFlowTests` and
@@ -10,8 +10,7 @@ final class ShareSheetRedesignTests: FlowTestCase {
     @MainActor private func openSheet() -> XCUIApplication {
         // Automatic summaries off: the fake model would retitle the recording the rules name.
         let app = UITestApp.launch(seed: "canvas", route: "transcript:1", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off"],
-                                   extraArguments: ["-newHome"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Transcript.sharedLine, timeout: 20).press()
         app.waitFor(AX.Share.sheet, timeout: 10)
         // Sam reads paired once the owner's first pass has read his participant.

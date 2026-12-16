@@ -1,6 +1,6 @@
 import XCTest
 
-/// The call prompt and the record control on the redesign's home (`-newHome`, the canvas seed; boards R-Mac-CallPrompt,
+/// The call prompt and the record control on the redesign's home (the canvas seed; boards R-Mac-CallPrompt,
 /// R-Mac-CallEnded and A2-Mac). The prompt's behaviour is `MacCallPromptTests`; these check what the boards changed:
 /// the prompt's width and words, and the home's record capsule (`MacHomeRecordDock`: the key, "New Recording" with the
 /// source, its menu, and the live strip in its place while recording).
@@ -14,8 +14,7 @@ final class MacCallPromptRedesignTests: FlowTestCase {
         var environment: [String: String] = [:]
         if let call { environment["TRANSCRIBE_CALL_PROMPT"] = call }
         let app = UITestApp.launch(seed: "canvas", script: "newVoices", source: source, macAudioExplained: true,
-                                   now: "2026-12-16T15:30:00+11:00", extraEnvironment: environment,
-                                   extraArguments: ["-newHome"])
+                                   now: "2026-12-16T15:30:00+11:00", extraEnvironment: environment)
         app.waitFor(AX.MacHome.screen, timeout: 20)
         return app
     }

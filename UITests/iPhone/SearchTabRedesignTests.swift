@@ -8,7 +8,7 @@ import XCTest
 final class SearchTabRedesignTests: FlowTestCase {
     @MainActor private func openSearch(file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas"], extraArguments: ["-newHome"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas"])
         let tab = app.tabBars.buttons["Search"].firstMatch
         if tab.waitForExistence(timeout: 20) {
             tab.press()

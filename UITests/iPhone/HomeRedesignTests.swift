@@ -9,8 +9,7 @@ final class HomeRedesignTests: FlowTestCase {
     @MainActor private func launch(sharing: Bool = false) -> XCUIApplication {
         var environment = ["TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"]
         if sharing { environment["TRANSCRIBE_SHARING"] = "canvas" }
-        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00", extraEnvironment: environment,
-                                   extraArguments: ["-newHome"])
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00", extraEnvironment: environment)
         app.waitFor(AX.Home.screen, timeout: 60)
         return app
     }

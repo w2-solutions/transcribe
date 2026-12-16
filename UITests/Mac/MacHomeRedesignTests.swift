@@ -11,8 +11,7 @@ import XCTest
 final class MacHomeRedesignTests: FlowTestCase {
     @MainActor private func launch() -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_TOAST_HOLD": "8"],
-                                   extraArguments: ["-newHome"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_TOAST_HOLD": "8"])
         app.waitFor(AX.MacHome.screen, timeout: 30)
         app.waitFor(AX.Home.row(0), timeout: 30)
         return app

@@ -396,8 +396,6 @@ schemes:
       commandLineArguments:
         "-useFakeEngine": false
         "-uiTesting": false
-        # The redesign's new root, until the swap (Debug builds only; `redesign-skeleton.md`).
-        "-newHome": false
       environmentVariables:
         # DEBUG only: the real engine in the simulator loads the fetched models from the Mac.
         TRANSCRIBE_MODELS_DIR: $(SRCROOT)/BundledModels
@@ -416,8 +414,6 @@ schemes:
       commandLineArguments:
         "-useFakeEngine": false
         "-uiTesting": false
-        # The redesign's new root, until the swap (Debug builds only; `redesign-skeleton.md`).
-        "-newHome": false
     test:
       config: Debug
       gatherCoverageData: false

@@ -9,7 +9,7 @@ final class TranscriptRedesignTests: FlowTestCase {
 
     @MainActor private func launch(route: String = "transcript:1") -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", route: route, now: Self.now,
-                                   extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"], extraArguments: ["-newHome"])
+                                   extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Transcript.screen, timeout: 20)
         return app
     }

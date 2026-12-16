@@ -1,6 +1,6 @@
 import XCTest
 
-/// The redesign's Mac Settings (tranche 2.11, boards S-Mac-*): with the new home (`-newHome`), ⌘, opens the sidebar
+/// The redesign's Mac Settings (tranche 2.11, boards S-Mac-*): with the new home, ⌘, opens the sidebar
 /// window (`MacSettingsSidebarWindow`): eleven panes in four groups, the Overview's "where" card and state rows, a
 /// click or ⌘[ ⌘] to move between panes, and the pane kept while the window closes and opens again. The tabbed window
 /// and `MacSettingsTests` are unchanged without `-newHome`.
@@ -14,7 +14,7 @@ final class MacSettingsRedesignTests: FlowTestCase {
 
     @MainActor private func launch(_ extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: extraEnvironment, extraArguments: ["-newHome"])
+                                   extraEnvironment: extraEnvironment)
         app.waitFor(AX.MacHome.screen, timeout: 20)
         return app
     }

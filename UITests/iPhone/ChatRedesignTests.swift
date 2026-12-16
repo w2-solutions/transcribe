@@ -13,7 +13,7 @@ final class ChatRedesignTests: FlowTestCase {
         var environment = ["TRANSCRIBE_SUMMARIES": "off"]
         if let llm { environment["TRANSCRIBE_LLM"] = llm }
         let app = UITestApp.launch(seed: "canvas", route: route, now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: environment, extraArguments: ["-newHome"])
+                                   extraEnvironment: environment)
         app.waitFor(AX.Transcript.screen, timeout: 20)
         return app
     }

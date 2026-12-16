@@ -1,14 +1,13 @@
 import XCTest
 
 /// The redesigned iPhone Settings (redesign of 2026-12-16, tranche 2.10; `settings-redesign.md` "As built (tranche
-/// 2.10)"): the Settings tab of the new home (`-newHome`) over the canvas seed and the fake iCloud's canvas sharing
+/// 2.10)"): the Settings tab of the new home over the canvas seed and the fake iCloud's canvas sharing
 /// scenario (sync on, Sam accepted this account's share, Sam shares one recording with it). Never CloudKit.
 final class SettingsRedesignTests: FlowTestCase {
     @MainActor private func launchSettings() -> XCUIApplication {
         // Automatic summaries off: the fake model would retitle recordings while the pages are read.
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off"],
-                                   extraArguments: ["-newHome"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Tabs.settings, timeout: 30).press()
         app.waitFor(AX.Settings.root, timeout: 20)
         return app
