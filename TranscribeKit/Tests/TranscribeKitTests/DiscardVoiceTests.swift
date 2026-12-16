@@ -132,6 +132,30 @@ struct DiscardVoiceTests {
         #expect(s2.label == .named && s2.displayName == "Sam" && !s2.isDiscarded)
     }
 
+    /// A name beside a discard (what sync leaves when one device discards while another names the voice) reads as not
+    /// discarded, so filing and the share sheet count the person. Before the fix the voice stayed discarded.
+    @Test func aNamedVoiceIsNeverReadAsDiscarded() throws {
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        try h.seed(.library)
+        _ = try h.store.discardSpeaker(recordingID: Seeds.ID.recordingC, key: "S2")
+        let s2 = try #require(try h.recording(Seeds.ID.recordingC).speaker("S2"))
+        #expect(s2.isDiscarded)
+        // As the merge writes it: the label group from the device that named, the discard group from the other.
+        s2.label = .named
+        s2.profile = try h.store.profile(Seeds.ID.karan)
+        try h.context.save()
+        #expect(s2.discardedAt == Seeds.Dates.d)
+        #expect(!s2.isDiscarded)
+        // A name kept as text (Remember off) is a name too.
+        s2.profile = nil
+        s2.nameSnapshot = "Sam"
+        #expect(!s2.isDiscarded)
+        s2.nameSnapshot = nil
+        s2.label = .unnamed
+        #expect(s2.isDiscarded)
+    }
+
     @Test func undoOfAGoneRecordingThrows() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }
@@ -196,6 +220,24 @@ extension SyncSuites {
                 let s1 = d.recording(t.r2)?.speaker("S1")
                 #expect(s1?.isDiscarded == false && s1?.discardedAt == RecordingSpeaker.discardUndone, "\(d.name)")
                 #expect(s1?.label == .suggested && s1?.suggestedProfileID == t.karan, "\(d.name)")
+            }
+            expectConverged(t.devices)
+        }
+
+        /// One device discards a voice while the other names it, and the naming device saves last: the name wins on
+        /// both devices and the voice reads as not discarded (its `discardedAt` from the other device stays, harmless).
+        @Test func aNamingMeetingADiscardElsewhereWins() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            _ = try t.a.store.discardSpeaker(recordingID: t.r2, key: "S1")
+            _ = try t.b.store.nameSpeaker(recordingID: t.r2, key: "S1", as: .existing(profileID: t.karan), remember: true)
+            await t.a.sync.syncNow()
+            await t.b.sync.syncNow()   // B meets A's discard and keeps its own label
+            await t.settleBoth()
+            for d in t.devices {
+                let s1 = d.recording(t.r2)?.speaker("S1")
+                #expect(s1?.label == .named && s1?.profile?.id == t.karan, "\(d.name)")
+                #expect(s1?.isDiscarded == false, "\(d.name)")
             }
             expectConverged(t.devices)
         }

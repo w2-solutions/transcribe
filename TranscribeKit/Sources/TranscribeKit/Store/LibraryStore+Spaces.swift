@@ -153,6 +153,19 @@ extension LibraryStore {
         return f
     }
 
+    /// A space delete arrived from another device. When an older space of the same name is here, that device merged
+    /// the two (the same-name repair, `InvariantRepair`), so this device's recordings in the removed space move to the
+    /// survivor, keeping whether they were set by hand, as the repair moves them. Without this, a recording this device
+    /// put in the loser (which the merging device never saw) would be left naming a space that is gone. A plain delete
+    /// (no survivor) leaves `spaceID` as it is: the deleting device's cleared recordings arrive as edits. Does not save.
+    func settleRecordingSpaces(ofRemovedSpace space: Folder) throws {
+        guard space.isSpace, let survivor = try sameNameSurvivor(of: space) else { return }
+        let id = space.id
+        for r in try context.fetch(FetchDescriptor<Recording>()) where r.spaceID == id {
+            r.setSpace(survivor.id, byHand: r.isSpaceSetByHand)
+        }
+    }
+
     /// The space that `name` names (`Folder.sameTag`, as `existingTag(named:)` matches tags), other than `excluding`;
     /// nil when no space does. For the tag methods, which must refuse a space's name (`spaces.md`: one name space).
     func existingSpace(named name: String, excluding: UUID? = nil) throws -> Folder? {

@@ -78,8 +78,9 @@ public enum SharePersonStatus: String, Sendable, Equatable, CaseIterable {
 
 /// Who each ready recording and each tag is shared with (`sharing-ui.md` "Kit types"), over plain snapshots so it is
 /// pure and runs anywhere. It agrees with `LibraryStore.effectiveShares(recordingID:)` (a test pins it): the effective
-/// level is the highest of the person's active rules whose target is the recording or one of its tags, and only ready
-/// recordings are shared. The `affectedBy` functions name the people who lose a copy, or part of one, through a change
+/// level is the highest of the person's active rules whose target is the recording, one of its tags or its space
+/// (V11: a rule on a space reaches recordings by `spaceID`, never by `tagIDs`; `ShareProjector.reaches`), and only
+/// ready recordings are shared. The `affectedBy` functions name the people who lose a copy, or part of one, through a change
 /// the owner is about to make, so the prompts can ask first.
 public struct SharingIndex: Sendable, Equatable {
     public struct Person: Hashable, Sendable {
@@ -92,7 +93,11 @@ public struct SharingIndex: Sendable, Equatable {
         public var id: UUID
         public var isReady: Bool
         public var tagIDs: Set<UUID>
-        public init(id: UUID, isReady: Bool, tagIDs: Set<UUID>) { self.id = id; self.isReady = isReady; self.tagIDs = tagIDs }
+        /// The recording's space (V11), or nil. A rule on a space reaches the recording only through this.
+        public var spaceID: UUID?
+        public init(id: UUID, isReady: Bool, tagIDs: Set<UUID>, spaceID: UUID? = nil) {
+            self.id = id; self.isReady = isReady; self.tagIDs = tagIDs; self.spaceID = spaceID
+        }
     }
 
     public struct Tag: Hashable, Sendable {
@@ -101,7 +106,11 @@ public struct SharingIndex: Sendable, Equatable {
         public var name: String
         /// Display order (`Folder.displayOrder`): the index in the list it came in.
         public var order: Int
-        public init(id: UUID, name: String, order: Int) { self.id = id; self.name = name; self.order = order }
+        /// A space (V11): a rule on it reaches the recordings whose `spaceID` it is, never by their tags.
+        public var isSpace: Bool
+        public init(id: UUID, name: String, order: Int, isSpace: Bool = false) {
+            self.id = id; self.name = name; self.order = order; self.isSpace = isSpace
+        }
     }
 
     public var people: [Person]
@@ -123,13 +132,17 @@ public struct SharingIndex: Sendable, Equatable {
         let people = try store.people().map { Person(id: $0.id, label: $0.label) }
         let rules = try store.activeShareRules()
         var light = FetchDescriptor<TranscribeKit.Recording>()
-        light.propertiesToFetch = [\.id, \.stageRaw, \.tagIDs]
+        light.propertiesToFetch = [\.id, \.stageRaw, \.tagIDs, \.spaceID]
         light.relationshipKeyPathsForPrefetching = [\.folder]
         let recordings = try store.context.fetch(light).map {
-            Recording(id: $0.id, isReady: $0.stage == .ready, tagIDs: $0.tagIDSet)
+            Recording(id: $0.id, isReady: $0.stage == .ready, tagIDs: $0.tagIDSet, spaceID: $0.spaceID)
         }
+        // A space is shown by its name ("Work", or "🏠 Home" when the user typed an emoji): spaces draw no default emoji.
         let tags = try store.context.fetch(FetchDescriptor<Folder>()).sorted(by: Folder.displayOrder).enumerated().map {
-            Tag(id: $0.element.id, name: $0.element.displayEmoji + " " + $0.element.title, order: $0.offset)
+            let f = $0.element
+            let name = f.isSpace ? [f.emoji, f.title].compactMap { $0 }.joined(separator: " ")
+                                 : f.displayEmoji + " " + f.title
+            return Tag(id: f.id, name: name, order: $0.offset, isSpace: f.isSpace)
         }
         return SharingIndex(people: people, rules: rules, recordings: recordings, tags: tags)
     }
@@ -138,9 +151,10 @@ public struct SharingIndex: Sendable, Equatable {
 
     /// Each ready recording that is shared, with one badge per person (in people order).
     public func make() -> [UUID: [ShareBadge]] {
+        let spaces = spaceIDs
         var out: [UUID: [ShareBadge]] = [:]
         for r in recordings.values where r.isReady {
-            let b = badges(recording: r.id, tagIDs: r.tagIDs)
+            let b = badges(r, spaces: spaces)
             if !b.isEmpty { out[r.id] = b }
         }
         return out
@@ -149,32 +163,49 @@ public struct SharingIndex: Sendable, Equatable {
     /// The people a recording is shared with (none for a recording that is not ready or not here).
     public func badges(recordingID: UUID) -> [ShareBadge] {
         guard let r = recordings[recordingID], r.isReady else { return [] }
-        return badges(recording: r.id, tagIDs: r.tagIDs)
+        return badges(r, spaces: spaceIDs)
     }
 
-    /// The effective level per person of a recording with `tagIDs` (as `effectiveShares`, for a ready recording).
-    public func levels(recordingID: UUID, tagIDs: Set<UUID>) -> [UUID: ShareLevel] {
+    /// The tags here that are spaces: a rule on one reaches recordings by `spaceID` (`ShareProjector.reaches`).
+    public var spaceIDs: Set<UUID> { Set(tags.values.filter(\.isSpace).map(\.id)) }
+
+    /// The effective level per person of a recording with `tagIDs` in `spaceID` (as `effectiveShares`, for a ready
+    /// recording).
+    public func levels(recordingID: UUID, tagIDs: Set<UUID>, spaceID: UUID? = nil) -> [UUID: ShareLevel] {
+        let spaces = spaceIDs
         var out: [UUID: ShareLevel] = [:]
         for rule in rules {
-            switch rule.target {
-            case .recording(let id): guard id == recordingID else { continue }
-            case .tag(let id): guard tagIDs.contains(id) else { continue }
-            }
+            guard ShareProjector.reaches(rule.target, recordingID: recordingID, tagIDs: tagIDs, spaceID: spaceID,
+                                         spaceIDs: spaces) else { continue }
             out[rule.personID] = max(out[rule.personID] ?? rule.level, rule.level)
         }
         return out
     }
 
-    private func badges(recording id: UUID, tagIDs: Set<UUID>) -> [ShareBadge] {
+    /// The effective level per person of `r` as it is now.
+    private func levels(of r: Recording) -> [UUID: ShareLevel] {
+        levels(recordingID: r.id, tagIDs: r.tagIDs, spaceID: r.spaceID)
+    }
+
+    /// The ids of the recordings a rule on `tagID` reaches: by `spaceID` when it is a space, else by `tagIDs`.
+    private func recordingIDs(reachedBy tagID: UUID) -> [UUID] {
+        let isSpace = spaceIDs.contains(tagID)
+        return recordings.values.filter { isSpace ? $0.spaceID == tagID : $0.tagIDs.contains(tagID) }.map(\.id)
+            .sorted { $0.uuidString < $1.uuidString }
+    }
+
+    private func badges(_ recording: Recording, spaces: Set<UUID>) -> [ShareBadge] {
+        let id = recording.id
         var direct: [UUID: ShareLevel] = [:]
-        var via: [UUID: [UUID: ShareLevel]] = [:]   // person → tag → level
+        var via: [UUID: [UUID: ShareLevel]] = [:]   // person → tag (or space) → level
         for rule in rules {
             switch rule.target {
             case .recording(let r):
                 guard r == id else { continue }
                 direct[rule.personID] = max(direct[rule.personID] ?? rule.level, rule.level)
             case .tag(let t):
-                guard tagIDs.contains(t) else { continue }
+                guard ShareProjector.reaches(rule.target, recordingID: id, tagIDs: recording.tagIDs,
+                                             spaceID: recording.spaceID, spaceIDs: spaces) else { continue }
                 via[rule.personID, default: [:]][t] = max(via[rule.personID]?[t] ?? rule.level, rule.level)
             }
         }
@@ -254,8 +285,8 @@ public struct SharingIndex: Sendable, Equatable {
     public func affectedBy(untagging tagID: UUID, from recordingIDs: [UUID]) -> [ShareLoss] {
         recordingIDs.flatMap { id -> [ShareLoss] in
             guard let r = recordings[id], r.isReady, r.tagIDs.contains(tagID) else { return [] }
-            return losses(recordingID: id, before: levels(recordingID: id, tagIDs: r.tagIDs),
-                          after: levels(recordingID: id, tagIDs: r.tagIDs.subtracting([tagID])))
+            return losses(recordingID: id, before: levels(of: r),
+                          after: levels(recordingID: id, tagIDs: r.tagIDs.subtracting([tagID]), spaceID: r.spaceID))
         }
     }
 
@@ -270,36 +301,39 @@ public struct SharingIndex: Sendable, Equatable {
         let ids: [UUID]
         switch target {
         case .recording(let id): ids = [id]
-        case .tag(let tagID):
-            ids = recordings.values.filter { $0.tagIDs.contains(tagID) }.map(\.id).sorted { $0.uuidString < $1.uuidString }
+        case .tag(let tagID): ids = recordingIDs(reachedBy: tagID)
         }
         return ids.compactMap { id -> ShareLoss? in
-            guard let r = recordings[id], r.isReady,
-                  let from = levels(recordingID: id, tagIDs: r.tagIDs)[personID] else { return nil }
-            let to = next.levels(recordingID: id, tagIDs: r.tagIDs)[personID]
+            guard let r = recordings[id], r.isReady, let from = levels(of: r)[personID] else { return nil }
+            let to = next.levels(of: r)[personID]
             guard to.map({ $0 < from }) ?? true else { return nil }
             let name = people.first { $0.id == personID }?.label ?? ""
             return ShareLoss(personID: personID, name: name, recordingID: id, from: from, to: to)
         }
     }
 
-    /// The ready recordings carrying `tagID`.
+    /// The ready recordings carrying `tagID`, or in it when it is a space.
     public func readyCount(taggedWith tagID: UUID) -> Int {
-        recordings.values.filter { $0.isReady && $0.tagIDs.contains(tagID) }.count
+        recordingIDs(reachedBy: tagID).filter { recordings[$0]?.isReady == true }.count
     }
 
     /// Deleting recordings: everyone who has a copy of one loses it.
     public func affectedBy(deleting recordingIDs: [UUID]) -> [ShareLoss] {
         recordingIDs.flatMap { id -> [ShareLoss] in
             guard let r = recordings[id], r.isReady else { return [] }
-            return losses(recordingID: id, before: levels(recordingID: id, tagIDs: r.tagIDs), after: [:])
+            return losses(recordingID: id, before: levels(of: r), after: [:])
         }
     }
 
     /// Deleting a tag: its rules go and it leaves every recording, so each person whose level of a recording drops.
+    /// Deleting a space (`deleteSpace`): its rules go and its recordings move to no space.
     public func affectedBy(deletingTag tagID: UUID) -> [ShareLoss] {
-        let tagged = recordings.values.filter { $0.tagIDs.contains(tagID) }.map(\.id).sorted { $0.uuidString < $1.uuidString }
-        return affectedBy(untagging: tagID, from: tagged)
+        guard spaceIDs.contains(tagID) else { return affectedBy(untagging: tagID, from: recordingIDs(reachedBy: tagID)) }
+        return recordingIDs(reachedBy: tagID).flatMap { id -> [ShareLoss] in
+            guard let r = recordings[id], r.isReady else { return [] }
+            return losses(recordingID: id, before: levels(of: r),
+                          after: levels(recordingID: id, tagIDs: r.tagIDs, spaceID: nil))
+        }
     }
 
     /// Merging `loser` into `survivor`: the core moves the loser's rules (keeping the higher level), so nobody loses

@@ -133,6 +133,43 @@ struct SharingIndexTests {
         #expect(index.affectedBy(merging: ID.tagPersonal, into: ID.tagIdeas).isEmpty)
     }
 
+    /// "Share all of Club" (V11): a rule on a space reaches the recordings in it by `spaceID`, never by `tagIDs`, so the
+    /// index agrees with `effectiveShares` there too: badges, counts, the person row, the privacy wording, and who loses
+    /// a copy when the rule is lowered or the space deleted. Before the fix the index matched a space rule by tags only,
+    /// so a recording in the space showed as not shared and lowering the rule asked nothing.
+    @Test func aSpaceRuleReachesTheRecordingsInTheSpace() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let sam = try h.store.createPerson(label: "Sam", senderName: "Liam")
+        let club = try h.store.createSpace(name: "Club")
+        try h.store.moveRecording(ID.recordingA, toSpace: club)
+        // A stray space id in B's tags (as a build that saw the space as a tag could write) reaches nothing.
+        try h.recording(ID.recordingB).tagIDs = [ID.tagWork, ID.tagIdeas, club]
+        try h.context.save()
+        try h.store.setShare(personID: sam, target: .tag(club), level: .audio)
+        let index = try SharingIndex.read(h.store)
+
+        for r in [ID.recordingA, ID.recordingB, ID.recordingC] {
+            let expected = try h.store.effectiveShares(recordingID: r)
+            #expect(levels(index.badges(recordingID: r)) == expected, "\(r)")
+        }
+        #expect(levels(index.badges(recordingID: ID.recordingA)) == [sam: .audio])
+        #expect(index.badges(recordingID: ID.recordingA).first?.via.map(\.tagName) == ["Club"])
+        #expect(index.badges(recordingID: ID.recordingB).isEmpty)
+        #expect(index.readyCount(taggedWith: club) == 1)
+        #expect(index.personSummaries().first { $0.id == sam }?.recordingCount == 1)
+        #expect(index.personSummaries().first { $0.id == sam }?.tagNames == ["Club"])
+        #expect(index.sharesAudio && index.peopleSharedWith == 1)
+
+        let loss = ShareLoss(personID: sam, name: "Sam", recordingID: ID.recordingA, from: .audio, to: nil)
+        #expect(index.affectedBy(setting: sam, target: .tag(club), to: nil) == [loss])
+        #expect(index.affectedBy(setting: sam, target: .tag(club), to: .summary)
+                == [ShareLoss(personID: sam, name: "Sam", recordingID: ID.recordingA, from: .audio, to: .summary)])
+        #expect(index.affectedBy(deletingTag: club) == [loss])
+        #expect(index.levels(recordingID: ID.recordingA, tagIDs: [club]).isEmpty, "a space never reaches by tags")
+        #expect(index.levels(recordingID: ID.recordingA, tagIDs: [], spaceID: club) == [sam: .audio])
+    }
+
     /// A level menu's change asks only when the person's effective level of some recording drops, and says what they
     /// really lose (the `owner` scenario's rules: Sam has 💼 Work at the transcript level and A at the audio level).
     @Test func levelPromptsSayWhatThePersonReallyLoses() throws {

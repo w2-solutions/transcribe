@@ -306,6 +306,28 @@ struct SpacesStoreTests {
         #expect(Spaces.items(all).map(\.name) == ["Footy club"])
     }
 
+    /// A space's id in a recording's tag list (a build before V11 sees spaces as tags and can add one, or make it the
+    /// legacy folder) is never resolved as one of the recording's tags: the space is shown by `spaceID` alone. Before
+    /// the fix `tags` and `tags(resolvingIn:)` listed it beside the tags.
+    @Test func aSpaceInARecordingsTagListIsNeverOneOfItsTags() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let club = try h.store.createSpace(name: "Footy club")
+        let b = try h.recording(ID.recordingB)
+        b.tagIDs = [ID.tagWork, ID.tagIdeas, club]
+        try h.context.save()
+        let byID = Dictionary(try folders(h).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        #expect(Set(b.tags(resolvingIn: byID).map(\.id)) == [ID.tagWork, ID.tagIdeas])
+        #expect(Set(b.tags.map(\.id)) == [ID.tagWork, ID.tagIdeas])
+        // A recording an older build left with the space as its only (legacy) folder has no tags.
+        let c = try h.recording(ID.recordingC)
+        c.tagIDs = nil
+        c.folder = try folder(h, club)
+        try h.context.save()
+        #expect(c.tags.isEmpty)
+        #expect(c.tags(resolvingIn: byID).isEmpty)
+    }
+
     /// Recordings and people per space, zeros included; "No space" counts recordings with no space or a space that
     /// is not here, so the two add up to every recording.
     @Test func countsPerSpaceAndNoSpace() throws {

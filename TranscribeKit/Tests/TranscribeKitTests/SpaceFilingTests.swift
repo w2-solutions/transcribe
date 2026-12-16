@@ -162,6 +162,28 @@ struct SpaceFilingTests {
         }
     }
 
+    /// Three people speaking the same whole seconds, two of them in Work and one in Renovation, are a tie whatever
+    /// their ids: the device rule decides. Before the fix only the second candidate (by profile id) was compared, so
+    /// the Renovation person sorting third filed the recording in Work.
+    @Test func aThreeWayTieIsATieWhateverTheProfileIDs() {
+        let ids = [UUID(uuidString: "00000000-0000-4000-8000-000000000001")!,
+                   UUID(uuidString: "00000000-0000-4000-8000-000000000002")!,
+                   UUID(uuidString: "00000000-0000-4000-8000-000000000003")!]
+        // Every way of handing the Renovation membership to one of the three ids.
+        for reno in ids.indices {
+            let speakers = ids.indices.map { i in
+                Self.named(ids[i], 120, in: i == reno ? [Self.reno] : [Self.work])
+            }
+            #expect(SpaceFiling.decide(Self.input(speakers)) == .unchanged, "Renovation person \(reno)")
+            #expect(SpaceFiling.decide(Self.input(speakers, device: Self.mac))
+                    == .file(spaceID: Self.work, reason: .device(deviceID: Self.mac)), "Renovation person \(reno)")
+        }
+        // A third person a whole second behind is no part of the tie.
+        let close = [Self.named(ids[0], 121, in: [Self.work]), Self.named(ids[1], 121, in: [Self.work]),
+                     Self.named(ids[2], 120, in: [Self.reno])]
+        #expect(SpaceFiling.space(for: Self.input(close)) == Self.work)
+    }
+
     @Test func overASecondApartIsNoTie() {
         let i = Self.input([Self.named(Self.karan, 121.6, in: [Self.work]), Self.named(Self.sam, 120.2, in: [Self.reno])])
         #expect(SpaceFiling.decide(i) == .file(spaceID: Self.work, reason: .person(profileID: Self.karan)))

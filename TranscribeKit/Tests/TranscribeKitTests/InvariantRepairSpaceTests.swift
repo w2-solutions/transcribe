@@ -114,6 +114,40 @@ struct InvariantRepairSpaceTests {
         #expect(!again.changed)
     }
 
+    /// Another device merged two spaces called "Club" and its delete of the newer one arrives here after the older one
+    /// (in one fetch, so this device's repair never saw both): this device's recordings in the newer space move to the
+    /// older one, keeping whether they were set by hand, as the repair moves them. Before the fix they were left
+    /// naming a space that is gone. A space deleted with no survivor leaves `spaceID` to the deleting device's edits.
+    @Test func aMergedAwaySpaceDeletedElsewhereMovesItsRecordingsHere() throws {
+        let h = try seeded()
+        defer { h.cleanup() }
+        let keep = try insert(h, id: Self.older, name: "Club", kind: .space, minutes: 1)
+        let lose = try insert(h, id: Self.newer, name: "club", kind: .space, minutes: 2)
+        try h.store.setSpace(lose.id, for: ID.recordingA, byHand: true)
+        try h.store.setSpace(lose.id, for: ID.recordingB, byHand: false)
+
+        h.store.remoteDelete(.folder(lose))
+        try h.context.save()
+        #expect(try h.recording(ID.recordingA).spaceID == keep.id)
+        #expect(try h.recording(ID.recordingA).isSpaceSetByHand)
+        #expect(try h.recording(ID.recordingB).spaceID == keep.id)
+        #expect(try !h.recording(ID.recordingB).isSpaceSetByHand)
+
+        // No space of the same name: nothing moves (the deleting device sends its cleared recordings).
+        let alone = try insert(h, id: UUID(), name: "Solo", kind: .space, minutes: 3)
+        try h.store.setSpace(alone.id, for: ID.recordingC, byHand: true)
+        h.store.remoteDelete(.folder(alone))
+        try h.context.save()
+        #expect(try h.recording(ID.recordingC).spaceID == alone.id)
+        // A tag of the same name is never a survivor for a space.
+        _ = try insert(h, id: UUID(), name: "Duo", kind: .tag, minutes: 1)
+        let duo = try insert(h, id: UUID(), name: "Duo", kind: .space, minutes: 4)
+        try h.store.setSpace(duo.id, for: ID.recordingC, byHand: true)
+        h.store.remoteDelete(.folder(duo))
+        try h.context.save()
+        #expect(try h.recording(ID.recordingC).spaceID == duo.id)
+    }
+
     @Test func mergedRulesAreTheSameInAnyOrder() {
         let a = SpaceRules(filingDeviceIDs: ["b", "a"], claudeCanRead: true)
         let b = SpaceRules(filingDeviceIDs: ["c", "a"], claudeCanRead: true)

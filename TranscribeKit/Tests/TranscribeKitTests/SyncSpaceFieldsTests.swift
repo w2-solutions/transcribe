@@ -198,6 +198,31 @@ extension SyncSuites {
             expectConverged(t.devices)
         }
 
+        /// Decision 2 across devices: a device filing a recording (say an iPhone offline, at a naming) after another
+        /// device put it in a space by hand never wins the conflict, though it saves last. Before the fix the filing
+        /// device kept its own value (`.keepLocal`) and moved the recording out of the space chosen by hand.
+        @Test func aHandChoiceBeatsAnotherDevicesFilingThatSavesLast() async throws {
+            let t = try await TwoDevices.make()
+            defer { t.cleanup() }
+            let work = try t.a.store.createTag(name: "Work")
+            let home = try t.a.store.createTag(name: "Home")
+            for id in [work, home] { try #require(folder(t.a, id)).kind = .space }
+            try t.a.context.save()
+            await t.settleBoth()
+            try #require(t.a.recording(t.r1)).setSpace(work, byHand: true)
+            try t.a.context.save()
+            try #require(t.b.recording(t.r1)).setSpace(home, byHand: false)
+            try t.b.context.save()
+            await t.a.sync.syncNow()
+            await t.b.sync.syncNow()   // B meets A's hand choice: it takes it rather than sending its filing
+            await t.settleBoth()
+            for d in t.devices {
+                #expect(d.recording(t.r1)?.spaceID == work, "\(d.name)")
+                #expect(d.recording(t.r1)?.isSpaceSetByHand == true, "\(d.name)")
+            }
+            expectConverged(t.devices)
+        }
+
         /// A build before V11 saving the records again (it sets only the fields it knows) keeps every V11 field.
         @Test func anOlderBuildResavingTheRecordsNeverClearsTheFields() async throws {
             let t = try await TwoDevices.make()

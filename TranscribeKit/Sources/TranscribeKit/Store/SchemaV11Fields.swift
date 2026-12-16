@@ -47,10 +47,13 @@ public extension TranscribeSchemaV11.RecordingSpeaker {
     /// `discardedAt` of a discard that was undone: a value at 1970, so the undo syncs (a nil is never sent).
     nonisolated static let discardUndone = Date(timeIntervalSince1970: 0)
 
-    /// Discard Voice is in force: discarded and not undone.
+    /// Discard Voice is in force: discarded, not undone, and the voice has no name. Only a voice without a name is
+    /// discarded (`discardSpeaker`), and naming one undoes its discard, so a name beside a discard comes only from two
+    /// devices meeting in sync (one discarded while the other named it: the `discard` and `label` groups merge apart).
+    /// The name wins there, so a named person is never left out of filing, sharing or the lists as discarded.
     var isDiscarded: Bool {
-        guard let at = discardedAt else { return false }
-        return at > Self.discardUndone
+        guard let at = discardedAt, at > Self.discardUndone else { return false }
+        return !hasName
     }
 
     /// Discards the voice at `date` (keeps "Speaker N", learns nothing, never asks again).

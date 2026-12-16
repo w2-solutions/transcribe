@@ -126,8 +126,15 @@ final class RemoteApplier {
             let local = RecordProjector.hashes(e, unresolved: unresolved)
             var ownDevice = false
             if case .device(_, let isLocal, _) = e { ownDevice = isLocal }
-            let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
+            var actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
                                              ownDevice: ownDevice)
+            // V11 (decision 2): filing never moves a recording whose space was set by hand, on any device. Both sides
+            // changed the space, this device by filing and the server by hand (another device's choice this device
+            // had not seen when it filed): the hand choice wins, not the device saving now.
+            if case .recording(let r) = e, actions[SyncSchema.Group.space] == .keepLocal, r.spaceSetByHand != true,
+               server.fields["spaceSetByHand"]?.boolValue == true {
+                actions[SyncSchema.Group.space] = .takeServer
+            }
             let tagsBefore = TagsBefore(e, unresolved: unresolved)
             var applied: Set<String> = []
             for g in SyncSchema.groupNames(id.type) {
