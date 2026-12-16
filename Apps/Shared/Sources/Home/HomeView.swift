@@ -177,6 +177,9 @@ struct HomeView: View {
         let tagsByID = Dictionary(folders.filter { !$0.isSpace }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let offsets = Self.offsets(sections)
         let total = sections.reduce(0) { $0 + $1.count }
+        // Who each own recording is shared with (VoiceOver's ", shared with Sam"), read once per redraw; nil without a
+        // share transport (`sharing-ui.md` "Markers").
+        let shareIndex = env.sync?.sharing?.index()
         List {
             NowCardView()
                 .environment(\.homeIsImporting, importer.isImporting)
@@ -200,7 +203,7 @@ struct HomeView: View {
                     ForEach(Array(section.rows.enumerated()), id: \.element.id) { r, row in
                         let index = offsets[s] + r
                         rowView(row, index: index, isLast: index == total - 1, byID: byID, tagsByID: tagsByID,
-                                spaces: spaces)
+                                spaces: spaces, shareIndex: shareIndex)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 5)
                             .homePlainRow()
@@ -241,7 +244,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private func rowView(_ row: TimelineRow, index: Int, isLast: Bool, byID: [UUID: Recording],
-                         tagsByID: [UUID: Folder], spaces: [SpaceItem]) -> some View {
+                         tagsByID: [UUID: Folder], spaces: [SpaceItem], shareIndex: SharingIndex?) -> some View {
         switch row.item {
         case .own(let r):
             if let recording = byID[r.id] {
@@ -259,6 +262,7 @@ struct HomeView: View {
                                              onError: { show($0) })
                 TimelineRowView(row: row, index: index, recording: recording, chip: chip,
                                 tagNames: tags.map { $0.title.isEmpty ? $0.displayEmoji : $0.title },
+                                sharedWith: SharingAsks.sharedNames(shareIndex, recordingID: r.id),
                                 showsLine: TimelineRail.showsLineByDefault && !isLast,
                                 isSelected: selectedItemID == row.id,
                                 onOpen: { open(.recording(r.id)) },

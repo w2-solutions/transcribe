@@ -9,9 +9,11 @@ import TranscribeKit
 /// tags. While an own recording is being captured, processed, waiting or has failed, line 3 shows that status in
 /// the old `RecordingRow`'s words (deleted at the swap of 2026-12-16), read live from the recording and the processing monitor (`LibraryRowStatus.make`).
 ///
-/// VoiceOver reads the card as one element (`TimelineRow.accessibilitySummary`, id `home.row.<i>.status`, value the
-/// status as the old card's: new | ready | processing | waiting | failed | recording, or `shared`), then the overview
-/// when there is one, then the ask's buttons.
+/// VoiceOver reads the card as one element (`TimelineRow.accessibilitySummary`, with who an own recording is shared
+/// with, id `home.row.<i>.status`, value the status as the old card's: new | ready | processing | waiting | failed |
+/// recording, or `shared`), then the overview when there is one (an own recording's or the sender's, id
+/// `home.row.<i>.preview`), then the ask's buttons. An unseen row, own or shared, wraps the summary in
+/// `home.row.<i>.unseen`.
 struct TimelineRowView: View {
     /// The primary tag's chip.
     struct Chip: Equatable {
@@ -25,6 +27,7 @@ struct TimelineRowView: View {
     private let recording: Recording?
     private let chip: Chip?
     private let tagNames: [String]
+    private let sharedWith: [String]
     private let showsLine: Bool
     private let isSelected: Bool
     private let onOpen: (() -> Void)?
@@ -42,19 +45,21 @@ struct TimelineRowView: View {
     ///   - recording: the own recording the row shows, read live for its status; nil for a shared copy.
     ///   - chip: the primary tag (`row.primaryTagID` resolved); "+N" follows from `row.moreTagCount`.
     ///   - tagNames: the recording's tag titles in display order, for VoiceOver.
+    ///   - sharedWith: the people the own recording is shared with (`SharingAsks.sharedNames`), for VoiceOver.
     ///   - showsLine: the rail's line (off for the last row of the list).
     ///   - isSelected: the row whose transcript the Mac's right pane shows.
     ///   - onOpen: a tap on the card.
     ///   - onAsk: the inline ask's Yes or No.
     ///   - accessibilityActions: the row menu's actions as VoiceOver custom actions.
     init(row: TimelineRow, index: Int, recording: Recording?, chip: Chip? = nil, tagNames: [String] = [],
-         showsLine: Bool = TimelineRail.showsLineByDefault, isSelected: Bool = false, onOpen: (() -> Void)? = nil,
+         sharedWith: [String] = [], showsLine: Bool = TimelineRail.showsLineByDefault, isSelected: Bool = false, onOpen: (() -> Void)? = nil,
          onAsk: ((RowAsk, RowAsk.Answer) -> Void)? = nil, accessibilityActions: [RowAccessibilityAction] = []) {
         self.row = row
         self.index = index
         self.recording = recording
         self.chip = chip
         self.tagNames = tagNames
+        self.sharedWith = sharedWith
         self.showsLine = showsLine
         self.isSelected = isSelected
         self.onOpen = onOpen
@@ -101,7 +106,7 @@ struct TimelineRowView: View {
                 .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
                 .foregroundStyle(SpeakerPalette.colour(slot: sender.slot).text)
                 .lineLimit(1)
-            if row.isUnseen { UnseenDot(id: AX.Home.rowUnseen(index)) }
+            if row.isUnseen { UnseenDot() }
             Spacer(minLength: 0)
         }
         .accessibilityHidden(true)
@@ -244,7 +249,8 @@ struct TimelineRowView: View {
     // MARK: Accessibility
 
     /// One element for the whole card, laid over the title line: the summary, the status as its value, open on
-    /// activate, and the row menu's actions. Wrapped in `home.row.<i>.unseen` while new, as the old card's.
+    /// activate, and the row menu's actions. Wrapped in `home.row.<i>.unseen` while new, as the old card's (a shared
+    /// copy's too, whose dot is on its sender line).
     @ViewBuilder private func summaryElement(_ status: LibraryRowStatus?) -> some View {
         let element = Color.clear
             .accessibilityElement()
@@ -260,7 +266,7 @@ struct TimelineRowView: View {
             }
             .accessibilityIdentifier(AX.Home.rowStatus(index))
             .accessibilitySortPriority(1)
-        if row.sender == nil, isUnseen(status) {
+        if isUnseen(status) {
             element
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AX.Home.rowUnseen(index))
@@ -271,7 +277,7 @@ struct TimelineRowView: View {
     }
 
     private func summaryText(_ status: LibraryRowStatus?) -> String {
-        let summary = row.accessibilitySummary(tagNames: tagNames)
+        let summary = row.accessibilitySummary(tagNames: tagNames, sharedWith: sharedWith)
         guard let text = status?.text else { return summary }
         return summary + " " + text + "."
     }
@@ -298,8 +304,10 @@ struct TimelineRowView: View {
         return false
     }
 
-    /// The overview of a ready summary (the preview is not the transcript's start).
+    /// The overview of a ready summary (the preview is not the transcript's start): an own recording's, or the sender's
+    /// for a shared copy (`SharedItem.previewIsOverview`).
     private var hasOverview: Bool {
+        if case .shared(let item, _) = row.item { return item.previewIsOverview }
         guard let recording, !GoneModels.isGone(recording), recording.stage == .ready else { return false }
         return SummaryPreviewCache.shared.overview(for: recording) != nil
     }

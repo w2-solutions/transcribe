@@ -219,11 +219,14 @@ final class SharingFlowTests: FlowTestCase {
         app.waitFor(AX.Share.sheet, file: file, line: line)
     }
 
-    /// Lost in the redesign: the old Library rows said who they are shared with (VoiceOver's ", shared with Sam." on
-    /// A, ", shared with Sam and Alex." on B, nothing on C). Home's rows are built without it
-    /// (`TimelineRow.accessibilitySummary` never passes `sharedWith`), and no row draws a shared marker.
-    @MainActor func testRowsSayWhoTheyAreSharedWith() throws {
-        throw XCTSkip("Lost in the redesign: home's rows do not say who a recording is shared with")
+    /// Home's rows say who they are shared with (VoiceOver's ", shared with Sam." on A, ", shared with Sam and
+    /// Alex." on B, nothing on C), read from the row's summary element (`sharing-ui.md` "Markers"; restored in tranche
+    /// 3b). No row draws a shared glyph.
+    @MainActor func testRowsSayWhoTheyAreSharedWith() {
+        let app = launchOwnerHome()
+        Wait.label(app.element(AX.Home.rowStatus(0)), contains: "shared with Sam.", timeout: 20)
+        Wait.label(app.element(AX.Home.rowStatus(1)), contains: "shared with Sam and Alex.")
+        XCTAssertFalse(app.element(AX.Home.rowStatus(2)).label.contains("shared with"), "C is shared with nobody")
     }
 
     /// Manage tags (home's ⋯) marks 💼 Work as shared and its Share… opens the share sheet for the tag: Sam has it at

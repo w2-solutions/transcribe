@@ -360,6 +360,21 @@ struct TimelineModelTests {
         #expect(row.accessibilitySummary(tagNames: ["Ignored"]) == "From Sam, Quote for the deck, 18 minutes.")
     }
 
+    /// The row's shared marker (`sharing-ui.md` "Markers"): an own recording says who it is shared with, after its
+    /// tags; a shared copy never does, whatever it is given.
+    @Test func aRowSaysWhoItIsSharedWith() {
+        let r = Self.own(Self.date(2026, 12, 16, 14, 24), title: "Physio appointment", duration: 27 * 60)
+        let row = TimelineRow(item: .own(r), time: "2:24 pm")
+        #expect(row.accessibilitySummary(tagNames: ["Health"], sharedWith: ["Sam"])
+                == "Physio appointment, 27 minutes, tagged Health, shared with Sam.")
+        #expect(row.accessibilitySummary(sharedWith: ["Sam", "Alex"])
+                == "Physio appointment, 27 minutes, shared with Sam and Alex.")
+        #expect(row.accessibilitySummary() == "Physio appointment, 27 minutes.")
+
+        let shared = Self.sections([Self.shared(Self.date(2026, 12, 16, 11, 5))], .day, spaceNames: [:])[0].rows[0]
+        #expect(shared.accessibilitySummary(sharedWith: ["Alex"]) == "From Sam, Quote for the deck, 18 minutes.")
+    }
+
     @Test func aSendersLinkedVoiceGivesTheirColour() {
         let item = Self.shared(Self.date(2026, 12, 16, 11, 5), owner: "owner-sam")
         let row = Self.sections([item], .day, senderSlots: ["owner-sam": 0])[0].rows[0]

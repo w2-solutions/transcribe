@@ -235,12 +235,15 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     /// The row's accessibility value and kind: "recording" or "shared".
     public var kind: String { item.isShared ? "shared" : "recording" }
 
-    /// What VoiceOver reads for the card: "Physio appointment, 27 minutes, Liam and 1 other, tagged Health." or
-    /// "From Sam, Quote for the deck, 18 minutes." `tagNames` are the recording's tag titles in display order.
-    public func accessibilitySummary(tagNames: [String] = []) -> String {
+    /// What VoiceOver reads for the card: "Physio appointment, 27 minutes, Liam and 1 other, tagged Health, shared
+    /// with Sam." or "From Sam, Quote for the deck, 18 minutes." `tagNames` are the recording's tag titles in display
+    /// order; `sharedWith` the people the user's own recording is shared with (`SharingIndex.sharedWith`, the row's
+    /// marker in `sharing-ui.md` "Markers"). A shared copy reads neither.
+    public func accessibilitySummary(tagNames: [String] = [], sharedWith: [String] = []) -> String {
         let spoken = DisplayFormat.spokenDuration(item.isShared ? sharedDuration : ownDuration)
         let body = LibraryRowText.accessibilitySummary(title: title, spokenDuration: spoken, speakers: peopleLine,
-                                                       tags: item.isShared ? [] : tagNames, isNew: false)
+                                                       tags: item.isShared ? [] : tagNames, isNew: false,
+                                                       sharedWith: item.isShared ? [] : sharedWith)
         guard let sender else { return body }
         return sender.marker + ", " + body
     }

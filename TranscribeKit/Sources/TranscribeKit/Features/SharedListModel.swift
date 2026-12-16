@@ -17,14 +17,18 @@ public struct SharedItem: Hashable, Sendable, Identifiable {
     public var preview: String
     public var newerFormat: Bool
     public var isUnseen: Bool
+    /// `preview` is the sender's summary overview (a home row reads it as "Summary: …", as an own recording's).
+    public var previewIsOverview: Bool
 
     public var id: String { key }
 
     public init(key: String, ownerKey: String, zoneName: String, recordingID: UUID, level: ShareLevel?, title: String?,
-                createdAt: Date, duration: Double, preview: String, newerFormat: Bool, isUnseen: Bool) {
+                createdAt: Date, duration: Double, preview: String, newerFormat: Bool, isUnseen: Bool,
+                previewIsOverview: Bool = false) {
         self.key = key; self.ownerKey = ownerKey; self.zoneName = zoneName; self.recordingID = recordingID
         self.level = level; self.title = title; self.createdAt = createdAt; self.duration = duration
         self.preview = preview; self.newerFormat = newerFormat; self.isUnseen = isUnseen
+        self.previewIsOverview = previewIsOverview
     }
 }
 
@@ -109,7 +113,8 @@ public enum SharedListModel {
                 SharedItem(key: c.key, ownerKey: c.ownerKey, zoneName: c.zoneName, recordingID: c.recordingID,
                            level: c.level, title: c.title, createdAt: c.createdAt, duration: c.duration,
                            preview: preview(c, senderName: name), newerFormat: c.newerFormat,
-                           isUnseen: unseen.contains(c.ownerKey + "|" + c.recordingID.uuidString))
+                           isUnseen: unseen.contains(c.ownerKey + "|" + c.recordingID.uuidString),
+                           previewIsOverview: hasOverview(c))
             }.sorted { ($0.createdAt, $0.key) > ($1.createdAt, $1.key) }
             return SharedSection(ownerKey: owner, name: name, zoneNames: entry.zones.sorted(), items: items)
         }
@@ -134,12 +139,17 @@ public enum SharedListModel {
     /// copy with neither (no speech, no summary yet, or a transcript this build cannot read) says nothing more than
     /// its level does: an empty line.
     public static func preview(_ c: Copy, senderName: String) -> String {
-        if let o = c.overview?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty { return o }
+        if hasOverview(c), let o = c.overview?.trimmingCharacters(in: .whitespacesAndNewlines) { return o }
         if let t = c.transcriptStart?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
             return t.count > previewLength ? String(t.prefix(previewLength - 1)) + "…" : t
         }
         if c.level?.includesTranscript == true { return "" }
         return SharingCopy.summaryOnlyNote(senderName)
+    }
+
+    /// Whether the preview is the sender's summary overview (one with text).
+    public static func hasOverview(_ c: Copy) -> Bool {
+        !(c.overview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
     }
 
     /// Of two copies of one recording, the one shown: the higher level (a known level over an unknown one), then the
