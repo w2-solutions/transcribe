@@ -215,6 +215,10 @@ private struct NameSpeakerForm: View {
     /// Save links the contact to the voice it names while the field still holds that name.
     @State private var contactRequest: ContactPickRequest?
     @State private var pickedContact: (identifier: String, name: String)?
+    /// From Contacts… was pressed: the field's delayed first focus (`.task` below) must not fire any more. It fired
+    /// while the contact list was up over the sheet, raising the keyboard over the list and taking the focus behind it
+    /// (G4: a pick from the list over an empty Name sheet left the list up and the voice unnamed).
+    @State private var leftTheField = false
 
     private typealias M = NameSheetMetrics
 
@@ -270,8 +274,11 @@ private struct NameSpeakerForm: View {
             // Focus once the sheet has settled, and only when the field is empty: a suggested voice comes prefilled,
             // and a keyboard would cover the saved voices it is shown beside.
             try? await Task.sleep(for: .milliseconds(350))
-            if model.name.isEmpty { nameFocused = true }
+            if model.name.isEmpty, !leftTheField, contactRequest == nil { nameFocused = true }
         }
+        // On the form, not the name field's row: the list is presented by a view that stays put while the field's row
+        // animates its focus ring.
+        .contactPicker($contactRequest) { card in contactPicked(card) }
     }
 
     // MARK: Header
@@ -370,10 +377,7 @@ private struct NameSpeakerForm: View {
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier(AX.NameSpeaker.nameField)
                 if env.contacts != nil {
-                    Button {
-                        nameFocused = false
-                        contactRequest = ContactPickRequest(query: model.name)
-                    } label: {
+                    Button { pickFromContacts() } label: {
                         Text(ContactCopy.fromContacts)
                             .scaledFont(size: 15, relativeTo: .subheadline)
                             .foregroundStyle(DS.Colour.accentText)
@@ -413,7 +417,6 @@ private struct NameSpeakerForm: View {
                                   lineWidth: nameFocused ? 1.5 : 1)
             }
             .animation(.easeOut(duration: 0.15), value: nameFocused)
-            .contactPicker($contactRequest) { card in contactPicked(card) }
             if let error {
                 Text(error)
                     .font(DS.Typo.meta)
@@ -631,6 +634,23 @@ private struct NameSpeakerForm: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+    }
+
+    /// "From Contacts…": the list (or Apple's picker), searched by what the field holds. With the keyboard up, it goes
+    /// down first and the list opens a beat later: a sheet asked for while the Name sheet is still resizing for the
+    /// keyboard is presented from a moving sheet.
+    private func pickFromContacts() {
+        leftTheField = true
+        let query = model.name
+        guard nameFocused else {
+            contactRequest = ContactPickRequest(query: query)
+            return
+        }
+        nameFocused = false
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            contactRequest = ContactPickRequest(query: query)
+        }
     }
 
     /// "From Contacts…" picked a contact: its name goes in the field (a saved voice already linked to it: that voice's

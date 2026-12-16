@@ -213,7 +213,8 @@ private struct LiveNowCard: View {
 /// The always-on panel, opened by the card's options button, a tap on Keep going's or the grey card's heading, or
 /// home's ⋯ menu (`NowCardPresenter.openAlwaysOnPanel()`).
 ///
-/// - iPhone: a sheet bound to `NowCardPresenter.alwaysOnPanelOpen`; Open in its toast shows the saved transcript.
+/// - iPhone: a sheet bound to `NowCardPresenter.alwaysOnPanelOpen`, presented by home outside its List (`HomeSheets`),
+///   so a new identity for the card's row never closes it; Open in its toast shows the saved transcript.
 /// - Mac: a popover from the card, bound to `MacSelection.alwaysOnPanelOpen` (the flag `MacRootView`'s toast host
 ///   already reads), as the sidebar chip opened it; the presenter's flag is only the request.
 ///
@@ -248,15 +249,11 @@ private struct AlwaysOnPanelPresentation: ViewModifier {
                 presenter.alwaysOnPanelOpen = false
             }
         #else
-        @Bindable var presenter = presenter
+        // The iPhone's sheet is presented by home itself (`HomeSheets`), outside the List: the card lives in a List row
+        // whose identity changes when the empty state comes or goes (a save from the panel adds the first row; Delete
+        // in its toast takes it away), and a sheet on the card closed with it, and so did this `onDisappear` (G4 reruns:
+        // the panel's Close and Keep going were gone after a save).
         content
-            .sheet(isPresented: $presenter.alwaysOnPanelOpen) {
-                AlwaysOnPanel(onOpen: { id in router.showTranscript(id, replacingPath: true) })
-            }
-            .onChange(of: env.settings.alwaysOn) { _, on in
-                if !on { presenter.alwaysOnPanelOpen = false }
-            }
-            .onDisappear { presenter.alwaysOnPanelOpen = false }
         #endif
     }
 }

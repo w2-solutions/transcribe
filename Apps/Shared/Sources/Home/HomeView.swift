@@ -34,7 +34,6 @@ struct HomeView: View {
     @State private var moving: UUID?
     @State private var leaving: SharedSection?
     @State private var alert: HomeAlert?
-    @State private var isShowingAlwaysOnPanel = false
     @State private var isShowingAlwaysOnConsent = false
     @State private var isImporterPresented = false
     @State private var importer = HomeImport.shared
@@ -61,7 +60,7 @@ struct HomeView: View {
             .safeAreaInset(edge: .top, spacing: 0) { header(place: place) }
             .modifier(HomeSheets(env: env, router: router, recordings: recordings, tagPicker: $tagPicker,
                                  shareRequest: $shareRequest, pendingDelete: $pendingDelete, moving: $moving,
-                                 leaving: $leaving, alert: $alert, isShowingAlwaysOnPanel: $isShowingAlwaysOnPanel,
+                                 leaving: $leaving, alert: $alert,
                                  isShowingAlwaysOnConsent: $isShowingAlwaysOnConsent,
                                  isImporterPresented: $isImporterPresented, spaces: spaces,
                                  onImported: { open(.recording($0)) }))
@@ -438,7 +437,7 @@ struct HomeView: View {
 
     private func runAlwaysOn(_ action: HomeScreen.AlwaysOnAction?) {
         switch action {
-        case .openPanel?: NowCardPresenter.shared.openAlwaysOnPanel()   // the card presents the panel (2.2)
+        case .openPanel?: NowCardPresenter.shared.openAlwaysOnPanel()   // `HomeSheets` presents the panel
         case .askConsent?: isShowingAlwaysOnConsent = true
         case .turnOnAndOpenPanel?:
             Task {
@@ -485,13 +484,13 @@ private struct HomeSheets: ViewModifier {
     @Binding var moving: UUID?
     @Binding var leaving: SharedSection?
     @Binding var alert: HomeAlert?
-    @Binding var isShowingAlwaysOnPanel: Bool
     @Binding var isShowingAlwaysOnConsent: Bool
     @Binding var isImporterPresented: Bool
     let spaces: [SpaceItem]
     let onImported: (UUID) -> Void
 
     func body(content: Content) -> some View {
+        @Bindable var presenter = NowCardPresenter.shared
         content
             .sheet(item: $tagPicker) { TagPicker(mode: $0.mode) }
             .shareWithSheet($shareRequest)
@@ -526,11 +525,17 @@ private struct HomeSheets: ViewModifier {
             } message: { section in
                 Text(SharingCopy(platform: .current).leaveMessage(section.name))
             }
-            .sheet(isPresented: $isShowingAlwaysOnPanel) {
+            // The always-on panel, asked for by the Now card's controls and the ⋯ menu (`NowCardPresenter`). Presented
+            // here, outside the List: the card's row gets a new identity when the empty state comes or goes, and a sheet
+            // on the card closed whenever a save added the first row (G4 reruns). It closes when always-on turns off.
+            .sheet(isPresented: $presenter.alwaysOnPanelOpen) {
                 AlwaysOnPanel(onOpen: { router.showTranscript($0, replacingPath: true) })
             }
+            .onChange(of: env.settings.alwaysOn) { _, on in
+                if !on { presenter.alwaysOnPanelOpen = false }
+            }
             .sheet(isPresented: $isShowingAlwaysOnConsent) { AlwaysOnConsentSheet() }
-            .alwaysOnToast(isSuppressed: isShowingAlwaysOnPanel || NowCardPresenter.shared.alwaysOnPanelOpen,
+            .alwaysOnToast(isSuppressed: presenter.alwaysOnPanelOpen,
                            onOpen: { router.showTranscript($0, replacingPath: true) })
             .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: [.audio],
                           allowsMultipleSelection: false) { result in

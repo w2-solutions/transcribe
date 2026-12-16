@@ -4,7 +4,8 @@ import TranscribeKit
 
 /// What the Now card shares with the rest of home (tranche 2.2, `home-timeline.md` "As built (tranche 2.2)").
 ///
-/// - `alwaysOnPanelOpen`: the iPhone's always-on panel sheet is up. The card presents it, and home's toast host
+/// - `alwaysOnPanelOpen`: the iPhone's always-on panel sheet is up. Home presents it (`HomeSheets`, outside its List, so
+///   a new identity for the Now card's row never closes it), and home's toast host
 ///   (`homeAlwaysOnToast()`) stays quiet while it is, since the panel shows its own toast. On the Mac the popover's
 ///   state is `MacSelection.alwaysOnPanelOpen` (which `MacRootView`'s toast host already reads); there this flag is only
 ///   a request the card hands on to it.

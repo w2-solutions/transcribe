@@ -76,8 +76,11 @@ final class PlaybackFlowTests: FlowTestCase {
     /// screen scrolls up to the reading line as it plays; a manual scroll away shows "Back to now", which brings the
     /// playing turn back and goes.
     @MainActor func testFollowsPlaybackAndBackToNowReturnsToThePlayingTurn() {
+        // Summaries off: with them on, the fake model summarises the seeded recordings at launch, and the summary card
+        // arriving in the header pushed the chosen turn down under the player between choosing it and the tap (G4
+        // reruns: "turn 4 has no hit point"). The header's layout is not what this test is about.
         let app = UITestApp.launch(seed: "library", route: "transcript:2",
-                                   extraEnvironment: ["TRANSCRIBE_STRETCH": "5"])
+                                   extraEnvironment: ["TRANSCRIBE_STRETCH": "5", "TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Transcript.screen, timeout: 20)
         app.waitFor(AX.Transcript.turn(0))
         let play = app.waitFor(AX.Player.playButton)
@@ -86,11 +89,23 @@ final class PlaybackFlowTests: FlowTestCase {
 
         // The lowest turn whose text is on screen, below the middle of the window and clear of the player (text that
         // runs under the player's hard bottom edge is obscured, and a tap there lands on the bar's band, not the turn).
-        let playerTop = app.waitFor(AX.Transcript.player).frame.minY
-        let low = (1...12).last { i in
-            let text = app.element(AX.Transcript.turnText(i))
-            return text.exists && text.isHittable && text.frame.minY > window.frame.height * 0.5
-                && text.frame.maxY < playerTop
+        // Chosen again until it holds still for half a second, so a late layout change never moves it under the bar.
+        app.waitFor(AX.Transcript.player)
+        func lowestTurn() -> Int? {
+            let playerTop = app.element(AX.Transcript.player).frame.minY
+            return (1...12).last { i in
+                let text = app.element(AX.Transcript.turnText(i))
+                return text.exists && text.isHittable && text.frame.minY > window.frame.height * 0.5
+                    && text.frame.maxY < playerTop
+            }
+        }
+        var low: Int?
+        for _ in 0..<6 {
+            guard let found = lowestTurn() else { break }
+            let before = app.element(AX.Transcript.turnText(found)).frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            let text = app.element(AX.Transcript.turnText(found))
+            if text.frame == before, text.isHittable { low = found; break }
         }
         guard let low else { return XCTFail("No turn on the lower half of the screen") }
         let lowText = app.element(AX.Transcript.turnText(low))

@@ -237,6 +237,20 @@ the run environment (toasts read after they went, drags too fast, screen capture
   point; passed at G3b); `ContactsRedesignTests.testNameFromContactsLinksTheNewVoice` (`contact-sharing-contacts.md`).
 - **Logic tests** on the final tree: `make test-fast` 4,512 passed (after three kit test strings that the apostrophe
   pass had turned the wrong way were set back).
+- **T5 iPhone (blind fixes, not yet run;** written without a compiler, on the branch `rd/t5-phone`):
+  - `AlwaysOnFlowTests` (3): the panel's sheet hung on the Now card, inside home's List row, whose identity has
+    included the empty state since G3b's 856f0c3 (after G3b's first full run, so they never passed with it). A save
+    from the panel adds the first row (and Delete takes it away), the row is rebuilt, the sheet closes and the card's
+    `onDisappear` cleared the flag. Home now presents the sheet itself (`HomeSheets`, outside the List); the card's
+    iPhone branch presents nothing; the flag clears when always-on turns off. The Mac popover is unchanged.
+  - `PlaybackFlowTests.testFollowsPlaybackAndBackToNowReturnsToThePlayingTurn`: no app cause found. The test now runs
+    with summaries off (the fake model's summary card arriving in the header moves the turns) and taps the chosen turn
+    only once its frame has held still for half a second, with the player's top read each time.
+  - `ContactsRedesignTests.testNameFromContactsLinksTheNewVoice`: the only failing pick starts from an empty Name
+    sheet, whose delayed first focus (350 ms) could fire after From Contacts…, raising the keyboard and the focus
+    behind the contact list. That focus no longer fires once From Contacts… was pressed; with the keyboard up the list
+    opens 350 ms after the field lets go; the picker modifier sits on the form, not the field's row. Likely, unproven.
+  - `SettingsFlowTests.testRootRows`: checked against the app; every choice is read from the value. No change.
 
 ## Not yet verified (as of 2026-12-17)
 
