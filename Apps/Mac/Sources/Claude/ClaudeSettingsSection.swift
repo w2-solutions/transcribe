@@ -229,7 +229,7 @@ struct ClaudeSettingsSection: View {
         .disabled(setupDisabled || !claudeInstalled)
         .accessibilityIdentifier(AX.Claude.addDesktop)
         Button { copyDesktopConfig() } label: {
-            ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy Claude Desktop Config", value: nil,
+            ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy Claude Desktop Config", value: "Copy",
                      accessory: .none)
         }
         .buttonStyle(.plain)

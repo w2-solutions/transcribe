@@ -274,8 +274,8 @@ public struct SummaryCopy: Sendable, Equatable {
     public var moveUp: String { isMac ? "Move Up" : "Move up" }
     public var moveDown: String { isMac ? "Move Down" : "Move down" }
     public var removeFromList: String { isMac ? "Remove from List" : "Remove from list" }
-    /// The VoiceOver label of a row's dots menu (as the transcript's "More options").
-    public static let rowOptions = "More options"
+    /// The VoiceOver label of a row's dots menu: "Options for qwen3:14b".
+    public static func rowOptions(_ model: String) -> String { "Options for \(model)" }
     /// The rows' VoiceOver actions.
     public static let moveUpAction = "Move up"
     public static let moveDownAction = "Move down"

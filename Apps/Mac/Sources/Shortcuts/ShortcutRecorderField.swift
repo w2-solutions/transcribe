@@ -47,7 +47,7 @@ struct ShortcutRecorderField: View {
             }
             .buttonStyle(.plain)
             .help(listening ? "Press the new shortcut. Esc cancels, ⌫ turns it off." : "Click to change")
-            .accessibilityLabel(title)
+            .accessibilityLabel("Change shortcut for \(title)")
             .accessibilityValue(listening ? ShortcutCopy.typeShortcut : combo?.spokenLabel ?? ShortcutCopy.off)
             .accessibilityHint(listening ? "Press the new shortcut. Escape cancels, Delete turns it off."
                                          : "Click, then press a new shortcut")
