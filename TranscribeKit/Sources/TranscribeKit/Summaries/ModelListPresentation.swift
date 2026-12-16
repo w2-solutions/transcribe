@@ -239,6 +239,14 @@ public struct ModelListPresentation: Sendable, Equatable {
         return place == row ? nil : (row, place)
     }
 
+    /// The iPhone's drag on the Summaries page (board S-iPhone-Summaries): a row's handle, carrying the row's id, dropped
+    /// on another row takes that row's place. The row moved and its new 0-based place, or nil when the id is not in the
+    /// list, the target is not a row, or the row is dropped on itself.
+    public static func dropTarget(dragged id: String, onto target: Int, ids: [String]) -> (row: Int, place: Int)? {
+        guard let row = ids.firstIndex(of: id), target >= 0, target < ids.count, target != row else { return nil }
+        return (row, target)
+    }
+
     /// A row's status (§8 "Row statuses"). A row of another device that is ready says when that device was last seen,
     /// and whether it can make summaries now: automatic summaries off there, or away (asleep, closed, in the
     /// background) or not seen for `SummaryPolicy.freshFor`. A device not seen for 30 days says since when, whatever

@@ -7,15 +7,16 @@ import TranscribeKit
 /// built (tranche 2.10)"), pushed by `Route.settingsPage` while the new home is on (`SettingsPageView` sends it here).
 /// Each page is a `SettingsListPage` (inline title, "Settings" as the back title, `AX.Settings.screen`), and sets
 /// `settingsRedesign`, so the shared sections inside draw their redesigned layout with the same controls and ids:
-/// Recording, General, Summaries, iCloud, Sharing, Always-on, About, and Troubleshooting (kept for the old route).
-/// Models and Summary instructions stay the existing pages (`ModelListPage`, `InstructionsPage`).
+/// Recording, General, iCloud, Sharing, Always-on, About, and Troubleshooting (kept for the old route). Summaries is its
+/// own page with the model list inline (`SummariesPhonePage`, board S-iPhone-Summaries); the old Models route opens it
+/// too. Summary instructions stays its page (`InstructionsPage`).
 struct SettingsRedesignPageView: View {
     let page: SettingsPage
     @State private var toast = SettingsToast()
 
     var body: some View {
-        if page == .models {
-            ModelListPage()
+        if page == .summaries || page == .models {
+            SummariesPhonePage()
         } else if page == .summaryInstructions {
             InstructionsPage()
         } else if let title = SettingsPagesModel.title(page) {
@@ -38,10 +39,6 @@ struct SettingsRedesignPageView: View {
                 .padding(.top, 10)
         case .general:
             GeneralSettingsSection()
-        case .summaries:
-            // The existing section (switch, Models, Summary instructions, footnote) under the page's title.
-            SummariesSettingsSection()
-                .settingsSectionHeaderHidden()
         case .icloud:
             SyncSettingsSection()
         case .sharing:
@@ -54,7 +51,7 @@ struct SettingsRedesignPageView: View {
             AboutListSection(showsAbout: true) { toast.show($0, systemImage: $1) }
         case .troubleshooting:
             AboutListSection(showsAbout: false) { toast.show($0, systemImage: $1) }
-        case .shortcuts, .claude, .updates, .models, .summaryInstructions:
+        case .shortcuts, .claude, .updates, .summaries, .models, .summaryInstructions:
             EmptyView()
         }
     }

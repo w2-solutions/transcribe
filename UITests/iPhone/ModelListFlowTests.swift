@@ -1,14 +1,15 @@
 import XCTest
 
-/// Settings → Summaries on the iPhone (the Settings tab's Summaries row, then its page; the redesign of 2026-12-16 moved
-/// the Models and Summary instructions rows from the old root onto that page): the Models page and the Summary
-/// instructions page (`model-providers.md` §8;
-/// written and compiled in M5, never run without Liam's OK). The fake iCloud's `modelsAcrossDevices` scenario puts
+/// Settings → Summaries on the iPhone (the Settings tab's Summaries row, then its page; board S-iPhone-Summaries, tranche
+/// 3c: the model list is inline on that page, with the wait and Summary instructions under it) and the Summary
+/// instructions page (`model-providers.md` §8; written and compiled in M5, rewritten for the inline list in 3c, never
+/// run). The fake iCloud's `modelsAcrossDevices` scenario puts
 /// three other devices in the list: the list at rev 3 is qwen3:14b on the MacBook Pro, then Apple’s model there, on the
 /// other iPhone (Apple Intelligence off) and on the Mac (an older version, seen yesterday), and this iPhone's Apple
 /// model is added at the bottom; gemma3:12b on the MacBook Pro is removed; the instructions are custom. Rows are
-/// `settings.summaries.modelRow.<i>`, 0-based, top first; a row's label is its title ("1. qwen3:14b") and subtitle. The
-/// reorder handles show without an Edit button; each row's ⋯ menu moves and removes it.
+/// `settings.summaries.modelRow.<i>`, 0-based, top first; a row's label is its title ("1. qwen3:14b") and subtitle. Each
+/// row has a drag handle (`settings.summaries.modelGrip.<i>`, "Drag to reorder") while the list can be reordered; its ⋯
+/// menu moves and removes it.
 final class ModelListFlowTests: FlowTestCase {
     /// The seeded custom instructions (`Seeds.modelsCustomPrompt`).
     static let customPrompt = "Keep it short. Put the action items first, each with who will do it."
@@ -36,26 +37,24 @@ final class ModelListFlowTests: FlowTestCase {
         return byTitle
     }
 
-    /// Opens the Models page from the Summaries page's Models row, and waits until the list can be edited (D3a: with sync on,
-    /// once the account's list is known).
+    /// Waits until the Summaries page's list can be edited (D3a: with sync on, once the account's list is known).
     @MainActor private func openModels(_ app: XCUIApplication, editable: Bool = true) {
-        app.scrollTo(AX.Summaries.model).press()
-        app.waitFor(AX.Summaries.modelsPage)
-        if editable { Wait.enabled(app.waitFor(AX.Summaries.addModel), true, timeout: 20) }
+        app.waitFor(AX.Summaries.models)
+        if editable { Wait.enabled(app.scrollTo(AX.Summaries.addModel), true, timeout: 20) }
     }
 
-    /// The Summaries page's Models row names the first ready model anywhere; the page lists every device's rows in the list's
-    /// order, with their devices and statuses and the reorder handles (no Edit needed), the notes (no server note on the
-    /// iPhone) and "When a model isn’t ready" (Use the next one).
-    @MainActor func testTheModelsRowOpensTheListOfEveryDevice() {
+    /// The Summaries page lists every device's rows inline, in the list's order, under "Models" with "All your devices",
+    /// with their devices and statuses and a drag handle each, the notes (no server note on the iPhone), then "If a
+    /// preferred model isn’t ready" reading Use the next one (no wait footnote while summaries don't wait).
+    @MainActor func testTheSummariesPageListsEveryDevice() {
         let app = launchSettings()
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "qwen3:14b on MacBook Pro")
         openModels(app)
+        XCTAssertTrue(app.staticTexts["All your devices"].firstMatch.waitForExistence(timeout: 5),
+                      "The Models heading says the list is every device's")
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. qwen3:14b")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro · Ready")
         Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. Apple’s model")
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).firstMatch
-            .waitForExistence(timeout: 5), "The reorder handles show without Edit")
+        Wait.label(app.waitFor(AX.Summaries.modelGrip(0)), equals: "Drag to reorder")
         Wait.label(app.waitFor(AX.Summaries.modelRow(2)), contains: "on your other iPhone · Apple Intelligence is off")
         Wait.label(app.waitFor(AX.Summaries.modelRow(3)), contains: "on your Mac · Not open now")
         Wait.label(app.scrollTo(AX.Summaries.modelRow(4)), contains: "on this iPhone · Ready")
@@ -64,28 +63,28 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Summaries.listNote), contains: "Drag to change the order")
         XCTAssertFalse(app.element(AX.Summaries.serverNote).exists, "No model servers on the iPhone")
         XCTAssertFalse(app.element(AX.Summaries.syncOffNote).exists, "Sync is on")
-        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), equals: Self.waitNow)
+        Wait.value(app.scrollTo(AX.Summaries.waitChoice), equals: "Use the next one")
+        XCTAssertFalse(app.element(AX.Summaries.waitFootnote).exists, "No wait footnote while summaries don't wait")
         XCTAssertFalse(app.element(AX.Summaries.waitMinutes).exists, "No minutes field until Custom")
     }
 
-    /// The reorder handles show as soon as the page opens; dragging the second row above the first moves it to the top
-    /// in one edit, and the Summaries page's Models row follows.
+    /// The drag handles show as soon as the page opens; dropping the second row's handle on the first row moves it to
+    /// the top in one edit, and the Settings root's Summaries row follows.
     @MainActor func testDragARowToTheTop() {
         let app = launchSettings()
         openModels(app)
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "qwen3:14b")
-        let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))
-        XCTAssertTrue(handles.element(boundBy: 1).waitForExistence(timeout: 5), "The reorder handles show")
-        handles.element(boundBy: 1).press(forDuration: 0.6, thenDragTo: handles.element(boundBy: 0))
+        let handle = app.waitFor(AX.Summaries.modelGrip(1))
+        handle.press(forDuration: 0.8, thenDragTo: app.element(AX.Summaries.modelRow(0)))
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro")
         Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
-        app.goBack()
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple’s model on MacBook Pro")
+        app.portBBackToSettingsRoot()
+        Wait.until(app.scrollTo(AX.Settings.row("summaries")), "value CONTAINS %@", "Apple’s model on MacBook Pro")
     }
 
-    /// The row's ⋯ menu removes it and the notes say how to bring it back; the toolbar's Add Model lists it (beside
-    /// the seeded removed gemma3:12b) and brings it back at the bottom.
+    /// The row's ⋯ menu removes it and the notes say how to bring it back; Add Model, the card's last row, lists it
+    /// (beside the seeded removed gemma3:12b) and brings it back at the bottom.
     @MainActor func testTheRowMenuRemovesAndAddModelBringsItBack() {
         let app = launchSettings()
         openModels(app)
@@ -95,7 +94,7 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         app.scrollTo(AX.Summaries.removedNote)
 
-        app.waitFor(AX.Summaries.addModel).press()
+        app.scrollTo(AX.Summaries.addModel).press()
         XCTAssertTrue(app.buttons["gemma3:12b on MacBook Pro"].firstMatch.waitForExistence(timeout: 5),
                       "The seeded removed row is offered too")
         let qwen = app.buttons["qwen3:14b on MacBook Pro"].firstMatch
@@ -110,7 +109,7 @@ final class ModelListFlowTests: FlowTestCase {
     @MainActor func testTheWaitChoice() {
         let app = launchSettings()
         openModels(app)
-        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), equals: Self.waitNow)
+        Wait.value(app.scrollTo(AX.Summaries.waitChoice), equals: "Use the next one")
 
         app.scrollTo(AX.Summaries.waitChoice).press()
         control(app, AX.Summaries.waitOption("30"), title: "Wait up to 30 minutes").press()
@@ -135,11 +134,9 @@ final class ModelListFlowTests: FlowTestCase {
         app.scrollTo(AX.Summaries.waitChoice).press()
         control(app, AX.Summaries.waitOption("useNext"), title: "Use the next one").press()
         app.waitForGone(AX.Summaries.waitMinutes)
-        Wait.label(app.scrollTo(AX.Summaries.waitFootnote), equals: Self.waitNow)
+        app.waitForGone(AX.Summaries.waitFootnote)
+        Wait.value(app.scrollTo(AX.Summaries.waitChoice), equals: "Use the next one")
     }
-
-    /// The wait's footnote while summaries don't wait.
-    static let waitNow = "Summaries are made straight away by the first model in your list that's ready."
 
     /// Summary instructions: the Summaries page's row reads Custom; its page starts with the custom text and Save disabled;
     /// Reset to default fills in the default, Save stores it and goes back, and the row reads Default.
@@ -162,12 +159,13 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
     }
 
-    /// With sync off the page lists only this iPhone's rows, says why, and keeps the other devices' rows stored
-    /// (`modelsSyncOff`: they are in this iPhone's store, not shown).
+    /// With sync off the page lists only this iPhone's rows under "This iPhone", says why, and keeps the other devices'
+    /// rows stored (`modelsSyncOff`: they are in this iPhone's store, not shown).
     @MainActor func testSyncOffListsOnlyThisIPhone() {
         let app = launchSettings(seed: "modelsSyncOff", sync: nil)
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple’s model on this iPhone")
         openModels(app)
+        XCTAssertTrue(app.staticTexts["This iPhone"].firstMatch.waitForExistence(timeout: 5),
+                      "The Models heading says the list is this iPhone's")
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "on this iPhone")
         XCTAssertFalse(app.element(AX.Summaries.modelRow(1)).exists, "Only this iPhone's row")
         Wait.label(app.scrollTo(AX.Summaries.syncOffNote),

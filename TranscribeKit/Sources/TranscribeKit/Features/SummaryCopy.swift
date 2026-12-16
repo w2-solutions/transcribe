@@ -276,6 +276,8 @@ public struct SummaryCopy: Sendable, Equatable {
     public var removeFromList: String { isMac ? "Remove from List" : "Remove from list" }
     /// The VoiceOver label of a row's dots menu: "Options for qwen3:14b".
     public static func rowOptions(_ model: String) -> String { "Options for \(model)" }
+    /// The VoiceOver label of a row's drag handle on the iPhone's Summaries page (board S-iPhone-Summaries).
+    public static let dragToReorder = "Drag to reorder"
     /// The rows' VoiceOver actions.
     public static let moveUpAction = "Move up"
     public static let moveDownAction = "Move down"

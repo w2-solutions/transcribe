@@ -162,7 +162,7 @@ final class SettingsFlowTests: FlowTestCase {
     // MARK: Summaries
 
     /// The root's Summaries row names the first ready model (this iPhone's Apple model); its page has the switch, on by
-    /// default, which switches (and the row then reads Off), the Models row naming the same model, Summary instructions
+    /// default, which switches (and the row then reads Off), the inline list with that model as its one row, Summary instructions
     /// reading Default, and, while the list holds only Apple’s model, the footnote saying nothing is sent anywhere.
     @MainActor func testSummariesSwitchAndFootnote() {
         let app = launchSettings()
@@ -174,7 +174,9 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.label(auto, contains: "Summarise recordings automatically")
         Wait.switchState(auto, on: true)
         XCTAssertTrue(auto.toggleControl.isEnabled)
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple’s model on this iPhone")
+        // The list is inline on the page (board S-iPhone-Summaries): this iPhone's Apple model is its one row.
+        Wait.label(app.scrollTo(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
+        Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on this iPhone")
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "nothing is sent anywhere to make them")
         let again = app.scrollTo(AX.Summaries.auto, up: false)
@@ -221,7 +223,8 @@ final class SettingsFlowTests: FlowTestCase {
         app.portBOpenSettingsRow("summaries")
         let auto = app.waitFor(AX.Summaries.auto)
         Wait.check(auto, "the switch is disabled") { !$0.toggleControl.isEnabled }
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "No model ready")
+        app.scrollTo(AX.Summaries.emptyList)
+        XCTAssertFalse(app.element(AX.Summaries.modelRow(0)).exists, "No row of this iPhone")
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can't run Apple's on-device model.")
     }
 

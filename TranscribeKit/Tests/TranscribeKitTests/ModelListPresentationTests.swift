@@ -280,6 +280,18 @@ struct ModelListPresentationTests {
         #expect(ModelListPresentation.moveTarget(from: [5], to: 0, count: 4) == nil)
     }
 
+    /// The Summaries page's handle dropped on a row: the dragged row takes the target's place, up or down; dropping it
+    /// on itself, an unknown id or a place past the list moves nothing.
+    @Test func aHandleDroppedOnARowTakesItsPlace() {
+        let ids = ["a", "b", "c", "d"]
+        #expect(ModelListPresentation.dropTarget(dragged: "b", onto: 0, ids: ids).map { [$0.row, $0.place] } == [1, 0])
+        #expect(ModelListPresentation.dropTarget(dragged: "a", onto: 3, ids: ids).map { [$0.row, $0.place] } == [0, 3])
+        #expect(ModelListPresentation.dropTarget(dragged: "c", onto: 2, ids: ids) == nil)
+        #expect(ModelListPresentation.dropTarget(dragged: "x", onto: 0, ids: ids) == nil)
+        #expect(ModelListPresentation.dropTarget(dragged: "a", onto: 4, ids: ids) == nil)
+        #expect(ModelListPresentation.dropTarget(dragged: "a", onto: -1, ids: ids) == nil)
+    }
+
     // MARK: The wait field and the instructions editor
 
     /// The custom field takes 1 to 1,440: "Use the next one" is how not to wait, so 0 shows the hint.
