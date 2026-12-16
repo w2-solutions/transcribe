@@ -20,6 +20,8 @@ struct AppearanceSettingsRow: View {
             SettingsListRow("Appearance", value: settings.appearance.title, accessory: .menu)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Appearance")
+        .accessibilityValue(settings.appearance.title)
         .accessibilityIdentifier(AX.Settings.appearanceRow)
     }
 }
@@ -39,6 +41,8 @@ struct TagIconsSettingsRow: View {
             SettingsListRow("Tag icons", value: settings.tagIconStyle.title, accessory: .menu)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Tag icons")
+        .accessibilityValue(settings.tagIconStyle.title)
         .accessibilityIdentifier(AX.Settings.tagIconsRow)
     }
 }

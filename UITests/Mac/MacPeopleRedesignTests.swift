@@ -20,14 +20,14 @@ final class MacPeopleRedesignTests: FlowTestCase {
         Wait.value(app.waitFor(AX.People.unnamedRow(0)), equals: "Priya?")
         Wait.value(app.waitFor(AX.People.unnamedRow(1)), equals: "Speaker 4")
         Wait.value(app.waitFor(AX.People.unnamedRow(2)), equals: "Speaker 3")
-        Wait.label(app.waitFor(AX.People.unnamedRow(0)), contains: "Today · 27 min recording")
+        Wait.check(app.waitFor(AX.People.unnamedRow(0)), "the spoken label") { $0.label.contains("Today · 27 min recording") }
         XCTAssertFalse(app.element(AX.People.unnamedShowAll).exists, "Three voices need no Show all")
 
         Wait.value(app.waitFor(AX.People.voices), equals: "Voices")
         Wait.value(app.waitFor(AX.People.voice(0)), equals: "Liam")
-        Wait.label(app.waitFor(AX.People.voice(0)), contains: "you")
+        Wait.check(app.waitFor(AX.People.voice(0)), "the spoken label") { $0.label.contains("you") }
         Wait.value(app.waitFor(AX.People.voice(1)), equals: "Karan")
-        Wait.label(app.waitFor(AX.People.voice(3)), contains: "Needs a new sample on this Mac")
+        Wait.check(app.waitFor(AX.People.voice(3)), "the spoken label") { $0.label.contains("Needs a new sample on this Mac") }
         Wait.value(app.waitFor(AX.People.sharingWith(0)), equals: "Dana")
 
         app.waitFor(AX.People.macDetailEmpty)

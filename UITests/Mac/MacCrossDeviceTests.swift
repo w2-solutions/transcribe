@@ -35,12 +35,14 @@ final class MacCrossDeviceTests: FlowTestCase {
         // The line says why it asks: Karan was named on the iPhone.
         Wait.label(app.waitFor(AX.Transcript.askDetail), contains: "iPhone")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
+        // The people chips (redesign: `transcript.chip.<i>`, in order of first speaking; label "Liam, recognised
+        // automatically", "Karan?, suggested").
+        Wait.label(app.element(AX.Transcript.chip(0)), contains: "Liam")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Karan?")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan?")
+        Wait.label(app.element(AX.Transcript.chip(1)), contains: "Karan?")
 
         // The name sheet says the same: Karan was named on the iPhone.
-        app.element(AX.Transcript.speaker(2)).click()
+        app.element(AX.Transcript.chip(1)).click()
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.askPrompt), contains: "Karan was named on your iPhone")
         app.element(AX.NameSpeaker.closeButton).click()
@@ -50,12 +52,12 @@ final class MacCrossDeviceTests: FlowTestCase {
         app.element(AX.Transcript.askYes).click()
         app.waitForGone(AX.Transcript.askBanner)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
+        Wait.label(app.element(AX.Transcript.chip(1)), equals: "Karan")
 
         // Second Mac recording: Karan is now auto-labelled, with nothing to confirm and no banner about it.
         record(app, rows: 5)
-        Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 15), equals: "Liam")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
+        Wait.label(app.waitFor(AX.Transcript.chip(0), timeout: 15), contains: "Liam")
+        Wait.label(app.element(AX.Transcript.chip(1)), equals: "Karan, recognised automatically")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "Karan is no longer asked about")

@@ -76,6 +76,8 @@ struct MacTimelineRow: View {
         .fixedSize(horizontal: false, vertical: true)
         .contentShape(Rectangle())
         .onTapGesture(perform: onOpen)
+        // macOS publishes no value for a role-less container: the tests read the kind from `home.row.<i>.state`.
+        .macStateProbe(AX.Home.row(index) + ".state", value: row.kind)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(row.accessibilitySummary(tagNames: tagNames, sharedWith: sharedWith))
         .accessibilityValue(row.kind)

@@ -27,8 +27,8 @@ final class MacHomeRedesignTests: FlowTestCase {
         }
         Wait.value(app.element(AX.Home.section(0)), equals: "Today")
         Wait.label(app.element(AX.Home.rowTitle(0)), equals: "Physio appointment")
-        Wait.value(app.element(AX.Home.row(0)), equals: "recording")
-        Wait.value(app.element(AX.Home.row(1)), equals: "shared")
+        Wait.value(app.macState(AX.Home.row(0)), equals: "recording")
+        Wait.value(app.macState(AX.Home.row(1)), equals: "shared")
         Wait.value(app.element(AX.Home.section(1)), equals: "Yesterday")
         // Nothing selected yet: the pane says so.
         app.waitFor(AX.MacHome.detailEmpty)
@@ -56,7 +56,7 @@ final class MacHomeRedesignTests: FlowTestCase {
         app.waitForGone(AX.Home.row(2))
         XCTAssertFalse(app.element(AX.Home.rowSpace(0)).exists, "a space's own rows do not name it")
         app.element(AX.Spaces.switcherAll).click()
-        Wait.value(app.element(AX.Home.row(1)), equals: "shared")
+        Wait.value(app.macState(AX.Home.row(1)), equals: "shared")
     }
 
     /// A row dragged onto a space's name in the switcher is filed there by hand (tranche 3c): "Physio appointment"
@@ -65,7 +65,9 @@ final class MacHomeRedesignTests: FlowTestCase {
         let app = launch()
         Wait.label(app.element(AX.Home.rowTitle(0)), equals: "Physio appointment")
         let work = app.waitFor(AX.Spaces.switcherItem("work"))
-        app.waitFor(AX.Home.row(0)).press(forDuration: 0.6, thenDragTo: work)
+        // Slowly, with a hold over the name: a quick drag ends before SwiftUI's drop target reports the drag as over it.
+        app.waitFor(AX.Home.rowTitle(0)).press(forDuration: 0.8, thenDragTo: work, withVelocity: .slow,
+                                               thenHoldForDuration: 0.8)
         work.click()
         Wait.label(app.element(AX.Home.rowTitle(0)), equals: "Physio appointment")
         Wait.value(app.element(AX.Home.section(0)), equals: "Today")
@@ -80,7 +82,7 @@ final class MacHomeRedesignTests: FlowTestCase {
         let app = launch()
         app.waitFor(AX.Home.groupByOption("week")).click()
         Wait.value(app.element(AX.Home.section(0)), equals: "This week")
-        Wait.value(app.element(AX.Home.groupBy), equals: "week")
+        Wait.value(app.macState(AX.Home.groupBy), equals: "week")
         app.waitFor(AX.Home.groupByOption("day")).click()
         Wait.value(app.element(AX.Home.section(0)), equals: "Today")
     }
@@ -90,11 +92,11 @@ final class MacHomeRedesignTests: FlowTestCase {
         let app = launch()
         app.waitFor(AX.MacHome.menu("whose")).click()
         app.chooseMenuItem("Shared with me", id: AX.MacHome.menuItem("whose", "shared"))
-        Wait.value(app.element(AX.Home.row(0)), equals: "shared")
+        Wait.value(app.macState(AX.Home.row(0)), equals: "shared")
         app.waitForGone(AX.Home.row(1))
         Wait.value(app.element(AX.MacHome.menu("whose")), equals: "Shared with me")
         app.waitFor(AX.MacHome.searchClear).click()
-        Wait.value(app.element(AX.Home.row(0)), equals: "recording")
+        Wait.value(app.macState(AX.Home.row(0)), equals: "recording")
     }
 
     /// Words that find nothing name what was searched.
@@ -103,7 +105,7 @@ final class MacHomeRedesignTests: FlowTestCase {
         let field = app.waitFor(AX.MacHome.search)
         field.click()
         field.typeText("zebra crossing")
-        Wait.value(app.element(AX.MacHome.timelineEmpty), equals: "noResults", timeout: 10)
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "noResults", timeout: 10)
     }
 
     /// Recordings | People: People shows the Mac's People, Recordings brings the timeline back.
