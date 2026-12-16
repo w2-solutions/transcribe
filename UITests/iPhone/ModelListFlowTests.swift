@@ -1,6 +1,8 @@
 import XCTest
 
-/// Settings → Summaries on the iPhone: the Models page and the Summary instructions page (`model-providers.md` §8;
+/// Settings → Summaries on the iPhone (the Settings tab's Summaries row, then its page; the redesign of 2026-12-16 moved
+/// the Models and Summary instructions rows from the old root onto that page): the Models page and the Summary
+/// instructions page (`model-providers.md` §8;
 /// written and compiled in M5, never run without Liam's OK). The fake iCloud's `modelsAcrossDevices` scenario puts
 /// three other devices in the list: the list at rev 3 is qwen3:14b on the MacBook Pro, then Apple's model there, on the
 /// other iPhone (Apple Intelligence off) and on the Mac (an older version, seen yesterday), and this iPhone's Apple
@@ -17,8 +19,9 @@ final class ModelListFlowTests: FlowTestCase {
 
     @MainActor private func launchSettings(seed: String = "library", sync: String? = "modelsAcrossDevices")
         -> XCUIApplication {
-        let app = UITestApp.launch(seed: seed, route: "settings", sync: sync)
-        app.waitFor(AX.Settings.screen, timeout: 20)
+        let app = UITestApp.launch(seed: seed, sync: sync)
+        app.portAWaitForHome()
+        app.portAOpenSettingsPage("summaries")
         return app
     }
 
@@ -33,7 +36,7 @@ final class ModelListFlowTests: FlowTestCase {
         return byTitle
     }
 
-    /// Opens the Models page from the root's Models row, and waits until the list can be edited (D3a: with sync on,
+    /// Opens the Models page from the Summaries page's Models row, and waits until the list can be edited (D3a: with sync on,
     /// once the account's list is known).
     @MainActor private func openModels(_ app: XCUIApplication, editable: Bool = true) {
         app.scrollTo(AX.Summaries.model).press()
@@ -41,7 +44,7 @@ final class ModelListFlowTests: FlowTestCase {
         if editable { Wait.enabled(app.waitFor(AX.Summaries.addModel), true, timeout: 20) }
     }
 
-    /// The root's Models row names the first ready model anywhere; the page lists every device's rows in the list's
+    /// The Summaries page's Models row names the first ready model anywhere; the page lists every device's rows in the list's
     /// order, with their devices and statuses and the reorder handles (no Edit needed), the notes (no server note on the
     /// iPhone) and "When a model isn't ready" (Use the next one).
     @MainActor func testTheModelsRowOpensTheListOfEveryDevice() {
@@ -66,7 +69,7 @@ final class ModelListFlowTests: FlowTestCase {
     }
 
     /// The reorder handles show as soon as the page opens; dragging the second row above the first moves it to the top
-    /// in one edit, and the root's Models row follows.
+    /// in one edit, and the Summaries page's Models row follows.
     @MainActor func testDragARowToTheTop() {
         let app = launchSettings()
         openModels(app)
@@ -138,7 +141,7 @@ final class ModelListFlowTests: FlowTestCase {
     /// The wait's footnote while summaries don't wait.
     static let waitNow = "Summaries are made straight away by the first model in your list that's ready."
 
-    /// Summary instructions: the root's row reads Custom; its page starts with the custom text and Save disabled;
+    /// Summary instructions: the Summaries page's row reads Custom; its page starts with the custom text and Save disabled;
     /// Reset to default fills in the default, Save stores it and goes back, and the row reads Default.
     @MainActor func testInstructionsResetAndSave() {
         let app = launchSettings()
