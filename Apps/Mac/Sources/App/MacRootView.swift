@@ -33,10 +33,10 @@ struct MacRootView: View {
 
     private struct MacAlert: Identifiable { let id = UUID(); let title: String; let message: String }
 
-    var body: some View {
+    /// The window's content: the redesign's home, or the three columns. A property of its own, so `body`'s long
+    /// modifier chain type-checks against one opaque type.
+    @ViewBuilder private var mainContent: some View {
         @Bindable var router = router
-        @Bindable var starter = starter
-        @Bindable var selection = selection
         // The redesign of 2026-12-16 (`-newHome` or the Debug setting, Debug builds only; `redesign-skeleton.md`)
         // shows its home in the same window, under the same menus, sheets and commands.
         Group {
@@ -67,6 +67,13 @@ struct MacRootView: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        @Bindable var router = router
+        @Bindable var starter = starter
+        @Bindable var selection = selection
+        mainContent
         // The window's title is the detail's (redesign §3.1): the transcript's title and its date and length, or
         // "Transcribe" with nothing selected. A title set inside the detail column never reaches the window, so the
         // transcript hands it up as a preference and the split view sets it.

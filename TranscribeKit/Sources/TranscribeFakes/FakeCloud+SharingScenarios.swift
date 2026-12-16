@@ -206,7 +206,7 @@ public extension FakeCloud {
 
     // MARK: Building blocks
 
-    static func shareZone(incarnation: Int, now: Date, url: Int,
+    internal static func shareZone(incarnation: Int, now: Date, url: Int,
                                   participants: [String: FakeShareParticipant]) -> FakeShareZone {
         var zone = FakeShareZone(incarnation: incarnation, created: now)
         let link = URL(string: ShareInvitation.linkPrefix + String(format: "0fake%06d", url))!
@@ -215,7 +215,7 @@ public extension FakeCloud {
         return zone
     }
 
-    static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
+    internal static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
         var feed = SharedFeed()
         for zone in zones {
             feed.seq += 1
