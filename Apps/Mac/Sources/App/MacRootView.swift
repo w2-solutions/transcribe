@@ -37,26 +37,34 @@ struct MacRootView: View {
         @Bindable var router = router
         @Bindable var starter = starter
         @Bindable var selection = selection
-        NavigationSplitView(columnVisibility: $columns) {
-            MacSidebar()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
-        } content: {
-            contentColumn
-                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
-                // The record control floats at the bottom centre of the list column (round 2, D6: the Voice Memos
-                // place, and the iPhone's), so it stays with the sidebar collapsed; while recording the live strip
-                // takes its place. A bar, not an overlay: the list's content is inset and its last row never hides
-                // behind it. The detail column owns the toolbar's items (Share, ⋯, Copy).
-                .safeAreaBar(edge: .bottom, spacing: 0) {
-                    MacRecordDock(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
+        // The redesign of 2026-12-16 (`-newHome` or the Debug setting, Debug builds only; `redesign-skeleton.md`)
+        // shows its home in the same window, under the same menus, sheets and commands.
+        Group {
+            if env.usesNewHome {
+                MacHomeView()
+            } else {
+                NavigationSplitView(columnVisibility: $columns) {
+                    MacSidebar()
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
+                } content: {
+                    contentColumn
+                        .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
+                        // The record control floats at the bottom centre of the list column (round 2, D6: the Voice Memos
+                        // place, and the iPhone's), so it stays with the sidebar collapsed; while recording the live strip
+                        // takes its place. A bar, not an overlay: the list's content is inset and its last row never hides
+                        // behind it. The detail column owns the toolbar's items (Share, ⋯, Copy).
+                        .safeAreaBar(edge: .bottom, spacing: 0) {
+                            MacRecordDock(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
+                        }
+                        // The list column's toolbar is empty now, but it must still claim its width: without an item of its
+                        // own, the detail column's leading items (the transcript's title) slide over the list column.
+                        .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }
+                } detail: {
+                    NavigationStack(path: $router.path) {
+                        detailRoot
+                            .navigationDestination(for: Route.self) { route in destination(route) }
+                    }
                 }
-                // The list column's toolbar is empty now, but it must still claim its width: without an item of its
-                // own, the detail column's leading items (the transcript's title) slide over the list column.
-                .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }
-        } detail: {
-            NavigationStack(path: $router.path) {
-                detailRoot
-                    .navigationDestination(for: Route.self) { route in destination(route) }
             }
         }
         // The window's title is the detail's (redesign §3.1): the transcript's title and its date and length, or
@@ -412,6 +420,10 @@ struct MacRootView: View {
         // The person detail lives in the Settings window's Sharing tab, and Shared with me is a sidebar section:
         // `absorb` turns these pushes into them.
         case .sharePerson, .sharedWithMe, .sharedRecording: EmptyView()
+        // The redesign's pages (only the new home pushes them; `redesign-skeleton.md`).
+        case .person(let id): PersonView(profileID: id)
+        case .space(let id): SpaceDetailView(spaceID: id)
+        case .manageSpaces: ManageSpacesView()
         }
     }
 

@@ -6,25 +6,22 @@ import TranscribeKit
 struct RootView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var router = Router()
-    var body: some View {
-        NavigationStack(path: $router.path) {
-            LibraryView()
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .transcript(let id): TranscriptView(recordingID: id)
-                    case .voices: VoicesView()
-                    case .voice(let id): VoiceDetailView(profileID: id)
-                    case .settings: SettingsView()
-                    case .settingsPage(let page): SettingsPageView(page: page)
-                    case .modelSettings: ModelSettingsView()
-                    case .language: LanguagePickerView()
-                    case .attributions: AttributionsView()
-                    case .sharePerson(let id): SharePersonDetailView(personID: id)
-                    case .sharedWithMe: SharedWithMeView()
-                    case .sharedRecording(let key): SharedTranscriptView(copyKey: key)
-                    }
-                }
+
+    /// The Library (the default), or the redesign's tab bar with `-newHome` or the Debug setting
+    /// (`AppEnvironment.usesNewHome`, `redesign-skeleton.md`).
+    @ViewBuilder private var root: some View {
+        if env.usesNewHome {
+            TabShell()
+        } else {
+            NavigationStack(path: $router.path) {
+                LibraryView()
+                    .navigationDestination(for: Route.self) { route in PhoneRouteDestination(route: route) }
+            }
         }
+    }
+
+    var body: some View {
+        root
         .presentRecording(isPresented: $router.isRecordingPresented) { RecordingView() }
         .sheet(item: $router.sheet) { sheet in
             switch sheet { case .nameSpeaker(let ctx): NameSpeakerSheet(context: ctx).id(ctx.id) }
@@ -70,6 +67,30 @@ struct RootView: View {
                     LaunchRouting.apply(await LaunchRouting.resolve(route, env: env), router: router, env: env)
                 }
             }
+        }
+    }
+}
+
+/// Where each `Route` goes on the iPhone, for the Library's stack and the tab bar's (`TabShell`).
+struct PhoneRouteDestination: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .transcript(let id): TranscriptView(recordingID: id)
+        case .voices: VoicesView()
+        case .voice(let id): VoiceDetailView(profileID: id)
+        case .settings: SettingsRootView()
+        case .settingsPage(let page): SettingsPageView(page: page)
+        case .modelSettings: ModelSettingsView()
+        case .language: LanguagePickerView()
+        case .attributions: AttributionsView()
+        case .sharePerson(let id): SharePersonDetailView(personID: id)
+        case .sharedWithMe: SharedWithMeView()
+        case .sharedRecording(let key): SharedTranscriptView(copyKey: key)
+        case .person(let id): PersonView(profileID: id)
+        case .space(let id): SpaceDetailView(spaceID: id)
+        case .manageSpaces: ManageSpacesView()
         }
     }
 }

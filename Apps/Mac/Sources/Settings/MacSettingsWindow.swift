@@ -198,6 +198,9 @@ struct MacSettingsWindow: View {
         case .sharedRecording(let key):
             MacRootView.showShared(copyKey: key, ownerKey: nil, selection: selection, env: env)
             opener.showApp()
+        // The redesign's pages belong to the main window's new home (`redesign-skeleton.md`).
+        case .person, .space, .manageSpaces:
+            opener.showApp()
         }
     }
 }

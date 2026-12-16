@@ -1,0 +1,100 @@
+---
+paths:
+  - "Apps/iPhone/Sources/App/TabShell.swift"
+  - "Apps/iPhone/Sources/App/RootView.swift"
+  - "Apps/iPhone/Sources/Settings/SettingsRootView.swift"
+  - "Apps/Shared/Sources/Home/**"
+  - "Apps/Shared/Sources/People/**"
+  - "Apps/Shared/Sources/Spaces/**"
+  - "Apps/Shared/Sources/Search/SearchTabView.swift"
+  - "Apps/Shared/AccessibilityIDs/**"
+  - "Apps/Mac/Sources/Home/**"
+  - "Apps/Mac/Sources/People/**"
+  - "Apps/Mac/Sources/Settings/MacSettingsSidebarWindow.swift"
+  - "Apps/Mac/Sources/App/MacRootView.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/Timeline.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/NowCard.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/Spaces.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/SpaceFiling.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/SearchWhose.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/PeopleListModel.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/RowAsk.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/ShareSheetModel.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/Settings*.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Store/LibraryStore+Spaces.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Store/LibraryStore+Discard.swift"
+  - "TranscribeKit/Sources/TranscribeDesign/Components/**"
+---
+
+# Redesign skeleton (workstream 0.3, 2026-12-16)
+
+The compiling skeleton of the redesign of 2026-12-16 (boards and tranches in the project's `redesign/` files; feature
+rules in `home-timeline.md`, `spaces.md`, `people.md`, `settings-redesign.md`, `transcript-redesign.md`,
+`contact-sharing.md`, `schema-v11.md`). It fixes the names every tranche codes against. Names and signatures below are
+final: change one only through the lead. Every stub says `SKELETON (workstream 0.3 …)` in its doc comment; the owner
+replaces the body and that line.
+
+## The new home flag
+
+- `-newHome` (`LaunchConfig.argNewHome`, `LaunchConfig.newHome`), off in both schemes (`project.yml`), or the Debug
+  setting "Use new home" (`AppSettings.useNewHome`, key `debug.useNewHome`; a bar at the bottom of the iPhone's
+  Settings in Debug builds, not in UI-test runs, `AX.Settings.useNewHome`).
+- `AppEnvironment.usesNewHome` (`Apps/Shared/Sources/Home/NewHome.swift`) is the one switch: Debug builds only, always
+  false in Release. With it off every screen is as before (iPhone: the Library's stack; Mac: the three columns).
+- On: the iPhone root is `TabShell`; the Mac's main window shows `MacHomeView` in place of the split view, under
+  `MacRootView`'s own menus, sheets and commands.
+- UI tests of the new screens launch with `-newHome`; UI-test runs use a fresh defaults suite, so the Debug setting
+  never leaks into them.
+- The swap (tranche 3.1, lead) makes the new root the only one and removes the flag.
+
+## Stubs and their owners
+
+Kit logic (TranscribeKit, tranche 1; each has a minimal test file of the same name plus `Tests` that the owner fills):
+
+| Stub | Owner |
+|---|---|
+| `Features/Timeline.swift`: `TimelineGrouping`, `WhoseFilter`, `TimelineScope`, `TimelineRecording`, `TimelineItem`, `TimelineRow`, `TimelineSection`, `TimelineModel.items(own:shared:scope:whose:)`, `.sections(_:grouping:scope:spaceNames:now:calendar:locale:)` | 1.1 |
+| `Features/NowCard.swift`: `NowCardState`, `NowCardNotice`, `NowCard`, `NowCard.Input`, `NowCard.resolve(_:)`, `NowCardState.resolve(_:)` | 1.2 |
+| `Features/Spaces.swift` (`SpaceItem`, `SpaceCounts`, `Spaces`), `Store/LibraryStore+Spaces.swift`, the Spaces requirements of `LibraryStoring` (`createSpace`, `renameSpace`, `reorderSpaces`, `deleteSpace`, `setSpace(_:for:byHand:)`, `setPeople(_:inSpace:)`, `setRules(_:forSpace:)`, `spaces()`, `spaceCounts()`, `noSpaceCount()`; `moveRecording(_:toSpace:)` is an extension helper) | 1.3 |
+| `Features/SpaceFiling.swift`: `SpaceFiling.decide(_:)`, `.space(for:)` | 1.4 |
+| `Features/SearchWhose.swift`: `SearchWhose` (= `WhoseFilter`), `SearchSpaces.matches(spaceID:isShared:selected:)` | 1.5 |
+| `Store/LibraryStore+Discard.swift` (`DiscardedVoice`, `discardSpeaker`, `undoDiscardSpeaker`), `Features/PeopleListModel.swift`, `Features/RowAsk.swift` | 1.6 |
+| `Features/ShareSheetModel.swift`: `SharePairing`, `ShareSheetModel` | 1.7 |
+| `Features/SettingsOverview.swift` (`SettingsArea`, `SettingsOverviewRow`, `SettingsOverview.rows(_:)`), `Features/SettingsPanes.swift` (`MacSettingsPane`, `SettingsPanes.groups`) | 1.9 |
+| `TranscribeDesign/Components/`: `SpaceSwitcher`, `NowCardShell`, `TimelineRail` (the row's gutter; not `TimelineRow`, which is the kit's row model), `PeopleStack`, `RecordingDarkPalette`, `SettingsStateRow`, `LevelSegmentedControl`, `MoreText` | 1.10 |
+
+Store stubs throw `StoreError.notImplemented` (or return empty) until their owner fills them. Store work stays inside the
+rules of `schema-v11.md`; nothing here changes the schema, sync or CloudKit.
+
+App screens (tranche 2; each sets its top-level `accessibilityIdentifier`):
+
+| Stub | Owner |
+|---|---|
+| `Apps/iPhone/Sources/App/TabShell.swift` (`TabShell`; only the selected tab's stack follows `Router.path`, cleared on a tab change), `Home/HomeView.swift`, `Home/TimelineRowView.swift` (`init(row:index:)`), `Home/SpaceSwitcherView.swift` (`init(showsNewButton:onNew:)`), `Home/NewHome.swift` | 2.1 |
+| `Home/NowCardView.swift` (`init(card:)`) | 2.2 |
+| `Search/SearchTabView.swift` | 2.3 |
+| `People/PeopleView.swift`, `People/PersonView.swift` (`init(profileID:)`) | 2.4 |
+| `Spaces/ManageSpacesView.swift`, `Spaces/SpaceDetailView.swift` (`init(spaceID:)`) | 2.9 |
+| `Apps/iPhone/Sources/Settings/SettingsRootView.swift` (today's `SettingsView` plus the Debug bar; `AX.Settings.root` is for the new root) | 2.10 |
+| `Apps/Mac/Sources/Settings/MacSettingsSidebarWindow.swift` (no scene shows it until the swap) | 2.11 |
+| `Apps/Mac/Sources/Home/MacHomeView.swift` | 2.12 |
+| `Apps/Mac/Sources/People/MacPeopleView.swift` | 2.13 |
+
+Routes: `Route.person(UUID)`, `.space(UUID)` and `.manageSpaces` (`Router.swift`). The iPhone's stacks go through
+`PhoneRouteDestination` (`RootView.swift`); the Mac's `MacRootView.destination` shows the same views and
+`MacSettingsWindow.absorb` brings the main window forward for them. `Router.dropGone` drops a `.person` whose profile
+went.
+
+Test ids: one file per feature in `Apps/Shared/AccessibilityIDs/` (`extension AX`: `AX+Home`, `AX+Search`, `AX+Spaces`,
+`AX+People`, `AX+NameSpeaker`, `AX+Settings`, `AX+Transcript`, `AX+Recording`, `AX+Sharing`), compiled into both apps
+and both UI test targets (`project.yml`). Add new ids to the feature's file, never to `AccessibilityID.swift`.
+
+Seeds: `SeedName.canvas` (the boards' library, `Seeds+Canvas.swift`) and `FakeSharingScenario.canvas`. The canvas
+seed writes about 2.7 h of synthetic audio (about 300 MB) each time it is applied.
+
+## Left for later (lead)
+
+- `Composition.swift` and `AppEnvironment` are unchanged: the timeline's data source (the library and `Sharing.store`
+  together) is wired in tranche 2 (TODO(tranche 2)).
+- `TabShell`'s per-tab navigation (each tab keeping its own path) is tranche 2.1's.
+- Contacts test ids (`AX+Contacts`) come with release 2 (tranche 4).

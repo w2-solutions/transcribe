@@ -23,6 +23,13 @@ enum Route: Hashable {
     /// A copy shared with this account, by its key (`SharedCopy.key`): pushed over Shared with me on the iPhone; the
     /// Mac selects its sender and it.
     case sharedRecording(String)
+    /// The redesign's person page (`PersonView`, `people.md`), by voice profile id. The Mac shows it in its People
+    /// section (`MacPeopleView`).
+    case person(UUID)
+    /// A space's page (`SpaceDetailView`, `spaces.md`), by its `Folder` id.
+    case space(UUID)
+    /// Manage Spaces (`ManageSpacesView`, `spaces.md`).
+    case manageSpaces
 }
 
 struct NameSpeakerContext: Hashable, Identifiable {
@@ -96,7 +103,7 @@ final class Router {
         let pruned = GoneModels.prune(path) { route in
             switch route {
             case .transcript(let id): recordings.contains(id)
-            case .voice(let id): profiles.contains(id)
+            case .voice(let id), .person(let id): profiles.contains(id)
             default: false
             }
         }
