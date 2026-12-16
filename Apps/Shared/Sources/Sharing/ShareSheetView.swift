@@ -42,6 +42,8 @@ struct ShareSheetView: View {
     @State private var asking: ShareLevelPrompt?
     @State private var errorText: String?
     @State private var detent: PresentationDetent = .large
+    /// Invite (release 2, tranche 4.3), pushed over the sheet's content while set (`presentInvite`).
+    @State private var inviting: InviteContactRequest?
 
     init(request: ShareRequest, onOpenICloud: (() -> Void)? = nil, onShared: ((String) -> Void)? = nil) {
         self.request = request
@@ -69,6 +71,10 @@ struct ShareSheetView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         }
         .screenBackground()
+        .inviteContact($inviting) { toast in
+            dismiss()
+            onShared?(toast)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Share.sheet)
         .sheetSizing(minWidth: 440, minHeight: 540)
@@ -248,7 +254,7 @@ struct ShareSheetView: View {
         }
         let next = ShareSheetModel.make(index: index, target: current.target, title: current.title,
                                         spaceID: spaceID, spaceName: spaceName, facts: facts, speakers: speakers,
-                                        contactInvites: false, canEdit: syncOn)
+                                        contactInvites: ContactInvitesRelease.isOn, canEdit: syncOn)
         model = next
         built = next
     }
@@ -345,9 +351,37 @@ struct ShareSheetView: View {
         router.path.append(.settingsPage(.sharing))
     }
 
-    /// Release 2 (tranche 4.3, iPhone): Invite… on a speaker pushes `InviteContactView` for that voice. Never reached in
-    /// release 1: "In this recording" shows only with `contactInvites`, which is false.
-    private func inviteSpeaker(_ speaker: ShareSheetModel.Speaker) {}
+    /// Release 2 (tranche 4.3, iPhone): Invite… on a speaker opens Invite for that voice once its contact is known
+    /// (`presentInvite`). Reaching the contact (the voice's linked contact, else Apple's picker) is the Contacts
+    /// tranche's (4.1); in UI-test runs `TRANSCRIBE_INVITE_CONTACT` stands in for the picked contact. Never reached in
+    /// release 1: "In this recording" shows only with `contactInvites` (`ContactInvitesRelease`).
+    private func inviteSpeaker(_ speaker: ShareSheetModel.Speaker) {
+        #if DEBUG
+        if let picked = InviteContactTestHook.contact() {
+            presentInvite(picked.recipient, more: picked.more, subtitle: picked.subtitle,
+                          voiceProfileID: speaker.voiceProfileID)
+        }
+        #endif
+    }
+
+    /// Opens Invite (tranche 4.3) over the sheet for a contact, sharing this sheet's target at its level: from a
+    /// speaker's Invite… (with the voice) or Add from Contacts… (no voice unless the contact is already linked to one).
+    /// `more` holds the contact's labelled addresses beyond `recipient`'s phone and email; `subtitle` "Site lead ·
+    /// Northside Build".
+    func presentInvite(_ recipient: InviteRecipient, more: [InviteAddressOption] = [], subtitle: String? = nil,
+                       givenName: String? = nil, voiceProfileID: UUID? = nil) {
+        guard !isWorking else { return }
+        var voice: InviteVoice?
+        if let id = voiceProfileID, let profile = profiles.first(where: { $0.id == id }) {
+            let recordings = Set(profile.speakers.compactMap { $0.recording?.id }).count
+            voice = InviteVoice(id: id, name: profile.name, slot: profile.colourSlot, recordings: recordings)
+        }
+        detent = .large
+        errorText = nil
+        inviting = InviteContactRequest(recipient: recipient, more: more, subtitle: subtitle, givenName: givenName,
+                                        voice: voice, target: current.target, targetTitle: current.title,
+                                        level: model?.level)
+    }
 
     /// Release 2 (tranche 4.1, iPhone): Apple's contact picker, then Invite. Never reached in release 1.
     private func addFromContacts() {}

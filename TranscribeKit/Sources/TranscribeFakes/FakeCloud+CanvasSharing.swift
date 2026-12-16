@@ -10,6 +10,11 @@ public extension FakeCloud {
     /// deck" (today 11:05 am, 18 min, transcript and summary) with this account, accepted before, so it shows on the
     /// timeline under All, marked From Sam. Dana has nothing shared, so she has no zone. The people and rules are the
     /// seed's (`SeedBuilder.canvasSharingRows`); this adds only what lives in iCloud and the sender row.
+    /// Karan's addresses in the invite UI test (`TRANSCRIBE_INVITE_CONTACT`), and the account his email finds.
+    static let canvasKaranPhone = "+61 412 555 018"
+    static let canvasKaranEmail = "karan@northside.build"
+    static let canvasKaranAccount = "karan-account"
+
     @MainActor static func canvasSharing(clock: AppClock) -> FakeSharingSetup {
         let account = uiTestAccount
         let now = clock.now
@@ -31,6 +36,9 @@ public extension FakeCloud {
         state.feeds[account] = feed([SharedZoneID(zoneName: samZone, ownerName: samAccount)])
         state.incarnation = 2
         state.urlCounter = 2
+        // Release 2's invite (`InviteContactTests`): Apple finds an Apple Account for Karan's work email only, so his
+        // mobile number reads "No Apple Account found" first.
+        state.appleAccounts[InviteAddress.email(canvasKaranEmail).lookupValue] = canvasKaranAccount
 
         let cloud = FakeCloud(accounts: [account: []], sharing: state)
         let sync = FakeSyncSetup(transport: FakeTransport(cloud: cloud, account: account), startsOn: true)

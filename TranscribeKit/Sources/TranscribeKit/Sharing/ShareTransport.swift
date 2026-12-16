@@ -390,6 +390,18 @@ public protocol ShareTransport: AnyObject, Sendable {
     /// `Library` zone itself is gone, so the sweep aborts.
     func personExists(_ id: UUID) async throws -> Bool
 
+    // MARK: Owner: inviting a contact by address (release 2, `contact-sharing.md` "Release 2: Invite a contact")
+
+    /// Whether Apple finds an Apple Account for `address` (`CKFetchShareParticipantsOperation` by email or phone). A
+    /// participant Apple returns with no iCloud account counts as none. Saves nothing.
+    func lookUpAppleAccount(_ address: InviteAddress) async throws -> Bool
+    /// Adds the Apple Account Apple finds for `address` to the zone's share, read-only, in one save
+    /// (`.ifServerRecordUnchanged`, one retry on a conflict). The share must exist (`ensureZoneShare`; `.notFound`
+    /// otherwise). One person per zone: pending participants of someone else are removed in the same save, an accepted
+    /// one is never replaced (`.alreadyAccepted`, nothing saved), and the same person already there saves nothing.
+    /// `.noAppleAccount` saves nothing. `publicPermission` is never changed. Never logs the address or the link.
+    func inviteParticipant(_ zoneName: String, address: InviteAddress) async throws -> ShareInviteResult
+
     // MARK: Owner: record-level audio shares (the `Audio` zone)
 
     /// The record-level shares `as.<id>` of the `Audio` zone changed or deleted since `token`, with their participants

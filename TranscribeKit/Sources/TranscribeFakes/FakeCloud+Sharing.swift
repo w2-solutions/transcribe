@@ -21,6 +21,8 @@ extension FakeCloud {
         // Record-level audio shares (`FakeCloud+AudioShares.swift`).
         case ensureAudioShare, setAudioParticipants, deleteAudioShare, fetchAudioShares, acceptAudioShare
         case leaveAudioShares
+        // Inviting a contact by address (`FakeCloud+Invites.swift`).
+        case lookUpAppleAccount, inviteParticipant
     }
 
     /// One participant of a fake share (the owner is implied).
@@ -615,6 +617,8 @@ struct FakeSharingState {
     var subscriptions: [String: Int] = [:]
     var missingOnce: Set<SharedZoneID> = []
     var hiddenListings: [SharedZoneID: Int] = [:]
+    /// Apple Accounts found by address (`InviteAddress.lookupValue` → account), for invites (`FakeCloud+Invites.swift`).
+    var appleAccounts: [String: String] = [:]
 }
 
 /// One account's shared-database feed: each zone's last change (or deletion) by sequence.
