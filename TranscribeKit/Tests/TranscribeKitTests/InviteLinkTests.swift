@@ -109,15 +109,14 @@ struct InviteLinkTests {
         #expect(LaunchConfig(arguments: ["-uiTesting"], environment: [LaunchConfig.envInviteLink: "yes"]).inviteLink == nil)
     }
 
-    /// Both apps' signed entitlements claim the invite page's domain for universal links; the no-team files never do
-    /// (macOS refuses to launch a locally signed app that claims a restricted entitlement, as with iCloud).
-    @Test func theSignedAppsClaimTheDomainAndTheLocalBuildsDoNot() throws {
+    /// Release 1 (0.10.0) ships without universal links: the App IDs have no Associated Domains capability yet, and a
+    /// signed build that claims it fails provisioning. Release 2 adds `applinks:w2solutions.ai` back to both signed files
+    /// (`contact-sharing-invite.md`) and turns this test round; the no-team files never claim it (macOS refuses to
+    /// launch a locally signed app that claims a restricted entitlement, as with iCloud).
+    @Test func noAppClaimsTheDomainUntilRelease2() throws {
         let key = "com.apple.developer.associated-domains"
-        for file in ["Apps/iPhone/Transcribe.entitlements", "Apps/Mac/TranscribeMac.entitlements"] {
-            let value = try BackgroundInferenceConfigTests.entitlements(file)[key] as? [String]
-            #expect(value == ["applinks:" + InviteLink.host], "\(file)")
-        }
-        for file in ["Apps/iPhone/Transcribe.local.entitlements", "Apps/Mac/TranscribeMac.local.entitlements"] {
+        for file in ["Apps/iPhone/Transcribe.entitlements", "Apps/Mac/TranscribeMac.entitlements",
+                     "Apps/iPhone/Transcribe.local.entitlements", "Apps/Mac/TranscribeMac.local.entitlements"] {
             #expect(try BackgroundInferenceConfigTests.entitlements(file)[key] == nil, "\(file)")
         }
     }
