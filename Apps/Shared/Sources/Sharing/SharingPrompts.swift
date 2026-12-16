@@ -7,9 +7,9 @@ import TranscribeKit
 /// Sharing's prompts at the app's root (`sharing-ui.md` "Removals that ask", "Recipient screens"), like
 /// `.syncPrompts()`:
 /// - removals the owner's coordinator holds (`HeldRemovalsPrompt`);
-/// - an invitation waiting in `ShareInviteInbox` (`AcceptShareSheet`, once the app has launched), one that could not
-///   be read ("Couldn't accept"), and after an accept the toast "Sam's recordings now show in Recordings." and
-///   `onAccepted` (each app goes to that sender);
+/// - an invitation waiting in `ShareInviteInbox` (`AcceptShareSheet`, once the app has launched), an invite link
+///   waiting there (read first, then the same sheet), one that could not be read ("Couldn't accept"), and after an
+///   accept the toast "Sam's recordings now show in Recordings." and `onAccepted` (each app goes to that sender);
 /// - shared copies that went (`Router.dropGoneShared`): their screens close; only a server signal that took a copy on
 ///   screen says why (`announceWithdrawal`, M25), and its audio stops.
 struct SharingPrompts: ViewModifier {
@@ -47,12 +47,34 @@ struct SharingPrompts: ViewModifier {
             }
             onAccepted(accepted)
         }
+        // An invite link the system opened Transcribe with (`ShareInviteInbox.receive(link:)`): read once launch has
+        // finished, then Accept asks as for any invitation, or "Couldn't accept" says why. A newer link restarts it.
+        .task(id: env.isLaunched && env.sharedWithMe != nil ? inbox.pendingLink?.id : nil) { await readPendingLink() }
         // Removals that came while no root was mounted (the Mac fetches with no window open) concern no screen.
         .onAppear { _ = env.sharedWithMe?.takeRemovals() }
         .onChange(of: env.sharedWithMe?.revision) { _, _ in
             guard let shared = env.sharedWithMe else { return }
             announceWithdrawal(shared)
             router.dropGoneShared(live: Set(shared.copies().map(\.key)))
+        }
+    }
+
+    /// Reads the waiting invite link's invitation (`SharedWithMeCoordinator.invitation(forLink:)`, as Paste Invite
+    /// Link… does; it accepts nothing and refuses the account's own share), then hands it to the inbox: Accept asks
+    /// first. A read cut short (a newer link, or the Mac's main window closed) leaves the link waiting for the next
+    /// root. Never logs the link.
+    private func readPendingLink() async {
+        let inbox = ShareInviteInbox.shared
+        guard env.isLaunched, let shared = env.sharedWithMe, let link = inbox.pendingLink else { return }
+        do {
+            let invitation = try await shared.invitation(forLink: link.shareURL.absoluteString)
+            guard !Task.isCancelled, inbox.pendingLink?.id == link.id else { return }
+            inbox.pendingLink = nil
+            inbox.receive(invitation)
+        } catch {
+            guard !Task.isCancelled, inbox.pendingLink?.id == link.id else { return }
+            inbox.pendingLink = nil
+            inbox.refuse((error as? ShareAcceptError) ?? .offline)
         }
     }
 

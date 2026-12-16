@@ -160,6 +160,11 @@ struct MacRootView: View {
             Self.showShared(copyKey: nil, ownerKey: accepted.ownerKey, selection: selection, env: env)
             opener.showApp()
         })
+        // A w2solutions.ai invite link (a universal link) opens Accept. `PushDelegate` gets it too when SwiftUI passes
+        // it on; the inbox takes one tap once (contact-sharing.md "Release 2: the link, the invite page and accepting").
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { _ = ShareInviteInbox.shared.receive(link: url) }
+        }
         // Always-on's toasts (saves from the menu bar while Transcribe is in front, Keep going's parts): Open selects
         // the saved recording. Quiet while the Now card's panel is open: it shows its own.
         .alwaysOnToast(isSuppressed: selection.alwaysOnPanelOpen, onOpen: { show(recording: $0) })

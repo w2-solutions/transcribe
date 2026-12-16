@@ -307,7 +307,9 @@ struct SharePersonDetailView: View {
                     inviteRow(owner, name: name, status: status, changedOutside: changedOutside)
                     if hasLink, let url = participants?.url {
                         Button {
-                            Pasteboard.copy(url.absoluteString)
+                            // The w2solutions.ai form (release 2): it installs Transcribe when it is missing,
+                            // else opens it at Accept; the iCloud link itself when it cannot be made.
+                            Pasteboard.copy((InviteLink.url(forShare: url) ?? url).absoluteString)
                             toast.show(SharingCopy.linkCopied, systemImage: "link", id: AX.Sharing.toast)
                         } label: {
                             SettingsListAction(title: SharingCopy.copyInviteLink)
