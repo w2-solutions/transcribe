@@ -51,11 +51,11 @@ import Testing
     }
 
     @Test func noteWording() {
-        #expect(UpdateCopy.note(for: .on) == "Transcribe asks w2solutions.ai whether a newer version exists: once a day if automatic checks are on, and whenever you choose Check for Updates. It sends no recordings, transcripts or names, only which version you have and what any web request carries, such as your Mac's internet address and language. Updates are large because the speech models are inside. One installs only when you choose, and only if it comes from W2 Solutions.")
+        #expect(UpdateCopy.note(for: .on) == "Transcribe asks w2solutions.ai whether a newer version exists: once a day if automatic checks are on, and whenever you choose Check for Updates. It sends no recordings, transcripts or names, only which version you have and what any web request carries, such as your Mac’s internet address and language. Updates are large because the speech models are inside. One installs only when you choose, and only if it comes from W2 Solutions.")
         #expect(UpdateCopy.note(for: .offDebugBuild) == "Updates are off in Debug builds.")
         #expect(UpdateCopy.note(for: .offTestRun) == "Updates are off while testing.")
         #expect(UpdateCopy.note(for: .offNotConfigured)
-                == "This copy of Transcribe can't check for updates. Download the latest version from w2solutions.ai/transcribe.")
+                == "This copy of Transcribe can’t check for updates. Download the latest version from w2solutions.ai/transcribe.")
         #expect(UpdateCopy.postponeTitle == "Update after this recording")
         #expect(UpdateCopy.postponeText == "Transcribe will install the update and reopen when you stop recording.")
     }
@@ -64,9 +64,9 @@ import Testing
         #expect(UpdateCopy.checkTitle(pendingVersion: nil) == "Check for Updates…")
         #expect(UpdateCopy.checkTitle(pendingVersion: "0.3.1") == "Update Available…")
         #expect(UpdateCopy.reminderTitle(version: "0.3.1") == "Update available · 0.3.1")
-        #expect(UpdateCopy.reminderHelp(version: "0.3.1") == "Transcribe 0.3.1 is ready to download. Click to see what's new.")
+        #expect(UpdateCopy.reminderHelp(version: "0.3.1") == "Transcribe 0.3.1 is ready to download. Click to see what’s new.")
         #expect(UpdateCopy.reminderAccessibilityLabel(version: "0.3.1") == "Update available: Transcribe 0.3.1")
-        #expect(UpdateCopy.reminderAccessibilityHint == "Shows what's new and lets you install it")
+        #expect(UpdateCopy.reminderAccessibilityHint == "Shows what’s new and lets you install it")
     }
 
     static func reminder(_ events: UpdateReminder.Event...) -> UpdateReminder {

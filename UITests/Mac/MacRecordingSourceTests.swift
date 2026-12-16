@@ -74,8 +74,8 @@ final class MacRecordingSourceTests: FlowTestCase {
         Wait.check(picker, "Default source “\(source)”", file: file, line: line) { ($0.value as? String) == source }
         let expected = [
             both: "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording.",
-            microphone: "New recordings use the microphone only. Let people know you're recording.",
-            macAudioOnly: "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.",
+            microphone: "New recordings use the microphone only. Let people know you’re recording.",
+            macAudioOnly: "New recordings include your Mac’s audio, such as calls, without the microphone. Let people know you’re recording.",
         ][source] ?? ""
         Wait.label(app.scrollTo(AX.RecordingSource.footnote, file: file, line: line), equals: expected,
                    file: file, line: line)
@@ -333,7 +333,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         let app = launch(source: "macAudio", macAudio: "muted")
         record(app, expecting: "Recording Mac audio only")
         Wait.label(app.waitFor(AX.Recording.macAudioNote, timeout: 20),
-                   equals: "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it.")
+                   equals: "Your Mac’s sound is muted, so Mac audio is recording silence. Unmute to record it.")
         XCTAssertFalse(app.element(AX.Recording.macAudioNoteOpenSettings).exists)
         stop(app)
     }

@@ -58,7 +58,7 @@ final class MacShortcutsTests: FlowTestCase {
         privacy.click()
         Wait.check(privacy, "the whole privacy note") { $0.label == Self.privacyLead + " " + Self.dictationPrivacy }
         Wait.value(privacy, equals: "expanded")
-        // The fn-key help shows under "No fn key, or one macOS can't see?".
+        // The fn-key help shows under "No fn key, or one macOS can’t see?".
         XCTAssertFalse(app.element(AX.Shortcuts.keyboardNote).exists, "The keyboard help is closed at first")
         app.scrollTo(AX.MacSettings.keyboardHelp).click()
         app.scrollTo(AX.Shortcuts.keyboardNote)

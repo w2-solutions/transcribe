@@ -314,7 +314,8 @@ private struct MacHomeSearchText: View {
                     if !home.fieldText.isEmpty { home.fieldText = "" } else { focused = false }
                     return .handled
                 }
-                .onKeyPress(.delete) {
+                // The Mac's backspace sends U+007F; SwiftUI's `.delete` is U+0008, so match both (G4).
+                .onKeyPress(keys: [.delete, KeyEquivalent("\u{7F}")]) { _ in
                     guard home.fieldText.isEmpty, home.query.hasFilterChips else { return .ignored }
                     withAnimation(reduceMotion ? nil : .snappy) {
                         _ = home.query.removeLastChip(spaces: [], people: people, tags: tags)

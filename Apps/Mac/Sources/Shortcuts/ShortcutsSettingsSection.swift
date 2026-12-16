@@ -90,7 +90,7 @@ struct ShortcutsSettingsSection: View {
     /// The rest of `ShortcutCopy.privacy`, about dictation: "More" in the Shortcuts pane, and the Dictation pane's
     /// "How dictation pastes, and what stays on this Mac".
     static let dictationPrivacy = "Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the dictation word list syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
-    static let keyboardHelpTitle = "No fn key, or one macOS can't see?"
+    static let keyboardHelpTitle = "No fn key, or one macOS can’t see?"
 
     /// "No fn key, or one macOS can't see?": a link that shows the existing help under it.
     private var keyboardHelp: some View {

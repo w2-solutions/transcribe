@@ -148,7 +148,7 @@ final class ChatFlowTests: FlowTestCase {
         let app = launch(route: "transcript:\(Self.cardA)", llm: "ineligible")
         openChatFromTheMenu(app)
         Wait.label(app.waitFor(AX.Chat.unavailable),
-                   equals: "Chat isn't available on this iPhone: it needs Apple Intelligence.")
+                   equals: "Chat isn’t available on this iPhone: it needs Apple Intelligence.")
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         XCTAssertFalse(app.element(AX.Chat.send).exists, "No Send")
         XCTAssertFalse(app.element(AX.Chat.suggestion(0)).exists, "No suggestions")

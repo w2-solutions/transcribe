@@ -30,6 +30,9 @@ public struct RecordKey: View {
     let levels: (any RecordKeyLevelSource)?
     let label: String
     let levelsAccessibilityID: String?
+    /// The button's own id when the bars are an element of their own (`levelsAccessibilityID`): an id put on the
+    /// whole key would land on both and replace the bars' (G4: `recording.levelMeter` was never found).
+    let buttonAccessibilityID: String?
     let action: () -> Void
     /// Previews and render checks: draw the pressed look without a touch.
     var forcePressed = false
@@ -41,9 +44,11 @@ public struct RecordKey: View {
     private let a11y = DesignAccessibility()
 
     public init(mode: Mode, size: Size = .hero, levels: (any RecordKeyLevelSource)?,
-                label: String, levelsAccessibilityID: String? = nil, action: @escaping () -> Void) {
+                label: String, levelsAccessibilityID: String? = nil, buttonAccessibilityID: String? = nil,
+                action: @escaping () -> Void) {
         self.mode = mode; self.size = size; self.levels = levels; self.label = label
-        self.levelsAccessibilityID = levelsAccessibilityID; self.action = action
+        self.levelsAccessibilityID = levelsAccessibilityID; self.buttonAccessibilityID = buttonAccessibilityID
+        self.action = action
     }
 
     private var metrics: RecordKeyGeometry.Metrics {
@@ -65,6 +70,7 @@ public struct RecordKey: View {
             .disabled(!acceptsTaps)
             .accessibilityLabel(label)
             .accessibilityAddTraits(mode == .idle ? .startsMediaSession : [])
+            .modifier(KeyButtonID(id: levelsAccessibilityID == nil ? nil : buttonAccessibilityID))
             #if os(iOS)
             .sensoryFeedback(.impact(weight: .medium), trigger: isPressed) { _, down in down }
             #endif
@@ -88,6 +94,7 @@ public struct RecordKey: View {
             .modifier(SingleElement(isSingle: levelsAccessibilityID == nil, label: label,
                                     traits: mode == .idle ? [.isButton, .startsMediaSession] : .isButton,
                                     isEnabled: acceptsTaps, action: action))
+            .modifier(KeyButtonID(id: levelsAccessibilityID == nil ? buttonAccessibilityID : nil))
     }
 
     /// The key's glass. Its tint is the state: clear at rest, a red blush under a finger and while starting, record
@@ -255,9 +262,21 @@ private struct SingleElement: ViewModifier {
                 .accessibilityAddTraits(traits)
                 .accessibilityRespondsToUserInteraction(isEnabled)
                 .accessibilityAction { if isEnabled { action() } }
+                // Rebuilt with `.ignore`, the element loses the inner button's disabled state; XCUITest's `isEnabled`
+                // reads only this (G4: the Mac's key stayed enabled while dictating).
+                .disabled(!isEnabled)
         } else {
             content
         }
+    }
+}
+
+/// An optional accessibility id (`RecordKey.buttonAccessibilityID`).
+private struct KeyButtonID: ViewModifier {
+    let id: String?
+
+    func body(content: Content) -> some View {
+        if let id { content.accessibilityIdentifier(id) } else { content }
     }
 }
 

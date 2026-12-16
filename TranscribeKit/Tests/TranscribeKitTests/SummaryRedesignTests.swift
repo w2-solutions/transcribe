@@ -135,7 +135,7 @@ import TranscribeCore
         let m = try #require(SummarySectionModel.make(status: .ready(s, update: nil), copy: Self.mac,
                                                       selfDeviceID: Self.me, now: Self.now, pinMiss: miss))
         #expect(m.summary == s && m.slug == "pinNotReady")
-        #expect(m.status == .init(text: "qwen3:14b isn't ready. Pick another model or try again.", slug: "pinNotReady",
+        #expect(m.status == .init(text: "qwen3:14b isn’t ready. Pick another model or try again.", slug: "pinNotReady",
                                   action: .tryAgain))
         #expect(m.retryRow == miss.row)
         // Under a later summary it is ignored; while a run updates it, the run shows.
@@ -153,7 +153,7 @@ import TranscribeCore
         let miss = SummaryPinMiss(row: RowRef(device: Self.me, key: .apple), model: "Apple’s model", over: nil)
         let m = try #require(SummarySectionModel.make(status: .off(canSummarise: true), copy: Self.phone,
                                                       selfDeviceID: Self.me, now: Self.now, pinMiss: miss))
-        #expect(m.status?.text == "Apple’s model isn't ready. Pick another model or try again.")
+        #expect(m.status?.text == "Apple’s model isn’t ready. Pick another model or try again.")
         #expect(m.status?.action == .tryAgain && m.retryRow == miss.row && m.slug == "pinNotReady")
         // Not over a summary that arrived since, nor while it is being made.
         let ready = try #require(SummarySectionModel.make(status: .ready(Self.summary(), update: nil), copy: Self.phone,

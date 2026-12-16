@@ -29,7 +29,9 @@ struct SummarySection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Not remembered: the transcript view is made again for every recording (and every opening).
     @State private var expanded = false
-    /// Whether how the card opens was decided (`SummaryCardLayout.startsExpanded`, at the first width measured).
+    /// Set once the card opened expanded by itself or the user toggled it; after that the width never changes it.
+    /// (G4: a decision at the first measured width left a wide Mac card collapsed, since the pane is first laid out
+    /// narrower than the window it ends up in.)
     @State private var startDecided = false
     /// The overview's height whole and at three lines, measured at the width it is drawn at (nil until measured).
     @State private var wholeHeight: CGFloat?
@@ -127,17 +129,17 @@ struct SummarySection: View {
         .accessibilityIdentifier(AX.Transcript.Summary.header)
     }
 
-    /// The Mac under the new home opens a wide card expanded, as its board draws it; decided once, at the first width
-    /// the card is drawn at, so a narrower window later never closes it and the user's own toggle wins.
+    /// The Mac opens a wide card expanded, as its board draws it: the first time the card is measured wide, before the
+    /// user's own toggle. A narrower window later never closes it, and the user's own toggle wins.
     private func decideStart(cardWidth: CGFloat) {
         guard !startDecided, cardWidth > 0 else { return }
-        startDecided = true
         #if os(macOS)
         let isMac = true
         #else
         let isMac = false
         #endif
         if SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
+            startDecided = true
             expanded = true
         }
     }
@@ -215,6 +217,7 @@ struct SummarySection: View {
     }
 
     private func toggle() {
+        startDecided = true
         withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
     }
 

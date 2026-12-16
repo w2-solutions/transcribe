@@ -94,7 +94,7 @@ private struct ContactPickerModifier: ViewModifier {
                 Text(ContactCopy.deniedMessage)
             }
             #if os(iOS)
-            .contactAccessPicker(isPresented: $accessPickerShown, queryString: accessQuery) { identifiers in
+            .contactAccessPicker(isPresented: $accessPickerShown) { identifiers in
                 Task { @MainActor in accessPickerFinished(identifiers) }
             }
             #endif

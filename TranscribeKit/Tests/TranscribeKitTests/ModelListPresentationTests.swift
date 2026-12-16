@@ -172,7 +172,7 @@ struct ModelListPresentationTests {
         #expect(p.apps == [.openApp(.ollama, title: "Open Ollama")])
         #expect(p.addServer == .addServer(title: "Add a Server Address…"))
         #expect(p.addNothing == nil)
-        #expect(p.removedNote == "Removed models aren't added again by themselves. Use Add Model to bring one back.")
+        #expect(p.removedNote == "Removed models aren’t added again by themselves. Use Add Model to bring one back.")
         // An offered model already in the list is not offered again.
         var added = i
         added.list = ModelList.effective(selfID: Self.mac, devices: [
@@ -203,7 +203,7 @@ struct ModelListPresentationTests {
                 "one row: nothing to drag")
         #expect(!synced.canReorder)
         #expect(synced.serverNote
-                == "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on.")
+                == "Transcribe sends transcript text only to model servers on this Mac. It can’t tell whether a server passes it on.")
         let off = ModelListPresentation.make(Self.inputs([
             Self.device(Self.mac, .mac, [Self.row(.apple)]), Self.device(Self.mbp, .mac, [Self.row(Self.qwen)]),
         ], syncOn: false))
@@ -322,9 +322,9 @@ struct ModelListPresentationTests {
         #expect(WaitChoice.fieldText(minutes: 20) == "20")
 
         #expect(WaitChoice.footnote(minutes: 0)
-                == "Summaries are made straight away by the first model in your list that's ready.")
+                == "Summaries are made straight away by the first model in your list that’s ready.")
         #expect(WaitChoice.footnote(minutes: 15)
-                == "If a model higher in your list isn't ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
         #expect(WaitChoice.footnote(minutes: 60).contains("wait up to 1 hour for it"))
         #expect(WaitChoice.footnote(minutes: 1).contains("wait up to 1 minute for it"))
         #expect(WaitChoice.footnote(minutes: 90).contains("wait up to 90 minutes for it"))

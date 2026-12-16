@@ -23,13 +23,13 @@ import TranscribeCore
         #expect(SummaryCopy.decisions == "Decisions")
         #expect(SummaryCopy.actionItems == "Action items")
         #expect(SummaryCopy.owner("Karan") == " — Karan")
-        #expect(SummaryCopy.partialNote == "Part of this conversation couldn't be summarised.")
+        #expect(SummaryCopy.partialNote == "Part of this conversation couldn’t be summarised.")
         #expect(SummaryCopy.checkDetails == " Check important details in the transcript.")
         #expect(SummaryCopy.collapsed == "Collapsed" && SummaryCopy.expanded == "Expanded")
         #expect(SummaryCopy.rowOverview("Liam went through the list.") == "Summary: Liam went through the list.")
         #expect(SummaryCopy.tooShort == "Too short to summarise.")
         #expect(SummaryCopy.newer == "Update Transcribe to read this summary.")
-        #expect(SummaryCopy.unreadable == "This summary can't be read.")
+        #expect(SummaryCopy.unreadable == "This summary can’t be read.")
         #expect(SummaryCopy.off == "Automatic summaries are off.")
         #expect(SummaryCopy.summarise == "Summarise")
         #expect(Self.phone.tryAgain == "Try again" && Self.pad.tryAgain == "Try again" && Self.mac.tryAgain == "Try Again")
@@ -63,22 +63,22 @@ import TranscribeCore
         #expect(Self.mac.notHere(.appleIntelligenceOff)
                 == "Turn on Apple Intelligence in System Settings to make summaries on this Mac.")
         #expect(Self.phone.notHere(.modelNotReady)
-                == "Apple Intelligence is still getting ready on this iPhone. Summaries start when it's done.")
+                == "Apple Intelligence is still getting ready on this iPhone. Summaries start when it’s done.")
         #expect(Self.mac.notHere(.modelNotReady)
-                == "Apple Intelligence is still getting ready on this Mac. Summaries start when it's done.")
+                == "Apple Intelligence is still getting ready on this Mac. Summaries start when it’s done.")
         // Fallbacks (`resolve` never sends these to the section).
-        #expect(Self.phone.notHere(.deviceNotEligible) == "This iPhone can't make summaries.")
-        #expect(Self.mac.notHere(.notSetUp) == "This model isn't set up yet.")
-        #expect(Self.mac.notHere(.unsupportedLanguage) == "Summaries aren't available in this recording's language.")
+        #expect(Self.phone.notHere(.deviceNotEligible) == "This iPhone can’t make summaries.")
+        #expect(Self.mac.notHere(.notSetUp) == "This model isn’t set up yet.")
+        #expect(Self.mac.notHere(.unsupportedLanguage) == "Summaries aren’t available in this recording’s language.")
     }
 
     @Test func declinedAndFailed() {
-        #expect(SummaryCopy.declined(.refused) == "The model wouldn't summarise this conversation.")
-        #expect(SummaryCopy.declined(.guardrail) == "The model wouldn't summarise this conversation.")
-        #expect(SummaryCopy.declined(nil) == "The model wouldn't summarise this conversation.")
-        #expect(SummaryCopy.declined(.language) == "Summaries aren't available in this recording's language.")
-        #expect(SummaryCopy.failed(.model) == "Couldn't make a summary.")
-        #expect(SummaryCopy.failed(.unknown) == "Couldn't make a summary.")
+        #expect(SummaryCopy.declined(.refused) == "The model wouldn’t summarise this conversation.")
+        #expect(SummaryCopy.declined(.guardrail) == "The model wouldn’t summarise this conversation.")
+        #expect(SummaryCopy.declined(nil) == "The model wouldn’t summarise this conversation.")
+        #expect(SummaryCopy.declined(.language) == "Summaries aren’t available in this recording’s language.")
+        #expect(SummaryCopy.failed(.model) == "Couldn’t make a summary.")
+        #expect(SummaryCopy.failed(.unknown) == "Couldn’t make a summary.")
     }
 
     @Test func menusAndToast() {
@@ -100,14 +100,14 @@ import TranscribeCore
         #expect(Self.phone.chatNote == "Answers are made on this iPhone from this transcript. Chats aren’t saved.")
         #expect(Self.mac.chatNote == "Answers are made on this Mac from this transcript. Chats aren’t saved.")
         #expect(SummaryCopy.suggestions == ["What was decided?", "Who agreed to do what?"])
-        #expect(Self.phone.chatUnavailable(.deviceNotEligible) == "Chat isn't available on this iPhone: it needs Apple Intelligence.")
-        #expect(Self.pad.chatUnavailable(.deviceNotEligible) == "Chat isn't available on this iPad: it needs Apple Intelligence.")
+        #expect(Self.phone.chatUnavailable(.deviceNotEligible) == "Chat isn’t available on this iPhone: it needs Apple Intelligence.")
+        #expect(Self.pad.chatUnavailable(.deviceNotEligible) == "Chat isn’t available on this iPad: it needs Apple Intelligence.")
         #expect(Self.phone.chatUnavailable(.appleIntelligenceOff) == "Turn on Apple Intelligence to chat about this transcript.")
         #expect(Self.phone.chatUnavailable(.modelNotReady) == "Apple Intelligence is still getting ready.")
-        #expect(Self.mac.chatUnavailable(.notSetUp) == "This model isn't set up yet.")
+        #expect(Self.mac.chatUnavailable(.notSetUp) == "This model isn’t set up yet.")
         #expect(SummaryCopy.openSettings == "Open Settings")
-        #expect(Self.phone.chatUnavailable(.unsupportedLanguage) == "Chat isn't available in this recording's language.")
-        #expect(SummaryCopy.noText == "There's nothing to chat about in this recording.")
+        #expect(Self.phone.chatUnavailable(.unsupportedLanguage) == "Chat isn’t available in this recording’s language.")
+        #expect(SummaryCopy.noText == "There’s nothing to chat about in this recording.")
         #expect(SummaryCopy.answering == "Answering")
         #expect(SummaryCopy.stopped == "Stopped")
         #expect(SummaryCopy.couldNotAnswer == "Couldn’t answer that.")
@@ -118,12 +118,12 @@ import TranscribeCore
     /// The three reasons the detection milestone adds each have their own words: "Not on this Mac" no longer stands
     /// for both a cloud model and an address that is not on this Mac.
     @Test func localModelReasonsHaveTheirOwnWords() {
-        #expect(Self.mac.notHere(.notLoaded) == "The model isn't loaded in LM Studio. Summaries start when it is.")
+        #expect(Self.mac.notHere(.notLoaded) == "The model isn’t loaded in LM Studio. Summaries start when it is.")
         #expect(Self.mac.notHere(.notOnThisMac)
-                == "This is a cloud model that doesn't run on this Mac, so Transcribe doesn't use it.")
+                == "This is a cloud model that doesn’t run on this Mac, so Transcribe doesn’t use it.")
         #expect(Self.mac.notHere(.addressRefused)
-                == "The model server's address isn't on this Mac, so Transcribe doesn't use it.")
-        #expect(Self.mac.chatUnavailable(.notLoaded) == "The model isn't loaded in LM Studio.")
+                == "The model server’s address isn’t on this Mac, so Transcribe doesn’t use it.")
+        #expect(Self.mac.chatUnavailable(.notLoaded) == "The model isn’t loaded in LM Studio.")
         #expect(Self.mac.chatUnavailable(.notOnThisMac) == Self.mac.notHere(.notOnThisMac))
         #expect(Self.mac.chatUnavailable(.addressRefused) == Self.mac.notHere(.addressRefused))
         #expect(SummaryCopy.localStatus(.unavailable(.notLoaded)) == "Not loaded in LM Studio")
@@ -140,10 +140,10 @@ import TranscribeCore
         #expect(SummaryCopy.autoSwitch == "Summarise recordings automatically")
         #expect(SummaryCopy.modelsRow == "Models" && SummaryCopy.noModelReady == "No model ready")
         #expect(Self.phone.footnote
-                == "Summaries and titles are made on this iPhone by Apple's on-device model; nothing is sent anywhere to make them. With Sync with iCloud on, they sync to your other devices, and a device that can't make them gets them from one that can. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript.")
+                == "Summaries and titles are made on this iPhone by Apple’s on-device model; nothing is sent anywhere to make them. With Sync with iCloud on, they sync to your other devices, and a device that can’t make them gets them from one that can. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript.")
         #expect(Self.mac.footnote.hasPrefix("Summaries and titles are made on this Mac by Apple's on-device model;"))
         #expect(Self.phone.ineligibleFootnote
-                == "This iPhone can't run Apple's on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here.")
+                == "This iPhone can’t run Apple’s on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here.")
         #expect(SummaryCopy.listFootnote
                 == "Summaries and titles are made on your own devices by the models in this list. A model server on your Mac gets the transcript text there. With Sync with iCloud on, summaries sync to your other devices. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript.")
     }
@@ -172,14 +172,14 @@ import TranscribeCore
         #expect(SummaryCopy.listLoading == "Loading your list from iCloud…")
         #expect(SummaryCopy.listFull == "Your model list is full. Remove a model first.")
         #expect(SummaryCopy.removedNote
-                == "Removed models aren't added again by themselves. Use Add Model to bring one back.")
+                == "Removed models aren’t added again by themselves. Use Add Model to bring one back.")
         #expect(Self.mac.listNote(reorderable: true)
                 == "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this Mac. Drag to change the order; new models are added at the bottom.")
         #expect(Self.mac.listNote(reorderable: false)
                 == "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this Mac. New models are added at the bottom.")
         #expect(Self.mac.syncOffNote == "Sync with iCloud is off, so only this Mac's models are listed.")
         #expect(SummaryCopy.serverNote
-                == "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on.")
+                == "Transcribe sends transcript text only to model servers on this Mac. It can’t tell whether a server passes it on.")
         #expect(SummaryCopy.waitingHeader == "When a model isn’t ready")
         #expect(SummaryCopy.waitRow == "If a preferred model isn’t ready")
         #expect(SummaryCopy.waitUseNext == "Use the next one" && SummaryCopy.waitUpTo(30) == "Wait up to 30 minutes")
@@ -190,9 +190,9 @@ import TranscribeCore
         #expect([1, 20, 59, 60, 90, 120, 1440].map(SummaryCopy.waitDuration)
                 == ["1 minute", "20 minutes", "59 minutes", "1 hour", "90 minutes", "2 hours", "24 hours"])
         #expect(SummaryCopy.waitFootnoteNow
-                == "Summaries are made straight away by the first model in your list that's ready.")
+                == "Summaries are made straight away by the first model in your list that’s ready.")
         #expect(SummaryCopy.waitFootnote(15)
-                == "If a model higher in your list isn't ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
         #expect(SummaryCopy.waitHint == "Enter a whole number of minutes, 1 to 1440.")
         #expect(SummaryCopy.instructionsRow == "What to put in a summary")
         #expect(SummaryCopy.instructionsDefault == "Default" && SummaryCopy.instructionsCustom == "Custom")
@@ -200,7 +200,7 @@ import TranscribeCore
         #expect(SummaryCopy.instructionsCount(0) == "0 of 1,000" && SummaryCopy.instructionsCount(1_200) == "1,200 of 1,000")
         #expect(SummaryCopy.instructionsLineHint == "Use at most 20 lines.")
         #expect(SummaryCopy.instructionsFootnote
-                == "Transcribe still asks for a title, an overview, key points, decisions and action items, so it can show them. Your instructions apply to new summaries on all your devices; summaries already made don't change.")
+                == "Transcribe still asks for a title, an overview, key points, decisions and action items, so it can show them. Your instructions apply to new summaries on all your devices; summaries already made don’t change.")
         #expect(Self.mac.resetToDefault == "Reset to Default")
         #expect(SummaryCopy.addServerTitle == "Add a Model Server" && SummaryCopy.serverAddressField == "Server address")
         #expect(SummaryCopy.serverAddressError == "Enter an address on this Mac, such as http://localhost:11434.")
@@ -216,7 +216,7 @@ import TranscribeCore
         #expect(Self.phone.chatUnavailable(.notSetUp, onlyApple: false)
                 == "Chat needs a model that’s ready on this iPhone. Check Settings → Summaries.")
         #expect(Self.mac.chatUnavailable(.unsupportedLanguage, onlyApple: false)
-                == "Chat isn't available in this recording's language.")
+                == "Chat isn’t available in this recording’s language.")
     }
 
     /// No summary or chat string says "end-to-end", on any platform.
@@ -255,7 +255,7 @@ import TranscribeCore
         - Send the drawings — Liam
         - Book the room
 
-        Part of this conversation couldn't be summarised.
+        Part of this conversation couldn’t be summarised.
         """)
         // Empty lists, no title and a complete summary: the overview alone.
         let plain = RecordingSummary.ready(title: nil, overview: "  Only an overview. ", method: .plainText, by: Self.by())

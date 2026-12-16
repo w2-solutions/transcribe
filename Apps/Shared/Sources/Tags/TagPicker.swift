@@ -612,6 +612,8 @@ struct TagPicker: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(name)
                     .accessibilityValue(countText)
+                    // macOS drops the value of an element with no role (", shared" read as "").
+                    .accessibilityAddTraits(.isStaticText)
             }
         }
         .contextMenu {

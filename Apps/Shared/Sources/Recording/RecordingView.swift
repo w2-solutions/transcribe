@@ -225,9 +225,9 @@ struct RecordingView: View {
                 .accessibilityIdentifier(AX.Recording.pauseButton)
             }
             RecordKey(mode: keyMode, size: keySize, levels: recorder, label: keyLabel,
-                      levelsAccessibilityID: levelsAccessibilityID) { stop() }
+                      levelsAccessibilityID: levelsAccessibilityID,
+                      buttonAccessibilityID: AX.Recording.stopButton) { stop() }
                 .disabled(isStopping || recorder.systemEndReason != nil)
-                .accessibilityIdentifier(AX.Recording.stopButton)
             captioned(RecordingScreen.markCaption(recorder.marks.count),
                       id: recorder.marks.isEmpty ? nil : AX.Recording.markCount) {
                 DarkRoundButton(systemImage: "bookmark", diameter: RecordingLayout.sideButton,
@@ -701,7 +701,8 @@ private struct RecordingMoreMenu: View {
 
     var body: some View {
         Menu {
-            Button("Tags…", systemImage: "face.smiling") { showsTags = true }
+            // A beat later: a sheet asked for while the menu closes did not show on the Mac's recording window (G4).
+            Button("Tags…", systemImage: "face.smiling") { DispatchQueue.main.async { showsTags = true } }
                 .disabled(recorder.recordingID == nil)
                 .accessibilityIdentifier(AX.Recording.Menu.tags)
             Picker(selection: Binding(get: { env.settings.language }, set: { env.settings.language = $0 })) {

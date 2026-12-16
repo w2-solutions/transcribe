@@ -30,7 +30,7 @@ struct LanguageSettingsRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Language")
-        .accessibilityValue(Self.value(settings.language))
+        .accessibilityValue(Self.value(env.settings.language))
         .accessibilityIdentifier(AX.Settings.languageRow)
         #endif
     }

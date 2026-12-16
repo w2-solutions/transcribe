@@ -17,7 +17,7 @@ struct MacSettingsPaneContent: View {
     let showToast: (String, String, String) -> Void
 
     /// Sharing without a share transport in this copy of the app (the tabbed window leaves the tab out).
-    static let sharingUnavailable = "Sharing needs iCloud, which this copy of Transcribe can't use."
+    static let sharingUnavailable = "Sharing needs iCloud, which this copy of Transcribe can’t use."
     /// General's tag icons footnote: the board's, with "in the sidebar, lists and tag picker" made "in lists, menus and
     /// the tag picker", since the new home has no sidebar.
     static let tagIconsFootnote = "Emoji or Symbols. Symbols draws each tag’s emoji as a matching SF Symbol in lists, menus and the tag picker; the tag’s name keeps its emoji. This Mac only."

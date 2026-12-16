@@ -68,6 +68,7 @@ struct TagEmojiPicker: View {
                     .foregroundStyle(DS.Colour.secondary)
                     .transition(.opacity)
             }
+            ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 12, pinnedViews: []) {
                     ForEach(groups, id: \.group.id) { entry in
@@ -81,6 +82,7 @@ struct TagEmojiPicker: View {
                                       alignment: .leading, spacing: 2) {
                                 ForEach(Array(entry.group.emoji.enumerated()), id: \.element) { offset, candidate in
                                     cell(candidate, index: entry.start + offset)
+                                        .id(entry.start + offset)
                                 }
                             }
                         }
@@ -89,12 +91,29 @@ struct TagEmojiPicker: View {
                 .padding(.bottom, 8)
             }
             .scrollIndicators(.automatic)
+            // Opens at the tag's own emoji, so a choice past the first rows shows as chosen (G4: the grid is lazy, so
+            // an emoji far down was not even drawn).
+            .onAppear {
+                guard let emoji else { return }
+                for entry in groups {
+                    if let offset = entry.group.emoji.firstIndex(of: emoji) {
+                        proxy.scrollTo(entry.start + offset, anchor: .center)
+                        return
+                    }
+                }
+            }
+            }
         }
         #if os(macOS)
         .padding(12)
         .frame(width: 312, height: 340)
         #endif
         .animation(.easeOut(duration: 0.15), value: rejected)
+        #if os(macOS)
+        // Focus in the page, so Esc reaches its own exit command (back to the tags) and not the sheet under it,
+        // which closed Manage Tags altogether (G4).
+        .task { fieldFocused = true }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Tags.emojiPicker)
     }

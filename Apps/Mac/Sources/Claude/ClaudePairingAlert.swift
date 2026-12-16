@@ -44,7 +44,7 @@ struct ClaudePairingAlert: ViewModifier {
                     Spacer()
                     Button("Allow", action: allow)
                         .accessibilityIdentifier(AX.Claude.alertAllow)
-                    Button("Don't Allow", action: deny)
+                    Button("Don’t Allow", action: deny)
                         .keyboardShortcut(.defaultAction)
                         .accessibilityIdentifier(AX.Claude.alertDeny)
                 }

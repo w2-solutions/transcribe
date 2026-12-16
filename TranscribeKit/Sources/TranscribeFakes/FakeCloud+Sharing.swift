@@ -414,7 +414,10 @@ extension FakeCloud {
         try shareGate(.invitation)
         for (owner, zones) in sharing.zones {
             for (name, zone) in zones where zone.share?.url == url {
-                return ShareInvitation(ownerName: nil, url: url, zone: SharedZoneID(zoneName: name, ownerName: owner),
+                // As CloudKit's metadata names the owner: here the sender name the zone's `info` carries.
+                var ownerName: String?
+                if case .string(let sender)? = zone.records["info"]?.fields[ShareKey.senderName] { ownerName = sender }
+                return ShareInvitation(ownerName: ownerName, url: url, zone: SharedZoneID(zoneName: name, ownerName: owner),
                                        isOwnShare: owner == account, platformHandle: nil, fakeOwnerAccount: owner)
             }
         }

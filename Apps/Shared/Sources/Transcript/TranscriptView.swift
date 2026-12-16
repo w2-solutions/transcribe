@@ -674,6 +674,7 @@ struct TranscriptView: View {
                 TranscriptPeopleChips(chips: chips) { chip, action in
                     chipAction(chip, action, recording: recording, state: state)
                 }
+                .equatable()
             }
             tagsLine(recording)
             headerTail(recording, state, hasAudio: hasAudio)

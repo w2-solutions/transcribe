@@ -68,7 +68,7 @@ extension UpdatesSettingsSection {
     /// The About pane's footnote while updates are on, split at "More" (board S-Mac-About); together the two parts say
     /// what `UpdateCopy.note(for: .on)` says.
     static let paneNoteLead = "Transcribe asks w2solutions.ai whether a newer version exists: once a day if automatic checks are on, and whenever you choose Check for Updates. It sends no recordings, transcripts or names."
-    static let paneNoteMore = "It sends only which version you have and what any web request carries, such as your Mac's internet address and language. Updates are large because the speech models are inside. One installs only when you choose, and only if it comes from W2 Solutions."
+    static let paneNoteMore = "It sends only which version you have and what any web request carries, such as your Mac’s internet address and language. Updates are large because the speech models are inside. One installs only when you choose, and only if it comes from W2 Solutions."
 
     /// "Transcribe" / "Version 0.8.0 (412)" with the check button, the automatic switch, and the note.
     @ViewBuilder fileprivate var aboutPane: some View {

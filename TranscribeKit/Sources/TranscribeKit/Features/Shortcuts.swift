@@ -539,6 +539,6 @@ public enum ShortcutCopy {
             ? "Dictation pastes by pressing ⌘V for you, and fn shortcuts need this to work in other apps. Transcribe uses it only to notice these shortcuts and to paste your dictation."
             : "Dictation pastes by pressing ⌘V for you. Transcribe uses it only to paste your dictation."
     }
-    public static let keyboardNote = "No fn key, or one macOS can't see (some external keyboards)? Choose a shortcut with two of ⌃ ⌥ ⌘, or turn Caps Lock into 🌐 Globe in System Settings › Keyboard › Keyboard Shortcuts › Modifier Keys."
+    public static let keyboardNote = "No fn key, or one macOS can’t see (some external keyboards)? Choose a shortcut with two of ⌃ ⌥ ⌘, or turn Caps Lock into 🌐 Globe in System Settings › Keyboard › Keyboard Shortcuts › Modifier Keys."
     public static let privacy = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type. Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the word list above syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
 }

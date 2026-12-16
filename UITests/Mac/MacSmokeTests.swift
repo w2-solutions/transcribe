@@ -8,7 +8,9 @@ import XCTest
 /// window in Both mode) as kept attachments.
 final class MacSmokeTests: FlowTestCase {
     @MainActor func testMainWindowSidebarAndTranscript() {
-        let app = UITestApp.launch(seed: "library")
+        // Summaries off: with them on, the fake model titles the untitled recordings "Conversation summary" at launch,
+        // and this test reads the date title (as the other date-title tests do).
+        let app = UITestApp.launch(seed: "library", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.MacHome.screen, timeout: 20)
         for id in [AX.MacHome.sections, AX.MacHome.search, AX.MacHome.menu("person"), AX.MacHome.menu("tag"),
                    AX.MacHome.menu("when"), AX.MacHome.menu("whose"), AX.MacHome.settings, AX.MacHome.column,

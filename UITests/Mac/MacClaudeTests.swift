@@ -4,7 +4,7 @@ import XCTest
 
 /// Settings → Claude (Mac only): the switch, the status under it, How allowing works, the Claude Code command on the clipboard (no key, no port; a
 /// one-time setup ticket that allows a Claude app without a request, once), a pairing request shown in Settings and
-/// as an alert on the main window, Allow, Remove and Don't Allow, and the
+/// as an alert on the main window, Allow, Remove and Don’t Allow, and the
 /// privacy footer following the switch. The app runs in a temporary root on a throwaway port
 /// (`TRANSCRIBE_MCP_TEST_PORT`), so nothing touches the real ports or `ClaudeAccess.json`; the test itself sends the
 /// pairing requests a Claude app's helper would. Never clicks Add to Claude Desktop… (it opens a save panel and the
@@ -96,13 +96,13 @@ final class MacClaudeTests: FlowTestCase {
         app.waitFor(AX.Claude.request(client.id))
         XCTAssertTrue(alertTitle.waitForExistence(timeout: 5), "No alert for the new request")
 
-        // Don't Allow, in the alert: the request goes, and asking again is refused for now without a new prompt.
-        alertButton(app, "Don't Allow", notID: AX.Claude.requestDeny(client.id)).click()
-        XCTAssertTrue(alertTitle.waitForNonExistence(timeout: 5), "The alert stayed after Don't Allow")
+        // Don’t Allow, in the alert: the request goes, and asking again is refused for now without a new prompt.
+        alertButton(app, "Don’t Allow", notID: AX.Claude.requestDeny(client.id)).click()
+        XCTAssertTrue(alertTitle.waitForNonExistence(timeout: 5), "The alert stayed after Don’t Allow")
         app.waitForGone(AX.Claude.request(client.id))
         let denied = try await client.pair(port: port)
         XCTAssertEqual(denied.status, "denied")
-        XCTAssertFalse(alertTitle.waitForExistence(timeout: 2), "Asking again after Don't Allow shows nothing new")
+        XCTAssertFalse(alertTitle.waitForExistence(timeout: 2), "Asking again after Don’t Allow shows nothing new")
         XCTAssertFalse(app.element(AX.Claude.request(client.id)).exists)
 
         // Off: no status, the removal help, and the footer is back.
