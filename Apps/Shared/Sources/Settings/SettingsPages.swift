@@ -25,7 +25,10 @@ struct SettingsPageView: View {
     @State private var toast = SettingsToast()
 
     var body: some View {
-        if page == .models {
+        if env.usesNewHome {
+            // The redesign's pages (tranche 2.10, `SettingsRedesignPageView`); the old ones below until the swap.
+            SettingsRedesignPageView(page: page)
+        } else if page == .models {
             ModelListPage()
         } else if page == .summaryInstructions {
             InstructionsPage()
@@ -85,7 +88,7 @@ struct SettingsPageView: View {
 }
 
 /// The Always-on page's toast after turning it off saves what Keep going held ("Saved 1 h 14 min", Open, Delete).
-private struct PageAlwaysOnToast: ViewModifier {
+struct PageAlwaysOnToast: ViewModifier {
     let isOn: Bool
     @Environment(Router.self) private var router
 

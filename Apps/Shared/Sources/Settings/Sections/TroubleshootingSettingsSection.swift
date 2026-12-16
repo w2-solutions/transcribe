@@ -28,12 +28,17 @@ struct TroubleshootingSettingsSection: View {
 /// on this device's clipboard only. Reports "Log copied" (or why it could not) through `showToast`.
 struct CopyMatchLogRow: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.settingsRedesign) private var redesign
     let showToast: (String, String) -> Void
 
     var body: some View {
         Button { copyLog() } label: {
-            ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy voice matching log", value: nil,
-                     accessory: .none)
+            if redesign {
+                SettingsListAction(title: "Copy voice matching log")
+            } else {
+                ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy voice matching log", value: nil,
+                         accessory: .none)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityHint("Copies match scores for tuning. No voices, names or text.")
@@ -54,6 +59,7 @@ struct CopyMatchLogRow: View {
 /// error codes; never titles, text or names).
 struct CopySyncLogRow: View {
     let showToast: (String, String) -> Void
+    @Environment(\.settingsRedesign) private var redesign
     @State private var isReading = false
 
     var body: some View {
@@ -68,7 +74,11 @@ struct CopySyncLogRow: View {
                 isReading = false
             }
         } label: {
-            ValueRow(systemImage: "icloud", tint: .neutral, title: "Copy sync log", value: nil, accessory: .none)
+            if redesign {
+                SettingsListAction(title: "Copy sync log")
+            } else {
+                ValueRow(systemImage: "icloud", tint: .neutral, title: "Copy sync log", value: nil, accessory: .none)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityHint("Copies what sync did, for troubleshooting. No titles, names or text.")

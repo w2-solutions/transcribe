@@ -8,6 +8,7 @@ import TranscribeKit
 struct LanguageSettingsRow: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
+    @Environment(\.settingsRedesign) private var redesign
 
     var body: some View {
         #if os(macOS)
@@ -18,15 +19,23 @@ struct LanguageSettingsRow: View {
                 ForEach(Languages.parakeetV3, id: \.code) { Text($0.name).tag(LanguageHint.language($0.code)) }
             }
         } label: {
-            ValueRow(systemImage: "globe", tint: .neutral, title: "Language",
-                     value: Self.value(settings.language), accessory: .menu)
+            if redesign {
+                SettingsListRow("Language", value: Self.value(settings.language), accessory: .menu)
+            } else {
+                ValueRow(systemImage: "globe", tint: .neutral, title: "Language",
+                         value: Self.value(settings.language), accessory: .menu)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AX.Settings.languageRow)
         #else
         Button { router.path.append(.language) } label: {
-            ValueRow(systemImage: "globe", tint: .neutral, title: "Language",
-                     value: Self.value(env.settings.language))
+            if redesign {
+                SettingsListRow("Language", value: Self.value(env.settings.language), accessory: .chevron)
+            } else {
+                ValueRow(systemImage: "globe", tint: .neutral, title: "Language",
+                         value: Self.value(env.settings.language))
+            }
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AX.Settings.languageRow)
