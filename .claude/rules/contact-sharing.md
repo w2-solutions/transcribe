@@ -84,12 +84,16 @@ Opened from everywhere the old sheet was (`sharing-ui.md` "Share sheet": the row
 
 ## Release 2: Contacts (iPhone; `Apps/Shared/Sources/Contacts/`, tranche 4.1)
 
+Built with 4.2 on 2026-12-16 (branch `rd/t4-contacts`, never compiled): `contact-sharing-contacts.md`.
+
 - `ContactsAccess` protocol with a real implementation over `CNContactStore` and a fake (`FakeContacts`, seeded people such as "Karan Mehta", "Karan Singh", "Karanjit Dhillon"). Reads only the keys shown: given and family name, organisation, job title, phone numbers with labels, email addresses with labels, thumbnail.
 - Picking (SH-iPhone-Contacts is Apple's sheet): the first time, iOS asks for Contacts access. With limited access, Apple's contact access picker opens ("Choose contacts to share with “Transcribe”. You can change this later in Settings."), with the search prefilled with the speaker's name when it opens from Invite…; Transcribe sees only the contacts ticked there, and they stay up to date. With full access, Apple's contact picker opens instead (one contact). Denied: "Contacts access is off. You can turn it on in Settings." with "Open Settings".
 - Linking: picking a contact for a voice sets its `contactIdentifier` on this device. "Unlink Contact" on the person page clears it. A contact deleted from Contacts reads as no contact (nothing else changes).
 - The Name sheet's "From Contacts…" (`people.md`) opens the picker; picking fills the name field with the contact's given name (or the full name when another saved voice has that given name) and links the contact to the voice when Save creates or names it.
 
 ## Release 2: the person page with a contact (SH-iPhone-Linked; `People/PersonContactCard.swift`, tranche 4.2)
+
+As built (2026-12-16): `contact-sharing-contacts.md`.
 
 On a linked voice the person page (`people.md` "A person") shows, in order:
 
@@ -133,7 +137,7 @@ Release 1 (S-iPhone-Sharing, S-Mac-Sharing, S-iPhone-Person) is in `settings-red
 
 ## Seed
 
-`TRANSCRIBE_SEED=canvas` with `-uiTesting -useFakeEngine` and `TRANSCRIBE_SHARING=canvas` (`FakeCloud+CanvasSharing.swift`): Sam (`Seeds.ID.canvasSamPerson`, linked to the voice Sam) has accepted, with all of Work at Transcript and the site handover at Summary; Dana (`canvasDanaPerson`) is not invited; Sam shares "Quote for the deck" back. Priya as "Invited" (the boards' second row) is not in the seed: release 2's tests add her through the fake invite. No contacts are seeded (`FakeContacts` will hold them).
+`TRANSCRIBE_SEED=canvas` with `-uiTesting -useFakeEngine` and `TRANSCRIBE_SHARING=canvas` (`FakeCloud+CanvasSharing.swift`): Sam (`Seeds.ID.canvasSamPerson`, linked to the voice Sam) has accepted, with all of Work at Transcript and the site handover at Summary; Dana (`canvasDanaPerson`) is not invited; Sam shares "Quote for the deck" back. Priya as "Invited" (the boards' second row) is not in the seed: release 2's tests add her through the fake invite. Contacts: `TRANSCRIBE_CONTACTS` (`canvas`, `canvas-linked`, `ask`, `limited`, `denied`) picks a `FakeContacts` address book; unset, a run has no contacts (`contact-sharing-contacts.md`).
 
 ## Not yet verified
 

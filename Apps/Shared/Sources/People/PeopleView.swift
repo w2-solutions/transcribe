@@ -432,7 +432,12 @@ private struct PeopleData {
         let localChannel = env.config.channel ?? CaptureChannel.current
         let names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let unnamed = PeopleListModel.unnamedVoices(in: recordings, profileNames: names)
-        let people = live.map { PeopleListModel.person($0, spaceIDs: spaceIDs, localChannel: localChannel) }
+        let people = live.map { profile -> PeopleListModel.Person in
+            var person = PeopleListModel.person(profile, spaceIDs: spaceIDs, localChannel: localChannel)
+            // Release 2: the linked contact's organisation, read from Contacts now ("Northside Build · In 12 recordings").
+            person.company = env.contacts?.card(for: profile)?.company
+            return person
+        }
 
         var sharing: [PeopleListModel.SharingPerson] = []
         var linked = Set<UUID>()

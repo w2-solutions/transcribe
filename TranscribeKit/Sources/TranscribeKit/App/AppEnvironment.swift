@@ -59,6 +59,9 @@ public final class AppEnvironment {
     /// The recipient's side of sharing (`sharing.md` "Decisions: the recipient"); nil without a share transport. The
     /// owner's side is `sync?.sharing`.
     public let sharedWithMe: SharedWithMeCoordinator?
+    /// Apple Contacts on the iPhone (release 2, `contact-sharing.md`): a voice's linked contact, read live; nil on the
+    /// Mac (decision 6) and in test runs that do not ask for contacts (`TRANSCRIBE_CONTACTS`).
+    public let contacts: ContactBook?
     /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
     @ObservationIgnored private var pushRegistration: PushRegistration?
     /// The Mac's observers of the app becoming and resigning active (`followAppActivation`); empty until asked.
@@ -113,7 +116,8 @@ public final class AppEnvironment {
                 serverAppOpener: (any ServerAppOpening)? = nil, deviceName: (@Sendable () -> String?)? = nil,
                 autoSummariesDefault: Bool = true,
                 summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
-                shareTransport: (any ShareTransport)? = nil) throws {
+                shareTransport: (any ShareTransport)? = nil,
+                contactsAccess: (any ContactsAccess)? = nil) throws {
         self.config = config
         self.background = background
         self.activity = activity
@@ -163,6 +167,7 @@ public final class AppEnvironment {
                                  localChannel: config.channel ?? CaptureChannel.current)
         store.keepsStems = UserDefaults.standard.bool(forKey: LibraryStore.keepStemsKey)
         self.store = store
+        self.contacts = contactsAccess.map { ContactBook(access: $0, store: store) }
         // Real engine only: the fake engine's scripted stems put one voice on both streams on purpose.
         let cancelsEcho = !config.useFakeEngine && !config.uiTesting
             && (UserDefaults.standard.object(forKey: ProcessingCoordinator.echoCancelKey) == nil

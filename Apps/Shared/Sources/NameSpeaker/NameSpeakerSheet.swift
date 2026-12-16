@@ -211,6 +211,10 @@ private struct NameSpeakerForm: View {
     @FocusState private var nameFocused: Bool
     @State private var error: String?
     @State private var discardError: String?
+    /// Release 2 (iPhone): "From Contacts…" (`contact-sharing.md`). The contact picked, and the name it put in the field;
+    /// Save links the contact to the voice it names while the field still holds that name.
+    @State private var contactRequest: ContactPickRequest?
+    @State private var pickedContact: (identifier: String, name: String)?
 
     private typealias M = NameSheetMetrics
 
@@ -365,6 +369,23 @@ private struct NameSpeakerForm: View {
                     .frame(maxWidth: .infinity, minHeight: M.fieldHeight)
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier(AX.NameSpeaker.nameField)
+                if env.contacts != nil {
+                    Button {
+                        nameFocused = false
+                        contactRequest = ContactPickRequest(query: model.name)
+                    } label: {
+                        Text(ContactCopy.fromContacts)
+                            .scaledFont(size: 15, relativeTo: .subheadline)
+                            .foregroundStyle(DS.Colour.accentText)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .frame(minHeight: DS.Space.hit)
+                            .padding(.horizontal, 8)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.NameSpeaker.fromContacts)
+                }
                 if !model.name.isEmpty {
                     Button {
                         model.clearName()
@@ -392,6 +413,7 @@ private struct NameSpeakerForm: View {
                                   lineWidth: nameFocused ? 1.5 : 1)
             }
             .animation(.easeOut(duration: 0.15), value: nameFocused)
+            .contactPicker($contactRequest) { card in contactPicked(card) }
             if let error {
                 Text(error)
                     .font(DS.Typo.meta)
@@ -611,9 +633,29 @@ private struct NameSpeakerForm: View {
         .accessibilityLabel(title)
     }
 
+    /// "From Contacts…" picked a contact: its name goes in the field (a saved voice already linked to it: that voice's
+    /// name, so its pill is chosen), and Save links it.
+    private func contactPicked(_ card: ContactCard) {
+        let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
+        let voices = profiles.filter { !GoneModels.isGone($0) }
+            .map { ContactNaming.Voice(id: $0.id, name: $0.name, contactIdentifier: $0.contactIdentifier) }
+        let name = ContactNaming.fieldName(for: card, voices: voices)
+        guard !name.isEmpty else { return }
+        model.name = name
+        pickedContact = (identifier: card.identifier, name: name)
+        error = nil
+    }
+
     private func save() {
         do {
-            try model.save(using: env.store)
+            let result = try model.save(using: env.store)
+            if let picked = pickedContact,
+               let voice = ContactNaming.voiceToLink(savedProfileID: result?.profileID, fieldName: model.name,
+                                                     pickedName: picked.name) {
+                // The naming went through; a link that fails only leaves the voice without its contact.
+                try? env.contacts?.link(picked.identifier, toProfile: voice)
+            }
+            pickedContact = nil
             error = nil
             if env.player.playingClipID != nil { env.player.pause() }
             onSaved()

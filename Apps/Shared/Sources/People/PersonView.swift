@@ -40,6 +40,8 @@ struct PersonView: View {
     @State private var newSpaceName = ""
     @State private var toastText: String?
     @State private var errorText: String?
+    /// Release 2 (iPhone): Edit's "Link a Contact…" (`contact-sharing.md`).
+    @State private var contactRequest: ContactPickRequest?
 
     init(profileID: UUID) {
         self.profileID = profileID
@@ -86,6 +88,7 @@ struct PersonView: View {
         .navigationBarBackButtonHidden(isEditing)
         #endif
         .toast(toastText, id: AX.Person.toast)
+        .contactPicker($contactRequest) { card in linkContact(card) }
         .sheet(item: $sheet) { sheet in sheetView(sheet) }
         .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) { errorText = nil }
@@ -109,10 +112,35 @@ struct PersonView: View {
 
     private func content(_ profile: VoiceProfile) -> some View {
         let byID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Release 2: the linked contact, read from Contacts now (nil with no link, no access, or a deleted contact).
+        let card = env.contacts?.card(for: profile)
+        let contact = card.map { PersonContactSection.make(card: $0, voiceName: profile.name) }
+        let sharing = sharingSection(profile)
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                header(profile)
+                header(profile, contact: contact)
+                if let contact {
+                    PersonContactCard(section: contact, canEditInContacts: env.contacts?.access.usesSystemPicker ?? false,
+                                      onEditInContacts: { editInContacts(profile) })
+                }
+                if isEditing, env.contacts != nil {
+                    PersonContactEditActions(isLinked: contact != nil, useAsName: contact?.useAsName,
+                                             onLink: { contactRequest = ContactPickRequest(query: profile.name) },
+                                             onUseName: { draftName = $0 },
+                                             onUnlink: { unlinkContact(profile) })
+                }
+                if let sharing {
+                    PersonSharingCard(section: sharing) { sharingAction(sharing) }
+                }
                 spacesBlock(profile)
+                if contact != nil || sharing != nil {
+                    // A linked person's page groups the voice's own settings under "Voice" (SH-iPhone-Linked).
+                    SectionHeading(ContactCopy.voiceHeading,
+                                   trailing: ContactCopy.voiceSummary(samples: profile.sortedSamples.count,
+                                                                      recordings: PersonScreen.appearances(of: profile).count),
+                                   style: .list, id: AX.Person.voiceHeading)
+                        .padding(.bottom, -12)
+                }
                 autoLabelCard(profile)
                 samplesBlock(profile, recordingsByID: byID)
                 appearsInBlock(profile)
@@ -129,22 +157,33 @@ struct PersonView: View {
 
     // MARK: Header
 
-    private func header(_ profile: VoiceProfile) -> some View {
-        HStack(alignment: .center, spacing: 16) {
+    private func header(_ profile: VoiceProfile, contact: PersonContactSection?) -> some View {
+        // Release 2: a linked contact's full name is the title ("Karan Mehta"); the voice keeps its own name ("Karan")
+        // in transcripts.
+        let title = contact?.title ?? profile.name
+        return HStack(alignment: .center, spacing: 16) {
             colourButton(profile)
             VStack(alignment: .leading, spacing: 6) {
                 if isEditing {
                     nameEditor(profile)
                 } else {
-                    Text(profile.name)
+                    Text(title)
                         .font(DS.Typo.screenTitle)
                         .tracking(-0.4)
                         .foregroundStyle(DS.Colour.ink)
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
                         .accessibilityAddTraits(.isHeader)
-                        .accessibilityValue(profile.name)
+                        .accessibilityValue(title)
                         .accessibilityIdentifier(AX.Person.name)
+                    if let detail = contact?.subtitle {
+                        Text(detail)
+                            .font(DS.Typo.listBody)
+                            .foregroundStyle(DS.Colour.secondary)
+                            .lineLimit(2)
+                            .accessibilityValue(detail)
+                            .accessibilityIdentifier(AX.Person.contactDetail)
+                    }
                     statusLine(profile)
                 }
             }
@@ -770,6 +809,65 @@ struct PersonView: View {
                 ListFootnote(PersonScreen.pastTranscriptsNote, id: AX.Person.pastTranscriptsNote)
             }
         }
+    }
+
+    // MARK: Contact and sharing (release 2)
+
+    /// "Link a Contact…": links the picked contact to this voice (on this device only; one voice per contact).
+    private func linkContact(_ card: ContactCard) {
+        guard let book = env.contacts else { return }
+        do {
+            try book.link(card.identifier, toProfile: profileID)
+            showToast(ContactCopy.linkedToast(card.fullName))
+        } catch {
+            errorText = PersonErrors.describe(error)
+        }
+    }
+
+    /// "Unlink Contact": the voice keeps its name, samples and everything else.
+    private func unlinkContact(_ profile: VoiceProfile) {
+        guard let book = env.contacts else { return }
+        do {
+            try book.unlink(profile: profile.id)
+            showToast(ContactCopy.unlinkedToast)
+        } catch {
+            errorText = PersonErrors.describe(error)
+        }
+    }
+
+    /// "Edit in Contacts…": Apple's contact view (iPhone, real Contacts only).
+    private func editInContacts(_ profile: VoiceProfile) {
+        #if os(iOS)
+        guard let id = profile.contactIdentifier, let system = env.contacts?.access as? SystemContacts else { return }
+        ContactPresenter.show(identifier: id, contacts: system)
+        #endif
+    }
+
+    /// "Sharing": the first person you share with who is linked to this voice, what they get and how far along the
+    /// invitation is. Nil with no sharing (sync off), or nobody linked.
+    private func sharingSection(_ profile: VoiceProfile) -> PersonSharingSection? {
+        guard let owner = env.sync?.sharing,
+              let person = owner.people().first(where: { $0.linkedVoiceProfileID == profile.id && !GoneModels.isGone($0) })
+        else { return nil }
+        let personID = person.id
+        var items: [(title: String, level: ShareLevel)] = []
+        if let index = owner.index() {
+            let targets = index.targets(personID: personID)
+            for target in targets.recordings {
+                guard let title = recordings.first(where: { $0.id == target.id })?.displayTitle else { continue }
+                items.append((title: title, level: target.level))
+            }
+            for target in targets.tags { items.append((title: target.tag.name, level: target.level)) }
+        }
+        return PersonSharingSection.make(personID: personID, name: person.label,
+                                         status: owner.personStatus(personID: personID), items: items)
+    }
+
+    /// "Send Invite Again…" / "Invite Karan…": the person's page in Settings, which opens the invitation at once.
+    private func sharingAction(_ section: PersonSharingSection) {
+        guard section.action != nil else { return }
+        SharingNavigation.shared.inviteOnOpen = section.personID
+        router.path.append(.sharePerson(section.personID))
     }
 
     // MARK: Store calls
