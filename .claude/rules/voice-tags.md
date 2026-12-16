@@ -1,9 +1,6 @@
 ---
 paths:
   - "**/*VoiceTag*"
-  - "**/VoicesView*"
-  - "**/MacVoiceList*"
-  - "**/VoiceDetailView*"
   - "**/VoicesListModel*"
   - "**/TagPicker*"
   - "**/CollapsedTagSections*"
@@ -47,7 +44,10 @@ A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use
 - Two narrow windows, as other records have: a first tag on a voice just forgotten elsewhere re-creates its record until the follow-up delete (a device fetching in between sees it briefly, and if it was "me" the repair can move "me" to it); a voice forgotten while the `profiles.v11` page holding it is in flight can reappear on that device, with no samples, until it is edited there.
 - `CKRecordCodec.kinds(.profile)` lists `tagIDs: .strings`, so `CloudSchemaSeeder` fills it (`CKRecordCodecTests.theSchemaSeedFillsAVoicesTagIDs`).
 
-## The interface
+## The interface (removed at the swap, 2026-12-16)
+
+The redesign of 2026-12-16 does not ship these screens (its decision 9; `people.md`): the swap deleted `VoicesView`, `MacVoiceList`, `VoiceDetailView` and `VoiceTagViews`, and with them the Voices chip row and grouping, the profile's tags line and `VoiceTagsFlowTests`. The person page shows the spaces a voice is in (a space is a tag of kind space on `VoiceProfile.tagIDs`, `spaces.md`), never its tags. Kept: the data and how it syncs (above and below), the store API, `VoiceTagGrouping`, `AppSettings.voicesGroupByTag` and the tag picker's voice mode in code, which nothing opens; the delete and merge wording that counts voices still shows in the tag picker. `scripts/sim.sh --voice-tags` shoots routes and ids that are gone. The bullets below are history.
+
 
 - **Voices list** (iPhone `VoicesView`, Mac `MacVoiceList`, over the pure `VoiceTagGrouping`): once a saved voice carries a tag, a chip row shows All and one chip per tag a saved voice carries, in title order. Unlike the Library's chip bar (every tag), tags no voice carries are left out, so a chip never filters to nothing. A chip shows only the saved voices carrying it, and hides the unnamed voices (they carry none); tapping the selected chip goes back to All. The filter is not remembered.
 - **Group by tag**: sections per tag a saved voice carries, by title, then "No tag" (a voice whose only tags have not arrived counts as none); a voice with several tags shows in each; each section collapses. iPhone: the toggle leads the chip row; Mac: it sits in the list header, hidden while a tag is selected, and the list is flat while searching. The setting is its own (`AppSettings.voicesGroupByTag`, `settings.voicesGroupByTag`) and so are the collapsed sections (`AppEnvironment.collapsedVoiceTagSections`, key `voices.collapsedTagSections`): grouping voices never regroups the Library. Per device, never synced. The Mac's View → Group by Tag stays the Library's.
@@ -67,7 +67,7 @@ A saved voice (`VoiceProfile`) carries tags from the same tag set recordings use
 
 ## Not yet done
 
-- **The CloudKit schema**: `VoiceProfile.tagIDs` (Encrypted String (List)) is not in Development or Production, and `cloudkit/schema.ckdb` is unchanged. Before any release with V11: add it to Development, `pull-dev`, `diff-production` (it must show exactly that one field), deploy, `diff-production` again (`sync.md` "Who deploys the schema"). Until then no team-signed V11 build should run against real iCloud.
+- **The CloudKit schema**: `VoiceProfile.tagIDs` (Encrypted String (List)) is not in Development or Production; `cloudkit/schema.ckdb` gained it with the redesign's V11 fields on 2026-12-16 (`schema-v11.md` "CloudKit", which deploys them together). Before any release with V11: add it to Development, `pull-dev`, `diff-production` (it must show exactly that one field), deploy, `diff-production` again (`sync.md` "Who deploys the schema"). Until then no team-signed V11 build should run against real iCloud.
 - No version bump or release notes. Both apps must ship V11 together (0.8.0 cannot open a V11 store).
 
 ## Not yet verified (as of 2026-12-11)
