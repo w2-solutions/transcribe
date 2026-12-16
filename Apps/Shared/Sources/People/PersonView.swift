@@ -42,6 +42,8 @@ struct PersonView: View {
     @State private var errorText: String?
     /// Release 2 (iPhone): Edit's "Link a Contact…" (`contact-sharing.md`).
     @State private var contactRequest: ContactPickRequest?
+    /// Release 2: Invite for this person's contact (`InviteContactView` as a sheet), from the Sharing card's action.
+    @State private var inviting: InviteContactRequest?
 
     init(profileID: UUID) {
         self.profileID = profileID
@@ -89,6 +91,7 @@ struct PersonView: View {
         #endif
         .toast(toastText, id: AX.Person.toast)
         .contactPicker($contactRequest) { card in linkContact(card) }
+        .inviteContactSheet($inviting) { toast in showToast(toast) }
         .sheet(item: $sheet) { sheet in sheetView(sheet) }
         .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) { errorText = nil }
@@ -866,6 +869,18 @@ struct PersonView: View {
     /// "Send Invite Again…" / "Invite Karan…": the person's page in Settings, which opens the invitation at once.
     private func sharingAction(_ section: PersonSharingSection) {
         guard section.action != nil else { return }
+        // Release 2: a voice linked to a readable contact invites through Messages or Mail (tranche 4.3).
+        if ContactInvitesRelease.isOn, let profile = matches.first, let card = env.contacts?.card(for: profile) {
+            let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
+                + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }
+            let recordings = Set(profile.speakers.compactMap { $0.recording?.id }).count
+            inviting = InviteContactRequest(
+                recipient: InviteRecipient.make(card: card, voiceName: profile.name), more: more,
+                subtitle: card.detailLine, givenName: card.givenName.isEmpty ? nil : card.givenName,
+                voice: InviteVoice(id: profile.id, name: profile.name, slot: profile.colourSlot, recordings: recordings),
+                personID: section.personID)
+            return
+        }
         SharingNavigation.shared.inviteOnOpen = section.personID
         router.path.append(.sharePerson(section.personID))
     }
