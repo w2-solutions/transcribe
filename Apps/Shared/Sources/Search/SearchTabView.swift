@@ -101,9 +101,11 @@ struct SearchTabView: View {
     // MARK: Results
 
     @ViewBuilder private func results(context: SearchTabContext, chips: [SearchTabChip]) -> some View {
+        // A copy's sender in their linked voice's colour (as home and the Mac's timeline), else slot 1.
+        let senderSlots = sharedCopies.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         let found = SearchTabScreen.results(query: query, keyword: appliedKeyword, recordings: recordings,
                                             folders: folders, profiles: profiles, shared: sharedCopies,
-                                            environment: context.environment)
+                                            environment: context.environment, senderSlots: senderSlots)
         if found.isEmpty {
             SearchEmptyState(text: SearchTabCopy.noResults(keyword: appliedKeyword, chips: chips), onClear: clearAll)
                 .padding(.top, 48)

@@ -216,9 +216,7 @@ struct MacTimelineColumn: View {
         let own = ownMatched.map { MacHomeModel.recording($0, tagsByID: tagsByID, profileNames: profileNames) }
         let shared = query.sharedResults(sharedCopies(searching: !query.library.normalisedSearch.isEmpty),
                                          environment: environment)
-        let senderSlots = shared.isEmpty ? [:] : Self.senderSlots(env.sharedWithMe?.sections() ?? [],
-                                                                  people: env.sync?.sharing?.people() ?? [],
-                                                                  profiles: profiles)
+        let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         let sections = MacHomeModel.sections(own: own, shared: shared, query: query, selectedSpace: selectedSpace,
                                              grouping: env.settings.timelineGrouping, spaceNames: spaceNames,
                                              now: env.clock.now, calendar: TimelineModel.calendar(), locale: .current,
@@ -233,25 +231,6 @@ struct MacTimelineColumn: View {
         let capturing = Set(ownMatched.filter { $0.stage == .capturing }.map { MacHomeSelectable.recording($0.id) })
         return Content(sections: sections, empty: empty, order: MacHomeModel.order(sections), capturing: capturing,
                        recordingsByID: byID, tagsByID: tagsByID, spaces: spaces)
-    }
-
-    /// Each sender's colour by owner key: the voice of the person shared with under the sender's name, else a saved
-    /// voice with that name (`TimelineSenderColours`); a sender with neither keeps slot 1.
-    private static func senderSlots(_ sections: [SharedSection], people: [SharePerson],
-                                    profiles: [VoiceProfile]) -> [String: Int] {
-        let senders: [TimelineSenderColours.Sender] = sections.map {
-            TimelineSenderColours.Sender(ownerKey: $0.ownerKey, name: $0.name)
-        }
-        var linked: [TimelineSenderColours.LinkedPerson] = []
-        for person in people {
-            if let voiceID = person.linkedVoiceProfileID {
-                linked.append(TimelineSenderColours.LinkedPerson(label: person.label, voiceID: voiceID))
-            }
-        }
-        let voices: [TimelineSenderColours.Voice] = profiles.map {
-            TimelineSenderColours.Voice(id: $0.id, name: $0.name, colourSlot: $0.colourSlot)
-        }
-        return TimelineSenderColours.slots(senders: senders, people: linked, voices: voices)
     }
 
     /// The shared copies: with words typed, the cached copies with their transcripts (so the words find them); else the

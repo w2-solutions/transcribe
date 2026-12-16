@@ -346,9 +346,12 @@ struct HomeView: View {
         let items = TimelineModel.items(own: own, shared: shared, scope: place.scope, whose: whose,
                                         spaces: Set(spaces.map(\.id)))
         let spaceNames = Dictionary(spaces.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        // A copy's sender in their linked voice's colour (as the Mac's timeline), else slot 1.
+        let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         return TimelineModel.sections(items, grouping: env.settings.timelineGrouping, scope: place.scope,
                                       spaceNames: spaceNames, now: env.clock.now,
-                                      calendar: TimelineModel.calendar(), locale: .current)
+                                      calendar: TimelineModel.calendar(), locale: .current,
+                                      senderSlots: senderSlots)
     }
 
     /// How many senders have a copy among the rows.
