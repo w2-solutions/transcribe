@@ -18,9 +18,10 @@ struct MicDeniedSheet: View {
             HStack(alignment: .top) {
                 Image(systemName: "mic.slash")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(DS.Colour.record)
+                    // Amber: a warning, not a recording (record red is for recording only).
+                    .foregroundStyle(DS.Colour.warning)
                     .frame(width: 52, height: 52)
-                    .background(Circle().fill(DS.Colour.record.opacity(0.12)))
+                    .background(Circle().fill(DS.Colour.warning.opacity(0.12)))
                     .accessibilityHidden(true)
                 Spacer()
                 GlassCircleButton(systemImage: "xmark", accessibilityLabel: "Close") { dismiss() }
