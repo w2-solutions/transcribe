@@ -39,7 +39,9 @@ final class MacSettingsRedesignTests: FlowTestCase {
         app.waitFor(AX.MacSettings.overview)
         app.waitFor(AX.Settings.whereCard)
         app.waitFor(AX.MacSettings.overviewStates)
-        app.waitFor(AX.Settings.row("claude"))
+        // Claude is a step of the where card (S-Mac-Overview); the state rows are Speech models, Always-on and About.
+        app.waitFor(AX.Settings.whereStep("claude"))
+        app.waitFor(AX.Settings.row("speechModels"))
         XCTAssertTrue(app.element(AX.Settings.pane("overview")).isSelected, "Overview is the selected row")
     }
 
@@ -85,11 +87,11 @@ final class MacSettingsRedesignTests: FlowTestCase {
         assertPane(app, "Overview")
     }
 
-    /// A state row on the Overview opens its pane.
+    /// A step of the Overview's where card opens its pane.
     @MainActor func testOverviewRowOpensItsPane() {
         let app = launch()
         openSettings(app)
-        app.scrollTo(AX.Settings.row("claude")).click()
+        app.scrollTo(AX.Settings.whereStep("claude")).click()
         assertPane(app, "Claude")
         XCTAssertTrue(app.waitFor(AX.Settings.pane("claude")).isSelected, "The sidebar follows the Overview")
     }

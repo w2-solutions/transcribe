@@ -18,7 +18,8 @@ extension XCUIElement {
     @MainActor var textValue: String {
         #if os(macOS)
         if let text = value as? String, !text.isEmpty { return text }
-        return label
+        // A menu button (a SwiftUI `Menu`) carries its accessibility label in `title`, not `label` (G3b).
+        return label.isEmpty ? title : label
         #else
         label
         #endif
@@ -291,7 +292,7 @@ extension XCUIApplication {
     static func label(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 10,
                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
         #if os(macOS)
-        pollText(element, "contains", text, timeout: timeout, file: file, line: line) { $0.contains(text) }
+        pollText(element, "contains", text, timeout: timeout, file: file, line: line, anyText: true) { $0.contains(text) }
         #else
         until(element, "exists == true AND label CONTAINS %@", text, timeout: timeout, file: file, line: line)
         #endif
@@ -301,7 +302,7 @@ extension XCUIApplication {
     static func label(_ element: XCUIElement, equals text: String, timeout: TimeInterval = 10,
                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
         #if os(macOS)
-        pollText(element, "==", text, timeout: timeout, file: file, line: line) { $0 == text }
+        pollText(element, "==", text, timeout: timeout, file: file, line: line, anyText: true) { $0 == text }
         #else
         until(element, "exists == true AND label == %@", text, timeout: timeout, file: file, line: line)
         #endif
@@ -318,9 +319,14 @@ extension XCUIApplication {
     }
 
     #if os(macOS)
+    /// `anyText`: the visible text, the spoken label or a menu button's title may hold it (a chip's or a row's value
+    /// is its kind, and its words are its label; a `Menu` puts its label in `title`).
     private static func pollText(_ element: XCUIElement, _ op: String, _ expected: String, timeout: TimeInterval,
-                                 file: StaticString, line: UInt, matches: @escaping (String) -> Bool) -> Bool {
-        check(element, "text \(op) “\(expected)”", timeout: timeout, file: file, line: line) { matches($0.textValue) }
+                                 file: StaticString, line: UInt, anyText: Bool = false,
+                                 matches: @escaping (String) -> Bool) -> Bool {
+        check(element, "text \(op) “\(expected)”", timeout: timeout, file: file, line: line) {
+            matches($0.textValue) || (anyText && (matches($0.label) || matches($0.title)))
+        }
     }
     #endif
 

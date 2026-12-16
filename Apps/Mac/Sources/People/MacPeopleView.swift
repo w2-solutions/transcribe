@@ -325,8 +325,9 @@ struct MacPeopleView: View {
                 emptyDetail
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.People.macDetail)
+        // No container of its own: each page in it is one (`person.screen`, the unnamed pane, the share person's page),
+        // and a `.contain` round another as its only child folds the two into the outer id, so `person.screen` never
+        // reached the tree (G3b). `AX.People.macDetail` is unused.
     }
 
     private var emptyDetail: some View {
