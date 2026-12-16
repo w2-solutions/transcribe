@@ -203,7 +203,7 @@ public extension FakeCloud {
 
     // MARK: Building blocks
 
-    private static func shareZone(incarnation: Int, now: Date, url: Int,
+    static func shareZone(incarnation: Int, now: Date, url: Int,
                                   participants: [String: FakeShareParticipant]) -> FakeShareZone {
         var zone = FakeShareZone(incarnation: incarnation, created: now)
         let link = URL(string: ShareInvitation.linkPrefix + String(format: "0fake%06d", url))!
@@ -212,7 +212,7 @@ public extension FakeCloud {
         return zone
     }
 
-    private static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
+    static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
         var feed = SharedFeed()
         for zone in zones {
             feed.seq += 1
@@ -313,11 +313,13 @@ public extension FakeCloud {
     /// A sender's zone for this account, projected by `ShareProjector` from a seed of their own, with the given
     /// rules, typed titles, dates and summaries (title, overview); `audioOf` adds that recording's `xa.` pointer with
     /// the given link, and its blob: the seed's audio file (the WAV as it is, labelled `pcm-s16le/16000/1`, as the
-    /// bytes are), as the owner's one copy in their `Audio` zone.
-    @MainActor private static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
-                                                 seed: SeedName, shares: [(UUID, ShareLevel)],
-                                                 summaries: [UUID: (String, String)], titles: [UUID: String],
-                                                 createdAt: [UUID: Date], audioOf: (UUID, URL)?) -> SenderRecords {
+    /// bytes are), as the owner's one copy in their `Audio` zone. `then` adds to the sender's library after the seed
+    /// (`canvasSharing` builds Sam's recording there on the `empty` seed).
+    @MainActor static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
+                                         seed: SeedName, shares: [(UUID, ShareLevel)],
+                                         summaries: [UUID: (String, String)], titles: [UUID: String],
+                                         createdAt: [UUID: Date], audioOf: (UUID, URL)?,
+                                         then: (@MainActor (ModelContext, AppPaths) throws -> Void)? = nil) -> SenderRecords {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("transcribe-fake-\(device)-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -326,6 +328,7 @@ public extension FakeCloud {
             let paths = AppPaths(root: root)
             try paths.prepare()
             try Seeds.apply(seed, context: container.mainContext, paths: paths, clock: clock)
+            try then?(container.mainContext, paths)
             let store = LibraryStore(context: container.mainContext, paths: paths,
                                      deviceIdentity: FixedDeviceIdentity(device), clock: clock,
                                      localChannel: CaptureChannel.iphone)
