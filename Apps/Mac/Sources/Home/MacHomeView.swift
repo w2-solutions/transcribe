@@ -30,8 +30,12 @@ struct MacHomeView: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 case .people:
-                    MacPeopleView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // The header's "Search People" words, and the same record control and footer as Recordings at the
+                    // foot of the list (board P-Mac-People).
+                    MacPeopleView(searchText: home.peopleSearchText) {
+                        MacHomeRecordArea(drawsFade: false)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

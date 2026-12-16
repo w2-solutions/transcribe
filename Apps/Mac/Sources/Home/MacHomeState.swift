@@ -21,6 +21,9 @@ final class MacHomeState {
     /// The search field's live text (read only by the field and its suggestions, so a keystroke never rebuilds the
     /// timeline).
     var fieldText = ""
+    /// People's "Search People" field (board P-Mac-People): narrows the list by name, organisation, sample quote or
+    /// recording title (`MacPeopleModel.content`). Its own text, so moving between the sections keeps both searches.
+    var peopleSearchText = ""
     // Sheets over the window, asked for by the switcher's "+", the ⋯ menu and the View and File menus.
     var newSpaceRequested = false
     var manageSpacesRequested = false
