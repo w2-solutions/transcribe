@@ -85,8 +85,8 @@ and what has not.
 The swap deleted screens, not kit logic (tranche 3 brief). Still in the tree with no screen using them:
 `AppSettings.libraryGroupByTag`, `CollapsedTagSections`, the Voices list models, `VoiceTagGrouping` and
 `AppSettings.voicesGroupByTag`, `TagPicker(mode: .applyVoice(profileID:))` (nothing opens it),
-`SummaryCardLayout.startsExpanded(…newHome:)` and `ProcessingCard`'s `newLayout:` (always true now). `scripts/sim.sh
---mockups`, `--redesign` and `--voice-tags` still shoot the old screens' routes and tap ids the swap removed.
+`SummaryCardLayout.startsExpanded(…newHome:)` and `ProcessingCard`'s `newLayout:` (always true now). `scripts/sim.sh`
+was retargeted to the new screens in tranche 3c (`--voice-tags` dropped; `ui-redesign.md` "Test hooks and screenshots"); not run since.
 
 ## Known gaps (not fixed)
 

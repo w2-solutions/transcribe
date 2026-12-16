@@ -94,7 +94,7 @@ Both were drawn before the Mac app and sync, and still show voices kept per devi
 ## Design tokens used in the mockups
 
 - Ground `#EEF1F5`, ink `#0E1116`, secondary text `#4A5361`.
-- Accent blue `#2457F5` (active playback, selection, links and the unseen-result dot); record red `#E5484D` (recording only).
+- Accent blue `#2457F5`: active playback, selection, links, the unseen-result dot, a screen's one primary action (Yes, Name, Save, Done, Allow, Invite…) and switches (widened 2026-12-16 to match the redesign's boards, drawn with Liam). Record red `#E5484D`: recording only. Amber (below) is for warnings only: the iPhone's microphone-off sheet and the Mac HUD's problem tint are amber (`DS.Colour.warning`), not red.
 - Speaker colours (12 slots, `SpeakerPalette`): slots 0 to 5 are the app icon's prism colours (cyan `#0094B8`, orange `#E07020`, purple `#7E5BB8`, green `#2E9E5B`, yellow `#FFC72C`, red `#C42A2F`), the only defaults; 6 to 11 only by choice. A person's colour (`VoiceProfile.colourSlot`) is set on the person page and drawn wherever they are named. Amber `#B4530A` is the warning colour only; no person is ever amber.
 - Unnamed speakers use a quiet dashed outline chip in their own slot colour, with no call to action; saved voices use a filled chip; only a suggestion ("Karan?") asks anything. Transcript turns name their speaker in plain text only when the speaker changes.
 

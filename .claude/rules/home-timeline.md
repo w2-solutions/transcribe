@@ -41,7 +41,7 @@ Tranche 3.1 made this home the only root in every build (the flag is gone: `rede
 
 ## Principles kept
 
-- Words first; one home per job; unnamed voices are a finished state; accent blue only for playing, selected, links and the unseen dot; record red only for recording; amber only for warnings (`ui-redesign.md` "Principles"). New: one place for what is live or waiting (the Now card), and the list is a timeline you scroll through by day.
+- Words first; one home per job; unnamed voices are a finished state; accent blue only for playing, selected, links, the unseen dot, a screen's one primary action and switches (widened 2026-12-16, CLAUDE.md "Design tokens"); record red only for recording; amber only for warnings (`ui-redesign.md` "Principles"). New: one place for what is live or waiting (the Now card), and the list is a timeline you scroll through by day.
 
 ## iPhone shell (`Apps/iPhone/Sources/App/TabShell.swift`)
 

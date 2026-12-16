@@ -1,7 +1,7 @@
 ---
 paths:
   - "Apps/Shared/Sources/Sharing/**"
-  - "Apps/Mac/Sources/Settings/MacSettingsWindow.swift"
+  - "Apps/Mac/Sources/Settings/MacSettingsSidebarWindow.swift"
   - "Apps/Mac/Sources/Settings/MacSettingsNavigator.swift"
   - "**/SharingIndex*"
   - "**/SharedListModel*"
@@ -17,6 +17,8 @@ paths:
 # Sharing UI: what is built, its tests, and what is not yet verified
 
 The interface's design is in `.claude/rules/sharing-ui.md`; the core in `sharing.md`, `sharing-status.md`, `sharing-owner-status.md` and `sharing-recipient.md`. This file records each UI milestone's build (M22 to M24), its tests and its open points. Made on 2026-12-04 (M22), so `sharing-ui.md` keeps the design only. M23 (the owner's share sheet, markers and removal prompts) and M24 (accepting and the recipient's lists) follow M22's sections; M25 (the shared transcript) is in `sharing-transcript-status.md`, since this file neared 38,000 characters. Notes below that name the placeholder `SharedCopyScreen` are history: M25 replaced it.
+
+**Since the swap of 2026-12-16** (`redesign-status.md`, `sharing-ui.md`) the milestones below are history where they name the old screens. Now: the share sheet is the redesign's `ShareSheetView` (one "They get" level, people to tick; `AX.Share.*`), opened from a home row's menu (both apps), the transcript, a space's page (`space.share`) and the tag picker's manage mode. A row's VoiceOver summary says "shared with Sam" (both apps; the title glyph and the Mac sidebar's tag value and `mac.sidebar.tag.<i>.shared` probe are gone; the tag picker keeps its glyph). `SharedWithMeView`, the iPhone Library's entry row and the Mac sidebar's "Shared with Me" sender rows are deleted: copies show on Recordings under All with Show → Shared with me (Whose on the Mac) and in Search, as `home.row.<i>` with value `shared`, with Stop Receiving from Sam… in a shared row's menu; the Mac still keeps `SidebarItem.sharedFrom` as selection state while a copy is open. Settings → Sharing is a page from the iPhone's Settings root and a pane of the Mac's `MacSettingsSidebarWindow` (the tabbed `MacSettingsWindow` and its `settings.tab.*` ids are gone). The UI tests named below were ported at the swap and have not run since.
 
 ## Built (M22, 2026-12-04; fakes only, iPhone simulator UI tests run, Mac never launched)
 
