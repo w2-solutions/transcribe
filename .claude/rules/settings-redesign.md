@@ -19,7 +19,7 @@ paths:
 
 # Settings (redesign of 2026-12-16)
 
-Settings opens on "Where your recordings are": one card that says where the user's recordings live (this device, iCloud, the people they share with, and on the Mac Claude), each with its state; then one row per area with its state. The Mac gets a window with a sidebar instead of tabs. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md`). Boards: S-iPhone-Settings, -Recording, -General, -Summaries, -iCloud, -Sharing, -AlwaysOn, -About, -Person; S-Mac-Overview, -Recording, -AlwaysOn, -Shortcuts, -Dictation, -Summaries, -General, -iCloud, -Sharing, -Claude, -About. Status: specified 2026-12-16, not built (tranche 1.9 for the state text and pane list, 1.10 for the state row, 2.10 and 2.11 for the screens). The behaviour behind every control is unchanged and stays in its rule file (`sync.md`, `audio-sync.md`, `sharing-ui.md`, `always-on.md`, `model-providers-ui.md`, `shortcuts-dictation.md`, `dictation-words.md`, `claude-access.md`, `mac-updates.md`, `call-prompt.md`, `mac-audio.md`); this file is the layout, order and state wording. The person page for sharing is release 1 except its invitation controls (`contact-sharing.md`).
+Settings opens on "Where your recordings are": one card that says where the user's recordings live (this device, iCloud, the people they share with, and on the Mac Claude), each with its state; then one row per area with its state. The Mac gets a window with a sidebar instead of tabs. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md`). Boards: S-iPhone-Settings, -Recording, -General, -Summaries, -iCloud, -Sharing, -AlwaysOn, -About, -Person; S-Mac-Overview, -Recording, -AlwaysOn, -Shortcuts, -Dictation, -Summaries, -General, -iCloud, -Sharing, -Claude, -About. Status: specified 2026-12-16; the state text and pane logic built 2026-12-16 (tranche 1.9, `SettingsOverview`, `SettingsPanes`, not compiled yet); the state row (1.10) and the screens (2.10, 2.11) not built. The behaviour behind every control is unchanged and stays in its rule file (`sync.md`, `audio-sync.md`, `sharing-ui.md`, `always-on.md`, `model-providers-ui.md`, `shortcuts-dictation.md`, `dictation-words.md`, `claude-access.md`, `mac-updates.md`, `call-prompt.md`, `mac-audio.md`); this file is the layout, order and state wording. The person page for sharing is release 1 except its invitation controls (`contact-sharing.md`).
 
 ## Decisions
 
@@ -32,18 +32,27 @@ Settings opens on "Where your recordings are": one card that says where the user
 
 | Row | States (first that applies) |
 |---|---|
-| This iPhone / This Mac | "All audio is processed on this device." (always) |
-| iCloud | "Off"; "Not signed in"; "On · Needs a decision"; "On · Paused"; "On · Syncing…"; "On · Up to date" (the existing `SyncStatus`) |
-| Sharing | "Needs iCloud" (sync off); "No one yet"; "2 people"; "2 people · Receiving from Sam"; "Receiving from Sam" (only receiving); "Receiving from Sam and Dana", "Receiving from 3 people" |
-| Claude (Mac) | "Off"; "On · 1 app waiting" (a pairing request); "On · reads transcripts on this Mac, never audio" |
-| Always-on listening | "Off"; "Not available"; "Listening" (iPhone list), "Listening · last 48 min" (Mac Overview); the `AlwaysOnCopy.status` paused text ("Paused · Low Power Mode") |
+| This iPhone / This iPad / This Mac | "All audio is processed on this device." (always) |
+| iCloud | "Off" (switch off, or no sync in this build); "Not signed in"; "On · Needs a decision" (another Apple Account, or many items deleted here: what `SyncQuestion` asks); "On · iCloud storage is full"; "On · Update Transcribe to sync"; "On · Paused" (zone removed, restricted); "On · Syncing…" (joining or syncing); "On · Up to date". Every pause is a problem. |
+| Sharing | Sync off: "Receiving from Sam" when this device only receives (an accepted share still arrives), else "Needs iCloud" (a problem while people are shared with: their copies stop changing). Sync on: "No one yet"; "2 people"; "2 people · Receiving from Sam"; "Receiving from Sam"; "Receiving from Sam and Dana"; "Receiving from 3 people" (also after "2 people · ") |
+| Claude (Mac) | "Off"; "On · Ports in use" (the Claude pane's status value for another copy, ports in use or a failed start; a problem); "On · 1 app waiting", "On · 2 apps waiting" (pairing requests); "On · Starting…"; "On · reads transcripts on this Mac, never audio" |
+| Always-on listening | "Not available" (no always-on in this build, another copy owns it, or unavailable; a problem only when the microphone is denied); "Off"; "Starting…"; listening: "Listening" or "Keep going" (iPhone list), the full `AlwaysOnCopy.status` on the Mac Overview ("Listening · last 48 min", "Keep going · 1 h 12 min kept"); paused: `AlwaysOnCopy.status` on both ("Paused · Low Power Mode"); waiting for the user to open Transcribe ("Paused · open Transcribe to listen") is a problem |
 | Recording | "Language and speakers" (iPhone, static) |
-| Summaries | "Off" (automatic summaries off); "No model ready"; the first ready row of the model list: "Apple’s model on this iPhone", "qwen3:14b on MacBook Pro" |
+| Summaries | "Off" (automatic summaries off); "No model ready" (not a problem: an ineligible iPhone with no Mac shows it for good); the first ready row of the model list, `ModelListPresentation.firstReady`: "Apple’s model on this iPhone", "qwen3:14b on MacBook Pro" |
 | General | "Appearance and copying" (static) |
-| About | "Version 0.8.0" (iPhone list; the build in About: "Version 0.8.0 (412)") |
-| Speech models (Mac Overview) | "Parakeet TDT v3 · Ready"; "Getting ready · 60%"; "Couldn't load" |
+| About | iPhone list: "About" / "Version 0.8.0"; Mac Overview: "Version" / "0.8.0 (412)" (as the board), "0.8.0" without a build |
+| Speech models (Mac Overview) | "Parakeet TDT v3 · Ready"; "Getting ready · 60%" ("Getting ready" before a percent); "Couldn't load" (a problem) |
 
-Mac sidebar suffixes (12 pt secondary, right-aligned): iCloud "On"/"Off", Sharing "2 people" (or "Off" with sync off, nothing with no one), Claude "On"/"Off", Always-on "On"/"Off", About "Update" in accent blue when an update is waiting. Short forms come from the same type.
+Mac sidebar suffixes (12 pt secondary, right-aligned): iCloud "On"/"Off" (a pause stays "On", drawn amber from the row's problem), Sharing "2 people" (or "Off" with sync off, nothing with no one or only receiving), Claude "On"/"Off", Always-on "On" while on and not unavailable, else "Off", About "Update" in accent blue when an update is waiting. Short forms come from the same type (`SettingsOverviewRow.shortState`, through `SettingsPanes.suffix(for:rows:)`).
+
+### As built (tranche 1.9, 2026-12-16)
+
+- `SettingsOverview.Input` holds plain values (set what applies after `init(platform:appVersion:build:)`; the skeleton's `init(isMac:…)` stays). `Input(env:appVersion:build:claude:claudeWaiting:availableUpdate:)` (`SettingsOverview+Environment.swift`, `@MainActor`) reads everything else from `AppEnvironment` as today's root did; the Mac passes Claude (`ClaudeState`: `.off`, `.starting`, `.on`, `.unavailable(<ClaudeSettingsSection.statusValue>)`), the waiting count (`pendingRequests.count`) and the update reminder's version. Speech models: ready, else failed when `failureText` is set, else getting ready with the setup snapshot's percent.
+- `SettingsOverview.rows(_:)` returns the platform's rows in display order: iPhone device, iCloud, Sharing, Always-on, Recording, Summaries, General, About; Mac device, iCloud, Sharing, Claude, Speech models, Always-on, About. `whereRows` and `listRows` split them for the card and the list (`SettingsArea.isWhere`). `whereTitle`, `whereSubtitle(_:)` hold the card's heading. `SettingsArea.page` is the iPhone page a row opens.
+- `SettingsPanes`: `suffix(for:rows:)` (`Suffix`: text, `isBadge` for About's "Update", `isProblem`), `area(of:)`, `pane(for: SettingsArea)` (This Mac and Speech models open Recording), `pane(for: NowCardNotice)` (iCloud decision and paused → iCloud, Shortcuts → Shortcuts, the rest nil), `MacSettingsPane(_ page: SettingsPage)` (launch routes; Updates and Troubleshooting → About), `next(after:)`/`previous(before:)` (stop at the ends) and `restored(_:)` (Overview for nothing or an unknown value).
+- Remembering the last pane per Mac needs a key in `AppSettings` (lead): `settings.macSettingsPane`, a raw `MacSettingsPane` value, read through `SettingsPanes.restored`.
+
+
 
 ## iPhone (`Apps/iPhone/Sources/Settings/SettingsView.swift`)
 
@@ -93,10 +102,10 @@ Panes:
 
 ## Tests (to write with the logic)
 
-- `SettingsOverviewTests`: every state of the table, the problem states, the short forms for the Mac sidebar, the first ready model in Summaries, sharing counts and the "Receiving from" forms.
-- `SettingsPanesTests`: the pane list and order, the pane a notice opens.
+- `SettingsOverviewTests` (written 2026-12-16): both boards' rows in order with titles, states and short forms; every iCloud status; sharing with sync on and off; Claude; always-on on the iPhone list and the Mac Overview and when not available; summaries; speech models; static rows; About and the update badge; no problem on a fresh install.
+- `SettingsPanesTests` (written 2026-12-16): the pane list, groups and order, the id suffixes, the board's suffixes and a problem suffix, the pane a notice, an overview row and a Settings page opens, next and previous, the remembered pane.
 - UI tests (tranche 3.2, 3.3): each pane opens from the list and the sidebar with the canvas seed and shows its state.
 
 ## Not yet verified
 
-- Nothing here is built. It will be built and tested with fakes only (`swift test`, the iPhone simulator, Mac UI tests only when Liam schedules tranche 3.3). The Mac window size and the sidebar's keyboard paths have not been tried on a real Mac. The version strings on the boards ("0.8.0 (412)", "0.8.1") are examples; the real ones come from the bundle (no version bump, decision 8).
+- The state text and pane logic are written but not yet compiled or run (no Swift toolchain where they were written; `swift test` on Liam's Mac at gate G1). The rest is not built. It will be built and tested with fakes only (`swift test`, the iPhone simulator, Mac UI tests only when Liam schedules tranche 3.3). The Mac window size and the sidebar's keyboard paths have not been tried on a real Mac. The version strings on the boards ("0.8.0 (412)", "0.8.1") are examples; the real ones come from the bundle (no version bump, decision 8).
