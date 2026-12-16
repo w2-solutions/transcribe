@@ -71,7 +71,6 @@ struct SummariesPhonePage: View {
                 .padding(.horizontal, DS.Space.screenInset)
                 .padding(.top, 10)
                 .padding(.bottom, 24)
-                .settingsRedesign()
             }
             .scrollDismissesKeyboard(.interactively)
         }

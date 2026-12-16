@@ -4,9 +4,9 @@ import TranscribeDesign
 import TranscribeKit
 
 /// A page of the redesigned iPhone Settings (redesign of 2026-12-16; boards S-iPhone-*; `settings-redesign.md` "As
-/// built (tranche 2.10)"), pushed by `Route.settingsPage` while the new home is on (`SettingsPageView` sends it here).
-/// Each page is a `SettingsListPage` (inline title, "Settings" as the back title, `AX.Settings.screen`), and sets
-/// `settingsRedesign`, so the shared sections inside draw their redesigned layout with the same controls and ids:
+/// built (tranche 2.10)"), pushed by `Route.settingsPage` (`SettingsPageView` sends it here). Each page is a
+/// `SettingsListPage` (inline title, "Settings" as the back title, `AX.Settings.screen`); the shared sections inside
+/// draw their redesigned layout (the only one since tranche 3c) with the same controls and ids:
 /// Recording, General, iCloud, Sharing, Always-on, About, and Troubleshooting (kept for the old route). Summaries is its
 /// own page with the model list inline (`SummariesPhonePage`, board S-iPhone-Summaries); the old Models route opens it
 /// too. Summary instructions stays its page (`InstructionsPage`).

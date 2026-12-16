@@ -244,11 +244,8 @@ enum AX {
     }
 
     enum Player {   // hard-coded inside TranscribeDesign.PlayerBar — keep in sync
-        static let bar = "player.bar"
         static let playButton = "player.playButton"        // label "Play" / "Pause"
-        static let scrubber = "player.scrubber"            // value "0:12 of 0:20"
         static let time = "player.time"
-        static let speedButton = "player.speedButton"      // label "1×" …
         /// UI tests (iPhone Debug): "playing" or "stopped", whatever screen is showing (M25).
         static let state = "player.state"
     }
