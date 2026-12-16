@@ -23,6 +23,12 @@ public struct SharedRecordingsSource: Sendable {
 
 /// The library as the MCP tools see it (D12): finished recordings and shared copies, as Sendable DTOs.
 ///
+/// Spaces (decision 3 of the redesign, `spaces.md` "Let Claude read"): a recording in a space whose "Let Claude read"
+/// is off, or in no space while the Mac's "Let Claude read recordings in no space" is off, is left out of the fetched
+/// set before anything else reads it (`ClaudeSpaceGate`), so it is never listed, counted, searched, summarised or read
+/// by id (a read answers as for a recording that does not exist), and a tag only such recordings carry is never named.
+/// Spaces are never listed as tags. Shared copies are never in a space and are not affected.
+///
 /// A plain actor, not `@ModelActor`: a `@ModelActor` made from `@MainActor` code can end up running on the main
 /// queue. Its own `ModelContext` is created lazily inside the actor, so it is never made on (or used from) the main
 /// thread. It only reads, never saves, and so sees what the app has saved (`LibraryStore` saves after every change).
@@ -33,33 +39,51 @@ public actor LibraryReader: MCPLibrary {
 
     private let container: ModelContainer
     private let shared: SharedRecordingsSource?
+    /// The Mac's "Let Claude read recordings in no space" (default on), asked at every call.
+    private let readsNoSpace: @Sendable () async -> Bool
     private var context: ModelContext?
     /// For `fetchRunsOffMainThread`: whether the context was created on the main thread.
     private(set) var contextMadeOnMainThread: Bool?
 
-    public init(container: ModelContainer, shared: SharedRecordingsSource? = nil) {
+    /// `readsNoSpace` is the Mac's "Let Claude read recordings in no space" setting, asked at every call (the app
+    /// passes `AppSettings.claudeReadsNoSpace`); left out, recordings in no space are readable, as before spaces.
+    public init(container: ModelContainer, shared: SharedRecordingsSource? = nil,
+                readsNoSpace: @escaping @Sendable () async -> Bool = { true }) {
         self.container = container
         self.shared = shared
+        self.readsNoSpace = readsNoSpace
     }
 
     public func recordings(_ q: MCPRecordingQuery) async throws -> MCPRecordingPage {
+        let noSpace = await readsNoSpace()
         let received = await visibleShared()
         defer { withExtendedLifetime(received) {} }
         let context = readContext()
         let profiles = try profileNames(context)
-        let tags = try tagIndex(context)
+        let folders = try folderIndex(context, readsNoSpace: noSpace)
+        let tags = folders.tags, gate = folders.gate
         let speakerNeedle = q.speaker.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
         // A tag name matches every tag with the same key (two same-name tags only exist until a sync repairs them), and
         // every tag with the same title whatever its emoji ("work" and "💼 Work" both find "💼 Work"; `Tag.sameTag`).
+        // It also finds a space Claude may read by its name (a recording shows its space; Claude has no other way to
+        // ask for one). A tag only hidden recordings carry, and a hidden space, read as names nothing has.
         var wanted: Set<UUID>?
+        var wantedSpaces: Set<UUID> = []
         if let tag = q.tag?.trimmingCharacters(in: .whitespacesAndNewlines), !tag.isEmpty {
-            let ids = Set(tags.values.filter { Tag.sameTag($0.name, tag) }.map(\.id))
-            guard !ids.isEmpty else { return MCPRecordingPage(items: [], total: 0, knownTags: Self.names(Array(tags.values))) }
+            let hidden = try hiddenOnlyTagIDs(context, gate: gate)
+            let named = tags.values.filter { !hidden.contains($0.id) }
+            let ids = Set(named.filter { Tag.sameTag($0.name, tag) }.map(\.id))
+            wantedSpaces = gate.readableSpaceIDs(named: tag)
+            guard !ids.isEmpty || !wantedSpaces.isEmpty else {
+                return MCPRecordingPage(items: [], total: 0, knownTags: Self.names(named))
+            }
             wanted = ids
         }
-        let own = try readyRecordings(context)
+        let own = try readyRecordings(context, gate: gate)
         var matches = own.filter { r in
-            if let wanted, wanted.isDisjoint(with: r.tagIDSet) { return false }
+            if let wanted, wanted.isDisjoint(with: r.tagIDSet) {
+                guard let space = r.spaceID, wantedSpaces.contains(space) else { return false }
+            }
             if let from = q.from, r.createdAt < from { return false }
             if let to = q.to, r.createdAt >= to { return false }
             if !q.terms.isEmpty {
@@ -133,15 +157,19 @@ public actor LibraryReader: MCPLibrary {
     }
 
     public func transcript(id: UUID) async throws -> MCPTranscript? {
+        let noSpace = await readsNoSpace()
         let context = readContext()
         var descriptor = FetchDescriptor<Recording>(predicate: #Predicate { $0.id == id })
         descriptor.fetchLimit = 1
-        // The user's own recording, finished or not: a copy with its id never stands in for it.
+        // The user's own recording, finished or not, and readable or not: a copy with its id never stands in for it.
+        // One Claude may not read answers exactly as one that is not finished: as if it did not exist.
         if let r = try context.fetch(descriptor).first {
             guard r.stage == .ready else { return nil }
+            let folders = try folderIndex(context, readsNoSpace: noSpace)
+            guard folders.gate.reads(r.spaceID) else { return nil }
             let decoded = r.transcript
             let document = decoded ?? TranscriptDocument(words: [], turns: [], asrModelID: r.asrModelID ?? "")
-            return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: try tagIndex(context),
+            return MCPTranscript(summary: Self.summary(r, profiles: try profileNames(context), tags: folders.tags,
                                                        document: { decoded }),
                                  document: document)
         }
@@ -283,14 +311,28 @@ public actor LibraryReader: MCPLibrary {
         return made
     }
 
-    /// `.ready` recordings, newest first; equal dates are ordered by id so pages are stable.
-    private func readyRecordings(_ context: ModelContext) throws -> [Recording] {
+    /// `.ready` recordings Claude may read (`gate`), newest first; equal dates are ordered by id so pages are stable.
+    /// Every list, count, search and filter starts from this set, so a hidden recording never reaches one.
+    private func readyRecordings(_ context: ModelContext, gate: ClaudeSpaceGate) throws -> [Recording] {
         let ready = RecordingStage.ready.rawValue
         let descriptor = FetchDescriptor<Recording>(predicate: #Predicate { $0.stageRaw == ready },
                                                     sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
-        return try context.fetch(descriptor).sorted { a, b in
+        return try context.fetch(descriptor).filter { gate.reads($0.spaceID) }.sorted { a, b in
             a.createdAt != b.createdAt ? a.createdAt > b.createdAt : a.id.uuidString < b.id.uuidString
         }
+    }
+
+    /// The ids of tags that recordings Claude may not read carry and no recording it may read does (any stage), so
+    /// their names are never offered or matched: a tag such as "Health" on the recordings of a hidden "Personal" space
+    /// would say what is in it. Tags on no recording, and tags only voices carry, stay named as before. Empty when
+    /// nothing is hidden (no fetch then).
+    private func hiddenOnlyTagIDs(_ context: ModelContext, gate: ClaudeSpaceGate) throws -> Set<UUID> {
+        guard gate.hidesAnything else { return [] }
+        var hidden = Set<UUID>(), readable = Set<UUID>()
+        for r in try context.fetch(FetchDescriptor<Recording>()) {
+            if gate.reads(r.spaceID) { readable.formUnion(r.tagIDSet) } else { hidden.formUnion(r.tagIDSet) }
+        }
+        return hidden.subtracting(readable)
     }
 
     /// One fetch for every saved voice: names for suggestions ("Transcribe guesses Priya").
@@ -300,10 +342,13 @@ public actor LibraryReader: MCPLibrary {
         return names
     }
 
-    /// One fetch for every tag, by id: what a recording's tag ids resolve against (ids of tags that have not arrived
-    /// are skipped, as in the app).
-    private func tagIndex(_ context: ModelContext) throws -> [UUID: Tag] {
-        Dictionary(try context.fetch(FetchDescriptor<Tag>()).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    /// One fetch of every `Folder`: the ordinary tags by id, what a recording's tag ids resolve against (ids of tags
+    /// that have not arrived are skipped, as in the app; a space is never a tag), and the spaces as `ClaudeSpaceGate`.
+    private func folderIndex(_ context: ModelContext,
+                             readsNoSpace: Bool) throws -> (tags: [UUID: Tag], gate: ClaudeSpaceGate) {
+        let folders = try context.fetch(FetchDescriptor<Tag>())
+        let tags = Dictionary(folders.filter { $0.kind == .tag }.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return (tags, ClaudeSpaceGate(folders: folders, readsNoSpace: readsNoSpace))
     }
 
     /// Tag names (with their emoji, as stored: "💼 Work") in display order, one per tag as the store matches them
