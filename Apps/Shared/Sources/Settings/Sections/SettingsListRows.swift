@@ -289,13 +289,16 @@ struct SettingsListStatus: View {
 }
 
 /// A pill button inside a card (the iCloud page's "Sync Now" and "Sync Audio Now", side by side): 44 high, accent tint
-/// on a 10 % accent fill (Mac: 24 high, a grey fill).
+/// on a 10 % accent fill (Mac: 24 high, a grey fill, ink text, as the boards' Copy, Details… and Sync Now).
+/// `isDestructive` draws its title in red (the Mac's "Remove iCloud Copy…").
 struct SettingsPillButtonStyle: ButtonStyle {
+    var isDestructive = false
+
     func makeBody(configuration: Configuration) -> some View {
         #if os(macOS)
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(DS.Colour.ink)
+            .foregroundStyle(isDestructive ? DS.Colour.destructive : DS.Colour.ink)
             .padding(.horizontal, 10)
             .frame(height: 24)
             .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
@@ -303,7 +306,7 @@ struct SettingsPillButtonStyle: ButtonStyle {
         #else
         configuration.label
             .scaledFont(size: 15, weight: .semibold, relativeTo: .subheadline)
-            .foregroundStyle(DS.Colour.accentText)
+            .foregroundStyle(isDestructive ? DS.Colour.destructive : DS.Colour.accentText)
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .frame(maxWidth: .infinity, minHeight: 44)

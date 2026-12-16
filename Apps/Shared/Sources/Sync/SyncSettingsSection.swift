@@ -101,9 +101,9 @@ struct SyncSettingsSection: View {
 // MARK: - The redesign (board S-iPhone-iCloud, S-Mac-iCloud; `settings-redesign.md` "As built (tranche 2.10)")
 
 extension SyncSettingsSection {
-    /// The two switches in one card; the status, audio and review lines with Sync Now and Sync Audio Now side by side
-    /// in a second; the explanation cut with "More"; Remove iCloud Copy… alone in a red card. Same controls, ids,
-    /// dialogs and strings as `content(_:)`.
+    /// The two switches in one card; the status, audio and review lines with Sync Now and Sync Audio Now (side by side
+    /// under them on the iPhone, at the right of their lines on the Mac) in a second; the explanation cut with "More";
+    /// Remove iCloud Copy… in a card of its own (on the Mac with what it does). Every control keeps its id.
     fileprivate func redesigned(_ sync: SyncCoordinator) -> some View {
         let on = env.settings.syncEnabled && sync.status != .paused(.zoneRemoved)
         let canRemove = on && sync.status != .paused(.accountChanged) && sync.status != .paused(.noAccount)
@@ -135,7 +135,11 @@ extension SyncSettingsSection {
                                                ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
             }
             if env.settings.syncEnabled {
+                #if os(macOS)
+                macStatusCard(sync, on: on)
+                #else
                 statusCard(sync, on: on)
+                #endif
             }
             SettingsListFootnote(SettingsPagesModel.iCloudFootnote(explanation), id: AX.Sync.explanation)
             if let errorText {
@@ -146,22 +150,19 @@ extension SyncSettingsSection {
             }
             if env.settings.syncEnabled && canRemove {
                 ListCard {
-                    Button { isConfirmingRemove = true } label: {
-                        SettingsListAction(title: "Remove iCloud Copy…", role: .destructive)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(AX.Sync.removeCloud)
-                    .confirmationDialog(SyncCopy.removeTitle, isPresented: $isConfirmingRemove, titleVisibility: .visible) {
-                        Button(SyncCopy.removeConfirm, role: .destructive) { disable(sync, removeCloudCopy: true) }
-                            .accessibilityIdentifier(AX.Sync.removeCloudConfirm)
-                        downloadAudioFirstButton(sync)
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text(SyncCopy.removeMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
-                                                    availability: downloadAvailability(sync),
-                                                    sharingPeople: isConfirmingRemove
-                                                        ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
-                    }
+                    removeRow
+                        .confirmationDialog(SyncCopy.removeTitle, isPresented: $isConfirmingRemove,
+                                            titleVisibility: .visible) {
+                            Button(SyncCopy.removeConfirm, role: .destructive) { disable(sync, removeCloudCopy: true) }
+                                .accessibilityIdentifier(AX.Sync.removeCloudConfirm)
+                            downloadAudioFirstButton(sync)
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text(SyncCopy.removeMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
+                                                        availability: downloadAvailability(sync),
+                                                        sharingPeople: isConfirmingRemove
+                                                            ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
+                        }
                 }
             }
         }
@@ -217,4 +218,84 @@ extension SyncSettingsSection {
             }
         }
     }
+
+    /// "Remove iCloud Copy…": on the iPhone the action alone in red; on the Mac (board S-Mac-iCloud) the title with what
+    /// it does under it, and the button at the right. The button carries the id; the caller puts the dialog on the row.
+    @ViewBuilder private var removeRow: some View {
+        #if os(macOS)
+        HStack(spacing: SettingsListMetrics.spacing) {
+            SettingsListRow(Self.removeButtonTitle, subtitle: Self.removeNote)
+            Button(Self.removeButtonTitle) { isConfirmingRemove = true }
+                .buttonStyle(SettingsPillButtonStyle(isDestructive: true))
+                .accessibilityIdentifier(AX.Sync.removeCloud)
+        }
+        #else
+        Button { isConfirmingRemove = true } label: {
+            SettingsListAction(title: Self.removeButtonTitle, role: .destructive)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(AX.Sync.removeCloud)
+        #endif
+    }
+
+    static let removeButtonTitle = "Remove iCloud Copy…"
+
+    #if os(macOS)
+    /// Under "Remove iCloud Copy…" on the Mac (board S-Mac-iCloud).
+    static let removeNote = "Deletes the copy in iCloud. This Mac keeps its library and its audio."
+
+    /// The Mac's status card (board S-Mac-iCloud): Sync Now at the right of the status line, Sync Audio Now at the
+    /// right of the audio line, then the quota line and the review row. Same ids and actions as the iPhone's.
+    private func macStatusCard(_ sync: SyncCoordinator, on: Bool) -> some View {
+        let audio: AudioSync? = on ? sync.audio : nil
+        let audioShown = audio.map { env.settings.syncAudio || $0.summary.sharingOnly } ?? false
+        let audioNowShown = audioShown && (audio?.summary.wait == .network || audio?.summary.wait == .lowPower)
+        let audioLine: String? = audioShown ? audio.flatMap { SyncCopy.audioStatusLine($0.summary, platform: .current) } : nil
+        return ListCard {
+            HStack(spacing: SettingsListMetrics.spacing) {
+                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                    let line = SyncCopy.statusLine(sync.status, now: env.clock.now, heldDeletes: sync.heldDeleteCount,
+                                                   problem: sync.lastError) ?? ""
+                    SettingsListStatus(text: line, systemImage: Self.symbol(sync.status),
+                                       tint: sync.status.isPaused ? DS.Colour.warningText : DS.Colour.accentText)
+                        .accessibilityIdentifier(AX.Sync.status)
+                }
+                if on {
+                    Button("Sync Now") { Task { await sync.syncNow() } }
+                        .buttonStyle(SettingsPillButtonStyle())
+                        .accessibilityIdentifier(AX.Sync.now)
+                }
+            }
+            if sync.status == .paused(.quotaFull), let quotaAudio = sync.audio,
+               let line = SyncCopy.quotaAudioLine(bytes: quotaAudio.bytesInICloud) {
+                SettingsListStatus(text: line, systemImage: "waveform", tint: DS.Colour.secondary, isSecondary: true)
+                    .accessibilityIdentifier(AX.Sync.quotaAudio)
+            }
+            if audioLine != nil || audioNowShown {
+                HStack(spacing: SettingsListMetrics.spacing) {
+                    if let audioLine {
+                        SettingsListStatus(text: audioLine, systemImage: "waveform", tint: DS.Colour.secondary,
+                                           isSecondary: true)
+                            .accessibilityIdentifier(AX.Sync.audioStatus)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    if audioNowShown, let audio {
+                        Button(SyncCopy.audioNow) { audio.syncAudioNow() }
+                            .buttonStyle(SettingsPillButtonStyle())
+                            .accessibilityIdentifier(AX.Sync.audioNow)
+                    }
+                }
+            }
+            if let q = SyncQuestion(sync.status) {
+                Button { question = q } label: {
+                    SettingsListRow(q.reviewTitle, accessory: .chevron, titleColour: DS.Colour.accentText)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AX.Sync.review)
+            }
+        }
+    }
+    #endif
+
 }
