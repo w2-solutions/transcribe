@@ -1,6 +1,7 @@
 ---
 paths:
   - "TranscribeKit/Sources/TranscribeKit/Store/LibraryStore+Spaces.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Store/LibraryStore+Filing.swift"
   - "TranscribeKit/Sources/TranscribeKit/Features/Spaces*.swift"
   - "TranscribeKit/Sources/TranscribeKit/Features/SpaceFiling*.swift"
   - "TranscribeKit/Sources/TranscribeMCPHost/LibraryReader.swift"
@@ -13,7 +14,7 @@ paths:
 
 # Spaces
 
-A space is a main category the user names (Work, Personal, Footy club, Renovation). A recording is in at most one space; tags stay as finer labels inside it. Decided 2026-12-16 with the rest of the redesign (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files is the source, decisions 2, 3 and 4). Boards: Spaces-How (a space's page) and Spaces-Manage (the list of spaces), with the space switcher drawn on Main, A2-Mac, P-iPhone-People and P-Mac-People. Status: specified 2026-12-16, not built (tranche 1.3, 1.4 and 1.8 for the logic, 2.9 for the screens). The home screen that shows the switcher is `home-timeline.md`; People in a space is `people.md`; the tag set it shares is `schema-v6.md` and `voice-tags.md`.
+A space is a main category the user names (Work, Personal, Footy club, Renovation). A recording is in at most one space; tags stay as finer labels inside it. Decided 2026-12-16 with the rest of the redesign (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files is the source, decisions 2, 3 and 4). Boards: Spaces-How (a space's page) and Spaces-Manage (the list of spaces), with the space switcher drawn on Main, A2-Mac, P-iPhone-People and P-Mac-People. Status: specified 2026-12-16; filing (1.4) built the same day, not compiled yet and its store hooks not yet added (below); the rest not built (tranche 1.3 and 1.8 for the logic, 2.9 for the screens). The home screen that shows the switcher is `home-timeline.md`; People in a space is `people.md`; the tag set it shares is `schema-v6.md` and `voice-tags.md`.
 
 ## Decisions
 
@@ -28,32 +29,34 @@ A space is a main category the user names (Work, Personal, Footy club, Renovatio
 
 ## Filing a new recording (decision 2; `Features/SpaceFiling.swift`, one pure function)
 
-`SpaceFiling.decide(speakers:spaces:thisDevice:) -> SpaceFiling.Decision` where the decision is a space id or none, plus its reason (for the line on the transcript's space control).
+Built 2026-12-16 (tranche 1.4, branch `rd/t1-filing`): `SpaceFiling.decide(_ input: SpaceFiling.Input) -> SpaceFiling.Decision` (`.unchanged` or `.file(spaceID:reason:)`, the reason `.person(profileID:)` or `.device(deviceID:)`), `SpaceFiling.space(for:)`. `.file` may name the space the recording is already in (with its reason); the store then writes nothing. The input carries the speakers (profile, label, discarded, `totalSeconds`, the profile's space ids), "You" (`meProfileID`), this device's `LibraryDevice` id, the spaces in space order, `spaceSetByHand`, the current space, the `Trigger` (`.ready`, `.naming`), `madeOnThisDevice` and `spaceFieldsWritten`.
 
-1. A recording whose `spaceSetByHand == true` is never changed. Filing writes `spaceID` only; it never sets `spaceSetByHand`.
-2. **Candidates** are the recording's speakers that are recognised (label `autoLabelled` or `named`, with a profile; never `suggested`, `unnamed` or a discarded voice), whose profile is not `isMe` and is in at least one space. Seconds are `RecordingSpeaker.totalSeconds`.
+1. A recording whose `spaceSetByHand == true` is never changed. Filing writes `spaceSetByHand = false` only (`setSpace(_:byHand: false)`); it never sets it true. Nothing is filed while no space exists, or on a recording made on another device.
+2. **Candidates** are the recording's speakers that are recognised (label `autoLabelled` or `named`, with a profile; never `suggested`, `unnamed`, a name kept with Remember off, or a discarded voice), whose profile is not `isMe` and is in at least one known space (space ids that name no space here are ignored). Seconds are `RecordingSpeaker.totalSeconds`; two speakers named as one person add up.
 3. No candidate → the device rule (step 6).
-4. Order candidates by seconds, most first. If the second candidate has the same whole number of seconds as the first and is not in exactly the same spaces → a tie → the device rule.
-5. The first candidate is in one space → that space ("Filed in Work, because Karan is a Work person."). In several → score each of those spaces by the seconds of every candidate in it; the highest wins (same reason line, naming the first candidate); equal scores → the device rule.
-6. **Device rule:** the spaces whose `filingDeviceIDs` hold this device's id. One → that space ("Filed in Work, because it was recorded on MacBook Pro.", the device's name from its `DeviceReport`, else `DeviceCopy`'s "this iPhone" / "this Mac"). Several → the first in space order. None → no space.
+4. Order candidates by seconds, most first (equal seconds by profile id, so input order never matters). If the second candidate has the same whole number of seconds as the first (rounded) and is not in exactly the same spaces → a tie → the device rule.
+5. The first candidate is in one space → that space ("Filed in Work, because Karan is a Work person."). In several → score each of those spaces by the seconds of every candidate in it (whole seconds); the highest wins (same reason line, naming the first candidate); equal scores → the device rule.
+6. **Device rule:** the spaces whose `filingDeviceIDs` hold this device's id. One → that space ("Filed in Work, because it was recorded on MacBook Pro.", the device's name from its `DeviceReport`, else "this iPhone" / "this Mac" from `DevicePlatform(channel: localChannel)`). Several → the first in space order. None → unchanged (no space, or the space it already has).
 
-When filing runs:
+When filing runs (`Store/LibraryStore+Filing.swift`):
 
-- Only on the device that made the recording (its own capture, import or always-on save), because the device rule needs that device and two devices must never fight over one recording. Recordings that arrive by sync are never filed here.
-- Once when the recording becomes ready (after matching), and again each time the user names, confirms or corrects a speaker in it (the row's Yes, the Name sheet, a correction), as long as `spaceSetByHand` is not true. A recording already in a space is not moved to "no space" by a later run that finds nobody; it is moved only to another space.
-- Never for recordings made before V11: they start with no space ("No space 5 recordings" on Manage spaces). Nothing files old recordings in bulk.
+- `fileIntoSpace(recordingID:trigger:) throws -> SpaceFiling.Decision` (public, saves with `saveAutomatically()` only when it wrote), and `applyFiling(to:trigger:) -> (decision, changed)` (internal, no save, for hooks inside a store write that saves itself).
+- Only on the device that made the recording. `.ready` is trusted (processing only runs on the recording's own device; sync inserts recordings ready). For `.naming` the store checks `isOwnCapture`: the audio file is a `.wav` that exists here (`AppPaths.newAudioFileName`; captures, imports and always-on saves all use it, audio sync's downloads are `.m4a`, a synced row's `.wav` is not here) and the recording's channel is this device's. Recordings that arrive by sync are never filed here.
+- Once when the recording becomes ready, and again each time the user names, confirms or corrects a speaker in it, as long as `spaceSetByHand` is not true. A recording already in a space is not moved to "no space" by a later run that finds nobody; it is moved only to another space.
+- On `.ready`, while at least one space exists, a recording whose space fields were never written gets `spaceSetByHand = false` even when no space is chosen: the mark that filing ran here. A naming files only a recording with that mark (`spaceFieldsWritten`), so recordings made before V11 (fields nil) are never filed, not even by a naming, and nothing files old recordings in bulk. With no space at all nothing is written, so a library without spaces syncs exactly as before.
+- **Hooks (lead, not yet added):** `applyFiling(to: r, trigger: .ready)` just before the `try context.save()` of `LibraryStore.applyMatches` and `finishWithoutMatching` (a recording with no speech still gets the device rule), and `applyFiling(to: r, trigger: .naming)` just before the `try context.save()` of `LibraryStore.nameSpeaker` (which `confirmSuggestion` and the Name sheet go through). Filing then rides the same save.
 
-Reason lines (`SpaceCopy`, shown on the transcript's space control, and as the first line of the space sheet):
+Reason lines (`SpaceFiling.Explanation`, `Features/SpaceFiling+Reason.swift`; `LibraryStore.spaceExplanation(recordingID:)` reads the store; shown on the transcript's space control, and as the first line of the space sheet):
 
 | Case | Line |
 |---|---|
-| By person | Filed in Work, because Karan is a Work person. |
+| By person | Filed in Work, because Karan is a Work person. ("an" before a vowel: "an Office person") |
 | By device | Filed in Work, because it was recorded on MacBook Pro. |
 | By hand | You put this in Work. |
-| No space, nothing matched | Not in a space. Choose one to file it. |
+| No space, nothing matched (or a space not here) | Not in a space. Choose one to file it. |
 | Synced from another device, filed there | In Work. |
 
-The reason is computed when shown from what the recording holds now (no stored reason). If the space was set by hand it is "You put this in Work."; else if a candidate decides it, the person line; else if a device rule names it and this device made the recording, the device line; else "In Work.".
+The reason is computed when shown from what the recording holds now (no stored reason). If the space was set by hand it is "You put this in Work."; else if the person rule picks the current space, the person line (on any device); else if the current space's rules list this device and this device made the recording, the device line; else "In Work.".
 
 ## Let Claude read (decision 3; `TranscribeMCPHost/LibraryReader.swift`)
 
@@ -122,7 +125,8 @@ Ids: `space.detail`, `space.people`, `space.devices`, `space.claude` (switch), `
 
 ## Tests (to write with the logic)
 
-- `SpaceFilingTests`: each step above, including the tie, the multi-space person, "You" ignored, suggested and discarded voices ignored, the device rule with one, several and no spaces, and a set-by-hand recording left alone.
+- `SpaceFilingTests` (pure, built): each step above, the tie in whole seconds and the tie between people in the same spaces, the multi-space person and equal scores, "You", suggested, unnamed, Remember-off and discarded voices ignored, unknown space ids, seconds added per person, input order, the device rule with one, several and no spaces and an empty device id, set by hand, made elsewhere, a naming on a recording never filed, never moved to no space, the reason lines and the article.
+- `SpaceFilingStoreTests` (built): `.ready` files and marks, nobody marks only, no spaces writes nothing, the device rule with this device's id and its report name, "You" and discarded, set by hand, a naming on a pre-V11 recording, on a synced one (no WAV) and on another channel's, a naming moving the recording but never to no space, `applyFiling` not saving.
 - `SpacesStoreTests`: create, rename onto a tag's name refused, reorder, delete keeps recordings and people, removes the id from voices, counts, and the sync queue.
 - `SpaceRulesTests`: decoding nil, `{}`, unknown keys and the canvas literal.
 - `LibraryReaderTests` (MCP host): a space with Claude off disappears from list, search, read and counts; no-space recordings stay.
@@ -135,4 +139,4 @@ Ids: `space.detail`, `space.people`, `space.devices`, `space.claude` (switch), `
 
 ## Not yet verified
 
-- Nothing here is built. Everything above is from the boards and the decisions of 2026-12-16 and will be built and tested with fakes only (`swift test`, the iPhone simulator); not on a real device, not against real CloudKit (the V11 fields are not in either CloudKit environment), and Claude access with a space turned off has never run against a real Claude client.
+- Filing (1.4) was written with no Swift compiler: `SpaceFilingTests` and `SpaceFilingStoreTests` have not run, and until the lead adds the hooks nothing files a real recording. The rest is not built. Everything above is from the boards and the decisions of 2026-12-16 and will be built and tested with fakes only (`swift test`, the iPhone simulator); not on a real device, not against real CloudKit (the V11 fields are not in either CloudKit environment), and Claude access with a space turned off has never run against a real Claude client.
