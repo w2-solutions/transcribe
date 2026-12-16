@@ -68,7 +68,7 @@ struct SettingsHome: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Settings.root)
         .navigationTitle("Settings")
-        .largeNavigationTitle()
+        .tabRootTitle()
         .screenBackground()
         .task { await env.models.refresh() }
     }

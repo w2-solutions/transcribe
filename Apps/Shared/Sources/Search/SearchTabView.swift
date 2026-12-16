@@ -5,9 +5,9 @@ import TranscribeDesign
 import TranscribeKit
 
 /// Search as a tab (redesign of 2026-12-16; board A2-iPhone-Search; `home-timeline.md` "Search" and "Search tab as
-/// built"): the title, the field at the bottom (iOS 27 puts a `.searchable` field there), and, before anything is
-/// chosen, sections of pills (Spaces, People, Tags with "Manage tags…", When, Whose), each adding a chip. Once words are
-/// typed or a chip is on beyond the switcher's space, the results: the user's recordings and the copies shared with
+/// built"): the title, the field at the bottom (`SearchTabField`: the board's own field, above the tab bar), and,
+/// before anything is chosen, sections of pills (Spaces, People, Tags with "Manage tags…", When, Whose), each adding a
+/// chip. Once words are typed or a chip is on beyond the switcher's space, the results: the user's recordings and the copies shared with
 /// them, as timeline rows grouped by day, the matched words marked. Results follow the field 150 ms after the last
 /// keystroke.
 ///
@@ -69,9 +69,8 @@ struct SearchTabView: View {
         }
         .screenBackground()
         .navigationTitle(SearchTabCopy.title)
-        .modifier(LargeTitle())
-        .searchable(text: $fieldText, prompt: Text(SearchTabCopy.fieldPrompt))
-        .onSubmit(of: .search) { suggestionsDismissedFor = fieldText }
+        .tabRootTitle()
+        .modifier(SearchTabField(text: $fieldText, onSubmit: { suggestionsDismissedFor = fieldText }))
         .modifier(SearchKeywordDebounce(text: $fieldText, applied: $appliedKeyword))
         .onAppear(perform: reopenIfNeeded)
         // People, tags or spaces deleted here or by sync leave the chips.
@@ -212,15 +211,75 @@ struct SearchTabView: View {
 }
 
 /// The title stays large on the iPhone (the board's 34 pt "Search").
-private struct LargeTitle: ViewModifier {
+/// The field. iPhone: the board's own glass field at the bottom, above `TabShell`'s floating bar (a `.searchable` field
+/// is placed by the system at the very bottom, behind that bar); the bar steps aside while the keyboard is up, so the
+/// field then sits on the keyboard. Mac: `.searchable`.
+private struct SearchTabField: ViewModifier {
+    @Binding var text: String
+    let onSubmit: () -> Void
+
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.navigationBarTitleDisplayMode(.large)
+        content.safeAreaBar(edge: .bottom) {
+            SearchTabBottomField(text: $text, onSubmit: onSubmit)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+        }
         #else
         content
+            .searchable(text: $text, prompt: Text(SearchTabCopy.fieldPrompt))
+            .onSubmit(of: .search, onSubmit)
         #endif
     }
 }
+
+#if os(iOS)
+/// Board A2-iPhone-Search: a 50 pt capsule, white glass, a magnifier, the prompt "Search words, people, tags, dates",
+/// and a clear button once something is typed.
+private struct SearchTabBottomField: View {
+    @Binding var text: String
+    let onSubmit: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(DS.Colour.secondary)
+                .accessibilityHidden(true)
+            TextField(SearchTabCopy.fieldPrompt, text: $text)
+                .font(.system(size: 17))
+                .foregroundStyle(DS.Colour.ink)
+                .focused($focused)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+                .onSubmit(onSubmit)
+                .accessibilityLabel(SearchTabCopy.fieldLabel)
+                .accessibilityAddTraits(.isSearchField)
+                .accessibilityIdentifier(AX.Search.bottomField)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 17))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .frame(width: 30, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear text")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 50)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .contentShape(Capsule())
+        .onTapGesture { focused = true }
+    }
+}
+#endif
 
 /// The lists Search draws from, built from the screen's own `@Query` arrays on each redraw of the screen (never per
 /// keystroke: the field's text is not read there).

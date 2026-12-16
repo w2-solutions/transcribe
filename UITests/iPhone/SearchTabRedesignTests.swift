@@ -21,7 +21,7 @@ final class SearchTabRedesignTests: FlowTestCase {
 
     /// The field at the bottom, focused.
     @MainActor private func field(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
-        let field = app.searchFields.firstMatch
+        let field = app.element(AX.Search.bottomField)
         XCTAssertTrue(field.waitForExistence(timeout: 5), "The search field shows", file: file, line: line)
         field.press()
         return field

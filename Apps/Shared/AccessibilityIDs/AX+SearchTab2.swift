@@ -4,6 +4,8 @@
 // `search.whose.mine`, `search.whose.shared`, `search.manageTags`; the chips `search.chip.<i>`, Clear `search.clear`,
 // the suggestions `search.suggestions` and `search.suggestion.<i>`.
 extension AX.Search {
+    /// The iPhone Search tab's own field at the bottom, above the tab bar (a search field to VoiceOver and XCUITest).
+    static let bottomField = "search.bottomField"
     /// What Search offers before typing (the sections of pills).
     static let offers = "search.offers"
     /// A section's heading: `spaces`, `people`, `tags`, `when`, `whose`.

@@ -66,6 +66,17 @@ extension View {
     /// the Library and the transcript are (redesign §2.1, "words first"). The spec's inline-large draws a band of its
     /// own under the back button on iOS 27 whenever a back button shows (about 55 pt), so these take the spec's
     /// day-one fallback, as the Library already does.
+    /// The title of a tab's root screen (Search, Settings under the new home): the large title the boards draw, which
+    /// collapses into the toolbar on scroll. No back button shows there, so the band `largeNavigationTitle()` avoids
+    /// does not arise.
+    func tabRootTitle() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(.large)
+        #else
+        self
+        #endif
+    }
+
     func largeNavigationTitle() -> some View {
         #if os(iOS)
         toolbarTitleDisplayMode(.inline)

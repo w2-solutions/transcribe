@@ -51,11 +51,14 @@ public struct TimelineRail: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .modifier(OptionalAccessibilityID(id: timeID))
             if let spaceName {
+                // One line: a long single word ("Renovation") broke mid-word over two. It shrinks a little, then
+                // ends in "…".
                 Text(spaceName)
                     .scaledFont(size: 11, weight: .semibold, relativeTo: .caption2)
                     .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .truncationMode(.tail)
                     .accessibilityLabel("Space, \(spaceName)")
                     .modifier(OptionalAccessibilityID(id: spaceID))
             }

@@ -1,7 +1,9 @@
+import Combine
 import SwiftUI
 import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
+import UIKit
 
 /// The iPhone's new root (redesign of 2026-12-16; board Main; `home-timeline.md` "iPhone shell"): a floating glass tab
 /// bar with Recordings, People, the record key in the middle, Search and Settings. Shown instead of the Library with
@@ -12,8 +14,8 @@ import TranscribeKit
 /// A tab's stack is made the first time it is chosen and then kept, so its scroll position and state survive a switch.
 ///
 /// The bar is drawn here, not by `TabView`, because the record key (the existing `RecordKey`, 84 pt) sits in its
-/// middle, over the capsule. It hides on a pushed transcript (board T-iPhone-Transcript has none) and under the
-/// keyboard. The key starts a recording from any tab (as the Library's key: haptics, the microphone sheet, the
+/// middle, over the capsule. It hides on a pushed transcript (board T-iPhone-Transcript has none) and while the
+/// keyboard is up. The key starts a recording from any tab (as the Library's key: haptics, the microphone sheet, the
 /// "Can't record" alert); while a recording runs it shows the live red key and brings the recording screen back.
 struct TabShell: View {
     enum Slot: Hashable, CaseIterable { case recordings, people, search, settings }
@@ -30,6 +32,8 @@ struct TabShell: View {
     @State private var failure: String?
     @State private var startCount = 0
     @State private var refusedCount = 0
+    /// The keyboard is up: the bar steps aside, so a field at the bottom of a tab (Search) sits on the keyboard.
+    @State private var keyboardShown = false
 
     var body: some View {
         ZStack {
@@ -48,6 +52,12 @@ struct TabShell: View {
             if showsBar { bar.transition(.move(edge: .bottom).combined(with: .opacity)) }
         }
         .animation(reduceMotion ? nil : .snappy, value: showsBar)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardShown = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardShown = false
+        }
         .sensoryFeedback(.start, trigger: startCount)
         .sensoryFeedback(.error, trigger: refusedCount)
         .sheet(isPresented: $isShowingMicDenied, onDismiss: {
@@ -96,8 +106,9 @@ struct TabShell: View {
         selection = slot
     }
 
-    /// No bar over a pushed transcript (its own bar and player sit at the bottom).
+    /// No bar over a pushed transcript (its own bar and player sit at the bottom), nor while the keyboard is up.
     private var showsBar: Bool {
+        if keyboardShown { return false }
         switch router.path.last {
         case .transcript?, .sharedRecording?: false
         default: true
@@ -140,16 +151,21 @@ struct TabShell: View {
     private func tab(_ slot: Slot) -> some View {
         let isOn = slot == selection
         return Button { select(slot) } label: {
-            VStack(spacing: 3) {
+            // Board Main: the chosen tab sits in a pale accent capsule (64 × 52), icon and label in accent text.
+            VStack(spacing: 2) {
                 Image(systemName: Self.symbol(slot))
                     .font(.system(size: 20, weight: isOn ? .semibold : .regular))
                     .frame(height: 24)
                 Text(Self.title(slot))
-                    .font(.system(size: 10, weight: isOn ? .semibold : .medium))
+                    .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .foregroundStyle(isOn ? DS.Colour.ink : DS.Colour.secondary)
+            .foregroundStyle(isOn ? DS.Colour.accentText : DS.Colour.secondary)
+            .frame(maxWidth: Self.selectedWidth, minHeight: Self.selectedHeight)
+            .background {
+                if isOn { Capsule(style: .continuous).fill(DS.Colour.accentFill) }
+            }
             .frame(maxWidth: .infinity, minHeight: Self.barHeight)
             .contentShape(Rectangle())
         }
@@ -210,6 +226,8 @@ struct TabShell: View {
     // MARK: Constants
 
     private static let barHeight: CGFloat = 64
+    private static let selectedWidth: CGFloat = 64
+    private static let selectedHeight: CGFloat = 52
     private static let fadeHeight: CGFloat = 150
 
     private static func title(_ slot: Slot) -> String {
