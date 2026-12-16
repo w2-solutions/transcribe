@@ -18,7 +18,10 @@ paths:
   - "Apps/iPhone/Sources/App/TabShell.swift"
   - "Apps/Shared/Sources/Home/**"
   - "Apps/Shared/Sources/AlwaysOn/AlwaysOnPanel.swift"
-  - "Apps/Shared/Sources/Search/SearchTabView.swift"
+  - "Apps/Shared/Sources/Search/SearchTab*.swift"
+  - "TranscribeKit/Sources/TranscribeKit/Features/SearchTabScreen.swift"
+  - "Apps/Shared/AccessibilityIDs/AX+SearchTab2.swift"
+  - "UITests/iPhone/SearchTabRedesignTests.swift"
   - "Apps/Mac/Sources/Home/**"
   - "Apps/Shared/AccessibilityIDs/AX+Home.swift"
   - "Apps/Shared/AccessibilityIDs/AX+Search.swift"
@@ -125,6 +128,16 @@ A sheet over home (iPhone; a popover from the card's options button on the Mac):
 - Time of day keeps the Library search's buckets (`TimeOfDay`): morning 5–12, afternoon 12–17, evening 17–22, night 22–5 (with a date, that day's night).
 - On the Mac the header has no Spaces menu: the view puts the switcher's selection in `spaceIDs` (and keeps it in step).
 - Tests: `SearchWhoseTests`, `SearchTabQueryTests` (chips, toggles, shared copies with and without filters, When on copies, excerpts, the merge, the empty line), `SearchSpacesTests` (on the `library` seed with two spaces: the space chip, combinations, Whose, the keyword finding a space by name, `people`, `tags`), `SearchTabModelTests` (sections, People order and More, pills' state, When menus, the Mac menus, space suggestions).
+
+### Search tab as built (tranche 2.3, 2026-12-16; no compiler, not yet run)
+
+- Views (`Apps/Shared/Sources/Search/`): `SearchTabView` (no-arg, placed by `TabShell`; its own `@Query`s, `SearchTabContext` with the lists Search draws from, the field with `.searchable`, `SearchKeywordDebounce` (150 ms), the chips and suggestions in a top `safeAreaBar`, `CustomRangeSheet`, `TagPicker(mode: .manage)` for "Manage tags…"), `SearchTabOffers` (the five sections: Spaces and People scroll sideways, People as 52 pt discs with the name under, More as a menu past five; Tags, When and Whose wrap in `FlowLayout`; pills 36 pt in a 44 pt hit area, accent fill when on; Month ▾ and Time of day ▾ are menus of toggles, no `Section` in them), `SearchTabChips.swift` (`SearchTabChipBar`: ink chips that remove on tap, then Clear; `SearchTabSuggestions`: at most five while typing, reading the field's text itself), `SearchTabResultRow` (gutter and card as a home row; the title's match and the transcript excerpt marked with `MarkedText`; a copy outlined with "From Sam"; no swipe, menu or ask).
+- Logic (`Features/SearchTabScreen.swift`): `SearchTabScreen.reopen(lastOpened:selectedSpace:)` (the switcher's space becomes the one chip the first time Search appears and whenever the switcher changed since; the same selection keeps the search), `showsResults(_:keyword:opening:)` (results once words are typed or a chip is on beyond the opening space: the switcher's space alone keeps the pills), `spaceCounts`, and `results(query:keyword:recordings:folders:profiles:shared:environment:locale:senderSlots:)` → `SearchTabResults` (day sections, `SearchTabResult` with a running `index`, the `Recording` or `SearchSharedCopy` behind it, `excerpt(keyword:hideFillers:)` (own: `KeywordExcerptCache`, ready only; copy: within one turn) and `titleMatch`). Shared copies are rebuilt with `SearchSharedCopy.make` when `SharedWithMeCoordinator.revision` changes, never per keystroke.
+- Opening: an own recording pushes `Route.transcript` (`Router.showTranscript`), with Find on the keyword when `findWillMatch` (as the Library search); one still capturing opens the recording screen. A copy is marked seen and pushes `Route.sharedRecording(key)`.
+- Chips are a line above the content, not field tokens, so Delete in an empty field does not remove the last chip. No space switcher on this screen (the board has none). No recent searches (not on the board, nothing stored).
+- Ids (`AX+SearchTab2.swift`): `search.offers`, `search.heading.<kind>`, `search.person.more`, `search.tags.empty`, `search.chips`, `search.results`, `search.results.section.<i>`, `search.result.<i>` (value `recording` or `shared`) with `.title`, `.preview`, `.excerpt`, `.sender`, `search.empty`; the pills reuse `search.space.<i>`, `search.person.<i>`, `search.tag.<i>`, `search.when.<slug>`, `search.when.month`, `search.when.time`, `search.when.custom`, `search.whose.*`, `search.manageTags`, the chips `search.chip.<i>`, `search.clear`, the suggestions `search.suggestion.<i>`.
+- Tests: kit `SearchTabScreenTests` (reopening, when results show, space counts, day sections and indices, a keyword finding own recordings and a copy with its excerpt, a space chip and Whose leaving copies out or alone, the marked title); iPhone UI `SearchTabRedesignTests` (sections before typing, a space pill and its chip, a word's excerpt and opening the transcript, Sam's copy and the shared transcript, Whose, a suggestion as a chip and Manage tags…). Neither has run.
+- Not verified: everything on screen; whether `TabShell`'s per-selection `NavigationStack` swap keeps the search's state when the tab is left and chosen again (built to keep it); the field's label "Search recordings" (`.searchable` takes only the prompt); pinned day headings under the top bar; menu item ids reaching XCUITest.
 
 ## Mac home (A2-Mac; `Apps/Mac/Sources/Home/`)
 
