@@ -11,15 +11,63 @@ struct ShareRequest: Identifiable, Equatable {
 }
 
 extension View {
-    /// The share sheet for `request` (`sharing-ui.md` "Share sheet"): an iPhone sheet with detents, a 420 × 480 Mac
-    /// sheet. `onOpenICloud` replaces the sheet's own Open iCloud Settings route when the presenter is itself a sheet
-    /// (the tag picker): it closes itself first, so the iCloud page is not pushed under it.
+    /// The share sheet for `request` (`sharing-ui.md` "Share sheet"; with the redesign's home, `contact-sharing.md`
+    /// "The share sheet"): an iPhone sheet with detents, a Mac sheet. `onOpenICloud` replaces the sheet's own Open
+    /// iCloud Settings route when the presenter is itself a sheet (the tag picker): it closes itself first, so the
+    /// iCloud page is not pushed under it. The new sheet's toast ("Shared with Sam", "Sharing updated") shows here, over
+    /// the presenter, once the sheet has closed.
     func shareWithSheet(_ request: Binding<ShareRequest?>, onOpenICloud: (() -> Void)? = nil) -> some View {
-        sheet(item: request) { ShareWithSheet(request: $0, onOpenICloud: onOpenICloud) }
+        modifier(ShareSheetPresenter(request: request, onOpenICloud: onOpenICloud))
     }
 }
 
-/// Share with… (`sharing-ui.md` "Share sheet"): one row per person with a level menu (Not shared and the three
+/// Presents `ShareWithSheet` and shows its toast over the presenter after it closes.
+private struct ShareSheetPresenter: ViewModifier {
+    @Binding var request: ShareRequest?
+    let onOpenICloud: (() -> Void)?
+    @State private var toast: String?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $request) { r in
+                ShareWithSheet(request: r, onOpenICloud: onOpenICloud, onShared: { text in show(text) })
+            }
+            .toast(toast, systemImage: "checkmark", id: AX.Share.toast)
+    }
+
+    /// The same words twice in a row still show (the toast shows on a change of its text).
+    private func show(_ text: String) {
+        toast = nil
+        Task { @MainActor in
+            await Task.yield()
+            toast = text
+        }
+    }
+}
+
+/// The share sheet: the redesign's (`ShareSheetView`: one "They get" level, people to tick, one Share button;
+/// `contact-sharing.md`) under the new home (`AppEnvironment.usesNewHome`, both apps, decision 6), else the old one
+/// (`LegacyShareWithSheet`: a level menu per person), which `SharingFlowTests` and `MacSharingTests` pin until the swap
+/// (tranche 3.1) removes it and this switch.
+struct ShareWithSheet: View {
+    let request: ShareRequest
+    /// Open iCloud Settings when the presenter routes it (a sheet itself); nil: this sheet closes and pushes the page.
+    var onOpenICloud: (() -> Void)? = nil
+    /// The new sheet shared or changed something and closed: the toast's words ("Shared with Sam", "Sharing updated").
+    var onShared: ((String) -> Void)? = nil
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        if env.usesNewHome {
+            ShareSheetView(request: request, onOpenICloud: onOpenICloud, onShared: onShared)
+        } else {
+            LegacyShareWithSheet(request: request, onOpenICloud: onOpenICloud)
+        }
+    }
+}
+
+/// The old share sheet, shown with the old root until the swap (tranche 3.1). Share with… (`sharing-ui.md` "Share
+/// sheet"): one row per person with a level menu (Not shared and the three
 /// levels), for a recording the tags that share it too ("Also shared through 💼 Work: …", "Still shared through 💼
 /// Work."), the copy's status line, Invite for a person not invited yet, and Add Person… at the foot. A level that takes
 /// nothing away applies at once; one that does asks first (`ShareLevelPrompt`, from the person's effective levels, read
@@ -27,7 +75,7 @@ extension View {
 /// summary" for this target, then the invitation; nothing is sent before an invite. With sync off the menus, Invite
 /// and Add Person… are disabled under the sync-needed line and Open iCloud Settings (the entries that open the sheet
 /// stay enabled, so it says why and still shows who has what: `sharing-ui-status.md`).
-struct ShareWithSheet: View {
+struct LegacyShareWithSheet: View {
     let request: ShareRequest
     /// Open iCloud Settings when the presenter routes it (a sheet itself); nil: this sheet closes and pushes the page.
     var onOpenICloud: (() -> Void)? = nil
