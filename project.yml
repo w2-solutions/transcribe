@@ -360,6 +360,8 @@ targets:
       - UITests/Shared
       - UITests/iPhone
       - Apps/Shared/AccessibilityID.swift
+      # The per-feature test ids (`extension AX`, redesign of 2026-12-16): one file per feature, shared like the above.
+      - Apps/Shared/AccessibilityIDs
     dependencies:
       - target: Transcribe
     settings:
@@ -374,6 +376,8 @@ targets:
       - UITests/Shared
       - UITests/Mac
       - Apps/Shared/AccessibilityID.swift
+      # The per-feature test ids (`extension AX`, redesign of 2026-12-16): one file per feature, shared like the above.
+      - Apps/Shared/AccessibilityIDs
     dependencies:
       - target: TranscribeMac
     settings:
@@ -392,6 +396,8 @@ schemes:
       commandLineArguments:
         "-useFakeEngine": false
         "-uiTesting": false
+        # The redesign's new root, until the swap (Debug builds only; `redesign-skeleton.md`).
+        "-newHome": false
       environmentVariables:
         # DEBUG only: the real engine in the simulator loads the fetched models from the Mac.
         TRANSCRIBE_MODELS_DIR: $(SRCROOT)/BundledModels
@@ -410,6 +416,8 @@ schemes:
       commandLineArguments:
         "-useFakeEngine": false
         "-uiTesting": false
+        # The redesign's new root, until the swap (Debug builds only; `redesign-skeleton.md`).
+        "-newHome": false
     test:
       config: Debug
       gatherCoverageData: false
