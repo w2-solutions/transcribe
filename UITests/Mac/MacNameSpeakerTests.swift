@@ -1,8 +1,12 @@
 import XCTest
 
-/// Naming on the Mac (redesign §2.3.2, §4.8, §4.9): a voice is named by clicking it, in the speakers line
-/// (`transcript.speaker.<ordinal>`) or on a turn (`transcript.turn.<i>.chip`); nothing asks for names ("2 new voices"
-/// is gone), and ⋯ → Name Speakers… walks every unnamed one. `twoSpeakersUnnamed`: recording B′ with Speaker 1 and
+/// Naming on the Mac (redesign §2.3.2, §4.8, §4.9; the people chips of 2026-12-16, `transcript-redesign.md`
+/// "Header"): a voice is named from its people chip (`transcript.chip.<i>`, in order of first speaking; an unnamed
+/// voice's chip is a menu with Name…, a suggestion's a button that opens the Name sheet) or on a turn
+/// (`transcript.turn.<i>.chip`); nothing asks for names ("2 new voices" is gone), and ⋯ → Name Speakers… walks every
+/// unnamed one. Naming one voice walks on to the others still unnamed (the sheet's follow-ups), so a test that names
+/// one says Not now to the next. A chip's label is "Liam", "Liam, recognised automatically", "Karan?, suggested" or
+/// "Speaker 2, not named", its value the kind. `twoSpeakersUnnamed`: recording B′ with Speaker 1 and
 /// Speaker 2 unnamed; only Liam is saved, and Speaker 1 is Liam's voice. `askKaran`: recording D (newest), whose
 /// Speaker 2 sounds like Karan (0.47), asks once in a dismissible line; a wrong label is corrected from the turn's menu.
 final class MacNameSpeakerTests: FlowTestCase {
@@ -11,18 +15,32 @@ final class MacNameSpeakerTests: FlowTestCase {
         app.waitFor(AX.Transcript.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Transcript.turnChip(0)), equals: "Speaker 1")
         Wait.label(app.waitFor(AX.Transcript.turnChip(1)), equals: "Speaker 2")
-        Wait.label(app.waitFor(AX.Transcript.speaker(1)), equals: "Speaker 1")
-        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        chip(app, 0, is: "Speaker 1, not named")
+        chip(app, 1, is: "Speaker 2, not named")
         // Unnamed is a finished state: no banner, no question.
         XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “2 new voices” banner")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists)
         return app
     }
 
-    /// Speaker 1 from the speakers line, as the saved Liam.
+    /// Waits for people chip `i` to read `label` (its value is the kind, so `Wait.label` would read that).
+    @MainActor private func chip(_ app: XCUIApplication, _ i: Int, is label: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        Wait.until(app.waitFor(AX.Transcript.chip(i), file: file, line: line), "label == %@", label, timeout: 10,
+                   "people chip \(i)", file: file, line: line)
+    }
+
+    /// The Name sheet moved on to the next voice still unnamed: Not now closes it.
+    @MainActor private func notNowToTheNext(_ app: XCUIApplication, _ next: String) {
+        Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: next)
+        app.waitFor(AX.NameSpeaker.notNowButton).click()
+        app.waitForGone(AX.NameSpeaker.sheet)
+    }
+
+    /// Speaker 1 from its people chip (Name…), as the saved Liam.
     @MainActor func testNameSpeakerOneAsSavedVoice() {
         let app = launchUnnamed()
-        app.element(AX.Transcript.speaker(1)).click()
+        app.chooseFromPlainMenu(AX.Transcript.chip(0), item: "Name…", id: AX.Transcript.chipMenu(0, "name"))
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 1")
 
@@ -30,11 +48,11 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.element(AX.NameSpeaker.saveButton), contains: "Save and label")
         app.element(AX.NameSpeaker.saveButton).click()
 
-        app.waitForGone(AX.NameSpeaker.sheet)
+        notNowToTheNext(app, "Speaker 2")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
+        chip(app, 0, is: "Liam")
         // The other voice stays as it was, still without a banner ("1 new voice" is gone too).
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        chip(app, 1, is: "Speaker 2, not named")
         XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists)
     }
 
@@ -53,17 +71,17 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.element(AX.NameSpeaker.saveButton), equals: "Save and label 2 turns")
         app.element(AX.NameSpeaker.saveButton).click()
 
-        app.waitForGone(AX.NameSpeaker.sheet)
+        notNowToTheNext(app, "Speaker 1")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(3)), equals: "Karan")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
+        chip(app, 1, is: "Karan")
+        chip(app, 0, is: "Speaker 1, not named")
 
-        // The new voice is saved on this Mac; Speaker 1 waits, quietly, in the collapsed unnamed group.
-        app.openVoices()
-        app.waitFor(AX.Voices.profile("karan"))
-        app.waitFor(AX.Voices.profile("liam"))
-        Wait.label(app.waitFor(AX.Voices.waitingSection), equals: "Unnamed voices · 1")
+        // The new voice is saved on this Mac (People); Speaker 1 waits, quietly, under Unnamed voices.
+        app.openMacPeople()
+        app.peopleVoice(named: "Karan")
+        app.peopleVoice(named: "Liam")
+        Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 1")
     }
 
     /// ⋯ → Name Speakers… walks every unnamed voice; Not Now moves on, and the last one closes the sheet.
@@ -76,8 +94,8 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 2")
         app.waitFor(AX.NameSpeaker.notNowButton).click()
         app.waitForGone(AX.NameSpeaker.sheet)
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        chip(app, 0, is: "Speaker 1, not named")
+        chip(app, 1, is: "Speaker 2, not named")
     }
 
     // MARK: The ask line ("Is this Karan?")
@@ -88,7 +106,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         let ask = app.waitFor(AX.Transcript.askBanner)
         Wait.label(ask, contains: "Is this Karan?")
         Wait.label(app.waitFor(AX.Transcript.askDetail), contains: "Karan")
-        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan?")
+        chip(app, 1, is: "Karan?, suggested")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Karan?", "A suggestion reads Karan?")
         return app
     }
@@ -98,7 +116,7 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.askYes), equals: "Yes, this is Karan")
         app.element(AX.Transcript.askYes).click()
         app.waitForGone(AX.Transcript.askBanner)
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
+        chip(app, 1, is: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
     }
 
@@ -112,7 +130,7 @@ final class MacNameSpeakerTests: FlowTestCase {
             app.waitFor(AX.NameSpeaker.notNowButton).click()
             app.waitForGone(AX.NameSpeaker.sheet)
         }
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        chip(app, 1, is: "Speaker 2, not named")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists, "The question is answered")
         XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “1 new voice” banner")
@@ -126,18 +144,19 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.label(dismiss, equals: "Not now")
         dismiss.click()
         app.waitForGone(AX.Transcript.askBanner)
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan?")
+        chip(app, 1, is: "Karan?, suggested")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Karan?", "Dismissing answers nothing")
 
-        // Another recording (A), then D again (the newest, row 0).
-        app.openCard(1)
-        Wait.label(app.waitFor(AX.Transcript.speaker(1)), equals: "Liam")
-        app.openCard(0)
-        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan?")
+        // Another recording (A, both voices auto-labelled), then D again (the newest, row 0).
+        app.openHomeRow(1)
+        chip(app, 0, is: "Liam, recognised automatically")
+        app.openHomeRow(0)
+        chip(app, 1, is: "Karan?, suggested")
         XCTAssertFalse(app.element(AX.Transcript.askBanner).waitForExistence(timeout: 2),
                        "A dismissed question stays dismissed for this recording")
 
-        app.element(AX.Transcript.speaker(2)).click()
+        // A suggestion's chip is a button: it opens the Name sheet.
+        app.element(AX.Transcript.chip(1)).click()
         app.waitFor(AX.NameSpeaker.sheet)
         app.waitFor(AX.NameSpeaker.savedVoice("karan"))
     }
@@ -168,7 +187,8 @@ final class MacNameSpeakerTests: FlowTestCase {
         Wait.check(app.element(AX.Transcript.turnText(1)), "turn 1 spoken by Liam") { $0.label.hasPrefix("Liam, ") }
         XCTAssertEqual(app.element(AX.Transcript.turnChip(0)).textValue, "Liam")
         app.waitForGone(AX.Transcript.turnChip(1))
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
+        // Liam stays auto-labelled in A (the people chip names him; only one turn moved).
+        chip(app, 0, is: "Liam, recognised automatically")
     }
 
     /// ⋯ → Name Speakers… walks the unnamed speakers. After a Save the Mac swaps the sheet's content in place, and the

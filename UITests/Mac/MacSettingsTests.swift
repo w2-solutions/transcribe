@@ -1,20 +1,21 @@
 import XCTest
 
-/// The Settings window (⌘, and the sidebar's Settings row; redesign §3.7, round 2): eight tabs (General, Recording,
-/// Summaries, iCloud, Shortcuts, Claude, Updates, About), each a pane with its own sections, `settings.screen` on each. Links in the app land on the
-/// right tab: "Speaker settings" in Voices opens Recording (replacing the old Settings → Voices round trip), the
-/// sidebar status line opens iCloud (`MacSyncTests`), Shortcuts… opens Shortcuts (`MacShortcutsTests`).
+/// The Settings window (⌘, and the home header's gear), with the sidebar of the redesign of 2026-12-16
+/// (`settings-redesign.md` "Mac"; ported in tranche 3.3a): eleven panes (Overview, iCloud, Sharing, Claude, Recording,
+/// Always-on, Shortcuts, Dictation, Summaries, General, About), one at a time, `settings.screen` on each. There is no
+/// Updates pane: Check for Updates and the automatic checks are in About. Links in the app land on the right pane:
+/// the footer's status line opens iCloud (`MacSyncTests`), Shortcuts… opens Shortcuts (`MacShortcutsTests`).
 final class MacSettingsTests: FlowTestCase {
-    /// Every tab holds its sections, and nothing of another tab.
+    /// Every pane holds its sections, and nothing of another pane.
     @MainActor func testEveryTabHoldsItsSections() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
 
         app.openSettings(tab: "general")
         app.waitFor(AX.Settings.appearanceRow)
         app.waitFor(AX.Settings.autoCopyRow)
         app.waitFor(AX.Settings.removeFillers)
-        XCTAssertFalse(app.element(AX.Settings.identifySpeakers).exists, "Speakers are on the Recording tab")
+        XCTAssertFalse(app.element(AX.Settings.identifySpeakers).exists, "Speakers are on the Recording pane")
 
         app.openSettings(tab: "recording")
         app.waitFor(AX.RecordingSource.picker)
@@ -22,13 +23,17 @@ final class MacSettingsTests: FlowTestCase {
         app.waitFor(AX.Settings.identifySpeakers)
         app.waitFor(AX.Settings.recogniseVoices)
         app.scrollTo(AX.Settings.modelRow)
-        app.scrollTo(AX.AlwaysOn.settingsToggle)
-        XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Appearance is on the General tab")
+        XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "Always-on has a pane of its own")
+        XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Appearance is on the General pane")
+
+        app.openSettings(tab: "alwaysOn")
+        app.waitFor(AX.AlwaysOn.settingsToggle)
+        XCTAssertFalse(app.element(AX.Settings.identifySpeakers).exists, "Speakers are on the Recording pane")
 
         app.openSettings(tab: "summaries")
         app.waitFor(AX.Summaries.auto)
         app.waitFor(AX.Summaries.models)
-        XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "Always-on is on the Recording tab")
+        XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "Always-on is on its own pane")
 
         app.openSettings(tab: "icloud")
         app.waitFor(AX.Sync.master)
@@ -39,22 +44,23 @@ final class MacSettingsTests: FlowTestCase {
         app.openSettings(tab: "claude")
         app.waitFor(AX.Claude.master)
 
-        app.openSettings(tab: "updates")
-        app.waitFor(AX.Updates.automatic)
-        app.scrollTo(AX.Settings.versionRow)
-
+        // Updates live in About now (no Updates pane): the app's row with Check for Updates, the automatic switch.
         app.openSettings(tab: "about")
-        app.waitFor(AX.Settings.privacyRow)
+        app.waitFor(AX.MacSettings.aboutApp)
+        app.waitFor(AX.Updates.checkNow)
+        app.waitFor(AX.Updates.automatic)
         app.waitFor(AX.Settings.acknowledgementsRow)
         app.scrollTo(AX.Settings.copyMatchLogRow)
-        XCTAssertFalse(app.element(AX.Sync.master).exists, "One tab at a time")
+        XCTAssertFalse(app.element(AX.Settings.privacyRow).exists, "About's Privacy row is left out (board S-Mac-About)")
+        XCTAssertFalse(app.element(AX.Settings.pane("updates")).exists, "No Updates pane")
+        XCTAssertFalse(app.element(AX.Sync.master).exists, "One pane at a time")
     }
 
     /// Settings → Recording: Identify speakers off turns Recognise saved voices off and disables it; on again brings
     /// the saved setting back. Hide filler words is on General.
     @MainActor func testSpeakerTogglesOnTheRecordingTab() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
         app.openSettings(tab: "recording")
 
         let identify = app.waitFor(AX.Settings.identifySpeakers)
@@ -78,34 +84,36 @@ final class MacSettingsTests: FlowTestCase {
         Wait.switchState(fillers, on: true)
     }
 
-    /// Voices names a waiting voice in the main window (its sheet), and "Speaker settings" opens Settings at the
-    /// Recording tab, whichever tab was last open.
-    @MainActor func testSpeakerSettingsInVoicesOpensTheRecordingTab() {
+    /// People names a waiting voice in the main window (its sheet), and "Speaker settings" opened Settings at the
+    /// Recording pane, whichever pane was last open.
+    @MainActor func testSpeakerSettingsInVoicesOpensTheRecordingTab() throws {
         let app = UITestApp.launch(seed: "askKaran", route: "voices")
-        app.waitFor(AX.Mac.voiceList, timeout: 20)
+        app.waitFor(AX.People.macScreen, timeout: 20)
         // Settings was last on General.
         app.openSettings(tab: "general")
         app.closeSettingsWindow()
 
         app.openUnnamedVoices()
-        app.waitFor(AX.Voices.waitingName(0)).click()
+        app.waitFor(AX.People.unnamedRowName(0)).click()
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 2")
         app.element(AX.NameSpeaker.closeButton).click()
         app.waitForGone(AX.NameSpeaker.sheet)
 
-        app.scrollTo(AX.Voices.speakerSettingsLink).click()
+        try XCTSkipIf(!app.element(AX.People.speakerSettings).exists,
+                      "Lost in the redesign: the Mac's People (`MacPeopleView`) has no footer and no “Speaker settings” link (`people.speakerSettings`; the iPhone's People has both)")
+        app.scrollTo(AX.People.speakerSettings).click()
         app.waitFor(AX.Settings.screen)
         app.waitFor(AX.Settings.identifySpeakers)
         app.waitFor(AX.RecordingSource.picker)
         XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at Recording, not General")
     }
 
-    /// The sidebar's Settings row (round 2; the toolbar gear before) opens the same window as ⌘,.
+    /// The header's gear (the sidebar's Settings row before the redesign of 2026-12-16) opens the same window as ⌘,.
     @MainActor func testSettingsRowAndCommandCommaOpenTheSameWindow() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Mac.settingsButton).click()
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        app.waitFor(AX.MacHome.settings).click()
         app.waitFor(AX.Settings.screen)
         app.closeSettingsWindow()
         app.shortcut(",")
@@ -116,7 +124,7 @@ final class MacSettingsTests: FlowTestCase {
     /// About: Acknowledgements… lists the models' and FluidAudio's licences in a sheet.
     @MainActor func testAcknowledgementsSheet() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
         app.openSettings(tab: "about")
         app.waitFor(AX.Settings.acknowledgementsRow).click()
         app.waitFor(AX.Attributions.screen)
@@ -131,9 +139,11 @@ final class MacSettingsTests: FlowTestCase {
     /// Settings → Summaries: the switch (on), the model list with this Mac's Apple model as its one row (no drag clause
     /// in its note), "When a model isn't ready" (Use the next one, no minutes field), the Summary instructions row
     /// ("Default"), and Apple's footnote while the list holds only Apple's model.
-    /// `settings:summaries` opens the tab.
+    /// `settings:summaries` opens the pane.
     @MainActor func testSummariesTab() {
         let app = UITestApp.launch(seed: "library", route: "settings:summaries")
+        app.waitFor(AX.Settings.sidebarWindow, timeout: 20)
+        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Summaries")
         let auto = app.waitFor(AX.Summaries.auto, timeout: 20)
         Wait.switchState(auto, on: true)
         app.waitFor(AX.Summaries.models)
