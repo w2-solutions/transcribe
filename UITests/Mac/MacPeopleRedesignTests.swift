@@ -6,7 +6,9 @@ import XCTest
 /// Dana under Sharing With.
 final class MacPeopleRedesignTests: FlowTestCase {
     @MainActor private func launchPeople() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00")
+        // Toasts held longer: the Discard toast's 5 s ran out before a Mac query reached its Undo (G3b).
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
+                                   extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "10"])
         app.waitFor(AX.MacHome.screen, timeout: 30)
         app.waitFor(AX.MacHome.people).click()
         app.waitFor(AX.People.macScreen, timeout: 20)
