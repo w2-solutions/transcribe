@@ -47,7 +47,8 @@ final class ShareSheetRedesignTests: FlowTestCase {
         app.element(AX.Share.person(1)).press()
         let dana = app.element(AX.Share.person(1))
         Wait.value(dana, equals: "notInvited, ticked")
-        Wait.label(dana, contains: "Not invited · gets the summary once invited")
+        // Ticking a new person keeps the line (`ShareSheetModelTests.theBoardsLines`): nothing has changed yet.
+        Wait.label(dana, contains: "Not invited · gets an invite when you share")
         Wait.value(app.element(AX.Share.button), equals: "Share with Dana")
         Wait.label(app.element(AX.Share.note), contains: "Dana gets an invite first.")
 

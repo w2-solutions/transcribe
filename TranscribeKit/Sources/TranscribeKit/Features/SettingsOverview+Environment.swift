@@ -18,7 +18,9 @@ public extension SettingsOverview.Input {
         syncEnabled = env.settings.syncEnabled
         syncStatus = env.sync?.status
 
-        peopleSharedWith = env.sync?.sharing?.people().count ?? 0
+        // People who get at least one recording (the privacy count), not everyone added: Dana with nothing shared is
+        // not someone the user shares with yet (G3, 2026-12-16; `SettingsRedesignTests` reads "1 person" on the canvas).
+        peopleSharedWith = env.sync?.sharing?.peopleSharedWithCount ?? 0
         senders = env.sharedWithMe?.senders().map { SharedSenderItem($0).shownName } ?? []
 
         self.claude = claude

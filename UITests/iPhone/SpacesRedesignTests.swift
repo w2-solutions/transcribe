@@ -126,7 +126,8 @@ final class SpacesRedesignTests: FlowTestCase {
         let message = alert.staticTexts.matching(NSPredicate(
             format: "label CONTAINS %@", "Its 1 recording stays in All, without a space. People stay too.")).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 5), "The message says the recording stays")
-        alert.buttons["Cancel"].tap()
+        // The button and its label both carry `space.deleteCancel` in the tree: take the first.
+        alert.buttons["Cancel"].firstMatch.tap()
         XCTAssertTrue(app.element(AX.Space.detail).exists, "Cancel keeps the space")
 
         app.scrollTo(AX.Space.delete).press()

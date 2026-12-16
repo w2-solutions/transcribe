@@ -169,7 +169,8 @@ struct ShareSheetPersonRow: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!canToggle)
-                .accessibilityElement(children: .ignore)
+                // The Button is already one element; an `accessibilityElement(children: .ignore)` over it made a new
+                // element that lost the disabled state (sync off read as enabled; G3, 2026-12-16).
                 .accessibilityLabel(accessibilityLabel)
                 .accessibilityValue(accessibilityValue)
                 .accessibilityAddTraits(isTicked ? [.isButton, .isSelected] : .isButton)

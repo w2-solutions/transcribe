@@ -73,8 +73,19 @@ extension XCUIApplication {
     // MARK: Home rows
 
     /// Opens home's row `i` (newest first, counted across the day sections) by its summary element.
+    /// A timeline row's element, scrolled into view: the list is lazy, so a row below the screen does not exist until
+    /// it is scrolled to (home waits for its first row first).
+    @discardableResult
+    @MainActor func portBShowRow(_ id: String, timeout: TimeInterval = 30, file: StaticString = #filePath,
+                                 line: UInt = #line) -> XCUIElement {
+        waitFor(AX.Home.row(0), timeout: timeout, file: file, line: line)
+        let e = element(id)
+        if e.waitForExistence(timeout: 2), e.isHittable { return e }
+        return scrollTo(id, file: file, line: line)
+    }
+
     @MainActor func portBOpenRow(_ i: Int, file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(AX.Home.rowStatus(i), timeout: 30, file: file, line: line).press()
+        portBShowRow(AX.Home.rowStatus(i), file: file, line: line).press()
         waitFor(AX.Transcript.screen, file: file, line: line)
     }
 

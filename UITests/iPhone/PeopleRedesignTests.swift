@@ -106,7 +106,10 @@ final class PeopleRedesignTests: FlowTestCase {
         app.scrollTo(AX.Person.forget).press()
         let confirm = app.waitFor(AX.Person.forgetConfirm)
         XCTAssertTrue(confirm.exists)
-        app.buttons["Cancel"].firstMatch.press()
+        // An iPhone confirmation dialog shows no Cancel button to XCUITest (`sharing-ui-status.md`): a tap outside
+        // it cancels, as Cancel does.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        app.waitForGone(AX.Person.forgetConfirm)
         app.waitFor(AX.Person.screen)
         XCTAssertTrue(app.element(AX.Person.name).label.contains("Sam"))
     }
