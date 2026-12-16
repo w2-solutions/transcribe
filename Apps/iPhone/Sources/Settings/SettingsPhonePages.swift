@@ -44,9 +44,8 @@ struct SettingsRedesignPageView: View {
         case .sharing:
             SharingSettingsSection()
         case .alwaysOn:
-            // Owned by always-on (`always-on.md`): hosted unchanged.
+            // Its behaviour is always-on's (`always-on.md`); the layout is board S-iPhone-AlwaysOn.
             AlwaysOnSettingsSection()
-                .settingsSectionHeaderHidden()
         case .about:
             AboutListSection(showsAbout: true) { toast.show($0, systemImage: $1) }
         case .troubleshooting:

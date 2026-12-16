@@ -37,9 +37,9 @@ struct MacSettingsPaneContent: View {
         case .recording:
             recording
         case .alwaysOn:
-            AlwaysOnSettingsSection().settingsSectionHeaderHidden()
+            AlwaysOnSettingsSection()
         case .shortcuts:
-            ShortcutsSettingsSection(inPane: true).settingsSectionHeaderHidden()
+            ShortcutsSettingsSection(inPane: true)
         case .dictation:
             dictation
         case .summaries:
@@ -100,28 +100,27 @@ private struct MacDictationPrivacyLink: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button { shown.toggle() } label: {
-                Text(Self.title).font(DS.Typo.meta).foregroundStyle(DS.Colour.accentText)
+                Text(Self.title).font(.system(size: 12)).foregroundStyle(DS.Colour.accentText)
             }
             .buttonStyle(.plain)
             .accessibilityValue(shown ? "expanded" : "collapsed")
             .accessibilityIdentifier(AX.MacSettings.dictationPrivacy)
             if shown {
                 Text(ShortcutsSettingsSection.dictationPrivacy)
-                    .font(DS.Typo.meta)
+                    .font(.system(size: 12))
                     .lineSpacing(2)
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(AX.Shortcuts.privacy)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.horizontal, 4)
     }
 }
 
-/// About (board S-Mac-About): "Transcribe" with the version and the update button, the automatic switch and its note
-/// (`UpdatesSettingsSection(inAboutPane:)`), Acknowledgements…, Troubleshooting (both logs, each with Copy at its
-/// right), and the closing line.
+/// About (board S-Mac-About): the app's icon, "Transcribe" and the version with the update button, the automatic switch
+/// in its card and its note (`UpdatesSettingsSection`), Acknowledgements… as a pill, Troubleshooting (both
+/// logs, each with Copy at its right), and the closing line.
 /// There is no Updates pane.
 private struct MacAboutPane: View {
     let showToast: (String, String) -> Void
@@ -129,18 +128,18 @@ private struct MacAboutPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
-            UpdatesSettingsSection(inAboutPane: true)
+            UpdatesSettingsSection()
+            // Board S-Mac-About: Acknowledgements… is a grey pill alone in its card.
             ListCard {
-                Button { isShowingAcknowledgements = true } label: {
-                    HStack {
-                        Text("Acknowledgements…").font(.system(size: 13)).foregroundStyle(DS.Colour.ink)
-                        Spacer(minLength: 8)
-                    }
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
+                HStack(spacing: 0) {
+                    Button("Acknowledgements…") { isShowingAcknowledgements = true }
+                        .buttonStyle(SettingsPillButtonStyle())
+                        .fixedSize()
+                        .accessibilityIdentifier(AX.Settings.acknowledgementsRow)
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(AX.Settings.acknowledgementsRow)
+                .padding(.vertical, SettingsListMetrics.verticalPadding)
+                .frame(minHeight: SettingsListMetrics.minHeight)
             }
             TroubleshootingSettingsSection(showToast: showToast)
             SettingsFooter()

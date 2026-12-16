@@ -5,7 +5,7 @@ import TranscribeDesign
 import TranscribeKit
 
 /// The control that records one global shortcut (Settings → Shortcuts). Idle, it shows the binding ("fn Z", or "Off")
-/// with a clear button. Clicked, it listens: the next key with its modifiers becomes the binding if
+/// in an outlined capsule with a clear button (board S-Mac-Shortcuts). Clicked, it listens: the next key with its modifiers becomes the binding if
 /// `ShortcutValidator` accepts it, else the section shows why and the old binding stays.
 ///
 /// - While it listens, the global shortcuts are suspended (`ShortcutCenter.suspend`), so pressing the current
@@ -33,15 +33,16 @@ struct ShortcutRecorderField: View {
             Button { toggleListening() } label: {
                 Text(listening ? (listener.liveModifiers.isEmpty ? ShortcutCopy.typeShortcut : listener.liveModifiers)
                                : combo?.display ?? ShortcutCopy.off)
-                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
                     .foregroundStyle(listening ? DS.Colour.accentText : combo == nil ? DS.Colour.secondary : DS.Colour.ink)
                     .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(minWidth: 92, minHeight: 26)
-                    .background(Capsule(style: .continuous).fill(listening ? DS.Colour.accentFill : DS.Colour.neutralFill))
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 56, minHeight: 26)
+                    .background(Capsule(style: .continuous).fill(listening ? DS.Colour.accentFill : DS.Colour.surface))
                     .overlay {
                         Capsule(style: .continuous)
-                            .strokeBorder(listening ? DS.Colour.accent : Color.clear, lineWidth: 1.5)
+                            .strokeBorder(listening ? DS.Colour.accent : DS.Colour.sharedOutline,
+                                          lineWidth: listening ? 1.5 : 1)
                     }
                     .contentShape(Capsule())
             }
@@ -55,9 +56,12 @@ struct ShortcutRecorderField: View {
 
             if combo != nil, !listening {
                 Button { save(nil) } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 14))
+                    // Board S-Mac-Shortcuts: a small grey disc with "×".
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .bold))
                         .foregroundStyle(DS.Colour.secondary)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(DS.Colour.neutralFill))
                         .frame(width: 22, height: 26)
                         .contentShape(Rectangle())
                 }

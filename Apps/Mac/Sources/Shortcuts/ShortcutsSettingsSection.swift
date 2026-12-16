@@ -18,7 +18,12 @@ import TranscribeKit
 /// In the sidebar window's Shortcuts pane (`inPane`, board S-Mac-Shortcuts) the dictation word list moves to the
 /// Dictation pane, the privacy note keeps its first two sentences with "More" for the dictation part
 /// (`dictationPrivacy`, which the Dictation pane shows too), and the fn-key help opens from "No fn key, or one macOS
-/// can't see?".
+/// can’t see?".
+///
+/// Layout (board S-Mac-Shortcuts, as the redesign's other panes): the shortcuts and Reset to Defaults in one
+/// `ListCard`, each title with its subtitle under it; "Permissions" with Accessibility (why, under its title; the state
+/// at the right), the paste guide, Input Monitoring and Clipboard ("Keep my clipboard…" as a pill); the privacy
+/// footnote with "More"; the fn-key help as a link.
 struct ShortcutsSettingsSection: View {
     @Environment(ShortcutSettings.self) private var settings
     @Environment(ShortcutCenter.self) private var center
@@ -38,19 +43,12 @@ struct ShortcutsSettingsSection: View {
     static let visibleThreshold = 0.25
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(ShortcutCopy.sectionTitle)
-            SettingsCard {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            ListCard {
                 ForEach(ShortcutAction.allCases, id: \.self) { action in
                     row(action)
                 }
-                Button { resetToDefaults() } label: {
-                    ValueRow(systemImage: "arrow.counterclockwise", tint: .neutral, title: ShortcutCopy.resetToDefaults,
-                             value: nil, accessory: .none)
-                }
-                .buttonStyle(.plain)
-                .disabled(settings.bindings == .defaults)
-                .accessibilityIdentifier(AX.Shortcuts.reset)
+                resetRow
             }
             if let problem {
                 note(problem, id: AX.Shortcuts.problem, colour: DS.Colour.destructive)
@@ -59,12 +57,10 @@ struct ShortcutsSettingsSection: View {
                 DictationWordsSettings()
             }
             if showsPermissions {
-                permissionsCard
+                permissionsBlock
             }
             if inPane {
                 MoreText(Self.privacyLead, more: Self.dictationPrivacy, id: AX.Shortcuts.privacy)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
                 keyboardHelp
             } else {
                 note(ShortcutCopy.keyboardNote, id: AX.Shortcuts.keyboardNote)
@@ -83,6 +79,21 @@ struct ShortcutsSettingsSection: View {
         }
     }
 
+    /// Reset to Defaults: a grey pill at the card's right, disabled while every shortcut is its default.
+    private var resetRow: some View {
+        let isDefault = settings.bindings == .defaults
+        return HStack(spacing: SettingsListMetrics.spacing) {
+            Spacer(minLength: 0)
+            Button(ShortcutCopy.resetToDefaults) { resetToDefaults() }
+                .buttonStyle(SettingsPillButtonStyle())
+                .disabled(isDefault)
+                .opacity(isDefault ? 0.5 : 1)
+                .accessibilityIdentifier(AX.Shortcuts.reset)
+        }
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
+    }
+
     // MARK: Pane notes
 
     /// The first two sentences of `ShortcutCopy.privacy`: the Shortcuts pane's footnote before "More".
@@ -90,58 +101,56 @@ struct ShortcutsSettingsSection: View {
     /// The rest of `ShortcutCopy.privacy`, about dictation: "More" in the Shortcuts pane, and the Dictation pane's
     /// "How dictation pastes, and what stays on this Mac".
     static let dictationPrivacy = "Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the dictation word list syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
-    static let keyboardHelpTitle = "No fn key, or one macOS can't see?"
+    static let keyboardHelpTitle = "No fn key, or one macOS can’t see?"
 
-    /// "No fn key, or one macOS can't see?": a link that shows the existing help under it.
+    /// "No fn key, or one macOS can’t see?": a link that shows the existing help under it.
     private var keyboardHelp: some View {
         VStack(alignment: .leading, spacing: 4) {
             Button { keyboardHelpShown.toggle() } label: {
-                Text(Self.keyboardHelpTitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.accentText)
+                Text(Self.keyboardHelpTitle).font(.system(size: 12)).foregroundStyle(DS.Colour.accentText)
             }
             .buttonStyle(.plain)
             .accessibilityValue(keyboardHelpShown ? "expanded" : "collapsed")
             .accessibilityIdentifier(AX.MacSettings.keyboardHelp)
             if keyboardHelpShown {
                 Text(ShortcutCopy.keyboardNote)
-                    .font(DS.Typo.meta)
+                    .font(.system(size: 12))
                     .lineSpacing(2)
                     .foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(AX.Shortcuts.keyboardNote)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
+        .padding(.horizontal, 4)
     }
 
     // MARK: Rows
 
+    /// A shortcut: its title with what it does under it (and, in red, why it can't work), the recorder field at the
+    /// right.
     private func row(_ action: ShortcutAction) -> some View {
-        HStack(spacing: 12) {
-            IconTile(systemImage: ShortcutCopy.symbol(action), tint: action == .toggleRecording ? .neutral : .accent)
-            VStack(alignment: .leading, spacing: 2) {
-                VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(ShortcutCopy.title(action))
-                        .font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
+                        .modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
                     Text(ShortcutCopy.subtitle(action))
-                        .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                        .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .accessibilityElement(children: .combine)
                 if let status = center.status[action], let message = ShortcutCopy.statusMessage(status) {
                     Text(message)
-                        .font(DS.Typo.meta).foregroundStyle(DS.Colour.destructive)
+                        .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.destructive)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier(AX.Shortcuts.status(action.rawValue))
                 }
             }
-            Spacer(minLength: 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
             ShortcutRecorderField(action: action) { show($0) }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
     // MARK: Permissions
@@ -156,86 +165,104 @@ struct ShortcutsSettingsSection: View {
 
     private var needsInputMonitoring: Bool { center.status.values.contains(.needsInputMonitoring) }
 
-    private var permissionsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Permissions").font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
-            SettingsCard {
+    /// "Permissions" and its card (board S-Mac-Shortcuts): Accessibility with why it is needed under it and its state at
+    /// the right, the guided setup for pasting under it, Input Monitoring only when macOS asks for it, and Clipboard
+    /// with what it changes under it and "Keep my clipboard…" while Transcribe can't read the clipboard.
+    private var permissionsBlock: some View {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            SectionHeading(Self.permissionsHeading, style: .list)
+            ListCard {
                 accessibilityRow
                 // The guided setup (steps, live status, Relaunch); once allowed, a one-line "Pasting is on".
                 PasteSetupGuide()
                 if needsInputMonitoring {
-                    permissionRow(systemImage: "keyboard", title: ShortcutCopy.inputMonitoringTitle,
-                                  allowed: permissions.listenAllowed, id: AX.Shortcuts.inputMonitoring) {
+                    permissionRow(title: ShortcutCopy.inputMonitoringTitle, allowed: permissions.listenAllowed,
+                                  id: AX.Shortcuts.inputMonitoring) {
                         permissions.requestListen()
                     }
                 }
                 if !permissions.clipboardReadable {
-                    HStack(spacing: 12) {
-                        IconTile(systemImage: "doc.on.clipboard", tint: .neutral)
-                        Text(ShortcutCopy.clipboardTitle).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
-                        Spacer(minLength: 8)
+                    HStack(spacing: SettingsListMetrics.spacing) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(ShortcutCopy.clipboardTitle)
+                                .modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
+                            Text(ShortcutCopy.clipboardNote)
+                                .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .accessibilityIdentifier(AX.Shortcuts.clipboardNote)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         Button(ShortcutCopy.keepClipboard) { permissions.askToReadClipboard() }
-                            .controlSize(.small)
+                            .buttonStyle(SettingsPillButtonStyle())
+                            .fixedSize()
                             .accessibilityIdentifier(AX.Shortcuts.clipboard)
                     }
-                    .padding(.leading, 16)
-                    .padding(.trailing, 14)
-                    .frame(minHeight: DS.Size.settingsRow)
+                    .padding(.vertical, SettingsListMetrics.verticalPadding)
+                    .frame(minHeight: SettingsListMetrics.minHeight)
                 }
-            }
-            note(ShortcutCopy.accessibilityNote(eventTapInUse: ShortcutRouting.usesEventTap(settings.bindings)),
-                 id: AX.Shortcuts.note)
-            if !permissions.clipboardReadable {
-                note(ShortcutCopy.clipboardNote, id: AX.Shortcuts.clipboardNote)
             }
         }
     }
 
-    /// Accessibility's state only: the guide under it does the asking.
+    static let permissionsHeading = "Permissions"
+
+    /// Accessibility's state only: the guide under it does the asking. Why it is needed is the line under the title;
+    /// the state at the right is the element VoiceOver and the tests read (label the title, value the state).
     private var accessibilityRow: some View {
         let allowed = permissions.postEventAllowed
         let value = allowed ? ShortcutCopy.allowed : ShortcutCopy.notAllowed
-        return HStack(spacing: 12) {
-            IconTile(systemImage: "accessibility", tint: allowed ? .accent : .neutral)
-            Text(ShortcutCopy.accessibilityTitle).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
-            Spacer(minLength: 8)
-            Label(value, systemImage: allowed ? "checkmark" : "xmark")
-                .font(.callout).foregroundStyle(DS.Colour.secondary)
+        return HStack(spacing: SettingsListMetrics.spacing) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(ShortcutCopy.accessibilityTitle)
+                    .modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
+                    .accessibilityHidden(true)
+                Text(ShortcutCopy.accessibilityNote(eventTapInUse: ShortcutRouting.usesEventTap(settings.bindings)))
+                    .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(AX.Shortcuts.note)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            stateLabel(value, allowed: allowed)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(ShortcutCopy.accessibilityTitle)
+                .accessibilityValue(value)
+                .accessibilityIdentifier(AX.Shortcuts.accessibility)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ShortcutCopy.accessibilityTitle)
-        .accessibilityValue(value)
-        .accessibilityIdentifier(AX.Shortcuts.accessibility)
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
-    /// "Allowed" once macOS says so, else an Allow… button.
-    private func permissionRow(systemImage: String, title: String, allowed: Bool, id: String,
+    /// "Allowed" with a tick, or "Not allowed", at a permission row's right.
+    private func stateLabel(_ value: String, allowed: Bool) -> some View {
+        Label(value, systemImage: allowed ? "checkmark" : "xmark")
+            .modifier(SettingsListValueFont())
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize()
+    }
+
+    /// "Allowed" once macOS says so, else an Allow… pill.
+    private func permissionRow(title: String, allowed: Bool, id: String,
                                request: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) {
-            IconTile(systemImage: systemImage, tint: allowed ? .accent : .neutral)
-            Text(title).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
-            Spacer(minLength: 8)
+        HStack(spacing: SettingsListMetrics.spacing) {
+            Text(title)
+                .modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
             if allowed {
-                Label(ShortcutCopy.allowed, systemImage: "checkmark")
-                    .font(.callout).foregroundStyle(DS.Colour.secondary)
+                stateLabel(ShortcutCopy.allowed, allowed: true)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(title)
                     .accessibilityValue(ShortcutCopy.allowed)
                     .accessibilityIdentifier(id)
             } else {
                 Button(ShortcutCopy.allow, action: request)
-                    .controlSize(.small)
+                    .buttonStyle(SettingsPillButtonStyle())
+                    .fixedSize()
                     .accessibilityLabel("Allow \(title)")
                     .accessibilityIdentifier(id)
             }
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
     // MARK: Actions
@@ -258,14 +285,16 @@ struct ShortcutsSettingsSection: View {
         }
     }
 
+    /// A line under a card (the refused shortcut's reason in red, and the tab's notes): 12 pt, inset 4, as the
+    /// redesign's footnotes.
     private func note(_ text: String, id: String, colour: Color = DS.Colour.secondary) -> some View {
         Text(text)
-            .font(DS.Typo.meta)
+            .font(.system(size: 12))
             .lineSpacing(2)
             .foregroundStyle(colour)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
             .accessibilityIdentifier(id)
     }
 }

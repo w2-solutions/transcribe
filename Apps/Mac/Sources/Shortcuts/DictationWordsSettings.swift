@@ -8,7 +8,8 @@ import TranscribeKit
 /// when the section appears and after every change made here or in the correction panel.
 ///
 /// In the sidebar window's Dictation pane (`inPane`, board S-Mac-Dictation) "Learn from my fixes" has a card of its own,
-/// and the list's heading says where the list is kept: "Syncs with iCloud", or "On this Mac" with sync off.
+/// and the list's heading says where the list is kept: "Syncs with iCloud", or "On this Mac" with sync off. The rows are
+/// the redesign's (`ListCard`, title with its subtitle, the delete button and Add as plain controls at the right).
 struct DictationWordsSettings: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacShortcuts.self) private var shortcuts
@@ -28,21 +29,20 @@ struct DictationWordsSettings: View {
 
     var body: some View {
         let list = shortcuts.wordList
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             if inPane {
-                SettingsCard { learnRow }
-                HStack {
-                    Text(DictationWordsCopy.listTitle)
-                    Spacer(minLength: 8)
-                    Text(whereText).accessibilityIdentifier(AX.MacSettings.dictationWordsWhere)
+                ListCard { learnRow }
+                SectionHeading(DictationWordsCopy.listTitle, style: .list) {
+                    Text(whereText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(DS.Colour.secondary)
+                        .lineLimit(1)
+                        .accessibilityIdentifier(AX.MacSettings.dictationWordsWhere)
                 }
-                .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
             } else {
-                Text(DictationWordsCopy.listTitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
+                SectionHeading(DictationWordsCopy.listTitle, style: .list)
             }
-            SettingsCard {
+            ListCard {
                 if !inPane { learnRow }
                 ForEach(Array(list.words.enumerated()), id: \.element.id) { index, word in
                     wordRow(word, index: index)
@@ -60,36 +60,32 @@ struct DictationWordsSettings: View {
     /// The switch, with a line saying where fixes come from. Changing it answers the first-fix question too.
     private var learnRow: some View {
         Toggle(isOn: Binding(get: { settings.learnFromFixes }, set: { settings.answerLearning($0) })) {
-            HStack(spacing: 12) {
-                IconTile(systemImage: "text.badge.checkmark", tint: .accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(DictationWordsCopy.learnTitle)
-                        .font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
-                    Text(DictationWordsCopy.learnSubtitle)
-                        .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(DictationWordsCopy.learnTitle)
+                    .modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
+                Text(DictationWordsCopy.learnSubtitle)
+                    .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch)
+        .controlSize(.small)
         .tint(DS.Colour.accent)
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
         .accessibilityIdentifier(AX.DictationWords.learnToggle)
     }
 
+    /// A word with how it was misheard under it, and its delete button at the right.
     private func wordRow(_ word: DictationWordItem, index: Int) -> some View {
-        HStack(spacing: 12) {
-            IconTile(systemImage: "textformat", tint: .neutral)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(word.text)
-                    .font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
+                    .modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
                 if let heard = DictationWordsCopy.heardAs(word.aliases) {
                     Text(heard)
-                        .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                        .modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -98,35 +94,39 @@ struct DictationWordsSettings: View {
             .accessibilityIdentifier(AX.DictationWords.word(index))
             Spacer(minLength: 8)
             Button { delete(word) } label: {
-                Image(systemName: "trash").foregroundStyle(DS.Colour.secondary)
+                Image(systemName: "trash")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(DictationWordsCopy.deleteLabel(word))
             .accessibilityLabel(DictationWordsCopy.deleteLabel(word))
             .accessibilityIdentifier(AX.DictationWords.delete(index))
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .padding(.vertical, 6)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
+    /// "Add a word or name" and Add.
     private var addRow: some View {
-        HStack(spacing: 12) {
-            IconTile(systemImage: "plus", tint: .accent)
+        let isEmpty = newWord.isEmpty
+        return HStack(spacing: SettingsListMetrics.spacing) {
             TextField(DictationWordsCopy.addPlaceholder, text: $newWord)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
                 .onSubmit { add() }
                 .accessibilityIdentifier(AX.DictationWords.addField)
             Button(DictationWordsCopy.add) { add() }
-                .controlSize(.small)
-                .disabled(newWord.isEmpty)
+                .buttonStyle(SettingsPillButtonStyle())
+                .fixedSize()
+                .disabled(isEmpty)
+                .opacity(isEmpty ? 0.5 : 1)
                 .accessibilityIdentifier(AX.DictationWords.addButton)
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
     private func add() {
@@ -139,14 +139,15 @@ struct DictationWordsSettings: View {
         shortcuts.wordList.delete(id: word.id)
     }
 
+    /// A line under the card (a refusal in red, the footer): 12 pt, inset 4, as the redesign's footnotes.
     private func note(_ text: String, id: String, colour: Color = DS.Colour.secondary) -> some View {
         Text(text)
-            .font(DS.Typo.meta)
+            .font(.system(size: 12))
             .lineSpacing(2)
             .foregroundStyle(colour)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
             .accessibilityIdentifier(id)
     }
 }
