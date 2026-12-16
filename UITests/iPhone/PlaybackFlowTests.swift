@@ -26,9 +26,10 @@ final class PlaybackFlowTests: FlowTestCase {
         Wait.label(play, equals: "Play")
 
         let speed = app.waitFor(AX.Player.speedButton)
-        Wait.label(speed, equals: "1×")
+        Wait.label(speed, equals: "Speed")
+        Wait.value(speed, equals: "1×")
         speed.press()
-        Wait.label(speed, equals: "1.5×")
+        Wait.value(speed, equals: "1.5×")
 
         // The timestamp is still a button of its own: turn 2 starts at 0:15 (rounded to the nearest second).
         app.waitFor(AX.Transcript.turnTimestamp(2)).press()

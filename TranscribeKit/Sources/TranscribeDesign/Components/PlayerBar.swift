@@ -75,8 +75,8 @@ public struct PlayerBar: View {
             }
             .buttonStyle(.plain)
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            .accessibilityLabel(DisplayFormat.rate(rate))
-            .accessibilityHint("Playback speed")
+            .accessibilityLabel("Speed")
+            .accessibilityValue(DisplayFormat.rate(rate))
             .accessibilityIdentifier("player.speedButton")
         }
         .padding(.leading, 10)
@@ -121,7 +121,7 @@ public struct PlayerBar: View {
         }
         .frame(height: 44)
         .accessibilityElement()
-        .accessibilityLabel("Playback position")
+        .accessibilityLabel("Position")
         .accessibilityValue("\(DisplayFormat.duration(currentTime)) of \(DisplayFormat.duration(duration))")
         .accessibilityAdjustableAction { direction in
             switch direction {

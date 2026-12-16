@@ -51,8 +51,8 @@ final class MacRecordingSourceTests: FlowTestCase {
 
     /// Two captioned meters and no single one.
     @MainActor private func assertTwoMeters(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        Wait.label(app.waitFor(AX.Recording.levelMeterMic, file: file, line: line), equals: "Microphone", file: file, line: line)
-        Wait.label(app.waitFor(AX.Recording.levelMeterMacAudio, file: file, line: line), equals: "Mac audio",
+        Wait.label(app.waitFor(AX.Recording.levelMeterMic, file: file, line: line), equals: "Microphone level", file: file, line: line)
+        Wait.label(app.waitFor(AX.Recording.levelMeterMacAudio, file: file, line: line), equals: "Mac audio level",
                    file: file, line: line)
         XCTAssertFalse(app.element(AX.Recording.levelMeter).exists, "Two captioned meters replace the single one",
                        file: file, line: line)

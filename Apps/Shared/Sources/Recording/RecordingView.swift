@@ -405,7 +405,7 @@ private struct SourceMeterRow: View {
         }
         .frame(minHeight: 16)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(caption)
+        .accessibilityLabel("\(caption) level")
         .accessibilityValue(caption)
         .accessibilityIdentifier(id)
     }
