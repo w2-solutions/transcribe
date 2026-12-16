@@ -57,9 +57,9 @@ struct MacRootView: View {
         // The window keeps that title for the Window menu, Mission Control and VoiceOver, but does not draw it: the
         // transcript draws its own title in its pane.
         .toolbar(removing: .title)
-        // `.contain` gives the window's content its own element, so the identifier reaches the accessibility tree.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.Mac.main)
+        // No container of its own here: `MacHomeView` is one (`mac.home`), and a `.contain` wrapped round another
+        // `.contain` as its only child folds the two into one element with the outer id, so `mac.home` never reached
+        // the accessibility tree and every Mac UI test waiting for it timed out (G3b). `AX.Mac.main` is unused.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .sheet(item: $router.sheet) { sheet in
             switch sheet {

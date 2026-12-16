@@ -108,7 +108,7 @@ extension XCUIApplication {
                                           line: UInt = #line) {
         let heading = waitFor(AX.NowCard.heading, timeout: timeout, file: file, line: line)
         Wait.check(heading, "the Now card to say always-on is listening", timeout: timeout, file: file, line: line) {
-            $0.label.hasPrefix("Always-on is listening")
+            $0.textValue.hasPrefix("Always-on is listening")
         }
         waitFor(AX.NowCard.options, file: file, line: line)
     }

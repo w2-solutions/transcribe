@@ -69,6 +69,9 @@ public struct PlayerBar: View {
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .accessibilityIdentifier("player.time")
+            // Placed before the scrubber, so "0:12 / 42:10" shows whenever it fits (the scrubber's priority used to take
+            // its room and leave "0:12" alone on every phone; G3b). The scrubber keeps its 80 pt minimum.
+            .layoutPriority(2)
 
             Button(action: onCycleRate) {
                 Text(DisplayFormat.rate(rate))
