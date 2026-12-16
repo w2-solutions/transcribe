@@ -65,8 +65,8 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
 /// Shows and hides the call prompt. It only ever orders the panel in front (`orderFrontRegardless`) and never activates
 /// the app.
 @MainActor final class CallPromptPresenter {
-    /// The prompt's width, as in the mock-up.
-    static let width: CGFloat = 400
+    /// The prompt's width, as on the boards (R-Mac-CallPrompt, R-Mac-CallEnded; 400 until the redesign of 2026-12-16).
+    static let width: CGFloat = 300
     /// Its distance from the top and right edges of the screen's visible area.
     static let edgeInset: CGFloat = 12
     /// How much of an off-screen prompt stays on the main screen: `screencapture -l` cannot take a window wholly off it.
@@ -152,10 +152,13 @@ private final class FirstClickHostingView<Content: View>: NSHostingView<Content>
     }
 }
 
-/// The prompt (the approved mock-up's call with no calendar): the app in a call, an optional meeting name, what Record
-/// captures with the reminder to tell everyone, then Not Now and Record. Return in the name field records; Esc is Not
-/// Now once the panel has the keyboard. When a recorded call ends it asks instead whether to stop: the title, "Transcribe
-/// is still recording.", then Keep Recording (also Esc) and Stop Recording, with no name field.
+/// The prompt (boards R-Mac-CallPrompt and R-Mac-CallEnded, drawn from the approved mock-up's call with no calendar):
+/// a phone in an icon tile beside "<App> is in a call", the optional meeting name across the panel, what Record captures
+/// with the reminder to tell everyone, then Not Now and Record (record red: it starts a recording). Return in the name
+/// field records; Esc is Not Now once the panel has the keyboard. When a recorded call ends it asks instead whether to
+/// stop: the title with "Transcribe is still recording." under it, then Keep Recording (also Esc) and Stop Recording
+/// (ink), with no name field. Mac sizes, fixed (the Mac has no Dynamic Type): 300 wide, 14 pt padding, radius 16, a
+/// 32 pt tile, the title 14 semibold, the field 28 high in 13 pt, the line 12 pt, buttons 28 high.
 struct CallPromptView: View {
     let content: CallPromptContent
     /// Not Now, or Keep Recording.
@@ -164,64 +167,74 @@ struct CallPromptView: View {
     let onConfirm: (String) -> Void
     @State private var name = ""
 
+    static let padding: CGFloat = 14
+    static let cornerRadius: CGFloat = 16
+    static let tileSide: CGFloat = 32
+    static let controlHeight: CGFloat = 28
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: content.asksToStop ? "phone.down.fill" : "phone.fill")
-                    .font(.system(size: 18, weight: .semibold))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                // The same phone on both boards; "ended" is in the words.
+                Image(systemName: "phone")
+                    .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(DS.Colour.ink)
-                    .frame(width: 24, height: 22)
+                    .frame(width: Self.tileSide, height: Self.tileSide)
+                    .background(DS.Colour.neutralFill, in: RoundedRectangle(cornerRadius: DS.Radius.iconTile, style: .continuous))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 2) {
                     Text(content.title)
-                        .font(DS.Typo.headline)
+                        .font(DS.Typo.listTitle)
                         .foregroundStyle(DS.Colour.ink)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier(AX.CallPrompt.title)
-                    if !content.asksToStop {
-                        TextField(CallPromptCopy.namePlaceholder, text: $name)
-                            .textFieldStyle(.roundedBorder)
-                            .font(DS.Typo.subheadline)
-                            .padding(.top, 6)
-                            .onSubmit { onConfirm(name) }
-                            .accessibilityIdentifier(AX.CallPrompt.name)
+                    if content.asksToStop {
+                        bodyText
                     }
                 }
                 Spacer(minLength: 0)
             }
-            Text(content.body)
-                .font(DS.Typo.meta)
-                .foregroundStyle(DS.Colour.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 36)
-                .padding(.top, 10)
-                .accessibilityIdentifier(AX.CallPrompt.body)
+            if !content.asksToStop {
+                TextField(CallPromptCopy.namePlaceholder, text: $name)
+                    .textFieldStyle(.plain)
+                    .font(DS.Typo.listBody)
+                    .foregroundStyle(DS.Colour.ink)
+                    .padding(.horizontal, 9)
+                    .frame(height: Self.controlHeight)
+                    .background(DS.Colour.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(DS.Colour.ink.opacity(0.14), lineWidth: 1))
+                    .onSubmit { onConfirm(name) }
+                    .accessibilityLabel("Meeting name")
+                    .accessibilityIdentifier(AX.CallPrompt.name)
+                bodyText
+            }
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
                 if content.asksToStop {
                     Button(CallPromptCopy.keepRecording, action: onDismiss)
+                        .buttonStyle(CallPromptButtonStyle(role: .secondary))
                         .accessibilityIdentifier(AX.CallPrompt.keepRecording)
                     Button(CallPromptCopy.stopRecording) { onConfirm(name) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(CallPromptButtonStyle(role: .stop))
                         .accessibilityIdentifier(AX.CallPrompt.stopRecording)
                 } else {
                     Button(CallPromptCopy.notNow, action: onDismiss)
+                        .buttonStyle(CallPromptButtonStyle(role: .secondary))
                         .accessibilityIdentifier(AX.CallPrompt.notNow)
                     Button(CallPromptCopy.record) { onConfirm(name) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(CallPromptButtonStyle(role: .record))
                         .accessibilityIdentifier(AX.CallPrompt.record)
                 }
             }
-            .padding(.top, 14)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .padding(.bottom, 14)
+        .padding(Self.padding)
         .frame(width: CallPromptPresenter.width)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         .tint(DS.Colour.accent)
-        // The prompt shows while another app is in front: draw its controls as active, since greyed buttons would read
-        // as disabled.
+        // The prompt shows while another app is in front: draw its controls as active, since greyed controls would
+        // read as disabled.
         .environment(\.controlActiveState, .key)
         .onExitCommand(perform: onDismiss)
         // A new call starts with an empty name; the same call keeps what was typed when its line changes.
@@ -229,5 +242,50 @@ struct CallPromptView: View {
         .onChange(of: content.asksToStop) { name = "" }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.CallPrompt.panel)
+    }
+
+    /// What Record captures, or "Transcribe is still recording.".
+    private var bodyText: some View {
+        Text(content.body)
+            .font(DS.Typo.listMeta)
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(AX.CallPrompt.body)
+    }
+}
+
+/// The prompt's buttons as the boards draw them: 28 high, 12 pt in, radius 7. Not Now and Keep Recording on a grey
+/// fill; Record in record red (it starts a recording); Stop Recording in ink.
+private struct CallPromptButtonStyle: ButtonStyle {
+    enum Role { case secondary, record, stop }
+    let role: Role
+
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: role == .secondary ? .medium : .semibold))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, 12)
+            .frame(height: CallPromptView.controlHeight)
+            .background(fill, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .opacity(configuration.isPressed ? 0.75 : (isEnabled ? 1 : 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private var fill: Color {
+        switch role {
+        case .secondary: DS.Colour.neutralFill
+        case .record: DS.Colour.record
+        case .stop: DS.Colour.ink
+        }
+    }
+
+    private var foreground: Color {
+        switch role {
+        case .secondary: DS.Colour.ink
+        case .record: .white
+        case .stop: DS.Colour.onInk
+        }
     }
 }
