@@ -78,6 +78,12 @@ public enum FakeSharingScenario: String, Sendable, CaseIterable {
 public enum FakeShareInvite: String, Sendable, CaseIterable {
     case pending, ownShare, ended
 }
+/// A w2solutions.ai invite link a UI-test run is opened with at launch (`TRANSCRIBE_INVITE_LINK`), as the scene or app
+/// delegate would pass a universal link on: Sam's share with this account (`pending`), or the invite page with a token
+/// that is no share link (`notAnInvite`) (contact-sharing.md "Release 2: the link, the invite page and accepting").
+public enum FakeInviteLink: String, Sendable, CaseIterable {
+    case pending, notAnInvite
+}
 /// When the fake sender withdraws (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), instead of a fixed time after launch: a second
 /// after a shared transcript is on screen (`open`), after playback has started (`playing`), or after a shared copy's
 /// chat was opened (`chat`); or 8 s after the iPhone Library's Shared with me entry row shows a sender with copies (`listed`).
@@ -249,6 +255,7 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
     public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (UI tests only)
     public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (UI tests only)
+    public static let envInviteLink = "TRANSCRIBE_INVITE_LINK"     // pending | notAnInvite (UI tests only)
     public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (UI tests only)
     public static let envSharingFetchFails = "TRANSCRIBE_SHARING_FETCH_FAILS" // 1 (UI tests only)
     public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing | chat | listed (UI tests only)
@@ -377,6 +384,9 @@ public struct LaunchConfig: Sendable, Equatable {
     public var sharing: FakeSharingScenario?
     /// An invitation waiting at launch (`TRANSCRIBE_SHARE_INVITE`). Read only with `-uiTesting`.
     public var shareInvite: FakeShareInvite?
+    /// An invite link opened at launch (`TRANSCRIBE_INVITE_LINK`), read through `InviteLink` like a universal link.
+    /// Read only with `-uiTesting`.
+    public var inviteLink: FakeInviteLink?
     /// Seconds after launch at which the fake sender withdraws what they share (`TRANSCRIBE_SHARING_WITHDRAW`, 1–600,
     /// else ignored). Read only with `-uiTesting`.
     public var sharingWithdraw: Int?
@@ -441,6 +451,7 @@ public struct LaunchConfig: Sendable, Equatable {
         // plain fake-engine run (whose stores and switches persist in `Transcribe-Fake/`) never prepares.
         sharing = uiTesting ? Self.trimmed(environment[Self.envSharing]).flatMap(FakeSharingScenario.init(rawValue:)) : nil
         shareInvite = uiTesting ? Self.trimmed(environment[Self.envShareInvite]).flatMap(FakeShareInvite.init(rawValue:)) : nil
+        inviteLink = uiTesting ? Self.trimmed(environment[Self.envInviteLink]).flatMap(FakeInviteLink.init(rawValue:)) : nil
         sharingWithdraw = uiTesting ? Self.trimmed(environment[Self.envSharingWithdraw]).flatMap { Int($0) }.flatMap {
             (1...600).contains($0) ? $0 : nil
         } : nil

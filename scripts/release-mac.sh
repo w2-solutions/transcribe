@@ -397,6 +397,15 @@ if grep -q 'com.apple.developer.icloud-container-identifiers' "$ENTITLEMENTS_SRC
   ok "iCloud container (Production), push (production), provisioning profile and CloudKit link"
 fi
 
+# Universal links for invite links (contact-sharing.md "Release 2"): exactly applinks:w2solutions.ai, once the
+# entitlements file asks for it.
+if grep -q 'com.apple.developer.associated-domains' "$ENTITLEMENTS_SRC"; then
+  [ "$(plist_value "$ENT" com.apple.developer.associated-domains:0)" = applinks:w2solutions.ai ] &&
+    [ -z "$(plist_value "$ENT" com.apple.developer.associated-domains:1)" ] ||
+    fail "entitlements: associated-domains is not exactly applinks:w2solutions.ai"
+  ok "associated-domains applinks:w2solutions.ai"
+fi
+
 # Every Mach-O file in the bundle (the models are not code, so their folder is skipped): exactly the app, the
 # Claude helper and Sparkle's four. Each is Developer ID, timestamped, hardened, and carries no entitlements except
 # the app's own and Autoupdate's application identifier.
@@ -440,7 +449,7 @@ fi
 ok "Claude helper: present, hardened runtime (checked above), no entitlements"
 
 # Entitlement allowlist: any new key must be added here on purpose.
-ALLOWED=" com.apple.security.app-sandbox com.apple.security.device.audio-input com.apple.security.device.microphone com.apple.security.files.user-selected.read-write com.apple.security.network.server com.apple.security.network.client com.apple.security.temporary-exception.mach-lookup.global-name com.apple.developer.icloud-container-identifiers com.apple.developer.icloud-services com.apple.developer.icloud-container-environment com.apple.developer.aps-environment com.apple.application-identifier com.apple.developer.team-identifier "
+ALLOWED=" com.apple.security.app-sandbox com.apple.security.device.audio-input com.apple.security.device.microphone com.apple.security.files.user-selected.read-write com.apple.security.network.server com.apple.security.network.client com.apple.security.temporary-exception.mach-lookup.global-name com.apple.developer.icloud-container-identifiers com.apple.developer.icloud-services com.apple.developer.icloud-container-environment com.apple.developer.aps-environment com.apple.developer.associated-domains com.apple.application-identifier com.apple.developer.team-identifier "
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   case "$ALLOWED" in *" $key "*) ;; *) fail "entitlements: unexpected key $key" ;; esac

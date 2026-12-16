@@ -111,6 +111,18 @@ public extension FakeCloud {
         }
     }
 
+    /// The w2solutions.ai invite link a UI-test run opens at launch (`TRANSCRIBE_INVITE_LINK`): Sam's share link
+    /// (`samShareLink`) as `InviteLink` makes it (`pending`; accepting works in `recipientInvited`), or the invite page
+    /// with a token that decodes to "not-a-link" (`notAnInvite`).
+    static func fakeInviteLink(_ link: FakeInviteLink) -> URL {
+        switch link {
+        case .pending:
+            InviteLink.url(forShare: samShareLink)!
+        case .notAnInvite:
+            URL(string: "https://" + InviteLink.host + InviteLink.path + "?t=bm90LWEtbGluaw")!
+        }
+    }
+
     /// The owner's name as the people see it.
     static let ownerSenderName = "Liam"
     /// The title of the summary Sam made of A (`recipient`).

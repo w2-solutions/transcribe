@@ -112,6 +112,9 @@ import TranscribeFakes
             // `TRANSCRIBE_SHARE_INVITE`: an invitation waiting at launch, as the scene or app delegate would leave
             // one (the accept sheet shows once launch has finished).
             if let invite = config.shareInvite { ShareInviteInbox.shared.receive(FakeCloud.fakeInvitation(invite)) }
+            // `TRANSCRIBE_INVITE_LINK`: a w2solutions.ai invite link opened at launch, through the same path as a
+            // universal link (`InviteLink`, then the root reads it once launch has finished).
+            if let link = config.inviteLink { ShareInviteInbox.shared.receive(link: FakeCloud.fakeInviteLink(link)) }
             // `TRANSCRIBE_SHARING_FETCH_FAILS`: the first shared-database fetch (an accept's) fails as offline.
             if config.sharingFetchFails {
                 let cloud = fakeSharing.desk.cloud

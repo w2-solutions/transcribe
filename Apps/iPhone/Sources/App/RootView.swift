@@ -25,6 +25,12 @@ struct RootView: View {
         .sharingPrompts(onAccepted: { _ in
             if env.sharedWithMe?.hasSenders == true { router.showSharedWithMe() }
         })
+        // A w2solutions.ai invite link (a universal link) opens Accept. `ShareSceneDelegate` gets it too; the inbox
+        // takes one tap once (contact-sharing.md "Release 2: the link, the invite page and accepting").
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { _ = ShareInviteInbox.shared.receive(link: url) }
+        }
+        .onOpenURL { url in _ = ShareInviteInbox.shared.receive(link: url) }
         // A system end while the recording screen is minimised: the recorder has already stopped and saved.
         // With the screen showing, RecordingView presents this alert instead.
         .alert(env.recorder.systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",
