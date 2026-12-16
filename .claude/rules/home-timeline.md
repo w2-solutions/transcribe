@@ -24,7 +24,7 @@ paths:
 
 # Home: the timeline, the Now card and Search (redesign of 2026-12-16)
 
-The new home of both apps. On the iPhone a tab bar (Recordings, People, Search, Settings, with the record key in the middle) replaces the Library and its dock; on the Mac one window with Recordings and People in the header replaces the sidebar. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files, decisions 4 and 7). Boards: Main (iPhone home), A2-Now-states, R-iPhone-AlwaysOn, A2-iPhone-Search, A2-Mac. Status: specified 2026-12-16, not built (tranche 1.1, 1.2, 1.5 and 1.10 for the logic and kit, 2.1, 2.2, 2.3 and 2.12 for the screens). It is built beside the old Library behind `-newHome` (LaunchConfig, lead) until the swap (tranche 3.1). Spaces and the switcher are `spaces.md`; People is `people.md`; the transcript and recording screens are `transcript-redesign.md`; Settings is `settings-redesign.md`. What stays from the 2026-11-30 redesign (the record key, tags, Copy, the calm unnamed voices) is `ui-redesign.md`.
+The new home of both apps. On the iPhone a tab bar (Recordings, People, Search, Settings, with the record key in the middle) replaces the Library and its dock; on the Mac one window with Recordings and People in the header replaces the sidebar. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files, decisions 4 and 7). Boards: Main (iPhone home), A2-Now-states, R-iPhone-AlwaysOn, A2-iPhone-Search, A2-Mac. Status: specified 2026-12-16; the timeline's logic built the same day without a compiler ("Timeline logic as built"), the rest not built (tranche 1.1, 1.2, 1.5 and 1.10 for the logic and kit, 2.1, 2.2, 2.3 and 2.12 for the screens). It is built beside the old Library behind `-newHome` (LaunchConfig, lead) until the swap (tranche 3.1). Spaces and the switcher are `spaces.md`; People is `people.md`; the transcript and recording screens are `transcript-redesign.md`; Settings is `settings-redesign.md`. What stays from the 2026-11-30 redesign (the record key, tags, Copy, the calm unnamed voices) is `ui-redesign.md`.
 
 ## Principles kept
 
@@ -117,6 +117,46 @@ A sheet over home (iPhone; a popover from the card's options button on the Mac):
 - People you share with: Sam (linked to his voice; all of Work at the transcript level and the site handover at the summary level) and Dana (nothing shared).
 - The shared copy "Quote for the deck" from Sam (today 11:05 am, 18 min) and Sam's accepted state exist only in a UI-test run: `-uiTesting -useFakeEngine` with `TRANSCRIBE_SEED=canvas` and `TRANSCRIBE_SHARING=canvas` (sharing scenarios are read only with `-uiTesting`, whose stores are in memory).
 - Differences from the boards, kept on purpose: speaking times are the scripts' own (the Name board's "spoke for 0:13" is longer here); Karan's short Mac sample is 10.4 s of speech in a 6 s clip (an automatic sample needs 10 s); "In N recordings" counts are what the seed holds, not the boards' 61, 12, 9; Karan has no contact ("Northside Build" is release 2); Sam has shared one copy, not two.
+
+## Timeline logic as built (tranche 1.1, 2026-12-16; `Features/Timeline.swift`, `TimelineModelTests`)
+
+Written without a compiler; first built and run at gate G1.
+
+- **Items:** `TimelineModel.items(own:shared:scope:whose:spaces:)`. `spaces` (the ids of the spaces that exist; nil trusts
+  every `spaceID`) makes a recording whose space is gone count as no space, and its item carries `spaceID` nil. Shared
+  copies come in under `.all` only; `whose` applies under `.all` only (the ⋯ menu offers it there only), so in a space
+  or in no space it changes nothing. Newest first by `createdAt`, the same time by item id. `sharedItems(_:)` turns
+  `SharedListModel.items(...)` sections into items with the sender's name (one copy per recording and sender).
+- **Sections:** `sections(_:grouping:scope:spaceNames:now:calendar:locale:senderSlots:)`, one pass (an item's
+  interval is worked out only when it leaves the current one; the input is sorted only if it is not already). Day,
+  week, month and year are `calendar`'s intervals in its time zone; "Yesterday" and "Last week" step back from `now`,
+  not from the interval's start. The week starts on `calendar.firstWeekday`: build the calendar with
+  `TimelineModel.calendar(timeZone:locale:)`, which sets it from `Locale.firstDayOfWeek` (Monday for en_AU, Sunday for
+  en_US, the user's choice where set). Week headings off this and last week: "7–13 Dec", "30 Nov – 6 Dec", "15–21 Dec
+  2025", "29 Dec 2025 – 4 Jan 2026" (as Search's date range chips). A future day shows its date. The count at a
+  heading's right is `TimelineSection.count`; the view leaves it off the first section.
+- **Row:** `TimelineRow(item:time:spaceName:senderSlot:locale:timeZone:)` works out the card's text: `title` (a shared
+  copy sent without one: its date, "Thu 10 Dec · 2:24 pm"), `duration` (`TimelineRow.duration`: "45 s", "27 min",
+  "1 h", "1 h 4 min", rounded down), `preview`, `people` (the stack), `peopleParts`/`peopleLine`, `tagIDs` with
+  `primaryTagID` and `moreTagCount`, `isUnseen`, `sender` (`TimelineSender`: name, initial, slot; "From Sam"; slot 1
+  unless `senderSlots[ownerKey]` gives the linked voice's), `ask` (`RowAsk.resolve` over
+  `TimelineRecording.askCandidates`), `kind` ("recording" | "shared") and `accessibilitySummary(tagNames:)`.
+- **People (`TimelinePeople`):** named and recognised people (one per voice profile, their speaking time added when
+  two speakers carry the same voice) and voices not named with at least 3 s of clean speech
+  (`MatchPolicy.minIdentifySeconds`); named first, each by speaking time. The line names everyone up to three, else
+  the first two and "N others"; only voices: "1 voice", "2 voices". The stack is the first three of the same order.
+- **Gutter:** "2:24 pm" (Day), "Wed 2:24 pm" (Week), "16 Dec" (Month, Year), fixed patterns with a lower-case am/pm as
+  `DisplayFormat`; the space name under `.all` for own recordings whose space is in `spaceNames`.
+- **Empty:** `TimelineModel.emptyState(scope:whose:spaceName:platform:)`; in no space: "No recordings outside a space"
+  (not on a board).
+- **From a stored recording:** `TimelineRecording(_:overview:tagIDs:askCandidates:)` (`@MainActor`) reads the title,
+  the preview (`LibraryCardPreview.make`, so processing and failed rows keep today's placeholders), the space, the
+  speakers (`LibraryRowText.rowSpeakers`) and the unseen flag. The row's status (processing, waiting, failed,
+  recording) is not in the model: the view reads it live as `RecordingRow` does (`LibraryRowStatus.make`).
+- **Performance:** no paging is needed for the list itself (the sections of 5,000 recordings are one sort and one
+  pass with eight formatters made once per call). The cost is in the reader: `SummaryPreviewCache` keeps 128
+  overviews, so a library much larger than that decodes summaries again on every rebuild; tranche 2 should rebuild on
+  change only, and raise the cache's capacity or read overviews only for rows on screen if that shows.
 
 ## Tests (to write with the logic)
 
