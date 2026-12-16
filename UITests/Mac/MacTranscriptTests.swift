@@ -179,7 +179,9 @@ final class MacTranscriptTests: FlowTestCase {
 
     /// Return or Esc in the title gives the keyboard focus back to the transcript, so Space plays at once.
     @MainActor func testSpacePlaysRightAfterRenaming() {
-        let app = launchB()
+        // Automatic summaries off, as `testOneClickRenamesTheTitleInPlace` (which passes): with them on, the fake model
+        // titles B and fills its Summary card in the moments the test clicks the title (T5).
+        let app = launchB(summaries: false)
         let play = app.waitFor(AX.Player.playButton)
         app.waitFor(AX.Transcript.title).click()
         let field = app.waitFor(AX.Transcript.titleField)

@@ -16,14 +16,31 @@ struct TranscriptPeopleChips: View, Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool { lhs.chips == rhs.chips }
 
     var body: some View {
-        FlowLayout(spacing: 6, lineSpacing: 6) {
-            ForEach(Array(chips.enumerated()), id: \.element.id) { i, chip in
-                chipView(chip, index: i)
-            }
+        lines
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Speakers")
+            .accessibilityIdentifier(AX.Transcript.speakers)
+    }
+
+    /// Mac: one plain row while the chips fit in it (the common case; it looks the same as the flow's single line), the
+    /// flow only when they wrap. A chip's menu inside the custom `FlowLayout` never opened on a click in the Mac UI
+    /// tests (G4), while the same menu style opens everywhere else; the row keeps the menu out of the custom layout
+    /// whenever it can (T5, a blind fix: not yet shown to be the cause). iPhone: the flow, as before.
+    @ViewBuilder private var lines: some View {
+        #if os(macOS)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: 6) { chipViews }
+            FlowLayout(spacing: 6, lineSpacing: 6) { chipViews }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Speakers")
-        .accessibilityIdentifier(AX.Transcript.speakers)
+        #else
+        FlowLayout(spacing: 6, lineSpacing: 6) { chipViews }
+        #endif
+    }
+
+    private var chipViews: some View {
+        ForEach(Array(chips.enumerated()), id: \.element.id) { i, chip in
+            chipView(chip, index: i)
+        }
     }
 
     @ViewBuilder

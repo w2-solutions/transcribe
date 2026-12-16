@@ -34,7 +34,10 @@ final class MacSharedWithMeTests: FlowTestCase {
         // The last rows can sit below the column's foot (under the record area): macOS XCUITest does not scroll
         // before a click, so scroll until the title can take it.
         let title = app.waitFor(AX.Home.rowTitle(app.homeRowIndex(of: row)))
-        for _ in 0..<6 where !title.isHittable {
+        // The record area floats over the column's foot, and `isHittable` alone let D's title (the last row) be
+        // clicked under it, so D never opened (G4): scroll until the title is clear of the record control too (T5).
+        let recordTop = app.waitFor(AX.MacHome.recordControl).frame.minY - 8
+        for _ in 0..<8 where !title.isHittable || title.frame.maxY > recordTop {
             app.element(AX.MacHome.column).scroll(byDeltaX: 0, deltaY: -300)
         }
         title.click()

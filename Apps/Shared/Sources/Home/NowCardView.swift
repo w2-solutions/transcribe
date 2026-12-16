@@ -233,7 +233,7 @@ private struct AlwaysOnPanelPresentation: ViewModifier {
         @Bindable var selection = selection
         content
             .popover(isPresented: $selection.alwaysOnPanelOpen, arrowEdge: .trailing) {
-                AlwaysOnPanel(onOpen: { id in selection.showLibraryRecording(id) })
+                MacAlwaysOnPopover(onOpen: { id in selection.showLibraryRecording(id) })
             }
             .onChange(of: presenter.alwaysOnPanelOpen, initial: true) { _, wanted in
                 guard wanted else { return }
@@ -260,6 +260,27 @@ private struct AlwaysOnPanelPresentation: ViewModifier {
         #endif
     }
 }
+
+#if os(macOS)
+/// The always-on panel in the Mac popover, holding the keyboard focus so that Esc closes it. With nothing in the popover
+/// taking the focus (every control disabled while another copy owns the buffer, and the custom-minutes field never
+/// focused by itself), the popover never became key, so Esc went to the main window and the panel stayed (T5). The
+/// iPhone's sheet is untouched: `AlwaysOnPanel` itself is unchanged.
+private struct MacAlwaysOnPopover: View {
+    let onOpen: (UUID) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        AlwaysOnPanel(onOpen: onOpen)
+            .focusable()
+            .focused($focused)
+            .focusEffectDisabled()
+            .onExitCommand { dismiss() }
+            .task { focused = true }
+    }
+}
+#endif
 
 /// The setup sheet (`NowCardTarget.setupStatus`): the full setup card (`ModelsCard`, bare, with the once-only and
 /// keep-open notes and how many recordings wait), titled "Speech models", with Done. It closes itself 1 s after setup
