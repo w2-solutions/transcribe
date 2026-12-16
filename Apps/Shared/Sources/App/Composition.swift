@@ -120,7 +120,7 @@ import TranscribeFakes
                 let cloud = fakeSharing.desk.cloud
                 Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
             }
-            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 8 s
+            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 20 s
             // after home's rows show a sender with copies), instead of a fixed time after launch, so a test never
             // races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D; `TRANSCRIBE_SHARING_LOWER_ONE`:
             // Sam lowers A to the summary level instead.
@@ -141,7 +141,7 @@ import TranscribeFakes
                             if reached { break }
                             try? await Task.sleep(for: .milliseconds(250))
                         }
-                        try? await Task.sleep(for: .seconds(when == .listed ? 8 : 1))
+                        try? await Task.sleep(for: .seconds(when == .listed ? 20 : 1))
                     }
                     if lower {
                         await fakeSharing.lowerOne(clock: clock)

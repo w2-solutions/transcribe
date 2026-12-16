@@ -69,11 +69,16 @@ public struct PlayerBar: View {
             }
             .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .accessibilityIdentifier("player.time")
+            // Placed before the scrubber, so "0:12 / 42:10" shows whenever it fits (the scrubber's priority used to take
+            // its room and leave "0:12" alone on every phone; G3b). The scrubber keeps its 80 pt minimum.
+            .layoutPriority(2)
 
             Button(action: onCycleRate) {
                 Text(DisplayFormat.rate(rate))
                     .font(.system(size: Metrics.speedText, weight: .semibold))
                     .foregroundStyle(DS.Colour.ink)
+                    // Never narrower than its text: the scrubber's priority squeezed "1×" to "1" (G3b).
+                    .fixedSize()
                     .padding(.horizontal, Metrics.speedPadding)
                     .frame(height: Metrics.speedHeight)
                     .background { speedShape.fill(DS.Colour.ink.opacity(0.06)) }

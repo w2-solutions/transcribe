@@ -558,10 +558,11 @@ struct TagPicker: View {
         .contentShape(Rectangle())
         optionContainer(option, index: i, label: label, shared: shared)
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button(role: .destructive) { askDelete(option) } label: {
+                // No destructive role: in a List it removes the row before the confirmation, and the real delete then
+                // ends the app (G3, the same crash as home's swipe Delete). The tint keeps it red.
+                Button { askDelete(option) } label: {
                     Label("Delete…", systemImage: "trash")
                 }
-                // Red, as the Library rows' Delete: inside the sheet the destructive role alone took the accent tint.
                 .tint(DS.Colour.destructive)
                 .accessibilityIdentifier(AX.Tags.optionDelete(i))
                 Button { askRename(option) } label: {

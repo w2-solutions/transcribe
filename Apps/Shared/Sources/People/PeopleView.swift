@@ -185,7 +185,7 @@ struct PeopleView: View {
             }
         } footer: {
             if !env.settings.discardHintSeen {
-                ListFootnote(PeopleScreen.discardHint(platform: .current), id: AX.People.discardHint)
+                ListFootnote(PeopleScreen.discardHint(platform: .current, ordinal: content.unnamed.first?.ordinal), id: AX.People.discardHint)
                     .padding(.top, 6)
             }
         }

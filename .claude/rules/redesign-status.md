@@ -54,21 +54,97 @@ and what has not.
 - **G2** (tranches 0 to 2, before the swap): 4,431 logic tests passed; both apps built; the Mac UI tests compiled
   (`build-for-testing`); 11 iPhone screenshots in the simulator (`design/redesign-shots/G2/`: canvas seed, iPhone 17,
   light, with `-newHome`).
-- **G3** (the swap, the ported UI tests and 3b): running on Liam's Mac on 2026-12-16 when this was written. Tranche 3
-  was written without a compiler and deleted about 8,000 lines unseen; until G3 is green, nothing after G2 has
-  compiled.
+- **G3** (the swap, the ported UI tests and 3b; 2026-12-16): both apps and both UI test targets built; 4,441 logic
+  tests passed; iPhone UI suite 253 of 258 after three rounds (`redesign-skeleton.md` "Gate G3"). The Mac UI tests
+  were built, not run.
+- **G3b** (tranche 3c, the wording review and docs; 2026-12-16 to 17, branch `claude/project-thread-pm566w` from
+  9795436): below.
 
-## Not yet verified (as of 2026-12-16)
+## G3b (2026-12-16 to 17; fake engine; iPhone simulator and Liam's Mac)
 
-- **UI tests:** none of the redesign's UI tests has run, on either platform. iPhone: `HomeRedesignTests`,
-  `NowCardRedesignTests`, `SearchTabRedesignTests`, `PeopleRedesignTests`, `NameSpeakerRedesignTests`,
-  `SpacesRedesignTests`, `SettingsRedesignTests`, `TranscriptRedesignTests`, `ChatRedesignTests`,
-  `RecordingRedesignTests`, `ShareSheetRedesignTests`, and every older flow test as ported. Mac:
-  `MacHomeRedesignTests`, `MacPeopleRedesignTests`, `MacSettingsRedesignTests`, `MacTranscriptRedesignTests`,
-  `MacCallPromptRedesignTests`, and the ported classes. The iPhone ones run in the simulator; the Mac ones only when
-  Liam picks the time (`ui-redesign.md` "Tests" says how, under a separate bundle id).
-- **On screen:** the iPhone only as G2's screenshots (before the swap); the Mac app has not been looked at. VoiceOver,
-  Switch Control, accessibility text sizes and dark mode are unchecked on both.
+- **Builds:** the iPhone app (simulator), the Mac app and both UI test targets (`build-for-testing`; the Mac under
+  `TRANSCRIBE_MAC_BUNDLE_ID=ai.w2solutions.transcribe.mac.redesign`, so `/Applications/Transcribe.app` was neither
+  quit nor touched). Tranche 3c compiled with no change. `make test-fast`: 4,451 tests passed (twice, the second on
+  the final tree).
+- **iPhone UI suite** (257 tests, 3 simulator workers): 248 passed on the first run. The 9 failures, G3's 5 leftovers
+  among them, all pass after the fixes below (rerun on one simulator, with `HomeRedesignTests`,
+  `NowCardRedesignTests` and `RecordingRedesignTests` whole: 18 of 18). The full suite was not run again.
+- **Mac UI suite** (200 tests, first run of the redesign's Mac tests): the first try timed out on nearly everything
+  (`mac.home` never reached the tree; stopped and fixed). Full run: 108 passed, 92 failed. Round 2 (the 92 again):
+  41 more pass. Round 3 (the 52 left): 14 more pass. So about 162 of 200 pass at their last run; 38 fail (below).
+  Each round reran only what failed, with the fixes so far; no full Mac run after the fixes.
+
+### Fixed in G3b (app)
+
+- **Folded containers** (the root cause of most Mac failures): a `.contain` element whose only child is another
+  `.contain` element folds into one with the outer id. `MacRootView` wrapped `MacHomeView` (`mac.home`) in `mac.main`;
+  the People pane (`mac.people.detail`) wrapped `person.screen`; the Now card's audio intro notice was the card's only
+  child (its id, label and value now sit on its heading). `AX.Mac.main` and `AX.People.macDetail` are unused.
+- **Home's always-present top row** (G3's crash fix) did not grow when the Now card appeared in it (a minimised
+  recording, a sync notice) or when the empty state came: `NowCardKindProbe` (outside the List) reports which parts
+  show, and home gives the row a new identity when they, the empty state or the setup card change. Only the parts,
+  never the state: listening turning into Keep going must not rebuild the card and close its panel.
+- **macOS drops the value of a role-less element**: `macStateProbe` (`<id>.state`, Mac Debug only) on home rows, Group
+  by, the empty timeline and the share sheet's level (the Mac tests read `app.macState(id)`); the turn's colour bar got
+  the static-text trait; the Settings menus drawn as rows (Copy when a recording finishes, Language, Appearance, Tag
+  icons) say their title and choice.
+- The player shows "0:12 / 42:10" when it fits (the scrubber's priority used to leave the position alone) and never
+  squeezes the speed chip to "1"; People's discard toast honours `TRANSCRIBE_TOAST_HOLD`; the row's "Is this
+  Priya?" draws one hairline (the bar has its own); the discard footnote names the first row's speaker ("The recording
+  keeps “Speaker 2”.", or "this voice"); the tag picker's swipe Delete… has no destructive role (as home's).
+- `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` waits 20 s (was 8).
+
+### Fixed in G3b (tests)
+
+- iPhone: the provenance menu's model is found by its label (an iOS menu item carries no identifier);
+  `testSummaryCollapsedThenExpanded` opens the card from its header at the end (A's overview fits, so it is selectable
+  text that a tap never toggles, by design).
+- Mac: the shared `Wait.label` (equals, contains) also matches a menu button's `title` and the spoken label, and
+  `textValue` falls back to `title` (a SwiftUI `Menu` keeps its label there); chips are `transcript.chip.<i>`
+  (`MacCrossDeviceTests`, `MacRecordingTests`); the first-run test expects the full setup card in an empty library;
+  the Overview's Claude is a where step; People holds toasts; the always-on heading is read by `textValue`.
+
+### Mac UI tests still failing (38, as of round 3)
+
+- Tags (5): `MacLibraryTests` `testTagAndTagFilter` and `MacRecordingTests.testTagWhileRecording` (`tags.sheet` never
+  appears after Tags…), `testANewTagGetsAnEmojiAndRenameKeepsIt` (emoji option ids), `testChangeATagsEmojiFromTheSidebar`
+  (Manage Tags lists no "Personal"), `testRenameWithMergeThenDeleteKeepsRecordings` (the tag field has no focus).
+- Recording window (5): `MacRecordingSourceTests` three cases never find `recording.levelMeter`; "Record From is
+  disabled while recording" fails; `MacSmokeTests.testRecordControlChevronOpensItsMenu` finds no `mac.toolbar.stop`.
+- Sharing (6): `MacSharingTests` (the tag picker row's "shared" value; `share.toast` twice), `MacSharedWithMeTests`
+  (`sharedTranscript.screen`, the "From Sam" row label, `mac.home.withdrawn` twice).
+- Transcript (6): `MacTranscriptTests` (a click on a turn and on its time do not move the playhead; no
+  `transcript.titleField` after a click on the title; Back to now's scroll view), `MacTranscriptRedesignTests` (no
+  `transcript.chip.0.menu.play`), `MacSummaryTests.testSummaryExpandsWithShowMore` (a wide Mac card starts collapsed;
+  the app's own snapshot shows it collapsed too, so this looks like the app: `SummaryCardLayout.startsExpanded`).
+- Others: `MacAlwaysOnTests` (the menu bar item's menu never opens; the panel stays after Turn Off from another copy),
+  `MacCopyTests.testRowCopyTranscript` (no toast), `MacHomeRedesignTests.testDraggingARowOntoASpaceFilesItThere`
+  (the drop does not file the row), `MacModelListTests.testDragARowToTheTop`, `MacNameSpeakerTests` (no "Name…" in an
+  unnamed chip's menu), `MacPeopleRedesignTests` (the discard toast; rerun only before the toast hold),
+  `MacSearchTests.testSuggestionsWithTheKeyboard` (Delete in the empty field leaves the person chip),
+  `MacShortcutsTests.testRecordControlIsDisabledWhileDictating`, `MacSmokeTests.testMainWindowSidebarAndTranscript`
+  (the title reads "Conversation summary", not the date: the fake model titled it),
+  `MacVoiceGroupsTests.testMacAudioGroupsAreMarked`, `MacVoicesTests.testSearchNarrowsTheSavedVoices`.
+- Screenshots in tests fail on this Mac ("Failed to create screenshot": `MacSmokeTests.testScreenshotsForReview`,
+  `MacUpdatesTests.testUpdateAvailableReminder`), as does `screencapture` from the shell: no screen capture for these
+  processes, not a test fault.
+
+### Screenshots
+
+- iPhone (`design/redesign-shots/G3/`, iPhone 17, canvas seed): 01-home, 03-people and 08-transcript refreshed;
+  13-settings-summaries and 14-person-sharing new.
+- Mac (`design/redesign-shots/G3-mac/`, 13): drawn by the app itself (`TRANSCRIBE_SNAPSHOT=1`, a copy under
+  `ai.w2solutions.transcribe.mac.preview`), since screen capture was refused. That hook draws scrolling content blank
+  (the timeline column and People's list are empty in 01 to 03), the window's ground black behind the transcript, and
+  switches off whatever their state (the iCloud pane reads "On · Up to date" with both switches drawn off).
+
+## Not yet verified (as of 2026-12-17)
+
+- **UI tests:** G3b ("G3b" above): every iPhone test passes at its last run, but the whole iPhone suite has not run
+  again after the fixes; 38 Mac tests still fail, and no full Mac run followed the fixes.
+- **On screen:** the iPhone in G2's and G3/G3b's simulator screenshots; the Mac only in the app's own snapshots
+  (lists blank, no real capture). VoiceOver, Switch Control, accessibility text sizes and dark mode are unchecked on
+  both.
 - **Real devices:** nothing has run on a real iPhone or Mac, or with the real engine.
 - **Real iCloud:** nothing of V11 has run against CloudKit; spaces, filing, Discard Voice and people joined to voices
   have synced through the fake iCloud only.
@@ -90,7 +166,7 @@ was retargeted to the new screens in tranche 3c (`--voice-tags` dropped; `ui-red
 
 ## Known gaps (not fixed)
 
-- The Mac Settings panes never set `settingsRedesign` (nothing under `Apps/Mac` does), so the shared sections they
-  host (iCloud, Sharing, Recording's speakers, General) draw their pre-redesign cards on the Mac, though
-  `settings-redesign.md` "As built (tranche 2.10)" planned the flag for them.
+- (Fixed in tranche 3c: the flag `settingsRedesign` is gone and the shared sections draw only the redesign.)
+- Straight apostrophes remain beside curly ones in some footnotes (Settings → Summaries: "Apple's on-device model",
+  "that's ready", "can't"; the Claude explanation's "can't", "doesn't").
 - The open product questions of each feature stay in its rule file ("Open").

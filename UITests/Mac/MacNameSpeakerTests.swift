@@ -26,7 +26,8 @@ final class MacNameSpeakerTests: FlowTestCase {
     /// Waits for people chip `i` to read `label` (its value is the kind, so `Wait.label` would read that).
     @MainActor private func chip(_ app: XCUIApplication, _ i: Int, is label: String,
                                  file: StaticString = #filePath, line: UInt = #line) {
-        Wait.until(app.waitFor(AX.Transcript.chip(i), file: file, line: line), "label == %@", label, timeout: 10,
+        // A chip that is a menu carries its words in `title` on the Mac.
+        Wait.until(app.waitFor(AX.Transcript.chip(i), file: file, line: line), "label == %@ OR title == %@", label, label, timeout: 10,
                    "people chip \(i)", file: file, line: line)
     }
 

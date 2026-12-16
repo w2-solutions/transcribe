@@ -86,7 +86,7 @@ final class MacSearchTests: FlowTestCase {
         app.chooseFromHeaderMenu("tag", item: "💼  Work", id: AX.MacHome.menuItem("tag", "2"))
         app.assertCount(2, of: AX.Home.row)
         app.chooseFromHeaderMenu("when", item: "Yesterday", id: AX.MacHome.menuItem("when", "yesterday"))
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "noResults")
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "noResults")
         app.button(AX.MacHome.timelineEmptyClear, title: "Clear Search").click()
         app.assertCount(3, of: AX.Home.row)
         Wait.value(app.element(AX.MacHome.menu("tag")), equals: "None")
@@ -113,7 +113,7 @@ final class MacSearchTests: FlowTestCase {
         app.assertCount(3, of: AX.Home.row)
 
         field.typeText("zzz")
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "noResults")
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "noResults")
         field.typeKey(.escape, modifierFlags: [])
         app.assertCount(3, of: AX.Home.row)
         field.typeKey(.escape, modifierFlags: [])

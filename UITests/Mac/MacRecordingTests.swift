@@ -27,10 +27,11 @@ final class MacRecordingTests: FlowTestCase {
     @MainActor private func assertTwoQuietNewVoices(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.waitFor(AX.Transcript.screen, timeout: 15, file: file, line: line)
         app.portBWaitForFinished(row: 0, timeout: 15, file: file, line: line)
-        Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 15, file: file, line: line), equals: "Speaker 1",
-                   file: file, line: line)
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2", file: file, line: line)
-        XCTAssertFalse(app.element(AX.Transcript.speaker(3)).exists, "Two voices", file: file, line: line)
+        // The people chips (redesign: `transcript.chip.<i>`, label "Speaker 1, not named").
+        Wait.label(app.waitFor(AX.Transcript.chip(0), timeout: 15, file: file, line: line),
+                   equals: "Speaker 1, not named", file: file, line: line)
+        Wait.label(app.element(AX.Transcript.chip(1)), equals: "Speaker 2, not named", file: file, line: line)
+        XCTAssertFalse(app.element(AX.Transcript.chip(2)).exists, "Two voices", file: file, line: line)
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Speaker 1", file: file, line: line)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Speaker 2", file: file, line: line)
         XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No banner nags to name the voices",

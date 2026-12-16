@@ -52,6 +52,9 @@ struct AutoCopySettingsRow: View {
                 .multilineTextAlignment(.leading)
         }
         .buttonStyle(.plain)
+        // The label is a drawn row, which the Mac exposes with no words: say them outright (G3b).
+        .accessibilityLabel(Self.title)
+        .accessibilityValue(settings.autoCopy.title)
         .accessibilityIdentifier(AX.Settings.autoCopyRow)
     }
 

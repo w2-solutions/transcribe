@@ -29,6 +29,43 @@ struct NowCardView: View {
     }
 }
 
+/// Which parts of the card show now ("main", "main+notice", "notice", "" when none), for a host that must lay the
+/// card out again when it comes or goes. Home's List keeps the card in one row that is always there (G3's crash fix),
+/// and a List row did not grow when the card appeared inside it (G3b: a minimised recording, a sync notice): home
+/// gives that row a new identity whenever this changes. Only the parts, never the state: listening turning into Keep
+/// going inside the always-on panel must not rebuild the card and close its panel. Draws nothing, and reports only a
+/// change, so the recording's ticking time never reaches the host.
+struct NowCardKindProbe: View {
+    @Binding var kind: String
+    @Environment(AppEnvironment.self) private var env
+    @Environment(Router.self) private var router
+    @Environment(\.homeIsImporting) private var isImporting
+    @Query private var anyRecording: [Recording]
+
+    init(kind: Binding<String>) {
+        _kind = kind
+        var descriptor = FetchDescriptor<Recording>()
+        descriptor.fetchLimit = 1
+        _anyRecording = Query(descriptor)
+    }
+
+    var body: some View {
+        let now = current
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: now, initial: true) { _, new in if kind != new { kind = new } }
+    }
+
+    private var current: String {
+        // The Mac's own notices (update, Mac audio, shortcuts) are left out: only the iPhone's home is a List.
+        let app = NowCard.Input.AppState(libraryIsEmpty: anyRecording.isEmpty,
+                                         recordingScreenShown: router.isRecordingPresented, isImporting: isImporting)
+        let card = NowCard.resolve(.current(env, app: app))
+        return [card.main.map { _ in "main" }, card.notice.map { _ in "notice" }].compactMap { $0 }.joined(separator: "+")
+    }
+}
+
 /// `NowCardView()`: the card for the app as it is now. Holds no rules: what shows comes from `NowCard.resolve`, what a
 /// control does is the call the old Library, sidebar or panel made.
 private struct LiveNowCard: View {

@@ -54,8 +54,8 @@ final class MacSmokeTests: FlowTestCase {
         app.waitFor(AX.Transcript.turn(0))
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         // The people chips (a chip's value is its kind, so its name is read from its label).
-        Wait.until(app.waitFor(AX.Transcript.chip(0)), "label == %@", "Liam")
-        Wait.until(app.waitFor(AX.Transcript.chip(1)), "label == %@", "Karan")
+        Wait.until(app.waitFor(AX.Transcript.chip(0)), "label == %@ OR title == %@", "Liam", "Liam")
+        Wait.until(app.waitFor(AX.Transcript.chip(1)), "label == %@ OR title == %@", "Karan", "Karan")
         app.waitFor(AX.Transcript.copyButton)
         app.waitForGone(AX.MacHome.detailEmpty)
         // The transcript's title (an untitled recording: its date) heads the pane, right of the timeline column.
@@ -94,7 +94,8 @@ final class MacSmokeTests: FlowTestCase {
     @MainActor func testEmptyLibraryLeavesTheDetailPlain() {
         let app = UITestApp.launch(seed: "empty")
         app.waitFor(AX.MacHome.screen, timeout: 20)
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty, timeout: 20), equals: "empty")
+        app.waitFor(AX.MacHome.timelineEmpty, timeout: 20)
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
         XCTAssertFalse(app.staticTexts["Select a recording"].exists, "Nothing to select, so no instruction")
         XCTAssertFalse(app.element(AX.MacHome.detailEmpty).exists, "Nothing to select, so no instruction")
     }

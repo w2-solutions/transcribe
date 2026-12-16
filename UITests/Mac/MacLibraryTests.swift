@@ -59,14 +59,15 @@ final class MacLibraryTests: FlowTestCase {
     @MainActor func testFirstRunShowsTheSetupCard() {
         let app = UITestApp.launch(seed: "firstRun", speed: "demo")
         app.waitFor(AX.MacHome.screen, timeout: 20)
-        let card = app.waitFor(AX.NowCard.card, timeout: 10)
-        Wait.value(card, equals: "settingUp")
-        Wait.label(app.waitFor(AX.NowCard.heading), contains: "Getting ready on this Mac")
-        Wait.label(app.element(AX.NowCard.heading), contains: "You can record now")
-        XCTAssertNotEqual(card.value as? String, "paused", "The Mac never pauses setup")
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "empty")
-        Wait.until(card, "exists == false OR value != %@", "settingUp", timeout: 35, "Setup finished")
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "empty")
+        // An empty library shows the full setup card (`ModelsCard`, `library.setup.*`) above the empty timeline; the
+        // Now card shows setup only once there are recordings (`home-timeline.md` "The Now card").
+        let headline = app.waitFor(AX.Setup.id(AX.Setup.library, .headline), timeout: 10)
+        Wait.label(headline, contains: "Getting ready on this Mac")
+        Wait.label(app.waitFor(AX.Setup.id(AX.Setup.library, .recordNote)), contains: "You can record now")
+        XCTAssertFalse(app.element(AX.NowCard.card).exists, "No Now card for setup in an empty library")
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
+        app.waitForGone(AX.Setup.id(AX.Setup.library, .headline), timeout: 35)
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
     }
 
     /// Favourites are gone (round 2, D7): no row menu item, even for B, whose seed still has `isFavourite` set (the
@@ -107,7 +108,7 @@ final class MacLibraryTests: FlowTestCase {
         app.typeText("Morning")
         app.assertCount(1, of: AX.Home.row)
         field.typeText("zzz")
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "noResults")
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "noResults")
         app.assertCount(0, of: AX.Home.row)
         // Clearing the words brings every row back.
         field.typeKey("a", modifierFlags: .command)
@@ -150,7 +151,7 @@ final class MacLibraryTests: FlowTestCase {
         app.assertCount(3, of: AX.Home.row)
 
         app.selectSidebarTag(named: "Personal")
-        Wait.value(app.waitFor(AX.MacHome.timelineEmpty), equals: "noResults")
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "noResults")
         let line = app.element(AX.MacHome.timelineEmpty).descendants(matching: .any).matching(NSPredicate(
             format: "(label BEGINSWITH %@ OR value BEGINSWITH %@) AND (label CONTAINS %@ OR value CONTAINS %@)",
             "Nothing found for", "Nothing found for", "Personal", "Personal")).firstMatch

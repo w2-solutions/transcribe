@@ -6,7 +6,9 @@ import XCTest
 /// Dana under Sharing With.
 final class MacPeopleRedesignTests: FlowTestCase {
     @MainActor private func launchPeople() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00")
+        // Toasts held longer: the Discard toast's 5 s ran out before a Mac query reached its Undo (G3b).
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
+                                   extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "10"])
         app.waitFor(AX.MacHome.screen, timeout: 30)
         app.waitFor(AX.MacHome.people).click()
         app.waitFor(AX.People.macScreen, timeout: 20)
@@ -20,14 +22,14 @@ final class MacPeopleRedesignTests: FlowTestCase {
         Wait.value(app.waitFor(AX.People.unnamedRow(0)), equals: "Priya?")
         Wait.value(app.waitFor(AX.People.unnamedRow(1)), equals: "Speaker 4")
         Wait.value(app.waitFor(AX.People.unnamedRow(2)), equals: "Speaker 3")
-        Wait.label(app.waitFor(AX.People.unnamedRow(0)), contains: "Today · 27 min recording")
+        Wait.check(app.waitFor(AX.People.unnamedRow(0)), "the spoken label") { $0.label.contains("Today · 27 min recording") }
         XCTAssertFalse(app.element(AX.People.unnamedShowAll).exists, "Three voices need no Show all")
 
         Wait.value(app.waitFor(AX.People.voices), equals: "Voices")
         Wait.value(app.waitFor(AX.People.voice(0)), equals: "Liam")
-        Wait.label(app.waitFor(AX.People.voice(0)), contains: "you")
+        Wait.check(app.waitFor(AX.People.voice(0)), "the spoken label") { $0.label.contains("you") }
         Wait.value(app.waitFor(AX.People.voice(1)), equals: "Karan")
-        Wait.label(app.waitFor(AX.People.voice(3)), contains: "Needs a new sample on this Mac")
+        Wait.check(app.waitFor(AX.People.voice(3)), "the spoken label") { $0.label.contains("Needs a new sample on this Mac") }
         Wait.value(app.waitFor(AX.People.sharingWith(0)), equals: "Dana")
 
         app.waitFor(AX.People.macDetailEmpty)

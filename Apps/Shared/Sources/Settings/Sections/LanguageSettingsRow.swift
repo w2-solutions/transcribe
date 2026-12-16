@@ -21,12 +21,16 @@ struct LanguageSettingsRow: View {
             SettingsListRow("Language", value: Self.value(settings.language), accessory: .menu)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Language")
+        .accessibilityValue(Self.value(settings.language))
         .accessibilityIdentifier(AX.Settings.languageRow)
         #else
         Button { router.path.append(.language) } label: {
             SettingsListRow("Language", value: Self.value(env.settings.language), accessory: .chevron)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Language")
+        .accessibilityValue(Self.value(settings.language))
         .accessibilityIdentifier(AX.Settings.languageRow)
         #endif
     }

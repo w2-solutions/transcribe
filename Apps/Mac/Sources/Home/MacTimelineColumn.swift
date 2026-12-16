@@ -322,6 +322,7 @@ struct MacTimelineColumn: View {
                     CompactSegmentedControl("Group by", options: TimelineGrouping.allCases, selection: grouping,
                                             title: \.title, id: AX.Home.groupBy,
                                             optionID: { AX.Home.groupByOption($0.rawValue) }, valueText: { $0.rawValue })
+                    .macStateProbe(AX.Home.groupBy + ".state", value: grouping.wrappedValue.rawValue)
                 }
             } else {
                 SectionHeading(section.heading, trailing: "\(section.count)", id: AX.Home.section(i))
@@ -362,6 +363,7 @@ struct MacTimelineColumn: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 48)
         .padding(.horizontal, 16)
+        .macStateProbe(AX.MacHome.timelineEmpty + ".state", value: kind)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.timelineEmpty)
         .accessibilityValue(kind)
