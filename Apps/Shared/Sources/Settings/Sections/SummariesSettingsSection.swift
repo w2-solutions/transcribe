@@ -81,14 +81,21 @@ struct SummariesSettingsSection: View {
 
     // MARK: The Mac's tab
 
-    private func header(_ title: String) -> some View {
-        SectionHeader(title).padding(.top, 14).padding(.bottom, 6)
+    /// A heading in the board's case (S-Mac-Summaries), with "All your devices" (or "This Mac" with sync off) at the
+    /// right of the two that hold synced choices.
+    private func header(_ title: String, showsScope: Bool = false) -> some View {
+        let syncOn = env.sync != nil && env.settings.syncEnabled
+        return SectionHeading(title,
+                              trailing: showsScope ? SettingsPagesModel.modelsScope(syncOn: syncOn, platform: .current) : nil,
+                              style: .list)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
     }
 
     /// The Models header, the list card and its notes.
     @ViewBuilder
     private func models(_ model: ModelListPresentation, _ ranking: ModelRanking) -> some View {
-        header(SummaryCopy.modelsRow)
+        header(SummaryCopy.modelsRow, showsScope: true)
         ModelListCard(model: model, actions: actions(ranking))
         ModelListNotes(model: model, listFull: listFull)
     }
@@ -101,7 +108,7 @@ struct SummariesSettingsSection: View {
 
     @ViewBuilder
     private func instructions(_ ranking: ModelRanking) -> some View {
-        header(SummaryCopy.instructionsHeader)
+        header(SummaryCopy.instructionsHeader, showsScope: true)
         SettingsCard {
             HStack(spacing: 8) {
                 ValueRow(systemImage: "text.badge.star", tint: .neutral, title: SummaryCopy.instructionsRow,
