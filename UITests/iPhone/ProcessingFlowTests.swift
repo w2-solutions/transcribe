@@ -1,20 +1,21 @@
 import XCTest
 
-/// The processing layout (redesign §2.3.4): `processingHeld` seed with the `holdAtSeparating` script — separation
-/// reports 60% and then waits, with the transcript's paragraphs already there.
+/// The processing layout (redesign §2.3.4; the processing card of 2026-12-16, `transcript-redesign.md` "Processing"):
+/// `processingHeld` seed with the `holdAtSeparating` script — separation reports 60% and then waits, with the
+/// transcript's paragraphs already there. The card's steps are by place (0 transcribing, 1 separating, 2 matching).
 final class ProcessingFlowTests: FlowTestCase {
     @MainActor private func launchHeld() -> XCUIApplication {
         let app = UITestApp.launch(seed: "processingHeld", script: "holdAtSeparating", route: "transcript:latest")
         app.waitFor(AX.Transcript.screen, timeout: 20)
-        app.waitFor(AX.Processing.panel)
+        app.waitFor(AX.Processing.card)
         return app
     }
 
     @MainActor func testPanelStepsAndCounter() {
         let app = launchHeld()
-        Wait.value(app.element(AX.Processing.step("transcribing")), equals: "done")
-        Wait.value(app.element(AX.Processing.step("separating")), equals: "inProgress")
-        Wait.value(app.element(AX.Processing.step("matching")), equals: "waiting")
+        Wait.value(app.element(AX.Processing.cardStep(0)), equals: "done")
+        Wait.value(app.element(AX.Processing.cardStep(1)), equals: "running")
+        Wait.value(app.element(AX.Processing.cardStep(2)), equals: "waiting")
         Wait.label(app.element(AX.Processing.stepCounter), equals: "Step 2 of 3")
         // The transcript is readable while speakers are pending, and the tags line is there already.
         XCTAssertTrue(app.element(AX.Transcript.speakersPendingPill).exists)
@@ -24,33 +25,33 @@ final class ProcessingFlowTests: FlowTestCase {
 
     @MainActor func testShowTranscriptNowCollapsesThePanel() {
         let app = launchHeld()
-        app.waitFor(AX.Processing.showTranscriptNow).press()
-        app.waitForGone(AX.Processing.panel)
-        app.waitFor(AX.Processing.collapsedPill)
+        app.waitFor(AX.Processing.showTranscript).press()
+        app.waitForGone(AX.Processing.card)
+        app.waitFor(AX.Processing.pill)
         app.waitFor(AX.Transcript.speakersPendingPill)
     }
 
     @MainActor func testContinueInBackgroundReturnsToLibrary() {
         let app = launchHeld()
         app.waitFor(AX.Processing.continueInBackground).press()
-        app.waitFor(AX.Library.screen)
-        let status = app.waitFor(AX.Library.cardStatus(0))
+        app.waitFor(AX.Home.screen)
+        let status = app.waitFor(AX.Home.rowStatus(0))
         Wait.value(status, equals: "processing")
         Wait.label(status, contains: "Separating")
     }
 
     /// Copy works before the speakers are known: the times without speakers ("0:01\n…" blocks), and the Copy menu
-    /// has only "Copy with times" and "Copy text only". The pasteboard is read by pasting into the Library's search
-    /// field (this layout has no Find).
+    /// has only "Copy with times" and "Copy text only". The pasteboard is read by pasting into the Search tab's field
+    /// (this layout has no Find).
     @MainActor func testCopyInTheProcessingLayout() {
         let app = launchHeld()
         app.waitFor(AX.Transcript.copyButton).press()
         Wait.label(app.element(AX.Transcript.copiedToast), contains: "Copied with times", timeout: 5)
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.waitFor(AX.Library.searchButton).press()
-        let text = app.pastedText(into: app.searchFields.firstMatch)
+        app.waitFor(AX.Home.screen)
+        app.portAOpenSearch()
+        let text = app.pastedText(into: app.waitFor(AX.Search.bottomField))
         XCTAssertTrue(text.hasPrefix("0:01 "), "Times first, no speaker: \(text)")
         XCTAssertFalse(text.contains("Speaker"), "No speakers before separation: \(text)")
         XCTAssertFalse(text.contains(" · "), "No “name · time” headers: \(text)")
@@ -67,9 +68,9 @@ final class ProcessingFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.copiedToast), contains: "Copied as text", timeout: 5)
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.waitFor(AX.Library.searchButton).press()
-        let plain = app.pastedText(into: app.searchFields.firstMatch)
+        app.waitFor(AX.Home.screen)
+        app.portAOpenSearch()
+        let plain = app.pastedText(into: app.waitFor(AX.Search.bottomField))
         XCTAssertFalse(plain.hasPrefix("0:"), "No times in text only: \(plain)")
         XCTAssertFalse(plain.contains("0:0"), "No times in text only: \(plain)")
     }
@@ -96,6 +97,6 @@ final class ProcessingFlowTests: FlowTestCase {
         app.waitFor(AX.Tags.done).press()
         app.waitForGone(AX.Tags.sheet)
         Wait.label(app.waitFor(AX.Transcript.tag(0)), equals: "Tag, Pending")
-        app.waitFor(AX.Processing.panel)
+        app.waitFor(AX.Processing.card)
     }
 }

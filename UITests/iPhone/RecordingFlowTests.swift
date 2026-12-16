@@ -1,12 +1,12 @@
 import XCTest
 
-/// The recording screen (redesign §2.2) and the hand-off to the transcript: `empty` seed with the `newVoices` script
-/// (conversation B, two new voices).
+/// The recording screen (redesign §2.2; the redesign of 2026-12-16's root) and the hand-off to the transcript: `empty`
+/// seed with the `newVoices` script (conversation B, two new voices). The record key is in the middle of the tab bar;
+/// a minimised recording shows as the home's red Now card, and the key then reads "Show recording".
 final class RecordingFlowTests: FlowTestCase {
     @MainActor private func startRecording(script: String = "newVoices") -> XCUIApplication {
         let app = UITestApp.launch(seed: "empty", script: script)
-        app.waitFor(AX.Library.recordButton, timeout: 20).press()
-        app.waitFor(AX.Recording.screen)
+        app.portAStartRecording()
         return app
     }
 
@@ -14,7 +14,7 @@ final class RecordingFlowTests: FlowTestCase {
         let app = startRecording()
 
         // Live text (display-only) runs at 10× under `instant`.
-        Wait.label(app.element(AX.Recording.liveTranscript), contains: "Karan", timeout: 5)
+        Wait.label(app.element(AX.Recording.liveText), contains: "Karan", timeout: 5)
 
         // The iPhone records the microphone only: no source line, no separate level meter (the key's bars are the
         // meter), no Mac audio notes. No title or date either: the words start under the top row.
@@ -41,14 +41,15 @@ final class RecordingFlowTests: FlowTestCase {
         Wait.label(pause, equals: "Resume recording")
         Wait.label(stop, equals: "Stop recording, paused")
 
-        // Minimised while paused: the record key becomes the live strip, which says so.
+        // Minimised while paused: the home's Now card says so, and the record key shows the recording.
         app.element(AX.Recording.minimiseButton).press()
-        app.waitFor(AX.Library.screen)
-        let strip = app.waitFor(AX.Library.recordingPill)
-        Wait.label(strip, contains: "Recording paused")
-        Wait.label(strip, contains: "Show recording")
-        XCTAssertFalse(app.element(AX.Library.recordButton).exists, "The key gives way to the live strip")
-        strip.press()
+        app.waitFor(AX.Home.screen)
+        Wait.value(app.waitFor(AX.NowCard.card), equals: "recording")
+        let card = app.waitFor(AX.NowCard.open)
+        Wait.label(card, contains: "Recording paused")
+        let key = app.element(AX.Home.recordKey)
+        Wait.label(key, equals: "Show recording")
+        card.press()
         app.waitFor(AX.Recording.screen)
 
         pause.press()
@@ -58,14 +59,13 @@ final class RecordingFlowTests: FlowTestCase {
         app.element(AX.Recording.markButton).press()
         app.waitFor(AX.Recording.markToast, timeout: 5)
 
-        // Minimised while recording: the strip reads the elapsed time and shows the recording again.
+        // Minimised while recording: the card reads the elapsed time, and the record key shows the recording again.
         app.element(AX.Recording.minimiseButton).press()
-        let live = app.waitFor(AX.Library.recordingPill)
+        let live = app.waitFor(AX.NowCard.open)
         Wait.label(live, contains: "Recording, ")
-        Wait.label(live, contains: "Show recording")
-        XCTAssertFalse(live.label.contains("paused"), "The strip is live again: \(live.label)")
-        XCTAssertFalse(app.element(AX.Library.recordButton).exists)
-        live.press()
+        XCTAssertFalse(live.label.contains("paused"), "The card is live again: \(live.label)")
+        Wait.label(key, equals: "Show recording")
+        key.press()
         app.waitFor(AX.Recording.screen)
 
         app.element(AX.Recording.stopButton).press()
@@ -73,21 +73,21 @@ final class RecordingFlowTests: FlowTestCase {
 
         // Processing finished: two unnamed speakers, and nothing nags about naming them.
         app.waitFor(AX.Transcript.speakers, timeout: 15)
-        Wait.label(app.waitFor(AX.Transcript.speaker(1)), equals: "Speaker 1")
-        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        app.portAWaitChip(0, unnamed: "Speaker 1")
+        app.portAWaitChip(1, unnamed: "Speaker 2")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(0)).textValue, "Speaker 1")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Speaker 2")
         XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists, "No “2 new voices” banner")
         XCTAssertFalse(app.element(RetiredAX.recognisedBanner).exists)
         XCTAssertFalse(app.element(AX.Transcript.askBanner).exists)
 
-        // Back in the Library the key is back in the dock, and the row reads finished.
+        // Back on the home the key starts recordings again, the card is gone, and the row reads finished.
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.waitFor(AX.Library.recordButton)
-        app.waitForGone(AX.Library.recordingPill)
-        app.waitForFinished(card: 0)
-        app.assertCount(1, of: AX.Library.card)
+        app.waitFor(AX.Home.screen)
+        Wait.label(app.waitFor(AX.Home.recordKey), equals: "Start recording")
+        app.waitForGone(AX.NowCard.card)
+        app.portAWaitForFinished(row: 0)
+        app.assertCount(1, of: AX.Home.row)
     }
 
     /// A long recording: the live transcript keeps to the room above the controls and shows the newest words.
@@ -95,7 +95,7 @@ final class RecordingFlowTests: FlowTestCase {
         let app = startRecording(script: "longTalk")
 
         // The 90 s script plays at 10× under `instant`. The words start at once: there is no title to make way.
-        let card = app.element(AX.Recording.liveTranscript)
+        let card = app.element(AX.Recording.liveText)
         Wait.label(card, contains: "review meeting to Thursday?", timeout: 20)
         XCTAssertFalse(app.element(RetiredAX.recordingTitle).exists, "No title on the recording screen")
 
@@ -112,7 +112,7 @@ final class RecordingFlowTests: FlowTestCase {
 
     @MainActor func testMicDeniedShowsSheet() {
         let app = UITestApp.launch(seed: "empty", mic: "denied")
-        app.waitFor(AX.Library.recordButton, timeout: 20).press()
+        app.waitFor(AX.Home.recordKey, timeout: 20).press()
         app.waitFor(AX.Library.MicDenied.sheet)
         XCTAssertTrue(app.element(AX.Library.MicDenied.openSettings).exists)
         XCTAssertTrue(app.element(AX.Library.MicDenied.importInstead).exists)
@@ -124,8 +124,8 @@ final class RecordingFlowTests: FlowTestCase {
 
     // MARK: The ⋯ menu
 
-    /// ⋯ → Tags… tags the recording while it records (it reaches the transcript and the Library row), and ⋯ →
-    /// Language sets this recording's language, which is also the new default in Settings.
+    /// ⋯ → Tags… tags the recording while it records (it reaches the transcript and the home's row), and ⋯ →
+    /// Language sets this recording's language, which is also the new default in Settings → Recording.
     @MainActor func testMoreMenuTagsAndLanguage() {
         let app = startRecording()
         let elapsed = app.waitFor(AX.Recording.elapsed)
@@ -156,16 +156,16 @@ final class RecordingFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.tag(0)), equals: "Tag, Client X")
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.waitFor(AX.Library.cardTag(0, 0))
-        app.openSettings()
+        app.waitFor(AX.Home.screen)
+        Wait.label(app.waitFor(AX.Home.rowStatus(0)), contains: "tagged Client X")
+        app.portAOpenSettingsPage("recording")
         let language = app.scrollTo(AX.Settings.languageRow)
         Wait.check(language, "the Language row reading French") {
             $0.label.contains("French") || ($0.value as? String ?? "").contains("French")
         }
     }
 
-    /// ⋯ → Discard recording… asks first: Keep recording carries on; Discard deletes it and returns to the Library.
+    /// ⋯ → Discard recording… asks first: Keep recording carries on; Discard deletes it and returns to the home.
     @MainActor func testDiscardAsksFirstAndReturnsToAnEmptyLibrary() {
         let app = startRecording()
         let elapsed = app.waitFor(AX.Recording.elapsed)
@@ -186,11 +186,11 @@ final class RecordingFlowTests: FlowTestCase {
         chooseMenuItem(app, app.element(AX.Recording.Menu.discard))
         app.waitFor(AX.Recording.discardConfirm).press()
         app.waitForGone(AX.Recording.screen)
-        app.waitFor(AX.Library.screen)
-        app.waitFor(AX.Library.emptyState)
-        app.waitFor(AX.Library.recordButton)
-        XCTAssertFalse(app.element(AX.Library.recordingPill).exists, "Nothing is recording")
-        XCTAssertFalse(app.element(AX.Library.card(0)).exists, "The discarded recording is gone")
+        app.waitFor(AX.Home.screen)
+        app.waitFor(AX.Home.empty)
+        Wait.label(app.waitFor(AX.Home.recordKey), equals: "Start recording")
+        XCTAssertFalse(app.element(AX.NowCard.card).exists, "Nothing is recording")
+        XCTAssertFalse(app.element(AX.Home.row(0)).exists, "The discarded recording is gone")
     }
 
     // MARK: Helpers

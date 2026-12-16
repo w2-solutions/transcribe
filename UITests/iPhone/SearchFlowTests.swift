@@ -1,134 +1,120 @@
 import XCTest
 
-/// Round 3: the Library search by person, tag, date, time of day and keyword. The `library` seed (clock frozen at Wed
-/// 18 Nov 2026 14:31): A (Wed 18 Nov 14:29, Liam and Karan recognised, Work), B (Wed 18 Nov 14:24, Liam and Karan
-/// named, Work and Ideas), C (Tue 17 Nov 09:02, Liam named and an unnamed Speaker 2, no tag). The Person menu lists
-/// Liam (3 recordings) then Karan (2); the Tag menu Ideas, Personal, Work.
+/// Round 3's search by person, tag, date, time of day and keyword, in the Search tab of the redesign of 2026-12-16
+/// (`home-timeline.md` "Search tab as built"). The `library` seed (clock frozen at Wed 18 Nov 2026 14:31): A (Wed 18 Nov
+/// 14:29, Liam and Karan recognised, Work), B (Wed 18 Nov 14:24, Liam and Karan named, Work and Ideas), C (Tue 17 Nov
+/// 09:02, Liam named and an unnamed Speaker 2, no tag). Before anything is chosen the tab offers pills (people, tags,
+/// When, Whose); once a chip is on, the results take their place, and further filters come from the field's
+/// suggestions. Clearing every chip brings the offers back (the Library showed every recording instead).
 final class SearchFlowTests: FlowTestCase {
     @MainActor private func openSearch(file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Library.card(2), timeout: 20, file: file, line: line)
-        app.waitFor(AX.Library.searchButton, file: file, line: line).press()
-        app.waitFor(AX.Search.filterRow, file: file, line: line)
+        app.waitFor(AX.Home.row(2), timeout: 20, file: file, line: line)
+        app.portAOpenSearch(file: file, line: line)
+        app.waitFor(AX.Search.offers, file: file, line: line)
         return app
     }
 
-    /// Opens a filter button's menu and chooses the item with this identifier.
-    @MainActor private func choose(_ app: XCUIApplication, menu: String, item: String,
-                                   file: StaticString = #filePath, line: UInt = #line) {
-        openMenu(app, menu, until: app.element(item), file: file, line: line)
-        app.element(item).press()
+    /// Presses an offered pill, found by its id's prefix and its label, scrolling to it when needed.
+    @MainActor private func pressPill(_ app: XCUIApplication, _ prefix: String, _ label: String,
+                                      file: StaticString = #filePath, line: UInt = #line) {
+        let pill = app.portASearchPill(prefix, label: label)
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "Search offers “\(label)”", file: file, line: line)
+        if !pill.isHittable { app.swipeUp(velocity: .slow) }
+        pill.press()
     }
 
-    /// Presses a filter button until its menu shows `content` (a press while the keyboard is still coming up can be
-    /// lost).
-    @MainActor private func openMenu(_ app: XCUIApplication, _ menu: String, until content: XCUIElement,
-                                     file: StaticString = #filePath, line: UInt = #line) {
-        let button = app.waitFor(menu, file: file, line: line)
-        for _ in 0..<3 {
-            button.press()
-            if content.waitForExistence(timeout: 3) { return }
-        }
-        XCTFail("The \(menu) menu did not open", file: file, line: line)
+    /// The offers are back, with no chip and no result.
+    @MainActor private func assertOffersBack(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.waitFor(AX.Search.offers, file: file, line: line)
+        app.waitForGone(AX.Search.chip(0), file: file, line: line)
+        XCTAssertFalse(app.element(AX.Search.result(0)).exists, "No results with nothing chosen", file: file, line: line)
     }
 
-    /// Opens the When menu's submenu (Month, Time of day) and chooses the item whose label starts with `title`.
-    @MainActor private func chooseInWhenSubmenu(_ app: XCUIApplication, submenu: String, title: String,
-                                                file: StaticString = #filePath, line: UInt = #line) {
-        let sub = app.buttons[submenu].firstMatch
-        openMenu(app, AX.Search.whenButton, until: sub, file: file, line: line)
-        sub.press()
-        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "\(submenu) offers \(title)", file: file, line: line)
-        item.press()
+    /// The empty result's line ("Nothing found for …").
+    @MainActor private func emptyLine(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        app.waitFor(AX.Search.empty, file: file, line: line).staticTexts.firstMatch
     }
 
-    /// iOS 27's own close button beside the search field (at the bottom of the screen; a hidden navigation bar keeps
-    /// another "Close" at the top).
-    @MainActor private func closeSearch(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let half = app.windows.firstMatch.frame.midY
-        let close = app.buttons.matching(NSPredicate(format: "label ==[c] %@", "close")).allElementsBoundByIndex
-            .first { $0.exists && $0.isHittable && $0.frame.minY > half }
-        guard let close else { return XCTFail("The search has a close button", file: file, line: line) }
-        close.press()
+    /// Opens result `i` and checks its transcript's tags line carries `tag`, then comes back to the results.
+    @MainActor private func assertResult(_ app: XCUIApplication, _ i: Int, isTagged tag: String,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        app.waitFor(AX.Search.resultTitle(i), file: file, line: line).press()
+        app.waitFor(AX.Transcript.screen, file: file, line: line)
+        let chip = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'transcript.tag.' AND label == %@", "Tag, \(tag)")).firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "The result is tagged \(tag)", file: file, line: line)
+        app.goBack()
+        app.waitFor(AX.Search.results, file: file, line: line)
     }
 
-    /// The search field, focused (the dock's Search focuses it; a tap makes sure).
-    @MainActor private func field(_ app: XCUIApplication) -> XCUIElement {
-        let field = app.searchFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 5), "The search field shows")
-        return field
-    }
+    // MARK: Filters from the pills
 
-    // MARK: Filters from the menus
-
-    /// Person ▸ Karan: only recordings Karan is named or recognised in (A, B); the chip reads "Person, Karan" and the
-    /// button's value names him; a tap on the chip removes it.
+    /// Karan: only recordings Karan is named or recognised in (A, B); the chip reads "Person, Karan"; a tap on the chip
+    /// removes it.
     @MainActor func testPersonFilter() {
         let app = openSearch()
-        Wait.value(app.element(AX.Search.personButton), equals: "None")
-        choose(app, menu: AX.Search.personButton, item: AX.Search.personItem(1))
-        app.assertCount(2, of: AX.Library.card)
+        pressPill(app, "search.person.", "Person, Karan")
+        app.assertCount(2, of: AX.Search.result)
         Wait.label(app.waitFor(AX.Search.chip(0)), equals: "Person, Karan")
-        Wait.value(app.element(AX.Search.personButton), equals: "Karan")
 
         // Liam too: both must be in the recording (still A and B).
-        choose(app, menu: AX.Search.personButton, item: AX.Search.personItem(0))
-        app.assertCount(2, of: AX.Library.card)
+        app.portAAddFilterByTyping("liam", suggestion: "Liam")
         app.waitFor(AX.Search.chip(1))
+        app.assertCount(2, of: AX.Search.result)
 
         app.element(AX.Search.chip(1)).press()
         app.element(AX.Search.chip(0)).press()
-        app.waitForGone(AX.Search.chip(0))
-        app.assertCount(3, of: AX.Library.card)
+        assertOffersBack(app)
     }
 
-    /// Tag ▸ Ideas: only B; two tags must both be on the recording.
+    /// Ideas: only B; two tags must both be on the recording.
     @MainActor func testTagFilter() {
         let app = openSearch()
-        choose(app, menu: AX.Search.tagButton, item: AX.Search.tagItem(0))
-        app.assertCount(1, of: AX.Library.card)
+        pressPill(app, "search.tag.", "Tag, Ideas")
+        app.assertCount(1, of: AX.Search.result)
         Wait.label(app.waitFor(AX.Search.chip(0)), equals: "Tag, Ideas")
-        Wait.label(app.element(AX.Library.cardStatus(0)), contains: "tagged Ideas")
+        assertResult(app, 0, isTagged: "Ideas")
         // Work as well: still B.
-        choose(app, menu: AX.Search.tagButton, item: AX.Search.tagItem(2))
-        app.assertCount(1, of: AX.Library.card)
+        app.portAAddFilterByTyping("work", suggestion: "Work")
+        app.waitFor(AX.Search.chip(1))
+        app.assertCount(1, of: AX.Search.result)
         // Personal is on no recording: the empty line names what was searched.
-        choose(app, menu: AX.Search.tagButton, item: AX.Search.tagItem(1))
-        Wait.label(app.waitFor(AX.Library.noResults), contains: "Personal")
-        app.assertCount(0, of: AX.Library.card)
+        app.portAAddFilterByTyping("personal", suggestion: "Personal")
+        Wait.label(emptyLine(app), contains: "Personal")
+        app.assertCount(0, of: AX.Search.result)
     }
 
-    /// When ▸ Yesterday (C, Tue 17 Nov) and ▸ Today (A and B); a date and a time of day together (Today, Morning:
-    /// nothing, as A and B began after noon).
+    /// Yesterday (C, Tue 17 Nov) and Today (A and B); a date and a time of day together (Today, Morning: nothing, as A
+    /// and B began after noon).
     @MainActor func testWhenPresetsAndTimeOfDay() {
         let app = openSearch()
-        choose(app, menu: AX.Search.whenButton, item: AX.Search.dateItem("yesterday"))
-        app.assertCount(1, of: AX.Library.card)
+        app.scrollTo(AX.Search.dateItem("yesterday")).press()
+        app.assertCount(1, of: AX.Search.result)
         Wait.label(app.waitFor(AX.Search.chip(0)), contains: "Date, Yesterday")
 
         // A second date replaces the first.
-        choose(app, menu: AX.Search.whenButton, item: AX.Search.dateItem("today"))
-        app.assertCount(2, of: AX.Library.card)
+        app.portAAddFilterByTyping("today", suggestion: "Today")
+        app.assertCount(2, of: AX.Search.result)
         Wait.label(app.element(AX.Search.chip(0)), contains: "Date, Today")
         XCTAssertFalse(app.element(AX.Search.chip(1)).exists, "One date at a time")
 
-        chooseInWhenSubmenu(app, submenu: "Time of day", title: "Afternoon")
-        app.assertCount(2, of: AX.Library.card)
+        app.portAAddFilterByTyping("afternoon", suggestion: "Afternoon")
+        app.assertCount(2, of: AX.Search.result)
         Wait.label(app.waitFor(AX.Search.chip(1)), contains: "Time of day, Afternoon")
-        chooseInWhenSubmenu(app, submenu: "Time of day", title: "Morning")
-        app.waitFor(AX.Library.noResults)
-        app.assertCount(0, of: AX.Library.card)
+        app.portAAddFilterByTyping("morning", suggestion: "Morning")
+        app.waitFor(AX.Search.empty)
+        app.assertCount(0, of: AX.Search.result)
     }
 
-    /// When ▸ Custom range…: From and To start at the last seven days (12 to 18 Nov), Apply adds the chip.
+    /// Custom range…: From and To start at the last seven days (12 to 18 Nov), Apply adds the chip.
     @MainActor func testCustomRange() {
         let app = openSearch()
-        choose(app, menu: AX.Search.whenButton, item: AX.Search.customRange)
+        app.scrollTo(AX.Search.customRange).press()
         app.waitFor(AX.Search.customApply, timeout: 5).press()
         app.waitForGone(AX.Search.customApply)
         Wait.label(app.waitFor(AX.Search.chip(0)), contains: "12 to 18 November 2026")
-        app.assertCount(3, of: AX.Library.card)
+        app.assertCount(3, of: AX.Search.result)
     }
 
     // MARK: Typing
@@ -136,7 +122,7 @@ final class SearchFlowTests: FlowTestCase {
     /// "meeting with kar" suggests Karan; choosing him makes a chip and leaves "meeting" in the field.
     @MainActor func testTypedSuggestionBecomesAChip() {
         let app = openSearch()
-        let field = field(app)
+        let field = app.portASearchField()
         field.typeText("meeting with kar")
         let suggestion = app.waitFor(AX.Search.suggestion(0))
         Wait.label(suggestion, contains: "Karan")
@@ -149,86 +135,62 @@ final class SearchFlowTests: FlowTestCase {
     /// A date phrase: "yesterday mor" becomes Yesterday and Morning (C at 09:02).
     @MainActor func testTypedDatePhraseBecomesDateAndTimeChips() {
         let app = openSearch()
-        field(app).typeText("yesterday mor")
+        app.portASearchField().typeText("yesterday mor")
         app.waitFor(AX.Search.suggestion(0)).press()
         app.waitFor(AX.Search.chip(1))
-        app.assertCount(1, of: AX.Library.card)
+        app.assertCount(1, of: AX.Search.result)
     }
 
-    /// A keyword: the row shows the transcript's matching excerpt; opening it opens Find in transcript on the keyword.
+    /// A keyword: the result shows the transcript's matching excerpt; opening it opens Find in transcript on the
+    /// keyword.
     @MainActor func testKeywordExcerptAndOpeningAtTheMatch() {
         let app = openSearch()
-        field(app).typeText("captions")
-        app.assertCount(1, of: AX.Library.card)
-        Wait.label(app.waitFor(AX.Library.cardExcerpt(0)), contains: "captions")
-        app.openCard(0)
+        app.portASearchField().typeText("captions")
+        app.assertCount(1, of: AX.Search.result)
+        Wait.label(app.waitFor(AX.Search.resultExcerpt(0)), contains: "captions")
+        app.waitFor(AX.Search.resultTitle(0)).press()
         app.waitFor(AX.Transcript.screen)
         let find = app.waitFor(AX.Transcript.searchField, timeout: 5)
         Wait.until(find, "value == %@", "captions", timeout: 5, "Find shows the search's keyword")
         app.waitFor(AX.Transcript.searchCount)
     }
 
-    /// With filler words hidden, a keyword Find cannot reach ("Karan. Um": B's transcript then shows "Karan. I") gives no
-    /// excerpt, and the result opens on its transcript without Find (review of round 3).
+    /// With filler words hidden (Settings → General), a keyword Find cannot reach ("Karan. Um": B's transcript then
+    /// shows "Karan. I") gives no excerpt, and the result opens on its transcript without Find (review of round 3).
     @MainActor func testAKeywordFindCannotReachOpensWithoutFind() {
-        let app = UITestApp.launch(seed: "library", route: "settings")
+        let app = UITestApp.launch(seed: "library")
+        app.waitFor(AX.Home.row(2), timeout: 20)
+        app.portAOpenSettingsPage("general")
         let fillers = app.scrollTo(AX.Settings.removeFillers)
         fillers.flipSwitch()
         Wait.switchState(fillers, on: true)
-        app.goBack()
-        app.waitFor(AX.Library.card(2), timeout: 20)
-        app.waitFor(AX.Library.searchButton).press()
-        field(app).typeText("Karan. Um")
-        app.assertCount(1, of: AX.Library.card)
-        XCTAssertFalse(app.element(AX.Library.cardExcerpt(0)).exists, "No excerpt: Find would show no match")
-        app.openCard(0)
+        app.portAOpenSearch()
+        app.portASearchField().typeText("Karan. Um")
+        app.assertCount(1, of: AX.Search.result)
+        XCTAssertFalse(app.element(AX.Search.resultExcerpt(0)).exists, "No excerpt: Find would show no match")
+        app.waitFor(AX.Search.resultTitle(0)).press()
         app.waitFor(AX.Transcript.screen)
         app.waitFor(AX.Transcript.turn(0))
         XCTAssertFalse(app.element(AX.Transcript.searchField).waitForExistence(timeout: 2), "The transcript opens without Find")
     }
 
-    // MARK: Clear and leaving
+    // MARK: Clear
 
     /// Clear removes every chip and the keyword; the empty result's Clear filters does too.
     @MainActor func testClearAndClearFilters() {
         let app = openSearch()
-        choose(app, menu: AX.Search.personButton, item: AX.Search.personItem(1))
-        choose(app, menu: AX.Search.tagButton, item: AX.Search.tagItem(0))
-        app.assertCount(1, of: AX.Library.card)
+        pressPill(app, "search.person.", "Person, Karan")
+        app.portAAddFilterByTyping("ideas", suggestion: "Ideas")
+        app.waitFor(AX.Search.chip(1))
+        app.assertCount(1, of: AX.Search.result)
         app.waitFor(AX.Search.clear).press()
-        app.waitForGone(AX.Search.chip(0))
-        app.assertCount(3, of: AX.Library.card)
+        assertOffersBack(app)
 
-        field(app).typeText("zzz")
-        Wait.label(app.waitFor(AX.Library.noResults), contains: "Nothing found for “zzz”")
+        app.portASearchField().typeText("zzz")
+        Wait.label(emptyLine(app), contains: "Nothing found for “zzz”")
         app.waitFor(AX.Search.clearFilters).press()
-        app.assertCount(3, of: AX.Library.card)
+        assertOffersBack(app)
         app.waitForGone(AX.Search.clear)
-    }
-
-    /// The chip bar's tag carries into the search as a Tag chip; closing the search brings the chip bar back with that
-    /// tag selected and no search filters.
-    @MainActor func testChipBarTagCarriesIntoSearchAndBack() {
-        let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Library.card(2), timeout: 20)
-        app.selectTagFilter(named: "Ideas")
-        app.assertCount(1, of: AX.Library.card)
-        app.waitFor(AX.Library.searchButton).press()
-        app.waitFor(AX.Search.filterRow)
-        XCTAssertFalse(app.element(AX.Library.filterBar).exists, "The filter row takes the chip bar's place")
-        Wait.label(app.waitFor(AX.Search.chip(0)), equals: "Tag, Ideas")
-        app.assertCount(1, of: AX.Library.card)
-
-        // Widen inside the search: Ideas off shows everything.
-        app.element(AX.Search.chip(0)).press()
-        app.assertCount(3, of: AX.Library.card)
-
-        // Leave: the Library as it was (Ideas selected).
-        closeSearch(app)
-        app.waitFor(AX.Library.filterBar)
-        app.waitForGone(AX.Search.filterRow)
-        app.assertCount(1, of: AX.Library.card)
-        Wait.until(app.element(AX.Library.tagFilter(0)), "isSelected == true", timeout: 5, "Ideas is selected again")
     }
 }
 

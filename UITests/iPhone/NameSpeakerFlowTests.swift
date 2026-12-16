@@ -1,8 +1,8 @@
 import XCTest
 
 /// Naming speakers (redesign §2.3.2, §2.7): `twoSpeakersUnnamed` (recording B′ with Speaker 1 and Speaker 2
-/// unnamed; only Liam is saved). An unnamed voice is a finished state: nothing asks for a name, the speakers line and
-/// ⋯ → Name speakers… offer it.
+/// unnamed; only Liam is saved). An unnamed voice is a finished state: nothing asks for a name; its people chip's menu
+/// (Name…) and ⋯ → Name speakers… offer it. People chips are `transcript.chip.<i>` in order of first speaking.
 final class NameSpeakerFlowTests: FlowTestCase {
     @MainActor private func launchUnnamed() -> XCUIApplication {
         let app = UITestApp.launch(seed: "twoSpeakersUnnamed", route: "transcript:latest")
@@ -12,11 +12,11 @@ final class NameSpeakerFlowTests: FlowTestCase {
         return app
     }
 
-    /// No banner, counter or link nags about the two unnamed voices, in the transcript or the Library.
+    /// No banner, counter or link nags about the two unnamed voices, in the transcript or on the home.
     @MainActor func testUnnamedVoicesDoNotNag() {
         let app = launchUnnamed()
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        app.portAWaitChip(0, unnamed: "Speaker 1")
+        app.portAWaitChip(1, unnamed: "Speaker 2")
         for id in [RetiredAX.newVoicesBanner, RetiredAX.recognisedBanner, AX.Transcript.askBanner,
                    AX.Transcript.nameSpeakersButton, RetiredAX.changeSpeaker(0), RetiredAX.changeSpeaker(1)] {
             XCTAssertFalse(app.element(id).exists, "\(id) nags about unnamed voices")
@@ -25,19 +25,25 @@ final class NameSpeakerFlowTests: FlowTestCase {
                        0, "Nothing counts new voices")
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        // The row reads as finished (seen now), with no name link and no unnamed counter.
-        Wait.value(app.waitFor(AX.Library.cardStatus(0)), equals: "ready")
+        app.waitFor(AX.Home.screen)
+        // The row reads as finished (seen now), with no name link, no ask and no unnamed counter.
+        Wait.value(app.waitFor(AX.Home.rowStatus(0)), equals: "ready")
         XCTAssertFalse(app.element(RetiredAX.cardNameLink(0)).exists, "No “Name” link on the row")
-        XCTAssertFalse(app.element(AX.Library.filter("unnamed")).exists, "No Unnamed filter")
+        let nameButtons = app.element(AX.Home.row(0)).descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "Name")).firstMatch
+        XCTAssertFalse(nameButtons.exists, "No name link on the row")
+        XCTAssertFalse(app.element(AX.Home.rowAsk(0)).exists, "Nothing asks about the unnamed voices")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] 'unnamed'"))
+            .firstMatch.exists, "Nothing on the home counts unnamed voices")
     }
 
-    /// Tapping Speaker 2 in the speakers line names it; every one of its turns takes the name, and the voice is saved.
+    /// Speaker 2's people chip → Name… names it; every one of its turns takes the name, and the voice is saved.
     @MainActor func testNameSpeakerTwoAsKaranFromTheSpeakersLine() {
         let app = launchUnnamed()
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Speaker 2")
 
-        app.element(AX.Transcript.speaker(2)).press()
+        app.portAWaitChip(1, unnamed: "Speaker 2")
+        app.portAChooseChipMenu(1, "name", title: "Name…")
         app.waitFor(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "spoke for 0:13")
 
@@ -52,19 +58,20 @@ final class NameSpeakerFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.NameSpeaker.subtitle), contains: "Speaker 1")
         app.waitFor(AX.NameSpeaker.notNowButton).press()
         app.waitForGone(AX.NameSpeaker.sheet)
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
+        app.portAWaitChip(1, person: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(3)), equals: "Karan")
         XCTAssertTrue(app.element(AX.Transcript.turnText(3)).label.hasPrefix("Karan, "))
         // Speaker 1 stays unnamed, and still nothing nags about it.
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
+        app.portAWaitChip(0, unnamed: "Speaker 1")
         XCTAssertFalse(app.element(RetiredAX.newVoicesBanner).exists)
 
-        // The new voice is saved on this device.
+        // The new voice is saved on this device: People lists it beside Liam.
         app.goBack()
-        app.openVoices()
-        app.waitFor(AX.Voices.profile("karan"))
-        app.waitFor(AX.Voices.profile("liam"))
+        app.waitFor(AX.Home.screen)
+        app.portAOpenPeople()
+        XCTAssertTrue(app.portAPersonRow(named: "Karan").waitForExistence(timeout: 10), "People lists Karan")
+        XCTAssertTrue(app.portAPersonRow(named: "Liam").waitForExistence(timeout: 5), "People lists Liam")
     }
 
     /// A turn's own name button names that speaker too (the header shows it where the speaker changes), then moves on
@@ -82,8 +89,8 @@ final class NameSpeakerFlowTests: FlowTestCase {
         app.waitFor(AX.NameSpeaker.notNowButton).press()
         app.waitForGone(AX.NameSpeaker.sheet)
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Priya")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Priya")
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
+        app.portAWaitChip(1, person: "Priya")
+        app.portAWaitChip(0, unnamed: "Speaker 1")
     }
 
     /// ⋯ → Name speakers… walks every unnamed speaker; Not now on each leaves them unnamed.
@@ -101,8 +108,8 @@ final class NameSpeakerFlowTests: FlowTestCase {
         app.waitForGone(AX.NameSpeaker.sheet)
         XCTAssertEqual(app.element(AX.Transcript.turnChip(0)).textValue, "Speaker 1")
         XCTAssertEqual(app.element(AX.Transcript.turnChip(1)).textValue, "Speaker 2")
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Speaker 1")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Speaker 2")
+        app.portAWaitChip(0, unnamed: "Speaker 1")
+        app.portAWaitChip(1, unnamed: "Speaker 2")
     }
 
     /// The walk names both speakers in turn (Speaker 1 as saved Liam, Speaker 2 as a new Karan); with nobody left to
@@ -123,8 +130,8 @@ final class NameSpeakerFlowTests: FlowTestCase {
         app.element(AX.NameSpeaker.saveButton).press()
         app.waitForGone(AX.NameSpeaker.sheet)
 
-        Wait.label(app.element(AX.Transcript.speaker(1)), equals: "Liam")
-        Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
+        app.portAWaitChip(0, person: "Liam")
+        app.portAWaitChip(1, person: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
 
@@ -161,6 +168,6 @@ final class NameSpeakerFlowTests: FlowTestCase {
         app.element(AX.NameSpeaker.saveButton).press()
         app.waitForGone(AX.NameSpeaker.sheet)
         Wait.label(app.waitFor(AX.Transcript.turnChip(1)), equals: "Karan")
-        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan")
+        app.portAWaitChip(1, person: "Karan")
     }
 }
