@@ -84,6 +84,7 @@ Built 2026-12-16 (workstream 1.8, branch `rd/t1-claude`), without a compiler: no
 - With no spaces at all, the row shows "All" and "+" only (iPhone) or is hidden (Mac, where New Space… is in the ⋯ menu and File menu).
 - Touch and hold a space name (iPhone) or right-click it (Mac): Open Space, Rename…, Manage Spaces…, Delete Space….
 - Ids: `spaces.switcher`, `spaces.switcher.all`, `spaces.switcher.item.<slug>` (`AccessibilityID.slug(name)`), `spaces.switcher.new`.
+- As built (tranche 2.1, 2026-12-16, no compiler): `Home/SpaceSwitcherView.swift`, `SpaceSwitcherView(showsNewButton:onNew:)` with `onNew` now optional (nil: it presents `NewSpaceSheet` itself and selects the new space). Its menu has Open Space and Manage Spaces… only (the lead's brief for 2.1; Rename and Delete are on the space's page), both pushed on `Router.path`. The fallback to All is `HomeScreen.fallbackSelection` (kit, tested), run whenever the spaces change. Mac: `.compact`, hidden with no spaces.
 
 ## Manage spaces (Spaces-Manage; `Apps/Shared/Sources/Spaces/ManageSpacesView.swift`)
 
