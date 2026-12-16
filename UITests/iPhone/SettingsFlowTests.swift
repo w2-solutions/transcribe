@@ -85,7 +85,7 @@ final class SettingsFlowTests: FlowTestCase {
 
         // The pages hold what the old root listed.
         app.portBOpenSettingsRow("recording")
-        Wait.label(app.waitFor(AX.Settings.languageRow), contains: "Automatic")
+        Wait.value(app.waitFor(AX.Settings.languageRow), equals: "Automatic")
         app.waitFor(AX.Settings.identifySpeakers)
         app.waitFor(AX.Settings.recogniseVoices)
         Wait.label(app.scrollTo(AX.Settings.modelRow), contains: "Ready")
@@ -93,7 +93,7 @@ final class SettingsFlowTests: FlowTestCase {
         app.portBOpenSettingsRow("general")
         let autoCopy = app.waitFor(AX.Settings.autoCopyRow)
         Wait.label(autoCopy, contains: "Copy when a recording finishes")
-        Wait.label(autoCopy, contains: "With speakers and times")
+        Wait.value(autoCopy, equals: "With speakers and times")
         Wait.label(app.waitFor(AX.Settings.removeFillers), contains: "Hide filler words")
         app.waitFor(AX.Settings.appearanceRow)
         app.portBBackToSettingsRoot()
@@ -156,7 +156,7 @@ final class SettingsFlowTests: FlowTestCase {
         XCTAssertTrue(textOnly.waitForExistence(timeout: 5), "The menu lists Text only")
         XCTAssertTrue(app.buttons["Off"].firstMatch.exists, "The menu lists Off")
         textOnly.press()
-        Wait.label(app.element(AX.Settings.autoCopyRow), contains: "Text only")
+        Wait.value(app.element(AX.Settings.autoCopyRow), equals: "Text only")
     }
 
     // MARK: Summaries
@@ -225,7 +225,7 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.check(auto, "the switch is disabled") { !$0.toggleControl.isEnabled }
         app.scrollTo(AX.Summaries.emptyList)
         XCTAssertFalse(app.element(AX.Summaries.modelRow(0)).exists, "No row of this iPhone")
-        Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can't run Apple's on-device model.")
+        Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can’t run Apple’s on-device model.")
     }
 
     /// The privacy text (About, cut after its first sentence; a tap shows the rest) says how summaries, automatic
@@ -251,7 +251,7 @@ final class SettingsFlowTests: FlowTestCase {
         let dark = app.buttons["Dark"].firstMatch
         XCTAssertTrue(dark.waitForExistence(timeout: 5), "The Appearance menu lists Dark")
         dark.press()
-        Wait.label(app.element(AX.Settings.appearanceRow), contains: "Dark")
+        Wait.value(app.element(AX.Settings.appearanceRow), equals: "Dark")
         XCTAssertTrue(app.element(AX.Settings.screen).exists)
     }
 
@@ -310,7 +310,7 @@ final class SettingsFlowTests: FlowTestCase {
         app.waitFor(AX.Language.option("en")).press()
         if app.element(AX.Language.screen).exists { app.goBack() }
         app.waitFor(AX.Settings.screen)
-        Wait.label(app.waitFor(AX.Settings.languageRow), contains: "English")
-        XCTAssertFalse(app.element(AX.Settings.languageRow).label.contains("Automatic"))
+        Wait.value(app.waitFor(AX.Settings.languageRow), equals: "English")
+        XCTAssertNotEqual(app.element(AX.Settings.languageRow).value as? String, "Automatic")
     }
 }

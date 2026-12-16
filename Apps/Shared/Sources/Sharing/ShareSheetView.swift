@@ -430,6 +430,10 @@ struct ShareSheetView: View {
     /// Invite for this contact (`InviteContactView`, pushed inside the sheet): every labelled number and address of the
     /// card beyond the recipient's own, the job line, and the voice the contact is linked to, if any.
     private func inviteContact(_ recipient: InviteRecipient, card: ContactCard) {
+        // Invite's card shows the contact as Contacts names it ("Karan Mehta"); the person's label comes from the
+        // voice, else the given name (`InviteContactModel.personLabel`).
+        var recipient = recipient
+        if !card.fullName.isEmpty { recipient.name = card.fullName }
         let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
             + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }
         let voiceID = env.contacts?.profileID(forContact: card.identifier)

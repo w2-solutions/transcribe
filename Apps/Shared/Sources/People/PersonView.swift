@@ -874,8 +874,10 @@ struct PersonView: View {
             let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
                 + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }
             let recordings = Set(profile.speakers.compactMap { $0.recording?.id }).count
+            var recipient = InviteRecipient.make(card: card, voiceName: profile.name)
+            if !card.fullName.isEmpty { recipient.name = card.fullName }   // the card shows "Karan Mehta"
             inviting = InviteContactRequest(
-                recipient: InviteRecipient.make(card: card, voiceName: profile.name), more: more,
+                recipient: recipient, more: more,
                 subtitle: card.detailLine, givenName: card.givenName.isEmpty ? nil : card.givenName,
                 voice: InviteVoice(id: profile.id, name: profile.name, slot: profile.colourSlot, recordings: recordings),
                 personID: section.personID)

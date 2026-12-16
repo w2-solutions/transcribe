@@ -101,7 +101,7 @@ A rare race remains: the lookup finds the address, then the invite finds no acco
 ## Test hooks and ids
 
 - In UI-test runs with a fake sharing scenario, `FakeInviteComposer` stands in for Messages and Mail: a sheet with the recipient, the message, Send and Cancel.
-- `TRANSCRIBE_INVITE_CONTACT="Name;phone;email[;subtitle]"` (DEBUG) gives the share sheet's speaker invite a contact without Contacts. The phone is labelled mobile, the email work, and the contact id is `test-contact`.
+- `TRANSCRIBE_INVITE_CONTACT` was removed at G4 (2026-12-17): after the tranche 4 merge a speaker's Invite… goes through Contacts, so `InviteContactTests` run with `TRANSCRIBE_CONTACTS=canvas-linked` (the voice Karan linked to the fake Karan Mehta) instead.
 - The canvas sharing seed adds these constants: `FakeCloud.canvasKaranPhone` ("+61 412 555 018"), `canvasKaranEmail` ("karan@northside.build") and `canvasKaranAccount`. Only the email is registered with "Apple", so the phone shows not found.
 - Ids (`AX.Invite`):
   - `invite.screen`, `invite.back`, `invite.title`, `invite.contact`, `invite.voice`.

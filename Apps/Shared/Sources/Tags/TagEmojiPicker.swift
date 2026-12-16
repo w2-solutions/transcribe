@@ -95,6 +95,11 @@ struct TagEmojiPicker: View {
         .frame(width: 312, height: 340)
         #endif
         .animation(.easeOut(duration: 0.15), value: rejected)
+        #if os(macOS)
+        // Focus in the page, so Esc reaches its own exit command (back to the tags) and not the sheet under it,
+        // which closed Manage Tags altogether (G4).
+        .task { fieldFocused = true }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Tags.emojiPicker)
     }

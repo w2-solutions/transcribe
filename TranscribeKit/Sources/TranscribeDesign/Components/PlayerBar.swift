@@ -160,6 +160,11 @@ public struct PlayerBar: View {
             @unknown default: break
             }
         }
+        #if os(macOS)
+        // macOS drops the value of an element with no role, so "0:12 of 0:20" never reached VoiceOver or the tests
+        // (G4); the static-text role carries it.
+        .accessibilityAddTraits(.isStaticText)
+        #endif
         .accessibilityIdentifier("transcript.player.position")
     }
 

@@ -56,7 +56,10 @@ extension XCUIApplication {
     @MainActor func dialogTextField(_ id: String, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         let byID = element(id)
         if byID.waitForExistence(timeout: 2) { return byID }
-        for candidate in [dialogs.textFields.firstMatch, sheets.textFields.firstMatch, alerts.textFields.firstMatch] {
+        // Alerts first, and never the tag picker's own search field behind an alert (G4: Rename… over Manage Tags).
+        let notPicker = NSPredicate(format: "identifier != %@", "tags.field")
+        for candidate in [alerts.textFields.firstMatch, sheets.textFields.matching(notPicker).firstMatch,
+                          dialogs.textFields.matching(notPicker).firstMatch] {
             if candidate.waitForExistence(timeout: 1) { return candidate }
         }
         XCTFail("No text field \(id) in a dialog", file: file, line: line)

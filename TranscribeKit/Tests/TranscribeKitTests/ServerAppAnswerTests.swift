@@ -51,7 +51,7 @@ struct ServerAppAnswerTests {
         #expect(f.jobs.serverAppQuestion == .ollama)
         #expect(f.opener.opened.isEmpty && f.local.looks.isEmpty, "asking opens nothing")
         #expect(try f.madeByApple(first), "nothing waits for the answer")
-        // Answered "Don't Open": kept for Ollama on this Mac, and never asked again.
+        // Answered "Don’t Open": kept for Ollama on this Mac, and never asked again.
         f.jobs.answerServerAppQuestion(.never)
         #expect(f.jobs.serverAppQuestion == nil)
         #expect(f.s.app.settings.serverApps == ["ollama": "never"])

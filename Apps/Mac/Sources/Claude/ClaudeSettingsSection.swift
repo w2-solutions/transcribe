@@ -75,7 +75,7 @@ struct ClaudeSettingsSection: View {
                     note(text, id: AX.Claude.moveWarning)
                 }
             } else if claude.wasSetUp {
-                note("Claude may still list Transcribe, but it can't read anything. To remove it: in Claude Desktop, open Settings → Extensions and uninstall Transcribe; in Claude Code, run claude mcp remove --scope user transcribe",
+                note("Claude may still list Transcribe, but it can’t read anything. To remove it: in Claude Desktop, open Settings → Extensions and uninstall Transcribe; in Claude Code, run claude mcp remove --scope user transcribe",
                      id: AX.Claude.removeHelp)
             }
         }
@@ -100,7 +100,7 @@ struct ClaudeSettingsSection: View {
             .accessibilityIdentifier(AX.Claude.removeConfirm)
             Button("Cancel", role: .cancel) {}
         } message: { app in
-            Text("\(app.name) won't be able to read your transcripts. If it asks again, Transcribe shows a new request.")
+            Text("\(app.name) won’t be able to read your transcripts. If it asks again, Transcribe shows a new request.")
         }
     }
 
@@ -111,7 +111,7 @@ struct ClaudeSettingsSection: View {
     static let addHeading = "Add Transcribe to Claude"
     static let allowedHeading = "Allowed apps"
     static let howAllowingTitle = "How allowing works"
-    static let allowNoteText = "Adding Claude with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. A Claude app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in Claude's settings, but other apps on this Mac that can read your files could use an allowed app's permission, so turn this off when you stop using it."
+    static let allowNoteText = "Adding Claude with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. A Claude app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in Claude’s settings, but other apps on this Mac that can read your files could use an allowed app’s permission, so turn this off when you stop using it."
 
     /// The switch, with Claude access's status under its title while on ("On", "Starting…", "Ports in use"; a problem
     /// in amber). There is no separate Status row.
@@ -170,7 +170,7 @@ struct ClaudeSettingsSection: View {
     // MARK: Spaces
 
     static let noSpaceTitle = "Let Claude read recordings in no space"
-    static let unreadLead = "Claude doesn't read:"
+    static let unreadLead = "Claude doesn’t read:"
 
     /// The spaces Claude can't read, in space order; empty when it reads every space.
     private var unreadableSpaces: [UnreadSpace] {
@@ -225,7 +225,7 @@ struct ClaudeSettingsSection: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(AX.Claude.request(request.id))
             Spacer(minLength: 8)
-            Button("Don't Allow") { claude.deny(request) }
+            Button("Don’t Allow") { claude.deny(request) }
                 .buttonStyle(SettingsPillButtonStyle())
                 .accessibilityIdentifier(AX.Claude.requestDeny(request.id))
             Button("Allow") {
@@ -298,7 +298,7 @@ struct ClaudeSettingsSection: View {
     }
 
     private var explanation: String {
-        let base = "Claude Code and Claude Desktop on this Mac can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can't change anything or play audio. What Claude reads is sent to Anthropic, and Claude keeps it in its own chats and logs; deleting a recording here doesn't remove those copies."
+        let base = "Claude Code and Claude Desktop on this Mac can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can’t change anything or play audio. What Claude reads is sent to Anthropic, and Claude keeps it in its own chats and logs; deleting a recording here doesn’t remove those copies."
         let syncOn = env.sync != nil && env.settings.syncEnabled
         return syncOn ? base + " This includes recordings synced from your other devices." : base
     }
@@ -335,7 +335,7 @@ struct ClaudeSettingsSection: View {
                 }
             } catch {
                 showDesktopHelp = true
-                showToast("Couldn't open Claude. Use Copy Claude Desktop Config instead.", "exclamationmark.triangle")
+                showToast("Couldn’t open Claude. Use Copy Claude Desktop Config instead.", "exclamationmark.triangle")
             }
         }
     }
@@ -356,7 +356,7 @@ struct ClaudeSettingsSection: View {
         case .ready: "On"
         case .otherCopy: "Another copy is sharing"
         case .portsInUse: "Ports in use"
-        case .failed: "Couldn't start"
+        case .failed: "Couldn’t start"
         }
     }
 
@@ -382,7 +382,7 @@ struct ClaudeSettingsSection: View {
         case .portsInUse(let ports):
             "Other apps are using the ports Transcribe needs for Claude (\(Self.list(ports))). Quit them, then turn this off and on."
         case .failed(let name):
-            "Transcribe couldn't start the connection for Claude (\(name))."
+            "Transcribe couldn’t start the connection for Claude (\(name))."
         case .off, .starting, .ready:
             nil
         }
@@ -407,7 +407,7 @@ struct ClaudeSettingsSection: View {
     static func locationText(_ problem: HelperProblem?) -> String? {
         if problem == .missing { return "This copy of Transcribe has no Claude helper. Reinstall Transcribe." }
         #if DEBUG
-        return "Debug build: Claude can read this copy only while it's open, and the setup stops working if the build moves."
+        return "Debug build: Claude can read this copy only while it’s open, and the setup stops working if the build moves."
         #else
         return problem == .notInApplications
             ? "Move Transcribe to your Applications folder and open it from there, then add it to Claude." : nil

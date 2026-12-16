@@ -16,7 +16,8 @@ import XCTest
 final class MacSharingTests: FlowTestCase {
     @MainActor private func launchOwner() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "owner", "TRANSCRIBE_SUMMARIES": "off"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "owner", "TRANSCRIBE_SUMMARIES": "off",
+                                                      "TRANSCRIBE_TOAST_HOLD": "8"])
         app.portBWaitForHome()
         app.waitFor(AX.Home.row(2), timeout: 20)
         return app

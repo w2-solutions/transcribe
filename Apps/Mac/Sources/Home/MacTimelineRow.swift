@@ -242,8 +242,15 @@ struct MacTimelineRow: View {
             RowExportShareLink(recording: recording, tagsByID: tagsByID, hideFillers: env.settings.removeFillers)
         }
         Button(RecordingRowMenuCopy.tagsPicker, systemImage: "face.smiling") {
-            selection.showLibraryRecording(recording.id)
-            selection.tagPickerRequest = recording.id
+            // As ⌘T: the transcript's own "Add tag" picker once the pane shows it. Opened in the same update as the
+            // menu closes and the pane swaps, the row's popover lost key status and closed at once (G4).
+            let id = recording.id
+            if TranscriptCommands.requestTags(recordingID: id) { return }
+            selection.showLibraryRecording(id)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                if !TranscriptCommands.requestTags(recordingID: id) { selection.tagPickerRequest = id }
+            }
         }
         if !spaces.isEmpty {
             Menu("Move to Space") {

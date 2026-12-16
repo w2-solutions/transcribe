@@ -33,8 +33,8 @@ public enum RecordingSourceCopy {
     public static func footnote(_ sources: CaptureSources) -> String {
         switch sources {
         case .both: footnote
-        case .microphone: "New recordings use the microphone only. Let people know you're recording."
-        case .macAudio: "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording."
+        case .microphone: "New recordings use the microphone only. Let people know you’re recording."
+        case .macAudio: "New recordings include your Mac’s audio, such as calls, without the microphone. Let people know you’re recording."
         }
     }
 
@@ -54,9 +54,9 @@ public enum RecordingSourceCopy {
 
     // MARK: First use of Mac audio
 
-    public static let explainerTitle = "Record your Mac's audio too"
-    public static let explainerBody = "New recordings include the sound of calls and other apps as well as your microphone. macOS will ask to let Transcribe record your Mac's audio. It's listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone's audio."
-    public static let explainerFootnote = "Let people know you're recording. You can change this any time from the record button's menu."
+    public static let explainerTitle = "Record your Mac’s audio too"
+    public static let explainerBody = "New recordings include the sound of calls and other apps as well as your microphone. macOS will ask to let Transcribe record your Mac’s audio. It’s listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone’s audio."
+    public static let explainerFootnote = "Let people know you’re recording. You can change this any time from the record button’s menu."
     public static let explainerContinue = "Continue"
     /// Records the microphone now and makes it the default; Mac audio is explained again if chosen later.
     public static let explainerMicrophoneOnly = "Microphone Only"
@@ -91,13 +91,13 @@ public enum RecordingSourceCopy {
 
     /// Mac audio has been silent while another app plays sound and the Mac's output is muted, which silences Mac audio
     /// (measured 2026-12-01). No Privacy Settings: access is not the cause.
-    public static let mutedNote = "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it."
+    public static let mutedNote = "Your Mac’s sound is muted, so Mac audio is recording silence. Unmute to record it."
 
     /// Mac audio stopped mid-recording; in Both mode the microphone carries on.
     public static let lostNote = "Mac audio stopped. Recording the microphone only."
 
     /// The microphone stopped mid-recording; in Both mode Mac audio carries on while it is tried again.
-    public static let microphoneLostNote = "Your microphone stopped. Recording Mac audio until it's back."
+    public static let microphoneLostNote = "Your microphone stopped. Recording Mac audio until it’s back."
 
     /// The status of a recording paused because its input went away: a Mac-audio-only recording pauses when Mac audio
     /// stops (the output device went away and the tap could not be rebuilt), and uses no microphone at all.
@@ -129,5 +129,5 @@ public enum RecordingSourceCopy {
     public static let heardThroughMacAudioSymbol = "speaker.wave.2"
 
     /// The naming sheet of a speaker heard on both streams.
-    public static let mixedNotLearned = "This voice was heard on both your microphone and Mac audio, so Transcribe won't learn it from this recording."
+    public static let mixedNotLearned = "This voice was heard on both your microphone and Mac audio, so Transcribe won’t learn it from this recording."
 }

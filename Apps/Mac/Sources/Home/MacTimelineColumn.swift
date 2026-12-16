@@ -545,7 +545,9 @@ struct MacHomeRecordArea: View {
         Section(RecordingSourceCopy.recordFromTitle) {
             ForEach(RecordSourceOrder.all, id: \.self) { option in
                 Toggle(isOn: Binding(get: { current == option },
-                                     set: { if $0 { starter.record(from: option, origin: .recordControl) } })) {
+                                     // Any choice records, the current (checked) source too: a toggle's set
+                                     // gets false for the checked one, which recorded nothing (G4).
+                                     set: { _ in starter.record(from: option, origin: .recordControl) })) {
                     Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
                 }
                 .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))

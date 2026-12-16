@@ -125,7 +125,7 @@ final class MacSettingsTests: FlowTestCase {
         // The row's label is its title and subtitle (its value is the status).
         MacModelListTests.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Wait.value(app.waitFor(AX.Summaries.order), equals: "apple on this Mac")
-        Wait.label(app.waitFor(AX.Summaries.footnote), contains: "made on this Mac by Apple's on-device model")
+        Wait.label(app.waitFor(AX.Summaries.footnote), contains: "made on this Mac by Apple’s on-device model")
         app.scrollTo(AX.Summaries.waitChoice)
         Wait.label(app.waitFor(AX.Summaries.waitFootnote), equals: MacModelListTests.waitNow)
         XCTAssertFalse(app.element(AX.Summaries.waitMinutes).exists, "No minutes field until Custom")

@@ -109,11 +109,15 @@ final class MacVoiceGroupsTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Person.samplesNote), contains: "Each group is recognised on its own")
 
         let positions = (0..<8).filter { app.element(AX.Person.group($0)).exists }
-        // No channel of its own for Mac audio: every group is on this Mac.
+        // No channel of its own for Mac audio: every group is on this Mac, except the seed's one iPad group (T2's
+        // samples stay on `ipad`, as in `voiceGroups`).
         for n in positions {
-            XCTAssertTrue(app.element(AX.Person.group(n)).label.contains("On this Mac"),
-                          "Group \(n) is on this Mac: \(app.element(AX.Person.group(n)).label)")
+            let label = app.element(AX.Person.group(n)).label
+            XCTAssertTrue(label.contains("On this Mac") || label.contains("On your iPad"),
+                          "Group \(n) is on this Mac or the seed's iPad: \(label)")
         }
+        XCTAssertEqual(positions.filter { app.element(AX.Person.group($0)).label.contains("On your iPad") }.count, 1,
+                       "One group from the iPad")
         let marked = positions.filter { app.element(AX.Person.group($0)).label.contains("heard through Mac audio") }
         XCTAssertEqual(marked.count, 2, "Two groups heard through Mac audio")
         XCTAssertLessThan(marked.count, positions.count, "Tom's microphone groups are not marked")

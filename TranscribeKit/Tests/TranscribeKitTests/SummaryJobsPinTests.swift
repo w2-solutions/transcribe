@@ -80,7 +80,7 @@ struct SummaryJobsPinTests {
         let model = try #require(SummarySectionModel.make(status: status, copy: DeviceCopy(platform: .mac),
                                                           selfDeviceID: f.s.jobs.deviceID, now: f.s.clock.date,
                                                           pinMiss: miss))
-        #expect(model.status?.text == "qwen3:14b isn't ready. Pick another model or try again.")
+        #expect(model.status?.text == "qwen3:14b isn’t ready. Pick another model or try again.")
         #expect(model.retryRow == f.qwenRow)
 
         // Try again once the server answers: the same row.

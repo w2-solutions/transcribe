@@ -6,9 +6,14 @@ import TranscribeKit
 /// The new header's people chips (`transcript-redesign.md` "Header", new home only): one pill per speaker in order of
 /// first speaking, each with its menu (`TranscriptChips.menu`); a suggestion is a plain button that opens the Name
 /// sheet. The rules are `TranscriptChips` (kit); this view only draws them and hands the chosen action back.
-struct TranscriptPeopleChips: View {
+///
+/// Equatable on its chips only (`.equatable()` at the call site): the header's body runs again on focus changes and
+/// playback, and rebuilding the chips under an open menu closed it before an item could be chosen (G4, the Mac).
+struct TranscriptPeopleChips: View, Equatable {
     let chips: [TranscriptChip]
     let onAction: (TranscriptChip, TranscriptChip.Action) -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.chips == rhs.chips }
 
     var body: some View {
         FlowLayout(spacing: 6, lineSpacing: 6) {

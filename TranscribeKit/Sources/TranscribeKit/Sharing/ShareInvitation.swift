@@ -56,7 +56,7 @@ public struct ShareInvitation: Sendable {
     /// breaks ignored, nothing after the link's own characters (a sentence's closing `.`, `,`, `)` or quote is not
     /// part of it); nil when there is none (the paste sheet then says "That isn't a Transcribe invitation link.").
     /// Whether it is a Transcribe share is only known once its metadata is fetched. An invite link
-    /// (`https://w2solutions.ai/transcribe/invite?t=…`, `InviteLink`) in the text is read first, so Paste Invite Link…
+    /// (`https://w2solutions.ai/transcribe/invite#<token>`, `InviteLink`) in the text is read first, so Paste Invite Link…
     /// and a universal link take either form; one whose token is not a share link counts as no link.
     public static func link(in text: String) -> URL? {
         if let invite = InviteLink.link(in: text) { return InviteLink.shareURL(from: invite) }

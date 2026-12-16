@@ -74,14 +74,20 @@ struct MacCommands: Commands {
                 .keyboardShortcut("n")
             if env.macAudioAvailable {
                 // File → Record From: picks this Mac's source (the setting) and records with it. ⌘N uses the current one.
-                Menu(RecordingSourceCopy.recordFromTitle) {
-                    ForEach(RecordSourceOrder.all, id: \.self) { source in
-                        Toggle(RecordingSourceCopy.title(source), isOn: Binding(
-                            get: { env.settings.recordingSource == source },
-                            set: { if $0 { shortcuts.starter.record(from: source, origin: .menuCommand) } }))
+                // While recording a plain disabled item: `.disabled` on a Menu greys only its items, and the menu bar
+                // item with its submenu stayed enabled (G4).
+                if env.recorder.isActive {
+                    Button(RecordingSourceCopy.recordFromTitle) {}
+                        .disabled(true)
+                } else {
+                    Menu(RecordingSourceCopy.recordFromTitle) {
+                        ForEach(RecordSourceOrder.all, id: \.self) { source in
+                            Toggle(RecordingSourceCopy.title(source), isOn: Binding(
+                                get: { env.settings.recordingSource == source },
+                                set: { _ in shortcuts.starter.record(from: source, origin: .menuCommand) }))
+                        }
                     }
                 }
-                .disabled(env.recorder.isActive)
             }
             Button("Stop Recording") { Task { await shortcuts.starter.stop() } }
                 .keyboardShortcut(".")

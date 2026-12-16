@@ -875,7 +875,7 @@ import TranscribeCore
     }
 
     /// A device that can't run Apple’s model has no Apple row; with nothing else ready, a new chat pins no row and
-    /// says why in Apple's words (the ineligible line), never "This model isn't set up yet.".
+    /// says why in Apple's words (the ineligible line), never "This model isn’t set up yet.".
     @Test func aDeviceThatCantRunApplesModelSaysSo() throws {
         let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
         defer { d.cleanup() }
@@ -888,7 +888,7 @@ import TranscribeCore
         let chat = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: ranking, jobs: nil)
         #expect(chat.row == nil && chat.availability == .unavailable(.deviceNotEligible))
         #expect(SummaryCopy(platform: .iPhone).chatUnavailable(.deviceNotEligible, onlyApple: ranking.ownRowsAreOnlyApple)
-                == "Chat isn't available on this iPhone: it needs Apple Intelligence.")
+                == "Chat isn’t available on this iPhone: it needs Apple Intelligence.")
     }
 
     /// A device that can run Apple’s model, whose only row (Apple's) was removed: chat has no row and no model, and

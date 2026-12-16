@@ -138,10 +138,110 @@ and what has not.
   (the timeline column and People's list are empty in 01 to 03), the window's ground black behind the transcript, and
   switches off whatever their state (the iCloud pane reads "On · Up to date" with both switches drawn off).
 
+## G4 (2026-12-17; tranche 4 and the Mac long tail; fake engine; iPhone simulator and Liam's Mac)
+
+Branch `claude/project-thread-g2s72o` from 659cd2f (G3b merged on tranche 4). The Mac ran under
+`TRANSCRIBE_MAC_BUNDLE_ID=ai.w2solutions.transcribe.mac.redesign`; `/Applications/Transcribe.app` was neither quit nor
+touched. Why G3b showed so many Mac failures (Liam asked): the redesign's Mac UI tests had never run; most of the
+first 92 came from one cause (folded containers, G3b), and the 38 left were a mix of tests still expecting old screens,
+the run environment (toasts read after they went, drags too fast, screen capture refused) and real app bugs, sorted below.
+
+- **Builds:** the Mac app and its UI tests built at 659cd2f with no change. The iPhone app had two compile errors in
+  tranche 4: `LanguageSettingsRow` read `settings` outside the Mac branch; `contactAccessPicker` has no `queryString:` on
+  the iOS 27 SDK (dropped: Apple's limited-access picker opens with no search, so `accessQuery` is unused).
+- **Logic tests:** `make test-fast` 4,512 passed. Release 2's suites alone (`swift test --filter`): 61 tests in 8 suites
+  passed (`ContactRules`, `ContactBook`, `InviteLink` with its token and address suites, `InviteContactModel`,
+  "Sync: invite a contact"). The link form needed no change: the apps make `…/transcribe/invite#<token>` and read the
+  fragment and `?t=` (a stale `?t=` in `ShareInvitation`'s doc comment was corrected).
+- **iPhone, new suites (first runs):** `ContactsRedesignTests` 7 of 8, `InviteContactTests` 3 of 3,
+  `InviteLinkFlowTests` 2 of 2, after: `InviteContactTests` used the dead hook `TRANSCRIBE_INVITE_CONTACT` (the tranche 4
+  merge routes a speaker's Invite… through Contacts), so they run with `TRANSCRIBE_CONTACTS=canvas-linked` and the hook
+  is deleted; Invite's card showed the voice's name, not the contact's ("Karan Mehta"), from both entry points (fixed in
+  `ShareSheetView.inviteContact` and `PersonView`); the fake transport's invitation now names its owner from the zone's
+  `info` (Accept said "Someone").
+- **iPhone, whole suite (3 workers, 267 tests):** 255 passed. The 12 failures: 5 `SettingsFlowTests` and 1
+  `TagIconsFlowTests` read a settings row's choice from its label, which G3b's Mac fix moved to the value (tests fixed);
+  `testSwitchDisabledOnAnIneligiblePhone` expected straight apostrophes (fixed); `TagsFlowTests.testCreateATagWithAChosenEmoji`
+  failed while a lazy-grid scroll change of mine was in (reverted); 3 `AlwaysOnFlowTests` and a `PlaybackFlowTests`
+  hit-test failed while the Mac run took the machine at the same time; `ContactsRedesignTests.testNameFromContactsLinksTheNewVoice`
+  (below). The rerun of those after the fixes: see "G4 reruns".
+- **Mac:** a rerun of the G3b failures' classes (94 tests): 60 passed, 34 failed; the 34 again with fixes: 14 more
+  passed; then the **whole Mac suite once: 182 of 200** (78 min). No Mac UI run started after 4:30 AM Sydney.
+
+### Fixed in G4 (app)
+
+- **Summary card on a wide Mac pane starts expanded:** it decided once at the first width measured, and the pane is laid
+  out narrower than its window first; now it opens expanded the first time it measures 600 or more, until the user's
+  own toggle, and a narrower window still never closes it (`SummarySection.decideStart`).
+- **Record key:** in the recording window the stop button's id (`recording.stopButton`) was put on the whole key and
+  replaced the meter's `recording.levelMeter`; `RecordKey(buttonAccessibilityID:)` puts it on the button alone. The
+  single-element key reported enabled while disabled (dictating): it now carries `.disabled`.
+- **Choosing a source records:** the record control's source menu and File → Record From are toggles whose setter got
+  `false` for the checked source, so choosing the current source recorded nothing; any choice records now. Record From
+  is a disabled plain item while recording (`.disabled` on a `Menu` greyed only its items).
+- **Search:** Delete in the empty Mac field removes the last chip (the backspace key sends U+007F, SwiftUI's `.delete`
+  is U+0008; both match now).
+- **Tags:** a row's Tags… opens the transcript's own picker a beat after the menu closes, as ⌘T does (opened in the same
+  update the row's popover lost key status and closed); the Mac emoji page takes the focus, so Esc goes back to the
+  tags instead of closing Manage Tags; a Manage Tags row has the static-text role, so its ", shared" value reaches
+  macOS; the recording window's ⋯ Tags… opens its sheet a beat later.
+- **The player's position** has the static-text role on the Mac, so "0:12 of 0:20" reaches VoiceOver and the tests.
+- **People chips** skip rebuilds while their chips are unchanged (`.equatable()`), so a rebuild cannot close an open
+  chip menu (not yet shown to fix `testAPersonsChipHasItsMenu`).
+- **Curly apostrophes** in the Mac's user-visible copy: Settings → Summaries and the model list (`SummaryCopy`), the
+  Claude pane and pairing alert, Updates, Shortcuts, the Mac audio and source wording (`RecordingSourceCopy`), the
+  paste setup, `MacSettingsPaneContent`; kit and UI tests follow. Not converted: `DeviceCopy`, `SharingCopy`,
+  `AlwaysOnCopy`, `SyncCopy` and the MCP bridge messages (straight still; shared with the iPhone and many tests).
+
+### Fixed in G4 (tests)
+
+- Toasts held (`TRANSCRIBE_TOAST_HOLD=8`): `MacSharingTests`, `MacCopyTests.testRowCopyTranscript`.
+- `MacSmokeTests.testMainWindowSidebarAndTranscript` with summaries off (the fake model titled the recording).
+- `MacSharedWithMeTests`: B's row in `recipientBoth` is titled by Sam's later summary; `openSams` scrolls a row into reach.
+- `dialogTextField` looks at alerts first and never takes the tag picker's own field behind an alert.
+- `MacVoicesTests`: "kar" also finds Liam by a sample quote ("Hey, Karan"); the test searches "lia".
+- `MacVoiceGroupsTests`: the `voiceGroupsCalls` seed keeps one group on the iPad by design.
+- `MacTranscriptTests.testBackToNowAfterScrollingAway` scrolls the pane (the turns are no AXScrollView now).
+
+### Mac UI tests still failing (18 of 200, full run of 2026-12-17)
+
+- Run environment (5): `MacSmokeTests.testScreenshotsForReview`, `MacUpdatesTests.testUpdateAvailableReminder` (screen
+  capture refused for these processes, as in G3b); `MacHomeRedesignTests.testDraggingARowOntoASpaceFilesItThere` and
+  `MacModelListTests.testDragARowToTheTop` (the synthesized drags do not drop; unproven whether by hand they do);
+  `MacAlwaysOnTests.testMenuBarItemListensAndSaves` (XCUITest times out opening the status item's menu).
+- Flake (1): `MacModelListTests.testRemoveAndAddBack` ("Interrupted" resolving an element; passed in the class runs).
+- Test expectation (1): `MacSettingsTests.testSummariesTab` read straight apostrophes; fixed after the run, not rerun
+  (the Mac build folder's Sparkle artifact lost its `Info.plist` at the end of the night; a fresh `DERIVED` builds).
+- Open, likely app (11):
+  - Tags: `MacLibraryTests.testTagAndTagFilter` and `MacRecordingTests.testTagWhileRecording` still never show
+    `tags.sheet` after the deferred opens; `testANewTagGetsAnEmojiAndRenameKeepsIt` (option 87 of the lazy emoji grid is
+    never drawn; a scroll to the chosen emoji broke the iPhone's emoji test and was reverted).
+  - Chip menus: `MacNameSpeakerTests.testNameSpeakerOneAsSavedVoice`, `MacTranscriptRedesignTests.testAPersonsChipHasItsMenu`
+    (a click on a people chip shows no item; the share and ⋯ menus beside them work).
+  - `MacTranscriptTests.testSpacePlaysRightAfterRenaming`: a click on `transcript.title` never shows `transcript.titleField`.
+  - `MacCopyTests.testRowCopyTranscript`: no copy toast on the main window (held 8 s; `MacRootView.copyFeedbackToast()`).
+  - `MacAlwaysOnTests.testOtherCopyFootnote`: Esc does not close the Now card's always-on popover.
+  - `MacSharedWithMeTests` (3): D ("From Sam, Mon 16 Nov") never opens from its row, so the withdrawal notices never show.
+- Passing now that failed in G3b: the recording window (4), Record From, the record control's menu, the Summary card,
+  sharing (3 of 3 `MacSharingTests`), shared summaries, the search keyboard, People, Voices, voice groups, shortcuts,
+  Manage Tags' emoji and rename-merge, the turn click, the time click and Back to now.
+
+### G4 reruns
+
+- **iPhone**, the failing classes again after the fixes (2 workers, nothing else running): 31 of 37 passed. Still
+  failing: `SettingsFlowTests.testRootRows` (one more label-to-value read, fixed after the run, not rerun); three
+  `AlwaysOnFlowTests` (`testPanelSavesTheLastFiveMinutes`, `testPanelSavesATypedNumberOfMinutes`: no
+  `alwaysOn.panel.close` after a save in the panel; `testKeepGoingSavesWhenTurnedOffAndDeleteRemovesIt`: no
+  `alwaysOn.panel.keepGoing`), so the panel's sheet looks changed under them (open, likely app: they passed at G3b,
+  before tranche 4); `PlaybackFlowTests.testFollowsPlaybackAndBackToNowReturnsToThePlayingTurn` (turn 4 has no hit
+  point; passed at G3b); `ContactsRedesignTests.testNameFromContactsLinksTheNewVoice` (`contact-sharing-contacts.md`).
+- **Logic tests** on the final tree: `make test-fast` 4,512 passed (after three kit test strings that the apostrophe
+  pass had turned the wrong way were set back).
+
 ## Not yet verified (as of 2026-12-17)
 
-- **UI tests:** G3b ("G3b" above): every iPhone test passes at its last run, but the whole iPhone suite has not run
-  again after the fixes; 38 Mac tests still fail, and no full Mac run followed the fixes.
+- **UI tests:** G4 ("G4" above): the whole iPhone suite 255 of 267 and the whole Mac suite 182 of 200 at their runs of
+  2026-12-17; the failures and their causes are listed there.
 - **On screen:** the iPhone in G2's and G3/G3b's simulator screenshots; the Mac only in the app's own snapshots
   (lists blank, no real capture). VoiceOver, Switch Control, accessibility text sizes and dark mode are unchecked on
   both.
@@ -167,6 +267,6 @@ was retargeted to the new screens in tranche 3c (`--voice-tags` dropped; `ui-red
 ## Known gaps (not fixed)
 
 - (Fixed in tranche 3c: the flag `settingsRedesign` is gone and the shared sections draw only the redesign.)
-- Straight apostrophes remain beside curly ones in some footnotes (Settings → Summaries: "Apple's on-device model",
-  "that's ready", "can't"; the Claude explanation's "can't", "doesn't").
+- Straight apostrophes remain in `DeviceCopy`, `SharingCopy`, `AlwaysOnCopy` and `SyncCopy` (the Mac's Summaries,
+  Claude, Updates, Shortcuts and source wording became curly in G4).
 - The open product questions of each feature stay in its rule file ("Open").

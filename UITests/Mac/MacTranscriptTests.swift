@@ -106,8 +106,9 @@ final class MacTranscriptTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.backToNow).exists, "Following: no Back to now")
 
         // Scroll far down with the wheel, away from the playing turn.
-        let scroll = app.scrollViews.containing(.any, identifier: AX.Transcript.turnText(0)).firstMatch
-        for _ in 0..<6 { scroll.scroll(byDeltaX: 0, deltaY: -2000) }
+        // The turns' list is not an AXScrollView on the Mac since the redesign: scroll over the turns themselves.
+        let pane = app.element(AX.Transcript.screen)
+        for _ in 0..<6 { pane.scroll(byDeltaX: 0, deltaY: -2000) }
         let back = app.waitFor(AX.Transcript.backToNow, timeout: 5)
         Wait.label(back, equals: "Back to now")
         back.click()

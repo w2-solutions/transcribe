@@ -61,9 +61,9 @@ public struct PasteSetup: Sendable, Equatable {
 /// The guide's wording (Settings → Shortcuts).
 public enum PasteSetupCopy {
     public static let title = "Turn on pasting"
-    public static let intro = "So dictation can paste where you're typing, macOS needs you to allow Transcribe under Accessibility. It's one switch."
+    public static let intro = "So dictation can paste where you’re typing, macOS needs you to allow Transcribe under Accessibility. It’s one switch."
     public static let step1 = "Open Accessibility settings."
-    public static let step2 = "Turn on Transcribe in the list. If it isn't there, click +, or drag Transcribe into the list."
+    public static let step2 = "Turn on Transcribe in the list. If it isn’t there, click +, or drag Transcribe into the list."
     public static let step3 = "Come back here. This page updates by itself."
     public static let openSettings = "Open Accessibility Settings"
     public static let openSettingsAgain = "Open Settings Again"

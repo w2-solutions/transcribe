@@ -209,7 +209,7 @@ final class SummaryFlowTests: FlowTestCase {
         let app = launch(card: Card.b, llm: "refuse")
         Wait.value(section(app), equals: "declined", timeout: 20)
         let status = app.waitFor(AX.Transcript.Summary.status)
-        Wait.label(status, equals: "The model wouldn't summarise this conversation.")
+        Wait.label(status, equals: "The model wouldn’t summarise this conversation.")
         let tryAgain = app.waitFor(AX.Transcript.Summary.action)
         Wait.label(tryAgain, equals: "Try again")
         tryAgain.press()
@@ -297,7 +297,7 @@ final class SummaryFlowTests: FlowTestCase {
         let app = launch(card: Card.d, llm: "ineligible")
         Wait.value(section(app), equals: "declined")
         Wait.label(app.waitFor(AX.Transcript.Summary.status),
-                   equals: "The model wouldn't summarise this conversation.")
+                   equals: "The model wouldn’t summarise this conversation.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "This iPhone can't try again")
 
         app.goBack()

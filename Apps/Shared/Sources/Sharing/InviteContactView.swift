@@ -429,22 +429,3 @@ enum ContactInvitesRelease {
         #endif
     }
 }
-
-#if DEBUG
-/// UI-test stand-in for a contact picked in Contacts (`TRANSCRIBE_INVITE_CONTACT=Name;phone;email[;subtitle]`): a
-/// speaker's Invite… opens Invite for this contact, the phone labelled "mobile" and the email "work".
-enum InviteContactTestHook {
-    static func contact() -> (recipient: InviteRecipient, more: [InviteAddressOption], subtitle: String?)? {
-        guard let raw = ProcessInfo.processInfo.environment["TRANSCRIBE_INVITE_CONTACT"], !raw.isEmpty else { return nil }
-        let parts = raw.split(separator: ";", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        func part(_ i: Int) -> String? { parts.indices.contains(i) && !parts[i].isEmpty ? parts[i] : nil }
-        guard let name = part(0) else { return nil }
-        let phone = part(1), email = part(2)
-        var more: [InviteAddressOption] = []
-        if let phone { more.append(InviteAddressOption(address: .phone(phone), label: "mobile")) }
-        if let email { more.append(InviteAddressOption(address: .email(email), label: "work")) }
-        return (InviteRecipient(name: name, phone: phone, email: email, contactIdentifier: "test-contact"), more, part(3))
-    }
-}
-#endif

@@ -187,7 +187,8 @@ final class MacCopyTests: FlowTestCase {
 
     /// The row menu's Copy Transcript, with no transcript open: the same text, and the toast on the main window.
     @MainActor func testRowCopyTranscript() {
-        let app = UITestApp.launch(seed: "library")
+        // The toast is held (2 s otherwise): the context menu's clicks and the query take longer than that on a Mac.
+        let app = UITestApp.launch(seed: "library", extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "8"])
         app.waitFor(AX.MacHome.screen, timeout: 20)
         app.waitFor(AX.MacHome.detailEmpty)
         let marker = markPasteboard()

@@ -132,7 +132,7 @@ final class MacModelListTests: FlowTestCase {
     }
 
     /// The wait's footnote while summaries don't wait.
-    static let waitNow = "Summaries are made straight away by the first model in your list that's ready."
+    static let waitNow = "Summaries are made straight away by the first model in your list that’s ready."
 
     /// Summary instructions: Edit… opens the sheet with the custom text; Reset to Default fills in the default and
     /// Save stores it ("Default"); a change is saved as "Custom". Save is disabled while nothing changed.

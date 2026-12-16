@@ -31,7 +31,13 @@ final class MacSharedWithMeTests: FlowTestCase {
     /// Mac query under load can take longer than that, so the test would miss it) the caller waits for what follows.
     @MainActor private func openSams(_ app: XCUIApplication, _ prefix: String, waitForScreen: Bool = true) {
         let row = app.homeRow(labelBeginning: prefix, timeout: 20)
-        app.waitFor(AX.Home.rowTitle(app.homeRowIndex(of: row))).click()
+        // The last rows can sit below the column's foot (under the record area): macOS XCUITest does not scroll
+        // before a click, so scroll until the title can take it.
+        let title = app.waitFor(AX.Home.rowTitle(app.homeRowIndex(of: row)))
+        for _ in 0..<6 where !title.isHittable {
+            app.element(AX.MacHome.column).scroll(byDeltaX: 0, deltaY: -300)
+        }
+        title.click()
         if waitForScreen { app.waitFor(AX.SharedTranscript.screen) }
     }
 
@@ -123,7 +129,8 @@ final class MacSharedWithMeTests: FlowTestCase {
     /// `recipientBoth`: B's own summary first and open, Sam's later one collapsed under "Sam's summary".
     @MainActor func testBothSummariesShowYoursFirst() {
         let app = launch("recipientBoth")
-        openSams(app, Self.samB)
+        // Sam's later summary titles B (`FakeCloud.samSummaryOfBTitle`), so its row no longer reads the date.
+        openSams(app, "From Sam, Sam's notes on the budget")
         let own = app.waitFor(AX.SharedTranscript.summaryOwn)
         Wait.label(own, equals: "My own overview of the budget talk.")
         let toggle = app.waitFor(AX.SharedTranscript.summarySenderToggle)

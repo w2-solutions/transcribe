@@ -2,16 +2,14 @@ import XCTest
 
 /// Invite a contact (release 2, tranche 4.3; board SH-iPhone-Invite; `contact-sharing-invite.md`), over the canvas seed
 /// and the fake iCloud's `canvas` sharing scenario (never CloudKit). Release 2 is switched on for the run
-/// (`TRANSCRIBE_CONTACT_INVITES=1`), and `TRANSCRIBE_INVITE_CONTACT` stands in for the contact Apple's picker would give
-/// for the speaker Karan. The fake Apple directory finds an Apple Account for Karan's work email only.
+/// (`TRANSCRIBE_CONTACT_INVITES=1`), and the fake address book links the voice Karan to Karan Mehta
+/// (`TRANSCRIBE_CONTACTS=canvas-linked`), so a speaker's Invite… goes straight to Invite. The fake Apple directory finds an Apple Account for Karan's work email only.
 final class InviteContactTests: FlowTestCase {
-    static let karan = "Karan Mehta;+61 412 555 018;karan@northside.build;Site lead · Northside Build"
-
     @MainActor private func openInvite() -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", route: "transcript:1", now: "2026-12-16T15:30:00+11:00",
                                    extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off",
                                                       "TRANSCRIBE_TOAST_HOLD": "8", "TRANSCRIBE_CONTACT_INVITES": "1",
-                                                      "TRANSCRIBE_INVITE_CONTACT": Self.karan])
+                                                      "TRANSCRIBE_CONTACTS": "canvas-linked"])
         app.waitFor(AX.Transcript.sharedLine, timeout: 20).press()
         app.waitFor(AX.Share.sheet, timeout: 10)
         Wait.value(app.waitFor(AX.Share.person(0)), equals: "paired, ticked", timeout: 30)

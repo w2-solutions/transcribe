@@ -361,7 +361,7 @@ struct NowCardTests {
         #expect(card.notice?.linkTitle == "See what's new")
         #expect(card.notice?.target == .updateWindow)
         #expect(card.notice?.accessibilityLabel == "Update available: Transcribe 0.8.1")
-        #expect(card.notice?.accessibilityHint == "Shows what's new and lets you install it")
+        #expect(card.notice?.accessibilityHint == "Shows what’s new and lets you install it")
     }
 
     @Test func noticeWording() {

@@ -51,7 +51,7 @@ import TranscribeCore
     @Test func tooShortNewerUnreadable() {
         #expect(Self.line(.tooShort) == .init(text: "Too short to summarise.", slug: "tooShort"))
         #expect(Self.line(.newer) == .init(text: "Update Transcribe to read this summary.", slug: "newer"))
-        #expect(Self.line(.unreadable) == .init(text: "This summary can't be read.", slug: "unreadable"))
+        #expect(Self.line(.unreadable) == .init(text: "This summary can’t be read.", slug: "unreadable"))
     }
 
     @Test func readyShowsTheSummary() throws {
@@ -78,11 +78,11 @@ import TranscribeCore
     @Test func declinedOffersTryAgainOnlyWhenItCan() {
         let refused = RecordingSummary.declined(.refused, method: .structured, by: Self.summary().by)
         #expect(Self.line(.declined(refused, canRetry: true))
-                == .init(text: "The model wouldn't summarise this conversation.", slug: "declined", action: .tryAgain))
+                == .init(text: "The model wouldn’t summarise this conversation.", slug: "declined", action: .tryAgain))
         #expect(Self.line(.declined(refused, canRetry: false))
-                == .init(text: "The model wouldn't summarise this conversation.", slug: "declined"))
+                == .init(text: "The model wouldn’t summarise this conversation.", slug: "declined"))
         let language = RecordingSummary.declined(.language, method: .structured, by: Self.summary().by)
-        #expect(Self.line(.declined(language, canRetry: false))?.text == "Summaries aren't available in this recording's language.")
+        #expect(Self.line(.declined(language, canRetry: false))?.text == "Summaries aren’t available in this recording’s language.")
     }
 
     /// Final review: Try Again on a declined summary shows progress and offers neither Try Again nor Summarise Again
@@ -115,9 +115,9 @@ import TranscribeCore
 
     @Test func failedOffersTryAgainOnlyWhenItCan() {
         #expect(Self.line(.failed(.model, canRetry: true))
-                == .init(text: "Couldn't make a summary.", slug: "failed.model", action: .tryAgain))
+                == .init(text: "Couldn’t make a summary.", slug: "failed.model", action: .tryAgain))
         #expect(Self.line(.failed(.unknown, canRetry: false))
-                == .init(text: "Couldn't make a summary.", slug: "failed.unknown"))
+                == .init(text: "Couldn’t make a summary.", slug: "failed.unknown"))
         #expect(SummarySectionModel.Action.tryAgain.title(SummaryCopy(platform: .iPhone)) == "Try again")
         #expect(SummarySectionModel.Action.tryAgain.title(SummaryCopy(platform: .mac)) == "Try Again")
         #expect(SummarySectionModel.Action.summarise.title(SummaryCopy(platform: .mac)) == "Summarise")
@@ -130,7 +130,7 @@ import TranscribeCore
         #expect(Self.line(.notHere(.appleIntelligenceOff), copy: Self.mac)?.text
                 == "Turn on Apple Intelligence in System Settings to make summaries on this Mac.")
         #expect(Self.line(.notHere(.modelNotReady))
-                == .init(text: "Apple Intelligence is still getting ready on this iPhone. Summaries start when it's done.",
+                == .init(text: "Apple Intelligence is still getting ready on this iPhone. Summaries start when it’s done.",
                          slug: "noModel.modelNotReady"))
     }
 
@@ -268,7 +268,7 @@ import TranscribeCore
         let decline = SummaryAskedDecline(reason: .refused, over: s.by)
         let m = try #require(Self.make(.ready(s, update: nil), askedDeclined: decline))
         #expect(m.summary == s && m.slug == "declined")
-        #expect(m.status == .init(text: "The model wouldn't summarise this conversation.", slug: "declined"))
+        #expect(m.status == .init(text: "The model wouldn’t summarise this conversation.", slug: "declined"))
         // A new run making it again wins.
         let updating = try #require(Self.make(.ready(s, update: .updating(.preparing)), askedDeclined: decline))
         #expect(updating.slug == "updating")
