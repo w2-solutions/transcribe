@@ -510,7 +510,7 @@ struct PersonView: View {
             .opacity(canPlay ? 1 : 0)
             .disabled(!canPlay)
             .accessibilityHidden(!canPlay)
-            .accessibilityLabel(isPlaying ? "Pause \(header.title)" : "Play \(header.title)")
+            .accessibilityLabel(isPlaying ? "Pause \(Self.groupName(header))" : "Play \(Self.groupName(header))")
             .accessibilityIdentifier(AX.Person.groupPlay(header.index))
 
             headerTitle(header, firstKey: firstKey)
@@ -521,7 +521,7 @@ struct PersonView: View {
                     labelEditor = GroupLabelEditor(ref: ref, text: header.isLabelled ? label : "",
                                                    isLabelled: header.isLabelled)
                 }
-                .accessibilityLabel(header.isLabelled ? "Edit label \(header.title)" : "Label \(header.title)")
+                .accessibilityLabel(header.isLabelled ? "Edit label \(Self.groupName(header))" : "Label \(Self.groupName(header))")
                 .accessibilityIdentifier(AX.Person.groupEdit(header.index))
             }
         }
@@ -529,6 +529,12 @@ struct PersonView: View {
     }
 
     @ViewBuilder
+    /// A group's name without its count ("Close · 3" → "Close"), for its buttons' spoken labels.
+    private static func groupName(_ header: PersonSamples.Header) -> String {
+        let suffix = " · \(header.sampleIndexes.count)"
+        return header.title.hasSuffix(suffix) ? String(header.title.dropLast(suffix.count)) : header.title
+    }
+
     private func headerTitle(_ header: PersonSamples.Header, firstKey: String?) -> some View {
         let text = VStack(alignment: .leading, spacing: 2) {
             Text(header.title)

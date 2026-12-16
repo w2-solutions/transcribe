@@ -48,8 +48,8 @@ final class VoiceGroupsFlowTests: FlowTestCase {
         for i in 1...2 { Wait.label(app.waitFor(AX.Person.group(i)), contains: ", On this iPhone") }
         expectGroup(app, 1, titled: "Group 2 · 3")
         expectGroup(app, 2, titled: "Group 3 · 2")
-        Wait.label(app.waitFor(AX.Person.groupEdit(0)), equals: "Edit label Close · 3")
-        Wait.label(app.waitFor(AX.Person.groupEdit(1)), equals: "Label Group 2 · 3")
+        Wait.label(app.waitFor(AX.Person.groupEdit(0)), equals: "Edit label Close")
+        Wait.label(app.waitFor(AX.Person.groupEdit(1)), equals: "Label Group 2")
 
         // The iPad's only group is unlabelled: named by the place, with no label control.
         expectGroup(app, 3, titled: "On your iPad · 2")
@@ -73,7 +73,7 @@ final class VoiceGroupsFlowTests: FlowTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5), "The alert closes")
 
         expectGroup(app, 1, titled: "Far · 3")
-        Wait.label(app.element(AX.Person.groupEdit(1)), equals: "Edit label Far · 3")
+        Wait.label(app.element(AX.Person.groupEdit(1)), equals: "Edit label Far")
         expectGroup(app, 0, titled: "Close · 3")
         expectGroup(app, 2, titled: "Group 3 · 2")
 
@@ -95,21 +95,21 @@ final class VoiceGroupsFlowTests: FlowTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5), "The alert closes")
 
         expectGroup(app, 0, titled: "Group 1 · 3")
-        Wait.label(app.element(AX.Person.groupEdit(0)), equals: "Label Group 1 · 3")
+        Wait.label(app.element(AX.Person.groupEdit(0)), equals: "Label Group 1")
         expectGroup(app, 1, titled: "Group 2 · 3")
     }
 
     @MainActor func testPlayGroup() {
         let app = launchTom()
         let play = app.scrollTo(AX.Person.groupPlay(0))
-        Wait.label(play, equals: "Play Close · 3")
+        Wait.label(play, equals: "Play Close")
         play.press()
         Wait.label(play, contains: "Pause", timeout: 3)
         // The group plays its first representative, sample 0 (4.45 s from “Kitchen chat”), shown under the first
         // header, which starts expanded.
         Wait.label(app.element(AX.Person.sample(0)), contains: "Pause sample")
         play.press()
-        Wait.label(play, equals: "Play Close · 3")
+        Wait.label(play, equals: "Play Close")
     }
 
     @MainActor func testHonestStates() {
