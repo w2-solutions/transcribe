@@ -33,10 +33,11 @@ struct SyncSettingsSection: View {
     @State private var isConfirmingRemove = false
     @State private var question: SyncQuestion?
     @State private var errorText: String?
+    @Environment(\.settingsRedesign) private var redesign
 
     var body: some View {
         if let sync = env.sync {
-            content(sync)
+            if redesign { redesigned(sync) } else { content(sync) }
         }
     }
 
@@ -269,6 +270,127 @@ struct SyncSettingsSection: View {
                 errorText = removeCloudCopy
                     ? SyncCopy.removeFailed
                     : "Couldn't turn sync off: \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+// MARK: - The redesign (board S-iPhone-iCloud, S-Mac-iCloud; `settings-redesign.md` "As built (tranche 2.10)")
+
+extension SyncSettingsSection {
+    /// The two switches in one card; the status, audio and review lines with Sync Now and Sync Audio Now side by side
+    /// in a second; the explanation cut with "More"; Remove iCloud Copy… alone in a red card. Same controls, ids,
+    /// dialogs and strings as `content(_:)`.
+    fileprivate func redesigned(_ sync: SyncCoordinator) -> some View {
+        let on = env.settings.syncEnabled && sync.status != .paused(.zoneRemoved)
+        let canRemove = on && sync.status != .paused(.accountChanged) && sync.status != .paused(.noAccount)
+        let explanation = SyncCopy.explanation(audio: env.settings.syncAudio, platform: .current,
+                                               sharesAudio: env.copy.sharesAudio, receivesShares: env.copy.receivesShares)
+        return VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            ListCard {
+                SettingsListToggle(title: SyncCopy.toggleTitle, isOn: Binding(get: { on }, set: { setOn($0, sync: sync) }))
+                    .accessibilityIdentifier(AX.Sync.master)
+                SettingsListToggle(title: SyncCopy.audioToggleTitle,
+                                   isOn: Binding(get: { env.settings.syncAudio }, set: { setAudio($0, sync: sync) }),
+                                   isEnabled: on)
+                    .accessibilityIdentifier(AX.Sync.audio)
+            }
+            .confirmationDialog(SyncCopy.leaveTitle, isPresented: $isLeaving, titleVisibility: .visible) {
+                Button(SyncCopy.leaveKeep) { disable(sync, removeCloudCopy: false) }
+                    .accessibilityIdentifier(AX.Sync.Leave.keep)
+                if canRemove {
+                    Button(SyncCopy.leaveRemove, role: .destructive) { disable(sync, removeCloudCopy: true) }
+                        .accessibilityIdentifier(AX.Sync.Leave.remove)
+                }
+                downloadAudioFirstButton(sync)
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier(AX.Sync.Leave.cancel)
+            } message: {
+                Text(SyncCopy.leaveMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
+                                           availability: downloadAvailability(sync),
+                                           sharingPeople: canRemove && isLeaving
+                                               ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
+            }
+            if env.settings.syncEnabled {
+                statusCard(sync, on: on)
+            }
+            SettingsListFootnote(SettingsPagesModel.iCloudFootnote(explanation), id: AX.Sync.explanation)
+            if let errorText {
+                Text(errorText)
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(DS.Colour.destructive)
+                    .padding(.horizontal, 4)
+            }
+            if env.settings.syncEnabled && canRemove {
+                ListCard {
+                    Button { isConfirmingRemove = true } label: {
+                        SettingsListAction(title: "Remove iCloud Copy…", role: .destructive)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.Sync.removeCloud)
+                    .confirmationDialog(SyncCopy.removeTitle, isPresented: $isConfirmingRemove, titleVisibility: .visible) {
+                        Button(SyncCopy.removeConfirm, role: .destructive) { disable(sync, removeCloudCopy: true) }
+                            .accessibilityIdentifier(AX.Sync.removeCloudConfirm)
+                        downloadAudioFirstButton(sync)
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text(SyncCopy.removeMessage(cloudOnly: cloudOnlyCount(sync), platform: .current,
+                                                    availability: downloadAvailability(sync),
+                                                    sharingPeople: isConfirmingRemove
+                                                        ? sync.sharing?.peopleWithCopiesCount() ?? 0 : 0))
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Sync.section)
+        .sheet(item: $question) { q in SyncQuestionSheet(question: q) }
+    }
+
+    /// The status lines, the review row and the two pills, in one card.
+    private func statusCard(_ sync: SyncCoordinator, on: Bool) -> some View {
+        let audio: AudioSync? = on ? sync.audio : nil
+        let audioShown = audio.map { env.settings.syncAudio || $0.summary.sharingOnly } ?? false
+        let audioNowShown = audioShown && (audio?.summary.wait == .network || audio?.summary.wait == .lowPower)
+        return ListCard {
+            TimelineView(.periodic(from: .now, by: 30)) { _ in
+                let line = SyncCopy.statusLine(sync.status, now: env.clock.now, heldDeletes: sync.heldDeleteCount,
+                                               problem: sync.lastError) ?? ""
+                SettingsListStatus(text: line, systemImage: Self.symbol(sync.status),
+                                   tint: sync.status.isPaused ? DS.Colour.warningText : DS.Colour.accentText)
+                    .accessibilityIdentifier(AX.Sync.status)
+            }
+            if sync.status == .paused(.quotaFull), let quotaAudio = sync.audio,
+               let line = SyncCopy.quotaAudioLine(bytes: quotaAudio.bytesInICloud) {
+                SettingsListStatus(text: line, systemImage: "waveform", tint: DS.Colour.secondary, isSecondary: true)
+                    .accessibilityIdentifier(AX.Sync.quotaAudio)
+            }
+            if audioShown, let audio, let line = SyncCopy.audioStatusLine(audio.summary, platform: .current) {
+                SettingsListStatus(text: line, systemImage: "waveform", tint: DS.Colour.secondary, isSecondary: true)
+                    .accessibilityIdentifier(AX.Sync.audioStatus)
+            }
+            if let q = SyncQuestion(sync.status) {
+                Button { question = q } label: {
+                    SettingsListRow(q.reviewTitle, accessory: .chevron, titleColour: DS.Colour.accentText)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AX.Sync.review)
+            }
+            if on {
+                HStack(spacing: 10) {
+                    Button { Task { await sync.syncNow() } } label: { Text("Sync Now") }
+                        .buttonStyle(SettingsPillButtonStyle())
+                        .accessibilityIdentifier(AX.Sync.now)
+                    if audioNowShown, let audio {
+                        Button { audio.syncAudioNow() } label: { Text(SyncCopy.audioNow) }
+                            .buttonStyle(SettingsPillButtonStyle())
+                            .accessibilityIdentifier(AX.Sync.audioNow)
+                    }
+                    #if os(macOS)
+                    Spacer(minLength: 0)
+                    #endif
+                }
+                .padding(.vertical, 10)
             }
         }
     }

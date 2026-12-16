@@ -18,17 +18,28 @@ struct SharingSettingsSection: View {
     @State private var leaving: SharedSenderItem?
     @State private var toast = SettingsToast()
     @State private var errorText: String?
+    @Environment(\.settingsRedesign) private var redesign
 
     private var syncOn: Bool { env.sync != nil && env.settings.syncEnabled }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(SharingCopy.settingsTitle)
+        VStack(alignment: .leading, spacing: redesign ? SettingsListMetrics.pageSpacing : 0) {
+            if !redesign { SettingsSectionHeader(SharingCopy.settingsTitle) }
             statusLines
-            if let owner = env.sync?.sharing { people(owner) }
-            if let shared = env.sharedWithMe { senders(shared) }
-            SettingsFootnote(footnote)
-                .accessibilityIdentifier(AX.Sharing.footnote)
+            if let owner = env.sync?.sharing {
+                if redesign { listPeople(owner) } else { people(owner) }
+            }
+            if let shared = env.sharedWithMe {
+                if redesign { listSenders(shared) } else { senders(shared) }
+            }
+            if redesign {
+                SettingsListFootnote(SettingsPagesModel.sharingFootnote(receives: env.sharedWithMe?.hasSenders ?? false,
+                                                                        platform: .current),
+                                     id: AX.Sharing.footnote)
+            } else {
+                SettingsFootnote(footnote)
+                    .accessibilityIdentifier(AX.Sharing.footnote)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Sharing.section)
@@ -59,8 +70,8 @@ struct SharingSettingsSection: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(DS.Colour.accent)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+                .padding(.horizontal, redesign ? 4 : 16)
+                .padding(.bottom, redesign ? 0 : 8)
                 .accessibilityIdentifier(AX.Sharing.openICloud)
             }
         } else if owner?.isQuotaPaused == true {
@@ -80,8 +91,8 @@ struct SharingSettingsSection: View {
             .font(DS.Typo.meta)
             .foregroundStyle(DS.Colour.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 8)
+            .padding(.horizontal, redesign ? 4 : 16)
+            .padding(.bottom, redesign ? 0 : 8)
             .accessibilityIdentifier(id)
             .staticTextOnMac()
     }
@@ -111,6 +122,99 @@ struct SharingSettingsSection: View {
             .disabled(!syncOn)
             .accessibilityIdentifier(AX.Sharing.addPerson)
         }
+    }
+
+    // MARK: The redesign (board S-iPhone-Sharing, S-Mac-Sharing)
+
+    /// "People you share with": each person's disc (in their voice's colour when joined to one), name, what they get
+    /// and their status, opening the person page; then Add Person…. Same ids and actions as `people(_:)`.
+    @ViewBuilder private func listPeople(_ owner: ShareOwnerCoordinator) -> some View {
+        let summaries = owner.index()?.personSummaries() ?? []
+        let slots = voiceSlots()
+        SectionHeading(SharingCopy.peopleHeader, style: .list)
+        ListCard {
+            ForEach(Array(summaries.enumerated()), id: \.element.id) { i, person in
+                let status = SharingCopy.personStatus(owner.personStatus(personID: person.id))
+                let slot = owner.person(person.id)?.linkedVoiceProfileID.flatMap { slots[$0] }
+                Button { router.path.append(.sharePerson(person.id)) } label: {
+                    SettingsListRow(person.label,
+                                    subtitle: SharingCopy.personSubtitle(recordings: person.recordingCount,
+                                                                         tags: person.tagNames),
+                                    value: status, accessory: .chevron) {
+                        PersonDisc(initial: SettingsPagesModel.initial(person.label), slot: slot,
+                                   diameter: Self.discDiameter)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(AX.Sharing.person(i))
+                .accessibilityValue(status)
+            }
+            Button { isAdding = true } label: {
+                SettingsListAction(title: SharingCopy.addPersonButton, systemImage: "person.badge.plus",
+                                   role: syncOn ? .accent : .disabled)
+            }
+            .buttonStyle(.plain)
+            .disabled(!syncOn)
+            .accessibilityIdentifier(AX.Sharing.addPerson)
+        }
+    }
+
+    /// "Shared with me": each sender's disc and name with Stop Receiving…, then Paste Invite Link…. Same ids, dialog
+    /// and actions as `senders(_:)`.
+    @ViewBuilder private func listSenders(_ shared: SharedWithMeCoordinator) -> some View {
+        let items = shared.senders().map(SharedSenderItem.init)
+        SectionHeading(SharingCopy.sharedWithMeHeader, style: .list)
+        ListCard {
+            ForEach(Array(items.enumerated()), id: \.element.zoneName) { i, sender in
+                HStack(spacing: SettingsListMetrics.spacing) {
+                    PersonDisc(initial: SettingsPagesModel.initial(sender.shownName), slot: nil,
+                               diameter: Self.discDiameter)
+                        .accessibilityHidden(true)
+                    Text(sender.shownName)
+                        .modifier(SettingsListTitleFont())
+                        .foregroundStyle(DS.Colour.ink)
+                        .accessibilityIdentifier(AX.Sharing.sender(i))
+                        .staticTextOnMac()
+                    Spacer(minLength: 8)
+                    Button(SharingCopy.stopReceivingButton) { leaving = sender }
+                        .buttonStyle(.plain)
+                        .modifier(SettingsListValueFont())
+                        .foregroundStyle(DS.Colour.destructive)
+                        .accessibilityIdentifier(AX.Sharing.senderLeave(i))
+                }
+                .padding(.vertical, SettingsListMetrics.verticalPadding)
+                .frame(minHeight: SettingsListMetrics.minHeight)
+            }
+            Button { isPasting = true } label: {
+                SettingsListAction(title: SharingCopy.pasteInviteLink, systemImage: "link")
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(AX.Sharing.pasteLink)
+        }
+        .confirmationDialog(leaving.map { SharingCopy.leaveTitle($0.shownName) } ?? "",
+                            isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
+                            titleVisibility: .visible, presenting: leaving) { sender in
+            Button(SharingCopy.stopReceiving, role: .destructive) { leave(shared, sender) }
+                .accessibilityIdentifier(AX.Sharing.leaveConfirm)
+            Button(SharingCopy.cancel, role: .cancel) {}
+        } message: { sender in
+            Text(SharingCopy(platform: .current).leaveMessage(sender.shownName))
+        }
+    }
+
+    #if os(macOS)
+    private static let discDiameter: CGFloat = 24
+    #else
+    private static let discDiameter: CGFloat = 32
+    #endif
+
+    /// Each saved voice's colour slot, for the discs of people joined to a voice.
+    private func voiceSlots() -> [UUID: Int] {
+        let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
+        var slots: [UUID: Int] = [:]
+        for profile in profiles { slots[profile.id] = profile.colourSlot }
+        return slots
     }
 
     // MARK: Shared with me

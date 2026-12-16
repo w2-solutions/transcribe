@@ -14,6 +14,7 @@ struct SpeakersSettingsSection: View {
     let showToast: (String, String) -> Void
     /// Whether the Language row leads the card (the iPhone root's Recording section).
     let includesLanguage: Bool
+    @Environment(\.settingsRedesign) private var redesign
 
     init(includesLanguage: Bool = Self.defaultIncludesLanguage, showToast: @escaping (String, String) -> Void = { _, _ in }) {
         self.includesLanguage = includesLanguage
@@ -27,8 +28,31 @@ struct SpeakersSettingsSection: View {
     #endif
 
     var body: some View {
+        if redesign { redesigned } else { classic }
+    }
+
+    /// The redesign (board S-iPhone-Recording): Language, the two switches and the footnote, no heading (the page is
+    /// called Recording).
+    private var redesigned: some View {
         @Bindable var settings = env.settings
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            ListCard {
+                if includesLanguage { LanguageSettingsRow() }
+                SettingsListToggle(title: "Identify speakers", isOn: $settings.identifySpeakers)
+                    .accessibilityIdentifier(AX.Settings.identifySpeakers)
+                SettingsListToggle(title: "Recognise saved voices",
+                                   isOn: Binding(get: { settings.identifySpeakers && settings.recogniseVoices },
+                                                 set: { settings.recogniseVoices = $0 }),
+                                   isEnabled: settings.identifySpeakers)
+                    .accessibilityIdentifier(AX.Settings.recogniseVoices)
+            }
+            SettingsListFootnote(SettingsPagesModel.speakersFootnote)
+        }
+    }
+
+    private var classic: some View {
+        @Bindable var settings = env.settings
+        return VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader(includesLanguage ? "Recording" : "Speakers")
             SettingsCard {
                 if includesLanguage { LanguageSettingsRow() }
