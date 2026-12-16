@@ -33,7 +33,7 @@ struct ProcessingViewStateTests {
         #expect(s.heading == "Working out who said what")
         #expect(s.message == "This happens on your iPhone. You can leave and come back.")
         #expect(s.steps.map(ProcessingViewState.rowTitle) == ["Transcribed", "Separating speakers", "Matching saved voices"])
-        #expect(s.steps.map(\.subtitle) == ["Parakeet, on device", "Listening for different voices", "Compared with Liam and Karan"])
+        #expect(s.steps.map(\.subtitle) == ["Parakeet, on device", "Listening for different voices", "Compares with your saved voices"])
         #expect(s.stepCounterText == "Step 2 of 3")
         #expect(s.activeStep == .separating)
         #expect(abs(s.overall - 0.45) < 1e-9)
@@ -145,7 +145,7 @@ struct ProcessingViewStateTests {
         let snapshot = ProcessingSnapshot(recordingID: Self.id, steps: steps, overall: 0.45, voicesFound: nil,
                                           comparedWith: [], phase: .running)
         let s = ProcessingViewState(stage: .separating, queueReason: nil, snapshot: snapshot, savedVoiceNames: ["Liam", "Karan"])
-        #expect(s.steps[2].subtitle == "Compared with Liam and Karan")
+        #expect(s.steps[2].subtitle == "Compares with your saved voices")
         #expect(s.steps[1].subtitle == "Listening for different voices · 0%")
         // Without saved voices the pipeline's text stays.
         #expect(ProcessingViewState(stage: .separating, queueReason: nil, snapshot: snapshot).steps[2].subtitle == "No saved voices yet")

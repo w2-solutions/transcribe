@@ -90,7 +90,7 @@ private struct StepIndicator: View {
     VStack(alignment: .leading, spacing: 0) {
         StepRow(title: "Transcribed", subtitle: "Parakeet, on device", state: .done, showsConnector: true)
         StepRow(title: "Separating speakers", subtitle: "Listening for different voices · 60%", state: .active(0.6), showsConnector: true)
-        StepRow(title: "Matching saved voices", subtitle: "Compared with Liam and Karan", state: .waiting, showsConnector: false)
+        StepRow(title: "Matching saved voices", subtitle: "Compares with your saved voices", state: .waiting, showsConnector: false)
     }
     .padding(22)
     .floatingGlass(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))

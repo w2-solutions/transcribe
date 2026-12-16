@@ -217,7 +217,7 @@ public struct ProcessingViewState: Equatable, Sendable {
     }
 
     /// Before step 3 starts the pipeline may not have named the voices it will compare with yet; a waiting
-    /// matching row then previews the saved voices ("Compared with Liam and Karan") instead of "No saved voices yet".
+    /// matching row then previews the saved voices ("Compares with your saved voices") instead of "No saved voices yet".
     static func previewingComparison(_ steps: [StepStatus], comparedWith: [String], savedVoiceNames: [String]) -> [StepStatus] {
         guard comparedWith.isEmpty, !savedVoiceNames.isEmpty else { return steps }
         return steps.map { status in
