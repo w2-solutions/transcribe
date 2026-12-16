@@ -310,10 +310,52 @@ Branch `claude/project-thread-g0ryv5` from 35337a0, in a fresh DerivedData folde
   emoji scroll, the chip row, `testSpacePlaysRightAfterRenaming`, Esc on the always-on popover, `openSams`) and the
   restyled Mac Settings panes (Always-on, Shortcuts, Dictation, About/Updates) have compiled but not run.
 
+## G5 part 2 (2026-12-17; the Mac UI tests; fake engine; Liam's Mac, Liam away)
+
+Branch `claude/project-thread-emqif6` from e2e7d6f, fresh DerivedData, under
+`TRANSCRIBE_MAC_BUNDLE_ID=ai.w2solutions.transcribe.mac.redesign`; `/Applications/Transcribe.app` was neither quit nor
+touched. One Mac run at a time; the iPhone classes ran after the Mac runs ended.
+
+- **Builds:** the Mac app and its UI tests built at e2e7d6f with no change.
+- **Round 1** (the 18 G4 failures and the classes T5 or the Settings restyle touched, 98 tests): 75 passed. 16 failed at
+  launch ("Failed to activate application … Running Background", the first three classes only; the screen was
+  unlocked, later classes ran), rerun: `MacAlwaysOnTests` and `MacCopyTests` 14 of 15. **T5's Mac fixes work**:
+  the menu helper (`testTagAndTagFilter`, `testTagWhileRecording`, `testRowCopyTranscript`), Sam's D (all
+  `MacSharedWithMeTests`), rename then Space, Esc on the always-on popover (`testOtherCopyFootnote`), the emoji scroll
+  (`testANewTagGetsAnEmojiAndRenameKeepsIt`), and every Settings class (`MacSettingsTests`, `MacSettingsRedesignTests`,
+  `MacShortcutsTests` but one, `MacUpdatesTests`; screen capture worked this time, so `testUpdateAvailableReminder` and
+  `testScreenshotsForReview` pass). Not fixed by T5: the people chip menus.
+- **Fixed in G5 part 2:**
+  - App: **people chip menus** (`TranscriptChipPill`, shared). The menu opened on a click (seen in the screen
+    recording), but its items never reached XCUITest: the `Menu` label's children each became an AXMenuButton with the
+    chip's id (the name and the checkmark). The pill is now one accessibility element (`children: .ignore`; the chip's
+    label still says "recognised automatically"). `testNameSpeakerOneAsSavedVoice` and `testAPersonsChipHasItsMenu`
+    pass; T5's `ViewThatFits` row was not the cause and stays.
+  - Tests: `MacModelListTests.testRemoveAndAddBack` reads the curly apostrophe; `MacShortcutsTests.testRecordControlIsDisabledWhileDictating`
+    reads the kept outcome (`dictation.lastOutcome`) instead of the 1 s "Cancelled" HUD, as its sibling does.
+  - Round 2 (the chip classes and the reruns, 23 tests): 22 passed, then the shortcuts fix.
+- **My mistake in round 1:** an `osascript` call to System Events (to read the front app) made macOS show an
+  Automation prompt over the app for a minute or two; `testAskRowDismissHidesItForThisRecording` failed under it and
+  passed in round 2. Never script System Events on this Mac during a UI run. The prompt was not answered; it went when
+  the call timed out.
+- **Whole Mac suite once: 196 of 200** (77 min; G4: 182). Failing: the three run-environment ones G4 listed
+  (`testMenuBarItemListensAndSaves`, the status item's menu never opens under XCUITest; the two synthesized drags,
+  `testDraggingARowOntoASpaceFilesItThere` and `testDragARowToTheTop`) and one flake,
+  `testSimulatedMeetingShortcutInFrontExplainsMacAudioFirst` (no explainer sheet in the long run; passed in round 1
+  and twice alone after). `testRemoveAndAddBack` passed (G4's flake).
+- **Screenshots** (`design/redesign-shots/G5-mac/`): Always-on, Shortcuts, Dictation and About, real screen captures
+  from `testScreenshotsForReview` in the whole-suite run (light). Always-on's footnote still has straight apostrophes
+  (`AlwaysOnCopy`, shared and left straight in G4).
+- **iPhone after the shared chip change** (after the Mac runs; 2 workers, iPhone 15 simulator, fresh DerivedData): the
+  seven classes that read people chips, `AutoLabelFlowTests`, `ChatFlowTests`, `NameSpeakerFlowTests`,
+  `NameSpeakerRedesignTests`, `SmokeTests`, `TranscriptRedesignTests` and `VoicesFlowTests`: 44 of 44 passed.
+- Left on the Mac: the `.redesign` copy stays registered and its container (fake data) stays; `lsregister -u` and
+  deleting `~/Library/Containers/ai.w2solutions.transcribe.mac.redesign` clean them up.
+
 ## Not yet verified (as of 2026-12-17)
 
-- **UI tests:** iPhone: the whole suite 271 of 271 at G5 (2026-12-17). Mac: the whole suite 182 of 200 at G4, before
-  T5's Mac fixes; the failures and their causes are listed under G4.
+- **UI tests:** iPhone: the whole suite 271 of 271 at G5 (2026-12-17). Mac: the whole suite 196 of 200 at G5 part 2
+  (2026-12-17); the three run-environment failures and one flake are listed there.
 - **On screen:** the iPhone in G2's and G3/G3b's simulator screenshots; the Mac only in the app's own snapshots
   (lists blank, no real capture). VoiceOver, Switch Control, accessibility text sizes and dark mode are unchecked on
   both.

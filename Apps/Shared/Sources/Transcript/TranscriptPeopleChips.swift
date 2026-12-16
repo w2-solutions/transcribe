@@ -125,6 +125,10 @@ struct TranscriptChipPill: View {
                     .foregroundStyle(DS.Colour.secondary)
             }
         }
+        // One element: the chip's control carries the words (its label says "recognised automatically"). On the Mac a
+        // `Menu` label with several accessible children became one AXMenuButton per child (the name and the checkmark,
+        // both `transcript.chip.<i>`), and the menu that opened on a click never reached XCUITest (G5).
+        .accessibilityElement(children: .ignore)
         .scaledFont(size: 14, weight: .semibold, relativeTo: .subheadline)
         .padding(.leading, chip.kind == .discarded ? 12 : 10)
         .padding(.trailing, 12)

@@ -196,7 +196,8 @@ final class MacShortcutsTests: FlowTestCase {
         Wait.enabled(control, false)
         Wait.enabled(newRecording, false)
         simulate(app, "Cancel Dictation (Esc)")
-        Wait.label(app.element(AX.Dictation.hudTitle), equals: "Cancelled")
+        // The 1 s "Cancelled" notice is gone before the menu click returns (G5): read the kept outcome.
+        Wait.value(app.element(AX.Dictation.lastOutcome), equals: "Cancelled")
         Wait.enabled(control, true)
         Wait.enabled(newRecording, true)
     }

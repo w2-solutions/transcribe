@@ -94,7 +94,7 @@ final class MacModelListTests: FlowTestCase {
         app.chooseMenuItem("qwen3:14b on MacBook Pro")
         Wait.until(order(app), "value ENDSWITH %@", Self.qwen)
         Wait.label(app.waitFor(AX.Summaries.removedNote),
-                   contains: "Removed models aren't added again by themselves.")
+                   contains: "Removed models aren’t added again by themselves.")
     }
 
     /// "If a preferred model isn’t ready": Use the next one by default (no minutes field); a preset is saved at once and
