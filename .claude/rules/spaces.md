@@ -5,6 +5,8 @@ paths:
   - "TranscribeKit/Sources/TranscribeKit/Features/Spaces*.swift"
   - "TranscribeKit/Sources/TranscribeKit/Features/SpaceFiling*.swift"
   - "TranscribeKit/Sources/TranscribeMCPHost/LibraryReader.swift"
+  - "TranscribeKit/Sources/TranscribeMCPHost/ClaudeSpaceGate.swift"
+  - "TranscribeKit/Tests/TranscribeMCPHostTests/*Space*.swift"
   - "TranscribeKit/Sources/TranscribeDesign/Components/SpaceSwitcher*.swift"
   - "TranscribeKit/Tests/TranscribeKitTests/*Space*.swift"
   - "Apps/Shared/Sources/Spaces/**"
@@ -58,12 +60,17 @@ Reason lines (`SpaceFiling.Explanation`, `Features/SpaceFiling+Reason.swift`; `L
 
 The reason is computed when shown from what the recording holds now (no stored reason). If the space was set by hand it is "You put this in Work."; else if the person rule picks the current space, the person line (on any device); else if the current space's rules list this device and this device made the recording, the device line; else "In Work.".
 
-## Let Claude read (decision 3; `TranscribeMCPHost/LibraryReader.swift`)
+## Let Claude read (decision 3; `TranscribeMCPHost/LibraryReader.swift`, `ClaudeSpaceGate.swift`)
 
-- Each space's "Let Claude read Work" switch is `SpaceRules.claudeCanRead`, on by default (and for every space made before the switch existed). Off: Claude access does not list, search, read or count that space's recordings, and does not name the space in its list of spaces; the tags of those recordings are still listed by name only when another readable recording carries them.
-- Recordings in no space stay readable, as today. Whether "No space" gets its own switch is open (below); until decided, no switch is shown for it.
-- Shared copies are never in a space, so this switch never hides them; Claude's reading of shared copies is unchanged (`claude-access.md`).
-- The switch syncs (it is in the space's rules), so turning it off on the iPhone hides the space from Claude on every Mac. Settings → Claude on the Mac lists the spaces Claude cannot read ("Claude doesn't read: Personal") under its main switch.
+Built 2026-12-16 (workstream 1.8, branch `rd/t1-claude`), without a compiler: not yet compiled or run.
+
+- Each space's "Let Claude read Work" switch is `SpaceRules.claudeCanRead`, on by default (and for every space made before the switch existed). Off: Claude access does not list, search, read or count that space's recordings.
+- **Recordings in no space** follow a per-Mac setting, "Let Claude read recordings in no space" (`AppSettings.claudeReadsNoSpace`, key `settings.claudeReadsNoSpace` behind `fakeKeyPrefix`, default on, never synced; shown in Settings → Claude, tranche 2.11). Only the Mac reads, so no synced place is needed. A recording whose `spaceID` names no space here (deleted on another device, not arrived yet, or a folder that is a tag) counts as in no space.
+- **How** (`ClaudeSpaceGate`, a pure `Sendable` value built per tool call from every `Folder` and the setting): `LibraryReader` drops hidden recordings straight after its fetch (`readyRecordings(_:gate:)`), before any filter, search, snippet, summary or count, so nothing of them reaches a reply. `get_transcript` of a hidden recording answers exactly as for an id nothing has (as for an unfinished one); a shared copy with that id never stands in for it. The setting is a closure (`LibraryReader(…, readsNoSpace:)`) asked at every call, and the rules are read from the store at every call, so a change takes effect at the next call.
+- **Names Claude sees.** A space is never a tag: the tag index holds `kind == .tag` only, so a space never shows in a recording's `tags:` or in the list of tags an unknown `tag` gets. A tag that hidden recordings carry and no readable recording (any stage) does is not named or matched (it would say what is in the space); tags on no recording and tags only voices carry stay named. `tag` given the name of a readable space finds the recordings in that space (Claude sees `space:` on a recording and has no other way to ask); a hidden space's name reads as a name nothing has. Claude may see the space of a recording it can read (`ClaudeSpaceGate.visibleName(of:)`), never the name of one it cannot; the `space:` field itself needs `MCPRecordingSummary.space` in `TranscribeMCP` (not yet added: lead follow-up).
+- Shared copies are never in a space, so neither switch hides them; Claude's reading of shared copies is unchanged (`claude-access.md`).
+- The space switch syncs (it is in the space's rules), so turning it off on the iPhone hides the space from Claude on every Mac. Settings → Claude on the Mac lists the spaces Claude cannot read ("Claude doesn't read: Personal") under its main switch: `ClaudeSpaceGate(folders:).unreadableSpaceNames` (space order).
+- Tests (`TranscribeMCPHostTests/LibraryReaderSpaceTests`): `aHiddenSpaceDisappearsFromEveryTool` (canvas seed, Personal off: list, count, search by transcript and title, speaker filter, tag, read by id equal to an unknown id's reply, no word of it in any reply, and back on), `aReadableSpaceIsFoundByNameAndSharedTagsStayNamed`, `noSpaceSettingOffHidesRecordingsInNoSpace`, `aSpaceThatIsNotHereReadsAsNoSpace`, `searchSpeakersAndSummariesNeverReachAHiddenRecording`, `aSpaceIsNeverListedAsATag`, `sharedCopiesAreUntouched`, `theGateReadsSpacesAndNoSpace`, `theGateIsBuiltFromSpacesOnly`.
 
 ## Space switcher (`TranscribeDesign/Components/SpaceSwitcher.swift`, tranche 1.10)
 
@@ -146,12 +153,11 @@ Each method is one transaction with at most one save and none when nothing chang
 - `SpaceFilingStoreTests` (built): `.ready` files and marks, nobody marks only, no spaces writes nothing, the device rule with this device's id and its report name, "You" and discarded, set by hand, a naming on a pre-V11 recording, on a synced one (no WAV) and on another channel's, a naming moving the recording but never to no space, `applyFiling` not saving.
 - `SpacesStoreTests` (built): create (order, defaults, refused names), rename (no merge, share rule key), reorder (skips, ties), delete (recordings, voices, rules, one save), set a recording's space (by hand, filing never over a hand choice, refusals), people, rules, lists and counts (a dangling `spaceID` counts as no space). `SpacesTests` (built): order, `checkName` and its messages, `plainTags`, the count lines. `SpacesSyncTests` (built, in `SyncSuites`): every write and the delete reach the other device; two devices making the same space end with one. `ShareProjectorSpaceTests` (built): a space rule by `spaceID`, never by `tagIDs`; `reaches`; the copy carries no space. `InvariantRepairSpaceTests` (built): a space and a tag never merge; two spaces merge with recordings, people, rules and share rules; idempotent.
 - `SpaceRulesTests`: decoding nil, `{}`, unknown keys and the canvas literal.
-- `LibraryReaderTests` (MCP host): a space with Claude off disappears from list, search, read and counts; no-space recordings stay.
+- `LibraryReaderSpaceTests` (MCP host): written, see "Let Claude read".
 
 ## Open
 
-- A switch for recordings in no space ("Let Claude read recordings in no space"): decision 3 says it starts on, but no synced place holds it. Recommended: a per-Mac setting shown in Settings → Claude, since only the Mac reads; not built until Liam picks.
-- The share projection matches a space rule by `Recording.spaceID` (built in 1.3), but `effectiveShares` and the owner's local-intent check still read tags only (hand-back); until those land, "Share all of Work with" should not be shown.
+- "Share all of Work with": a space rule reaches recordings by `Recording.spaceID` in the projection (1.3), in `effectiveShares` and in the owner's local-intent check (both applied by the lead when tranche 1 merged); not compiled yet.
 - Whether a space can have a colour or emoji of its own (the boards show none).
 
 ## Not yet verified
