@@ -1,0 +1,443 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// What the Now card's controls do. `NowCardView()` fills it from the app; `NowCardView(card:)` (previews, tests) leaves
+/// every action empty.
+struct NowCardActions {
+    /// A tap on the whole card, or on its notice line (`NowCardState.target`, `NowCardNotice.target`).
+    var open: @MainActor (NowCardTarget) -> Void = { _ in }
+    /// Options, Stop and save, Try Again.
+    var perform: @MainActor (NowCardAction) -> Void = { _ in }
+    /// A "Save the last" pill: the same save the panel's button makes.
+    var save: @MainActor (SaveChoiceValue) -> Void = { _ in }
+    /// "Audio now syncs with iCloud": Turn Off (true) or OK (false).
+    var dismissAudioIntro: @MainActor (Bool) -> Void = { _ in }
+    /// The notice line accepts a tap (the Mac's update line waits while Sparkle cannot act).
+    var noticeEnabled = true
+    /// The audio intro's second line ("Your recordings' audio is uploading…"), as the old card had it.
+    var audioIntroDetail: String?
+
+    static var none: NowCardActions { NowCardActions() }
+}
+
+/// The Now card drawn from a resolved `NowCard` (board A2-Now-states; `home-timeline.md` "The Now card"): the main
+/// state on its tone, then the notice under a divider, or the notice alone on a white card. Nothing when the card is
+/// empty. Holds no rules: the wording, the state and what each control does come from `NowCard` and `NowCardActions`.
+struct NowCardContent: View {
+    let card: NowCard
+    var actions: NowCardActions = .none
+
+    var body: some View {
+        if !card.isEmpty {
+            NowCardShell(tone: tone) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let main = card.main {
+                        mainState(main)
+                    }
+                    if let notice = card.notice {
+                        if card.main != nil { NowCardDivider() }
+                        noticeLine(notice)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.NowCard.card)
+            .accessibilityValue(card.accessibilityValue ?? "")
+        }
+    }
+
+    private var tone: NowCardTone {
+        switch card.main {
+        case .recording?: .recording
+        case .keepGoing?, .listening?: .ink
+        case .alwaysOnPaused?: .grey
+        case .settingUp?, .setupFailed?, .importing?, nil: .white
+        }
+    }
+
+    private var label: String { card.accessibilityLabel ?? "" }
+    private var hint: String { card.main?.accessibilityHint ?? "" }
+
+    // MARK: Main states
+
+    @ViewBuilder private func mainState(_ main: NowCardState) -> some View {
+        switch main {
+        case .recording:
+            recordingRow(main)
+        case .keepGoing:
+            keepGoingRow
+        case .listening:
+            listeningRows(main)
+        case .alwaysOnPaused:
+            openButton(target: .alwaysOnPanel) {
+                HStack(spacing: 12) {
+                    NowCardMark(style: .grey)
+                    heading
+                }
+            }
+        case .settingUp:
+            settingUpRows(main)
+        case .setupFailed:
+            HStack(spacing: 12) {
+                Image(systemName: main.symbol ?? "exclamationmark.triangle")
+                    .modifier(NowText(iPhone: 20, mac: 15, weight: .semibold, style: .title3))
+                    .foregroundStyle(DS.Colour.warningText)
+                    .accessibilityHidden(true)
+                NowCardHeading(card.title ?? "", detail: card.detail, titleColour: DS.Colour.warningText)
+                    .accessibilityIdentifier(AX.NowCard.heading)
+                NowCardPillButton(main.actionTitle ?? NowCardCopy.tryAgain, id: AX.NowCard.tryAgain) {
+                    actions.perform(.tryAgain)
+                }
+                .fixedSize()
+                .accessibilityHint("Loads the speech models again")
+            }
+        case .importing:
+            HStack(spacing: 12) {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityHidden(true)
+                heading
+            }
+        }
+    }
+
+    private var heading: some View {
+        NowCardHeading(card.title ?? "", detail: card.detail)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(AX.NowCard.heading)
+    }
+
+    /// The red card: the mark, "Recording" over "Always-on is paused" (or the Mac's source), the elapsed time and a
+    /// chevron; the whole card opens the recording.
+    private func recordingRow(_ main: NowCardState) -> some View {
+        openButton(target: .recording) {
+            HStack(spacing: 12) {
+                NowCardMark(style: .white)
+                NowCardHeading(card.title ?? "", detail: card.detail)
+                    .accessibilityIdentifier(AX.NowCard.heading)
+                if let trailing = main.trailing {
+                    Text(trailing)
+                        .modifier(NowText(iPhone: 17, mac: 14, weight: .semibold, style: .headline))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.white)
+                        .fixedSize()
+                }
+                chevron(colour: Color.white)
+            }
+        }
+    }
+
+    /// Keep going: the mark and its two lines (a tap opens the panel), and "Stop and save".
+    private var keepGoingRow: some View {
+        HStack(spacing: 12) {
+            openButton(target: .alwaysOnPanel) {
+                HStack(spacing: 12) {
+                    NowCardMark(style: .prism)
+                    NowCardHeading(card.title ?? "", detail: card.detail)
+                        .accessibilityIdentifier(AX.NowCard.heading)
+                }
+            }
+            NowCardPillButton(NowCardCopy.stopAndSave, prominent: true, id: AX.NowCard.stopAndSave) {
+                actions.perform(.stopAndSave)
+            }
+            .fixedSize()
+            .disabled(!card.savesEnabled)
+            .accessibilityHint("Saves what Keep going kept as a recording, and keeps listening")
+        }
+    }
+
+    /// Listening: the mark, its two lines and the options button; under them "Save the last" and the pills.
+    private func listeningRows(_ main: NowCardState) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                NowCardMark(style: .prism)
+                heading
+                NowCardRoundButton(accessibilityLabel: NowCardCopy.options, id: AX.NowCard.options) {
+                    actions.perform(.options)
+                }
+                .accessibilityHint("Shows always-on listening")
+            }
+            let saves = main.saves
+            if !saves.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        saveTheLast
+                        savePills(saves)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        saveTheLast
+                        HStack(spacing: 8) { savePills(saves) }
+                    }
+                }
+                .disabled(!card.savesEnabled)
+            }
+        }
+    }
+
+    private var saveTheLast: some View {
+        Text(NowCardCopy.saveTheLast)
+            .modifier(NowText(iPhone: 13, mac: 12, weight: .regular, style: .footnote))
+            .foregroundStyle(tone.secondary)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func savePills(_ saves: [NowCardSave]) -> some View {
+        ForEach(saves) { save in
+            NowCardPillButton(save.title, fillsWidth: true, id: Self.saveID(save.slot)) {
+                actions.save(save.choice)
+            }
+            .accessibilityLabel(save.accessibilityLabel)
+            .accessibilityHint("Saves this sound as a recording")
+        }
+    }
+
+    static func saveID(_ slot: NowCardSave.Slot) -> String {
+        switch slot {
+        case .five: AX.NowCard.save5
+        case .fifteen: AX.NowCard.save15
+        case .all: AX.NowCard.saveAll
+        }
+    }
+
+    /// Setting up: the headline with the percent at the right, a 4 pt bar, and "You can record now…".
+    private func settingUpRows(_ main: NowCardState) -> some View {
+        let fraction = Swift.min(1, Swift.max(0, main.progress ?? 0))
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(card.title ?? "")
+                    .modifier(NowText(iPhone: 16, mac: 14, weight: .semibold, style: .callout))
+                    .foregroundStyle(DS.Colour.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let percent = main.trailing {
+                    Text(percent)
+                        .modifier(NowText(iPhone: 16, mac: 14, weight: .medium, style: .callout))
+                        .monospacedDigit()
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize()
+                }
+            }
+            Capsule(style: .continuous)
+                .fill(DS.Colour.divider)
+                .frame(height: 4)
+                .overlay(alignment: .leading) {
+                    GeometryReader { proxy in
+                        Capsule(style: .continuous)
+                            .fill(DS.Colour.accent)
+                            .frame(width: proxy.size.width * fraction)
+                    }
+                }
+            if let detail = card.detail {
+                Text(detail)
+                    .modifier(NowText(iPhone: 13, mac: 12, weight: .regular, style: .footnote))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([label, card.detail].compactMap { $0 }.joined(separator: ". "))
+        .accessibilityIdentifier(AX.NowCard.heading)
+    }
+
+    /// A plain button around part of the card that opens `target`; VoiceOver reads the card's sentence and hint.
+    private func openButton<Content: View>(target: NowCardTarget, @ViewBuilder content: () -> Content) -> some View {
+        let body = content()
+        return Button { actions.open(target) } label: {
+            body
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityHint(hint)
+        .accessibilityIdentifier(AX.NowCard.open)
+    }
+
+    private func chevron(colour: Color) -> some View {
+        Image(systemName: "chevron.right")
+            .modifier(NowText(iPhone: 15, mac: 12, weight: .semibold, style: .subheadline))
+            .foregroundStyle(colour)
+            .accessibilityHidden(true)
+    }
+
+    // MARK: The notice
+
+    @ViewBuilder private func noticeLine(_ notice: NowCardNotice) -> some View {
+        if notice.offersTurnOffAndOK {
+            audioIntroLine(notice)
+        } else {
+            Button {
+                if let target = notice.target { actions.open(target) }
+            } label: {
+                HStack(spacing: 10) {
+                    noticeSymbol(notice)
+                    Text(notice.title)
+                        .modifier(NowText(iPhone: 15, mac: 13, weight: .semibold, style: .subheadline))
+                        .foregroundStyle(tone.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if let link = notice.linkTitle {
+                        Text(link)
+                            .modifier(NowText(iPhone: 15, mac: 13, weight: .regular, style: .subheadline))
+                            .foregroundStyle(DS.Colour.accentText)
+                            .fixedSize()
+                    }
+                    chevron(colour: tone.secondary)
+                }
+                .frame(minHeight: Self.noticeHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!actions.noticeEnabled)
+            .accessibilityLabel(notice.accessibilityLabel)
+            .accessibilityHint(notice.accessibilityHint ?? "")
+            .accessibilityValue(notice.accessibilityValue)
+            .accessibilityIdentifier(AX.NowCard.notice)
+        }
+    }
+
+    /// "Audio now syncs with iCloud" with its upload line, then Turn Off and OK.
+    private func audioIntroLine(_ notice: NowCardNotice) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                noticeSymbol(notice)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(notice.title)
+                        .modifier(NowText(iPhone: 15, mac: 13, weight: .semibold, style: .subheadline))
+                        .foregroundStyle(tone.foreground)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                    if let detail = actions.audioIntroDetail {
+                        Text(detail)
+                            .modifier(NowText(iPhone: 13, mac: 12, weight: .regular, style: .footnote))
+                            .foregroundStyle(tone.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                NowCardPillButton(NowCardNotice.turnOffTitle, id: AX.NowCard.noticeTurnOff) {
+                    actions.dismissAudioIntro(true)
+                }
+                .fixedSize()
+                .accessibilityLabel(NowCardNotice.turnOffAccessibilityLabel)
+                NowCardPillButton(NowCardNotice.okTitle, prominent: true, id: AX.NowCard.noticeOK) {
+                    actions.dismissAudioIntro(false)
+                }
+                .fixedSize()
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(notice.accessibilityLabel)
+        .accessibilityValue(notice.accessibilityValue)
+        .accessibilityIdentifier(AX.NowCard.notice)
+    }
+
+    private func noticeSymbol(_ notice: NowCardNotice) -> some View {
+        Image(systemName: notice.symbol)
+            .modifier(NowText(iPhone: 18, mac: 14, weight: .semibold, style: .body))
+            .foregroundStyle(symbolColour(notice))
+            .frame(minWidth: 22)
+            .accessibilityHidden(true)
+    }
+
+    /// Amber for what needs the user (only on the iCloud lines), the accent for the update (a link), else the text's
+    /// colour. On the dark cards the adaptive colours resolve to their dark values (the shell draws in dark mode).
+    private func symbolColour(_ notice: NowCardNotice) -> Color {
+        switch notice {
+        case .iCloudDecision, .syncPaused: DS.Colour.warningText
+        case .updateAvailable: DS.Colour.accentText
+        case .audioSyncIntro, .macAudioNeedsOK, .shortcutsNeedPermission: tone.foreground
+        }
+    }
+
+    #if os(macOS)
+    private static let noticeHeight: CGFloat = 24
+    #else
+    private static let noticeHeight: CGFloat = 44
+    #endif
+}
+
+/// The card's leading mark (board A2-Now-states): six bars, each in its prism band on the ink cards, white on the red
+/// card, grey on the paused card. 34 × 28 (Mac 26 × 21). Decorative.
+struct NowCardMark: View {
+    enum Style { case prism, white, grey }
+    let style: Style
+
+    /// The board's bar heights in a 28 pt box (bars 3 wide, 2 apart).
+    static let heights: [CGFloat] = [6.1, 13.4, 26, 16.25, 22.75, 7.7]
+
+    #if os(macOS)
+    private static let scale: CGFloat = 0.75
+    #else
+    private static let scale: CGFloat = 1
+    #endif
+
+    var body: some View {
+        let s = Self.scale
+        HStack(alignment: .center, spacing: 2 * s) {
+            ForEach(Array(Self.heights.enumerated()), id: \.offset) { index, height in
+                RoundedRectangle(cornerRadius: 1.5 * s, style: .continuous)
+                    .fill(colour(index))
+                    .frame(width: 3 * s, height: height * s)
+            }
+        }
+        .frame(width: 34 * s, height: 28 * s)
+        .accessibilityHidden(true)
+    }
+
+    private func colour(_ index: Int) -> Color {
+        switch style {
+        case .prism:
+            let bands = RecordKeyGeometry.prismBandHex
+            return Color(hex: bands[index % bands.count])
+        case .white:
+            return Color.white
+        case .grey:
+            return DS.Colour.secondary
+        }
+    }
+}
+
+/// A fixed size on the Mac; on the iPhone a size that follows Dynamic Type next to `style` (as the kit's `NowFont`).
+struct NowText: ViewModifier {
+    let iPhone: CGFloat
+    let mac: CGFloat
+    let weight: Font.Weight
+    let style: Font.TextStyle
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.font(.system(size: mac, weight: weight))
+        #else
+        content.scaledFont(size: iPhone, weight: weight, relativeTo: style)
+        #endif
+    }
+}
+
+#Preview("Now card states") {
+    ScrollView {
+        VStack(spacing: 14) {
+            NowCardContent(card: NowCard(main: .listening(minutes: 48, saves: [
+                NowCardSave(choice: .last(5), slot: .five), NowCardSave(choice: .last(15), slot: .fifteen),
+                NowCardSave(choice: .all(48), slot: .all),
+            ]), notice: .iCloudDecision, platform: .iPhone))
+            NowCardContent(card: NowCard(main: .keepGoing(keptSeconds: 72 * 60), platform: .iPhone))
+            NowCardContent(card: NowCard(main: .recording(elapsed: 724, alwaysOnPaused: true, paused: false,
+                                                          sources: .microphone), platform: .iPhone))
+            NowCardContent(card: NowCard(main: .settingUp(progress: 0.6), platform: .iPhone))
+            NowCardContent(card: NowCard(main: .alwaysOnPaused(reason: "Paused · Low Power Mode"), platform: .iPhone))
+            NowCardContent(card: NowCard(main: .setupFailed(detail: "The speech models couldn't load. Try again."),
+                                         platform: .iPhone))
+            NowCardContent(card: NowCard(notice: .audioSyncIntro, platform: .iPhone),
+                           actions: NowCardActions(audioIntroDetail: "3 recordings, 42 MB, upload on Wi-Fi."))
+        }
+        .padding(16)
+    }
+    .screenBackground()
+}

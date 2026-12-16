@@ -25,11 +25,13 @@ extension AlwaysOnController {
     }
 }
 
-/// Always-on's panel (design §11): the status, the save buttons for the buffer as it is now ("Last 5 min", "Last 15
-/// min", "Last hour", "All 7 min"), a field for any other number of minutes ("Last [ 10 ] min", Save; at most what the
-/// buffer holds), the Keep going switch with its footnote, the iPhone's note on recordings saved in the background,
-/// and Turn Off Always-On. An iPhone sheet with a medium detent (from the Library's pill) and a Mac
-/// popover (from the sidebar chip).
+/// Always-on's panel (design §11; restyled to board R-iPhone-AlwaysOn in tranche 2.2, `home-timeline.md` "The always-on
+/// panel"): the title and Close, the status, three equal save buttons for the buffer as it is now ("Last 5 min", "Last
+/// 15 min", "All 48 min"; "Last hour" too when offered), one list card with the field for any other number of minutes
+/// ("Last [ 10 ] min", Save; at most what the buffer holds) and the Keep going switch, its footnote, the iPhone's note
+/// on recordings saved in the background, and a card with Turn Off Always-On in red. An iPhone sheet with a medium
+/// detent (from the Now card, or the old Library's pill) and a Mac popover (from the Now card, or the old sidebar chip).
+/// Only the layout changed in 2.2: the wording, the behaviour and every test id are as before.
 ///
 /// The buttons and the Keep going switch are disabled while a save runs, and the status's second line reads "Saving…".
 /// A save's toast shows inside the panel, where the user acted, at its bottom edge (clear of Close); Open (`onOpen`)
@@ -58,17 +60,22 @@ struct AlwaysOnPanel: View {
                 header
                 statusLine(alwaysOn)
                 if let footnote = alwaysOn.unavailableFootnote(whileOff: false) {
-                    note(footnote, id: AX.AlwaysOn.panelUnavailable)
+                    ListFootnote(footnote, id: AX.AlwaysOn.panelUnavailable)
+                        .padding(.top, 8)
                 }
-                saveSection(alwaysOn)
-                keepGoingSection(alwaysOn)
+                saveButtons(alwaysOn)
+                controlsCard(alwaysOn)
+                ListFootnote(AlwaysOnCopy.keepGoingFootnote(since: alwaysOn.keepGoingFrom),
+                             id: AX.AlwaysOn.keepGoingFootnote)
+                    .padding(.top, 8)
                 if let footnote = AlwaysOnCopy.backgroundProcessingFootnote(platform: alwaysOn.platform) {
-                    note(footnote, id: AX.AlwaysOn.backgroundFootnote).padding(.top, 10)
+                    ListFootnote(footnote, id: AX.AlwaysOn.backgroundFootnote)
+                        .padding(.top, 8)
                 }
-                turnOffButton(alwaysOn)
+                turnOffCard(alwaysOn)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 20)
+            .padding(.horizontal, Self.inset)
+            .padding(.top, Self.inset)
             .padding(.bottom, 16)
         }
         .scrollBounceBehavior(.basedOnSize)
@@ -89,6 +96,10 @@ struct AlwaysOnPanel: View {
             if focused { detent = .large }
         }
         .presentationDragIndicator(.visible)
+        #if os(iOS)
+        // The board's light ground, so the white list cards read on it (R-iPhone-AlwaysOn: #F7F8FA; the kit's ground).
+        .presentationBackground(DS.Colour.ground)
+        #endif
         #if os(macOS)
         .frame(width: 340)
         .frame(minHeight: 300, maxHeight: 520)
@@ -97,8 +108,27 @@ struct AlwaysOnPanel: View {
         .accessibilityIdentifier(AX.AlwaysOn.panel)
     }
 
+    // MARK: Sizes (board R-iPhone-AlwaysOn; the Mac's popover is smaller and fixed)
+
+    #if os(macOS)
+    private static let inset: CGFloat = 16
+    private static let saveHeight: CGFloat = 30
+    private static let saveRadius: CGFloat = 8
+    private static let rowHeight: CGFloat = 36
+    private static let fieldHeight: CGFloat = 24
+    private static let closeSize: CGFloat = 24
+    #else
+    private static let inset: CGFloat = 20
+    private static let saveHeight: CGFloat = 48
+    private static let saveRadius: CGFloat = 16
+    private static let rowHeight: CGFloat = 52
+    private static let fieldHeight: CGFloat = 36
+    private static let closeSize: CGFloat = 32
+    #endif
+
     // MARK: Parts
 
+    /// "Always-on" (22 bold) and, on the iPhone, a 32 pt round Close in 7 % ink (a 44 pt target).
     private var header: some View {
         HStack(alignment: .center) {
             Text(AlwaysOnCopy.panelTitle)
@@ -107,12 +137,23 @@ struct AlwaysOnPanel: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             #if os(iOS)
-            GlassCircleButton(systemImage: "xmark", accessibilityLabel: "Close") { dismiss() }
-                .accessibilityIdentifier(AX.AlwaysOn.panelClose)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(width: Self.closeSize, height: Self.closeSize)
+                    .background(Circle().fill(DS.Colour.neutralFill))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close")
+            .accessibilityIdentifier(AX.AlwaysOn.panelClose)
             #endif
         }
     }
 
+    /// The status glyph and "Listening · last 48 min" (15 pt), with "Saving…" or the Mac's note under it.
     private func statusLine(_ alwaysOn: AlwaysOnController) -> some View {
         let line = alwaysOn.statusText
         return VStack(alignment: .leading, spacing: 2) {
@@ -121,7 +162,7 @@ struct AlwaysOnPanel: View {
                     .font(.system(size: 15, weight: .semibold))
                     .accessibilityHidden(true)
                 Text(line)
-                    .font(.callout.weight(.semibold))
+                    .font(DS.Typo.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(DS.Colour.ink)
@@ -132,14 +173,16 @@ struct AlwaysOnPanel: View {
                     .padding(.leading, 23)
             }
         }
-        .padding(.top, 10)
+        .padding(.top, 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([line, alwaysOn.statusNote].compactMap { $0 }.joined(separator: ". "))
         .accessibilityValue(line)
         .accessibilityIdentifier(AX.AlwaysOn.panelStatus)
     }
 
-    @ViewBuilder private func saveSection(_ alwaysOn: AlwaysOnController) -> some View {
+    /// The save buttons, equal widths in one row (two rows of two when four don't fit), accent-tinted (board:
+    /// 10 % accent, the accent's text colour, 15 pt semibold, 48 high, radius 16). Nothing to save says so instead.
+    @ViewBuilder private func saveButtons(_ alwaysOn: AlwaysOnController) -> some View {
         let choices = alwaysOn.saveChoiceValues
         // A stopped microphone (denied, missing, a session that cannot mix) leaves this copy's buffer on disk, still
         // pruned, so what it holds stays savable; only another copy's buffer, or none in this build, offers nothing.
@@ -152,23 +195,56 @@ struct AlwaysOnPanel: View {
                 .padding(.top, 18)
                 .accessibilityIdentifier(AX.AlwaysOn.nothingToSave)
         } else {
-            HStack(spacing: 8) {
-                ForEach(choices, id: \.self) { choice in
-                    GlassCapsuleButton(AlwaysOnCopy.saveButton(choice), height: 44) {
-                        Task { await env.alwaysOn.save(choice) }
-                    }
-                    .glassCapsuleCompact()
-                    .accessibilityHint("Saves this sound as a recording")
-                    .accessibilityIdentifier(AX.AlwaysOn.save(minutes: choice.minutes, all: choice.all))
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { saveButtonList(choices) }
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    saveButtonList(choices)
                 }
             }
-            .glassCapsuleFullWidth()
             .disabled(alwaysOn.isSaving || isTurningOff)
             .padding(.top, 16)
-            if CustomSave.isOffered(choices) {
+        }
+    }
+
+    @ViewBuilder private func saveButtonList(_ choices: [SaveChoiceValue]) -> some View {
+        ForEach(choices, id: \.self) { choice in
+            Button {
+                Task { await env.alwaysOn.save(choice) }
+            } label: {
+                Text(AlwaysOnCopy.saveButton(choice))
+                    .font(Self.saveFont)
+                    .foregroundStyle(DS.Colour.accentText)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: Self.saveHeight)
+                    .background(RoundedRectangle(cornerRadius: Self.saveRadius, style: .continuous)
+                        .fill(DS.Colour.accentFill))
+                    .contentShape(RoundedRectangle(cornerRadius: Self.saveRadius, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Saves this sound as a recording")
+            .accessibilityIdentifier(AX.AlwaysOn.save(minutes: choice.minutes, all: choice.all))
+        }
+    }
+
+    #if os(macOS)
+    private static let saveFont = Font.system(size: 13, weight: .semibold)
+    #else
+    private static let saveFont = DS.Typo.subheadline.weight(.semibold)
+    #endif
+
+    /// One white list card: "Last [ 10 ] min" with Save (when a custom number is offered), then the Keep going switch.
+    private func controlsCard(_ alwaysOn: AlwaysOnController) -> some View {
+        let choices = alwaysOn.saveChoiceValues
+        let offersCustom = alwaysOn.status.allowsSaving && CustomSave.isOffered(choices)
+        return ListCard {
+            if offersCustom {
                 customSaveRow(alwaysOn, choices: choices)
             }
+            keepGoingRow(alwaysOn)
         }
+        .padding(.top, 12)
     }
 
     /// "Last [ 10 ] min" and Save: any number of minutes up to what the buffer holds. Save is enabled only for a
@@ -181,7 +257,7 @@ struct AlwaysOnPanel: View {
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(AlwaysOnCopy.customSavePrefix)
-                    .font(DS.Typo.subheadline)
+                    .font(DS.Typo.rowTitle)
                     .foregroundStyle(DS.Colour.ink)
                     .accessibilityHidden(true)
                 TextField(AlwaysOnCopy.customSavePrompt, text: $customMinutes)
@@ -193,79 +269,93 @@ struct AlwaysOnPanel: View {
                     .foregroundStyle(DS.Colour.ink)
                     .focused($customFocused)
                     .onSubmit { saveCustom() }
-                    .frame(width: 56)
+                    .frame(width: 56, height: Self.fieldHeight)
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(DS.Colour.sharedOutline, lineWidth: 1))
                     .frame(minHeight: 44)
-                    .background(DS.Colour.fieldFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DS.Colour.divider))
+                    .contentShape(Rectangle())
                     .disabled(busy)
                     .accessibilityLabel(AlwaysOnCopy.customSaveFieldLabel)
                     .accessibilityIdentifier(AX.AlwaysOn.customMinutes)
                 Text(AlwaysOnCopy.customSaveUnit)
-                    .font(DS.Typo.subheadline)
+                    .font(DS.Typo.rowTitle)
                     .foregroundStyle(DS.Colour.ink)
                     .accessibilityHidden(true)
                 Spacer(minLength: 8)
-                GlassCapsuleButton(AlwaysOnCopy.customSaveButton, height: 44) { saveCustom() }
-                    .glassCapsuleCompact()
-                    .disabled(!canSave)
-                    .accessibilityHint("Saves that many minutes as a recording")
-                    .accessibilityIdentifier(AX.AlwaysOn.saveCustom)
+                Button { saveCustom() } label: {
+                    Text(AlwaysOnCopy.customSaveButton)
+                        .font(Self.saveFont)
+                        .foregroundStyle(DS.Colour.onAccent)
+                        .padding(.horizontal, 16)
+                        .frame(height: Self.fieldHeight)
+                        .background(Capsule(style: .continuous).fill(DS.Colour.accent))
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSave)
+                .opacity(canSave ? 1 : 0.4)
+                .accessibilityHint("Saves that many minutes as a recording")
+                .accessibilityIdentifier(AX.AlwaysOn.saveCustom)
             }
+            .frame(minHeight: Self.rowHeight)
             if let hint = AlwaysOnCopy.customSaveHint(entry) {
-                note(hint, id: AX.AlwaysOn.customHint)
+                Text(hint)
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.bottom, 10)
+                    .accessibilityIdentifier(AX.AlwaysOn.customHint)
             }
         }
-        .padding(.top, 10)
         .onChange(of: customMinutes) { _, typed in
             let clean = CustomSave.sanitised(typed)
             if clean != typed { customMinutes = clean }
         }
     }
 
-    private func keepGoingSection(_ alwaysOn: AlwaysOnController) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsCard {
-                ToggleRow(systemImage: "infinity", tint: .accent, title: AlwaysOnCopy.keepGoingTitle,
-                          isOn: Binding(get: { alwaysOn.keepGoingFrom != nil },
-                                        set: { on in Task { await env.alwaysOn.setKeepGoing(on) } }),
-                          // Off always works where the buffer is this copy's (that saves what it kept), as in the
-                          // menu bar; on only where always-on can run.
-                          isEnabled: !alwaysOn.isSaving && !isTurningOff && alwaysOn.status.allowsSaving
-                              && (alwaysOn.keepGoingFrom != nil || !alwaysOn.status.isUnavailable))
-                    .accessibilityIdentifier(AX.AlwaysOn.keepGoing)
+    /// "Keep going" and its switch (board: 52 high, the switch at the trailing edge).
+    private func keepGoingRow(_ alwaysOn: AlwaysOnController) -> some View {
+        // Off always works where the buffer is this copy's (that saves what it kept), as in the menu bar; on only where
+        // always-on can run.
+        let enabled = !alwaysOn.isSaving && !isTurningOff && alwaysOn.status.allowsSaving
+            && (alwaysOn.keepGoingFrom != nil || !alwaysOn.status.isUnavailable)
+        return Toggle(isOn: Binding(get: { alwaysOn.keepGoingFrom != nil },
+                                    set: { on in Task { await env.alwaysOn.setKeepGoing(on) } })) {
+            Text(AlwaysOnCopy.keepGoingTitle)
+                .font(DS.Typo.rowTitle)
+                .foregroundStyle(DS.Colour.ink)
+                #if os(macOS)
+                // The Mac's switch sits right beside its label; push it to the trailing edge as on iOS.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #endif
+        }
+        .toggleStyle(.switch)
+        .tint(DS.Colour.accent)
+        .frame(minHeight: Self.rowHeight)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.5)
+        .accessibilityIdentifier(AX.AlwaysOn.keepGoing)
+    }
+
+    /// A card of its own with "Turn Off Always-On" in red, at the leading edge.
+    private func turnOffCard(_ alwaysOn: AlwaysOnController) -> some View {
+        ListCard {
+            Button(role: .destructive) {
+                turnOff()
+            } label: {
+                Text(AlwaysOnCopy.turnOff)
+                    .font(DS.Typo.rowTitle)
+                    .foregroundStyle(DS.Colour.destructive)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(minHeight: Self.rowHeight)
+                    .contentShape(Rectangle())
             }
-            note(AlwaysOnCopy.keepGoingFootnote(since: alwaysOn.keepGoingFrom), id: AX.AlwaysOn.keepGoingFootnote)
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
+            .buttonStyle(.plain)
+            .disabled(alwaysOn.isSaving || isTurningOff || !alwaysOn.mayChangeSetting)
+            .accessibilityIdentifier(AX.AlwaysOn.turnOff)
         }
         .padding(.top, 18)
-    }
-
-    private func turnOffButton(_ alwaysOn: AlwaysOnController) -> some View {
-        Button(role: .destructive) {
-            turnOff()
-        } label: {
-            Text(AlwaysOnCopy.turnOff)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(DS.Colour.destructive)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(alwaysOn.isSaving || isTurningOff || !alwaysOn.mayChangeSetting)
-        .padding(.top, 14)
-        .accessibilityIdentifier(AX.AlwaysOn.turnOff)
-    }
-
-    private func note(_ text: String, id: String) -> some View {
-        Text(text)
-            .font(DS.Typo.meta)
-            .lineSpacing(2)
-            .foregroundStyle(DS.Colour.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.top, 6)
-            .accessibilityIdentifier(id)
     }
 
     // MARK: Actions
