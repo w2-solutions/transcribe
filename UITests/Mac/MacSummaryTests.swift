@@ -31,16 +31,38 @@ final class MacSummaryTests: FlowTestCase {
         return app
     }
 
-    /// Collapsed with the provenance line, then expanded with Show More (the redesign of 2026-12-11): the lists, the
-    /// owner and "Check important details…"; Show Less collapses it.
+    /// Under the new home (the redesign of 2026-12-16) a card at least 600 pt wide opens expanded, as the Mac board
+    /// draws it (`SummaryCardLayout.startsExpanded`, decided once at the first width): the lists, the owner and
+    /// "Check important details…"; Show Less collapses it and Show More opens it again. A narrower card opens
+    /// collapsed with the provenance line, as before (the redesign of 2026-12-11), and Show More expands it.
     @MainActor func testSummaryExpandsWithShowMore() {
         let app = launch(card: 2)
-        app.waitFor(AX.Transcript.Summary.section, timeout: 15)
+        let section = app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         let toggle = app.waitFor(AX.Transcript.Summary.toggle)
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your other Mac.")
+
+        if section.frame.width >= 600 {
+            // Wide: open from the start.
+            Wait.value(toggle, equals: "Expanded")
+            Wait.label(toggle, equals: "Show Less")
+            app.waitFor(AX.Transcript.Summary.point(2))
+            Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(0)), contains: "Try a longer recording — Karan")
+            app.scrollTo(AX.Transcript.Summary.checkDetails)
+            app.scrollTo(AX.Transcript.Summary.toggle, up: false).click()
+            Wait.value(toggle, equals: "Collapsed")
+            Wait.label(toggle, equals: "Show More")
+            app.waitForGone(AX.Transcript.Summary.point(0))
+            XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder")
+            app.scrollTo(AX.Transcript.Summary.toggle, up: true).click()
+            Wait.value(toggle, equals: "Expanded")
+            app.waitFor(AX.Transcript.Summary.point(2))
+            return
+        }
+
+        // Narrow: collapsed until Show More.
         Wait.value(toggle, equals: "Collapsed")
         Wait.label(toggle, equals: "Show More")
-        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your other Mac.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
         toggle.click()
         Wait.value(toggle, equals: "Expanded")
@@ -60,7 +82,8 @@ final class MacSummaryTests: FlowTestCase {
         app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         app.chooseFromPlainMenu(AX.Transcript.Summary.madeOn, item: "Apple's model", id: AX.Transcript.Summary.model(0))
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
+        Wait.until(app.waitFor(AX.Transcript.title), "label == %@", "Conversation summary", timeout: 30,
+                   "The automatic title follows the new summary")
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
         Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this Mac.")
     }
@@ -92,7 +115,8 @@ final class MacSummaryTests: FlowTestCase {
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         app.chooseFromPlainMenu(AX.Transcript.moreButton, item: "Summarise Again", id: AX.Transcript.Menu.summariseAgain)
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Conversation summary", timeout: 30)
+        Wait.until(app.waitFor(AX.Transcript.title), "label == %@", "Conversation summary", timeout: 30,
+                   "The automatic title follows the new summary")
         Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this Mac.")
     }
 

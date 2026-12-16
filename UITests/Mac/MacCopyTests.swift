@@ -2,7 +2,8 @@ import AppKit
 import XCTest
 
 /// Copying a transcript on the Mac (redesign §0 "Copy settings", §4.11, §5.1): the Copy control at the top right of
-/// the transcript, its menu, ⇧⌘C and ⌥⇧⌘C, and the list row's Copy Transcript all go through one path. A manual copy
+/// the transcript's pane (its header row on the home of 2026-12-16), its menu, ⇧⌘C and ⌥⇧⌘C, and the timeline row's
+/// Copy Transcript all go through one path. A manual copy
 /// never reads a setting: always speakers and times ("Liam · 0:01"), or the words only from "Copy Text Only" and
 /// ⌥⇧⌘C; only Hide Filler Words applies. Recording B (`library`, route `transcript:1`, 0:24): Liam 0:00.5, Karan
 /// 0:06.95, Liam 0:14.7, Karan 0:19.75.
@@ -99,7 +100,7 @@ final class MacCopyTests: FlowTestCase {
         let app = launchB()
         let marker = markPasteboard()
         let copy = app.primaryActionButton(AX.Transcript.copyButton)
-        XCTAssertTrue(copy.isHittable, "Copy is in the toolbar, on screen")
+        XCTAssertTrue(copy.isHittable, "Copy is in the pane's header, on screen")
         copy.click()
         assertToast(app, "Copied with speakers and times")
         assertWithSpeakersAndTimes(copied(replacing: marker))
@@ -119,12 +120,16 @@ final class MacCopyTests: FlowTestCase {
         let export = app.menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@",
                                                         AX.Transcript.CopyMenu.export, "Export…")).firstMatch
         XCTAssertTrue(export.waitForExistence(timeout: 5), "The Copy menu offers Export…")
-        XCTAssertFalse(app.menuItems["Share…"].exists, "On the Mac, Share is its own toolbar item, not in the Copy menu")
+        XCTAssertFalse(app.menuItems["Share…"].exists, "On the Mac, Share is its own menu, not in the Copy menu")
         app.chooseMenuItem("Copy with Speakers and Times", id: AX.Transcript.CopyMenu.withSpeakers)
         assertWithSpeakersAndTimes(copied(replacing: marker))
 
-        // Share is a toolbar item of its own beside ⋯ and Copy.
-        app.waitFor(AX.Transcript.Menu.shareText)
+        // Share is a menu of its own beside Copy and ⋯ (Share…, Export…).
+        app.waitFor(AX.Transcript.shareMenu).click()
+        let share = app.menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@",
+                                                       AX.Transcript.Menu.shareText, "Share…")).firstMatch
+        XCTAssertTrue(share.waitForExistence(timeout: 5), "The Share menu offers Share…")
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     // MARK: Menu commands
@@ -178,17 +183,17 @@ final class MacCopyTests: FlowTestCase {
         XCTAssertTrue(text.contains("Karan · 0:07\nYes, testing the transcription app."), "No “Uh”: \(text)")
     }
 
-    // MARK: From the list
+    // MARK: From the timeline
 
     /// The row menu's Copy Transcript, with no transcript open: the same text, and the toast on the main window.
     @MainActor func testRowCopyTranscript() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Mac.detailEmpty)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        app.waitFor(AX.MacHome.detailEmpty)
         let marker = markPasteboard()
-        app.contextMenu(on: app.waitFor(AX.Library.card(1)), choose: ["Copy Transcript"])
+        app.contextMenu(on: app.waitFor(AX.Home.rowTitle(1), timeout: 20), choose: ["Copy Transcript"])
         assertToast(app, "Copied with speakers and times")
         assertWithSpeakersAndTimes(copied(replacing: marker))
-        XCTAssertTrue(app.element(AX.Mac.detailEmpty).exists, "Copying from a row opens nothing")
+        XCTAssertTrue(app.element(AX.MacHome.detailEmpty).exists, "Copying from a row opens nothing")
     }
 }
