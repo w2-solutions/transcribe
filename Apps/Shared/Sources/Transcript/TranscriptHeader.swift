@@ -21,8 +21,7 @@ struct TranscriptSpeakersLine: View {
                 HStack(spacing: 4) {
                     if let onTap {
                         Button { onTap(speaker) } label: {
-                            SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: Self.chipStyle(speaker),
-                                        size: .compact)
+                            Self.chip(speaker)
                                 .phoneHitHeight(drawn: 26)
                         }
                         .buttonStyle(.plain)
@@ -35,8 +34,7 @@ struct TranscriptSpeakersLine: View {
                         .accessibilityHint(Self.chipHint(speaker))
                         .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
                     } else {
-                        SpeakerChip(name: speaker.chipName, slot: speaker.slot, style: Self.chipStyle(speaker),
-                                    size: .compact)
+                        Self.chip(speaker)
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel(Self.chipLabel(speaker))
                             .accessibilityIdentifier(AX.Transcript.speaker(speaker.ordinal))
@@ -70,6 +68,17 @@ struct TranscriptSpeakersLine: View {
         .pickerStyle(.menu)
     }
 
+    /// A speaker's chip. A discarded voice (Discard Voice…, `people.md`) is a plain grey pill, never the dashed "not
+    /// named yet" look (`TranscriptChips.kind`).
+    @ViewBuilder
+    static func chip(_ s: TranscriptSpeaker) -> some View {
+        if TranscriptChips.kind(s) == .discarded {
+            TranscriptChipPill(chip: TranscriptChips.chip(s))
+        } else {
+            SpeakerChip(name: s.chipName, slot: s.slot, style: chipStyle(s), size: .compact)
+        }
+    }
+
     static func chipStyle(_ s: TranscriptSpeaker) -> SpeakerChip.Style {
         switch s.chipStyle {
         case .unnamed: .unnamed
@@ -84,6 +93,7 @@ struct TranscriptSpeakersLine: View {
     }
 
     static func chipHint(_ s: TranscriptSpeaker) -> String {
+        if TranscriptChips.kind(s) == .discarded { return "Discarded. Name this voice to keep it." }
         switch s.chipStyle {
         case .unnamed: "Not named yet. Name this speaker."
         case .suggested: "Confirm or change who this is"

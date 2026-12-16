@@ -1,0 +1,168 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// The new header's people chips (`transcript-redesign.md` "Header", new home only): one pill per speaker in order of
+/// first speaking, each with its menu (`TranscriptChips.menu`); a suggestion is a plain button that opens the Name
+/// sheet. The rules are `TranscriptChips` (kit); this view only draws them and hands the chosen action back.
+struct TranscriptPeopleChips: View {
+    let chips: [TranscriptChip]
+    let onAction: (TranscriptChip, TranscriptChip.Action) -> Void
+
+    var body: some View {
+        FlowLayout(spacing: 6, lineSpacing: 6) {
+            ForEach(Array(chips.enumerated()), id: \.element.id) { i, chip in
+                chipView(chip, index: i)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Speakers")
+        .accessibilityIdentifier(AX.Transcript.speakers)
+    }
+
+    @ViewBuilder
+    private func chipView(_ chip: TranscriptChip, index i: Int) -> some View {
+        if let tap = chip.tapAction {
+            Button { onAction(chip, tap) } label: {
+                TranscriptChipPill(chip: chip).phoneHitHeight(drawn: TranscriptChipPill.height)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(chip.accessibilityLabel)
+            .accessibilityValue(chip.accessibilityValue)
+            .accessibilityHint("Confirm or change who this is")
+            .accessibilityIdentifier(AX.Transcript.chip(i))
+        } else {
+            Menu {
+                ForEach(chip.menu) { item in
+                    Button(role: item.isDestructive ? .destructive : nil) {
+                        onAction(chip, item.action)
+                    } label: {
+                        Label(CopyControl.title(item.title, mac: item.macTitle), systemImage: Self.symbol(item.action))
+                    }
+                    .accessibilityIdentifier(AX.Transcript.chipMenu(i, item.slug))
+                }
+            } label: {
+                TranscriptChipPill(chip: chip).phoneHitHeight(drawn: TranscriptChipPill.height)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(chip.accessibilityLabel)
+            .accessibilityValue(chip.accessibilityValue)
+            .accessibilityIdentifier(AX.Transcript.chip(i))
+        }
+    }
+
+    static func symbol(_ action: TranscriptChip.Action) -> String {
+        switch action {
+        case .name: "person.crop.circle.badge.plus"
+        case .rename: "pencil"
+        case .notThisPerson: "person.crop.circle.badge.xmark"
+        case .playTurns: "play"
+        case .open: "person.crop.circle"
+        case .discard: "xmark.bin"
+        }
+    }
+}
+
+/// One speaker pill (`transcript-redesign.md` "Header"): a person filled in their tint with their colour's dark shade
+/// (auto-labelled adds a small checkmark), an unnamed voice and a suggestion dashed in the slot colour, a discarded
+/// voice plain grey (never the dashed "needs a name" look). 30 high (Mac 26), fully round, 14 pt semibold.
+struct TranscriptChipPill: View {
+    let chip: TranscriptChip
+
+    static var height: CGFloat {
+        #if os(macOS)
+        26
+        #else
+        30
+        #endif
+    }
+
+    private var palette: SpeakerColour { SpeakerPalette.colour(slot: chip.slot) }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if chip.kind != .discarded {
+                SpeakerDot(slot: chip.slot, diameter: 7)
+            }
+            Text(chip.title)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .foregroundStyle(textColour)
+            if chip.kind == .autoLabelled {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(DS.Colour.secondary)
+            }
+            if chip.heardThroughMacAudio {
+                Image(systemName: RecordingSourceCopy.heardThroughMacAudioSymbol)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.Colour.secondary)
+            }
+        }
+        .scaledFont(size: 14, weight: .semibold, relativeTo: .subheadline)
+        .padding(.leading, chip.kind == .discarded ? 12 : 10)
+        .padding(.trailing, 12)
+        .frame(minHeight: Self.height)
+        .background { capsule }
+        .fixedSize(horizontal: false, vertical: true)
+        .contentShape(Capsule(style: .continuous))
+    }
+
+    private var textColour: Color {
+        switch chip.kind {
+        case .named, .autoLabelled, .suggested: palette.text
+        case .unnamed, .discarded: DS.Colour.secondary
+        }
+    }
+
+    @ViewBuilder private var capsule: some View {
+        let dash = StrokeStyle(lineWidth: 1, dash: [3, 2])
+        switch chip.kind {
+        case .named, .autoLabelled: Capsule(style: .continuous).fill(palette.fill)
+        case .suggested: Capsule(style: .continuous).strokeBorder(palette.dot, style: dash)
+        case .unnamed: Capsule(style: .continuous).strokeBorder(palette.dot.opacity(0.6), style: dash)
+        case .discarded: Capsule(style: .continuous).fill(DS.Colour.neutralFill)
+        }
+    }
+}
+
+/// "Playing Karan’s turns ×": shown above the player while only one speaker's turns play (Play Karan's turns). The ×
+/// stops filtering; playback goes on.
+struct TranscriptPlayFilterBar: View {
+    let name: String
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(DS.Colour.accentText)
+            Text(TranscriptSpeakerPlayback.playingLine(name))
+                .font(DS.Typo.callout14)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(1)
+            Button(action: onClear) {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(width: 24, height: 24)
+                    .phoneHitHeight(drawn: 24)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play every speaker")
+            .accessibilityIdentifier(AX.Transcript.playFilterClear)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 4)
+        .glassEffect(.regular, in: Capsule(style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(TranscriptSpeakerPlayback.playingLine(name))
+        .accessibilityValue(name)
+        .accessibilityIdentifier(AX.Transcript.playFilter)
+    }
+}
