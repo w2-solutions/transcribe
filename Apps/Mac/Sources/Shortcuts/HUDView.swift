@@ -45,7 +45,9 @@ struct HUDView: View {
         switch tone {
         case .neutral: DS.Colour.ink
         case .accent: DS.Colour.accent
-        case .record, .problem: DS.Colour.record
+        case .record: DS.Colour.record
+        // Amber is for warnings; record red is for recording only (tranche 3c's colour rule).
+        case .problem: DS.Colour.warning
         }
     }
 
