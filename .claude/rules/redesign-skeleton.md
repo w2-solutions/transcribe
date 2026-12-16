@@ -107,3 +107,21 @@ seed writes about 2.7 h of synthetic audio (about 300 MB) each time it is applie
   together) is wired in tranche 2 (TODO(tranche 2)).
 - `TabShell`'s per-tab navigation (each tab keeping its own path) is tranche 2.1's.
 - Contacts test ids (`AX+Contacts`) come with release 2 (tranche 4).
+
+## Gate G3 (2026-12-16, after the swap; fake engine, iPhone simulator)
+
+First build after the swap: two compile fixes (`TabShell.showsBar`'s return, a misplaced `@ViewBuilder` in `PersonView`); the iPhone app, the Mac app and both UI test targets build. `make test-fast` 4,441 tests pass after two test fixes (`SpaceFilingStoreTests` expected a named, discarded speaker to count as discarded; `MigrationV11Tests` picked a fetch's `.first` speaker, sometimes a named one). App fixes found by the UI tests and screenshots:
+
+- `TabShell`: a tab not shown is `hidden()` (with `accessibilityHidden` alone its rows stayed in the tree and every id on two tabs matched twice); every tab screen gets `safeAreaPadding(.bottom, 88)` for the bar, since its `safeAreaInset` never reached content inside a `NavigationStack` (the last rows of lists and Search's field sat behind the bar; a tap on the field started a recording). A tab now keeps its path but not its scroll position.
+- Home: the swipe's Delete had `role: .destructive`, which makes a List remove the row before the confirmation; the real delete then ended the app (UICollectionView "attempt to delete item 1 from section 1"). The Now card, setup card and empty state are now one always-present row.
+- Chat: the iPhone's `chat.sheet` container folded with `chat.panel` into one element with the outer id (19 chat tests waited for `chat.panel`); only `chat.panel` remains.
+- Share sheet rows keep their disabled state (an `accessibilityElement(children: .ignore)` over the Button lost it). Settings' Sharing step counts people who get a recording (`peopleSharedWithCount`), not everyone added.
+- Seen and not fixed: the `TagPicker`'s swipe Delete… also has `role: .destructive` before a confirmation (the same pattern as home's, untested here); alert buttons with an id show twice in XCUITest (tests take `firstMatch`).
+
+iPhone UI suite (258 tests, 3 workers): 54 failed on the first run; after three fix rounds (each rerunning only what failed) 5 still fail, none looked into to the end:
+- `SummaryFlowTests.testSummaryCollapsedThenExpanded`: Show more stays Collapsed under XCUITest's tap (an axe tap at its centre expands it); possibly the overview's own tap gesture overlapping the button.
+- `SummaryFlowTests.testSummariseAgainWithFromTheProvenanceLine`: the provenance menu's `transcript.summary.model.0` never appears.
+- `PeopleRedesignTests.testSwipeToDiscardThenUndo`: no `people.discardUndo` after the swipe's Discard.
+- `SyncSettingsFlowTests.testAudioIntroTurnOff`: the Now card shows no audio-sync notice with `remoteLibraryWithAudio` and `TRANSCRIBE_SYNC_AUDIO=intro` (the rows arrive; `introPending` waits for audio left to move, which may already be done).
+- `SharedWithMeFlowTests.testWithdrawalOffScreenSaysNothing`: a timing race of the test, not the app: the withdrawal comes 8 s after the copies are listed, and walking the lazy list now takes longer than that.
+The Mac UI tests were built, not run.
