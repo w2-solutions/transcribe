@@ -32,6 +32,18 @@ struct MacRootView: View {
     @State private var pendingExport: TranscriptExport?
 
     private struct MacAlert: Identifiable { let id = UUID(); let title: String; let message: String }
+    /// The redesign's Spaces screens, which the Mac shows as sheets (`spaces.md` "The screens as built").
+    private enum SpacesSheet: Identifiable, Equatable {
+        case manage
+        case space(UUID)
+        var id: String {
+            switch self {
+            case .manage: "manage"
+            case .space(let id): id.uuidString
+            }
+        }
+    }
+    @State private var spacesSheet: SpacesSheet?
 
     /// The window's content: the redesign's home, or the three columns. A property of its own, so `body`'s long
     /// modifier chain type-checks against one opaque type.
@@ -91,7 +103,15 @@ struct MacRootView: View {
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
             case .nameSpeaker(let ctx):
-                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 480, minHeight: 560)
+                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 440, minHeight: 560)
+            }
+        }
+        // Outside the sheet, so the Undo toast outlives the Name sheet's close (`people.md`, tranche 2.5).
+        .discardUndoHost(bottomInset: 16)
+        .sheet(item: $spacesSheet) { sheet in
+            switch sheet {
+            case .manage: ManageSpacesSheet()
+            case .space(let id): SpaceDetailSheet(spaceID: id)
             }
         }
         // A start from inside the app met a denied microphone (MacRecordingStarter).
@@ -450,10 +470,20 @@ struct MacRootView: View {
             selection.sidebar = .voices
             selection.voice = id
             router.path = []
+        case .person(let id) where path.count == 1 && env.usesNewHome:
+            // The redesign's People: the person page shows in People's detail pane (tranche 2.13).
+            selection.voice = id
+            router.path = []
+        case .manageSpaces:
+            router.path = []
+            if case .space(let id)? = path.last { spacesSheet = .space(id) } else { spacesSheet = .manage }
+        case .space(let id):
+            router.path = []
+            spacesSheet = .space(id)
         case .settingsPage(let page):
             // "Speaker settings" and the other shared links that name a page land on its tab.
             router.path = []
-            navigator.tab = MacSettingsTab(page)
+            navigator.show(page)
             openSettings()
         case .sharePerson(let id):
             router.path = []

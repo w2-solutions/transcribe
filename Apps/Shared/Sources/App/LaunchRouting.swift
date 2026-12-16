@@ -15,6 +15,9 @@ enum ResolvedRoute: Equatable {
     case sharedWithMe
     /// A shared copy by its key (`SharedCopy.key`).
     case sharedItem(String)
+    /// Manage Spaces, and a space's page (`spaces.md`).
+    case manageSpaces
+    case space(UUID)
 }
 
 /// Applies `TRANSCRIBE_ROUTE` once, after launch (§4.10). `resolve` is shared by both apps; each app then
@@ -48,6 +51,14 @@ enum ResolvedRoute: Equatable {
             await shared.fetchNow()
             let items = shared.sections().allItems
             return items.indices.contains(n) ? .sharedItem(items[n].key) : .sharedWithMe
+        case .manageSpaces:
+            return .manageSpaces
+        case .space(let name):
+            let folders = (try? env.container.mainContext.fetch(FetchDescriptor<Folder>())) ?? []
+            guard let space = folders.first(where: { $0.isSpace && $0.title.caseInsensitiveCompare(name) == .orderedSame }) else {
+                return .manageSpaces
+            }
+            return .space(space.id)
         case .voice(let name):
             let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
             guard let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
@@ -101,6 +112,10 @@ enum ResolvedRoute: Equatable {
         case .sharedItem(let key):
             env.sharedWithMe?.markSeen(key: key)
             router.path = [.sharedWithMe, .sharedRecording(key)]
+        case .manageSpaces:
+            router.path = [.manageSpaces]
+        case .space(let id):
+            router.path = [.manageSpaces, .space(id)]
         }
     }
 

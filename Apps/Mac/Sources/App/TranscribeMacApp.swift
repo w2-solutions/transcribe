@@ -173,6 +173,7 @@ import TranscribeMCPHost
         .windowResizability(.contentMinSize)
         .commands {
             MacCommands(env: env, router: router, selection: selection, updater: updater, shortcuts: shortcuts)
+            if env.usesNewHome { MacHomeCommands(env: env) }
             #if DEBUG
             if shortcuts.availability == .simulated { ShortcutSimulationCommands(center: shortcuts.center) }
             #endif
@@ -210,7 +211,10 @@ import TranscribeMCPHost
 
         // Settings (⌘, and the toolbar gear): tabs, each 600 × 560 (MacSettingsWindow).
         Settings {
-            MacSettingsWindow()
+            // The redesign's sidebar window under `-newHome` (tranche 2.11); the tabbed window otherwise.
+            Group {
+                if env.usesNewHome { MacSettingsSidebarWindow() } else { MacSettingsWindow() }
+            }
                 .modifier(SceneEnvironment(env: env, claude: claude, updater: updater, router: router, selection: selection,
                                            shortcuts: shortcuts))
                 .task { updater.startIfNeeded() }

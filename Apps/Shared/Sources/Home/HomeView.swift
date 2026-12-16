@@ -172,6 +172,7 @@ struct HomeView: View {
         let total = sections.reduce(0) { $0 + $1.count }
         List {
             NowCardView()
+                .environment(\.homeIsImporting, importer.isImporting)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
                 .homePlainRow()
@@ -385,12 +386,12 @@ struct HomeView: View {
 
     private func runAlwaysOn(_ action: HomeScreen.AlwaysOnAction?) {
         switch action {
-        case .openPanel?: isShowingAlwaysOnPanel = true
+        case .openPanel?: NowCardPresenter.shared.openAlwaysOnPanel()   // the card presents the panel (2.2)
         case .askConsent?: isShowingAlwaysOnConsent = true
         case .turnOnAndOpenPanel?:
             Task {
                 await env.alwaysOn.enable()
-                isShowingAlwaysOnPanel = true
+                NowCardPresenter.shared.openAlwaysOnPanel()
             }
         case nil: break
         }
@@ -477,7 +478,7 @@ private struct HomeSheets: ViewModifier {
                 AlwaysOnPanel(onOpen: { router.showTranscript($0, replacingPath: true) })
             }
             .sheet(isPresented: $isShowingAlwaysOnConsent) { AlwaysOnConsentSheet() }
-            .alwaysOnToast(isSuppressed: isShowingAlwaysOnPanel,
+            .alwaysOnToast(isSuppressed: isShowingAlwaysOnPanel || NowCardPresenter.shared.alwaysOnPanelOpen,
                            onOpen: { router.showTranscript($0, replacingPath: true) })
             .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: [.audio],
                           allowsMultipleSelection: false) { result in

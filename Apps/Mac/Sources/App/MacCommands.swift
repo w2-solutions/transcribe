@@ -117,9 +117,12 @@ struct MacCommands: Commands {
                 .keyboardShortcut("f")
         }
         CommandGroup(before: .toolbar) {
-            Toggle("Group by Tag", isOn: Binding(get: { env.settings.libraryGroupByTag },
-                                                 set: { env.settings.libraryGroupByTag = $0 }))
-                .keyboardShortcut("g", modifiers: [.command, .control])
+            // The redesign's home has its own Group By (⌃⌘1–4, `MacHomeCommands`).
+            if !env.usesNewHome {
+                Toggle("Group by Tag", isOn: Binding(get: { env.settings.libraryGroupByTag },
+                                                     set: { env.settings.libraryGroupByTag = $0 }))
+                    .keyboardShortcut("g", modifiers: [.command, .control])
+            }
             Toggle("Hide Filler Words", isOn: Binding(get: { env.settings.removeFillers },
                                                       set: { env.settings.removeFillers = $0 }))
             Button(selection.chatOpen ? SummaryCopy.hideChat : SummaryCopy.showChat) { selection.chatOpen.toggle() }

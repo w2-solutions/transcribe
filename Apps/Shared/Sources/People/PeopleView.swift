@@ -22,7 +22,7 @@ struct PeopleView: View {
 
     /// "Show all 12" pressed (not remembered).
     @State private var showAllUnnamed = false
-    @State private var undo: DiscardUndo?
+    @State private var undo: PeopleDiscardUndo?
     @State private var errorText: String?
 
     private static let disc: CGFloat = 40
@@ -246,7 +246,7 @@ struct PeopleView: View {
         do {
             let discarded = try env.store.discardSpeaker(recordingID: voice.recordingID, key: voice.key)
             if !env.settings.discardHintSeen { env.settings.discardHintSeen = true }
-            undo = DiscardUndo(voice: discarded, ordinal: voice.ordinal)
+            undo = PeopleDiscardUndo(voice: discarded, ordinal: voice.ordinal)
         } catch {
             errorText = PersonErrors.describe(error)
         }

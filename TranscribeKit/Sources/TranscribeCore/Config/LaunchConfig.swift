@@ -151,8 +151,12 @@ public enum LaunchRoute: Sendable, Equatable {
     /// A copy shared with this account, by its place in the Shared with me lists (senders by name, each newest first,
     /// counted across senders from 0): the iPhone pushes it over Shared with me, the Mac selects its sender and it.
     case sharedItem(Int)                    // "shared:1"
+    /// Manage Spaces (`spaces.md`, redesign of 2026-12-16).
+    case manageSpaces                       // "spaces"
+    /// A space's page, by its name (case-insensitive; Manage Spaces when no space has it).
+    case space(String)                      // "space:Work"
     /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | settings:<page> | models | attributions |
-    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n> | shared | shared:<n>. An
+    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n> | shared | shared:<n> | spaces | space:<name>. An
     /// unknown settings page, or a shared item that is not a number from 0, is no route.
     public init?(_ raw: String) {
         let p = raw.split(separator: ":", maxSplits: 2).map(String.init)
@@ -174,6 +178,8 @@ public enum LaunchRoute: Sendable, Equatable {
         case "shared" where p.count == 2:
             guard let n = Int(p[1]), n >= 0 else { return nil }
             self = .sharedItem(n)
+        case "spaces" where p.count == 1: self = .manageSpaces
+        case "space" where p.count == 2: self = .space(p[1])
         default: return nil
         }
     }

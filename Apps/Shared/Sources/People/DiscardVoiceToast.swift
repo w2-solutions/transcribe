@@ -4,7 +4,7 @@ import TranscribeDesign
 import TranscribeKit
 
 /// A discard that can still be undone: what the store returned (`DiscardedVoice`) and the toast's words.
-struct DiscardUndo: Identifiable, Equatable {
+struct PeopleDiscardUndo: Identifiable, Equatable {
     let id = UUID()
     let voice: DiscardedVoice
     /// "Discarded “Speaker 3”" (`PeopleScreen.discardToast`).
@@ -53,14 +53,14 @@ struct DiscardVoiceToast: View {
 extension View {
     /// Shows the discard toast at the bottom while `undo` is set, and clears it after `PeopleScreen.undoSeconds`
     /// (twice that under VoiceOver). Undo calls `LibraryStoring.undoDiscardSpeaker` and clears it.
-    func discardVoiceToast(_ undo: Binding<DiscardUndo?>, store: any LibraryStoring,
+    func discardVoiceToast(_ undo: Binding<PeopleDiscardUndo?>, store: any LibraryStoring,
                            onError: @escaping (String) -> Void = { _ in }) -> some View {
         modifier(DiscardVoiceToastHost(undo: undo, store: store, onError: onError))
     }
 }
 
 private struct DiscardVoiceToastHost: ViewModifier {
-    @Binding var undo: DiscardUndo?
+    @Binding var undo: PeopleDiscardUndo?
     let store: any LibraryStoring
     let onError: (String) -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver

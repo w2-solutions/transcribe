@@ -61,6 +61,7 @@ public final class AppSettings {
         static let discardHintSeen = "people.discardHintSeen"
         static let claudeReadsNoSpace = "settings.claudeReadsNoSpace"
         static let macSettingsPane = "settings.macSettingsPane"
+        static let peopleUnnamedCollapsed = "people.unnamedCollapsed"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -199,6 +200,10 @@ public final class AppSettings {
         didSet { defaults.set(claudeReadsNoSpace, forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) }
     }
     public static let defaultClaudeReadsNoSpace = true
+    /// People's "Unnamed voices" section is collapsed (`people.md`, tranche 2.4). Default false (open).
+    public var peopleUnnamedCollapsed: Bool {
+        didSet { defaults.set(peopleUnnamedCollapsed, forKey: Key.peopleUnnamedCollapsed) }
+    }
     /// The Mac Settings pane shown last (`MacSettingsPane.rawValue`; read through `SettingsPanes.restored(_:)`). Per
     /// Mac, never synced; nil = Overview.
     public var macSettingsPane: String? {
@@ -320,6 +325,7 @@ public final class AppSettings {
         claudeReadsNoSpace = defaults.object(forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) as? Bool
             ?? Self.defaultClaudeReadsNoSpace
         macSettingsPane = defaults.string(forKey: fakeKeyPrefix + Key.macSettingsPane)
+        peopleUnnamedCollapsed = defaults.object(forKey: Key.peopleUnnamedCollapsed) as? Bool ?? false
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

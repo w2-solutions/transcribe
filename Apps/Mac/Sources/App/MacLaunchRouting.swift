@@ -11,7 +11,7 @@ import TranscribeKit
                       openSettings: @escaping () -> Void) {
         // "settings:<page>" picks the tab before the window opens.
         if case .settingsPage(let page) = raw {
-            navigator.tab = MacSettingsTab(page)
+            navigator.show(page)
             openSettings()
             return
         }
@@ -53,6 +53,10 @@ import TranscribeKit
             MacRootView.showShared(copyKey: nil, ownerKey: nil, selection: selection, env: env)
         case .sharedItem(let key):
             MacRootView.showShared(copyKey: key, ownerKey: nil, selection: selection, env: env)
+        case .manageSpaces:
+            router.path = [.manageSpaces]   // MacRootView.absorb shows it as a sheet
+        case .space(let id):
+            router.path = [.space(id)]
         }
     }
 }

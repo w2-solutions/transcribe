@@ -26,6 +26,8 @@ struct RootView: View {
         .sheet(item: $router.sheet) { sheet in
             switch sheet { case .nameSpeaker(let ctx): NameSpeakerSheet(context: ctx).id(ctx.id) }
         }
+        // Outside the sheet, so the Undo toast outlives the Name sheet's close (`people.md`, tranche 2.5).
+        .discardUndoHost(bottomInset: env.usesNewHome ? 88 : 0)
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
