@@ -141,7 +141,7 @@ final class ChatFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Chat.message(0)).exists, "Nothing kept after leaving the transcript")
     }
 
-    /// An iPhone that can't run Apple's model: ⋯ still opens the panel, which says why, with no input bar, and New
+    /// An iPhone that can't run Apple’s model: ⋯ still opens the panel, which says why, with no input bar, and New
     /// chat is offered to pick a model again (D18: enabled while the chat can't run). (The iPhone never offers Open
     /// Settings: no model of its own needs setting up.)
     @MainActor func testUnavailableOnAnIneligiblePhone() {

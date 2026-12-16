@@ -140,8 +140,8 @@ struct SummaryStatusTests {
     /// cannot make summaries; another device that will make the summary, or a row of this Mac that will, still wins.
     @Test func aModelServerThatIsDownSaysSo() {
         for reason in [LanguageUnavailableReason.serverNotRunning, .modelNotDownloaded] {
-            // A lower row of this Mac makes it (Apple's model): its hold shows.
-            #expect(Self.status { $0.here = .ready; $0.wait = .here("Apple's model"); $0.serverDown = reason }
+            // A lower row of this Mac makes it (Apple’s model): its hold shows.
+            #expect(Self.status { $0.here = .ready; $0.wait = .here("Apple’s model"); $0.serverDown = reason }
                     == .held(.inLine))
             for wait in [SummaryWait.needsSync, .noModel] {
                 #expect(Self.status { $0.here = .unsupported; $0.available = false; $0.wait = wait; $0.serverDown = reason }

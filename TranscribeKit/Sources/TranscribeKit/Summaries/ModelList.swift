@@ -219,7 +219,7 @@ public enum ModelList {
     /// The model a row names.
     public static func displayModel(_ key: ModelKey) -> String {
         switch key {
-        case .apple: "Apple's model"
+        case .apple: "Apple’s model"
         case .local(_, let model), .hosted(_, let model): model
         case .unknown(let raw): raw
         }

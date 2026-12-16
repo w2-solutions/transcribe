@@ -163,7 +163,7 @@ final class NameSpeakerFlowTests: FlowTestCase {
         let toggle = app.waitFor(AX.NameSpeaker.rememberToggle)
         Wait.enabled(toggle, true)
         Wait.until(toggle, "value == %@", "1", timeout: 5, "Remember should be on for a saved voice")
-        Wait.label(app.waitFor(AX.NameSpeaker.rememberHelp), equals: "Adds this recording to Karan's voice.")
+        Wait.label(app.waitFor(AX.NameSpeaker.rememberHelp), equals: "Adds this recording to Karan’s voice.")
 
         app.element(AX.NameSpeaker.saveButton).press()
         app.waitForGone(AX.NameSpeaker.sheet)

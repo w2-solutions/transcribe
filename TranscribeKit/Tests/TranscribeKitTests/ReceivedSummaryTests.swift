@@ -184,7 +184,7 @@ extension SyncSuites {
             let f = try await F.make()
             defer { f.cleanup() }
             // S is a Mac with a model server's row at the top of its list: another person's transcript still only
-            // goes to Apple's model, and only while that row is in the list (`model-providers.md` §4 "Shared copies").
+            // goes to Apple’s model, and only while that row is in the list (`model-providers.md` §4 "Shared copies").
             let qwen = ModelKey.local(.ollama, "qwen3:14b")
             let local = FakeLocalModelSource(rows: [LocalRow(key: qwen, status: .ready, displayName: "qwen3:14b")])
             f.s.startSummaries(local: local)

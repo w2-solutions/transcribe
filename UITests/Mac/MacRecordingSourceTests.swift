@@ -73,7 +73,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         let picker = app.scrollTo(AX.RecordingSource.picker, file: file, line: line)
         Wait.check(picker, "Default source “\(source)”", file: file, line: line) { ($0.value as? String) == source }
         let expected = [
-            both: "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.",
+            both: "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording.",
             microphone: "New recordings use the microphone only. Let people know you're recording.",
             macAudioOnly: "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.",
         ][source] ?? ""
@@ -176,7 +176,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         let app = launch(source: "both", outputRoute: "builtInSpeaker")
         record(app, expecting: "Recording the microphone and Mac audio")
         Wait.label(app.waitFor(AX.Recording.headphonesHint, timeout: 15),
-                   equals: "Use headphones so the other side isn't recorded twice.")
+                   equals: "Use headphones so the other side isn’t recorded twice.")
         stop(app)
     }
 

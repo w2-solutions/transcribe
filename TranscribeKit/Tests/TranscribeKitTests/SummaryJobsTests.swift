@@ -1261,7 +1261,7 @@ struct SummaryJobsTests {
         s.app.settings.autoSummaries = true
         #expect(await wp3WaitFor(.seconds(60)) { row()?.summarizerRaw == SummarizerState.ready.rawValue })
         s.clock.advance(ModelReporter.reportGap)
-        // A device that can't run Apple's model has no ready row: unsupported, with no model.
+        // A device that can't run Apple’s model has no ready row: unsupported, with no model.
         s.provider.setAvailability(.unavailable(.deviceNotEligible))
         #expect(await wp3WaitFor(.seconds(60)) {
             row()?.summarizerRaw == SummarizerState.unsupported.rawValue && row()?.summaryModel == nil

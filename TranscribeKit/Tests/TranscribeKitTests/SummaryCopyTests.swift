@@ -97,8 +97,8 @@ import TranscribeCore
         #expect(SummaryCopy.chatPrompt == "Ask about this conversation")
         #expect(SummaryCopy.send == "Send" && SummaryCopy.stop == "Stop" && SummaryCopy.done == "Done")
         #expect(Self.phone.newChat == "New chat" && Self.mac.newChat == "New Chat")
-        #expect(Self.phone.chatNote == "Answers are made on this iPhone from this transcript. Chats aren't saved.")
-        #expect(Self.mac.chatNote == "Answers are made on this Mac from this transcript. Chats aren't saved.")
+        #expect(Self.phone.chatNote == "Answers are made on this iPhone from this transcript. Chats aren’t saved.")
+        #expect(Self.mac.chatNote == "Answers are made on this Mac from this transcript. Chats aren’t saved.")
         #expect(SummaryCopy.suggestions == ["What was decided?", "Who agreed to do what?"])
         #expect(Self.phone.chatUnavailable(.deviceNotEligible) == "Chat isn't available on this iPhone: it needs Apple Intelligence.")
         #expect(Self.pad.chatUnavailable(.deviceNotEligible) == "Chat isn't available on this iPad: it needs Apple Intelligence.")
@@ -110,7 +110,7 @@ import TranscribeCore
         #expect(SummaryCopy.noText == "There's nothing to chat about in this recording.")
         #expect(SummaryCopy.answering == "Answering")
         #expect(SummaryCopy.stopped == "Stopped")
-        #expect(SummaryCopy.couldNotAnswer == "Couldn't answer that.")
+        #expect(SummaryCopy.couldNotAnswer == "Couldn’t answer that.")
         #expect(SummaryCopy.cutShort == "The answer was cut short.")
         #expect(SummaryCopy.play == "Play" && SummaryCopy.pause == "Pause")
     }
@@ -174,14 +174,14 @@ import TranscribeCore
         #expect(SummaryCopy.removedNote
                 == "Removed models aren't added again by themselves. Use Add Model to bring one back.")
         #expect(Self.mac.listNote(reorderable: true)
-                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. Drag to change the order; new models are added at the bottom.")
+                == "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this Mac. Drag to change the order; new models are added at the bottom.")
         #expect(Self.mac.listNote(reorderable: false)
-                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. New models are added at the bottom.")
+                == "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this Mac. New models are added at the bottom.")
         #expect(Self.mac.syncOffNote == "Sync with iCloud is off, so only this Mac's models are listed.")
         #expect(SummaryCopy.serverNote
                 == "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on.")
-        #expect(SummaryCopy.waitingHeader == "When a model isn't ready")
-        #expect(SummaryCopy.waitRow == "If a preferred model isn't ready")
+        #expect(SummaryCopy.waitingHeader == "When a model isn’t ready")
+        #expect(SummaryCopy.waitRow == "If a preferred model isn’t ready")
         #expect(SummaryCopy.waitUseNext == "Use the next one" && SummaryCopy.waitUpTo(30) == "Wait up to 30 minutes")
         #expect(SummaryCopy.waitCustomItem == "Custom…" && SummaryCopy.waitCustomValue == "Custom")
         #expect(SummaryCopy.waitCustomLead == "Wait up to" && SummaryCopy.waitFieldLabel == "Minutes to wait")
@@ -206,15 +206,15 @@ import TranscribeCore
         #expect(SummaryCopy.serverAddressError == "Enter an address on this Mac, such as http://localhost:11434.")
     }
 
-    /// Chat with no ready model: Apple Intelligence's reasons while this device lists only Apple's model; otherwise it
+    /// Chat with no ready model: Apple Intelligence's reasons while this device lists only Apple’s model; otherwise it
     /// points at Settings (§8 "Wording elsewhere").
     @Test func chatUnavailableFollowsTheList() {
         #expect(Self.phone.chatUnavailable(.appleIntelligenceOff, onlyApple: true)
                 == "Turn on Apple Intelligence to chat about this transcript.")
         #expect(Self.mac.chatUnavailable(.serverNotRunning, onlyApple: false)
-                == "Chat needs a model that's ready on this Mac. Check Settings → Summaries.")
+                == "Chat needs a model that’s ready on this Mac. Check Settings → Summaries.")
         #expect(Self.phone.chatUnavailable(.notSetUp, onlyApple: false)
-                == "Chat needs a model that's ready on this iPhone. Check Settings → Summaries.")
+                == "Chat needs a model that’s ready on this iPhone. Check Settings → Summaries.")
         #expect(Self.mac.chatUnavailable(.unsupportedLanguage, onlyApple: false)
                 == "Chat isn't available in this recording's language.")
     }

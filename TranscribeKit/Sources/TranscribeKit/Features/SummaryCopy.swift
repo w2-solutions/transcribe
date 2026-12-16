@@ -170,7 +170,7 @@ public struct SummaryCopy: Sendable, Equatable {
     public var newChat: String { isMac ? "New Chat" : "New chat" }
     public static let done = "Done"
     /// The note at the top of an empty chat.
-    public var chatNote: String { "Answers are made on this \(noun) from this transcript. Chats aren't saved." }
+    public var chatNote: String { "Answers are made on this \(noun) from this transcript. Chats aren’t saved." }
     /// The two suggestions of an empty chat.
     public static let suggestions = ["What was decided?", "Who agreed to do what?"]
     public static let notSetUp = "This model isn't set up yet."
@@ -180,7 +180,7 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let chatRowRemoved = "This model is no longer in your list. Choose New Chat to use another."
     public static let answering = "Answering"
     public static let stopped = "Stopped"
-    public static let couldNotAnswer = "Couldn't answer that."
+    public static let couldNotAnswer = "Couldn’t answer that."
     public static let cutShort = "The answer was cut short."
     /// O2: the iPhone chat header's play/pause while this recording plays (the player bar is under the sheet), as the
     /// player bar's own labels.
@@ -189,10 +189,10 @@ public struct SummaryCopy: Sendable, Equatable {
 
     /// Chat with no model ready here, while this device's list holds a model other than Apple's (`model-providers.md`
     /// §8 "Wording elsewhere").
-    public var chatNeedsModel: String { "Chat needs a model that's ready on this \(noun). Check Settings → Summaries." }
+    public var chatNeedsModel: String { "Chat needs a model that’s ready on this \(noun). Check Settings → Summaries." }
 
     /// Why chat cannot run here (the panel shows it instead of the input bar). `onlyApple`: this device's rows in the
-    /// list are Apple's model alone, so Apple Intelligence's own reasons are the ones to give; otherwise any reason
+    /// list are Apple’s model alone, so Apple Intelligence's own reasons are the ones to give; otherwise any reason
     /// reads `chatNeedsModel`, except a language the model doesn't take.
     public func chatUnavailable(_ reason: LanguageUnavailableReason, onlyApple: Bool) -> String {
         if !onlyApple, reason != .unsupportedLanguage { return chatNeedsModel }
@@ -263,7 +263,7 @@ public struct SummaryCopy: Sendable, Equatable {
     // MARK: Settings → Summaries: the model list (`model-providers.md` §8)
 
     /// A row's title as one string, what VoiceOver reads before the subtitle: its place, then its model ("1. qwen3:14b",
-    /// "2. Apple's model"). On screen the place is a badge of its own beside the model.
+    /// "2. Apple’s model"). On screen the place is a badge of its own beside the model.
     public static func rowTitle(_ place: Int, model: String) -> String { "\(place). \(model)" }
     /// A row's subtitle: "on this Mac · Ready", "on MacBook Pro · Ready · seen 2 minutes ago".
     public static func rowSubtitle(device: String, status: String) -> String { "on \(device) · \(status)" }
@@ -301,7 +301,7 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let removedNote = "Removed models aren't added again by themselves. Use Add Model to bring one back."
     /// The one note on what the order means and, while there are two rows or more, how to change it.
     public func listNote(reorderable: Bool) -> String {
-        let order = "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this \(noun)."
+        let order = "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this \(noun)."
         return order + (reorderable ? " Drag to change the order; new models are added at the bottom."
                                     : " New models are added at the bottom.")
     }
@@ -321,8 +321,8 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let notReported = "Not reported"
 
     // The wait (D10; `model-providers-ui.md` "The wait"). The choices and the footnote are `WaitChoice`'s.
-    public static let waitingHeader = "When a model isn't ready"
-    public static let waitRow = "If a preferred model isn't ready"
+    public static let waitingHeader = "When a model isn’t ready"
+    public static let waitRow = "If a preferred model isn’t ready"
     /// The choice for 0 minutes, the default.
     public static let waitUseNext = "Use the next one"
     /// A preset's menu item and the row's value: "Wait up to 15 minutes", "Wait up to 1 hour".
@@ -382,12 +382,12 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let add = "Add"
     public static let serverAddressError = "Enter an address on this Mac, such as http://localhost:11434."
 
-    /// Under the switch, while the visible list holds only Apple's model.
+    /// Under the switch, while the visible list holds only Apple’s model.
     public var footnote: String {
         "Summaries and titles are made on this \(noun) by Apple's on-device model; nothing is sent anywhere to make them. With Sync with iCloud on, they sync to your other devices, and a device that can't make them gets them from one that can. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript."
     }
 
-    /// Under the disabled switch on a device that cannot run Apple's model, while the visible list holds only Apple's.
+    /// Under the disabled switch on a device that cannot run Apple’s model, while the visible list holds only Apple's.
     public var ineligibleFootnote: String {
         "This \(noun) can't run Apple's on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here."
     }

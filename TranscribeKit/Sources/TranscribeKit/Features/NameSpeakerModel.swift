@@ -294,7 +294,7 @@ public final class NameSpeakerModel {
             if subject.cleanSeconds < MatchPolicy.default.minLearnSeconds {
                 return "Needs about 5 seconds of clear speech to add to \(p.name)'s voice. \(subject.displayName) spoke for \(DisplayFormat.duration(subject.cleanSeconds))."
             }
-            return "Adds this recording to \(p.name)'s voice."
+            return "Adds this recording to \(p.name)’s voice."
         }
         if !subject.canBeRemembered {
             return "Needs about 10 seconds of clear speech to remember a voice. \(subject.displayName) spoke for \(DisplayFormat.duration(subject.cleanSeconds))."

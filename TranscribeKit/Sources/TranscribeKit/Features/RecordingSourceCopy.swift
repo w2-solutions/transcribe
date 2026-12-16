@@ -39,7 +39,7 @@ public enum RecordingSourceCopy {
     }
 
     /// The footnote for the default, Microphone and Mac audio.
-    public static let footnote = "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording."
+    public static let footnote = "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording."
 
     // MARK: The toolbar record control
 
@@ -83,7 +83,7 @@ public enum RecordingSourceCopy {
     public static let macAudioMeterCaption = "Mac audio"
 
     /// Both mode while the Mac's sound plays through its own speakers: the microphone hears the call as well.
-    public static let headphonesHint = "Use headphones so the other side isn't recorded twice."
+    public static let headphonesHint = "Use headphones so the other side isn’t recorded twice."
 
     /// Mac audio has been silent while another app plays sound (usually access turned off in Privacy & Security).
     public static let silentNote = "No sound from Mac audio. If you turned off access, allow Transcribe in Privacy & Security."

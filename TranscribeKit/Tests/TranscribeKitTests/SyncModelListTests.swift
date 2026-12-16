@@ -476,7 +476,7 @@ extension SyncSuites {
                 Issue.record("not waiting for the Mac")
                 return
             }
-            #expect(info.label == "MacBook Pro" && model == "Apple's model")
+            #expect(info.label == "MacBook Pro" && model == "Apple’s model")
             await p.settleBoth()
             await p.macJobs.drain()
             await p.settleBoth()

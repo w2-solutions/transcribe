@@ -112,7 +112,7 @@ final class MacChatTests: FlowTestCase {
                          extraEnvironment: ["TRANSCRIBE_LOCAL_SERVERS": "ollama:qwen3:14b=notRunning"])
         app.waitFor(AX.Transcript.chatToggle).click()
         Wait.label(app.waitFor(AX.Chat.unavailable),
-                   equals: "Chat needs a model that's ready on this Mac. Check Settings → Summaries.")
+                   equals: "Chat needs a model that’s ready on this Mac. Check Settings → Summaries.")
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         app.waitFor(AX.Chat.openSettings).click()
         app.waitFor(AX.Summaries.models)

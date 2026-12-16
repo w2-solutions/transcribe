@@ -699,11 +699,11 @@ extension DeviceCopyTests {
         let book = Self.info(.mac, ago: 300, label: "MacBook Pro")
         #expect(phone.summaryWait(.elsewhere(book, model: "qwen3:14b", until: n), now: n, locale: Self.en)
                 == "qwen3:14b on MacBook Pro will make this summary soon.")
-        #expect(phone.summaryWait(.elsewhere(Self.info(.mac), model: "Apple's model", until: n), now: n, locale: Self.en)
-                == "Apple's model on your Mac will make this summary soon.")
-        #expect(mac.summaryWait(.elsewhere(Self.info(.mac), model: "Apple's model", until: n), now: n, locale: Self.en)
-                == "Apple's model on your other Mac will make this summary soon.")
-        #expect(mac.summaryWait(.working(Self.info(.iPhone), model: "Apple's model"), now: n)
+        #expect(phone.summaryWait(.elsewhere(Self.info(.mac), model: "Apple’s model", until: n), now: n, locale: Self.en)
+                == "Apple’s model on your Mac will make this summary soon.")
+        #expect(mac.summaryWait(.elsewhere(Self.info(.mac), model: "Apple’s model", until: n), now: n, locale: Self.en)
+                == "Apple’s model on your other Mac will make this summary soon.")
+        #expect(mac.summaryWait(.working(Self.info(.iPhone), model: "Apple’s model"), now: n)
                 == "Your iPhone is making this summary.")
         #expect(phone.summaryWait(.working(book, model: nil), now: n) == "MacBook Pro is making this summary.")
         #expect(mac.summaryWait(.waitingHigher(nil, model: "qwen3:14b", until: n.addingTimeInterval(9 * 60 + 1)), now: n)
@@ -713,11 +713,11 @@ extension DeviceCopyTests {
         #expect(phone.summaryWait(.waitingHigher(book, model: "qwen3:14b", until: n.addingTimeInterval(59 * 60 + 1)),
                                   now: n)
                 == "Waiting up to 1 hour for qwen3:14b on MacBook Pro before using the next model that's ready.")
-        #expect(phone.summaryWait(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple's model"), now: n, locale: Self.en)
-                == "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
-        #expect(phone.summaryWait(.notOpen(Self.info(.iPhone, ago: 26 * 3600), model: "Apple's model"), now: n,
+        #expect(phone.summaryWait(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple’s model"), now: n, locale: Self.en)
+                == "Apple’s model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
+        #expect(phone.summaryWait(.notOpen(Self.info(.iPhone, ago: 26 * 3600), model: "Apple’s model"), now: n,
                                   locale: Self.en)
-                == "Apple's model on your other iPhone will make this summary when Transcribe is open there; last active yesterday.")
+                == "Apple’s model on your other iPhone will make this summary when Transcribe is open there; last active yesterday.")
         // A clock running ahead (never "last active in 5 minutes").
         #expect(phone.summaryWait(.notOpen(Self.info(.mac, ago: -300), model: "qwen3:14b"), now: n, locale: Self.en)
                 == "qwen3:14b on your Mac will make this summary when Transcribe is open there.")
@@ -736,7 +736,7 @@ extension DeviceCopyTests {
                     == "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can.")
             #expect(c.summaryWait(.noModel, now: n)
                     == "No model is ready to make this summary. Summaries start when one is.")
-            #expect(c.summaryWait(.here("Apple's model"), now: n) == "The summary will be made in a moment.")
+            #expect(c.summaryWait(.here("Apple’s model"), now: n) == "The summary will be made in a moment.")
             #expect(c.summaryWait(.here(nil), now: n) == "The summary will be made in a moment.")
         }
     }
@@ -758,8 +758,8 @@ extension DeviceCopyTests {
                 == "Made by qwen3:14b on this Mac." + check)
         #expect(phone.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me, model: "qwen3:14b",
                                     label: "MacBook Pro") == "Made by qwen3:14b on MacBook Pro." + check)
-        #expect(phone.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me, model: "Apple's model")
-                == "Made by Apple's model on your Mac." + check)
+        #expect(phone.summaryMadeOn(device: other, channel: "mac", selfDeviceID: me, model: "Apple’s model")
+                == "Made by Apple’s model on your Mac." + check)
     }
 
     /// The model a summary names: Apple's (and the fake engine's) as the list names it, a model server's by its id, and
@@ -769,8 +769,8 @@ extension DeviceCopyTests {
             RecordingSummary.Provenance(device: UUID(), channel: "mac", provider: provider, model: model, inputs: "h",
                                         promptVersion: 1, madeAt: Self.now, how: .auto)
         }
-        #expect(DeviceCopy.madeByModel(by("apple", "apple.core3")) == "Apple's model")
-        #expect(DeviceCopy.madeByModel(by("fake", "fake.8192")) == "Apple's model")
+        #expect(DeviceCopy.madeByModel(by("apple", "apple.core3")) == "Apple’s model")
+        #expect(DeviceCopy.madeByModel(by("fake", "fake.8192")) == "Apple’s model")
         #expect(DeviceCopy.madeByModel(by("localServer", "qwen3:14b")) == "qwen3:14b")
         #expect(DeviceCopy.madeByModel(by("remoteAPI", "x")) == nil)
         #expect(DeviceCopy.madeByModel(by("future", "x")) == nil)

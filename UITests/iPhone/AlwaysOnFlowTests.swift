@@ -265,7 +265,7 @@ final class AlwaysOnFlowTests: FlowTestCase {
         app.scrollTo(AX.AlwaysOn.turnOff).press()
         app.waitForGone(AX.AlwaysOn.panel)
         app.waitForGone(AX.NowCard.card)
-        // Nothing was saved: turning it off deletes what wasn't saved.
+        // Nothing was saved: turning it off deletes what wasn’t saved.
         app.waitFor(AX.Home.empty)
 
         app.portAOpenSettingsPage("alwaysOn")

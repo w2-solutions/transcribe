@@ -43,7 +43,7 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.label(toggle, equals: "Show more")
         XCTAssertFalse(app.element(AX.Transcript.Summary.point(0)).exists, "Collapsed: no key points")
         // The exact model and where, collapsed too; the reminder to check only with the whole summary.
-        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your Mac.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on your Mac.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
         // The section sits after the tags line, above the turns.
         let card = app.element(AX.Transcript.Summary.section)
@@ -66,7 +66,7 @@ final class SummaryFlowTests: FlowTestCase {
         // Show less comes at the end of the content, after the last action item.
         XCTAssertGreaterThan(toggle.frame.minY, app.element(AX.Transcript.Summary.actionItem(1)).frame.minY)
         Wait.label(app.scrollTo(AX.Transcript.Summary.checkDetails), equals: "Check important details in the transcript.")
-        Wait.label(app.element(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your Mac.")
+        Wait.label(app.element(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on your Mac.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.partial).exists, "A whole summary has no partial note")
 
         app.scrollTo(AX.Transcript.Summary.toggle, up: false).press()
@@ -88,17 +88,17 @@ final class SummaryFlowTests: FlowTestCase {
         let section = self.section(app)
         Wait.value(section, equals: "ready")
         let line = app.waitFor(AX.Transcript.Summary.madeOn)
-        Wait.label(line, equals: "Made by Apple's model on your Mac.")
+        Wait.label(line, equals: "Made by Apple’s model on your Mac.")
         line.press()
         let model = app.waitFor(AX.Transcript.Summary.model(0), timeout: 5)
-        XCTAssertTrue(model.label.contains("Apple's model"), model.label)
+        XCTAssertTrue(model.label.contains("Apple’s model"), model.label)
         XCTAssertFalse(app.element(AX.Transcript.Summary.model(1)).exists, "Only this iPhone's ready model")
         model.press()
         Wait.value(section, equals: "updating", timeout: 5)
         XCTAssertTrue(app.element(AX.Transcript.Summary.overview).exists, "The summary stays while it updates")
         // While it is made again the line is plain text: no menu to open.
         Wait.value(section, equals: "ready", timeout: 60)
-        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this iPhone.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on this iPhone.")
     }
 
     /// A recording without a summary is summarised while its transcript is open: "Summarising…", then the summary,
@@ -161,14 +161,14 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Transcript.Summary.action), equals: "Summarise")
     }
 
-    /// An iPhone that can't run Apple's model, with sync on and the Mac's device record known: a recording without a
+    /// An iPhone that can't run Apple’s model, with sync on and the Mac's device record known: a recording without a
     /// summary waits for the Mac, saying when it was last active, from the first frame.
     @MainActor func testWaitingForMacOnAnIneligiblePhone() {
         let app = launch(card: Card.b, llm: "ineligible", sync: "summaryWaitingForMac")
         Wait.value(section(app), equals: "waiting")
         let status = app.waitFor(AX.Transcript.Summary.status)
         Wait.value(status, equals: "waiting")
-        Wait.label(status, equals: "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
+        Wait.label(status, equals: "Apple’s model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "Nothing to press: the Mac makes it")
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
@@ -193,7 +193,7 @@ final class SummaryFlowTests: FlowTestCase {
         app.portBOpenRow(0)
         let status = app.waitFor(AX.Transcript.Summary.status, timeout: 15)
         Wait.value(status, equals: "making")
-        Wait.label(status, equals: "Apple's model on your Mac will make this summary soon.")
+        Wait.label(status, equals: "Apple’s model on your Mac will make this summary soon.")
     }
 
     /// The model refuses: the declined line, with Try again (this iPhone can run the model). Pressing it leaves the same
@@ -283,7 +283,7 @@ final class SummaryFlowTests: FlowTestCase {
     /// Reads where a ready summary made on this iPhone was made: the provenance line shows collapsed too.
     @MainActor private func expectMadeOnThisIPhone(_ app: XCUIApplication, file: StaticString = #filePath,
                                                    line: UInt = #line) {
-        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this iPhone.",
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on this iPhone.",
                    file: file, line: line)
     }
 

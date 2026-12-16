@@ -4,7 +4,7 @@ import XCTest
 /// the Models and Summary instructions rows from the old root onto that page): the Models page and the Summary
 /// instructions page (`model-providers.md` §8;
 /// written and compiled in M5, never run without Liam's OK). The fake iCloud's `modelsAcrossDevices` scenario puts
-/// three other devices in the list: the list at rev 3 is qwen3:14b on the MacBook Pro, then Apple's model there, on the
+/// three other devices in the list: the list at rev 3 is qwen3:14b on the MacBook Pro, then Apple’s model there, on the
 /// other iPhone (Apple Intelligence off) and on the Mac (an older version, seen yesterday), and this iPhone's Apple
 /// model is added at the bottom; gemma3:12b on the MacBook Pro is removed; the instructions are custom. Rows are
 /// `settings.summaries.modelRow.<i>`, 0-based, top first; a row's label is its title ("1. qwen3:14b") and subtitle. The
@@ -46,21 +46,21 @@ final class ModelListFlowTests: FlowTestCase {
 
     /// The Summaries page's Models row names the first ready model anywhere; the page lists every device's rows in the list's
     /// order, with their devices and statuses and the reorder handles (no Edit needed), the notes (no server note on the
-    /// iPhone) and "When a model isn't ready" (Use the next one).
+    /// iPhone) and "When a model isn’t ready" (Use the next one).
     @MainActor func testTheModelsRowOpensTheListOfEveryDevice() {
         let app = launchSettings()
         Wait.label(app.scrollTo(AX.Summaries.model), contains: "qwen3:14b on MacBook Pro")
         openModels(app)
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. qwen3:14b")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro · Ready")
-        Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. Apple's model")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. Apple’s model")
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'")).firstMatch
             .waitForExistence(timeout: 5), "The reorder handles show without Edit")
         Wait.label(app.waitFor(AX.Summaries.modelRow(2)), contains: "on your other iPhone · Apple Intelligence is off")
         Wait.label(app.waitFor(AX.Summaries.modelRow(3)), contains: "on your Mac · Not open now")
         Wait.label(app.scrollTo(AX.Summaries.modelRow(4)), contains: "on this iPhone · Ready")
         app.scrollTo(AX.Summaries.removedNote)
-        Wait.label(app.scrollTo(AX.Summaries.listNote), contains: "Chat uses the first one that's ready on this iPhone.")
+        Wait.label(app.scrollTo(AX.Summaries.listNote), contains: "Chat uses the first one that’s ready on this iPhone.")
         Wait.label(app.element(AX.Summaries.listNote), contains: "Drag to change the order")
         XCTAssertFalse(app.element(AX.Summaries.serverNote).exists, "No model servers on the iPhone")
         XCTAssertFalse(app.element(AX.Summaries.syncOffNote).exists, "Sync is on")
@@ -77,11 +77,11 @@ final class ModelListFlowTests: FlowTestCase {
         let handles = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reorder'"))
         XCTAssertTrue(handles.element(boundBy: 1).waitForExistence(timeout: 5), "The reorder handles show")
         handles.element(boundBy: 1).press(forDuration: 0.6, thenDragTo: handles.element(boundBy: 0))
-        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro")
         Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
         app.goBack()
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple's model on MacBook Pro")
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple’s model on MacBook Pro")
     }
 
     /// The row's ⋯ menu removes it and the notes say how to bring it back; the toolbar's Add Model lists it (beside
@@ -92,7 +92,7 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "qwen3:14b")
         app.waitFor(AX.Summaries.modelMenu(0)).press()
         control(app, AX.Summaries.remove(0), title: "Remove from list").press()
-        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         app.scrollTo(AX.Summaries.removedNote)
 
         app.waitFor(AX.Summaries.addModel).press()
@@ -104,7 +104,7 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.scrollTo(AX.Summaries.modelRow(4)), contains: "5. qwen3:14b")
     }
 
-    /// "If a preferred model isn't ready": a preset is saved at once and the footnote follows; Custom… shows the
+    /// "If a preferred model isn’t ready": a preset is saved at once and the footnote follows; Custom… shows the
     /// minutes field with the keyboard, where an entry over 1440 shows the amber hint once the entry ends (Done above
     /// the number pad) and is not saved, and a good one is; Use the next one takes the field away again.
     @MainActor func testTheWaitChoice() {
@@ -166,7 +166,7 @@ final class ModelListFlowTests: FlowTestCase {
     /// (`modelsSyncOff`: they are in this iPhone's store, not shown).
     @MainActor func testSyncOffListsOnlyThisIPhone() {
         let app = launchSettings(seed: "modelsSyncOff", sync: nil)
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple's model on this iPhone")
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple’s model on this iPhone")
         openModels(app)
         Wait.label(app.waitFor(AX.Summaries.modelRow(0)), contains: "on this iPhone")
         XCTAssertFalse(app.element(AX.Summaries.modelRow(1)).exists, "Only this iPhone's row")

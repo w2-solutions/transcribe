@@ -163,7 +163,7 @@ final class SettingsFlowTests: FlowTestCase {
 
     /// The root's Summaries row names the first ready model (this iPhone's Apple model); its page has the switch, on by
     /// default, which switches (and the row then reads Off), the Models row naming the same model, Summary instructions
-    /// reading Default, and, while the list holds only Apple's model, the footnote saying nothing is sent anywhere.
+    /// reading Default, and, while the list holds only Apple’s model, the footnote saying nothing is sent anywhere.
     @MainActor func testSummariesSwitchAndFootnote() {
         let app = launchSettings()
         let row = app.scrollTo(AX.Settings.row("summaries"))
@@ -174,7 +174,7 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.label(auto, contains: "Summarise recordings automatically")
         Wait.switchState(auto, on: true)
         XCTAssertTrue(auto.toggleControl.isEnabled)
-        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple's model on this iPhone")
+        Wait.label(app.scrollTo(AX.Summaries.model), contains: "Apple’s model on this iPhone")
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "nothing is sent anywhere to make them")
         let again = app.scrollTo(AX.Summaries.auto, up: false)
@@ -213,7 +213,7 @@ final class SettingsFlowTests: FlowTestCase {
                    equals: "Liam and Karan checked whether the app remembers who is speaking.")
     }
 
-    /// An iPhone that can't run Apple's model: the root's row says no model is ready; on the page the switch is
+    /// An iPhone that can't run Apple’s model: the root's row says no model is ready; on the page the switch is
     /// disabled, no model is ready (the list has no row of this iPhone) and the footnote says summaries come by sync.
     @MainActor func testSwitchDisabledOnAnIneligiblePhone() {
         let app = launchSettings(extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
