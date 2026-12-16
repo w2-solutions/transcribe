@@ -17,8 +17,6 @@ extension AX.Transcript {
 }
 
 extension AX.Chat {
-    /// iPhone: the chat sheet (the Mac's panel is `AX.Chat.panel`).
-    static let sheet = "chat.sheet"
     static func answer(_ i: Int) -> String { "chat.answer.\(i)" }
     static func answerCopy(_ i: Int) -> String { "chat.answer.\(i).copy" }
     static func time(_ i: Int, _ j: Int) -> String { "chat.time.\(i).\(j)" }
