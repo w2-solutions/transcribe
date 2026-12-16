@@ -14,10 +14,9 @@ import XCTest
 /// Ported by tranche 3.2b. Shared with me and the Library's entry row are gone (contracts decision 4): a shared copy is
 /// a row of home under All (value `shared`, its summary "From Sam, …") and a result in Search, and People lists who
 /// shares with this account under "Shared with you". Stop Receiving is a shared row's menu item. Home rows are found by
-/// their title or their sender, since the copies' dates interleave. Needs, from the lead (see the hand-back): a shared
-/// row's unseen dot and overview exposed (`home.row.<i>.unseen`, `home.row.<i>.preview`, as an own row's), `shared:<n>`
-/// and an accept no longer pushing the removed Shared with me, and `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` reading
-/// home's shared rows.
+/// their title or their sender, since the copies' dates interleave. A shared row exposes its unseen dot and the
+/// sender's overview as an own row does (`home.row.<i>.unseen`, `home.row.<i>.preview`), and
+/// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` reads home's shared rows (tranche 3b).
 final class SharedWithMeFlowTests: FlowTestCase {
     @MainActor private func launch(_ scenario: String, invite: String? = nil, route: String? = nil,
                                    seed: String = "empty", fetchFails: Bool = false,
@@ -88,9 +87,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     }
 
     /// A copy shows as unseen until it is opened, and A's row reads Sam's overview; opening A marks it seen while the
-    /// others stay unseen, and opening every copy leaves none unseen. Needs a shared row's unseen dot and overview
-    /// exposed (`home.row.<i>.unseen`, `home.row.<i>.preview`; today `TimelineRowView` hides the sender line, dot
-    /// included, and exposes the overview of own recordings only).
+    /// others stay unseen, and opening every copy leaves none unseen.
     @MainActor func testSharedRowsAreUnseenUntilOpened() {
         let app = launch("recipient")
         app.portBWaitForHome()
@@ -490,8 +487,8 @@ final class SharedWithMeFlowTests: FlowTestCase {
 
     /// A withdrawal of copies the user is not looking at (here from home) removes them quietly: no notice.
     /// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` withdraws 8 s after the list shows a sender with copies, so the copies
-    /// are always there first, however slow the launch (a fixed time after launch raced the first fetch). Needs the hook
-    /// to read home's shared rows: today `SharingTestStates.entrySenders` is set only by the removed entry row.
+    /// are always there first, however slow the launch (a fixed time after launch raced the first fetch). Home sets
+    /// the hook's count of senders shown (`SharingTestStates.entrySenders`).
     @MainActor func testWithdrawalOffScreenSaysNothing() {
         let app = launch("recipient", extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "listed"])
         app.portBWaitForHome()

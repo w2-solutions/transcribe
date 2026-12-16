@@ -77,6 +77,9 @@ struct HomeView: View {
                 env.settings.selectedSpaceID = nil
                 whose = request
             }
+            // UI tests' `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed`: the senders whose copies show as rows here (the
+            // removed Shared with me entry row set it until the swap).
+            .onChange(of: Self.sendersShown(sections), initial: true) { _, n in SharingTestStates.entrySenders = n }
             .onChange(of: place.scope) { _, scope in
                 // Show applies under All only; a space shows its own recordings.
                 if !HomeScreen.offersWhose(scope) { whose = .all }
@@ -330,6 +333,17 @@ struct HomeView: View {
         return TimelineModel.sections(items, grouping: env.settings.timelineGrouping, scope: place.scope,
                                       spaceNames: spaceNames, now: env.clock.now,
                                       calendar: TimelineModel.calendar(), locale: .current)
+    }
+
+    /// How many senders have a copy among the rows.
+    private static func sendersShown(_ sections: [TimelineSection]) -> Int {
+        var owners: Set<String> = []
+        for section in sections {
+            for row in section.rows {
+                if case .shared(let item, _) = row.item { owners.insert(item.ownerKey) }
+            }
+        }
+        return owners.count
     }
 
     /// Each section's first row index, so row ids count across sections.

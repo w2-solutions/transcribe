@@ -704,8 +704,8 @@ final class SharedExportCache {
 }
 
 /// What the fake sender's UI-test hooks wait for (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`): a shared copy's chat was made
-/// (`chat`), and how many senders with copies the iPhone Library's Shared with me entry row shows (`listed`). Read
-/// only there.
+/// (`chat`), and how many senders have copies among the iPhone home's rows (`listed`, set by `HomeView`). Read only
+/// there.
 @MainActor
 enum SharingTestStates {
     static var chatMade = false

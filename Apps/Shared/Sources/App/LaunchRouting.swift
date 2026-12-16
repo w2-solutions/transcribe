@@ -49,11 +49,12 @@ enum ResolvedRoute: Equatable {
         case .sharedWithMe:
             return env.sharedWithMe == nil ? .library : .sharedWithMe
         case .sharedItem(let n):
-            // The launch's first fetch may still run: its copies are what `n` counts.
+            // The launch's first fetch may still run: its copies are what `n` counts. An index past the end lands on
+            // Recordings as it opens (tranche 3b).
             guard let shared = env.sharedWithMe else { return .library }
             await shared.fetchNow()
             let items = shared.sections().flatMap(\.items)
-            return items.indices.contains(n) ? .sharedItem(items[n].key) : .sharedWithMe
+            return items.indices.contains(n) ? .sharedItem(items[n].key) : .library
         case .manageSpaces:
             return .manageSpaces
         case .space(let name):
@@ -114,6 +115,7 @@ enum ResolvedRoute: Equatable {
         case .sharedWithMe:
             router.showSharedWithMe()
         case .sharedItem(let key):
+            // Pushed on Recordings with nothing under it: back is home (tranche 3b).
             env.sharedWithMe?.markSeen(key: key)
             router.show(tab: .recordings, path: [.sharedRecording(key)])
         case .manageSpaces:

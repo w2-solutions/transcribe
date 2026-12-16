@@ -112,7 +112,7 @@ import TranscribeFakes
                 Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
             }
             // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 8 s
-            // after the Library's entry row shows a sender with copies), instead of a fixed time after launch, so a test never
+            // after home's rows show a sender with copies), instead of a fixed time after launch, so a test never
             // races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D; `TRANSCRIBE_SHARING_LOWER_ONE`:
             // Sam lowers A to the summary level instead.
             if config.sharingWithdraw != nil || config.sharingWithdrawWhen != nil {
