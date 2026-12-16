@@ -27,7 +27,7 @@ struct MacSettingsPaneContent: View {
         case .overview:
             MacSettingsOverviewPane(open: open)
         case .iCloud:
-            SyncSettingsSection().settingsSectionHeaderHidden()
+            SyncSettingsSection()
         case .sharing:
             // Drawn by `MacSettingsSidebarWindow.sharingPane`.
             EmptyView()
@@ -53,17 +53,20 @@ struct MacSettingsPaneContent: View {
     }
 
     /// Default source and language, asking to record calls, speakers, speech models (always-on has its own pane).
+    /// Board S-Mac-Recording: each block under its own heading, in the redesign's cards.
     @ViewBuilder private var recording: some View {
-        RecordingSourceSection().settingsSectionHeaderHidden()
+        RecordingSourceSection()
         CallPromptSettingsSection()
+        SectionHeading(Self.speakersHeading, style: .list)
         SpeakersSettingsSection(includesLanguage: false) { text, symbol in
             showToast(text, symbol, AX.Settings.copiedToast)
         }
-        VStack(alignment: .leading, spacing: 0) {
-            SectionHeader("Speech models").padding(.top, 14).padding(.bottom, 6)
-            SettingsCard { ModelSettingsRow() }
-        }
+        SectionHeading(Self.speechModelsHeading, style: .list)
+        ListCard { ModelSettingsRow() }
     }
+
+    static let speakersHeading = "Speakers"
+    static let speechModelsHeading = "Speech models"
 
     /// Learn from my fixes, the word list, and how dictation pastes (moved out of the Shortcuts tab).
     @ViewBuilder private var dictation: some View {
@@ -71,21 +74,19 @@ struct MacSettingsPaneContent: View {
         MacDictationPrivacyLink()
     }
 
-    /// Appearance and the copy rows with their footnote, then Tags: Tag icons with its footnote.
+    /// Appearance and the copy rows with their footnote, then Tags: Tag icons with its footnote (board S-Mac-General).
     @ViewBuilder private var general: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsCard {
-                AppearanceSettingsRow()
-                AutoCopySettingsRow()
-                FillerWordsSettingsRow()
-            }
-            SettingsFootnote(TranscriptsSettingsSection.footnote)
-            SectionHeader("Tags").padding(.top, 14).padding(.bottom, 6)
-            SettingsCard {
-                TagIconsSettingsRow()
-            }
-            SettingsFootnote(Self.tagIconsFootnote)
+        ListCard {
+            AppearanceSettingsRow()
+            AutoCopySettingsRow()
+            FillerWordsSettingsRow()
         }
+        SettingsListFootnote(TranscriptsSettingsSection.footnote)
+        SectionHeading(SettingsPagesModel.tagsHeading, style: .list)
+        ListCard {
+            TagIconsSettingsRow()
+        }
+        SettingsListFootnote(Self.tagIconsFootnote)
     }
 }
 

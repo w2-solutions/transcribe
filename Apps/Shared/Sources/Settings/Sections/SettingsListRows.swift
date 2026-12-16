@@ -7,20 +7,10 @@ import TranscribeKit
 // boards S-iPhone-* and S-Mac-*): plain rows inside the kit's `ListCard` (which insets them 16 / 14, Mac 12), no icon
 // tiles, the title 16 pt regular with its value 15 pt secondary at the right (Mac 13 pt), 52 pt high (Mac 40).
 //
-// The shared sections (`SyncSettingsSection`, `SharingSettingsSection`, `SpeakersSettingsSection`, …) draw these when
-// `settingsRedesign` is set in the environment (`.settingsRedesign()`, set by the new iPhone pages and the Mac's new
-// window), and their old cards otherwise, so the old roots and their UI tests stay as they were until the swap. Every
-// control keeps its existing accessibility id either way.
-
-extension EnvironmentValues {
-    /// The shared Settings sections draw the redesign's layout (`ListCard`s, plain rows, footnotes with "More").
-    @Entry var settingsRedesign = false
-}
-
-extension View {
-    /// Draws the shared Settings sections below this view in the redesign's layout.
-    func settingsRedesign() -> some View { environment(\.settingsRedesign, true) }
-}
+// The shared sections (`SyncSettingsSection`, `SharingSettingsSection`, `SpeakersSettingsSection`, …) draw only these
+// since tranche 3c (2026-12-16): the iPhone's pages and the Mac's sidebar window both use the redesign, so the old
+// cards and the `settingsRedesign` environment flag that chose between them are gone. Every control keeps its
+// accessibility id.
 
 /// Row metrics for the redesign's Settings rows.
 enum SettingsListMetrics {
@@ -357,7 +347,6 @@ struct SettingsListPage<Content: View>: View {
             .padding(.horizontal, DS.Space.screenInset)
             .padding(.top, 10)
             .padding(.bottom, 24)
-            .settingsRedesign()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Settings.screen)

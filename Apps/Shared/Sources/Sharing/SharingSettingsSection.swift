@@ -18,28 +18,21 @@ struct SharingSettingsSection: View {
     @State private var leaving: SharedSenderItem?
     @State private var toast = SettingsToast()
     @State private var errorText: String?
-    @Environment(\.settingsRedesign) private var redesign
 
     private var syncOn: Bool { env.sync != nil && env.settings.syncEnabled }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: redesign ? SettingsListMetrics.pageSpacing : 0) {
-            if !redesign { SettingsSectionHeader(SharingCopy.settingsTitle) }
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             statusLines
             if let owner = env.sync?.sharing {
-                if redesign { listPeople(owner) } else { people(owner) }
+                listPeople(owner)
             }
             if let shared = env.sharedWithMe {
-                if redesign { listSenders(shared) } else { senders(shared) }
+                listSenders(shared)
             }
-            if redesign {
-                SettingsListFootnote(SettingsPagesModel.sharingFootnote(receives: env.sharedWithMe?.hasSenders ?? false,
-                                                                        platform: .current),
-                                     id: AX.Sharing.footnote)
-            } else {
-                SettingsFootnote(footnote)
-                    .accessibilityIdentifier(AX.Sharing.footnote)
-            }
+            SettingsListFootnote(SettingsPagesModel.sharingFootnote(receives: env.sharedWithMe?.hasSenders ?? false,
+                                                                    platform: .current),
+                                 id: AX.Sharing.footnote)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Sharing.section)
@@ -70,8 +63,7 @@ struct SharingSettingsSection: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(DS.Colour.accent)
-                .padding(.horizontal, redesign ? 4 : 16)
-                .padding(.bottom, redesign ? 0 : 8)
+                .padding(.horizontal, 4)
                 .accessibilityIdentifier(AX.Sharing.openICloud)
             }
         } else if owner?.isQuotaPaused == true {
@@ -91,43 +83,15 @@ struct SharingSettingsSection: View {
             .font(DS.Typo.meta)
             .foregroundStyle(DS.Colour.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, redesign ? 4 : 16)
-            .padding(.bottom, redesign ? 0 : 8)
+            .padding(.horizontal, 4)
             .accessibilityIdentifier(id)
             .staticTextOnMac()
     }
 
     // MARK: People
 
-    @ViewBuilder private func people(_ owner: ShareOwnerCoordinator) -> some View {
-        let summaries = owner.index()?.personSummaries() ?? []
-        SectionHeader(SharingCopy.peopleHeader).padding(.top, 14).padding(.bottom, 6)
-        SettingsCard {
-            ForEach(Array(summaries.enumerated()), id: \.element.id) { i, person in
-                let status = SharingCopy.personStatus(owner.personStatus(personID: person.id))
-                Button { router.path.append(.sharePerson(person.id)) } label: {
-                    PersonRow(title: person.label,
-                              subtitle: SharingCopy.personSubtitle(recordings: person.recordingCount, tags: person.tagNames),
-                              value: status)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(AX.Sharing.person(i))
-                .accessibilityValue(status)
-            }
-            Button { isAdding = true } label: {
-                ValueRow(systemImage: "person.badge.plus", tint: .neutral, title: SharingCopy.addPersonButton, value: nil,
-                         accessory: .none, titleColor: syncOn ? DS.Colour.accent : DS.Colour.secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(!syncOn)
-            .accessibilityIdentifier(AX.Sharing.addPerson)
-        }
-    }
-
-    // MARK: The redesign (board S-iPhone-Sharing, S-Mac-Sharing)
-
     /// "People you share with": each person's disc (in their voice's colour when joined to one), name, what they get
-    /// and their status, opening the person page; then Add Person…. Same ids and actions as `people(_:)`.
+    /// and their status, opening the person page; then Add Person…. Every control keeps its id.
     @ViewBuilder private func listPeople(_ owner: ShareOwnerCoordinator) -> some View {
         let summaries = owner.index()?.personSummaries() ?? []
         let slots = voiceSlots()
@@ -161,7 +125,7 @@ struct SharingSettingsSection: View {
     }
 
     /// "Shared with me": each sender's disc and name with Stop Receiving…, then Paste Invite Link…. Same ids, dialog
-    /// and actions as `senders(_:)`.
+    /// and actions as before the redesign.
     @ViewBuilder private func listSenders(_ shared: SharedWithMeCoordinator) -> some View {
         let items = shared.senders().map(SharedSenderItem.init)
         SectionHeading(SharingCopy.sharedWithMeHeader, style: .list)
@@ -217,46 +181,6 @@ struct SharingSettingsSection: View {
         return slots
     }
 
-    // MARK: Shared with me
-
-    /// The people who share with this account, then Paste Invite Link… (accepting needs no sync switch, so it is
-    /// always offered).
-    @ViewBuilder private func senders(_ shared: SharedWithMeCoordinator) -> some View {
-        let items = shared.senders().map(SharedSenderItem.init)
-        SectionHeader(SharingCopy.sharedWithMeHeader).padding(.top, 14).padding(.bottom, 6)
-        SettingsCard {
-            ForEach(Array(items.enumerated()), id: \.element.zoneName) { i, sender in
-                HStack(spacing: 12) {
-                    Text(sender.shownName).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
-                        .accessibilityIdentifier(AX.Sharing.sender(i))
-                        .staticTextOnMac()
-                    Spacer(minLength: 8)
-                    Button(SharingCopy.stopReceivingButton) { leaving = sender }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(DS.Colour.destructive)
-                        .accessibilityIdentifier(AX.Sharing.senderLeave(i))
-                }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-            }
-            Button { isPasting = true } label: {
-                ValueRow(systemImage: "link", tint: .neutral, title: SharingCopy.pasteInviteLink, value: nil,
-                         accessory: .none, titleColor: DS.Colour.accent)
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(AX.Sharing.pasteLink)
-        }
-        .confirmationDialog(leaving.map { SharingCopy.leaveTitle($0.shownName) } ?? "",
-                            isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
-                            titleVisibility: .visible, presenting: leaving) { sender in
-            Button(SharingCopy.stopReceiving, role: .destructive) { leave(shared, sender) }
-                .accessibilityIdentifier(AX.Sharing.leaveConfirm)
-            Button(SharingCopy.cancel, role: .cancel) {}
-        } message: { sender in
-            Text(SharingCopy(platform: .current).leaveMessage(sender.shownName))
-        }
-    }
-
     private func leave(_ shared: SharedWithMeCoordinator, _ sender: SharedSenderItem) {
         Task {
             do {
@@ -270,47 +194,6 @@ struct SharingSettingsSection: View {
                 errorText = SharingCopy.couldntLeave
             }
         }
-    }
-
-    private var footnote: String {
-        let receives = env.sharedWithMe?.hasSenders ?? false
-        return receives ? SharingCopy.footnote + "\n\n" + SharingCopy.receivingFootnote : SharingCopy.footnote
-    }
-}
-
-/// A person row: the label over what they get, and the status on the right. At an accessibility text size the status
-/// goes under the rest, as `ValueRow` does, so no column is squeezed into words broken across lines.
-private struct PersonRow: View {
-    let title: String
-    let subtitle: String
-    let value: String
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(subtitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if stacked {
-                    Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            Spacer(minLength: 8)
-            if !stacked {
-                Text(value).font(.callout).foregroundStyle(DS.Colour.secondary)
-            }
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(DS.Colour.secondary)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
     }
 }
 

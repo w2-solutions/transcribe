@@ -9,7 +9,6 @@ import TranscribeKit
 /// The appearance menu: System, Light or Dark.
 struct AppearanceSettingsRow: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.settingsRedesign) private var redesign
 
     var body: some View {
         @Bindable var settings = env.settings
@@ -18,12 +17,7 @@ struct AppearanceSettingsRow: View {
                 ForEach(AppearanceSetting.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         } label: {
-            if redesign {
-                SettingsListRow("Appearance", value: settings.appearance.title, accessory: .menu)
-            } else {
-                ValueRow(systemImage: "circle.lefthalf.filled", tint: .neutral, title: "Appearance",
-                         value: settings.appearance.title, accessory: .menu)
-            }
+            SettingsListRow("Appearance", value: settings.appearance.title, accessory: .menu)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AX.Settings.appearanceRow)
@@ -34,7 +28,6 @@ struct AppearanceSettingsRow: View {
 /// Per device, never synced; the emoji stays in each tag's name either way.
 struct TagIconsSettingsRow: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.settingsRedesign) private var redesign
 
     var body: some View {
         @Bindable var settings = env.settings
@@ -43,12 +36,7 @@ struct TagIconsSettingsRow: View {
                 ForEach(TagIconStyle.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         } label: {
-            if redesign {
-                SettingsListRow("Tag icons", value: settings.tagIconStyle.title, accessory: .menu)
-            } else {
-                ValueRow(systemImage: "face.smiling", tint: .neutral, title: "Tag icons",
-                         value: settings.tagIconStyle.title, accessory: .menu)
-            }
+            SettingsListRow("Tag icons", value: settings.tagIconStyle.title, accessory: .menu)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(AX.Settings.tagIconsRow)

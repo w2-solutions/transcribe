@@ -18,12 +18,11 @@ struct ModelSettingsRow: View {
 
     var body: some View {
         #if os(macOS)
-        HStack(spacing: 12) {
-            ValueRow(systemImage: "waveform", tint: .neutral, title: "Speech models",
-                     value: "Parakeet TDT v3 · \(Self.value(env.models))", accessory: .none)
+        // Board S-Mac-Recording: the title, the state at the right, then Details….
+        HStack(spacing: SettingsListMetrics.spacing) {
+            SettingsListRow("Speech models", value: "Parakeet TDT v3 · \(Self.value(env.models))")
             Button("Details…") { isShowingDetails = true }
-                .controlSize(.small)
-                .padding(.trailing, 12)
+                .buttonStyle(SettingsPillButtonStyle())
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Settings.modelRow)

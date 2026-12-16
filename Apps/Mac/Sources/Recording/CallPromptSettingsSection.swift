@@ -9,15 +9,13 @@ struct CallPromptSettingsSection: View {
 
     var body: some View {
         @Bindable var settings = env.settings
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader(CallPromptCopy.settingsHeader)
-            SettingsCard {
-                ToggleRow(systemImage: "phone", tint: .neutral, title: CallPromptCopy.settingTitle,
-                          isOn: $settings.askToRecordCalls)
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            SectionHeading(CallPromptCopy.settingsHeader, style: .list)
+            ListCard {
+                SettingsListToggle(title: CallPromptCopy.settingTitle, isOn: $settings.askToRecordCalls)
                     .accessibilityIdentifier(AX.CallPrompt.setting)
             }
-            SettingsFootnote(CallPromptCopy.settingsFootnote)
-                .accessibilityIdentifier(AX.CallPrompt.footnote)
+            SettingsListFootnote(CallPromptCopy.settingsFootnote, id: AX.CallPrompt.footnote)
         }
     }
 }

@@ -27,11 +27,17 @@ final class MacSyncTests: FlowTestCase {
         let master = app.scrollTo(AX.Sync.master)
         XCTAssertFalse(master.isOn, "Sync with iCloud is off until the user turns it on")
         let explanation = app.scrollTo(AX.Sync.explanation)
-        // Folders became tags (redesign): the explanation names what syncs now.
-        Wait.label(explanation, contains: "Transcripts, summaries, audio, speaker labels, tags and voice profiles sync")
-        XCTAssertFalse(explanation.textValue.contains("folders"), "No folders any more: \(explanation.textValue)")
-        Wait.label(explanation, contains: "Audio moves on Wi-Fi or Ethernet")
-        Wait.label(explanation, contains: "asked about first")
+        // The explanation is a footnote with "More" (`MoreText`): its text is the label (the value is "collapsed" or
+        // "expanded"). Folders became tags (redesign): it names what syncs now.
+        Wait.check(explanation, "Names what syncs") {
+            $0.label.contains("Transcripts, summaries, audio, speaker labels, tags and voice profiles sync")
+        }
+        XCTAssertFalse(explanation.label.contains("folders"), "No folders any more: \(explanation.label)")
+        Wait.check(explanation, "Says how audio moves") { $0.label.contains("Audio moves on Wi-Fi or Ethernet") }
+        // The rest is under "More": a click opens it in place.
+        XCTAssertFalse(explanation.label.contains("asked about first"), "The rest waits under More")
+        explanation.click()
+        Wait.check(explanation, "Opened under More") { $0.label.contains("asked about first") }
         // Sync audio shows its stored value (on) and waits for sync.
         let audio = app.scrollTo(AX.Sync.audio)
         Wait.switchState(audio, on: true)

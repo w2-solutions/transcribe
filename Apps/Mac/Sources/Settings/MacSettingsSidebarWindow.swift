@@ -194,11 +194,11 @@ struct MacSettingsSidebarWindow: View {
         }
     }
 
-    /// A pane: its title (20 pt bold) and its sections, scrolling; a new scroll view per pane, so each opens at its top
+    /// A pane: its title (20 pt bold) and its sections 10 pt apart (the boards' gap), scrolling; a new scroll view per pane, so each opens at its top
     /// and the Shortcuts section sees itself come on screen.
     private func scrollPane(_ pane: MacSettingsPane) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
                 paneTitle(pane)
                 MacSettingsPaneContent(pane: pane, open: { select($0) }, onAddServer: { addingServer = true },
                                        showToast: showToast)
@@ -219,7 +219,7 @@ struct MacSettingsSidebarWindow: View {
             .font(.system(size: 20, weight: .bold))
             .foregroundStyle(DS.Colour.ink)
             .padding(.leading, 2)
-            .padding(.bottom, 6)
+            .padding(.bottom, 4)
             .accessibilityAddTraits(.isHeader)
             .accessibilityValue(pane.title)
             .accessibilityIdentifier(AX.MacSettings.paneTitle)
@@ -231,10 +231,10 @@ struct MacSettingsSidebarWindow: View {
         @Bindable var navigator = navigator
         return NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
                     paneTitle(.sharing)
                     if Self.hasSharing(env) {
-                        SharingSettingsSection().settingsSectionHeaderHidden()
+                        SharingSettingsSection()
                     } else {
                         ListFootnote(MacSettingsPaneContent.sharingUnavailable,
                                      id: AX.MacSettings.sharingUnavailable)
