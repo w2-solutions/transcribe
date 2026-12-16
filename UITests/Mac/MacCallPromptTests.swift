@@ -1,13 +1,14 @@
 import XCTest
 
 /// The prompt that asks whether to record when another app starts a call. `TRANSCRIBE_CALL_PROMPT` plays a call out with
-/// the fake engine, as if FaceTime had started one. UI tests launch with the microphone as the source.
+/// the fake engine, as if FaceTime had started one. UI tests launch with the microphone as the source. Ported to the
+/// redesign of 2026-12-16 (tranche 3.3b): the app opens on the new home, and the setting is on Settings' Recording pane.
 final class MacCallPromptTests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
 
     @MainActor private func launch(_ call: String) -> XCUIApplication {
         let app = UITestApp.launch(seed: "library", extraEnvironment: ["TRANSCRIBE_CALL_PROMPT": call])
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.portBWaitForHome()
         return app
     }
 
@@ -45,6 +46,11 @@ final class MacCallPromptTests: XCTestCase {
         app.element(AX.Recording.stopButton).click()
         app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
         XCTAssertTrue(app.staticTexts["Weekly sync"].waitForExistence(timeout: 10), "the recording has the typed name")
+        // A timeline row carries that name as its title.
+        let row = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'home.row.' AND identifier ENDSWITH '.title' AND (label == %@ OR value == %@)",
+            "Weekly sync", "Weekly sync")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "a timeline row is titled with the typed name")
     }
 
     @MainActor func testARecordedCallThatEndsAsksWhetherToStop() {
@@ -68,7 +74,7 @@ final class MacCallPromptTests: XCTestCase {
     @MainActor func testTurningTheSettingOffHidesThePrompt() {
         let app = launch("com.apple.FaceTime")
         app.waitFor(AX.CallPrompt.panel)
-        app.openSettings(tab: "recording")
+        app.portBOpenSettings(.recording)
         app.scrollTo(AX.CallPrompt.setting).click()
         app.waitForGone(AX.CallPrompt.panel, timeout: 5)
     }

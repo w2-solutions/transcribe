@@ -2,18 +2,30 @@ import XCTest
 
 /// The owner's sharing on the Mac (`sharing-ui.md` "Owner screens"; written and compiled in M23, never run without
 /// Liam's OK), over the fake iCloud's `owner` scenario (`TRANSCRIBE_SHARING`; never CloudKit): Sam accepted (💼 Work at
-/// the transcript level, A at the audio level), Alex invited (B at the summary level). Library order A, B, C (card 0,
+/// the transcript level, A at the audio level), Alex invited (B at the summary level). Timeline order A, B, C (row 0,
 /// 1, 2); C is shared with nobody. Automatic summaries are off, so the rows keep their seeded titles.
 ///
-/// A level menu's value is read from its row's Debug probe (`sharing.sheet.person.<i>.state`), and a sidebar tag's
-/// "Shared" from `mac.sidebar.tag.<i>.shared`: macOS publishes no value for a group, and none reliably for a menu (F2).
-/// A Mac static text carries its words in `value`, so texts are matched on label or value.
+/// A level menu's value is read from its row's Debug probe (`sharing.sheet.person.<i>.state`): macOS publishes no value
+/// reliably for a menu (F2). A Mac static text carries its words in `value`, so texts are matched on label or value.
+///
+/// Ported to the redesign of 2026-12-16 (tranche 3.3b): the recording list is the home's timeline (`home.row.<i>`),
+/// and the sidebar's tags are gone: a tag is shared from ⋯ → Manage Tags…, whose rows say "shared" in their value.
 final class MacSharingTests: FlowTestCase {
     @MainActor private func launchOwner() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library",
                                    extraEnvironment: ["TRANSCRIBE_SHARING": "owner", "TRANSCRIBE_SUMMARIES": "off"])
-        app.waitFor(AX.Library.card(2), timeout: 20)
+        app.portBWaitForHome()
+        app.waitFor(AX.Home.row(2), timeout: 20)
         return app
+    }
+
+    /// Manage Tags…' row for a tag, by its name without the emoji ("Work"): its label.
+    @MainActor private func tagOption(_ app: XCUIApplication, named name: String,
+                                      file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let row = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'tags.option.' AND label == %@", name)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "Manage Tags lists no “\(name)”", file: file, line: line)
+        return row
     }
 
     /// Any element whose label or value begins with `prefix` (dialog messages, status lines).
@@ -35,14 +47,15 @@ final class MacSharingTests: FlowTestCase {
         app.chooseMenuItem(title, id: AX.Sharing.level(raw), file: file, line: line)
     }
 
-    /// The row menu's Share With… on C opens the sheet with both people at Not shared; a raise applies at once (no
-    /// dialog); Done closes it and C's row says it is shared with Sam.
+    /// The row menu's Share… on C opens the sheet with both people at Not shared; a raise applies at once (no
+    /// dialog); Done closes it and C says it is shared with Sam. A timeline row's summary names nobody it is shared
+    /// with (`TimelineRow.accessibilitySummary`), so C's transcript's sharing line says it instead.
     @MainActor func testRowMenuShareWithRaisesALevelAtOnce() {
         let app = launchOwner()
-        let rowC = app.element(AX.Library.cardStatus(2))
-        Wait.check(rowC, "the row's summary is read") { !$0.label.isEmpty }
-        XCTAssertFalse(rowC.label.contains("shared with"), "C is shared with nobody: \(rowC.label)")
-        app.contextMenu(on: app.waitFor(AX.Library.card(2)), choose: ["Share With…"])
+        app.portBOpenRow(2)
+        app.waitFor(AX.Transcript.screen)
+        XCTAssertFalse(app.element(AX.Transcript.sharedLine).waitForExistence(timeout: 2), "C is shared with nobody")
+        app.contextMenu(on: app.waitFor(AX.Home.row(2)), choose: ["Share…"])
         app.waitFor(AX.Sharing.sheet)
         Wait.value(app.waitFor(AX.Sharing.sheetPersonState(0)), equals: "Not shared")
         Wait.value(app.waitFor(AX.Sharing.sheetPersonState(1)), equals: "Not shared")
@@ -58,22 +71,24 @@ final class MacSharingTests: FlowTestCase {
 
         app.button(AX.Sharing.sheetDone, title: "Done").click()
         app.waitForGone(AX.Sharing.sheet)
-        // The row's VoiceOver summary is its label; its value is the status slug ("ready"), which Wait.label reads.
-        Wait.check(app.element(AX.Library.cardStatus(2)), "the row says it is shared with Sam") {
-            $0.label.contains("shared with Sam.")
-        }
+        // C's transcript is still open: its sharing line now names Sam, and only Sam.
+        let line = app.waitFor(AX.Transcript.sharedLine, timeout: 10)
+        Wait.label(line, contains: "Shared with Sam")
+        XCTAssertFalse(line.label.contains("Alex"), "Alex was not given C")
     }
 
-    /// 💼 Work's sidebar row is marked shared; its Share… opens the sheet for the tag, where Not shared for Sam asks,
-    /// naming the one recording that goes (A stays through its own rule), and applies after Stop Sharing.
-    @MainActor func testSidebarTagShareAndItsMarker() {
+    /// 💼 Work's row in Manage Tags… is marked shared ("2 recordings, shared"); its Share… opens the sheet for the
+    /// tag, where Not shared for Sam asks, naming the one recording that goes (A stays through its own rule), and
+    /// applies after Stop Sharing.
+    @MainActor func testManageTagsShareAndItsMarker() {
         let app = launchOwner()
-        let work = app.sidebarTag(named: "Work")
-        let i = Int(work.identifier.replacingOccurrences(of: "mac.sidebar.tag.", with: "")) ?? 0
-        Wait.value(app.waitFor(AX.Mac.sidebarTagShared(i)), equals: "Shared")
-        let ideas = app.sidebarTag(named: "Ideas")
-        let j = Int(ideas.identifier.replacingOccurrences(of: "mac.sidebar.tag.", with: "")) ?? 0
-        XCTAssertNotEqual(app.element(AX.Mac.sidebarTagShared(j)).value as? String, "Shared", "💡 Ideas shares nothing")
+        app.chooseFromPlainMenu(AX.MacHome.more, item: "Manage Tags…", id: AX.MacHome.moreManageTags)
+        app.waitFor(AX.Tags.sheet)
+        let work = tagOption(app, named: "Work")
+        Wait.check(work, "💼 Work's row says it is shared") { ($0.value as? String ?? "").hasSuffix(", shared") }
+        let ideas = tagOption(app, named: "Ideas")
+        XCTAssertFalse((ideas.value as? String ?? "").contains("shared"),
+                       "💡 Ideas shares nothing: “\(ideas.value as? String ?? "")”")
 
         app.contextMenu(on: work, choose: ["Share…"])
         app.waitFor(AX.Sharing.sheet)
@@ -89,13 +104,15 @@ final class MacSharingTests: FlowTestCase {
         Wait.value(app.element(AX.Sharing.sheetPersonState(0)), equals: "Not shared")
         app.button(AX.Sharing.sheetDone, title: "Done").click()
         app.waitForGone(AX.Sharing.sheet)
+        app.button(AX.Tags.done, title: "Done").click()
+        app.waitForGone(AX.Tags.sheet)
     }
 
     /// A's transcript: the sharing line names Sam; the toolbar's Share With… opens the sheet, where Sam's own rule
     /// shows with "Also shared through 💼 Work"; lowering it asks ("Share less with Sam?"), Share Less applies it.
     @MainActor func testToolbarShareWithAndTheSharingLine() {
         let app = launchOwner()
-        app.openCard(0)
+        app.portBOpenRow(0)
         app.waitFor(AX.Transcript.screen)
         let line = app.waitFor(AX.Transcript.sharedLine)
         Wait.label(line, contains: "Shared with Sam")
@@ -116,16 +133,16 @@ final class MacSharingTests: FlowTestCase {
         app.waitForGone(AX.Sharing.sheet)
     }
 
-    /// The Mac list's own delete dialog (⌫ on the selected row) names the people who lose their copy of B.
+    /// The timeline's own delete dialog (⌫ on the selected row) names the people who lose their copy of B.
     @MainActor func testDeleteDialogNamesWhoLosesIt() {
         let app = launchOwner()
-        app.openCard(1)
+        app.portBOpenRow(1)
         app.waitFor(AX.Transcript.screen)
         app.typeKey(.delete, modifierFlags: [])
         let message = text(app, beginningWith: "The transcript and its audio are removed")
         XCTAssertTrue(message.waitForExistence(timeout: 5), "The delete dialog")
         XCTAssertTrue(words(message).hasSuffix(" It's also removed from Sam and Alex's devices."), words(message))
-        app.button(AX.Library.deleteConfirm, title: "Delete").click()
-        app.assertCount(2, of: AX.Library.card)
+        app.button(AX.MacHome.deleteConfirm, title: "Delete").click()
+        app.assertCount(2, of: AX.Home.row)
     }
 }

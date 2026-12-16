@@ -5,10 +5,16 @@ import XCTest
 /// themselves through the DEBUG Shortcut Simulation menu (`TRANSCRIBE_SHORTCUTS=sim`), which feeds the same events a
 /// key press would. A simulated dictation delivers to a named test pasteboard and the hidden `AX.Dictation.lastDelivered`
 /// element (`AX.Dictation.lastOutcome` holds its outcome): no test here reads or writes the general pasteboard.
+/// Ported to the redesign of 2026-12-16 (tranche 3.3b): Settings is the sidebar window (the shortcuts on the Shortcuts
+/// pane, the word list on the Dictation pane), the sidebar's chip and notes are the home's Now card, the recording
+/// list the timeline, and the toolbar's record control the record key.
 final class MacShortcutsTests: FlowTestCase {
     /// What the fake engine transcribes for any dictation (`FakeScript.dictationSentence`).
     private static let dictationSentence = "Let's move the stand-up to ten tomorrow."
-    private static let privacy = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type. Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the word list above syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
+    /// The Shortcuts pane's privacy note before "More" (`ShortcutsSettingsSection.privacyLead`), and what "More" adds
+    /// (`dictationPrivacy`: the word list is no longer "above" it, so it says "the dictation word list").
+    private static let privacyLead = "Shortcuts work while Transcribe is open, even behind other apps. Transcribe watches only for these key combinations; it never records, stores or sends anything else you type."
+    private static let dictationPrivacy = "Dictation stays on this Mac: it is transcribed here, its audio is deleted straight away, and it is never added to your recordings or synced (only the dictation word list syncs, when Sync with iCloud is on). The text goes only to the app you are typing in, through the clipboard, which Transcribe puts back afterwards when macOS allows it."
     private static let offInTestRuns = "Shortcuts are off in test runs."
     /// The fake dictation with one word fixed: "move" misheard for the name "Maeve".
     private static let fixedSentence = "Let's Maeve the stand-up to ten tomorrow."
@@ -18,16 +24,17 @@ final class MacShortcutsTests: FlowTestCase {
 
     @MainActor func testShortcutsSettingsShowDefaults() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.portBWaitForHome()
 
-        // Settings was last on another tab (General): the app menu's Shortcuts…, after Settings, still opens it at the
-        // Shortcuts tab.
-        app.openSettings(tab: "general")
-        app.closeSettingsWindow()
+        // Settings was last on another pane (General): the app menu's Shortcuts…, after Settings, still opens it at the
+        // Shortcuts pane.
+        app.portBOpenSettings(.general)
+        app.portBCloseSettings()
         app.appMenu.click()
         let item = app.menuBars.menuItems["Shortcuts…"]
         XCTAssertTrue(item.waitForExistence(timeout: 5), "No Shortcuts… in the app menu")
         item.click()
+        app.portBAssertSettingsPane(.shortcuts)
         app.waitFor(AX.Settings.screen)
         app.waitFor(AX.Shortcuts.section)
         XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "Opened at Shortcuts, not General")
@@ -43,7 +50,17 @@ final class MacShortcutsTests: FlowTestCase {
         // A dictation shortcut is set, so the permissions show; nothing is allowed in a test run.
         app.scrollTo(AX.Shortcuts.accessibility)
         app.scrollTo(AX.Shortcuts.clipboard)
-        Wait.label(app.scrollTo(AX.Shortcuts.privacy), equals: Self.privacy)
+        // The privacy note: its first two sentences, then all of it once "More" is clicked (the label, not the value,
+        // which is collapsed | expanded).
+        let privacy = app.scrollTo(AX.Shortcuts.privacy)
+        Wait.check(privacy, "the privacy note's first two sentences") { $0.label == Self.privacyLead }
+        Wait.value(privacy, equals: "collapsed")
+        privacy.click()
+        Wait.check(privacy, "the whole privacy note") { $0.label == Self.privacyLead + " " + Self.dictationPrivacy }
+        Wait.value(privacy, equals: "expanded")
+        // The fn-key help shows under "No fn key, or one macOS can't see?".
+        XCTAssertFalse(app.element(AX.Shortcuts.keyboardNote).exists, "The keyboard help is closed at first")
+        app.scrollTo(AX.MacSettings.keyboardHelp).click()
         app.scrollTo(AX.Shortcuts.keyboardNote)
     }
 
@@ -109,8 +126,8 @@ final class MacShortcutsTests: FlowTestCase {
 
     @MainActor func testSimulatedDictationCopiesText() {
         let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState)
+        app.portBWaitForHome()
+        app.portBWaitForEmptyTimeline()
 
         simulate(app, "Dictate: Press")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
@@ -119,14 +136,14 @@ final class MacShortcutsTests: FlowTestCase {
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
 
         // Dictation never adds a recording.
-        app.waitFor(AX.Library.emptyState)
-        app.assertCount(0, of: AX.Library.card)
+        app.portBWaitForEmptyTimeline()
+        app.assertCount(0, of: AX.Home.row)
     }
 
     @MainActor func testSimulatedMeetingShortcutStartsAndStops() {
         let app = UITestApp.launch(seed: "empty", script: "newVoices", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState)
+        app.portBWaitForHome()
+        app.portBWaitForEmptyTimeline()
 
         simulate(app, "Start or Stop Recording")
         app.waitFor(AX.Mac.recordingWindow)
@@ -136,7 +153,7 @@ final class MacShortcutsTests: FlowTestCase {
         simulate(app, "Start or Stop Recording")
         app.waitForGone(AX.Mac.recordingWindow)
         app.waitFor(AX.Transcript.screen, timeout: 15)
-        app.assertCount(1, of: AX.Library.card)
+        app.assertCount(1, of: AX.Home.row)
     }
 
     /// With Transcribe in front, the meeting shortcut is like ⌘N (redesign §0): on a Mac set to the default,
@@ -144,8 +161,8 @@ final class MacShortcutsTests: FlowTestCase {
     @MainActor func testSimulatedMeetingShortcutInFrontExplainsMacAudioFirst() {
         let app = UITestApp.launch(seed: "empty", script: "newVoices", macAudio: "granted", appDefaultSource: true,
                                    extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState)
+        app.portBWaitForHome()
+        app.portBWaitForEmptyTimeline()
 
         simulate(app, "Start or Stop Recording")
         app.waitFor(AX.MacAudioExplainer.sheet)
@@ -154,27 +171,34 @@ final class MacShortcutsTests: FlowTestCase {
         app.waitForGone(AX.MacAudioExplainer.sheet)
         app.waitFor(AX.Mac.recordingWindow)
         Wait.label(app.waitFor(AX.Recording.source), equals: "Recording the microphone and Mac audio")
-        XCTAssertFalse(app.element(AX.Mac.sidebarMacAudioNote).exists, "Explained in front: no one-time OK notice")
+        app.portBAssertNoNotice("macAudioOK", "Explained in front: no one-time OK notice")
 
         simulate(app, "Start or Stop Recording")
         app.waitForGone(AX.Mac.recordingWindow, timeout: 15)
         app.waitFor(AX.Transcript.screen, timeout: 15)
-        app.assertCount(1, of: AX.Library.card)
+        app.assertCount(1, of: AX.Home.row)
+        // The Now card hides that notice while recording, so look again now that it would show.
+        app.portBAssertNoNotice("macAudioOK", "Explained in front: no one-time OK notice after the recording either")
     }
 
-    /// While a dictation runs the record control is disabled; it comes back once the dictation ends.
+    /// While a dictation runs the record control (the record key and "New Recording" beside it) is disabled; it comes
+    /// back once the dictation ends.
     @MainActor func testRecordControlIsDisabledWhileDictating() {
         let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
-        let control = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
+        app.portBWaitForHome()
+        let control = app.waitFor(AX.MacHome.recordControl)
+        let newRecording = app.waitFor(AX.MacHome.newRecording)
         Wait.enabled(control, true)
+        Wait.enabled(newRecording, true)
 
         simulate(app, "Dictate Hands-free")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
         Wait.enabled(control, false)
+        Wait.enabled(newRecording, false)
         simulate(app, "Cancel Dictation (Esc)")
         Wait.label(app.element(AX.Dictation.hudTitle), equals: "Cancelled")
         Wait.enabled(control, true)
+        Wait.enabled(newRecording, true)
     }
 
     /// Always-on is the microphone's standby, never its owner: the meeting shortcut still starts a recording while it
@@ -182,49 +206,48 @@ final class MacShortcutsTests: FlowTestCase {
     @MainActor func testSimulatedMeetingShortcutStartsWhileAlwaysOnListens() {
         let app = UITestApp.launch(seed: "empty", script: "newVoices", now: nil,
                                    extraEnvironment: Self.simulated.merging(Self.alwaysOnListening) { _, new in new })
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState)
-        let chip = app.waitFor(AX.Mac.sidebarAlwaysOn, timeout: 15)
-        Wait.label(chip, contains: "Listening", timeout: 15)
+        app.portBWaitForHome()
+        app.portBWaitForEmptyTimeline()
+        app.portBWaitForListening()
 
         simulate(app, "Start or Stop Recording")
         app.waitFor(AX.Mac.recordingWindow)
         let elapsed = app.waitFor(AX.Recording.elapsed)
         Wait.label(elapsed, changesFrom: elapsed.textValue, timeout: 5)
-        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), equals: "Paused while recording")
+        app.portBWaitForAlwaysOnPaused("Paused while recording")
 
         simulate(app, "Start or Stop Recording")
         app.waitForGone(AX.Mac.recordingWindow)
         app.waitFor(AX.Transcript.screen, timeout: 15)
-        app.assertCount(1, of: AX.Library.card)
-        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), contains: "Listening", timeout: 15)
+        app.assertCount(1, of: AX.Home.row)
+        app.portBWaitForListening()
     }
 
     /// Simulated dictation still delivers its text while always-on listens, and adds no recording.
     @MainActor func testSimulatedDictationDeliversWhileAlwaysOnListens() {
         let app = UITestApp.launch(seed: "empty", now: nil,
                                    extraEnvironment: Self.simulated.merging(Self.alwaysOnListening) { _, new in new })
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState)
-        Wait.label(app.waitFor(AX.Mac.sidebarAlwaysOn, timeout: 15), contains: "Listening", timeout: 15)
+        app.portBWaitForHome()
+        app.portBWaitForEmptyTimeline()
+        app.portBWaitForListening()
 
         simulate(app, "Dictate: Press")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
         // The dictation holds the microphone from the press, so always-on has handed it over.
-        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), equals: "Paused while dictating")
+        app.portBWaitForAlwaysOnPaused("Paused while dictating")
         simulate(app, "Dictate: Release")
         Wait.label(app.element(AX.Dictation.hudTitle), equals: "Copied — press ⌘V", timeout: 15)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
 
-        app.waitFor(AX.Library.emptyState)
-        app.assertCount(0, of: AX.Library.card)
-        Wait.label(app.element(AX.Mac.sidebarAlwaysOn), contains: "Listening", timeout: 15)
+        app.portBWaitForEmptyTimeline()
+        app.assertCount(0, of: AX.Home.row)
+        app.portBWaitForListening()
     }
 
     @MainActor func testDictationRefusedWhileRecording() {
         let app = UITestApp.launch(seed: "empty", script: "newVoices", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState)
+        app.portBWaitForHome()
+        app.portBWaitForEmptyTimeline()
         app.shortcut("n")
         app.waitFor(AX.Mac.recordingWindow)
 
@@ -241,7 +264,7 @@ final class MacShortcutsTests: FlowTestCase {
 
     @MainActor func testEscCancelsDictation() {
         let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.portBWaitForHome()
 
         simulate(app, "Dictate Hands-free")
         Wait.label(app.waitFor(AX.Dictation.hudTitle), equals: "Listening…")
@@ -260,7 +283,7 @@ final class MacShortcutsTests: FlowTestCase {
     /// and the next dictation comes out with the fixed word (the fake engine applies the heard form).
     @MainActor func testFixingAWordInTheLastDictationTeachesTheNextOne() {
         let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.portBWaitForHome()
         dictate(app)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
 
@@ -280,8 +303,7 @@ final class MacShortcutsTests: FlowTestCase {
         dictate(app)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.fixedSentence)
 
-        app.openSettings(tab: "shortcuts")
-        app.waitFor(AX.Shortcuts.section)
+        app.portBOpenSettings(.dictation)
         Wait.label(app.scrollTo(AX.DictationWords.word(0)), equals: "Maeve, heard as move")
         Wait.switchState(app.scrollTo(AX.DictationWords.learnToggle), on: true)
     }
@@ -289,7 +311,7 @@ final class MacShortcutsTests: FlowTestCase {
     /// Clicking the notice undoes the learning: the word leaves the list and the next dictation is as heard.
     @MainActor func testTheNoticesUndoForgetsTheLearnedWord() {
         let app = UITestApp.launch(seed: "empty", extraEnvironment: Self.simulated)
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.portBWaitForHome()
         dictate(app)
         fixLastDictation(app)
         app.waitFor(AX.DictationWords.consentLearn).click()
@@ -299,14 +321,13 @@ final class MacShortcutsTests: FlowTestCase {
         dictate(app)
         Wait.value(app.element(AX.Dictation.lastDelivered), equals: Self.dictationSentence)
 
-        app.openSettings(tab: "shortcuts")
-        app.waitFor(AX.Shortcuts.section)
+        app.portBOpenSettings(.dictation)
         app.scrollTo(AX.DictationWords.footer)
         XCTAssertFalse(app.element(AX.DictationWords.word(0)).exists, "Undo left the word in the list")
     }
 
     @MainActor func testAddAndDeleteAWordInSettings() {
-        let app = openShortcutsSettings()
+        let app = openDictationSettings()
         Wait.label(app.scrollTo(AX.DictationWords.footer), equals: Self.wordListFooter)
         Wait.switchState(app.scrollTo(AX.DictationWords.learnToggle), on: false)
 
@@ -327,13 +348,15 @@ final class MacShortcutsTests: FlowTestCase {
         app.waitForGone(AX.DictationWords.problem)
     }
 
-    /// A test run never needs a permission (nothing is registered), so the sidebar's note never shows.
-    @MainActor func testSidebarShortcutsNoteHiddenInTestRuns() {
+    /// A test run never needs a permission (nothing is registered), so the Now card's "Shortcuts need permission"
+    /// notice never shows.
+    @MainActor func testShortcutsNoticeHiddenInTestRuns() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        // The footer the note would sit above has drawn, so its absence means something.
-        app.waitFor(AX.Mac.sidebarFooter)
-        XCTAssertFalse(app.element(AX.Mac.sidebarShortcuts).exists, "No shortcuts note in a test run")
+        app.portBWaitForHome()
+        // The column has drawn down to its footer, under the Now card, so the notice's absence means something.
+        app.waitFor(AX.MacHome.footer)
+        app.waitFor(AX.Home.row(0), timeout: 15)
+        app.portBAssertNoNotice("shortcuts", "No shortcuts notice in a test run")
     }
 
     // MARK: Helpers
@@ -350,9 +373,18 @@ final class MacShortcutsTests: FlowTestCase {
 
     @MainActor private func openShortcutsSettings() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.openSettings(tab: "shortcuts")
+        app.portBWaitForHome()
+        app.portBOpenSettings(.shortcuts)
         app.waitFor(AX.Shortcuts.section)
+        return app
+    }
+
+    /// Settings' Dictation pane: the word list moved there from Shortcuts.
+    @MainActor private func openDictationSettings() -> XCUIApplication {
+        let app = UITestApp.launch(seed: "library")
+        app.portBWaitForHome()
+        app.portBOpenSettings(.dictation)
+        app.scrollTo(AX.DictationWords.footer)
         return app
     }
 
