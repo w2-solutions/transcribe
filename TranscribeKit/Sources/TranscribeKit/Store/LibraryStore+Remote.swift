@@ -550,6 +550,8 @@ extension LibraryStore {
             // (`settleShareRules(ofRemovedTag:)`).
             try? settleShareRules(ofRemovedTag: f)
             try? settleVoiceTags(ofRemovedTag: f)
+            // V11: recordings here in a space merged away elsewhere move to the survivor (`settleRecordingSpaces`).
+            try? settleRecordingSpaces(ofRemovedSpace: f)
             // A tag deleted elsewhere leaves every list here too (`removeTagEverywhere`), with a new primary inside
             // what is left; recordings are kept.
             if (try? removeTagEverywhere(f.id)) == nil {
