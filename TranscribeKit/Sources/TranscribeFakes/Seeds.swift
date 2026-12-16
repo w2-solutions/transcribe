@@ -100,6 +100,9 @@ public enum Seeds {
         case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls, .summaries,
              .modelsSyncOff, .voiceTags:
             ["💡 Ideas", "Personal", "💼 Work"]
+        // Spaces are `Folder` rows too (V11, kind space), so they are listed with the tags, by title.
+        case .canvas:
+            ["Clients", "Footy club", "Health", "Home", "Ideas", "Personal", "Renovation", "Work"]
         }
     }
 
@@ -116,6 +119,7 @@ public enum Seeds {
         case .voiceGroups, .voiceTags: (5, 3, 15)
         case .voiceGroupsCalls: (6, 3, 18)
         case .summaries: (5, 2, 5)
+        case .canvas: (5, 5, 13)
         }
     }
 
@@ -170,6 +174,8 @@ public enum Seeds {
             try s.library()
             try s.tomGroups()
             try s.voiceTags()
+        case .canvas:
+            try s.canvas(now: clock.now)
         }
         s.linkSamplesToSpeakers()
         try context.save()

@@ -53,6 +53,12 @@ public final class AppSettings {
         static let modelListMigrated = "settings.modelListMigrated"
         static let pinFirstWhenFound = "settings.pinFirstWhenFound"
         static let pinFirstUntil = "settings.pinFirstUntil"
+        // The redesign of 2026-12-16 (`redesign-skeleton.md`): per device, never synced.
+        static let useNewHome = "debug.useNewHome"
+        static let selectedSpaceID = "home.selectedSpaceID"
+        static let timelineGrouping = "home.timelineGrouping"
+        static let spaceExplainerSeen = "spaces.explainerSeen"
+        static let discardHintSeen = "people.discardHintSeen"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -168,6 +174,25 @@ public final class AppSettings {
         set { defaults.set(newValue, forKey: fakeKeyPrefix + Key.pinFirstUntil) }
     }
 
+    // MARK: The redesign of 2026-12-16 (`redesign-skeleton.md`; per device, never synced)
+
+    /// DEBUG builds only: show the redesign's new root (the iPhone's tab bar, the Mac's home) without `-newHome`
+    /// (`AppEnvironment.usesNewHome`). Default false; Release builds never read it.
+    public var useNewHome: Bool { didSet { defaults.set(useNewHome, forKey: Key.useNewHome) } }
+    /// The space chosen in the space switcher, shared by Recordings, People and Search; nil = All (`spaces.md`). A
+    /// space deleted here or on another device reads as All where it is used.
+    public var selectedSpaceID: UUID? {
+        didSet { defaults.set(selectedSpaceID?.uuidString, forKey: Key.selectedSpaceID) }
+    }
+    /// How the home timeline is grouped (Day, Week, Month or Year; decision 7, `home-timeline.md`). Default `.day`.
+    public var timelineGrouping: TimelineGrouping {
+        didSet { defaults.set(timelineGrouping.rawValue, forKey: Key.timelineGrouping) }
+    }
+    /// A space's page has been opened once, so its explainer paragraph no longer shows (`spaces.md`). Default false.
+    public var spaceExplainerSeen: Bool { didSet { defaults.set(spaceExplainerSeen, forKey: Key.spaceExplainerSeen) } }
+    /// The user has discarded a voice once, so People's discard footnote no longer shows (`people.md`). Default false.
+    public var discardHintSeen: Bool { didSet { defaults.set(discardHintSeen, forKey: Key.discardHintSeen) } }
+
     /// The kept answer for a server app kind (D23): `ask` when there is none, or one this build does not know.
     public func serverAppAnswer(_ kind: ServerKind) -> ServerAppAnswer {
         serverApps[kind.rawValue].flatMap(ServerAppAnswer.init(rawValue:)) ?? .ask
@@ -275,6 +300,11 @@ public final class AppSettings {
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
         serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]
+        useNewHome = defaults.object(forKey: Key.useNewHome) as? Bool ?? false
+        selectedSpaceID = defaults.string(forKey: Key.selectedSpaceID).flatMap(UUID.init(uuidString:))
+        timelineGrouping = defaults.string(forKey: Key.timelineGrouping).flatMap(TimelineGrouping.init(rawValue:)) ?? .day
+        spaceExplainerSeen = defaults.object(forKey: Key.spaceExplainerSeen) as? Bool ?? false
+        discardHintSeen = defaults.object(forKey: Key.discardHintSeen) as? Bool ?? false
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

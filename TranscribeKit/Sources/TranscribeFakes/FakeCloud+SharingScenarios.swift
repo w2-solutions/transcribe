@@ -127,6 +127,9 @@ public extension FakeCloud {
         let startsOn: Bool
         var prepareStore: @MainActor @Sendable (ModelContext, Date) throws -> Void = { _, _ in }
         switch scenario {
+        case .canvas:
+            // Its own cloud, people and sender (`FakeCloud+CanvasSharing.swift`), run with the `canvas` seed.
+            return canvasSharing(clock: clock)
         case .owner, .ownerSyncOff, .ownerQuota:
             // Sam accepted Liam's share; Alex was invited and has not accepted. The zones hold no copies yet: the
             // owner's first pass writes them.

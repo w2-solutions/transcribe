@@ -9,6 +9,7 @@ public enum SeedName: String, Sendable, CaseIterable {
     case summaries         // library + D and E, summaries of every kind, and a Mac that makes them (`Seeds`)
     case modelsSyncOff     // library + `modelsAcrossDevices`' other devices, stored here, for the model list with sync off
     case voiceTags         // voiceGroups + tags on saved voices (V11): Karan Work and Ideas, Tom Work and Personal
+    case canvas            // the redesign boards' library (V11 spaces; `home-timeline.md` "Seed", `Seeds+Canvas.swift`)
 }
 public enum FakeScriptName: String, Sendable, CaseIterable {
     case newVoices, knownVoices, askKaran, noSpeech, failSeparation, holdAtSeparating
@@ -68,6 +69,9 @@ public enum FakeSharingScenario: String, Sendable, CaseIterable {
     /// An empty library and sync off: Sam's share of `recipient` (A, B, C) with this account invited and not accepted,
     /// and no sender yet: accepting from an invitation (`TRANSCRIBE_SHARE_INVITE=pending`) or a pasted link.
     case recipientInvited
+    /// Run with the `canvas` seed (`FakeCloud+CanvasSharing.swift`): sync on, Sam accepted this account's share (all of
+    /// Work, and the site handover), and Sam's "Quote for the deck" shared with this account.
+    case canvas
 }
 /// The invitation a UI-test run finds waiting when it opens (`TRANSCRIBE_SHARE_INVITE`): one from Sam (`pending`), the
 /// account's own share (`ownShare`), or one that has ended (`ended`).
@@ -257,6 +261,9 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let argAlwaysOnDebug = "-alwaysOnDebug"
     /// DEBUG only: `-alwaysOnSessionMode measurement|default` forces the iPhone's always-on session mode.
     public static let argAlwaysOnSessionMode = "-alwaysOnSessionMode"
+    /// `-newHome`: the redesign's new root (the iPhone's tab bar and the Mac's home) instead of the Library, until the
+    /// swap (`redesign-skeleton.md`). Read only in DEBUG builds of the apps (`AppEnvironment.usesNewHome`).
+    public static let argNewHome = "-newHome"
     /// What `TRANSCRIBE_ALWAYS_ON_FACT` may name (design §16): the fake capture plays `call`, `micSilent`,
     /// `noBuiltInMic` and `cannotMix`; the fake conditions `lowPower`, `hot` and `storage`; the environment `otherCopy`.
     public static let alwaysOnFacts: Set<String> = ["call", "lowPower", "hot", "storage", "noBuiltInMic", "otherCopy",
@@ -388,10 +395,13 @@ public struct LaunchConfig: Sendable, Equatable {
     /// `-callDetectionLive`: a fake-engine run watches for real calls (call detection is otherwise off in fake-engine
     /// and UI-test runs). Read only in DEBUG builds; Release ignores it.
     public var callDetectionLive: Bool
+    /// `-newHome`: show the redesign's new root (`argNewHome`). Parsed in every build; the apps honour it in DEBUG only.
+    public var newHome: Bool
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
         uiTesting = arguments.contains(Self.argUITesting)
+        newHome = arguments.contains(Self.argNewHome)
         seed = environment[Self.envSeed].flatMap(SeedName.init(rawValue:))
         script = environment[Self.envScript].flatMap(FakeScriptName.init(rawValue:)) ?? .newVoices
         speed = environment[Self.envSpeed].flatMap(FakeSpeed.init(rawValue:)) ?? (uiTesting ? .instant : .demo)
