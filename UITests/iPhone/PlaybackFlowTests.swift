@@ -25,7 +25,7 @@ final class PlaybackFlowTests: FlowTestCase {
         play.press()
         Wait.label(play, equals: "Play")
 
-        let speed = app.waitFor(AX.Player.speedButton)
+        let speed = app.waitFor(AX.Transcript.playerSpeed)
         Wait.label(speed, equals: "Speed")
         Wait.value(speed, equals: "1×")
         speed.press()
@@ -34,7 +34,7 @@ final class PlaybackFlowTests: FlowTestCase {
         // The timestamp is still a button of its own: turn 2 starts at 0:15 (rounded to the nearest second).
         app.waitFor(AX.Transcript.turnTimestamp(2)).press()
         // The scrubber's value reads "0:15 of 0:24"; anything from 0:14 to the end means the seek landed.
-        Wait.until(app.element(AX.Player.scrubber), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
+        Wait.until(app.element(AX.Transcript.playerPosition), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
                    "Seeking to turn 2 should move the playhead to 0:14 or later")
     }
 
@@ -45,7 +45,7 @@ final class PlaybackFlowTests: FlowTestCase {
     @MainActor func testTappingATurnPlaysFromItAndTappingAgainPauses() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
-        let scrubber = app.waitFor(AX.Player.scrubber)
+        let scrubber = app.waitFor(AX.Transcript.playerPosition)
         Wait.label(play, equals: "Play")
 
         let turn2 = app.waitFor(AX.Transcript.turnText(2))
@@ -86,7 +86,7 @@ final class PlaybackFlowTests: FlowTestCase {
 
         // The lowest turn whose text is on screen, below the middle of the window and clear of the player (text that
         // runs under the player's hard bottom edge is obscured, and a tap there lands on the bar's band, not the turn).
-        let playerTop = app.waitFor(AX.Player.bar).frame.minY
+        let playerTop = app.waitFor(AX.Transcript.player).frame.minY
         let low = (1...12).last { i in
             let text = app.element(AX.Transcript.turnText(i))
             return text.exists && text.isHittable && text.frame.minY > window.frame.height * 0.5
@@ -131,7 +131,7 @@ final class PlaybackFlowTests: FlowTestCase {
         Wait.label(play, equals: "Play")
         let window = app.windows.firstMatch
 
-        let scrubber = app.waitFor(AX.Player.scrubber)
+        let scrubber = app.waitFor(AX.Transcript.playerPosition)
         scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
         Wait.until(scrubber, "value MATCHES %@", "^[34]:[0-9]{2} of .*", timeout: 5,
                    "The tap should seek about 80% into the recording")

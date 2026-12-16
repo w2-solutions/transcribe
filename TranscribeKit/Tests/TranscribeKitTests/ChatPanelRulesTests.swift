@@ -34,7 +34,7 @@ import TranscribeCore
         #expect(ChatPanelRules.copyText("") == "")
     }
 
-    /// Open Settings: when the model needs setting up, or whenever the list holds more than Apple's model.
+    /// Open Settings: when the model needs setting up, or whenever the list holds more than Apple’s model.
     @Test func openSettings() {
         for reason in LanguageUnavailableReason.allCases {
             #expect(ChatPanelRules.offersOpenSettings(reason, onlyApple: false), "\(reason)")

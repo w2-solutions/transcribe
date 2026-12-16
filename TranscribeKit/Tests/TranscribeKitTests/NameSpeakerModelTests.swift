@@ -171,7 +171,7 @@ struct NameSpeakerModelTests {
         let m = try f.model(Seeds.ID.recordingB, "S1")
         m.name = "liam"
         #expect(m.selection == .profile(liam))
-        #expect(m.rememberHelp == "Adds this recording to Liam's voice.")
+        #expect(m.rememberHelp == "Adds this recording to Liam’s voice.")
         #expect(m.fieldSlot == 0)
         #expect(m.action == .name(.existing(profileID: liam), remember: true))
         m.name = "liam s"
@@ -225,7 +225,7 @@ struct NameSpeakerModelTests {
         #expect(m.rememberHelp == "Needs about 10 seconds of clear speech to remember a voice. Speaker 2 spoke for 0:06.")
         m.select(.profile(Seeds.ID.karan))
         #expect(m.rememberEnabled)
-        #expect(m.rememberHelp == "Adds this recording to Karan's voice.")
+        #expect(m.rememberHelp == "Adds this recording to Karan’s voice.")
         #expect(m.action == .name(.existing(profileID: Seeds.ID.karan), remember: true))
     }
 

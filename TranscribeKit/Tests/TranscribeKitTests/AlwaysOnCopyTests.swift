@@ -119,7 +119,7 @@ import TranscribeCore
             #expect(AlwaysOnCopy.settingsFootnote(on: false, platform: platform)
                     == "Keeps the last hour of sound from this \(noun)'s built-in microphone, so you can save something after it's said. Nothing is turned into text or synced until you save it.")
             #expect(AlwaysOnCopy.settingsFootnote(on: true, platform: platform)
-                    == "Listening with the built-in microphone, even with AirPods connected. Only the last hour is kept on this \(noun). Turning this off deletes what wasn't saved.")
+                    == "Listening with the built-in microphone, even with AirPods connected. Only the last hour is kept on this \(noun). Turning this off deletes what wasn’t saved.")
             // With Keep going on, nothing is deleted: the footnote never says only the last hour is kept.
             let keeping = AlwaysOnCopy.settingsFootnote(on: true, keepGoing: true, platform: platform)
             #expect(keeping

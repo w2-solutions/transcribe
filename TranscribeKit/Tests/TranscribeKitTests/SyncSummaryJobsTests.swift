@@ -86,7 +86,7 @@ extension SyncSuites {
                 Issue.record("the phone does not wait for the Mac: \(phoneJobs.status(of: try #require(p.phone.recording(id))))")
                 return
             }
-            #expect(info.platform == .mac && info.id == p.mac.store.deviceRecordID && model == "Apple's model")
+            #expect(info.platform == .mac && info.id == p.mac.store.deviceRecordID && model == "Apple’s model")
 
             await p.settleBoth()
             await macJobs.drain()
@@ -176,7 +176,7 @@ extension SyncSuites {
                 Issue.record("the Mac does not wait for the phone: \(macJobs.status(of: r))")
                 return
             }
-            #expect(info.id == phoneID && model == "Apple's model" && waitUntil == until)
+            #expect(info.id == phoneID && model == "Apple’s model" && waitUntil == until)
             p.clock.set(until.addingTimeInterval(-1))
             await macJobs.drain()
             #expect(p.mac.recording(id)?.summaryData == nil)

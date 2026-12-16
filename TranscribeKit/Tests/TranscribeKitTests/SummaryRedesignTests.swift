@@ -41,7 +41,7 @@ import TranscribeCore
         #expect(Self.mac.summaryProvenance(device: Self.me, channel: "mac", selfDeviceID: Self.me, model: "qwen3:14b")
                 == "qwen3:14b · this Mac")
         #expect(Self.mac.summaryProvenance(device: Self.otherMac, channel: "iphone", selfDeviceID: Self.me,
-                                           model: "Apple's model") == "Apple's model · your iPhone")
+                                           model: "Apple’s model") == "Apple’s model · your iPhone")
         #expect(Self.mac.summaryProvenance(device: Self.otherMac, channel: "mac", selfDeviceID: Self.me,
                                            model: "qwen3:14b") == "qwen3:14b · your other Mac")
         #expect(Self.phone.summaryProvenance(device: Self.otherMac, channel: "watch", selfDeviceID: Self.me,
@@ -65,7 +65,7 @@ import TranscribeCore
         let apple = Self.summary(Self.by(device: Self.otherMac, channel: "iphone", provider: "apple", model: "apple.core3"))
         let n = try #require(SummarySectionModel.make(status: .ready(apple, update: nil), copy: Self.mac,
                                                       selfDeviceID: Self.me, now: Self.now))
-        #expect(n.provenance == "Apple's model · your iPhone")
+        #expect(n.provenance == "Apple’s model · your iPhone")
     }
 
     @Test func theSendersSummaryNamesTheSendersDevice() {
@@ -75,12 +75,12 @@ import TranscribeCore
         #expect(line.spoken == "Made by qwen3:14b on Sam's Mac.")
         let odd = Self.phone.sharedSummaryProvenance(Self.by(channel: "watch", provider: "apple", model: "x"), sender: "Sam",
                                                      selfDeviceID: Self.me)
-        #expect(odd.line == "Apple's model · Sam's device")
+        #expect(odd.line == "Apple’s model · Sam's device")
         // The recipient's own: as the user's own section says it.
         let own = Self.phone.sharedSummaryProvenance(Self.by(device: Self.me, channel: "iphone", provider: "apple",
                                                              model: "apple.core3"), sender: nil, selfDeviceID: Self.me)
-        #expect(own.line == "Apple's model · this iPhone")
-        #expect(own.spoken == "Made by Apple's model on this iPhone.")
+        #expect(own.line == "Apple’s model · this iPhone")
+        #expect(own.spoken == "Made by Apple’s model on this iPhone.")
     }
 
     // MARK: Summarise again with
@@ -89,7 +89,7 @@ import TranscribeCore
         let rows = [Self.row(Self.qwen), Self.row(.apple, device: Self.otherMac), Self.row(.apple),
                     Self.row(Self.gemma, status: .notRunning), Self.row(.unknown("hosted?x"))]
         let menu = SummaryModelMenu.make(rows: rows, status: .ready(Self.summary(), update: nil))
-        #expect(menu.items.map(\.title) == ["qwen3:14b", "Apple's model"])
+        #expect(menu.items.map(\.title) == ["qwen3:14b", "Apple’s model"])
         #expect(menu.items.map(\.row) == [RowRef(device: Self.me, key: Self.qwen), RowRef(device: Self.me, key: .apple)])
         #expect(menu.items.map(\.isCurrent) == [true, false])
         #expect(menu.showsMenu && menu.moreMenu == .submenu)
@@ -100,7 +100,7 @@ import TranscribeCore
         let elsewhere = Self.summary(Self.by(device: Self.otherMac))
         let menu = SummaryModelMenu.make(rows: rows, status: .ready(elsewhere, update: nil))
         #expect(menu.items.count == 2 && !menu.items.contains(where: \.isCurrent))
-        // Apple's model checks for its own provider kinds (the fake's too), only on this device.
+        // Apple’s model checks for its own provider kinds (the fake's too), only on this device.
         let byApple = Self.summary(Self.by(provider: "apple", model: "apple.core3"))
         #expect(SummaryModelMenu.make(rows: rows, status: .ready(byApple, update: nil)).items.map(\.isCurrent)
                 == [false, true])
@@ -150,10 +150,10 @@ import TranscribeCore
     }
 
     @Test func aChosenModelNotReadyWithoutASummaryReplacesTheLine() throws {
-        let miss = SummaryPinMiss(row: RowRef(device: Self.me, key: .apple), model: "Apple's model", over: nil)
+        let miss = SummaryPinMiss(row: RowRef(device: Self.me, key: .apple), model: "Apple’s model", over: nil)
         let m = try #require(SummarySectionModel.make(status: .off(canSummarise: true), copy: Self.phone,
                                                       selfDeviceID: Self.me, now: Self.now, pinMiss: miss))
-        #expect(m.status?.text == "Apple's model isn't ready. Pick another model or try again.")
+        #expect(m.status?.text == "Apple’s model isn't ready. Pick another model or try again.")
         #expect(m.status?.action == .tryAgain && m.retryRow == miss.row && m.slug == "pinNotReady")
         // Not over a summary that arrived since, nor while it is being made.
         let ready = try #require(SummarySectionModel.make(status: .ready(Self.summary(), update: nil), copy: Self.phone,

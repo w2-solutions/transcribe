@@ -130,7 +130,7 @@ public enum AlwaysOnCopy {
             return "Listening with the built-in microphone, even with AirPods connected. Keep going is on, so nothing is deleted until you turn it off. Turning this off saves what Keep going kept."
         }
         return on
-            ? "Listening with the built-in microphone, even with AirPods connected. Only the last hour is kept on this \(platform.noun). Turning this off deletes what wasn't saved."
+            ? "Listening with the built-in microphone, even with AirPods connected. Only the last hour is kept on this \(platform.noun). Turning this off deletes what wasn’t saved."
             : "Keeps the last hour of sound from this \(platform.noun)'s built-in microphone, so you can save something after it's said. Nothing is turned into text or synced until you save it."
     }
 

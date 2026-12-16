@@ -240,10 +240,12 @@ struct SharingSettingsSection: View {
 
 // MARK: - The person detail
 
-/// One person (`sharing-ui.md` "Owner screens"): "Your name as Sam sees it", the status and its line, Invite Sam… /
-/// Send Invite Again… (through `ShareInvite.presenter`), Copy Invite Link once anyone is invited, each rule with a
-/// level menu (tags first, then recordings by date; lowering or stopping asks first), and Stop Sharing with Sam…
-/// (asks, then `stopSharing`, then back).
+/// One person (`sharing-ui.md` "Owner screens"; board S-iPhone-Person, restyled in tranche 3c in the redesign's list
+/// look on both apps): a card with "Your name as Sam sees it" and the person's status, the status line; a card with
+/// Invite Sam… / Manage Invitation… (through `ShareInvite.presenter`) and Copy Invite Link once anyone is invited, with
+/// "The link works only for the people you invited."; "Tags" and "Recordings", each rule a row with its level under
+/// its name and a level menu (tags first, then recordings by date; lowering or stopping asks first); and Stop Sharing
+/// with Sam… in red, alone in a card (asks, then `stopSharing`, then back).
 struct SharePersonDetailView: View {
     let personID: UUID
     @Environment(AppEnvironment.self) private var env
@@ -286,69 +288,50 @@ struct SharePersonDetailView: View {
         let zone = owner.ownedZone(personID: personID)
         let participants = OwnedShareParticipants.read(zone?.participantsData)
         let index = owner.index()
+        let changedOutside = zone?.problem == .changedOutside
+        let hasLink = status != .notInvited && participants?.url != nil
         return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                SettingsCard {
-                    HStack(spacing: 12) {
-                        Text(SharingCopy.yourNameAs(name)).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
-                        Spacer(minLength: 8)
-                        TextField(SharingCopy.yourName, text: $senderName)
-                            .multilineTextAlignment(.trailing)
-                            .autocorrectionDisabled()
-                            .focused($nameFocused)
-                            .onSubmit { saveSenderName(owner) }
-                            // Saved also when the field loses focus (Back, another tab, another field), not only on Return.
-                            .onChange(of: nameFocused) { _, focused in if !focused { saveSenderName(owner) } }
-                            .accessibilityIdentifier(AX.Sharing.PersonDetail.senderName)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 44)
-                    ValueRow(systemImage: "person.crop.circle", tint: .neutral, title: name,
-                             value: SharingCopy.personStatus(status), accessory: .none)
+            VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+                ListCard {
+                    nameRow(owner, name: name)
+                    SettingsListRow(name, value: SharingCopy.personStatus(status))
                         .accessibilityIdentifier(AX.Sharing.PersonDetail.status)
                         .accessibilityValue(SharingCopy.personStatus(status))
                 }
-                .padding(.top, 12)
                 if let text = statusLine(status, name: name, zone: zone) {
-                    Text(text)
-                        .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 16).padding(.top, 6)
+                    ListFootnote(text)
                         .accessibilityIdentifier(AX.Sharing.PersonDetail.statusLine)
                         .staticTextOnMac()
                 }
-                SettingsCard {
-                    inviteRow(owner, name: name, status: status, changedOutside: zone?.problem == .changedOutside)
-                    if status != .notInvited, let url = participants?.url {
+                ListCard {
+                    inviteRow(owner, name: name, status: status, changedOutside: changedOutside)
+                    if hasLink, let url = participants?.url {
                         Button {
                             Pasteboard.copy(url.absoluteString)
                             toast.show(SharingCopy.linkCopied, systemImage: "link", id: AX.Sharing.toast)
                         } label: {
-                            ValueRow(systemImage: "link", tint: .neutral, title: SharingCopy.copyInviteLink, value: nil,
-                                     accessory: .none)
+                            SettingsListAction(title: SharingCopy.copyInviteLink)
                         }
                         .buttonStyle(.plain)
                         .accessibilityIdentifier(AX.Sharing.PersonDetail.copyLink)
                     }
                 }
-                .padding(.top, 14)
-                if status != .notInvited, participants?.url != nil {
-                    SettingsFootnote(SharingCopy.linkNote)
+                if hasLink {
+                    ListFootnote(SharingCopy.linkNote)
                 }
                 if let errorText {
                     Text(errorText)
-                        .font(DS.Typo.meta).foregroundStyle(DS.Colour.destructive)
+                        .modifier(SettingsListSubtitleFont())
+                        .foregroundStyle(DS.Colour.destructive)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 16).padding(.top, 6)
+                        .padding(.horizontal, 4)
                         .accessibilityIdentifier(AX.Sharing.PersonDetail.error)
                         .staticTextOnMac()
                 }
                 if let index { rules(owner, index: index, name: name) }
-                SettingsCard {
+                ListCard {
                     Button { confirmingStop = true } label: {
-                        ValueRow(systemImage: "person.crop.circle.badge.xmark", tint: .neutral,
-                                 title: SharingCopy.stopSharingWith(name), value: nil, accessory: .none,
-                                 titleColor: DS.Colour.destructive)
+                        SettingsListAction(title: SharingCopy.stopSharingWith(name), role: .destructive)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(AX.Sharing.PersonDetail.stopSharing)
@@ -362,9 +345,10 @@ struct SharePersonDetailView: View {
                         Text(SharingCopy.stopSharingMessage(name))
                     }
                 }
-                .padding(.top, 20)
+                .padding(.top, 10)
             }
             .padding(.horizontal, DS.Space.screenInset)
+            .padding(.top, 10)
             .padding(.bottom, 24)
         }
         .accessibilityElement(children: .contain)
@@ -389,27 +373,52 @@ struct SharePersonDetailView: View {
         }
     }
 
+    /// "Your name as Sam sees it" with the name in a field at the right, in secondary (board S-iPhone-Person).
+    private func nameRow(_ owner: ShareOwnerCoordinator, name: String) -> some View {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            Text(SharingCopy.yourNameAs(name))
+                .modifier(SettingsListTitleFont())
+                .foregroundStyle(DS.Colour.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
+            TextField(SharingCopy.yourName, text: $senderName)
+                .modifier(SettingsListTitleFont())
+                .foregroundStyle(DS.Colour.secondary)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+                .focused($nameFocused)
+                .onSubmit { saveSenderName(owner) }
+                // Saved also when the field loses focus (Back, another tab, another field), not only on Return.
+                .onChange(of: nameFocused) { _, focused in if !focused { saveSenderName(owner) } }
+                .accessibilityIdentifier(AX.Sharing.PersonDetail.senderName)
+        }
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
+    }
+
     // MARK: Invite
 
+    /// "Invite Sam…" before anyone is invited, then "Manage Invitation…" (`SharingCopy.inviteButton`), or "Preparing
+    /// invitation…" while the share is made. Disabled with sync off.
     @ViewBuilder
     private func inviteRow(_ owner: ShareOwnerCoordinator, name: String, status: SharePersonStatus,
                            changedOutside: Bool) -> some View {
         if isPreparing {
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text(SharingCopy.preparingInvitation).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.secondary)
-                Spacer()
+                Text(SharingCopy.preparingInvitation)
+                    .modifier(SettingsListTitleFont())
+                    .foregroundStyle(DS.Colour.secondary)
+                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 44)
+            .padding(.vertical, SettingsListMetrics.verticalPadding)
+            .frame(minHeight: SettingsListMetrics.minHeight)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(AX.Sharing.PersonDetail.preparing)
         } else {
-            let title = changedOutside ? SharingCopy.manageInvitation
-                : status == .notInvited ? SharingCopy.invite(name) : SharingCopy.sendInviteAgain
             Button { invite(owner, name: name) } label: {
-                ValueRow(systemImage: "paperplane", tint: .accent, title: title, value: nil, accessory: .none,
-                         titleColor: syncOn ? DS.Colour.accent : DS.Colour.secondary)
+                SettingsListAction(title: SharingCopy.inviteButton(name, status: status, changedOutside: changedOutside),
+                                   role: syncOn ? .accent : .disabled)
             }
             .buttonStyle(.plain)
             .disabled(!syncOn)
@@ -459,16 +468,16 @@ struct SharePersonDetailView: View {
             }.sorted { (recordings[$0.target.id]?.date ?? .distantPast) > (recordings[$1.target.id]?.date ?? .distantPast) }
         let tagCount = targets.tags.count
         if tagCount > 0 {
-            SectionHeader(SharingCopy.tagsHeader).padding(.top, 14).padding(.bottom, 6)
-            SettingsCard {
+            SectionHeading(SharingCopy.tagsHeader, style: .list)
+            ListCard {
                 ForEach(Array(rows.prefix(tagCount).enumerated()), id: \.offset) { i, row in
                     levelRow(owner, i: i, target: row.target, title: row.title, level: row.level, name: name)
                 }
             }
         }
         if rows.count > tagCount {
-            SectionHeader(SharingCopy.recordingsHeader).padding(.top, 14).padding(.bottom, 6)
-            SettingsCard {
+            SectionHeading(SharingCopy.recordingsHeader, style: .list)
+            ListCard {
                 ForEach(Array(rows.dropFirst(tagCount).enumerated()), id: \.offset) { j, row in
                     levelRow(owner, i: tagCount + j, target: row.target, title: row.title, level: row.level, name: name)
                 }
@@ -492,8 +501,8 @@ struct SharePersonDetailView: View {
                 .accessibilityIdentifier(AX.Sharing.level(option?.rawValue ?? "none"))
             }
         } label: {
-            ValueRow(systemImage: target.kind == .tag ? "tag" : "waveform", tint: .neutral, title: title,
-                     value: SharingCopy.level(level), accessory: .menu)
+            // The board's row: the name, its level under it, up-and-down chevrons for the menu.
+            SettingsListRow(title, subtitle: SharingCopy.level(level), accessory: .menu)
                 .multilineTextAlignment(.leading)
         }
         .buttonStyle(.plain)

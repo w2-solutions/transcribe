@@ -67,7 +67,7 @@ public enum DS {
     public enum Size {
         public static let dockButton: CGFloat = 52, recordOuter: CGFloat = 84, recordInner: CGFloat = 62, stopSquare: CGFloat = 30
         public static let toolbarButton: CGFloat = 44, chipCompact: CGFloat = 26, chipRegular: CGFloat = 28
-        public static let playerHeight: CGFloat = 64, avatar: CGFloat = 44, ringAvatar: CGFloat = 88, iconTile: CGFloat = 30
+        public static let playerHeight: CGFloat = 56, avatar: CGFloat = 44, ringAvatar: CGFloat = 88, iconTile: CGFloat = 30
         public static let settingsRow: CGFloat = 52, voiceRow: CGFloat = 72
     }
     public enum Typo {

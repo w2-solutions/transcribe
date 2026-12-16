@@ -20,7 +20,7 @@ struct SettingsOverviewTests {
     }
 
     /// The board's library: sync on and up to date, two people, receiving from Sam, always-on listening for 48 min,
-    /// Apple's model ready on this iPhone.
+    /// Apple’s model ready on this iPhone.
     static func boardInput(_ base: SettingsOverview.Input) -> SettingsOverview.Input {
         var input = base
         input.syncEnabled = true

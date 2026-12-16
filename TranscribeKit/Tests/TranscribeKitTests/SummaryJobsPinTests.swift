@@ -8,7 +8,7 @@ import TranscribeCore
 /// rows runs on that row only, with a plan of that one row, and never falls back to another model; a pinned row that
 /// is not ready when the job is picked runs nothing and says so; a request without a pin is unchanged (D11: this
 /// device's ready rows in list order). The Mac of `SummaryJobsFallbackTests`: qwen (a model server's row) at the top,
-/// Apple's model below it, automatic summaries off so only the requests by hand run.
+/// Apple’s model below it, automatic summaries off so only the requests by hand run.
 @Suite("Summary jobs: Summarise again with", .serialized)
 @MainActor
 struct SummaryJobsPinTests {
@@ -54,7 +54,7 @@ struct SummaryJobsPinTests {
         f.s.jobs.summariseNow(id, with: f.qwenRow)
         await f.s.jobs.drain()
         #expect(await !f.server.textGenerator.requests.isEmpty, "qwen ran")
-        #expect(await f.apple.textGenerator.requests.isEmpty, "Apple's model, though ready, is never used")
+        #expect(await f.apple.textGenerator.requests.isEmpty, "Apple’s model, though ready, is never used")
         #expect(try f.s.recording(id).summaryData == nil)
         #expect(f.s.jobs.failures[f.s.failureKey(id, Self.qwen)] == 1)
         #expect(f.s.jobs.failures[f.s.failureKey(id)] == nil, "no try on Apple's row")
@@ -70,7 +70,7 @@ struct SummaryJobsPinTests {
         f.s.jobs.summariseNow(id, with: f.qwenRow)
         await f.s.jobs.drain()
         #expect(try f.s.recording(id).summaryData == nil)
-        #expect(await f.apple.textGenerator.requests.isEmpty, "never Apple's model in its place")
+        #expect(await f.apple.textGenerator.requests.isEmpty, "never Apple’s model in its place")
         #expect(await f.server.textGenerator.requests.isEmpty)
         #expect(f.s.jobs.jobsRun == 0)
         #expect(f.s.jobs.asked.isEmpty && f.s.jobs.pinned.isEmpty)
@@ -109,7 +109,7 @@ struct SummaryJobsPinTests {
         #expect(try f.s.stored(id) == .ready(first), "the summary stays")
         #expect(f.s.jobs.pinMissed[id]?.over == first.by)
 
-        // Summarise again with Apple's model: written, and the line goes.
+        // Summarise again with Apple’s model: written, and the line goes.
         f.s.jobs.summariseNow(id, with: f.appleRow)
         await f.s.jobs.drain()
         guard case .ready(let second) = try f.s.stored(id) else { Issue.record("no remake"); return }
@@ -149,7 +149,7 @@ struct SummaryJobsPinTests {
         let appleCalls = await f.apple.textGenerator.requests.count
         f.s.jobs.summariseNow(id, with: model.retryRow)
         await f.s.jobs.drain()
-        #expect(await f.apple.textGenerator.requests.count > appleCalls, "Apple's model again")
+        #expect(await f.apple.textGenerator.requests.count > appleCalls, "Apple’s model again")
         #expect(await f.server.textGenerator.requests.isEmpty, "qwen, the list's top, never")
     }
 
@@ -257,11 +257,11 @@ struct SummaryJobsPinTests {
         let status = f.s.jobs.viewStatus(of: try f.s.recording(id))
         let menu = f.s.jobs.modelMenu(status: status)
         #expect(menu.items.map(\.row) == [f.qwenRow, f.appleRow])
-        #expect(menu.items.map(\.title) == ["qwen3:14b", "Apple's model"])
+        #expect(menu.items.map(\.title) == ["qwen3:14b", "Apple’s model"])
         #expect(menu.items.map(\.isCurrent) == [true, false])
         #expect(menu.moreMenu == .submenu)
 
-        // The server stops: only Apple's model is offered, as one plain item in ⋯.
+        // The server stops: only Apple’s model is offered, as one plain item in ⋯.
         f.local.setStatus(.notRunning, of: Self.qwen)
         f.s.ranking.refresh()
         #expect(f.s.jobs.readyOwnRows().map(\.ref) == [f.appleRow])

@@ -692,7 +692,7 @@ import TranscribeCore
 @MainActor @Suite struct TranscriptChatModelListTests {
     static let qwen = ModelKey.local(.ollama, "qwen3:14b")
 
-    /// A Mac with Apple's model (the fake) and qwen on Ollama, both ready, qwen at the top of the list.
+    /// A Mac with Apple’s model (the fake) and qwen on Ollama, both ready, qwen at the top of the list.
     @MainActor struct Rig {
         let d: FakeDevice
         let source: FakeLocalModelSource
@@ -832,7 +832,7 @@ import TranscribeCore
         #expect(chat.engine.mode == .whole && chat.engine.budget != nil)
         #expect(chat.offersNewChat)
 
-        // Apple's model goes to the top: the chat keeps qwen, and New Chat picks Apple's.
+        // Apple’s model goes to the top: the chat keeps qwen, and New Chat picks Apple's.
         #expect(r.ranking.moveToTop(r.ref(.apple)) == .saved)
         #expect(!chat.wantsNewPick, "a chat with messages never switches")
         let next = TranscriptChat(transcript: ChatFixtures.short, summary: nil, ranking: r.ranking, jobs: nil)
@@ -874,7 +874,7 @@ import TranscribeCore
         #expect(shared.row == nil && !shared.rowRemoved && !shared.offersNewChat && !shared.wantsNewPick)
     }
 
-    /// A device that can't run Apple's model has no Apple row; with nothing else ready, a new chat pins no row and
+    /// A device that can't run Apple’s model has no Apple row; with nothing else ready, a new chat pins no row and
     /// says why in Apple's words (the ineligible line), never "This model isn't set up yet.".
     @Test func aDeviceThatCantRunApplesModelSaysSo() throws {
         let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
@@ -891,8 +891,8 @@ import TranscribeCore
                 == "Chat isn't available on this iPhone: it needs Apple Intelligence.")
     }
 
-    /// A device that can run Apple's model, whose only row (Apple's) was removed: chat has no row and no model, and
-    /// says to look at the list ("Chat needs a model that's ready on this iPhone…"), never "This model isn't set up
+    /// A device that can run Apple’s model, whose only row (Apple's) was removed: chat has no row and no model, and
+    /// says to look at the list ("Chat needs a model that’s ready on this iPhone…"), never "This model isn't set up
     /// yet." nor Apple Intelligence's own reasons.
     @Test func aDeviceWhoseRowsWereAllRemovedPointsAtTheList() throws {
         let d = try FakeDevice("A", cloud: FakeCloud(), channel: CaptureChannel.iphone, platform: .iPhone)
@@ -912,7 +912,7 @@ import TranscribeCore
         }
         #expect(chat.row == nil && !chat.rowRemoved)
         #expect(SummaryCopy(platform: .iPhone).chatUnavailable(reason, onlyApple: ranking.ownRowsAreOnlyApple)
-                == "Chat needs a model that's ready on this iPhone. Check Settings → Summaries.")
+                == "Chat needs a model that’s ready on this iPhone. Check Settings → Summaries.")
     }
 
     /// An empty chat picks again (D18) when its row stops being ready while another is, or is removed; with nothing

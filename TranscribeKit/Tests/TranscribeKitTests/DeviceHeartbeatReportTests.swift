@@ -212,7 +212,7 @@ extension SyncSuites {
             r.advance(60)
             #expect(!r.reporter.update(rows: [Self.own(.apple), Self.own(Self.qwen)], auto: true, order: order))
             #expect(r.row?.activeAt == written)
-            // Both leave ready (Apple's model getting ready, the server gone): the legacy state would be `preparing`
+            // Both leave ready (Apple’s model getting ready, the server gone): the legacy state would be `preparing`
             // with no model, but both stay as they were while the rows are reported ready.
             r.advance(60)
             #expect(!r.reporter.update(rows: [Self.own(.apple, .preparing), Self.own(Self.qwen, .notRunning)], auto: true,

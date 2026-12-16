@@ -13,12 +13,25 @@ import TranscribeKit
 /// not a whole number from 1 to 1,440 is not saved, and the amber hint says what to type. Custom left empty goes back
 /// to what is stored. On the iPhone the number pad gets a Done above it, since it has no Return. Disabled while the
 /// list can't be edited (D3a).
+///
+/// With `instructions` (the iPhone's Summaries page, board S-iPhone-Summaries) the card is drawn in the redesign's list
+/// look: the row's value under its title, the Summary instructions row under it in the same card, and the footnote only
+/// while summaries wait (with no wait the list note already says the first ready model is used).
 struct WaitCard: View {
+    /// The Summary instructions row that shares the card on the iPhone's page: its value ("Default" or "Custom") and
+    /// what opening it does.
+    struct InstructionsRow {
+        let value: String
+        let open: () -> Void
+    }
+
     let ranking: ModelRanking
     /// What saving answered (the section shows "Your model list is full…").
     var onResult: (ModelRanking.EditResult) -> Void = { _ in }
     /// The field got or lost the keyboard (the iPhone page scrolls the whole row above the keyboard's Done).
     var onFocus: (Bool) -> Void = { _ in }
+    /// The iPhone page's list look, with this row in the card; nil: the Mac's card.
+    var instructions: InstructionsRow? = nil
 
     @State private var text = ""
     @State private var invalid = false
@@ -34,20 +47,40 @@ struct WaitCard: View {
     private var choice: WaitChoice { customChosen ? .custom : WaitChoice(minutes: stored) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsCard {
-                choiceMenu
-                if choice == .custom {
-                    customRow
+        VStack(alignment: .leading, spacing: instructions == nil ? 0 : SettingsListMetrics.pageSpacing) {
+            if let instructions {
+                ListCard {
+                    choiceMenu
+                        .disabled(!ranking.editable)
+                    if choice == .custom {
+                        customRow
+                            .disabled(!ranking.editable)
+                    }
+                    Button(action: instructions.open) {
+                        SettingsListRow(SummaryCopy.instructionsHeader, value: instructions.value, accessory: .chevron)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.Summaries.instructionsRow)
                 }
+            } else {
+                SettingsCard {
+                    choiceMenu
+                    if choice == .custom {
+                        customRow
+                    }
+                }
+                .disabled(!ranking.editable)
             }
-            .disabled(!ranking.editable)
             if invalid && choice == .custom {
-                AmberNote(text: SummaryCopy.waitHint)
+                AmberNote(text: SummaryCopy.waitHint, inset: instructions == nil ? 16 : 4)
                     .accessibilityIdentifier(AX.Summaries.waitHint)
             }
-            SettingsFootnote(WaitChoice.footnote(minutes: stored))
-                .accessibilityIdentifier(AX.Summaries.waitFootnote)
+            if instructions == nil {
+                SettingsFootnote(WaitChoice.footnote(minutes: stored))
+                    .accessibilityIdentifier(AX.Summaries.waitFootnote)
+            } else if stored > 0 {
+                ListFootnote(WaitChoice.footnote(minutes: stored), id: AX.Summaries.waitFootnote)
+            }
         }
         #if os(iOS)
         // The number pad has no Return: Done above it ends the entry, which saves it.
@@ -100,9 +133,15 @@ struct WaitCard: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            ValueRow(systemImage: "hourglass", tint: .neutral, title: SummaryCopy.waitRow, value: choice.value,
-                     accessory: .menu)
-                .multilineTextAlignment(.leading)
+            if instructions == nil {
+                ValueRow(systemImage: "hourglass", tint: .neutral, title: SummaryCopy.waitRow, value: choice.value,
+                         accessory: .menu)
+                    .multilineTextAlignment(.leading)
+            } else {
+                // The board's row: the choice under the title, up-and-down chevrons at the right.
+                SettingsListRow(SummaryCopy.waitRow, subtitle: choice.value, accessory: .menu)
+                    .multilineTextAlignment(.leading)
+            }
         }
         .buttonStyle(.plain)
         .accessibilityValue(choice.value)
@@ -171,8 +210,9 @@ struct WaitCard: View {
                 .accessibilityHidden(true)
             Spacer(minLength: 0)
         }
-        .padding(.leading, Self.textLeading)
-        .padding(.trailing, ModelListCard.inset)
+        // In the list look the card insets its rows itself.
+        .padding(.leading, instructions == nil ? Self.textLeading : 0)
+        .padding(.trailing, instructions == nil ? ModelListCard.inset : 0)
         .frame(minHeight: Self.rowHeight)
     }
 
@@ -201,6 +241,8 @@ struct WaitCard: View {
 /// A note in amber under a Settings card, as a footnote is placed: an entry that can't be saved, a list that is full.
 struct AmberNote: View {
     let text: String
+    /// 16 under the older cards; 4 under a `ListCard`, as its footnotes are.
+    var inset: CGFloat = 16
 
     var body: some View {
         Text(text)
@@ -208,7 +250,7 @@ struct AmberNote: View {
             .lineSpacing(2)
             .foregroundStyle(DS.Colour.warningText)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .padding(.horizontal, inset)
+            .padding(.top, inset == 16 ? 6 : 0)
     }
 }

@@ -268,7 +268,7 @@ struct SyncRandomRun {
             if d === devices[0] {
                 let ready = d.provider?.availability() == .available
                 d.provider?.setAvailability(ready ? .unavailable(.modelNotReady) : .available)
-                return "Apple's model \(ready ? "getting ready" : "ready")"
+                return "Apple’s model \(ready ? "getting ready" : "ready")"
             }
             d.reporter?.flush()
             return "report flushed"

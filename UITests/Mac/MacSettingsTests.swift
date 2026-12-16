@@ -112,8 +112,8 @@ final class MacSettingsTests: FlowTestCase {
     // MARK: Summaries (M14: written and compiled, not run; the model list since M5, compiled, not run)
 
     /// Settings → Summaries: the switch (on), the model list with this Mac's Apple model as its one row (no drag clause
-    /// in its note), "When a model isn't ready" (Use the next one, no minutes field), the Summary instructions row
-    /// ("Default"), and Apple's footnote while the list holds only Apple's model.
+    /// in its note), "When a model isn’t ready" (Use the next one, no minutes field), the Summary instructions row
+    /// ("Default"), and Apple's footnote while the list holds only Apple’s model.
     /// `settings:summaries` opens the pane.
     @MainActor func testSummariesTab() {
         let app = UITestApp.launch(seed: "library", route: "settings:summaries")
@@ -123,7 +123,7 @@ final class MacSettingsTests: FlowTestCase {
         Wait.switchState(auto, on: true)
         app.waitFor(AX.Summaries.models)
         // The row's label is its title and subtitle (its value is the status).
-        MacModelListTests.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        MacModelListTests.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Wait.value(app.waitFor(AX.Summaries.order), equals: "apple on this Mac")
         Wait.label(app.waitFor(AX.Summaries.footnote), contains: "made on this Mac by Apple's on-device model")
         app.scrollTo(AX.Summaries.waitChoice)

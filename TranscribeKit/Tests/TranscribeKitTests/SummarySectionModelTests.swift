@@ -58,8 +58,8 @@ import TranscribeCore
         let s = Self.summary()
         let m = try #require(Self.make(.ready(s, update: nil)))
         #expect(m.summary == s && m.slug == "ready" && m.status == nil)
-        #expect(m.madeOn == "Made by Apple's model on your Mac.")
-        #expect(m.provenance == "Apple's model · your Mac")
+        #expect(m.madeOn == "Made by Apple’s model on your Mac.")
+        #expect(m.provenance == "Apple’s model · your Mac")
         #expect(!m.showsPartialNote && !m.canExpand && m.retryRow == nil)
     }
 
@@ -163,12 +163,12 @@ import TranscribeCore
     }
 
     @Test func waitingWithAndWithoutALastActiveTime() {
-        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple's model")))
-                == .init(text: "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.",
+        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple’s model")))
+                == .init(text: "Apple’s model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.",
                          slug: "waiting"))
         // The other device's clock runs ahead of this one's: no "last active".
-        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: -60), model: "Apple's model")))
-                == .init(text: "Apple's model on your Mac will make this summary when Transcribe is open there.", slug: "waiting"))
+        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: -60), model: "Apple’s model")))
+                == .init(text: "Apple’s model on your Mac will make this summary when Transcribe is open there.", slug: "waiting"))
     }
 
     @Test func nounsForIPhoneIPadAndMac() {
@@ -180,16 +180,16 @@ import TranscribeCore
             // The other device is "your other {device}" when it is of this kind.
             for other in DevicePlatform.allCases {
                 let name = other == platform ? "your other \(other.noun)" : "your \(other.noun)"
-                #expect(Self.line(.elsewhere(.elsewhere(Self.info(other, ago: 60), model: "Apple's model", until: Self.now)),
+                #expect(Self.line(.elsewhere(.elsewhere(Self.info(other, ago: 60), model: "Apple’s model", until: Self.now)),
                                   copy: copy)?.text
-                        == "Apple's model on \(name) will make this summary soon.")
+                        == "Apple’s model on \(name) will make this summary soon.")
             }
         }
     }
 
     /// This device's switch is off but another device is making it: the resolved status is the wait, never "off".
     @Test func offButAnotherDeviceWillMakeItShowsTheWait() {
-        let wait = SummaryWait.elsewhere(Self.info(.mac, ago: 60), model: "Apple's model", until: Self.now)
+        let wait = SummaryWait.elsewhere(Self.info(.mac, ago: 60), model: "Apple’s model", until: Self.now)
         let status = SummaryStatus.resolve(.init(here: .off, available: true, wait: wait))
         #expect(status == .elsewhere(wait))
         #expect(Self.line(status)?.slug == "making")
@@ -203,21 +203,21 @@ import TranscribeCore
     @Test func madeOnThisVersusYourOtherMac() throws {
         let mine = Self.summary(device: Self.me, channel: "mac")
         #expect(try #require(Self.make(.ready(mine, update: nil), copy: Self.mac)).madeOn
-                == "Made by Apple's model on this Mac.")
+                == "Made by Apple’s model on this Mac.")
         #expect(try #require(Self.make(.ready(mine, update: nil), copy: Self.mac)).provenance
-                == "Apple's model · this Mac")
+                == "Apple’s model · this Mac")
         let other = Self.summary(device: Self.macID, channel: "mac")
         #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.mac)).madeOn
-                == "Made by Apple's model on your other Mac.")
+                == "Made by Apple’s model on your other Mac.")
         #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.mac)).provenance
-                == "Apple's model · your other Mac")
+                == "Apple’s model · your other Mac")
         #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.phone)).madeOn
-                == "Made by Apple's model on your Mac.")
+                == "Made by Apple’s model on your Mac.")
         let phoneMade = Self.summary(device: Self.macID, channel: "iphone")
         #expect(try #require(Self.make(.ready(phoneMade, update: nil), copy: Self.mac)).madeOn
-                == "Made by Apple's model on your iPhone.")
+                == "Made by Apple’s model on your iPhone.")
         #expect(try #require(Self.make(.ready(phoneMade, update: nil), copy: Self.mac)).provenance
-                == "Apple's model · your iPhone")
+                == "Apple’s model · your iPhone")
     }
 
     /// The redesign (2026-12-11): only a list makes a summary expand in the model; a long overview expands through

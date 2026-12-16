@@ -2,7 +2,7 @@ import XCTest
 
 /// Settings → Summaries on the Mac: the model list (`model-providers.md` §8; written and compiled in M5, never run
 /// without Liam's OK). The fake iCloud's `modelsAcrossDevices` scenario puts three other devices in the list: the list
-/// at rev 3 is qwen3:14b on the MacBook Pro, then Apple's model there, on the iPhone and on the other Mac, and this
+/// at rev 3 is qwen3:14b on the MacBook Pro, then Apple’s model there, on the iPhone and on the other Mac, and this
 /// Mac's Apple model is added at the bottom; gemma3:12b on the MacBook Pro is removed; the instructions are custom.
 /// The order is read from the Debug probe `settings.summaries.order` ("key on device; …", top first). Rows are
 /// `settings.summaries.modelRow.<i>`, 0-based, top first: static text whose label is the title ("1. qwen3:14b") and
@@ -43,7 +43,7 @@ final class MacModelListTests: FlowTestCase {
         app.waitFor(AX.Summaries.modelMenu(1)).click()
         app.chooseMenuItem("Move to Top", id: AX.Summaries.moveTop(1))
         Wait.until(order(app), "value BEGINSWITH %@", "\(Self.appleOnMacBookPro); \(Self.qwen); ")
-        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
 
         app.waitFor(AX.Summaries.modelMenu(0)).click()
         app.chooseMenuItem("Move Down", id: AX.Summaries.moveDown(0))
@@ -68,7 +68,7 @@ final class MacModelListTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Summaries.listNote), contains: "Drag to change the order")
         app.waitFor(AX.Summaries.modelRow(1)).press(forDuration: 0.3, thenDragTo: app.waitFor(AX.Summaries.modelRow(0)))
         Wait.until(order(app), "value BEGINSWITH %@", "\(Self.appleOnMacBookPro); \(Self.qwen); ")
-        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Self.title(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
 
         app.waitFor(AX.Summaries.modelRow(0)).press(forDuration: 0.3, thenDragTo: app.waitFor(AX.Summaries.modelRow(1)))
@@ -85,7 +85,7 @@ final class MacModelListTests: FlowTestCase {
         app.waitFor(AX.Summaries.modelMenu(0)).click()
         app.chooseMenuItem("Remove from List", id: AX.Summaries.remove(0))
         Wait.until(order(app), "NOT (value CONTAINS %@)", "qwen3:14b")
-        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "Apple's model")
+        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "Apple’s model")
 
         app.waitFor(AX.Summaries.addModel).click()
         let gemma = app.menuItems.matching(NSPredicate(format: "title == %@", "gemma3:12b on MacBook Pro")).firstMatch
@@ -96,7 +96,7 @@ final class MacModelListTests: FlowTestCase {
                    contains: "Removed models aren't added again by themselves.")
     }
 
-    /// "If a preferred model isn't ready": Use the next one by default (no minutes field); a preset is saved at once and
+    /// "If a preferred model isn’t ready": Use the next one by default (no minutes field); a preset is saved at once and
     /// the footnote follows; Custom… shows the field, where an entry that is not a whole number from 1 to 1440 shows
     /// the amber hint and is not saved, and a good one is; Use the next one takes the field away again.
     @MainActor func testTheWaitChoice() {

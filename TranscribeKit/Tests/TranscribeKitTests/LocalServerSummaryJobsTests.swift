@@ -46,7 +46,7 @@ struct LocalServerSummaryJobsTests {
         #expect(await onDevice.textGenerator.requests.isEmpty, "the on-device model was not used")
     }
 
-    /// Apple's model is the top row: the model server below it is never asked.
+    /// Apple’s model is the top row: the model server below it is never asked.
     @Test func theTopReadyRowMakesIt() async throws {
         let onDevice = FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
         let local = Self.source(.ready)
@@ -67,7 +67,7 @@ struct LocalServerSummaryJobsTests {
     /// With no other row, automatic jobs wait while the server is not running, and the recording says why; once it is
     /// ready they run on it.
     @Test func jobsWaitWhileTheServerIsNotRunning() async throws {
-        // A Mac that can't run Apple's model has no Apple row.
+        // A Mac that can't run Apple’s model has no Apple row.
         let onDevice = FakeLanguageProvider(availability: .unavailable(.deviceNotEligible),
                                             generator: ScriptedTextGenerator(contextSize: 8192))
         let local = Self.source(.notRunning)
@@ -100,7 +100,7 @@ struct LocalServerSummaryJobsTests {
         }
     }
 
-    /// A top row whose server is not running is passed over at once: Apple's model below it makes the summary (with no
+    /// A top row whose server is not running is passed over at once: Apple’s model below it makes the summary (with no
     /// custom wait), and the server's state is not the recording's reason.
     @Test func aServerThatIsDownIsPassedOver() async throws {
         let onDevice = FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
@@ -120,7 +120,7 @@ struct LocalServerSummaryJobsTests {
         #expect(await local.fakeProvider(for: Self.qwen)?.textGenerator.requests.isEmpty == true)
     }
 
-    /// Only a model server that is down at the top of this Mac's rows fills the reason: with Apple's model on top and
+    /// Only a model server that is down at the top of this Mac's rows fills the reason: with Apple’s model on top and
     /// not ready, or a server that is not set up, the recording reads as before.
     @Test func onlyAServerThatIsDownFillsTheReason() async throws {
         let onDevice = FakeLanguageProvider(availability: .unavailable(.appleIntelligenceOff),

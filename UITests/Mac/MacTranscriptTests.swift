@@ -18,7 +18,7 @@ final class MacTranscriptTests: FlowTestCase {
     @MainActor func testClickingATurnPlaysFromItAndClickingAgainPauses() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
-        let scrubber = app.waitFor(AX.Player.scrubber)
+        let scrubber = app.waitFor(AX.Transcript.playerPosition)
         Wait.label(play, equals: "Play")
 
         let turn2 = app.waitFor(AX.Transcript.turnText(2))
@@ -70,7 +70,7 @@ final class MacTranscriptTests: FlowTestCase {
     @MainActor func testTimestampSeeks() {
         let app = launchB()
         app.waitFor(AX.Transcript.turnTimestamp(2)).click()
-        Wait.until(app.element(AX.Player.scrubber), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
+        Wait.until(app.element(AX.Transcript.playerPosition), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
                    "Clicking turn 2's time should move the playhead to 0:14 or later")
     }
 

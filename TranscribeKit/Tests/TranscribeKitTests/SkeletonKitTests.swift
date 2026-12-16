@@ -116,7 +116,7 @@ struct SkeletonSeedTests {
         h.context.insert(row)
         try h.context.save()
         // Its row is the V9 Apple row its `summarizer` gives; not open for 2 hours.
-        #expect(try h.store.otherDeviceWait(syncOn: true) == .notOpen(info, model: "Apple's model"))
+        #expect(try h.store.otherDeviceWait(syncOn: true) == .notOpen(info, model: "Apple’s model"))
 
         // Applying another seed leaves no device row behind.
         try h.seed(.library)

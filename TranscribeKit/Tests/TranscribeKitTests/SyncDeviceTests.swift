@@ -88,7 +88,7 @@ extension SyncSuites {
             let wait = try t.a.otherDeviceWait()
             #expect(makingDevice(wait) == (try id(t.b)), "\(wait)")
             if case .elsewhere(let info, let model, _) = wait {
-                #expect(info.platform == .mac && info.activeAt == t.b.clock.date && model == "Apple's model")
+                #expect(info.platform == .mac && info.activeAt == t.b.clock.date && model == "Apple’s model")
             }
 
             // A change to another device's row here (never made by the app) is never sent, by the fast path or a scan.
@@ -450,7 +450,7 @@ extension SyncSuites {
         // MARK: Who the user waits for
 
         /// D12: a ready iPhone never makes a recording older than its 30-day window by itself, so the wait of such a
-        /// recording never names it ("Apple's model on your iPhone will make this summary soon"); a recent one does.
+        /// recording never names it ("Apple’s model on your iPhone will make this summary soon"); a recent one does.
         @Test func summaryWaitNeverNamesAHandheldForAnOldRecording() {
             let now = Date(timeIntervalSince1970: 1_765_000_000)
             let me = UUID(), phone = UUID()
@@ -478,7 +478,7 @@ extension SyncSuites {
                 Issue.record("not the iPhone: \(wait(madeAgo: 1))")
                 return
             }
-            #expect(info.id == phone && model == "Apple's model")
+            #expect(info.id == phone && model == "Apple’s model")
         }
 
         /// Who the user waits for, from a recording's route (`DeviceDirectory.summaryWait`, `model-providers.md` §8).

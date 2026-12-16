@@ -58,7 +58,7 @@ struct RecordingSourceCopyTests {
         #expect(CaptureSources.allCases.map(RecordingSourceCopy.title) == ["Microphone", "Microphone and Mac audio", "Mac audio only"])
         #expect(RecordingSourceCopy.sourceLine(.both) == "Recording the microphone and Mac audio")
         #expect(RecordingSourceCopy.footnote
-                == "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.")
+                == "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording.")
         #expect(RecordingSourceCopy.footnote(.both) == RecordingSourceCopy.footnote)
         #expect(RecordingSourceCopy.footnote(.microphone)
                 == "New recordings use the microphone only. Let people know you're recording.",

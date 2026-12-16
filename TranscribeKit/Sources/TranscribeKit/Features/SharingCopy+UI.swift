@@ -145,6 +145,12 @@ public struct SharingCopy: Sendable, Equatable {
     public static func yourNameAs(_ name: String) -> String { "Your name as \(name) sees it" }
     public static func invite(_ name: String) -> String { "Invite \(name)…" }
     public static let sendInviteAgain = "Send Invite Again…"
+    /// The person page's invite button (board S-iPhone-Person): "Invite Sam…" until anyone is invited, then "Manage
+    /// Invitation…" (the system's sharing screen, where the invitation can be sent again), and always "Manage
+    /// Invitation…" when the invitation was changed outside Transcribe.
+    public static func inviteButton(_ name: String, status: SharePersonStatus, changedOutside: Bool) -> String {
+        status == .notInvited && !changedOutside ? invite(name) : manageInvitation
+    }
     public static let copyInviteLink = "Copy Invite Link"
     public static let linkNote = "The link works only for the people you invited."
     public static let preparingInvitation = "Preparing invitation…"

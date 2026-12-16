@@ -40,7 +40,7 @@ final class MacSummaryTests: FlowTestCase {
         let section = app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
         let toggle = app.waitFor(AX.Transcript.Summary.toggle)
-        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on your other Mac.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on your other Mac.")
 
         if section.frame.width >= 600 {
             // Wide: open from the start.
@@ -81,11 +81,11 @@ final class MacSummaryTests: FlowTestCase {
         let app = launch(card: 2)
         app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
-        app.chooseFromPlainMenu(AX.Transcript.Summary.madeOn, item: "Apple's model", id: AX.Transcript.Summary.model(0))
+        app.chooseFromPlainMenu(AX.Transcript.Summary.madeOn, item: "Apple’s model", id: AX.Transcript.Summary.model(0))
         Wait.until(app.waitFor(AX.Transcript.title), "label == %@", "Conversation summary", timeout: 30,
                    "The automatic title follows the new summary")
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
-        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this Mac.")
+        Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on this Mac.")
     }
 
     /// Copy Summary in the Copy control's menu: the title as shown, then the summary as plain text.
@@ -117,7 +117,7 @@ final class MacSummaryTests: FlowTestCase {
         Wait.value(app.element(AX.Transcript.Summary.state), equals: "ready", timeout: 30)
         Wait.until(app.waitFor(AX.Transcript.title), "label == %@", "Conversation summary", timeout: 30,
                    "The automatic title follows the new summary")
-        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple's model on this Mac.")
+        Wait.label(app.scrollTo(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on this Mac.")
     }
 
     /// A summary from a newer version: the line, and neither Copy Summary nor Summarise Again.
