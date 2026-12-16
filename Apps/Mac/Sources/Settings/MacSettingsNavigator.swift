@@ -51,13 +51,77 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
     }
 }
 
-/// Which Settings tab is selected, shared by the Settings window and everything that opens it at a tab: "Shortcuts…",
-/// the sidebar's "Shortcuts need permission" and the HUD's Accessibility click choose Shortcuts, the sidebar status
-/// line iCloud, "Speaker settings" in Voices Recording. ⌘, and the toolbar gear open the last tab. Remembered while the
-/// app runs only.
+/// Which Settings tab or pane is selected, shared by the Settings window and everything that opens it at a tab or pane:
+/// "Shortcuts…", the sidebar's "Shortcuts need permission" and the HUD's Accessibility click choose Shortcuts, the
+/// sidebar status line iCloud, "Speaker settings" in Voices Recording. ⌘, and the toolbar gear open the last one.
+///
+/// `tab` is the tabbed window's (`MacSettingsWindow`), `pane` the sidebar window's (`MacSettingsSidebarWindow`, the
+/// redesign of 2026-12-16). Setting `tab` also selects its pane (`MacSettingsPane(tab)`), so callers that still set a
+/// tab land on the right pane of either window; `show(_:)` sets both from a Settings page, keeping the finer pane
+/// (Always-on has a pane of its own, but lives in the Recording tab). The tab is remembered while the app runs only;
+/// the sidebar window also stores the last pane per Mac (`AppSettings.macSettingsPane`) and opens there the first time
+/// in a run unless something chose a pane first (`restoreIfNeeded`).
 @MainActor @Observable
 final class MacSettingsNavigator {
-    var tab: MacSettingsTab = .general
-    /// The person whose detail the Sharing tab shows (pushed on its own stack); nil = the Sharing page.
+    var tab: MacSettingsTab = .general {
+        didSet { pane = MacSettingsPane(tab) }
+    }
+    var pane: MacSettingsPane = .overview {
+        didSet { paneChosen = true }
+    }
+    /// The person whose detail the Sharing tab or pane shows (pushed on its own stack); nil = the Sharing page.
     var sharePerson: UUID?
+    /// Something chose a pane this run (a caller, the sidebar, or the restore itself).
+    @ObservationIgnored private(set) var paneChosen = false
+
+    /// Selects the tab and the pane a Settings page lands on (`settings:<page>` launch routes, `Route.settingsPage`).
+    func show(_ page: SettingsPage) {
+        tab = MacSettingsTab(page)
+        pane = MacSettingsPane(page)
+    }
+
+    /// Selects `pane`, and the tab that holds it for the tabbed window.
+    func show(_ pane: MacSettingsPane) {
+        tab = MacSettingsTab(pane)
+        self.pane = pane
+    }
+
+    /// Opens at the pane last shown on this Mac (`SettingsPanes.restored`), once a run, unless a pane was already chosen.
+    func restoreIfNeeded(_ raw: String?) {
+        guard !paneChosen else { return }
+        pane = SettingsPanes.restored(raw)
+    }
+}
+
+extension MacSettingsPane {
+    /// The pane that shows what a tab of the tabbed window held: Updates is in About.
+    init(_ tab: MacSettingsTab) {
+        switch tab {
+        case .general: self = .general
+        case .recording: self = .recording
+        case .summaries: self = .summaries
+        case .icloud: self = .iCloud
+        case .sharing: self = .sharing
+        case .shortcuts: self = .shortcuts
+        case .claude: self = .claude
+        case .updates, .about: self = .about
+        }
+    }
+}
+
+extension MacSettingsTab {
+    /// The tab of the tabbed window that holds a pane's controls: Always-on is in Recording, Dictation in Shortcuts,
+    /// Overview opens General.
+    init(_ pane: MacSettingsPane) {
+        switch pane {
+        case .overview, .general: self = .general
+        case .iCloud: self = .icloud
+        case .sharing: self = .sharing
+        case .claude: self = .claude
+        case .recording, .alwaysOn: self = .recording
+        case .shortcuts, .dictation: self = .shortcuts
+        case .summaries: self = .summaries
+        case .about: self = .about
+        }
+    }
 }

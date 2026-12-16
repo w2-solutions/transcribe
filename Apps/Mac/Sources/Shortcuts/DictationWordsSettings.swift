@@ -6,19 +6,44 @@ import TranscribeKit
 /// their misheard forms shown quietly ("heard as Neave, Neve") and a Delete each, a field to add a word by hand (a
 /// refusal shows under the card in plain words), and a footer on how the list is used and synced. The list is read
 /// when the section appears and after every change made here or in the correction panel.
+///
+/// In the sidebar window's Dictation pane (`inPane`, board S-Mac-Dictation) "Learn from my fixes" has a card of its own,
+/// and the list's heading says where the list is kept: "Syncs with iCloud", or "On this Mac" with sync off.
 struct DictationWordsSettings: View {
+    @Environment(AppEnvironment.self) private var env
     @Environment(MacShortcuts.self) private var shortcuts
     @Environment(ShortcutSettings.self) private var settings
     @State private var newWord = ""
     @State private var problem: String?
+    let inPane: Bool
+
+    init(inPane: Bool = false) {
+        self.inPane = inPane
+    }
+
+    /// The list heading's right side in the Dictation pane.
+    private var whereText: String {
+        env.sync != nil && env.settings.syncEnabled ? "Syncs with iCloud" : "On this Mac"
+    }
 
     var body: some View {
         let list = shortcuts.wordList
         VStack(alignment: .leading, spacing: 0) {
-            Text(DictationWordsCopy.listTitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
+            if inPane {
+                SettingsCard { learnRow }
+                HStack {
+                    Text(DictationWordsCopy.listTitle)
+                    Spacer(minLength: 8)
+                    Text(whereText).accessibilityIdentifier(AX.MacSettings.dictationWordsWhere)
+                }
+                .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 6)
+            } else {
+                Text(DictationWordsCopy.listTitle).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
+            }
             SettingsCard {
-                learnRow
+                if !inPane { learnRow }
                 ForEach(Array(list.words.enumerated()), id: \.element.id) { index, word in
                     wordRow(word, index: index)
                 }
