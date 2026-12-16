@@ -33,7 +33,10 @@ final class MacUpdatesTests: FlowTestCase {
         Wait.label(app.scrollTo(AX.Updates.note), equals: "Updates are off in Debug builds.")
         // On the Mac the version sits beside the check button: "Transcribe" over "Version …".
         let about = app.scrollTo(AX.MacSettings.aboutApp)
-        Wait.check(about, "the app's name and version") { $0.label.contains("Transcribe") && $0.label.contains("Version ") }
+        Wait.check(about, "the app's name and version") {
+            let words = $0.label + " " + $0.textValue   // a Mac static text keeps its words in the value
+            return words.contains("Transcribe") && words.contains("Version ")
+        }
     }
 
     /// A waiting update shows only as the Now card's notice, "Update Available…" in the app menu and on Settings →

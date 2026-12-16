@@ -64,12 +64,12 @@ final class MacSharingTests: FlowTestCase {
         Wait.value(app.waitFor(AX.Share.person(0)), equals: "paired", timeout: 30)
         Wait.value(app.element(AX.Share.person(1)), equals: "invited")
         Wait.label(app.element(AX.Share.person(0)), contains: "Sam")
-        Wait.value(app.element(AX.Share.level), equals: "transcript")
+        Wait.value(app.macState(AX.Share.level), equals: "transcript")
         Wait.value(app.element(AX.Share.button), equals: "Share")
         Wait.enabled(app.element(AX.Share.button), false)
 
         app.element(AX.Share.levelOption("summary")).click()
-        Wait.value(app.element(AX.Share.level), equals: "summary")
+        Wait.value(app.macState(AX.Share.level), equals: "summary")
         app.element(AX.Share.person(0)).click()
         Wait.value(app.element(AX.Share.person(0)), equals: "paired, ticked")
         Wait.value(app.element(AX.Share.button), equals: "Share with Sam")
@@ -105,7 +105,7 @@ final class MacSharingTests: FlowTestCase {
         app.waitFor(AX.Share.sheet)
         Wait.value(app.waitFor(AX.Share.person(0)), equals: "paired, ticked", timeout: 30)
         Wait.value(app.element(AX.Share.person(1)), equals: "invited")
-        Wait.value(app.element(AX.Share.level), equals: "transcript")
+        Wait.value(app.macState(AX.Share.level), equals: "transcript")
 
         app.element(AX.Share.personCheck(0)).click()
         Wait.value(app.element(AX.Share.person(0)), equals: "paired")
@@ -137,11 +137,11 @@ final class MacSharingTests: FlowTestCase {
 
         openShareFromPane(app)
         Wait.value(app.waitFor(AX.Share.person(0)), equals: "paired, ticked", timeout: 30)
-        Wait.value(app.element(AX.Share.level), equals: "audio")
+        Wait.value(app.macState(AX.Share.level), equals: "audio")
         Wait.label(app.element(AX.Share.levelLine), contains: "The audio, transcript and summary.")
 
         app.element(AX.Share.levelOption("transcript")).click()
-        Wait.value(app.element(AX.Share.level), equals: "transcript")
+        Wait.value(app.macState(AX.Share.level), equals: "transcript")
         Wait.value(app.element(AX.Share.button), equals: "Update Sharing")
         app.element(AX.Share.button).click()
         XCTAssertTrue(text(app, beginningWith: "Share less with Sam?").waitForExistence(timeout: 5), "lowering asks")
@@ -152,7 +152,7 @@ final class MacSharingTests: FlowTestCase {
 
         // Opened again, the sheet starts at the level Sam now has.
         openShareFromPane(app)
-        Wait.value(app.waitFor(AX.Share.level), equals: "transcript")
+        Wait.value(app.macState(AX.Share.level), equals: "transcript")
         app.button(AX.Share.cancel, title: "Cancel").click()
         app.waitForGone(AX.Share.sheet)
     }

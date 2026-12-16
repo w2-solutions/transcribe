@@ -112,6 +112,8 @@ struct ShareSheetView: View {
                                       accessibilityValues: ShareSheetModel.levelOptions.map(\.rawValue),
                                       explanationID: AX.Share.levelLine)
                     .disabled(!model.canEdit || isWorking)
+                    // A role-less container on the Mac publishes no value: the tests read `share.level.state`.
+                    .macStateProbe(AX.Share.level + ".state", value: model.level.rawValue)
                 SectionHeading(SharingCopy.sheetPeopleHeader, style: .list)
                 peopleCard(model)
                 if model.showsInThisRecording {

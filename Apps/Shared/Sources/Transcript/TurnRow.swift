@@ -336,6 +336,8 @@ private struct BarAccessibility: ViewModifier {
         } else {
             content
                 .accessibilityElement()
+                // A role, so macOS publishes the value (a role-less element's value is dropped; G3b).
+                .accessibilityAddTraits(.isStaticText)
                 .accessibilityLabel("Speaker colour")
                 .accessibilityValue(colourName)
                 .accessibilityIdentifier(AX.Transcript.turnBar(index))
