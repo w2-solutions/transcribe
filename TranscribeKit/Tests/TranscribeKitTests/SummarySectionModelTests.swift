@@ -154,7 +154,7 @@ import TranscribeCore
             (.preparingElsewhere(mac), "preparingElsewhere",
              "Apple Intelligence is still getting ready on your Mac. The summary is made when it's done."),
             (.needsSync, "needsSync",
-             "This iPhone can’t make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can."),
+             "This iPhone can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can."),
             (.noModel, "noModel", "No model is ready to make this summary. Summaries start when one is."),
         ]
         for (wait, slug, text) in cases {
@@ -175,7 +175,7 @@ import TranscribeCore
         for (platform, noun) in [(DevicePlatform.iPhone, "iPhone"), (.iPad, "iPad"), (.mac, "Mac")] {
             let copy = DeviceCopy(platform: platform)
             #expect(Self.line(.elsewhere(.needsSync), copy: copy)?.text
-                    == "This \(noun) can’t make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can.")
+                    == "This \(noun) can't make summaries. Turn on Sync with iCloud to get them from a Mac or iPhone that can.")
             #expect(Self.line(.held(.hot), copy: copy)?.text == "The summary waits until your \(noun) cools down.")
             // The other device is "your other {device}" when it is of this kind.
             for other in DevicePlatform.allCases {

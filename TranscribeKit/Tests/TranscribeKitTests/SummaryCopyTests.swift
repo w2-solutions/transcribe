@@ -141,7 +141,7 @@ import TranscribeCore
         #expect(SummaryCopy.modelsRow == "Models" && SummaryCopy.noModelReady == "No model ready")
         #expect(Self.phone.footnote
                 == "Summaries and titles are made on this iPhone by Apple’s on-device model; nothing is sent anywhere to make them. With Sync with iCloud on, they sync to your other devices, and a device that can’t make them gets them from one that can. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript.")
-        #expect(Self.mac.footnote.hasPrefix("Summaries and titles are made on this Mac by Apple's on-device model;"))
+        #expect(Self.mac.footnote.hasPrefix("Summaries and titles are made on this Mac by Apple’s on-device model;"))
         #expect(Self.phone.ineligibleFootnote
                 == "This iPhone can’t run Apple’s on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here.")
         #expect(SummaryCopy.listFootnote
@@ -192,7 +192,7 @@ import TranscribeCore
         #expect(SummaryCopy.waitFootnoteNow
                 == "Summaries are made straight away by the first model in your list that’s ready.")
         #expect(SummaryCopy.waitFootnote(15)
-                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that’s ready.")
         #expect(SummaryCopy.waitHint == "Enter a whole number of minutes, 1 to 1440.")
         #expect(SummaryCopy.instructionsRow == "What to put in a summary")
         #expect(SummaryCopy.instructionsDefault == "Default" && SummaryCopy.instructionsCustom == "Custom")

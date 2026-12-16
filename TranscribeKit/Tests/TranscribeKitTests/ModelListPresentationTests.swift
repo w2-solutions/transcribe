@@ -324,7 +324,7 @@ struct ModelListPresentationTests {
         #expect(WaitChoice.footnote(minutes: 0)
                 == "Summaries are made straight away by the first model in your list that’s ready.")
         #expect(WaitChoice.footnote(minutes: 15)
-                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that’s ready.")
         #expect(WaitChoice.footnote(minutes: 60).contains("wait up to 1 hour for it"))
         #expect(WaitChoice.footnote(minutes: 1).contains("wait up to 1 minute for it"))
         #expect(WaitChoice.footnote(minutes: 90).contains("wait up to 90 minutes for it"))

@@ -59,12 +59,12 @@ final class TagIconsFlowTests: FlowTestCase {
         app.portBOpenSettingsPage("general")
         let row = app.scrollTo(AX.Settings.tagIconsRow)
         Wait.label(row, contains: "Tag icons")
-        Wait.label(row, contains: "Emoji")
+        Wait.value(row, equals: "Emoji")
         row.press()
         let symbols = app.buttons["Symbols"].firstMatch
         XCTAssertTrue(symbols.waitForExistence(timeout: 5), "The Tag icons menu lists Symbols")
         symbols.press()
-        Wait.label(app.element(AX.Settings.tagIconsRow), contains: "Symbols")
+        Wait.value(app.element(AX.Settings.tagIconsRow), equals: "Symbols")
         keep("settings-tag-icons")
         app.portBBackToSettingsRoot()
 
