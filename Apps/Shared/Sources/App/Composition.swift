@@ -350,8 +350,11 @@ import TranscribeFakes
         if config.uiTesting || config.useFakeEngine {
             return fakeContactsScenario(config: config)?.makeContacts()
         }
-        #endif
         return SystemContacts()
+        #else
+        // Release 2 (Contacts) is off in Release builds until it ships (`contact-sharing.md`).
+        return nil
+        #endif
         #else
         return nil
         #endif

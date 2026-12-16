@@ -46,8 +46,8 @@ struct ShareSheetView: View {
     @State private var contactRequest: ContactPickRequest?
     /// The speaker whose Invite… started the pick (its voice gets the contact); nil for Add from Contacts….
     @State private var pickingFor: ShareSheetModel.Speaker?
-    /// Release 2: the contact to invite, for tranche 4.3's Invite screen (`InviteContactView`), set by `inviteContact`.
-    @State private var inviting: InviteRecipient?
+    /// Invite (release 2, tranche 4.3), pushed over the sheet's content while set (`presentInvite`).
+    @State private var inviting: InviteContactRequest?
 
     init(request: ShareRequest, onOpenICloud: (() -> Void)? = nil, onShared: ((String) -> Void)? = nil) {
         self.request = request
@@ -75,6 +75,10 @@ struct ShareSheetView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { footer }
         }
         .screenBackground()
+        .inviteContact($inviting) { toast in
+            dismiss()
+            onShared?(toast)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Share.sheet)
         .sheetSizing(minWidth: 440, minHeight: 540)
@@ -355,11 +359,30 @@ struct ShareSheetView: View {
 
     // MARK: Contacts (release 2, iPhone)
 
+    /// Opens Invite (tranche 4.3) over the sheet for a contact, sharing this sheet's target at its level: from a
+    /// speaker's Invite… (with the voice) or Add from Contacts… (no voice unless the contact is already linked to one).
+    /// `more` holds the contact's labelled addresses beyond `recipient`'s phone and email; `subtitle` "Site lead ·
+    /// Northside Build".
+    func presentInvite(_ recipient: InviteRecipient, more: [InviteAddressOption] = [], subtitle: String? = nil,
+                       givenName: String? = nil, voiceProfileID: UUID? = nil) {
+        guard !isWorking else { return }
+        var voice: InviteVoice?
+        if let id = voiceProfileID, let profile = profiles.first(where: { $0.id == id }) {
+            let recordings = Set(profile.speakers.compactMap { $0.recording?.id }).count
+            voice = InviteVoice(id: id, name: profile.name, slot: profile.colourSlot, recordings: recordings)
+        }
+        detent = .large
+        errorText = nil
+        inviting = InviteContactRequest(recipient: recipient, more: more, subtitle: subtitle, givenName: givenName,
+                                        voice: voice, target: current.target, targetTitle: current.title,
+                                        level: model?.level)
+    }
+
     /// "In this recording" and "Add from Contacts…": the iPhone with Contacts (`AppEnvironment.contacts`; nil on the
     /// Mac, decision 6, and in test runs that seed no contacts).
     private static func contactInvites(_ env: AppEnvironment) -> Bool {
         #if os(iOS)
-        env.contacts != nil
+        env.contacts != nil && ContactInvitesRelease.isOn
         #else
         false
         #endif
@@ -371,7 +394,7 @@ struct ShareSheetView: View {
     private func inviteSpeaker(_ speaker: ShareSheetModel.Speaker) {
         guard let book = env.contacts else { return }
         if let profile = profiles.first(where: { $0.id == speaker.voiceProfileID }), let card = book.card(for: profile) {
-            inviteContact(InviteRecipient.make(card: card, voiceName: speaker.name))
+            inviteContact(InviteRecipient.make(card: card, voiceName: speaker.name), card: card)
             return
         }
         pickingFor = speaker
@@ -394,17 +417,21 @@ struct ShareSheetView: View {
                 errorText = PersonErrors.describe(error)
                 return
             }
-            inviteContact(InviteRecipient.make(card: card, voiceName: speaker.name))
+            inviteContact(InviteRecipient.make(card: card, voiceName: speaker.name), card: card)
             return
         }
         let linked = book.profileID(forContact: card.identifier)
         let voiceName = linked.flatMap { id in profiles.first { $0.id == id }?.name }
-        inviteContact(InviteRecipient.make(card: card, voiceName: voiceName))
+        inviteContact(InviteRecipient.make(card: card, voiceName: voiceName), card: card)
     }
 
-    /// The seam tranche 4.3 fills: Invite for this contact (`InviteContactView`, pushed inside the sheet). Until then it
-    /// only keeps the recipient.
-    private func inviteContact(_ recipient: InviteRecipient) {
-        inviting = recipient
+    /// Invite for this contact (`InviteContactView`, pushed inside the sheet): every labelled number and address of the
+    /// card beyond the recipient's own, the job line, and the voice the contact is linked to, if any.
+    private func inviteContact(_ recipient: InviteRecipient, card: ContactCard) {
+        let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
+            + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }
+        let voiceID = env.contacts?.profileID(forContact: card.identifier)
+        presentInvite(recipient, more: more, subtitle: card.detailLine, givenName: card.givenName.isEmpty ? nil : card.givenName,
+                      voiceProfileID: voiceID)
     }
 }

@@ -139,6 +139,20 @@ public actor FakeShareTransport: ShareTransport {
         return try await call(.personExists, "") { try await $0.libraryPersonExists(account: owner, id: id) }
     }
 
+    // MARK: Owner: inviting a contact by address (`FakeCloud+Invites.swift`)
+
+    public func lookUpAppleAccount(_ address: InviteAddress) async throws -> Bool {
+        _ = try reach()
+        return try await call(.lookUpAppleAccount, "") { try await $0.lookUpAppleAccount(address) }
+    }
+
+    public func inviteParticipant(_ zoneName: String, address: InviteAddress) async throws -> ShareInviteResult {
+        let owner = try reach()
+        return try await call(.inviteParticipant, zoneName) {
+            try await $0.ownedInviteParticipant(owner: owner, zoneName: zoneName, address: address)
+        }
+    }
+
     // MARK: Owner: record-level audio shares
 
     public func fetchAudioShares(since token: ShareChangeToken?) async throws -> AudioSharesChanges {

@@ -1,0 +1,450 @@
+import SwiftUI
+import TranscribeCore
+import TranscribeDesign
+import TranscribeKit
+
+/// Invite a contact (release 2, tranche 4.3; board SH-iPhone-Invite; `contact-sharing-invite.md`): pushed inside the
+/// share sheet ("Back") from a speaker's Invite… or Add from Contacts…, or a sheet of its own ("Cancel") from the
+/// person page's Invite.
+///
+/// Top to bottom: the contact card; "Voice" when the invite starts from a speaker; "Send the invite to" (a radio row
+/// per phone number and email address; an address Apple can't find turns amber); "Karan gets" (the share sheet's level
+/// control); "Your name as Karan sees it"; then "Send Invite in Messages" (or Mail) and "Copy Invite Link". Every rule
+/// is in `InviteContactModel`; the work is `ShareOwnerCoordinator.inviteContact` (Apple is asked first, and with no
+/// Apple Account nothing is created, shared or sent), then Messages or Mail with the invite link. Nothing is sent
+/// unless the user sends it in the composer.
+struct InviteContactView: View {
+    enum Leading { case back, cancel }
+
+    let request: InviteContactRequest
+    var leading: Leading = .back
+    let onBack: () -> Void
+    /// The invite is done: close with this toast.
+    let onDone: (String) -> Void
+
+    @Environment(AppEnvironment.self) private var env
+    @State private var model: InviteContactModel?
+
+    private var owner: ShareOwnerCoordinator? { env.sync?.sharing }
+    private var syncOn: Bool { env.sync != nil && env.settings.syncEnabled }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            ScrollView {
+                if let model {
+                    content(model)
+                        .padding(.horizontal, ShareSheetMetrics.inset)
+                        .padding(.top, 4)
+                        .padding(.bottom, 16)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom, spacing: 0) { footer }
+        }
+        .screenBackground()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Invite.screen)
+        .interactiveDismissDisabled(model?.phase == .sending)
+        .fakeInviteComposer()
+        .onAppear { if model == nil { build() } }
+        .onChange(of: syncOn) { _, on in model?.canEdit = on && owner != nil }
+    }
+
+    // MARK: Header
+
+    private var header: some View {
+        ZStack {
+            Text(model?.title ?? "")
+                .font(.headline)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(1)
+                .padding(.horizontal, 96)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(AX.Invite.title)
+            HStack {
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        if leading == .back { Image(systemName: "chevron.left").fontWeight(.semibold) }
+                        Text(leading == .back ? SharingCopy.inviteBack : SharingCopy.cancel)
+                    }
+                    .foregroundStyle(DS.Colour.accentText)
+                    .frame(minHeight: DS.Space.hit)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .disabled(model?.phase == .sending)
+                .accessibilityIdentifier(AX.Invite.back)
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+    }
+
+    // MARK: Content
+
+    @ViewBuilder private func content(_ model: InviteContactModel) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            contactCard(model)
+            if let line = model.voiceLine, let voice = model.voice {
+                ListCard {
+                    HStack(spacing: ShareSheetMetrics.gap) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(SharingCopy.inviteVoice).font(.callout).foregroundStyle(DS.Colour.ink)
+                            Text(line).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 0)
+                        SpeakerChip(name: voice.name, slot: voice.slot, style: .filled, size: .compact)
+                    }
+                    .frame(minHeight: ShareSheetMetrics.rowHeight)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier(AX.Invite.voice)
+                }
+            }
+            if !syncOn {
+                Text(SharingCopy.syncNeeded)
+                    .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .staticTextOnMac()
+            }
+
+            SectionHeading(SharingCopy.inviteSendTo, style: .list)
+            if model.options.isEmpty {
+                Text(SharingCopy.inviteNoAddresses(model.personLabel))
+                    .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .staticTextOnMac()
+            } else {
+                ListCard {
+                    ForEach(Array(model.options.enumerated()), id: \.element.id) { i, option in
+                        addressRow(model, option, index: i)
+                    }
+                }
+            }
+            if let hint = model.notFoundHint {
+                Text(hint)
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(DS.Colour.warningText)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
+                    .accessibilityIdentifier(AX.Invite.notFound)
+                    .staticTextOnMac()
+            }
+
+            SectionHeading(SharingCopy.inviteTheyGet(model.personLabel), style: .list)
+            LevelSegmentedControl(SharingCopy.sheetWhatTheyGet, options: ShareSheetModel.levelTitles,
+                                  selection: levelBinding, explanations: ShareSheetModel.levelLines,
+                                  id: AX.Invite.level,
+                                  optionIDs: ShareSheetModel.levelOptions.map { AX.Invite.levelOption($0.rawValue) },
+                                  accessibilityValues: ShareSheetModel.levelOptions.map(\.rawValue),
+                                  explanationID: AX.Invite.levelLine)
+                .disabled(model.isLocked)
+
+            SectionHeading(SharingCopy.yourNameAs(model.personLabel), style: .list)
+            ListCard {
+                TextField(SharingCopy.yourNameAs(model.personLabel), text: senderBinding)
+                    .textFieldStyle(.plain)
+                    .frame(minHeight: ShareSheetMetrics.rowHeight)
+                    .disabled(model.isLocked)
+                    .accessibilityIdentifier(AX.Invite.senderName)
+            }
+        }
+    }
+
+    private func contactCard(_ model: InviteContactModel) -> some View {
+        ListCard {
+            HStack(spacing: ShareSheetMetrics.gap) {
+                PersonDisc(initial: model.initial, slot: model.voice?.slot, diameter: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.contactName).font(.headline).foregroundStyle(DS.Colour.ink).lineLimit(2)
+                    if let sub = model.contactSubtitle {
+                        Text(sub).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary).lineLimit(2)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 8)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(AX.Invite.contact)
+        }
+    }
+
+    /// One address: the address, its line ("mobile · Messages", or amber "No Apple Account found for …"), and a radio
+    /// mark. The whole row chooses it.
+    private func addressRow(_ model: InviteContactModel, _ option: InviteAddressOption, index: Int) -> some View {
+        let isSelected = model.selectedID == option.id
+        let isNotFound = model.isNotFound(option)
+        var states: [String] = []
+        if isSelected { states.append("selected") }
+        if isNotFound { states.append("notFound") }
+        return Button { self.model?.select(option.id) } label: {
+            HStack(spacing: ShareSheetMetrics.gap) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.address.display).font(.callout).foregroundStyle(DS.Colour.ink).lineLimit(1)
+                    Text(model.line(for: option))
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(isNotFound ? DS.Colour.warningText : DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(isSelected ? DS.Colour.accent : DS.Colour.ink.opacity(0.28))
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: ShareSheetMetrics.rowHeight)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(model.isLocked)
+        .accessibilityValue(states.joined(separator: ", "))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityIdentifier(AX.Invite.address(index))
+    }
+
+    // MARK: Footer
+
+    @ViewBuilder private var footer: some View {
+        VStack(spacing: 8) {
+            if let error = model?.errorLine {
+                Text(error)
+                    .font(DS.Typo.meta)
+                    .foregroundStyle(DS.Colour.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier(AX.Invite.error)
+                    .staticTextOnMac()
+            }
+            if model?.phase == .sending {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(SharingCopy.inviteSending).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(AX.Invite.progress)
+            }
+            let title = model?.buttonTitle ?? SharingCopy.inviteSend(.messages)
+            let enabled = model?.isSendEnabled ?? false
+            Button { send(copyOnly: false) } label: {
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(enabled ? DS.Colour.onAccent : DS.Colour.ink.opacity(0.38))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: ShareSheetMetrics.buttonHeight)
+                    .background(Capsule().fill(enabled ? DS.Colour.accent : DS.Colour.ink.opacity(0.08)))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(!enabled)
+            .keyboardShortcut(.defaultAction)
+            .accessibilityLabel(title)
+            .accessibilityValue(title)
+            .accessibilityIdentifier(AX.Invite.send)
+            Button(SharingCopy.inviteCopyLink) { send(copyOnly: true) }
+                .buttonStyle(.plain)
+                .font(.callout)
+                .foregroundStyle(enabled ? DS.Colour.accentText : DS.Colour.tertiary)
+                .frame(minHeight: DS.Space.hit)
+                .disabled(!enabled)
+                .accessibilityIdentifier(AX.Invite.copyLink)
+        }
+        .padding(.horizontal, ShareSheetMetrics.inset)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background(DS.Colour.ground)
+    }
+
+    private var levelBinding: Binding<Int> {
+        Binding(get: { model.map { ShareSheetModel.levelOptions.firstIndex(of: $0.level) ?? 1 } ?? 1 },
+                set: { i in
+                    guard ShareSheetModel.levelOptions.indices.contains(i) else { return }
+                    model?.setLevel(ShareSheetModel.levelOptions[i])
+                })
+    }
+
+    private var senderBinding: Binding<String> {
+        Binding(get: { model?.senderName ?? "" }, set: { model?.setSenderName($0) })
+    }
+
+    // MARK: Building and sending
+
+    private func build() {
+        let r = request
+        let sender = r.personID.flatMap { owner?.person($0)?.senderName }
+            ?? owner?.defaultSenderName()
+            ?? owner?.people().last?.senderName
+        model = InviteContactModel.make(recipient: r.recipient, more: r.more, subtitle: r.subtitle,
+                                        givenName: r.givenName, voice: r.voice, level: r.level, senderName: sender,
+                                        target: r.target, targetTitle: r.targetTitle, personID: r.personID,
+                                        canEdit: syncOn && owner != nil)
+    }
+
+    /// Send (or Copy Invite Link): invite through the coordinator, then Messages or Mail with the link (or the
+    /// clipboard), and close once the message was sent.
+    private func send(copyOnly: Bool) {
+        guard let owner, var m = model, let invite = m.request() else { return }
+        model = m
+        Task { @MainActor in
+            do {
+                let outcome = try await owner.inviteContact(invite)
+                guard var current = model else { return }
+                let step = current.handle(outcome)
+                model = current
+                await follow(step, copyOnly: copyOnly)
+            } catch {
+                model?.failed(error)
+            }
+        }
+    }
+
+    private func follow(_ step: InviteContactStep, copyOnly: Bool) async {
+        switch step {
+        case .stay:
+            return
+        case .done(let toast):
+            onDone(toast)
+        case .compose(let link):
+            guard let m = model, let selected = m.selected else { return }
+            if copyOnly {
+                InviteClipboard.copy(link.absoluteString)
+                onDone(m.copiedToast)
+                return
+            }
+            let body = m.messageBody(link: link)
+            let result = await InviteComposer.present(channel: m.channel ?? .messages, to: selected.address.display,
+                                                      subject: m.mailSubject, body: body)
+            switch result {
+            case .sent:
+                if case .done(let toast) = m.composerFinished(sent: true) { onDone(toast) }
+            case .cancelled:
+                return
+            case .unavailable:
+                // No Messages or Mail here: the message goes to the clipboard, ready to paste anywhere.
+                InviteClipboard.copy(body)
+                onDone(SharingCopy.inviteMessageCopied(m.personLabel))
+            }
+        }
+    }
+}
+
+// MARK: - Presenting it
+
+/// What Invite is opened with: the contact (as the Contacts picker gave it, with any further labelled addresses), the
+/// voice it starts from, and what is shared.
+struct InviteContactRequest: Identifiable, Equatable {
+    let id = UUID()
+    var recipient: InviteRecipient
+    var more: [InviteAddressOption] = []
+    var subtitle: String?
+    var givenName: String?
+    var voice: InviteVoice?
+    var target: ShareTarget?
+    var targetTitle: String?
+    /// The level the screen starts at (the share sheet's), else Transcript.
+    var level: ShareLevel?
+    /// A person already set up (the person page's Send Invite Again…).
+    var personID: UUID?
+}
+
+/// Invite pushed over the share sheet's content (the sheet keeps its detents; "Back" returns to it).
+private struct InviteContactPresentation: ViewModifier {
+    @Binding var request: InviteContactRequest?
+    let onDone: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityHidden(request != nil)
+            .overlay {
+                if let r = request {
+                    InviteContactView(request: r, leading: .back, onBack: { request = nil },
+                                      onDone: { toast in
+                                          request = nil
+                                          onDone(toast)
+                                      })
+                    .id(r.id)
+                    .transition(.move(edge: .trailing))
+                }
+            }
+            .animation(.default, value: request?.id)
+    }
+}
+
+/// Invite as a sheet of its own ("Cancel"), for the person page.
+private struct InviteContactSheet: ViewModifier {
+    @Binding var request: InviteContactRequest?
+    let onDone: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $request) { r in
+            InviteContactView(request: r, leading: .cancel, onBack: { request = nil },
+                              onDone: { toast in
+                                  request = nil
+                                  onDone(toast)
+                              })
+            .sheetSizing(minWidth: 440, minHeight: 600)
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+}
+
+extension View {
+    /// Pushes Invite over this view (the share sheet) while `request` is set; `onDone` gets the toast.
+    func inviteContact(_ request: Binding<InviteContactRequest?>, onDone: @escaping (String) -> Void) -> some View {
+        modifier(InviteContactPresentation(request: request, onDone: onDone))
+    }
+
+    /// Shows Invite as a sheet while `request` is set (the person page's Invite); `onDone` gets the toast.
+    func inviteContactSheet(_ request: Binding<InviteContactRequest?>, onDone: @escaping (String) -> Void) -> some View {
+        modifier(InviteContactSheet(request: request, onDone: onDone))
+    }
+}
+
+// MARK: - Release switch and test hooks
+
+/// Release 2's contact invites (decision 6: iPhone only). Off in every Release build until the lead turns release 2
+/// on; in Debug builds on with `TRANSCRIBE_CONTACT_INVITES=1` (the invite UI test), so release 1's tests keep seeing
+/// no "In this recording" and no "Add from Contacts…".
+enum ContactInvitesRelease {
+    /// Release 2 is off in Release builds until it ships. Debug builds have it, except UI-test runs that ask for neither
+    /// invites (`TRANSCRIBE_CONTACT_INVITES=1`) nor a fake address book (`TRANSCRIBE_CONTACTS`), so release 1's tests
+    /// see release 1.
+    static var isOn: Bool {
+        #if os(iOS) && DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        if environment["TRANSCRIBE_CONTACT_INVITES"] == "1" { return true }
+        if let contacts = environment["TRANSCRIBE_CONTACTS"], !contacts.isEmpty { return true }
+        return !ProcessInfo.processInfo.arguments.contains("-uiTesting")
+        #else
+        return false
+        #endif
+    }
+}
+
+#if DEBUG
+/// UI-test stand-in for a contact picked in Contacts (`TRANSCRIBE_INVITE_CONTACT=Name;phone;email[;subtitle]`): a
+/// speaker's Invite… opens Invite for this contact, the phone labelled "mobile" and the email "work".
+enum InviteContactTestHook {
+    static func contact() -> (recipient: InviteRecipient, more: [InviteAddressOption], subtitle: String?)? {
+        guard let raw = ProcessInfo.processInfo.environment["TRANSCRIBE_INVITE_CONTACT"], !raw.isEmpty else { return nil }
+        let parts = raw.split(separator: ";", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        func part(_ i: Int) -> String? { parts.indices.contains(i) && !parts[i].isEmpty ? parts[i] : nil }
+        guard let name = part(0) else { return nil }
+        let phone = part(1), email = part(2)
+        var more: [InviteAddressOption] = []
+        if let phone { more.append(InviteAddressOption(address: .phone(phone), label: "mobile")) }
+        if let email { more.append(InviteAddressOption(address: .email(email), label: "work")) }
+        return (InviteRecipient(name: name, phone: phone, email: email, contactIdentifier: "test-contact"), more, part(3))
+    }
+}
+#endif
