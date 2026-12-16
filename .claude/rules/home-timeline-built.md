@@ -97,6 +97,15 @@ The "as built" notes of the tranches that built the home, split out of `home-tim
 - UI tests: `"UITests/Mac/MacHomeRedesignTests.swift"` (8, `-newHome`, canvas seed and sharing, fixed `TRANSCRIBE_NOW`).
 - Not done: dragging a row onto a switcher name (needs a drop hook in `SpaceSwitcherView`), keyword highlighting in previews, sender colours from linked voices (`senderSlots` is empty), the old "Group by Tag ⌃⌘G" still in `MacCommands`.
 
+## Tranche 3b fixes, iPhone and shared (2026-12-16; no compiler, not yet run)
+
+- **Rows say who they are shared with**: `TimelineRow.accessibilitySummary(tagNames:sharedWith:)` ends ", shared with Sam and Alex." (`LibraryRowText`'s tail; a shared copy ignores `sharedWith`). `HomeView` reads `env.sync?.sharing?.index()` once per list and passes `SharingAsks.sharedNames(_:recordingID:)` per own row (`TimelineRowView(…tagNames:sharedWith:…)`). Kit test `aRowSaysWhoItIsSharedWith`; UI `SharingFlowTests.testRowsSayWhoTheyAreSharedWith`.
+- **Shared rows** expose their unseen dot as `home.row.<i>.unseen` (the summary element carries it whenever the row is unseen, own or shared) and their overview as `home.row.<i>.preview`; `SharedItem.previewIsOverview` (`SharedListModel.hasOverview`) says when the preview is the summary's overview.
+- **Empty home while setup runs**: the full setup card (`ModelsCard`, `library.setup.*`) over "No recordings yet" with no message (`TimelineModel.emptyState(…setupShown:)`; it already says "You can record now"). With recordings, the setting-up Now card is a tap target (`NowCardTarget.setupStatus`, hint "Shows setup's progress"; the rows keep `home.nowCard.heading` and take the tap themselves, not a `Button`): the setup sheet (`NowCardSetupSheet`, "Speech models", `home.nowCard.setupSheet`, `ModelsCard` bare with the waiting count), which closes itself 1 s after Ready, as the old Library's did. Both apps (the card is shared).
+- **Launch routes**: `shared:<n>` pushes `[.sharedRecording(key)]` on Recordings; past the last copy it lands on Recordings (`.library`). `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed`: `HomeView` sets `SharingTestStates.entrySenders` to the senders its rows show.
+- **Search**: a tag pill's value is "symbol" (drawn as an SF Symbol under Symbols), "emoji" or empty; the bottom field does not autocapitalise.
+- The accept toast is "Sam's recordings now show in Recordings." (`sharing-ui.md` "Wording").
+
 ## Timeline logic as built (tranche 1.1, 2026-12-16; `Features/Timeline.swift`, `TimelineModelTests`)
 
 Written without a compiler; first built and run at gate G1.
