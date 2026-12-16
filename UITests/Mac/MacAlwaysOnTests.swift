@@ -222,7 +222,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         app.portBWaitForListening()
 
         let item = menuBarItem(app)
-        Wait.check(item, "label “Transcribe, listening”", timeout: 15) { $0.label == "Transcribe, listening" }
+        Wait.check(item, "label “Transcribe, listening”", timeout: 15) { $0.label == "Transcribe, listening" || $0.title == "Transcribe, listening" }
         item.click()
         let save = app.menuItems["Save Last 5 Minutes"]
         XCTAssertTrue(save.waitForExistence(timeout: 5), "No Save Last 5 Minutes in the menu bar item's menu")
@@ -243,7 +243,7 @@ final class MacAlwaysOnTests: FlowTestCase {
         app.waitFor(AX.Home.row(0), timeout: 15)
         app.assertCount(1, of: AX.Home.row)
         // Still listening after the save.
-        Wait.check(item, "label “Transcribe, listening”", timeout: 15) { $0.label == "Transcribe, listening" }
+        Wait.check(item, "label “Transcribe, listening”", timeout: 15) { $0.label == "Transcribe, listening" || $0.title == "Transcribe, listening" }
     }
 
     // MARK: Helpers
