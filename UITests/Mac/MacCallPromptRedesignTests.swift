@@ -37,9 +37,9 @@ final class MacCallPromptRedesignTests: FlowTestCase {
     @MainActor func testTheCapsuleNamesTheSource() {
         let app = launch(source: "both")
         let key = app.waitFor(AX.MacHome.recordControl)
-        Wait.check(key, "the key to read “\(both)”") { ($0.value as? String) == both }
+        Wait.check(key, "the key to read “\(both)”") { ($0.value as? String) == self.both }
         let words = app.waitFor(AX.MacHome.source)
-        Wait.check(words, "the words to read “\(both)”") { ($0.value as? String) == both }
+        Wait.check(words, "the words to read “\(both)”") { ($0.value as? String) == self.both }
     }
 
     /// The words open the record menu: the sources and Import Audio…; picking one records with it.
