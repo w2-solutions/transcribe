@@ -1,26 +1,498 @@
+import SwiftData
 import SwiftUI
 import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// People (redesign of 2026-12-16; boards P-iPhone-People and P-Mac-People; `people.md`): the space switcher, the
-/// unnamed voices of recent recordings (name or discard each), the saved voices, and who the user shares with and
-/// who shares with them. `PeopleListModel` decides the lists.
+/// People (redesign of 2026-12-16; board P-iPhone-People; `people.md` "People"): the space switcher, the unnamed voices
+/// of recent recordings (name or discard each), the saved voices, and who the user shares with and who shares with
+/// them. `PeopleListModel` decides the lists; `PeopleScreen` the words.
 ///
-/// SKELETON (workstream 0.3; tranche 2.4 owns it): the switcher and a placeholder. The Mac wraps it in `MacPeopleView`.
+/// A grouped `List` (inset grouped on the iPhone), so an unnamed row's swipe-left Discard is the system's, clipped to
+/// the card as the board draws it. The Mac shows Discard on the row instead (2.13 may wrap this or draw its own list).
 struct PeopleView: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(Router.self) private var router
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @Query private var profiles: [VoiceProfile]
+    @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query private var folders: [Folder]
+
+    /// "Show all 12" pressed (not remembered).
+    @State private var showAllUnnamed = false
+    @State private var undo: DiscardUndo?
+    @State private var errorText: String?
+
+    private static let disc: CGFloat = 40
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let data = PeopleData(env: env, profiles: profiles, recordings: recordings, folders: folders,
+                              showAllUnnamed: showAllUnnamed)
+        VStack(spacing: 0) {
             SpaceSwitcherView()
-            Text("People come here.")
-                .foregroundStyle(DS.Colour.secondary)
-            Spacer(minLength: 0)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+            list(data)
         }
-        .padding(.horizontal, 16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .screenBackground()
+        // The title is the back button's name on a person's page; the switcher is the title here.
         .navigationTitle("People")
+        .modifier(HiddenNavigationBar())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.People.screen)
+        .discardVoiceToast($undo, store: env.store, onError: { errorText = $0 })
+        .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK", role: .cancel) { errorText = nil }
+        } message: {
+            Text(errorText ?? "")
+        }
+    }
+
+    // MARK: The list
+
+    private func list(_ data: PeopleData) -> some View {
+        let content = data.content
+        return List {
+            if content.unnamedHeading != nil {
+                unnamedSection(content)
+            }
+            if content.isEmpty {
+                Section {
+                    Text(PeopleScreen.emptyText(spaceName: data.spaceName))
+                        .font(DS.Typo.listBody)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
+                        .accessibilityIdentifier(AX.People.emptyState)
+                }
+            }
+            if !content.voices.isEmpty {
+                Section {
+                    ForEach(Array(content.voices.enumerated()), id: \.element.id) { i, person in
+                        voiceRow(person, index: i, data: data)
+                            .modifier(PeopleRowStyle())
+                    }
+                } header: {
+                    SectionHeading("Voices", trailing: content.voicesCount, style: .list, id: AX.People.voices)
+                        .modifier(PeopleHeaderStyle())
+                }
+            }
+            if !content.sharingWith.isEmpty {
+                Section {
+                    ForEach(Array(content.sharingWith.enumerated()), id: \.element.id) { i, person in
+                        sharingRow(person, index: i)
+                            .modifier(PeopleRowStyle())
+                    }
+                } header: {
+                    SectionHeading("Sharing with", style: .list, id: AX.People.sharingWithHeading)
+                        .modifier(PeopleHeaderStyle())
+                }
+            }
+            if !content.sharedWithYou.isEmpty {
+                Section {
+                    ForEach(Array(content.sharedWithYou.enumerated()), id: \.element.id) { i, sender in
+                        senderRow(sender, index: i)
+                            .modifier(PeopleRowStyle())
+                    }
+                } header: {
+                    SectionHeading("Shared with you", style: .list, id: AX.People.sharedWithYouHeading)
+                        .modifier(PeopleHeaderStyle())
+                }
+            }
+            Section {
+                EmptyView()
+            } footer: {
+                footer
+            }
+        }
+        .modifier(PeopleListStyle())
+        .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 52)
+        .animation(reduceMotion ? nil : .snappy, value: env.settings.peopleUnnamedCollapsed)
+    }
+
+    // MARK: Unnamed voices
+
+    @ViewBuilder private func unnamedSection(_ content: PeopleListModel.Content) -> some View {
+        let settings = env.settings
+        let expanded = !settings.peopleUnnamedCollapsed
+        let heading = content.unnamedHeading ?? ""
+        Section {
+            Button {
+                settings.peopleUnnamedCollapsed.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    Text(heading)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(DS.Colour.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(DS.Colour.chevron)
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(heading)
+            .accessibilityValue(expanded ? "expanded" : "collapsed")
+            .accessibilityHint(expanded ? "Hides the unnamed voices" : "Shows the unnamed voices")
+            .accessibilityAddTraits([.isButton, .isHeader])
+            .accessibilityIdentifier(AX.People.unnamed)
+            .modifier(PeopleRowStyle())
+
+            if expanded {
+                ForEach(Array(content.unnamed.enumerated()), id: \.element.id) { i, voice in
+                    unnamedRow(voice, index: i)
+                        .modifier(PeopleRowStyle())
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            Button(role: .destructive) { discard(voice) } label: {
+                                Label(PeopleScreen.discard, systemImage: "trash")
+                            }
+                            .accessibilityLabel(PeopleScreen.discardLabel)
+                            .accessibilityIdentifier(AX.People.unnamedRowDiscard(i))
+                        }
+                }
+                if content.showsShowAll {
+                    Button { showAllUnnamed = true } label: {
+                        Text(content.showAllTitle)
+                            .font(DS.Typo.listTitle)
+                            .foregroundStyle(DS.Colour.accentText)
+                            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.People.unnamedShowAll)
+                    .modifier(PeopleRowStyle())
+                }
+            }
+        } footer: {
+            if !env.settings.discardHintSeen {
+                ListFootnote(PeopleScreen.discardHint(platform: .current), id: AX.People.discardHint)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private func unnamedRow(_ voice: PeopleListModel.UnnamedVoice, index i: Int) -> some View {
+        let now = env.clock.now
+        let subtitle = PeopleScreen.unnamedSubtitle(recordedAt: voice.recordedAt, duration: voice.recordingDuration,
+                                                    now: now)
+        let spoken = PeopleScreen.unnamedSpokenSubtitle(recordedAt: voice.recordedAt,
+                                                        duration: voice.recordingDuration, now: now)
+        return HStack(spacing: 12) {
+            Button { router.showTranscript(voice.recordingID) } label: {
+                HStack(spacing: 12) {
+                    PersonDisc(initial: nil, slot: voice.slot, diameter: Self.disc)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(voice.title)
+                            .font(DS.Typo.listTitle.weight(.medium))
+                            .foregroundStyle(DS.Colour.ink)
+                            .lineLimit(1)
+                        Text(subtitle)
+                            .font(DS.Typo.meta)
+                            .foregroundStyle(DS.Colour.secondary)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(voice.title), \(spoken)")
+            .accessibilityHint("Opens the transcript")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(named: PeopleScreen.discardLabel) { discard(voice) }
+            .accessibilityIdentifier(AX.People.unnamedRow(i))
+
+            Button {
+                router.nameSpeaker(NameSpeakerContext(recordingID: voice.recordingID, key: voice.key))
+            } label: {
+                Text("Name")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.Colour.accentText)
+                    .padding(.horizontal, 16)
+                    .frame(height: 36)
+                    .background(Capsule().fill(DS.Colour.accentFill))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Name \(voice.title)")
+            .accessibilityIdentifier(AX.People.unnamedRowName(i))
+
+            #if os(macOS)
+            Button(PeopleScreen.discard) { discard(voice) }
+                .buttonStyle(.plain)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.destructive)
+                .accessibilityLabel(PeopleScreen.discardLabel)
+                .accessibilityIdentifier(AX.People.unnamedRowDiscard(i))
+            #endif
+        }
+    }
+
+    private func discard(_ voice: PeopleListModel.UnnamedVoice) {
+        do {
+            let discarded = try env.store.discardSpeaker(recordingID: voice.recordingID, key: voice.key)
+            if !env.settings.discardHintSeen { env.settings.discardHintSeen = true }
+            undo = DiscardUndo(voice: discarded, ordinal: voice.ordinal)
+        } catch {
+            errorText = PersonErrors.describe(error)
+        }
+    }
+
+    // MARK: Voices
+
+    private func voiceRow(_ person: PeopleListModel.Person, index i: Int, data: PeopleData) -> some View {
+        let subtitle = person.subtitle(platform: .current)
+        let sharesWith = data.linkedVoiceIDs.contains(person.id)
+        return Button { router.path.append(.person(person.id)) } label: {
+            HStack(spacing: 12) {
+                PersonDisc(initial: person.initial, slot: person.slot, diameter: Self.disc)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(person.name)
+                            .font(DS.Typo.listTitle.weight(.medium))
+                            .foregroundStyle(DS.Colour.ink)
+                            .lineLimit(1)
+                        if person.isMe {
+                            Text("You")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(DS.Colour.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 1)
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill))
+                        }
+                        if sharesWith {
+                            Image(systemName: "person.2")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(DS.Colour.secondary)
+                        }
+                    }
+                    Text(subtitle)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(person.isWarning ? DS.Colour.warningText : DS.Colour.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if !dynamicTypeSize.isAccessibilitySize {
+                    MiniBars(peaks: data.bars[person.id] ?? VoicesListModel.fallbackBars,
+                             color: SpeakerPalette.colour(slot: person.slot).text, barWidth: 2, spacing: 2,
+                             maxHeight: 18)
+                        .accessibilityHidden(true)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.Colour.chevron)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(PeopleScreen.voiceLabel(name: person.name, isMe: person.isMe, sharesWith: sharesWith,
+                                                    subtitle: subtitle))
+        .accessibilityValue(person.name)
+        .accessibilityHint("Opens their page")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(AX.People.voice(i))
+    }
+
+    // MARK: Sharing
+
+    private func sharingRow(_ person: PeopleListModel.SharingPerson, index i: Int) -> some View {
+        Button { router.path.append(.sharePerson(person.id)) } label: {
+            HStack(spacing: 12) {
+                PersonDisc(initial: person.initial, slot: nil, diameter: Self.disc)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(person.label)
+                        .font(DS.Typo.listTitle.weight(.medium))
+                        .foregroundStyle(DS.Colour.ink)
+                        .lineLimit(1)
+                    Text(person.subtitle)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(DS.Colour.secondary)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let status = person.statusText {
+                    Text(status)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(DS.Colour.secondary)
+                }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.Colour.chevron)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([person.label, person.subtitle, person.statusText].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(person.label)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(AX.People.sharingWith(i))
+    }
+
+    private func senderRow(_ sender: PeopleListModel.Sender, index i: Int) -> some View {
+        // TODO(tranche 2, lead): the board opens the timeline under All with Whose → Shared with me for this sender;
+        // there is no route for that yet, so this opens Shared with me (`people.md`, open below).
+        Button { router.path.append(.sharedWithMe) } label: {
+            HStack(spacing: 12) {
+                PersonDisc(initial: sender.initial, slot: senderSlot(sender), diameter: Self.disc)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(sender.name)
+                        .font(DS.Typo.listTitle.weight(.medium))
+                        .foregroundStyle(DS.Colour.ink)
+                        .lineLimit(1)
+                    Text(sender.subtitle)
+                        .font(DS.Typo.meta)
+                        .foregroundStyle(DS.Colour.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DS.Colour.chevron)
+                    .accessibilityHidden(true)
+            }
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(sender.name), \(sender.subtitle)")
+        .accessibilityValue(sender.name)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(AX.People.sharedWithYou(i))
+    }
+
+    /// A sender is drawn in the colour of the saved voice with their name, if there is one ("Sam"), else grey.
+    private func senderSlot(_ sender: PeopleListModel.Sender) -> Int? {
+        profiles.first { $0.name.caseInsensitiveCompare(sender.name) == .orderedSame }
+            .map { SpeakerSlots.wrapped($0.colourSlot) }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ListFootnote(env.copy.voicesFooter, id: AX.People.footer)
+            Button(PeopleScreen.speakerSettings) { router.path.append(.settingsPage(.recording)) }
+                .buttonStyle(.plain)
+                .font(DS.Typo.meta.weight(.semibold))
+                .foregroundStyle(DS.Colour.accentText)
+                .padding(.horizontal, 4)
+                .frame(minHeight: DS.Space.hit, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier(AX.People.speakerSettings)
+        }
+        .padding(.bottom, 24)
+    }
+}
+
+/// What People reads from the store for one draw: the space, the lists and the voices' bars.
+@MainActor
+private struct PeopleData {
+    let content: PeopleListModel.Content
+    let spaceName: String?
+    /// Voices someone the user shares with is linked to (the board's people glyph after "Sam").
+    let linkedVoiceIDs: Set<UUID>
+    let bars: [UUID: [Float]]
+
+    init(env: AppEnvironment, profiles: [VoiceProfile], recordings: [Recording], folders: [Folder],
+         showAllUnnamed: Bool) {
+        let live = profiles.filter { !GoneModels.isGone($0) }
+        let spaces = Spaces.items(folders)
+        let spaceID = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
+        spaceName = spaces.first { $0.id == spaceID }?.name
+        let spaceIDs = Set(spaces.map(\.id))
+        let localChannel = env.config.channel ?? CaptureChannel.current
+        let names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let unnamed = PeopleListModel.unnamedVoices(in: recordings, profileNames: names)
+        let people = live.map { PeopleListModel.person($0, spaceIDs: spaceIDs, localChannel: localChannel) }
+
+        var sharing: [PeopleListModel.SharingPerson] = []
+        var linked = Set<UUID>()
+        if let owner = env.sync?.sharing {
+            let stored = owner.people()
+            for person in stored { if let id = person.linkedVoiceProfileID { linked.insert(id) } }
+            let byID = Dictionary(stored.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for summary in owner.index()?.personSummaries() ?? [] {
+                sharing.append(PeopleListModel.sharingPerson(summary, person: byID[summary.id],
+                                                             status: owner.personStatus(personID: summary.id)))
+            }
+        }
+        linkedVoiceIDs = linked
+        let senders = (env.sharedWithMe?.sections() ?? []).map(PeopleListModel.Sender.init)
+
+        content = PeopleListModel.content(unnamed: unnamed, people: people, spaceID: spaceID,
+                                          showAllUnnamed: showAllUnnamed, sharingWith: sharing,
+                                          sharedWithYou: senders)
+        let byRecording = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var bars: [UUID: [Float]] = [:]
+        for p in live where content.voices.contains(where: { $0.id == p.id }) {
+            bars[p.id] = PeopleScreen.bars(for: p, recordingsByID: byRecording)
+        }
+        self.bars = bars
+    }
+}
+
+/// A row in People's cards: the card's surface, the board's insets (16 leading, 14 trailing), and dividers that run
+/// the row's whole width.
+private struct PeopleRowStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .listRowBackground(DS.Colour.surface)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 14))
+            .listRowSeparatorTint(DS.Colour.divider)
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    }
+}
+
+/// A section heading over a card: no system insets or upper-casing (the heading pads itself 4 pt, as the board).
+private struct PeopleHeaderStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .textCase(nil)
+            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 6, trailing: 0))
+    }
+}
+
+/// Inset grouped cards 10 pt apart on the iPhone; the Mac's plain inset list.
+private struct PeopleListStyle: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content
+            .listStyle(.insetGrouped)
+            .listSectionSpacing(10)
+        #else
+        content
+            .listStyle(.inset)
+        #endif
+    }
+}
+
+/// The iPhone's People tab has no bar of its own: the space switcher is its title. A pushed page shows its bar.
+private struct HiddenNavigationBar: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        content.toolbarVisibility(.hidden, for: .navigationBar)
+        #else
+        content
+        #endif
     }
 }
