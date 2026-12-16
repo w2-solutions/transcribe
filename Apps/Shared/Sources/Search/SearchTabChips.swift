@@ -123,7 +123,7 @@ struct SearchTabChipView: View {
 /// "Person", "Tag", "Date", "Time of day"). Choosing one turns the words it matched into a chip and leaves the rest in
 /// the field. Return hides them until the text changes. Reads the field's live text itself, so a keystroke redraws only
 /// this list, never the results.
-struct SearchTabSuggestions: View {
+struct SearchTabSuggestionList: View {
     let context: SearchTabContext
     let query: SearchTabQuery
     @Binding var text: String

@@ -94,7 +94,7 @@ struct TranscriptSpeakersLine: View {
 
     static func chipHint(_ s: TranscriptSpeaker) -> String {
         if TranscriptChips.kind(s) == .discarded { return "Discarded. Name this voice to keep it." }
-        switch s.chipStyle {
+        return switch s.chipStyle {
         case .unnamed: "Not named yet. Name this speaker."
         case .suggested: "Confirm or change who this is"
         case .filled(let recognised):

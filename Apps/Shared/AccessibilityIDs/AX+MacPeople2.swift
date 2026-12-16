@@ -7,10 +7,8 @@ extension AX.People {
     static let macDetail = "mac.people.detail"
     /// The right pane with nothing selected ("Select a person").
     static let macDetailEmpty = "mac.people.detailEmpty"
-    /// The "Sharing With" heading (value: its title).
-    static let sharingWithHeading = "people.sharingWith"
-    /// The "Shared With You" heading (value: its title).
-    static let sharedWithYouHeading = "people.sharedWithYou"
+    // The "Sharing With" and "Shared With You" headings share `sharingWithHeading` / `sharedWithYouHeading`
+    // with the iPhone (`AX+People2.swift`).
     /// The list's empty line ("No voices yet…", "No one in Work yet.", "No people match “kar”.").
     static let empty = "people.empty"
     /// The Discard toast's text (value: "Discarded “Speaker 3”"); the toast itself is `discardToast`.

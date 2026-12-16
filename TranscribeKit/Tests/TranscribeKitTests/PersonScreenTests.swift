@@ -146,6 +146,8 @@ struct PersonScreenTests {
     }
 
     @Test func theIPhoneShowsTheFirstGroupUntilAHeaderIsTapped() {
+        // One fixture for the whole test: `karan` makes new group keys on every read.
+        let karan = self.karan
         let first = PersonSamples.items(karan, localChannel: "iphone", expanded: [])
         #expect(samples(first) == [0, 1])
         #expect(headers(first).map(\.isExpanded) == [true, false, false])

@@ -61,7 +61,7 @@ struct SearchTabView: View {
                     SearchTabChipBar(chips: chips, onRemove: remove, onClear: clearAll)
                         .transition(.opacity)
                 }
-                SearchTabSuggestions(context: context, query: query, text: $fieldText,
+                SearchTabSuggestionList(context: context, query: query, text: $fieldText,
                                      dismissedFor: $suggestionsDismissedFor, onChoose: accept)
             }
             .dynamicTypeSize(...DynamicTypeSize.accessibility3)
