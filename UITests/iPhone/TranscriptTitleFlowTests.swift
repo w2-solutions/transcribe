@@ -4,7 +4,7 @@ import XCTest
 /// headline at the top of the transcript, `TranscriptHeadline`). One tap on the title turns it into a focused field
 /// (`transcript.titleField`) holding the typed title; Return saves; an empty field clears the title, so the recording
 /// shows its date again (or its automatic title, from its summary); ⋯ Rename… and the home row's Rename… start the
-/// same edit. The `library` seed's A, B and C are untitled, so they show their date (also the empty field's
+/// same edit. The field selects the whole title as it takes the focus, so typing replaces it. The `library` seed's A, B and C are untitled, so they show their date (also the empty field's
 /// placeholder). The title's label is the title shown; its value is "Automatic title" while the automatic title shows.
 final class TranscriptTitleFlowTests: FlowTestCase {
     /// Opens home's row `i` and returns the title once the transcript shows.
@@ -23,7 +23,8 @@ final class TranscriptTitleFlowTests: FlowTestCase {
         return field
     }
 
-    /// Deletes `count` characters from the focused field (the field starts with the whole title, the caret at its end).
+    /// Deletes `count` characters from the focused field (the field starts with the whole title selected, so the first
+    /// delete takes all of it; the rest are spares in case the selection has not landed yet).
     @MainActor private func erase(_ field: XCUIElement, count: Int) {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
     }
@@ -58,12 +59,10 @@ final class TranscriptTitleFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Home.rowStatus(0)), contains: "Supplier call")
     }
 
-    /// Lost in the redesign: a tap on a titled recording's title selected all of it, so typing replaced the title
-    /// rather than adding to it. `TranscriptHeadline.begin()` puts the title in the field with the caret at its end and
-    /// selects nothing. Old steps (`library` seed, A): rename to "Supplier call", tap the title again, type "Weekly
-    /// sync" and Return; the title and the Library row read "Weekly sync", never "Supplier call".
-    @MainActor func testASecondTapReplacesTheWholeTitle() throws {
-        try XCTSkipIf(true, "Lost in the redesign: the headline's title field no longer selects the title it starts with")
+    /// A second tap on a titled recording's title selects all of it, so typing replaces the title rather than adding
+    /// to it (`TranscriptHeadline`, restored in tranche 3b): the title and the home row read "Weekly sync", never
+    /// "Supplier call".
+    @MainActor func testASecondTapReplacesTheWholeTitle() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Home.row(2), timeout: 30)
         _ = openTranscript(app, row: 0)

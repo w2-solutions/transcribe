@@ -1380,10 +1380,9 @@ extension EnvironmentValues {
     /// Called after a click or tap on a turn (or a pending paragraph) starts playback. The Mac's main window uses it
     /// to give the detail column keyboard focus, so Space keeps playing and pausing after a click.
     @Entry var transcriptPlaybackStarted: (() -> Void)? = nil
-    /// Called after Return or Esc ends an in-place rename of the title (round 2, D1). The Mac's main window puts the
-    /// keyboard focus back (the transcript, or the list after a row's Rename…), which the field's end left nowhere.
-    /// Not called since the swap (2026-12-16): the toolbar title (`TranscriptTitle`) that called it was the old root's,
-    /// and the header's `TranscriptHeadline` does not call it yet.
+    /// Called after Return or Esc ends an in-place rename of the title (round 2, D1; `TranscriptHeadline`, restored in
+    /// tranche 3b). The Mac's home puts the keyboard focus back (the transcript, or the timeline after a row's
+    /// Rename…), which the field's end left nowhere.
     @Entry var transcriptTitleKeyboardEnd: (() -> Void)? = nil
     /// The Mac's chat inspector, shown or hidden across recordings (`MacSelection.chatOpen`). Nil on the iPhone.
     @Entry var transcriptChatPresented: Binding<Bool>? = nil
