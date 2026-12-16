@@ -142,7 +142,7 @@ struct PersonScreenTests {
     @Test func theMacShowsEverySample() {
         let items = PersonSamples.items(karan, localChannel: "mac", expanded: nil)
         #expect(samples(items) == [0, 1, 2, 3, 4, 5])
-        #expect(headers(items).allSatisfy(\.isExpanded))
+        #expect(headers(items).allSatisfy { $0.isExpanded })
     }
 
     @Test func theIPhoneShowsTheFirstGroupUntilAHeaderIsTapped() {
