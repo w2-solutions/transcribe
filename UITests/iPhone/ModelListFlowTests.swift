@@ -15,7 +15,8 @@ final class ModelListFlowTests: FlowTestCase {
     static let customPrompt = "Keep it short. Put the action items first, each with who will do it."
     /// `SummaryPrompts.defaultGuidance`.
     static let defaultPrompt = "Give a title of at most 6 words, an overview of two to four sentences, the main points "
-        + "(as many as the conversation needs, most important first), what was decided, and the action items with the "
+        + "grouped by topic (as many as the conversation needs, most important first; each a short headline with its "
+        + "details under it), what was decided, and the action items grouped by topic in the same way, with the "
         + "person who will do each one."
 
     @MainActor private func launchSettings(seed: String = "library", sync: String? = "modelsAcrossDevices")

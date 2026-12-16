@@ -30,16 +30,41 @@ final class SharedWithMeFlowTests: FlowTestCase {
 
     /// Home's rows whose summary starts "From <sender>, ", among the first `limit`.
     @MainActor private func rows(_ app: XCUIApplication, from sender: String, limit: Int = 12) -> [Int] {
-        (0..<limit).filter { i in
+        // The timeline is lazy: a row below the screen exists only once scrolled to, so walk down, then back up.
+        var found: [Int] = []
+        for i in 0..<limit {
             let status = app.element(AX.Home.rowStatus(i))
-            return status.exists && status.label.hasPrefix("From \(sender), ")
+            if !status.exists { app.swipeUp(velocity: .slow) }
+            guard status.exists else { break }
+            if status.label.hasPrefix("From \(sender), ") { found.append(i) }
         }
+        scrollHomeToTop(app)
+        return found
     }
 
-    /// Waits until home shows exactly `count` rows, the last of them loaded (`home.row.<count - 1>`).
+    /// Waits until home shows exactly `count` rows: each of them is reached (scrolling, the list is lazy) and none
+    /// after the last.
     @MainActor private func expectHomeRows(_ app: XCUIApplication, _ count: Int, timeout: TimeInterval = 30,
                                            file: StaticString = #filePath, line: UInt = #line) {
-        app.assertCount(count, of: AX.Home.row, timeout: timeout, file: file, line: line)
+        if count > 0 {
+            app.waitFor(AX.Home.row(0), timeout: timeout, file: file, line: line)
+            for i in 0..<count {
+                let row = app.element(AX.Home.row(i))
+                var swipes = 0
+                while !(row.exists && row.isHittable) && swipes < 8 { app.swipeUp(velocity: .slow); swipes += 1 }
+                XCTAssertTrue(row.exists, "Home shows row \(i)", file: file, line: line)
+            }
+            app.swipeUp(velocity: .slow)
+        }
+        XCTAssertFalse(app.element(AX.Home.row(count)).waitForExistence(timeout: 2),
+                       "Home shows \(count) rows, not more", file: file, line: line)
+        scrollHomeToTop(app)
+    }
+
+    @MainActor private func scrollHomeToTop(_ app: XCUIApplication) {
+        for _ in 0..<4 where !(app.element(AX.Home.row(0)).exists && app.element(AX.Home.row(0)).isHittable) {
+            app.swipeDown(velocity: .fast)
+        }
     }
 
     /// The People tab's "Shared with you" row `i` reads `name` with its count ("Sam, 4 recordings").

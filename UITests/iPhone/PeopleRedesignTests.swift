@@ -5,7 +5,8 @@ import XCTest
 /// five voices (Liam as You, Karan with two sample groups, Mei, Priya needing a new sample, Sam).
 final class PeopleRedesignTests: FlowTestCase {
     @MainActor private func launchOnPeople() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00")
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
+                                   extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "8"])
         // TabShell draws its own bar (no system tab bar): the tab by its id.
         app.waitFor(AX.Tabs.people, timeout: 20).press()
         app.waitFor(AX.People.screen, timeout: 20)
@@ -105,7 +106,10 @@ final class PeopleRedesignTests: FlowTestCase {
         app.scrollTo(AX.Person.forget).press()
         let confirm = app.waitFor(AX.Person.forgetConfirm)
         XCTAssertTrue(confirm.exists)
-        app.buttons["Cancel"].firstMatch.press()
+        // An iPhone confirmation dialog shows no Cancel button to XCUITest (`sharing-ui-status.md`): a tap outside
+        // it cancels, as Cancel does.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        app.waitForGone(AX.Person.forgetConfirm)
         app.waitFor(AX.Person.screen)
         XCTAssertTrue(app.element(AX.Person.name).label.contains("Sam"))
     }

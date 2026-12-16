@@ -15,7 +15,7 @@ final class SharingFlowTests: FlowTestCase {
     @MainActor private func launchSharing(_ scenario: String) -> XCUIApplication {
         // Automatic summaries off: the fake model would retitle the recordings the rules name.
         let app = UITestApp.launch(seed: "library", route: "settings:sharing",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"])
         app.waitFor(AX.Sharing.section, timeout: 20)
         XCTAssertTrue(app.navigationBars["Sharing"].exists, "The Sharing page")
         return app
@@ -165,7 +165,7 @@ final class SharingFlowTests: FlowTestCase {
     /// The owner scenario on home (automatic summaries off, so the rows keep their seeded titles).
     @MainActor private func launchOwnerHome(_ scenario: String = "owner") -> XCUIApplication {
         let app = UITestApp.launch(seed: "library",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": scenario, "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"])
         app.portBWaitForHome()
         app.waitFor(AX.Home.rowStatus(2), timeout: 20)
         return app

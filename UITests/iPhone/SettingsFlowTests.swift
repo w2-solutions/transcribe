@@ -202,7 +202,7 @@ final class SettingsFlowTests: FlowTestCase {
         auto.flipSwitch()
         Wait.switchState(auto, on: false)
         app.portBOpenRecordings()
-        app.waitFor(AX.Home.row(4), timeout: 20)
+        app.portBShowRow(AX.Home.row(4))
         app.portBOpenRow(3)   // B: no summary
         Wait.value(app.waitFor(AX.Transcript.Summary.section, timeout: 15), equals: "off")
         Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Automatic summaries are off.")

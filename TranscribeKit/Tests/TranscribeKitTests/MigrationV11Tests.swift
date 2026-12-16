@@ -290,7 +290,9 @@ struct MigrationV11Tests {
             let recording = try #require(try context.fetch(FetchDescriptor<Recording>()).first)
             recording.setSpace(space.id, byHand: true)
             recordingID = recording.id
-            let speaker = try #require(try context.fetch(FetchDescriptor<RecordingSpeaker>()).first)
+            // A voice without a name: a discard beside a name is not in force (`isDiscarded`), and a fetch's `.first`
+            // is in no set order, so taking any speaker made this flaky (G3, 2026-12-16).
+            let speaker = try #require(try context.fetch(FetchDescriptor<RecordingSpeaker>()).first { !$0.hasName })
             speaker.markDiscarded(at: discarded)
             speakerID = speaker.id
             let person = try #require(try context.fetch(FetchDescriptor<SharePerson>()).first)

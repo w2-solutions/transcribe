@@ -54,18 +54,10 @@ struct ChatPanel: View {
     private let copy = SummaryCopy()
 
     var body: some View {
-        #if os(iOS)
-        if onDone != nil {
-            // The sheet (`chat.sheet`) around the panel; `chat.panel` stays the panel's own id, as the tests read it.
-            ZStack { panel }
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier(AX.Chat.sheet)
-        } else {
-            panel
-        }
-        #else
+        // One container, `chat.panel`, on both platforms. A `chat.sheet` container around it (tranche 2.7) hid the
+        // panel's own id from XCUITest: SwiftUI folds a container whose only child is a container into one element,
+        // which kept the outer id (G3, 2026-12-16).
         panel
-        #endif
     }
 
     private var panel: some View {

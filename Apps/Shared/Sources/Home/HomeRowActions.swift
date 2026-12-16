@@ -127,7 +127,10 @@ private struct HomeRowSwipes: ViewModifier {
                     .accessibilityIdentifier(AX.Home.rowSwipeTags(index))
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive, action: onDelete) {
+                    // No `.destructive` role: in a swipe action that role makes the List remove the row at once,
+                    // before the confirmation, and the real delete then removed it a second time; UIKit's collection
+                    // view asserted and the app ended (G3, 2026-12-16). The tint keeps it red.
+                    Button(action: onDelete) {
                         Label(HomeRowCopy.deleteSwipe, systemImage: "trash")
                     }
                     .tint(DS.Colour.destructive)

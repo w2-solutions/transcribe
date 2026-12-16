@@ -145,7 +145,7 @@ final class TranscriptTitleFlowTests: FlowTestCase {
     /// A typed title wins over the automatic one, in the headline and the row.
     @MainActor func testTypedTitleWins() {
         let app = UITestApp.launch(seed: "summaries")
-        Wait.label(app.waitFor(AX.Home.rowTitle(Self.rowC), timeout: 30), equals: "Planning the week")
+        Wait.label(app.portBShowRow(AX.Home.rowTitle(Self.rowC)), equals: "Planning the week")
         let typed = openTranscript(app, row: Self.rowC)
         Wait.label(typed, equals: "Planning the week")
         XCTAssertFalse(isAuto(app), "A typed title is not automatic")
@@ -170,7 +170,7 @@ final class TranscriptTitleFlowTests: FlowTestCase {
     /// Emptying a typed title brings the automatic title back (not the date), in the headline and the row.
     @MainActor func testClearingTheTitleBringsBackTheAutoTitle() {
         let app = UITestApp.launch(seed: "summaries")
-        app.waitFor(AX.Home.row(Self.rowC), timeout: 30)
+        app.portBShowRow(AX.Home.row(Self.rowC))
         _ = openTranscript(app, row: Self.rowA)
         edit(app).typeText("Budget review\n")
         waitForEnded(app)
@@ -193,7 +193,7 @@ final class TranscriptTitleFlowTests: FlowTestCase {
     /// so a new summary's title still replaces it (checked after leaving and reopening, in the same launch).
     @MainActor func testReturnOnAnEmptyFieldKeepsItAuto() {
         let app = UITestApp.launch(seed: "summaries")
-        app.waitFor(AX.Home.row(Self.rowC), timeout: 30)
+        app.portBShowRow(AX.Home.row(Self.rowC))
         _ = openTranscript(app, row: Self.rowA)
         edit(app).typeText("\n")
         waitForEnded(app)

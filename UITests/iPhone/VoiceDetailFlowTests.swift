@@ -4,7 +4,8 @@ import XCTest
 /// (2 samples, recordings A and B). The route `voice:Karan` pushes his page over home.
 final class VoiceDetailFlowTests: FlowTestCase {
     @MainActor private func launchKaran() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "library", route: "voice:Karan")
+        let app = UITestApp.launch(seed: "library", route: "voice:Karan",
+                                   extraEnvironment: ["TRANSCRIBE_TOAST_HOLD": "8"])
         app.waitFor(AX.Person.screen, timeout: 20)
         Wait.label(app.waitFor(AX.Person.name), equals: "Karan")
         return app

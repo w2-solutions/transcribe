@@ -20,7 +20,7 @@ final class ChatRedesignTests: FlowTestCase {
 
     @MainActor private func launchChat(llm: String? = nil) -> XCUIApplication {
         let app = launch(route: "chat:\(Self.siteHandover)", llm: llm)
-        app.waitFor(AX.Chat.sheet, timeout: 15)
+        app.waitFor(AX.Chat.panel, timeout: 15)
         app.waitFor(AX.Chat.panel)
         return app
     }
@@ -61,7 +61,7 @@ final class ChatRedesignTests: FlowTestCase {
     @MainActor func testDoneClosesTheSheet() {
         let app = launchChat()
         app.waitFor(AX.Chat.done).press()
-        app.waitForGone(AX.Chat.sheet)
+        app.waitForGone(AX.Chat.panel)
         XCTAssertTrue(app.element(AX.Transcript.screen).exists)
     }
 

@@ -184,23 +184,28 @@ struct HomeView: View {
         // share transport (`sharing-ui.md` "Markers").
         let shareIndex = env.sync?.sharing?.index()
         List {
-            NowCardView()
-                .environment(\.homeIsImporting, importer.isImporting)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 4)
-                .homePlainRow()
-            // An empty library while the speech models get ready or failed to load: the full setup card (the Now
-            // card shows setup only with recordings; `NowCard.resolve`). Moved from the old Library at the swap.
-            if recordings.isEmpty, ModelsCard.isShown(env.models) {
-                ModelsCard()
+            // What sits above the timeline is one row that is always there: the Now card (a `Group` that is empty
+            // when nothing is live), the setup card and the empty state each came and went as rows of their own, and
+            // UIKit's collection view asserted on a delete ("attempt to delete item 1 from section 0 which only
+            // contains 1 items"), which ended the app (G3, 2026-12-16).
+            VStack(spacing: 0) {
+                NowCardView()
+                    .environment(\.homeIsImporting, importer.isImporting)
                     .padding(.horizontal, 16)
-                    .padding(.top, 8)
-                    .homePlainRow()
+                    .padding(.bottom, 4)
+                // An empty library while the speech models get ready or failed to load: the full setup card (the Now
+                // card shows setup only with recordings; `NowCard.resolve`). Moved from the old Library at the swap.
+                if recordings.isEmpty, ModelsCard.isShown(env.models) {
+                    ModelsCard()
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
+                if sections.isEmpty {
+                    emptyState(place: place, setupShown: recordings.isEmpty && ModelsCard.isShown(env.models))
+                }
             }
-            if sections.isEmpty {
-                emptyState(place: place, setupShown: recordings.isEmpty && ModelsCard.isShown(env.models))
-                    .homePlainRow()
-            }
+            .frame(maxWidth: .infinity)
+            .homePlainRow()
             ForEach(Array(sections.enumerated()), id: \.element.id) { s, section in
                 Section {
                     ForEach(Array(section.rows.enumerated()), id: \.element.id) { r, row in

@@ -11,7 +11,8 @@ import UIKit
 ///
 /// Each tab keeps its own navigation stack and path (`TabPaths`): the selected tab's stack follows `Router.path` (the
 /// shared views push there), the others keep the path they had. Choosing the tab on screen again pops it to its root.
-/// A tab's stack is made the first time it is chosen and then kept, so its scroll position and state survive a switch.
+/// A tab's stack is made the first time it is chosen; a tab not shown is `hidden()` (`HiddenUnless`), so its path
+/// survives a switch but not its scroll position.
 /// A tab asked for from elsewhere (`Router.tabRequest`: a launch route, an accepted share, a transcript's tag chip) is
 /// selected with the path it names.
 ///
@@ -43,6 +44,7 @@ struct TabShell: View {
                 if opened.contains(slot) {
                     let isOn = slot == selection
                     stack(slot)
+                        .modifier(HiddenUnless(isOn: isOn))
                         .opacity(isOn ? 1 : 0)
                         .allowsHitTesting(isOn)
                         .accessibilityHidden(!isOn)
@@ -95,8 +97,14 @@ struct TabShell: View {
             get: { slot == selection ? router.path : paths.path(for: slot) },
             set: { if slot == selection { router.path = $0 } })
         return NavigationStack(path: path) {
+            // The bar's room at the bottom of every screen of the tab: its `safeAreaInset` below does not reach the
+            // content of a `NavigationStack`, so the last rows of a list stayed behind the bar and the record key
+            // (G3, 2026-12-16). Search's field sits above it the same way.
             root(slot)
-                .navigationDestination(for: Route.self) { route in PhoneRouteDestination(route: route) }
+                .safeAreaPadding(.bottom, clearance)
+                .navigationDestination(for: Route.self) { route in
+                    PhoneRouteDestination(route: route).safeAreaPadding(.bottom, clearance)
+                }
         }
     }
 
@@ -118,7 +126,7 @@ struct TabShell: View {
     /// No bar over a pushed transcript (its own bar and player sit at the bottom), nor while the keyboard is up.
     private var showsBar: Bool {
         if keyboardShown { return false }
-        switch router.path.last {
+        return switch router.path.last {
         case .transcript?, .sharedRecording?: false
         default: true
         }
@@ -238,6 +246,11 @@ struct TabShell: View {
     private static let selectedWidth: CGFloat = 64
     private static let selectedHeight: CGFloat = 52
     private static let fadeHeight: CGFloat = 150
+    /// How far the bar reaches above the bottom safe area: the 84 pt key over the 64 pt capsule, plus the 4 pt under it.
+    private static let barClearance: CGFloat = 88
+    /// The room the bar takes over the bottom safe area of the selected tab's screens; none while the bar is hidden
+    /// (a transcript, the keyboard).
+    private var clearance: CGFloat { showsBar ? Self.barClearance : 0 }
 
     private static func title(_ slot: Slot) -> String {
         switch slot {
@@ -264,5 +277,17 @@ struct TabShell: View {
         case .search: AX.Tabs.search
         case .settings: AX.Tabs.settings
         }
+    }
+}
+
+/// Takes a tab that is not selected out of the accessibility tree. `accessibilityHidden` does not reach the views UIKit
+/// hosts inside a `NavigationStack` (checked on iOS 27 with axe and XCUITest, on the stack and on its root and
+/// destinations), so a hidden tab's rows stayed visible to VoiceOver and every id on two tabs matched twice. `hidden()`
+/// does, at a cost: the stack is made again when its tab is chosen, so its path (`TabPaths`) is kept but not its scroll
+/// position. (G3, 2026-12-16.)
+private struct HiddenUnless: ViewModifier {
+    let isOn: Bool
+    func body(content: Content) -> some View {
+        if isOn { content } else { content.hidden() }
     }
 }

@@ -342,3 +342,4 @@ struct SearchTabContext {
                                          limit: SearchCopy.suggestionLimit)
     }
 }
+

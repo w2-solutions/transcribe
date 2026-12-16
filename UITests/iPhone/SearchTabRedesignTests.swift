@@ -93,15 +93,27 @@ final class SearchTabRedesignTests: FlowTestCase {
     }
 
     /// Whose → Mine leaves the shared copy out; Shared with me shows only it.
+    /// Scrolls `id` up until it is clear of the search field at the bottom: XCUITest calls a pill under the field
+    /// hittable, and the tap then lands on the field (G3, 2026-12-16).
+    @MainActor private func showAboveField(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        let e = app.scrollTo(id)
+        let field = app.element(AX.Search.bottomField)
+        for _ in 0..<4 where field.exists && e.frame.maxY > field.frame.minY - 8 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
+        }
+        return e
+    }
+
     @MainActor func testWhoseChoosesMineOrShared() {
         let app = openSearch()
-        app.scrollTo(AX.Search.whoseShared).press()
+        showAboveField(app, AX.Search.whoseShared).press()
         Wait.label(app.waitFor(AX.Search.chip(0)), contains: "Shared with me")
         XCTAssertNotNil(result(app, titled: "Quote for the deck"))
         app.assertCount(1, of: AX.Search.result)
         app.waitFor(AX.Search.clear).press()
         app.waitFor(AX.Search.offers)
-        app.scrollTo(AX.Search.whoseMine).press()
+        showAboveField(app, AX.Search.whoseMine).press()
         Wait.label(app.waitFor(AX.Search.chip(0)), contains: "Mine")
         XCTAssertNotNil(result(app, titled: "Physio appointment"))
         XCTAssertNil(result(app, titled: "Quote for the deck"), "Mine leaves the shared copy out")

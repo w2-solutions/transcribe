@@ -133,14 +133,17 @@ struct SpaceFilingStoreTests {
         #expect(try h.store.fileIntoSpace(recordingID: id, trigger: .ready)
                 == .file(spaceID: work, reason: .person(profileID: karan.id)))
 
-        // A discarded voice is ignored too.
+        // A discard only holds on a voice without a name (`isDiscarded`): a discard beside a name, which only sync
+        // can leave (two devices, one discarding while the other named), is not in force, so the named person still
+        // files the recording. Discarded unnamed voices never count because filing reads named voices only
+        // (`SpaceFilingTests` covers `isDiscarded` in the pure decision).
         let other = try recording(h)
         let sam = try person(h, "Sam", in: [personal])
         try label(h, other, "S1", as: sam).markDiscarded(at: Seeds.Dates.d)
         _ = try label(h, other, "S2", as: karan)
         try h.context.save()
         #expect(try h.store.fileIntoSpace(recordingID: other, trigger: .ready)
-                == .file(spaceID: work, reason: .person(profileID: karan.id)))
+                == .file(spaceID: personal, reason: .person(profileID: sam.id)))
     }
 
     // MARK: Set by hand

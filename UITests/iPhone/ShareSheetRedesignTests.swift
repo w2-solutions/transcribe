@@ -9,7 +9,7 @@ final class ShareSheetRedesignTests: FlowTestCase {
     @MainActor private func openSheet() -> XCUIApplication {
         // Automatic summaries off: the fake model would retitle the recording the rules name.
         let app = UITestApp.launch(seed: "canvas", route: "transcript:1", now: "2026-12-16T15:30:00+11:00",
-                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off"])
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_TOAST_HOLD": "8"])
         app.waitFor(AX.Transcript.sharedLine, timeout: 20).press()
         app.waitFor(AX.Share.sheet, timeout: 10)
         // Sam reads paired once the owner's first pass has read his participant.
@@ -47,7 +47,8 @@ final class ShareSheetRedesignTests: FlowTestCase {
         app.element(AX.Share.person(1)).press()
         let dana = app.element(AX.Share.person(1))
         Wait.value(dana, equals: "notInvited, ticked")
-        Wait.label(dana, contains: "Not invited · gets the summary once invited")
+        // Ticking a new person keeps the line (`ShareSheetModelTests.theBoardsLines`): nothing has changed yet.
+        Wait.label(dana, contains: "Not invited · gets an invite when you share")
         Wait.value(app.element(AX.Share.button), equals: "Share with Dana")
         Wait.label(app.element(AX.Share.note), contains: "Dana gets an invite first.")
 
