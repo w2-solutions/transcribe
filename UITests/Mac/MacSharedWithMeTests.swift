@@ -59,7 +59,7 @@ final class MacSharedWithMeTests: FlowTestCase {
         app.waitFor(AX.Transcript.turn(0))
         XCTAssertFalse(app.buttons[AX.Transcript.speaker(1)].exists, "plain chips")
         for gone in [AX.Transcript.titleField, AX.Transcript.tags, AX.Transcript.addTag, AX.Transcript.sharedLine,
-                     AX.Transcript.moreButton, AX.Transcript.toolbarShareWith] {
+                     AX.Transcript.moreButton, AX.Transcript.shareMenu] {
             XCTAssertFalse(app.element(gone).exists, "\(gone) is not on a shared transcript")
         }
         app.waitFor(AX.Transcript.turnText(0)).rightClick()

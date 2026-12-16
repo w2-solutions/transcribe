@@ -2,11 +2,10 @@ import XCTest
 
 /// The call prompt and the record control on the redesign's home (the canvas seed; boards R-Mac-CallPrompt,
 /// R-Mac-CallEnded and A2-Mac). The prompt's behaviour is `MacCallPromptTests`; these check what the boards changed:
-/// the prompt's width and words, and the home's record capsule (`MacHomeRecordDock`: the key, "New Recording" with the
-/// source, its menu, and the live strip in its place while recording).
-///
-/// The capsule tests need `MacHomeView` to place `MacHomeRecordDock` (tranche 2.12). Never run while
-/// `/Applications/Transcribe.app` shares the test copy's bundle id, and never two Mac UI runs at once.
+/// the prompt's width and words, and the home's record capsule (`MacHomeRecordArea` at the foot of the timeline: the
+/// key, whose value is the source, "New Recording" with the source, its menu with Import Audio…, and the live strip in
+/// its place while recording). Never run while `/Applications/Transcribe.app` shares the test copy's bundle id, and
+/// never two Mac UI runs at once.
 final class MacCallPromptRedesignTests: FlowTestCase {
     private let microphone = "Microphone", both = "Microphone and Mac audio"
 

@@ -1,12 +1,9 @@
 import XCTest
 
-/// The redesign's Mac Settings (tranche 2.11, boards S-Mac-*): with the new home, ⌘, opens the sidebar
-/// window (`MacSettingsSidebarWindow`): eleven panes in four groups, the Overview's "where" card and state rows, a
-/// click or ⌘[ ⌘] to move between panes, and the pane kept while the window closes and opens again. The tabbed window
-/// and `MacSettingsTests` are unchanged without `-newHome`.
-///
-/// Needs the lead's `TranscribeMacApp` change (the Settings scene shows the sidebar window when `env.usesNewHome`);
-/// until then these fail at `settings.sidebarWindow`. Written without a compiler and not run (tranche 2.11).
+/// The redesign's Mac Settings (tranche 2.11, boards S-Mac-*): ⌘, opens the sidebar window
+/// (`MacSettingsSidebarWindow`): eleven panes in four groups, the Overview's "where" card and state rows, a click or
+/// ⌘[ ⌘] to move between panes, and the pane kept while the window closes and opens again. Since the swap it is the
+/// only Settings window. Written without a compiler in tranche 2.11.
 final class MacSettingsRedesignTests: FlowTestCase {
     /// Every pane in sidebar order (`SettingsPanes.all`).
     private static let panes = ["overview", "icloud", "sharing", "claude", "recording", "alwaysOn", "shortcuts",

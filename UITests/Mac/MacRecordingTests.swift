@@ -14,7 +14,7 @@ final class MacRecordingTests: FlowTestCase {
         app.shortcut("n")
         app.waitFor(AX.Mac.recordingWindow)
         // Live text (display-only) runs at 10× under `instant`.
-        Wait.label(app.element(AX.Recording.liveTranscript), contains: "Karan", timeout: 5)
+        Wait.label(app.element(AX.Recording.liveText), contains: "Karan", timeout: 5)
         return app
     }
 

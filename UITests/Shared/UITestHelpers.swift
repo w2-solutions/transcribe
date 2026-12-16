@@ -113,14 +113,18 @@ extension XCUIApplication {
     @MainActor func openCard(_ i: Int, file: StaticString = #filePath, line: UInt = #line) {
         let row = waitFor(AX.Home.row(i), file: file, line: line)
         #if os(macOS)
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).click()
+        // The row's title (`home.row.<i>.title`): the card starts after the 62 pt gutter, and a shared copy's first
+        // line is its sender.
+        _ = row
+        waitFor(AX.Home.rowTitle(i), file: file, line: line).click()
         #else
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap()
         #endif
     }
 
-    /// iPhone: taps the navigation bar's back button. Mac: pops the pane's pushed screen with ⌘[ (the Mac home has no
-    /// sidebar outline since the swap of 2026-12-16).
+    /// iPhone: taps the navigation bar's back button. Mac: ⌘[, which only the Settings window's pushed pages answer
+    /// (Sharing's person page): the main window has no stack since the swap of 2026-12-16 (a transcript or a person
+    /// is a selection; go back to the list with `openMacRecordings()` or `openMacPeople()`).
     @MainActor func goBack() {
         #if os(macOS)
         typeKey("[", modifierFlags: .command)
@@ -145,11 +149,12 @@ extension XCUIApplication {
 
     /// Opens a Settings page by its `SettingsPage` raw value ("icloud", "alwaysOn", "troubleshooting"). iPhone: from
     /// the Settings tab's root (iCloud is a step of "Where your recordings are", Always-on a row, Troubleshooting a row
-    /// of About). Mac: the pane that holds it, through `openSettings(tab:)` in `MacTestHelpers.swift`.
+    /// of About). Mac: the sidebar window's pane of that name (Always-on has its own pane; Troubleshooting is in
+    /// About), through `openSettings(tab:)` in `MacTestHelpers.swift`.
     @MainActor func openSettingsPage(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
-        let tabs = ["icloud": "icloud", "alwaysOn": "recording", "troubleshooting": "about"]
-        openSettings(tab: tabs[page] ?? page, file: file, line: line)
+        let panes = ["icloud": "icloud", "alwaysOn": "alwaysOn", "troubleshooting": "about"]
+        openSettings(tab: panes[page] ?? page, file: file, line: line)
         #else
         let rows = ["icloud": AX.Settings.whereStep("icloud"), "alwaysOn": AX.Settings.row("alwaysOn"),
                     "troubleshooting": AX.Settings.row("about")]
