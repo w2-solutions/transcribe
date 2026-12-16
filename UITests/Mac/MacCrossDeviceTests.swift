@@ -9,8 +9,9 @@ import XCTest
 ///
 /// Redesign: the "Recognised Liam and Karan" banner is gone. Recognised voices read as their plain names (a filled
 /// chip, never "Karan?") in the speakers line and on the turns, and only a concrete question shows: the ask line.
+/// Ported to the redesign of 2026-12-16 (tranche 3.3b): the recording list is the home's timeline.
 final class MacCrossDeviceTests: FlowTestCase {
-    @MainActor private func record(_ app: XCUIApplication, cards: Int) {
+    @MainActor private func record(_ app: XCUIApplication, rows: Int) {
         app.shortcut("n")
         app.waitFor(AX.Mac.recordingWindow)
         let elapsed = app.waitFor(AX.Recording.elapsed)
@@ -18,18 +19,18 @@ final class MacCrossDeviceTests: FlowTestCase {
         app.element(AX.Recording.stopButton).click()
         app.waitForGone(AX.Mac.recordingWindow)
         app.waitFor(AX.Transcript.screen, timeout: 15)
-        app.waitForFinished(card: 0, timeout: 15)
-        app.assertCount(cards, of: AX.Library.card)
+        app.portBWaitForFinished(row: 0, timeout: 15)
+        app.assertCount(rows, of: AX.Home.row)
     }
 
     @MainActor func testVoiceFromTheIPhoneIsAskedOnceThenLearned() {
         let app = UITestApp.launch(seed: "karanFromIPhone", script: "newVoices", channel: "mac")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.assertCount(3, of: AX.Library.card)
+        app.portBWaitForHome()
+        app.assertCount(3, of: AX.Home.row)
 
         // First Mac recording: Liam (learned on this Mac too) is recognised; Karan, learned only on the iPhone, is
         // asked about and not auto-labelled.
-        record(app, cards: 4)
+        record(app, rows: 4)
         Wait.label(app.waitFor(AX.Transcript.askBanner, timeout: 15), contains: "Karan")
         // The line says why it asks: Karan was named on the iPhone.
         Wait.label(app.waitFor(AX.Transcript.askDetail), contains: "iPhone")
@@ -52,7 +53,7 @@ final class MacCrossDeviceTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
 
         // Second Mac recording: Karan is now auto-labelled, with nothing to confirm and no banner about it.
-        record(app, cards: 5)
+        record(app, rows: 5)
         Wait.label(app.waitFor(AX.Transcript.speaker(1), timeout: 15), equals: "Liam")
         Wait.label(app.element(AX.Transcript.speaker(2)), equals: "Karan")
         Wait.label(app.element(AX.Transcript.turnChip(0)), equals: "Liam")

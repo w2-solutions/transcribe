@@ -8,14 +8,15 @@ import XCTest
 /// privacy footer following the switch. The app runs in a temporary root on a throwaway port
 /// (`TRANSCRIBE_MCP_TEST_PORT`), so nothing touches the real ports or `ClaudeAccess.json`; the test itself sends the
 /// pairing requests a Claude app's helper would. Never clicks Add to Claude Desktop… (it opens a save panel and the
-/// real Claude).
+/// real Claude). Ported to the redesign of 2026-12-16 (tranche 3.3b): Settings → Claude is the sidebar window's Claude
+/// pane, and the privacy footer is the home column's (`mac.home.footer`).
 final class MacClaudeTests: FlowTestCase {
     @MainActor func testTurnOnPairAllowRemoveDenyAndOff() async throws {
         let port = UInt16.random(in: 39_000...39_999)
         let app = UITestApp.launch(seed: "library", extraEnvironment: ["TRANSCRIBE_MCP_TEST_PORT": String(port)])
-        app.waitFor(AX.Mac.main, timeout: 20)
-        Wait.label(app.waitFor(AX.Mac.sidebarFooter), contains: "Nothing is uploaded")
-        app.openSettings(tab: "claude")
+        app.portBWaitForHome()
+        Wait.label(app.waitFor(AX.MacHome.footer), contains: "Nothing is uploaded")
+        app.portBOpenSettings(.claude)
 
         let master = app.scrollTo(AX.Claude.master)
         XCTAssertFalse(master.isOn, "Claude access is off until the user turns it on")
@@ -41,7 +42,7 @@ final class MacClaudeTests: FlowTestCase {
         XCTAssertFalse(command.contains("--env") || command.contains("TRANSCRIBE_MCP"), command)
         let ticket = try XCTUnwrap(Self.ticket(in: command), command)
         XCTAssertEqual(command.components(separatedBy: ticket).count, 2, "The ticket is in the pair step only")
-        Wait.label(app.element(AX.Mac.sidebarFooter), contains: "Claude can read")
+        Wait.label(app.element(AX.MacHome.footer), contains: "Claude can read")
 
         // The ticket allows the Claude app that holds it at once: listed under Allowed apps, with no request and no
         // alert. It works once. Then that app is removed again.
@@ -74,8 +75,9 @@ final class MacClaudeTests: FlowTestCase {
         alertButton(app, "Allow", notID: AX.Claude.requestAllow(client.id)).click()
         XCTAssertTrue(alertTitle.waitForNonExistence(timeout: 5), "The alert stayed after Allow")
         app.waitForGone(AX.Claude.request(client.id))
-        // ⌘, brings Settings back at the tab it was on (Claude).
+        // ⌘, brings Settings back at the pane it was on (Claude).
         app.shortcut(",")
+        app.portBAssertSettingsPane(.claude)
         Wait.label(app.waitFor(AX.Claude.allowedApp(client.id)), contains: "UI Test Claude")
         // Transcribe holds that client id now: it cannot start another pairing under it.
         let allowed = try await client.pair(port: port)
@@ -101,12 +103,12 @@ final class MacClaudeTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Claude.request(client.id)).exists)
 
         // Off: no status, the removal help, and the footer is back.
-        app.openSettings(tab: "claude")
+        app.portBOpenSettings(.claude)
         app.scrollTo(AX.Claude.master).flipSwitch()
         Wait.switchState(master, on: false)
         app.waitForGone(AX.Claude.status)
         app.waitFor(AX.Claude.removeHelp)
-        Wait.label(app.element(AX.Mac.sidebarFooter), contains: "Nothing is uploaded")
+        Wait.label(app.element(AX.MacHome.footer), contains: "Nothing is uploaded")
     }
 
     static func title(_ name: String) -> String { "Allow “\(name)” to read your transcripts?" }
