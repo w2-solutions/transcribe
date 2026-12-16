@@ -50,9 +50,9 @@ final class SharingFlowTests: FlowTestCase {
         app.element(AX.Sharing.fakeInviteSendAndAccept).press()
         app.waitForGone(AX.Sharing.fakeInviteSheet)
         Wait.value(app.waitFor(AX.Sharing.PersonDetail.status), equals: "Accepted", timeout: 30)
-        // Anyone invited: the link can be copied, and the button says Send Invite Again….
+        // Anyone invited: the link can be copied, and the button says Manage Invitation… (board S-iPhone-Person).
         app.waitFor(AX.Sharing.PersonDetail.copyLink)
-        Wait.label(app.element(AX.Sharing.PersonDetail.invite), contains: "Send Invite Again")
+        Wait.label(app.element(AX.Sharing.PersonDetail.invite), contains: "Manage Invitation")
         XCTAssertFalse(app.element(AX.Sharing.PersonDetail.statusLine).exists, "no waiting line once accepted")
 
         app.goBack()

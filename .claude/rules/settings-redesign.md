@@ -69,7 +69,7 @@ Mac sidebar suffixes (12 pt secondary, right-aligned): iCloud "On"/"Off" (a paus
 - **Kit** (`Features/SettingsPagesModel.swift`, tests `SettingsPagesModelTests`): page titles, area symbols, shown rows, the speech model wording, footnotes (speakers, tag icons, models scope, summaries, iCloud split after two sentences, sharing split after two (Mac three) plus the receiving note), initials, the sentence split.
 - **Ids** (`AX+Settings2.swift`): `settings.speechModels`, `.separation`, `.tryAgain`, `.footnote`. `AX.Settings.PersonPage.*` is not used: the person page keeps `AX.Sharing.PersonDetail.*`, which `SharingFlowTests` pin, and its people rows keep `AX.Sharing.person(i)`.
 - **UI tests** (`UITests/iPhone/SettingsRedesignTests.swift`, canvas seed and sharing, never run): the root's card and rows, This iPhone → Recording with the speech models, General and About (toast), iCloud, Sharing → Sam's person page.
-- **Not done in 2.10**: the person page (`SharePersonDetailView`) keeps its old cards (its route is the lead's and the flag does not reach a pushed page; restyle it later); the Summaries page was the old section until tranche 3c built the inline list; Always-on is hosted as it is.
+- **Not done in 2.10**: the person page (`SharePersonDetailView`) kept its old cards until tranche 3c restyled it as board S-iPhone-Person (list cards, both apps); the Summaries page was the old section until tranche 3c built the inline list; Always-on is hosted as it is.
 
 
 ## iPhone (the spec; built as `SettingsRootView.swift` and `SettingsPhonePages.swift`)
