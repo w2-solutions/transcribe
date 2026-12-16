@@ -3,7 +3,7 @@ import TranscribeCore
 
 // The Now card (redesign of 2026-12-16, `home-timeline.md` "The Now card"; board A2-Now-states): one place for what is
 // live or waiting at the top of home. At most one main state and at most one notice line; nothing when neither
-// applies. It replaces the always-on pill and sidebar chip, `LibraryStatusSlot`'s capsule, the "Audio now syncs with
+// applies. It replaces the always-on pill and sidebar chip, the old Library's status capsule, the "Audio now syncs with
 // iCloud" card, the Mac's update chip, "Mac audio needs a one-time OK" and "Shortcuts need permission".
 //
 // Everything that decides what the card shows is here (`NowCard.resolve`), with its wording (`NowCardState`'s and

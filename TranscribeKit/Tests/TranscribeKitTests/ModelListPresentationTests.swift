@@ -267,19 +267,6 @@ struct ModelListPresentationTests {
         #expect(alone.firstReady == "No model ready")
     }
 
-    /// `List.onMove` gives the place before the move: a drag down lands one above it, a drop on the row's own place or
-    /// right below it moves nothing, and only one row moves at a time.
-    @Test func theIPhonesDragReadsAsOneMove() {
-        #expect(ModelListPresentation.moveTarget(from: [0], to: 3, count: 4).map { [$0.row, $0.place] } == [0, 2])
-        #expect(ModelListPresentation.moveTarget(from: [3], to: 0, count: 4).map { [$0.row, $0.place] } == [3, 0])
-        #expect(ModelListPresentation.moveTarget(from: [1], to: 4, count: 4).map { [$0.row, $0.place] } == [1, 3])
-        #expect(ModelListPresentation.moveTarget(from: [2], to: 2, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [2], to: 3, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [0, 1], to: 3, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [], to: 3, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [5], to: 0, count: 4) == nil)
-    }
-
     /// The Summaries page's handle dropped on a row: the dragged row takes the target's place, up or down; dropping it
     /// on itself, an unknown id or a place past the list moves nothing.
     @Test func aHandleDroppedOnARowTakesItsPlace() {

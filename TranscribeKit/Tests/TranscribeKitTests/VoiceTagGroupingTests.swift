@@ -5,9 +5,10 @@ import TranscribeCore
 @testable import TranscribeFakes
 @testable import TranscribeKit
 
-/// The Voices screen's tag chips, filter and "Group by tag" (V11, `voice-tags.md`), built as the Library's, and the
-/// tag wording that names voices. Runs on the `library` seed's tags (Work, Personal, Ideas) and voices.
-@Suite("Tags: the Voices screen")
+/// Tags on voices as the tag picker shows them (V11, `voice-tags.md`): each voice's tags in the list model, the counts
+/// of voices per tag, and the tag wording that names voices. Runs on the `library` seed's tags (Work, Personal, Ideas)
+/// and voices.
+@Suite("Tags: voices")
 @MainActor
 struct VoiceTagGroupingTests {
     typealias ID = Seeds.ID
@@ -16,45 +17,6 @@ struct VoiceTagGroupingTests {
         let h = try WP3Harness()
         try h.seed(.library)
         return h
-    }
-
-    func tags(_ h: WP3Harness) throws -> [Folder] { try h.context.fetch(FetchDescriptor<Folder>()) }
-
-    func row(_ name: String, _ tagIDs: [UUID]) -> SavedVoiceRow {
-        SavedVoiceRow(id: UUID(), name: name, initial: String(name.prefix(1)), isMe: false, slot: 0, recordingCount: 1,
-                      needsResample: false, subtitle: "", bars: [], tagIDs: tagIDs)
-    }
-
-    @Test func chipsAreOnlyTheTagsASavedVoiceCarriesInDisplayOrder() throws {
-        let h = try seeded()
-        defer { h.cleanup() }
-        let all = try tags(h)
-        #expect(VoiceTagGrouping.chipTags([row("Ana", []), row("Ben", [])], tags: all).isEmpty, "no chip without a voice tag")
-        let voices = [row("Ana", [ID.tagWork]), row("Ben", [ID.tagIdeas, ID.tagWork]), row("Cy", [UUID()])]
-        // Personal is on no voice; the unknown id names no tag. Ideas sorts before Work.
-        #expect(VoiceTagGrouping.chipTags(voices, tags: all).map(\.id) == [ID.tagIdeas, ID.tagWork])
-    }
-
-    @Test func aFilterKeepsTheVoicesCarryingTheTagInOrder() {
-        let voices = [row("Ana", [ID.tagWork]), row("Ben", [ID.tagIdeas]), row("Cy", [ID.tagWork, ID.tagIdeas])]
-        #expect(VoiceTagGrouping.filtered(voices, tagID: nil).map(\.name) == ["Ana", "Ben", "Cy"])
-        #expect(VoiceTagGrouping.filtered(voices, tagID: ID.tagWork).map(\.name) == ["Ana", "Cy"])
-        #expect(VoiceTagGrouping.filtered(voices, tagID: ID.tagPersonal).isEmpty)
-    }
-
-    /// The Library's rules (`LibraryQuery.groupedByTag`): a section per tag holding a voice, in display order; a voice
-    /// in every section of its tags; "No tag" last, also for a voice whose only tag has not arrived; no empty section.
-    @Test func sectionsFollowTheLibrarysRules() throws {
-        let h = try seeded()
-        defer { h.cleanup() }
-        let voices = [row("Ana", [ID.tagWork, ID.tagIdeas]), row("Ben", [ID.tagIdeas]), row("Cy", []),
-                      row("Di", [UUID()])]
-        let sections = VoiceTagGrouping.sections(voices, tags: try tags(h))
-        #expect(sections.map(\.id) == [ID.tagIdeas, ID.tagWork, nil])
-        #expect(sections.map { $0.voices.map(\.name) } == [["Ana", "Ben"], ["Ana"], ["Cy", "Di"]])
-        #expect(VoiceTagGrouping.sections([row("Ana", [ID.tagWork])], tags: try tags(h)).map(\.id) == [ID.tagWork],
-                "no empty No tag section")
-        #expect(VoiceTagGrouping.sections([], tags: try tags(h)).isEmpty)
     }
 
     @Test func theListModelCarriesEachVoicesTagsAndCountsAreOfVoices() throws {
@@ -73,18 +35,13 @@ struct VoiceTagGroupingTests {
         #expect(LibraryQuery.tagCounts(recordings)[ID.tagWork] == 2)
     }
 
-    /// The `voiceTags` seed (the UI's screenshots and by-hand runs) gives every kind of section.
-    @Test func theVoiceTagsSeedShowsEveryKindOfSection() throws {
+    /// The `voiceTags` seed (by-hand runs): Karan carries Work and Ideas, Tom Work and Personal, Liam none.
+    @Test func theVoiceTagsSeedCountsItsVoices() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }
         try h.seed(.voiceTags)
         let profiles = try h.context.fetch(FetchDescriptor<VoiceProfile>())
-        let model = VoicesListModel(profiles: profiles, recordings: try h.context.fetch(FetchDescriptor<Recording>()))
-        let all = try tags(h)
-        #expect(VoiceTagGrouping.chipTags(model.saved, tags: all).map(\.id) == [ID.tagIdeas, ID.tagPersonal, ID.tagWork])
-        let sections = VoiceTagGrouping.sections(model.saved, tags: all)
-        #expect(sections.map(\.id) == [ID.tagIdeas, ID.tagPersonal, ID.tagWork, nil])
-        #expect(sections.map { $0.voices.map(\.name) } == [["Karan"], ["Tom"], ["Karan", "Tom"], ["Liam"]])
+        #expect(VoiceTagGrouping.counts(profiles) == [ID.tagWork: 2, ID.tagIdeas: 1, ID.tagPersonal: 1])
     }
 
     /// Without a voice carrying the tag every string is exactly as before V11, so the existing prompts never change.
@@ -109,11 +66,5 @@ struct VoiceTagGroupingTests {
         let one = TagOption(id: UUID(), name: "💼 Work", count: 1, isApplied: false, createdAt: Date())
         #expect(TagCopy.highlightAnnouncement(one, applies: true, countsVoices: true) == "Work, not applied, 1 voice")
         #expect(VoiceTagCopy.count(0) == "0 voices" && VoiceTagCopy.count(1) == "1 voice")
-        #expect(VoiceTagCopy.sectionAccessibilityLabel("Work", count: 2) == "Work, 2 voices")
-        #expect(VoiceTagCopy.sectionAccessibilityLabel(nil, count: 1) == "No tag, 1 voice")
-        #expect(VoiceTagCopy.sectionAccessibilityHint(isCollapsed: true) == "Shows these voices")
-        #expect(VoiceTagCopy.sectionAccessibilityHint(isCollapsed: false) == "Hides these voices")
-        #expect(VoiceTagCopy.showVoicesTagged("Work", mac: false) == "Show voices tagged Work")
-        #expect(VoiceTagCopy.showVoicesTagged("Work", mac: true) == "Show Voices Tagged Work")
     }
 }

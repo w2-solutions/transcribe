@@ -297,9 +297,15 @@ Read from the code only (no toolchain here); none has run. Branch `rd/t5-mac`.
 ## Left behind by the swap (kept on purpose, nothing shows them)
 
 The swap deleted screens, not kit logic (tranche 3 brief). Still in the tree with no screen using them:
-`AppSettings.libraryGroupByTag`, `CollapsedTagSections`, the Voices list models, `VoiceTagGrouping` and
-`AppSettings.voicesGroupByTag`, `TagPicker(mode: .applyVoice(profileID:))` (nothing opens it),
-`SummaryCardLayout.startsExpanded(…newHome:)` and `ProcessingCard`'s `newLayout:` (always true now). `scripts/sim.sh`
+`TagPicker(mode: .applyVoice(profileID:))` (nothing opens it), `AppSettings.unnamedVoicesExpanded`,
+`SummaryCardLayout.startsExpanded(…newHome:)` and `ProcessingCard`'s `newLayout:` (always true now). Removed as dead
+on 2026-12-16 (T5 cleanup): `AppSettings.libraryGroupByTag` and `voicesGroupByTag`, `CollapsedTagSections` (with
+`AppEnvironment.collapsedTagSections` and `collapsedVoiceTagSections`), `VoiceTagGrouping`'s chips, filter and sections
+and the Voices-screen strings of `VoiceTagCopy` (`VoiceTagGrouping.counts` and `VoiceTagCopy.count` stay: the tag
+picker uses them), `LibraryStatus` and `LibraryStatusSlot`, `ModelListPresentation.moveTarget`, and the iPhone rows of
+`SummariesSettingsSection` (`SummariesPageRows`, `AX.Summaries.model`; that section is the Mac's only). Their old
+`UserDefaults` keys (`settings.libraryGroupByTag`, `settings.voicesGroupByTag`, `library.collapsedTagSections`,
+`voices.collapsedTagSections`) stay on devices, unread. `VoicesListModel` is not dead: People reads it. `scripts/sim.sh`
 was retargeted to the new screens in tranche 3c (`--voice-tags` dropped; `ui-redesign.md` "Test hooks and screenshots"); not run since.
 
 ## Known gaps (not fixed)

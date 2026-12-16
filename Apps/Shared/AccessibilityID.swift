@@ -456,9 +456,6 @@ enum AX {
         static let section = "settings.summaries.section"
         /// "Summarise recordings automatically".
         static let auto = "settings.summaries.auto"
-        /// The iPhone root's Models row: label holds its value ("qwen3:14b on MacBook Pro", "No model ready"); it opens
-        /// the Models page.
-        static let model = "settings.summaries.model"
         static let footnote = "settings.summaries.footnote"
         // The model list card (`model-providers.md` §8). `i` is the row's 0-based place in the list.
         static let models = "settings.summaries.models"

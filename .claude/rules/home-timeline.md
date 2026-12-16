@@ -9,7 +9,6 @@ paths:
   - "TranscribeKit/Tests/TranscribeKitTests/SearchSpaces*.swift"
   - "TranscribeKit/Tests/TranscribeKitTests/SearchWhose*.swift"
   - "TranscribeKit/Sources/TranscribeKit/Features/RowAsk*.swift"
-  - "TranscribeKit/Sources/TranscribeKit/Features/LibraryStatusSlot.swift"
   - "TranscribeKit/Sources/TranscribeDesign/Components/NowCard*.swift"
   - "TranscribeKit/Sources/TranscribeDesign/Components/Timeline*.swift"
   - "TranscribeKit/Sources/TranscribeDesign/Components/PeopleStack*.swift"
@@ -79,7 +78,7 @@ Top to bottom (board Main, 390 wide):
 
 ### The Now card (`Features/NowCard.swift`; view `Home/NowCardView.swift`)
 
-"One place for what is live or waiting. When nothing is, it is not there and the list starts at Today." It replaces: the always-on pill (iPhone) and sidebar chip (Mac), the Library's status capsule (`LibraryStatusSlot`: setting up, setup failed, importing, iCloud needs a decision, iCloud sync paused), the "Audio now syncs with iCloud" card, the Mac sidebar's update chip, "Mac audio needs a one-time OK" and "Shortcuts need permission". `NowCard.resolve(...)` is one pure function: it returns at most one **main state** and at most one **notice line**.
+"One place for what is live or waiting. When nothing is, it is not there and the list starts at Today." It replaces: the always-on pill (iPhone) and sidebar chip (Mac), the Library's status capsule (`LibraryStatusSlot`, removed 2026-12-16: setting up, setup failed, importing, iCloud needs a decision, iCloud sync paused), the "Audio now syncs with iCloud" card, the Mac sidebar's update chip, "Mac audio needs a one-time OK" and "Shortcuts need permission". `NowCard.resolve(...)` is one pure function: it returns at most one **main state** and at most one **notice line**.
 
 Main state, the first that applies:
 
@@ -97,7 +96,7 @@ When no main state applies but a notice does, the notice shows alone as a white 
 
 Notice line (inside the card under a 16 % divider, 15 pt semibold with a leading symbol and trailing chevron; on a white card in ink), the first that applies: "iCloud needs a decision" (opens the iCloud decision), "iCloud sync paused" (opens Settings → iCloud), "Audio now syncs with iCloud" (with "Turn Off" and "OK" in place of the chevron; once per device, as the old card), Mac only: "Update available · 0.8.1" with "See what's new ›" (opens the update window; replaces the sidebar chip), "Mac audio needs a one-time OK" (opens the explainer), "Shortcuts need permission" (opens Settings → Shortcuts).
 
-- Setting up and setup failed show only when the library has recordings, as `LibraryStatusSlot` does (an empty library keeps the full setup card). While both setup and always-on apply, the always-on state is the main state and setup is not shown as a notice (it has its own place in Settings' overview); this is a deliberate simplification: what the user can act on wins.
+- Setting up and setup failed show only when the library has recordings, as `LibraryStatusSlot` did (an empty library keeps the full setup card). While both setup and always-on apply, the always-on state is the main state and setup is not shown as a notice (it has its own place in Settings' overview); this is a deliberate simplification: what the user can act on wins.
 - Ids: `home.nowCard` (value: recording | keepGoing | listening | paused | settingUp | setupFailed | importing | notice), `home.nowCard.options`, `home.nowCard.save5`, `.save15`, `.saveAll`, `.stopAndSave`, `.tryAgain`, `home.nowCard.notice` (value: syncQuestion | syncPaused | audioSyncIntro | update | macAudioOK | shortcuts), `home.nowCard.noticeOK`, `home.nowCard.noticeTurnOff`.
 - Saving from the card makes the same recording and toast as the panel's buttons (`always-on.md`).
 

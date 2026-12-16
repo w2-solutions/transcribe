@@ -129,17 +129,19 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
     case hold
 }
 
-/// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn`,
-/// `troubleshooting`, `sharing`, `models` and `summaryInstructions` and opens the Settings root for the Mac-only names
-/// and `summaries` (a section of the iPhone's root, not a page); the Mac selects the matching tab (`icloud` → iCloud,
-/// `alwaysOn` → Recording, `troubleshooting` → About, `summaries`, `models` and `summaryInstructions` → Summaries,
-/// `sharing` → Sharing).
+/// A page of Settings that a launch route (`settings:<page>`) or `Route.settingsPage` opens (the redesign of
+/// 2026-12-16, `settings-redesign.md`). The iPhone pushes it over the Settings root (`SettingsRedesignPageView`):
+/// `recording`, `general`, `icloud`, `sharing`, `alwaysOn`, `about` and `troubleshooting` are pages of their own,
+/// `summaries` and `models` both open the Summaries page (the model list is on it), `summaryInstructions` is its own
+/// page, and the Mac-only `shortcuts`, `claude` and `updates` open the root. The Mac selects a pane of its Settings
+/// window (`MacSettingsPane(_:)`): each name its own pane, except `troubleshooting` and `updates` → About and `models`
+/// and `summaryInstructions` → Summaries.
 public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
     case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about, summaries
-    /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing tab.
+    /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing pane.
     case sharing
-    /// Settings → Summaries → Models and → Summary instructions (`model-providers.md` §8): the iPhone's pages for the
-    /// model list and the instructions; on the Mac, both are on the Summaries tab.
+    /// The model list and the summary instructions (`model-providers.md` §8): on the iPhone, `models` opens the
+    /// Summaries page and `summaryInstructions` the Instructions page; on the Mac, both open the Summaries pane.
     case models, summaryInstructions
 }
 

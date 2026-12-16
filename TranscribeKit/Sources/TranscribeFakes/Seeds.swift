@@ -452,7 +452,7 @@ struct SeedBuilder {
     }
 
     /// `voiceTags` (V11, `voice-tags.md`): on top of `voiceGroups`, Karan tagged Work and Ideas, Tom Work and Personal,
-    /// Liam untagged, so the Voices screen shows its chip row, a filter and every kind of section.
+    /// Liam untagged (the Voices screen that showed them went at the swap of 2026-12-16; the data stays).
     mutating func voiceTags() throws {
         let profiles = try context.fetch(FetchDescriptor<VoiceProfile>())
         let tags: [UUID: [UUID]] = [Seeds.ID.karan: [Seeds.ID.tagWork, Seeds.ID.tagIdeas],
