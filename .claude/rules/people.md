@@ -154,6 +154,10 @@ Branch `rd/t2-macpeople`, written without a compiler; never built or run.
 - Not yet verified: none of it compiled or run; hover Discard, the list's focus for keys, the toast's glass and the fade at the foot are unseen; the Sharing With fallback reads `SharingIndex` from the store on every update while sync is off (fine for a handful of people).
 - Open: the unnamed voice's right pane: inline Name sheet content (as specified) or the action pane built (picked: the action pane, until the Name sheet's content is split into a view both can show). Open: a click on an unnamed row selects it rather than opening the transcript (picked: select, with Open Recording in the pane and menu).
 
+## At the swap (2026-12-16, tranche 3.1)
+
+The old Voices list, Voice profile and voice tag screens were deleted. Their duplicate-voice and "Update Transcribe on your other devices" banners show at the top of People on both platforms (`People/PeopleSyncBanners.swift`; Merge opens `VoiceMergeSheet`). Kept: `VoiceSheets.swift` (Merge, Add Sample), `SpeakerColourPicker`, the group label alert (`Voices/GroupLabelAlert.swift`), `DividedCard`. Compiled only.
+
 ## Not yet verified
 
 - The tranche 1.6 logic has not been compiled or run (no Swift toolchain in the container): `swift test` on the Mac is the first run.

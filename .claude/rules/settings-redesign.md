@@ -124,6 +124,10 @@ Panes:
 - UI tests `MacSettingsRedesignTests` (canvas seed, `-newHome`; written, never compiled or run): the eleven rows and the Overview, a click per pane, ⌘] ⌘[ and the ends, an Overview row opening its pane, the pane kept after ⌘W and ⌘,, the no-space switch while Claude is on.
 - Not verified: everything (no compiler); hidden ⌘[ ⌘] buttons firing; the sidebar's focus and arrow keys; the window's size in a `Settings` scene; `navigationTitle` there; a possible second Done if `SpaceDetailView` adds its own.
 
+## Removed at the swap (2026-12-16, tranche 3.1)
+
+The old iPhone `SettingsView` and the tabbed Mac `MacSettingsWindow` are deleted; the two headings above name files that no longer exist. The iPhone Settings tab and `Route.settings` show `SettingsRootView` (now only `SettingsHome`), and every `Route.settingsPage` pushes `SettingsRedesignPageView`; `settings:<page>` routes open the Settings tab first. The Mac's Settings scene is `MacSettingsSidebarWindow` alone; `MacSettingsNavigator.tab` stays as a coarser name for a place and selects its pane. Gone ids: `settings.syncRow`, `alwaysOnRow`, `sharingRow`, `settings.tab.<name>`, `settings.useNewHome`. Compiled only.
+
 ## Accessibility identifiers (`AX+Settings.swift`)
 
 `settings.screen`, `settings.where` (the card), `settings.where.device`, `settings.where.icloud`, `settings.where.sharing`, `settings.where.claude` (Mac), each with its state as value; `settings.row.alwaysOn|recording|summaries|general|about` (value: the state); Mac sidebar `settings.pane.overview|icloud|sharing|claude|recording|alwaysOn|shortcuts|dictation|summaries|general|about` (value: the suffix); `settings.person.<i>` for Sharing's people; `settings.person.senderName`, `.manageInvitation`, `.copyLink`, `.stopSharing`. Controls inside panes keep their existing ids.

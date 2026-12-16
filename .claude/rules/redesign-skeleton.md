@@ -47,6 +47,15 @@ replaces the body and that line.
   never leaks into them.
 - The swap (tranche 3.1, lead) makes the new root the only one and removes the flag.
 
+### Removed at the swap (2026-12-16)
+
+Tranche 3.1 made `TabShell` (iPhone) and `MacHomeView` with `MacSettingsSidebarWindow` (Mac) the only roots in every
+build. Gone: `LaunchConfig.argNewHome` and `newHome`, `AppSettings.useNewHome` (the key `debug.useNewHome` is never
+read; a stored value stays harmlessly), `AppEnvironment.usesNewHome` with `Home/NewHome.swift`, the Debug "Use new
+home" bar and `AX.Settings.useNewHome`. The `"-newHome": false` lines in both schemes (`project.yml`) and the
+`-newHome` the redesign UI tests still pass are ignored. The bullets above are history. The old screens that went with
+it are listed in `ui-redesign.md` "Removed at the swap (2026-12-16)".
+
 ## Stubs and their owners
 
 Kit logic (TranscribeKit, tranche 1; each has a minimal test file of the same name plus `Tests` that the owner fills):
