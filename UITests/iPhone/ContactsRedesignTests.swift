@@ -71,6 +71,9 @@ final class ContactsRedesignTests: FlowTestCase {
         app.waitFor(AX.Contacts.picker)
         // The fake's list, by name: Dana White, Karan Mehta, Karan Singh, Karanjit Dhillon, Priya Nair, Sam Carter.
         Wait.label(app.waitFor(AX.Contacts.pickerRow(3)), contains: "Karanjit Dhillon")
+        // At the medium detent row 3 sits just above the list's floating Search bar, and a tap at its centre landed on
+        // the bar (G5). Raise the sheet to its full height first.
+        app.element(AX.Contacts.picker).swipeUp(velocity: .slow)
         app.element(AX.Contacts.pickerRow(3)).press()
         app.waitForGone(AX.Contacts.picker)
         Wait.value(app.waitFor(AX.NameSpeaker.nameField), equals: "Karanjit")

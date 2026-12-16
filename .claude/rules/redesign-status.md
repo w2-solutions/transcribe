@@ -276,10 +276,44 @@ Read from the code only (no toolchain here); none has run. Branch `rd/t5-mac`.
   `isHittable` alone let the last row's title be clicked under the record area that floats over the column's foot.
   Test only; medium confidence (the seed and the open path read right).
 
+## G5 part 1 (2026-12-17; T4b, T5 and the dead-code removal; fake engine; iPhone simulator only, no Mac UI tests)
+
+Branch `claude/project-thread-g0ryv5` from 35337a0, in a fresh DerivedData folder. The Mac built under
+`TRANSCRIBE_MAC_BUNDLE_ID=ai.w2solutions.transcribe.mac.redesign`; no Mac app was launched and no Mac UI test ran.
+
+- **Builds:** the iPhone app, the Mac app and both UI test targets (`build-for-testing`) built at 35337a0 with no
+  change: T4b's restyled Settings panes, the sender colours, T5's blind fixes and the dead-code removal all compiled
+  first time.
+- **Logic tests:** `make test-fast` 4,496 passed (16 fewer than G4's 4,512: tests of the removed code went with it).
+  `swift test` on the final tree: every run passed, 4,496 tests (3,023 in `TranscribeKitTests`), with the one known issue.
+- **iPhone, the seven classes** (`AlwaysOnFlowTests`, `NowCardRedesignTests`, `HomeRedesignTests`,
+  `PlaybackFlowTests`, `ContactsRedesignTests`, `NameSpeakerRedesignTests`, `SettingsFlowTests`; 2 workers): 56 of 57
+  on the first run. **T5's iPhone fixes work:** the three `AlwaysOnFlowTests` (the panel's sheet presented by home)
+  and `PlaybackFlowTests.testFollowsPlaybackAndBackToNowReturnsToThePlayingTurn` pass, and so does
+  `SettingsFlowTests.testRootRows`.
+- **`ContactsRedesignTests.testNameFromContactsLinksTheNewVoice`, diagnosed (a test fault, not the app):** in the
+  unfiltered list (an empty Name sheet searches nothing) row 3, Karanjit Dhillon, sits at the medium detent just above
+  the list's floating Search bar, and XCUITest's tap at the row's centre landed on the bar, so nothing was picked. The
+  passing pick test (`…SearchesTheNameAndCancel…`) taps row 0 of a filtered list. Fix: the test swipes the list up to
+  its full height before the tap; it then passes alone and in the suite. Ruled out on the way, each by a run: the
+  keyboard (a wait for its did-hide notification before the list opens changed nothing; reverted) and the Name sheet's
+  first focus (switched off for one run: still failed). T5's change to that focus (it no longer fires once From
+  Contacts… was pressed) stays; it was not the cause. Seen in the screen recordings and not explained: while the
+  contact list is up, the Name sheet does not show behind it (the People screen does), yet the sheet is still there
+  after the list closes (the Cancel test reads its field). How iOS 27 draws a sheet over a sheet is the likely reason;
+  not looked into further.
+- **iPhone, whole suite once (3 workers, 271 tests): 271 passed, none failed.**
+- **Screenshots** (`design/redesign-shots/G5/`, iPhone 15 simulator, canvas seed on the boards' day with
+  `TRANSCRIBE_SHARING=canvas`): `01-settings-always-on` (T4b's restyled page, always-on off) and
+  `02-home-shared-row` (home under All: Sam's "Quote for the deck" with "From Sam" and its disc in Sam's colour).
+- **Not covered by G5 part 1:** every Mac UI test, so T5's Mac fixes (menu items chosen outside the menu bar, the
+  emoji scroll, the chip row, `testSpacePlaysRightAfterRenaming`, Esc on the always-on popover, `openSams`) and the
+  restyled Mac Settings panes (Always-on, Shortcuts, Dictation, About/Updates) have compiled but not run.
+
 ## Not yet verified (as of 2026-12-17)
 
-- **UI tests:** G4 ("G4" above): the whole iPhone suite 255 of 267 and the whole Mac suite 182 of 200 at their runs of
-  2026-12-17; the failures and their causes are listed there.
+- **UI tests:** iPhone: the whole suite 271 of 271 at G5 (2026-12-17). Mac: the whole suite 182 of 200 at G4, before
+  T5's Mac fixes; the failures and their causes are listed under G4.
 - **On screen:** the iPhone in G2's and G3/G3b's simulator screenshots; the Mac only in the app's own snapshots
   (lists blank, no real capture). VoiceOver, Switch Control, accessibility text sizes and dark mode are unchecked on
   both.
