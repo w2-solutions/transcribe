@@ -2,7 +2,7 @@ import AppKit
 import CryptoKit
 import XCTest
 
-/// Settings → Claude (Mac only): the switch, the status, the Claude Code command on the clipboard (no key, no port; a
+/// Settings → Claude (Mac only): the switch, the status under it, How allowing works, the Claude Code command on the clipboard (no key, no port; a
 /// one-time setup ticket that allows a Claude app without a request, once), a pairing request shown in Settings and
 /// as an alert on the main window, Allow, Remove and Don't Allow, and the
 /// privacy footer following the switch. The app runs in a temporary root on a throwaway port
@@ -25,6 +25,9 @@ final class MacClaudeTests: FlowTestCase {
         app.scrollTo(AX.Claude.master).flipSwitch()
         Wait.switchState(master, on: true)
         Wait.label(app.waitFor(AX.Claude.status), contains: "On", timeout: 15)
+        // How allowing works is behind its link (board S-Mac-Claude).
+        XCTAssertFalse(app.element(AX.Claude.allowNote).exists, "The note waits behind How allowing works")
+        app.scrollTo(AX.MacSettings.Claude.howAllowing).click()
         Wait.label(app.waitFor(AX.Claude.allowNote), contains: "one-time code")
         app.waitFor(AX.Claude.noAllowedApps)
 

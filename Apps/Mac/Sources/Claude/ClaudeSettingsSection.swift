@@ -6,11 +6,12 @@ import TranscribeKit
 import TranscribeMCP
 import TranscribeMCPHost
 
-/// Settings → Claude (Mac only, §2.1): "Let Claude read transcripts" (off by default), its status, the setup rows for
-/// Claude Code and Claude Desktop (each hands over a one-time setup ticket, so the Claude app added with it is allowed
-/// without a prompt), any Claude app waiting for permission (with its code, Allow and Don't Allow), and the Allowed
-/// apps, each with Remove. Read-only access; what Claude reads goes to Anthropic, and the text under the
-/// card says so.
+/// Settings → Claude (Mac only, §2.1; board S-Mac-Claude): "Let Claude read transcripts" (off by default) with its
+/// status under the title ("On"), the explanation (what Claude reads goes to Anthropic), "Waiting for you" (any Claude
+/// app waiting for permission, with its code, Don't Allow and Allow), "Add Transcribe to Claude" (Claude Code and
+/// Claude Desktop: each hands over a one-time setup ticket, so the Claude app added with it is allowed without a
+/// prompt), "Allowed apps" (each with Remove…), and "How allowing works", a link that shows how that works.
+/// Read-only access.
 ///
 /// With the redesign of 2026-12-16 (`spaces.md` "Let Claude read"): "Let Claude read recordings in
 /// no space" under the main switch (`AppSettings.claudeReadsNoSpace`, per Mac), and under the card the spaces Claude
@@ -22,6 +23,8 @@ struct ClaudeSettingsSection: View {
     /// Shows a toast on the Settings screen's own overlay (text, SF Symbol).
     let showToast: (String, String) -> Void
     @State private var showDesktopHelp = false
+    /// "How allowing works" is open.
+    @State private var showAllowNote = false
     @State private var removing: AllowedClient?
     @State private var claudeInstalled = ClaudeDesktopInstaller.claudeURL != nil
     /// Every tag and space here; the spaces decide what Claude can't read.
@@ -32,38 +35,35 @@ struct ClaudeSettingsSection: View {
     var body: some View {
         let on = claude.isEnabled
         let problem = HelperLocation.problem
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("Claude")
-            SettingsCard {
-                ToggleRow(systemImage: "sparkle", tint: .accent, title: "Let Claude read transcripts",
-                          isOn: Binding(get: { claude.isEnabled }, set: { on in Task { await claude.setEnabled(on) } }))
-                    .accessibilityIdentifier(AX.Claude.master)
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            ListCard {
+                masterRow(on: on)
                 if on {
-                    ToggleRow(systemImage: "tray", tint: .neutral, title: Self.noSpaceTitle,
-                              isOn: Binding(get: { env.settings.claudeReadsNoSpace },
-                                            set: { env.settings.claudeReadsNoSpace = $0 }))
+                    SettingsListToggle(title: Self.noSpaceTitle,
+                                       isOn: Binding(get: { env.settings.claudeReadsNoSpace },
+                                                     set: { env.settings.claudeReadsNoSpace = $0 }))
                         .accessibilityIdentifier(AX.MacSettings.Claude.noSpace)
-                }
-                if on {
-                    ValueRow(systemImage: "dot.radiowaves.left.and.right", tint: .neutral, title: "Status",
-                             value: Self.statusValue(claude.status), accessory: .none)
-                        .accessibilityIdentifier(AX.Claude.status)
-                    ForEach(claude.pendingRequests) { request in
-                        requestRow(request)
-                    }
-                    setupRows(setupDisabled: Self.setupDisabled(problem))
                 }
             }
             if on {
                 unreadSpaces
             }
-            if on {
-                allowedApps
-            }
             note(explanation, id: AX.Claude.explanation)
             if on {
-                note("Adding Claude with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. A Claude app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in Claude's settings, but other apps on this Mac that can read your files could use an allowed app's permission, so turn this off when you stop using it.",
-                     id: AX.Claude.allowNote)
+                if !claude.pendingRequests.isEmpty {
+                    SectionHeading(Self.waitingHeading, style: .list)
+                    ListCard {
+                        ForEach(claude.pendingRequests) { request in
+                            requestRow(request)
+                        }
+                    }
+                }
+                SectionHeading(Self.addHeading, style: .list)
+                ListCard {
+                    setupRows(setupDisabled: Self.setupDisabled(problem))
+                }
+                allowedApps
+                howAllowing
                 if showDesktopHelp {
                     note("In Claude, open Settings → Developer → Edit Config. Inside the braces after \"mcpServers\", paste the copied text (add a comma if another server is listed there), save, then quit and reopen Claude.",
                          id: AX.Claude.desktopHelp)
@@ -104,6 +104,69 @@ struct ClaudeSettingsSection: View {
         }
     }
 
+    // MARK: Board S-Mac-Claude
+
+    static let masterTitle = "Let Claude read transcripts"
+    static let waitingHeading = "Waiting for you"
+    static let addHeading = "Add Transcribe to Claude"
+    static let allowedHeading = "Allowed apps"
+    static let howAllowingTitle = "How allowing works"
+    static let allowNoteText = "Adding Claude with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. A Claude app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in Claude's settings, but other apps on this Mac that can read your files could use an allowed app's permission, so turn this off when you stop using it."
+
+    /// The switch, with Claude access's status under its title while on ("On", "Starting…", "Ports in use"; a problem
+    /// in amber). There is no separate Status row.
+    private func masterRow(on: Bool) -> some View {
+        let status = Self.statusValue(claude.status)
+        return HStack(spacing: SettingsListMetrics.spacing) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(Self.masterTitle)
+                    .modifier(SettingsListTitleFont())
+                    .foregroundStyle(DS.Colour.ink)
+                if on {
+                    Text(status)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Self.isProblem(claude.status) ? DS.Colour.warningText : DS.Colour.secondary)
+                        .accessibilityLabel(status)
+                        .accessibilityValue(status)
+                        .accessibilityIdentifier(AX.Claude.status)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Toggle(Self.masterTitle,
+                   isOn: Binding(get: { claude.isEnabled }, set: { on in Task { await claude.setEnabled(on) } }))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(DS.Colour.accent)
+                .accessibilityIdentifier(AX.Claude.master)
+        }
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
+    }
+
+    /// "How allowing works": a link that shows how adding and allowing a Claude app works under it.
+    @ViewBuilder private var howAllowing: some View {
+        Button { showAllowNote.toggle() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: showAllowNote ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .accessibilityHidden(true)
+                Text(Self.howAllowingTitle)
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(DS.Colour.accentText)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+        .accessibilityLabel(Self.howAllowingTitle)
+        .accessibilityValue(showAllowNote ? "expanded" : "collapsed")
+        .accessibilityIdentifier(AX.MacSettings.Claude.howAllowing)
+        if showAllowNote {
+            note(Self.allowNoteText, id: AX.Claude.allowNote)
+        }
+    }
+
     // MARK: Spaces
 
     static let noSpaceTitle = "Let Claude read recordings in no space"
@@ -136,9 +199,8 @@ struct ClaudeSettingsSection: View {
                     .accessibilityIdentifier(AX.MacSettings.Claude.unreadSpace(index))
                 }
             }
-            .font(DS.Typo.meta)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .font(.system(size: 12))
+            .padding(.horizontal, 4)
             .accessibilityElement(children: .contain)
             .accessibilityLabel(Self.unreadLead)
             .accessibilityValue(spaces.map(\.name).joined(separator: ", "))
@@ -146,19 +208,25 @@ struct ClaudeSettingsSection: View {
         }
     }
 
-    /// A Claude app waiting for permission: its claimed name, the code, Allow and Don't Allow.
+    /// A Claude app waiting for permission: its claimed name, the code, Don't Allow and Allow (the primary action, in
+    /// accent).
     private func requestRow(_ request: PendingRequest) -> some View {
-        HStack(spacing: 12) {
-            IconTile(systemImage: "questionmark.app", tint: .accent)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text("“\(request.name)” wants to read transcripts")
-                    .font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink)
-                Text("Code \(request.code)").font(.callout).monospacedDigit().foregroundStyle(DS.Colour.secondary)
+                    .modifier(SettingsListTitleFont())
+                    .foregroundStyle(DS.Colour.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("Code \(request.code)")
+                    .modifier(SettingsListSubtitleFont())
+                    .monospacedDigit()
+                    .foregroundStyle(DS.Colour.secondary)
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(AX.Claude.request(request.id))
             Spacer(minLength: 8)
             Button("Don't Allow") { claude.deny(request) }
+                .buttonStyle(SettingsPillButtonStyle())
                 .accessibilityIdentifier(AX.Claude.requestDeny(request.id))
             Button("Allow") {
                 if claude.allow(request) {
@@ -167,45 +235,31 @@ struct ClaudeSettingsSection: View {
                     showToast("That request has expired. Ask Claude again.", "exclamationmark.triangle")
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ClaudePrimaryPillStyle())
             .accessibilityIdentifier(AX.Claude.requestAllow(request.id))
         }
-        .controlSize(.small)
-        .padding(.leading, 16)
-        .padding(.trailing, 14)
-        .padding(.vertical, 8)
-        .frame(minHeight: DS.Size.settingsRow)
+        .padding(.vertical, SettingsListMetrics.verticalPadding)
+        .frame(minHeight: SettingsListMetrics.minHeight)
     }
 
-    /// The Claude apps the user allowed, each with the date and Remove.
+    /// The Claude apps the user allowed, each with the date and Remove….
     private var allowedApps: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Allowed apps").font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 6)
-            SettingsCard {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            SectionHeading(Self.allowedHeading, style: .list)
+            ListCard {
                 if claude.allowedApps.isEmpty {
-                    ValueRow(systemImage: "checkmark.shield", tint: .neutral, title: "None yet", value: nil, accessory: .none)
+                    SettingsListRow("None yet", titleColour: DS.Colour.secondary)
                         .accessibilityIdentifier(AX.Claude.noAllowedApps)
                 }
                 ForEach(claude.allowedApps) { app in
-                    HStack(spacing: 12) {
-                        IconTile(systemImage: "checkmark.shield", tint: .accent)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(app.name).font(DS.Typo.rowTitle).tracking(-0.2).foregroundStyle(DS.Colour.ink).lineLimit(1)
-                            Text("Allowed \(app.allowedAt.formatted(date: .abbreviated, time: .omitted))")
-                                .font(.callout).foregroundStyle(DS.Colour.secondary)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier(AX.Claude.allowedApp(app.id))
-                        Spacer(minLength: 8)
+                    HStack(spacing: SettingsListMetrics.spacing) {
+                        SettingsListRow(app.name,
+                                        subtitle: "Allowed \(app.allowedAt.formatted(date: .abbreviated, time: .omitted))")
+                            .accessibilityIdentifier(AX.Claude.allowedApp(app.id))
                         Button("Remove…") { removing = app }
-                            .controlSize(.small)
+                            .buttonStyle(SettingsPillButtonStyle())
                             .accessibilityIdentifier(AX.Claude.removeApp(app.id))
                     }
-                    .padding(.leading, 16)
-                    .padding(.trailing, 14)
-                    .padding(.vertical, 6)
-                    .frame(minHeight: DS.Size.settingsRow)
                 }
             }
         }
@@ -213,28 +267,34 @@ struct ClaudeSettingsSection: View {
         .accessibilityIdentifier(AX.Claude.allowedApps)
     }
 
-    /// Add to Claude Code, Add to Claude Desktop… and Copy Claude Desktop Config.
+    /// Add to Claude Code, Add to Claude Desktop… and Copy Claude Desktop Config: each a title with its button at the
+    /// right (the buttons carry the ids).
     @ViewBuilder private func setupRows(setupDisabled: Bool) -> some View {
-        Button { addToClaudeCode() } label: {
-            ValueRow(systemImage: "terminal", tint: .accent, title: "Add to Claude Code", value: "Copy Command", accessory: .none)
+        setupRow("Add to Claude Code", button: "Copy Command", disabled: setupDisabled, id: AX.Claude.addCode) {
+            addToClaudeCode()
         }
-        .buttonStyle(.plain)
-        .disabled(setupDisabled)
-        .accessibilityIdentifier(AX.Claude.addCode)
-        Button { addToClaudeDesktop() } label: {
-            ValueRow(systemImage: "macwindow", tint: .accent, title: "Add to Claude Desktop…",
-                     value: claudeInstalled ? "Install" : "Not installed", accessory: .none)
+        setupRow("Add to Claude Desktop…", button: claudeInstalled ? "Install" : "Not installed",
+                 disabled: setupDisabled || !claudeInstalled, id: AX.Claude.addDesktop) {
+            addToClaudeDesktop()
         }
-        .buttonStyle(.plain)
-        .disabled(setupDisabled || !claudeInstalled)
-        .accessibilityIdentifier(AX.Claude.addDesktop)
-        Button { copyDesktopConfig() } label: {
-            ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy Claude Desktop Config", value: "Copy",
-                     accessory: .none)
+        setupRow("Copy Claude Desktop Config", button: "Copy", disabled: setupDisabled,
+                 id: AX.Claude.copyDesktopConfig) {
+            copyDesktopConfig()
         }
-        .buttonStyle(.plain)
-        .disabled(setupDisabled)
-        .accessibilityIdentifier(AX.Claude.copyDesktopConfig)
+    }
+
+    private func setupRow(_ title: String, button: String, disabled: Bool, id: String,
+                          action: @escaping () -> Void) -> some View {
+        HStack(spacing: SettingsListMetrics.spacing) {
+            SettingsListRow(title, titleColour: disabled ? DS.Colour.secondary : DS.Colour.ink)
+            Button(button, action: action)
+                .buttonStyle(SettingsPillButtonStyle())
+                .disabled(disabled)
+                .opacity(disabled ? 0.5 : 1)
+                .accessibilityLabel(title)
+                .accessibilityValue(button)
+                .accessibilityIdentifier(id)
+        }
     }
 
     private var explanation: String {
@@ -243,14 +303,15 @@ struct ClaudeSettingsSection: View {
         return syncOn ? base + " This includes recordings synced from your other devices." : base
     }
 
+    /// A footnote under a card (12 pt secondary, inset 4, as `ListFootnote`), in another colour for a problem.
     private func note(_ text: String, id: String, colour: Color = DS.Colour.secondary) -> some View {
         Text(text)
-            .font(DS.Typo.meta)
+            .font(.system(size: 12))
             .lineSpacing(2)
             .foregroundStyle(colour)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 16)
-            .padding(.top, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
             .accessibilityIdentifier(id)
     }
 
@@ -311,6 +372,9 @@ struct ClaudeSettingsSection: View {
         }
     }
 
+    /// Another copy, ports in use and a failed start: the status under the switch is drawn in amber.
+    static func isProblem(_ status: ClaudeAccess.Status) -> Bool { problemText(status) != nil }
+
     static func problemText(_ status: ClaudeAccess.Status) -> String? {
         switch status {
         case .otherCopy:
@@ -360,4 +424,17 @@ private struct UnreadSpace {
 /// The space a name in "Claude doesn't read" opened (`sheet(item:)` needs an `Identifiable`).
 private struct OpenSpace: Identifiable {
     let id: UUID
+}
+
+/// A screen's one primary action as a Mac pill (board S-Mac-Claude's Allow): white text on accent, 24 high.
+private struct ClaudePrimaryPillStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(DS.Colour.onAccent)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.accent))
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
 }

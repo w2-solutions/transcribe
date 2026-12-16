@@ -25,7 +25,7 @@ extension AX {
         /// Dictation words' "Syncs with iCloud" / "On this Mac".
         static let dictationWordsWhere = "settings.dictation.where"
 
-        /// Settings → Claude's spaces (`spaces.md` "Let Claude read").
+        /// Settings → Claude's spaces (`spaces.md` "Let Claude read") and its "How allowing works" link.
         enum Claude {
             /// "Let Claude read recordings in no space" (`AppSettings.claudeReadsNoSpace`).
             static let noSpace = "settings.claude.noSpace"
@@ -33,6 +33,9 @@ extension AX {
             static let unreadSpaces = "settings.claude.unreadSpaces"
             /// The i-th name in that line (opens the space's page).
             static func unreadSpace(_ i: Int) -> String { "settings.claude.unreadSpace.\(i)" }
+            /// "How allowing works" (board S-Mac-Claude): shows `AX.Claude.allowNote` under it; value "collapsed" or
+            /// "expanded".
+            static let howAllowing = "settings.claude.howAllowing"
         }
     }
 }
