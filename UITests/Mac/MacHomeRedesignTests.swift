@@ -59,6 +59,22 @@ final class MacHomeRedesignTests: FlowTestCase {
         Wait.value(app.element(AX.Home.row(1)), equals: "shared")
     }
 
+    /// A row dragged onto a space's name in the switcher is filed there by hand (tranche 3c): "Physio appointment"
+    /// (Personal) dropped on Work then leads Work's own timeline.
+    @MainActor func testDraggingARowOntoASpaceFilesItThere() {
+        let app = launch()
+        Wait.label(app.element(AX.Home.rowTitle(0)), equals: "Physio appointment")
+        let work = app.waitFor(AX.Spaces.switcherItem("work"))
+        app.waitFor(AX.Home.row(0)).press(forDuration: 0.6, thenDragTo: work)
+        work.click()
+        Wait.label(app.element(AX.Home.rowTitle(0)), equals: "Physio appointment")
+        Wait.value(app.element(AX.Home.section(0)), equals: "Today")
+        app.waitFor(AX.Spaces.switcherItem("personal")).click()
+        Wait.check(app.element(AX.Home.rowTitle(0)), "Filed in Work, so no longer in Personal") {
+            !$0.exists || $0.textValue != "Physio appointment"
+        }
+    }
+
     /// Group by Week regroups the timeline under "This week"; the choice stays on the first heading.
     @MainActor func testGroupByWeekRegroupsTheTimeline() {
         let app = launch()

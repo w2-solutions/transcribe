@@ -156,4 +156,13 @@ struct MacHomeModelTests {
     @Test func panesHaveTheirTitles() {
         #expect(MacHomePane.allCases.map(\.title) == ["Recordings", "People"])
     }
+
+    // MARK: Dropping rows on a space
+
+    @Test func aDropFilesEachKnownRecordingOnceInOrder() {
+        let a = UUID(), b = UUID(), gone = UUID()
+        #expect(MacHomeModel.dropped([b, gone, a, b], known: [a, b]) == [b, a])
+        #expect(MacHomeModel.dropped([gone], known: [a]).isEmpty)
+        #expect(MacHomeModel.dropped([], known: [a]).isEmpty)
+    }
 }

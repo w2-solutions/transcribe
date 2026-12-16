@@ -13,7 +13,8 @@ import UniformTypeIdentifiers
 /// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), grouped
 /// by Day, Week, Month or Year. A click on a row selects it and the pane on the right shows it. It keeps the old list's
 /// keys: ↑ and ↓ move the selection (a recording still being captured is passed over), ⌫ asks to delete it, and audio
-/// files dropped on the column are imported.
+/// files dropped on the column are imported. A row dropped on a space's name in the switcher is filed in that space by
+/// hand.
 struct MacTimelineColumn: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -130,7 +131,10 @@ struct MacTimelineColumn: View {
         let hasSpaces = folders.contains { $0.isSpace }
         return HStack(spacing: 8) {
             if hasSpaces {
-                SpaceSwitcherView(showsNewButton: true, onNew: { home.newSpaceRequested = true })
+                SpaceSwitcherView(showsNewButton: true, onNew: { home.newSpaceRequested = true },
+                                  itemDrop: SpaceSwitcher.ItemDrop(for: RecordingDragItem.self) { space, dropped in
+                                      file(dropped.map(\.id), into: space.id)
+                                  })
             } else {
                 Spacer(minLength: 0)
             }
@@ -140,6 +144,15 @@ struct MacTimelineColumn: View {
         .padding(.trailing, 12)
         .padding(.top, 4)
         .padding(.bottom, 8)
+    }
+
+    /// Rows dropped on a space's name in the switcher are filed there by hand (`setSpace(_:for:byHand: true)`, as Move
+    /// to Space ▸), each once; ids no longer in the library are passed over.
+    private func file(_ ids: [UUID], into spaceID: UUID) -> Bool {
+        let known = Set(recordings.map(\.id))
+        let filed = MacHomeModel.dropped(ids, known: known)
+        for id in filed { actions.move(id, to: spaceID, env: env) }
+        return !filed.isEmpty
     }
 
     private var moreMenu: some View {
@@ -203,9 +216,13 @@ struct MacTimelineColumn: View {
         let own = ownMatched.map { MacHomeModel.recording($0, tagsByID: tagsByID, profileNames: profileNames) }
         let shared = query.sharedResults(sharedCopies(searching: !query.library.normalisedSearch.isEmpty),
                                          environment: environment)
+        let senderSlots = shared.isEmpty ? [:] : Self.senderSlots(env.sharedWithMe?.sections() ?? [],
+                                                                  people: env.sync?.sharing?.people() ?? [],
+                                                                  profiles: profiles)
         let sections = MacHomeModel.sections(own: own, shared: shared, query: query, selectedSpace: selectedSpace,
                                              grouping: env.settings.timelineGrouping, spaceNames: spaceNames,
-                                             now: env.clock.now, calendar: TimelineModel.calendar(), locale: .current)
+                                             now: env.clock.now, calendar: TimelineModel.calendar(), locale: .current,
+                                             senderSlots: senderSlots)
         let rowCount = sections.reduce(0) { $0 + $1.count }
         let people = SearchTabModel.people(profiles, environment: environment).map(\.person)
         let chips = query.chips(spaces: spaces, people: people,
@@ -216,6 +233,25 @@ struct MacTimelineColumn: View {
         let capturing = Set(ownMatched.filter { $0.stage == .capturing }.map { MacHomeSelectable.recording($0.id) })
         return Content(sections: sections, empty: empty, order: MacHomeModel.order(sections), capturing: capturing,
                        recordingsByID: byID, tagsByID: tagsByID, spaces: spaces)
+    }
+
+    /// Each sender's colour by owner key: the voice of the person shared with under the sender's name, else a saved
+    /// voice with that name (`TimelineSenderColours`); a sender with neither keeps slot 1.
+    private static func senderSlots(_ sections: [SharedSection], people: [SharePerson],
+                                    profiles: [VoiceProfile]) -> [String: Int] {
+        let senders: [TimelineSenderColours.Sender] = sections.map {
+            TimelineSenderColours.Sender(ownerKey: $0.ownerKey, name: $0.name)
+        }
+        var linked: [TimelineSenderColours.LinkedPerson] = []
+        for person in people {
+            if let voiceID = person.linkedVoiceProfileID {
+                linked.append(TimelineSenderColours.LinkedPerson(label: person.label, voiceID: voiceID))
+            }
+        }
+        let voices: [TimelineSenderColours.Voice] = profiles.map {
+            TimelineSenderColours.Voice(id: $0.id, name: $0.name, colourSlot: $0.colourSlot)
+        }
+        return TimelineSenderColours.slots(senders: senders, people: linked, voices: voices)
     }
 
     /// The shared copies: with words typed, the cached copies with their transcripts (so the words find them); else the

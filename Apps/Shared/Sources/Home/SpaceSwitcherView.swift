@@ -21,13 +21,16 @@ struct SpaceSwitcherView: View {
 
     private let showsNewButton: Bool
     private let onNew: (() -> Void)?
+    private let itemDrop: SpaceSwitcher.ItemDrop?
 
     /// - Parameters:
     ///   - showsNewButton: the trailing "+" (Recordings only).
     ///   - onNew: what "+" does; nil (the default) opens New Space here and selects the space it makes.
-    init(showsNewButton: Bool = false, onNew: (() -> Void)? = nil) {
+    ///   - itemDrop: what a space's name accepts when dropped on (the Mac home: a recording row, filed there by hand).
+    init(showsNewButton: Bool = false, onNew: (() -> Void)? = nil, itemDrop: SpaceSwitcher.ItemDrop? = nil) {
         self.showsNewButton = showsNewButton
         self.onNew = onNew
+        self.itemDrop = itemDrop
     }
 
     var body: some View {
@@ -65,7 +68,8 @@ struct SpaceSwitcherView: View {
                       allID: AX.Spaces.switcherAll,
                       itemID: { AX.Spaces.switcherItem(AX.slug($0.name)) },
                       newID: AX.Spaces.switcherNew,
-                      itemMenu: { item in menu(for: item) })
+                      itemMenu: { item in menu(for: item) },
+                      itemDrop: itemDrop)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.Spaces.switcher)
     }

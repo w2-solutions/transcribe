@@ -183,3 +183,14 @@ public enum MacHomeModel {
                                  tagIDs: tagIDs, askCandidates: candidates)
     }
 }
+
+// MARK: Dropping rows on a space (tranche 3c)
+
+public extension MacHomeModel {
+    /// The recordings a drop on a space's name files there (`home-timeline-built.md` "Mac home"): the dropped ids that
+    /// are still in the library, each once, in the order dropped.
+    static func dropped(_ ids: [UUID], known: Set<UUID>) -> [UUID] {
+        var seen: Set<UUID> = []
+        return ids.filter { known.contains($0) && seen.insert($0).inserted }
+    }
+}

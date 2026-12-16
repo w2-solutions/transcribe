@@ -1,3 +1,4 @@
+import CoreTransferable
 import SwiftUI
 
 /// The space switcher (redesign of 2026-12-16, `spaces.md` "The space switcher"; boards Main, A2-Mac, P-iPhone-People,
@@ -34,6 +35,22 @@ public struct SpaceSwitcher: View {
         }
     }
 
+    /// What a space's name accepts when something is dropped on it (the Mac home: a recording row, filed into that
+    /// space by hand). The name is highlighted while a drag is over it. All and "+" accept nothing.
+    @MainActor public struct ItemDrop {
+        let apply: @MainActor (Item, AnyView, @escaping (Bool) -> Void) -> AnyView
+
+        /// - Parameter perform: the space dropped on and the dropped values; true when it took them.
+        public init<T: Transferable>(for type: T.Type, perform: @escaping @MainActor (Item, [T]) -> Bool) {
+            apply = { item, content, targeted in
+                AnyView(content.dropDestination(for: T.self) { values, _ in
+                    // Drops are delivered on the main thread.
+                    MainActor.assumeIsolated { perform(item, values) }
+                } isTargeted: { targeted($0) })
+            }
+        }
+    }
+
     public typealias Size = SpaceSwitcherSize
 
     let items: [Item]
@@ -48,8 +65,11 @@ public struct SpaceSwitcher: View {
     let itemID: ((Item) -> String)?
     let newID: String?
     let itemMenu: ((Item) -> [MenuItem])?
+    let itemDrop: ItemDrop?
 
     @State private var fadesTrailingEdge = false
+    /// The space a drag is over, highlighted.
+    @State private var dropTarget: UUID?
     private let a11y = DesignAccessibility()
 
     /// `selection` nil is All. `onSelect(nil)` chooses All.
@@ -59,14 +79,15 @@ public struct SpaceSwitcher: View {
     ///   - isFloating: draws the row in a Liquid Glass capsule, for a bar that floats over content.
     ///   - allID, itemID, newID: accessibility ids for All, each space and "+".
     ///   - itemMenu: the actions of a space's context menu; nil for none.
+    ///   - itemDrop: what a space's name accepts when dropped on; nil for nothing.
     public init(items: [Item], selection: UUID?, showsNewButton: Bool = false, onSelect: @escaping (UUID?) -> Void,
                 onNew: @escaping () -> Void = {}, allTitle: String = "All", size: Size = .title,
                 isFloating: Bool = false, allID: String? = nil, itemID: ((Item) -> String)? = nil,
-                newID: String? = nil, itemMenu: ((Item) -> [MenuItem])? = nil) {
+                newID: String? = nil, itemMenu: ((Item) -> [MenuItem])? = nil, itemDrop: ItemDrop? = nil) {
         self.items = items; self.selection = selection; self.showsNewButton = showsNewButton
         self.onSelect = onSelect; self.onNew = onNew; self.allTitle = allTitle; self.size = size
         self.isFloating = isFloating; self.allID = allID; self.itemID = itemID; self.newID = newID
-        self.itemMenu = itemMenu
+        self.itemMenu = itemMenu; self.itemDrop = itemDrop
     }
 
     /// The scroll target of a selection: "all" for All, else the space's id.
@@ -79,9 +100,11 @@ public struct SpaceSwitcher: View {
                     name(allTitle, isSelected: selection == nil, id: allID) { onSelect(nil) }
                         .id(Self.scrollKey(nil))
                     ForEach(items) { item in
-                        name(item.name, isSelected: selection == item.id, id: itemID?(item)) { onSelect(item.id) }
-                            .modifier(SpaceMenu(entries: itemMenu?(item) ?? []))
-                            .id(Self.scrollKey(item.id))
+                        droppable(item, name(item.name, isSelected: selection == item.id, id: itemID?(item)) {
+                            onSelect(item.id)
+                        })
+                        .modifier(SpaceMenu(entries: itemMenu?(item) ?? []))
+                        .id(Self.scrollKey(item.id))
                     }
                     if showsNewButton {
                         newButton
@@ -129,6 +152,25 @@ public struct SpaceSwitcher: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .modifier(OptionalAccessibilityID(id: id))
+    }
+
+    /// A space's name with `itemDrop` on it, in a 12 % accent fill while a drag is over it.
+    @ViewBuilder private func droppable<Content: View>(_ item: Item, _ content: Content) -> some View {
+        if let itemDrop {
+            let id = item.id
+            itemDrop.apply(item, AnyView(content), { over in
+                if over { dropTarget = id } else if dropTarget == id { dropTarget = nil }
+            })
+            .background {
+                if dropTarget == id {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(DS.Colour.accentFill)
+                        .padding(.horizontal, -6)
+                }
+            }
+        } else {
+            content
+        }
     }
 
     private var newButton: some View {
