@@ -202,7 +202,9 @@ struct NowCardContent: View {
         }
     }
 
-    /// Setting up: the headline with the percent at the right, a 4 pt bar, and "You can record now…".
+    /// Setting up: the headline with the percent at the right, a 4 pt bar, and "You can record now…". A tap opens the
+    /// setup sheet (`NowCardTarget.setupStatus`). Not a `Button`: its label would swallow the `home.nowCard.heading`
+    /// element the UI tests read, so the rows take the tap and VoiceOver's activation themselves.
     private func settingUpRows(_ main: NowCardState) -> some View {
         let fraction = Swift.min(1, Swift.max(0, main.progress ?? 0))
         return VStack(alignment: .leading, spacing: 8) {
@@ -237,8 +239,14 @@ struct NowCardContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { if let target = main.target { actions.open(target) } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([label, card.detail].compactMap { $0 }.joined(separator: ". "))
+        .accessibilityHint(hint)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { if let target = main.target { actions.open(target) } }
         .accessibilityIdentifier(AX.NowCard.heading)
     }
 

@@ -482,9 +482,11 @@ public enum TimelineModel {
                                                         "sat": 7]
 
     /// What the list says with nothing in it: "No recordings yet" (everything, or mine), "Nothing in Work yet" (a
-    /// space), "Nothing shared with you yet" (shared with me), "No recordings outside a space" (no space).
+    /// space), "Nothing shared with you yet" (shared with me), "No recordings outside a space" (no space). With the
+    /// setup card above it (`setupShown`: an empty library while the speech models get ready or failed to load) "No
+    /// recordings yet" has no message: the card already says "You can record now".
     public static func emptyState(scope: TimelineScope, whose: WhoseFilter, spaceName: String? = nil,
-                                  platform: DevicePlatform = .current) -> TimelineEmptyState {
+                                  platform: DevicePlatform = .current, setupShown: Bool = false) -> TimelineEmptyState {
         switch scope {
         case .space:
             let trimmed = spaceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -496,6 +498,7 @@ public enum TimelineModel {
             return TimelineEmptyState(title: "No recordings outside a space", message: nil)
         case .all:
             if whose == .sharedWithMe { return TimelineEmptyState(title: "Nothing shared with you yet", message: nil) }
+            if setupShown { return TimelineEmptyState(title: "No recordings yet", message: nil) }
             let verb = platform == .mac ? "Click" : "Tap"
             return TimelineEmptyState(title: "No recordings yet",
                                       message: "\(verb) the record button to start. Transcribe works on this \(platform.noun), even offline.")

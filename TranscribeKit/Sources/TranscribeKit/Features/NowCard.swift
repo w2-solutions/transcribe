@@ -108,6 +108,9 @@ public enum NowCardTarget: Equatable, Sendable {
     case macAudioExplainer
     /// Settings → Shortcuts (`MacShortcuts.showShortcutSettings()`).
     case shortcutSettings
+    /// The setup sheet: the full setup progress (`ModelsCard`), with how many recordings wait for it; it closes itself
+    /// once setup is ready.
+    case setupStatus
 }
 
 /// One "Save the last" pill of the listening card: "5 min", "15 min", "All 48".
@@ -511,13 +514,15 @@ extension NowCardState {
         }
     }
 
-    /// Where a tap on the whole card goes: the recording screen, or the always-on panel (Keep going and the grey card;
-    /// the listening card opens it from its options button instead). Setup and importing are not buttons.
+    /// Where a tap on the whole card goes: the recording screen, the always-on panel (Keep going and the grey card;
+    /// the listening card opens it from its options button instead), or the setup sheet. A failed setup (its Try Again
+    /// is the button) and importing are not buttons.
     public var target: NowCardTarget? {
         switch self {
         case .recording: .recording
         case .keepGoing, .alwaysOnPaused: .alwaysOnPanel
-        case .listening, .settingUp, .setupFailed, .importing: nil
+        case .settingUp: .setupStatus
+        case .listening, .setupFailed, .importing: nil
         }
     }
 
@@ -564,6 +569,7 @@ extension NowCardState {
         switch target {
         case .recording?: "Shows the recording"
         case .alwaysOnPanel?: "Shows always-on listening"
+        case .setupStatus?: "Shows setup's progress"
         default: nil
         }
     }

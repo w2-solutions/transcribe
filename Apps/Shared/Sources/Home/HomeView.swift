@@ -198,7 +198,7 @@ struct HomeView: View {
                     .homePlainRow()
             }
             if sections.isEmpty {
-                emptyState(place: place)
+                emptyState(place: place, setupShown: recordings.isEmpty && ModelsCard.isShown(env.models))
                     .homePlainRow()
             }
             ForEach(Array(sections.enumerated()), id: \.element.id) { s, section in
@@ -287,8 +287,9 @@ struct HomeView: View {
     }
 
     /// "No recordings yet", "Nothing in Work yet", "Nothing shared with you yet".
-    private func emptyState(place: HomePlace) -> some View {
-        let state = TimelineModel.emptyState(scope: place.scope, whose: whose, spaceName: place.spaceName)
+    private func emptyState(place: HomePlace, setupShown: Bool) -> some View {
+        let state = TimelineModel.emptyState(scope: place.scope, whose: whose, spaceName: place.spaceName,
+                                             setupShown: setupShown)
         return VStack(spacing: 8) {
             Text(state.title)
                 .scaledFont(size: 20, weight: .semibold, relativeTo: .title3)

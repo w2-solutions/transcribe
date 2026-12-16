@@ -466,6 +466,17 @@ struct TimelineModelTests {
         #expect(TimelineModel.emptyState(scope: .noSpace, whose: .all).title == "No recordings outside a space")
     }
 
+    /// Under the setup card the empty home does not repeat "You can record now": no message, the same title.
+    @Test func theEmptyStateUnderTheSetupCardHasNoMessage() {
+        #expect(TimelineModel.emptyState(scope: .all, whose: .all, platform: .iPhone, setupShown: true)
+                == TimelineEmptyState(title: "No recordings yet", message: nil))
+        #expect(TimelineModel.emptyState(scope: .all, whose: .mine, platform: .mac, setupShown: true).message == nil)
+        #expect(TimelineModel.emptyState(scope: .all, whose: .sharedWithMe, setupShown: true).title
+                == "Nothing shared with you yet")
+        #expect(TimelineModel.emptyState(scope: .space(UUID()), whose: .all, spaceName: "Work", setupShown: true).message
+                == "Recordings with Work people, or made on a device Work files, land here.")
+    }
+
     // MARK: Size
 
     @Test func aLargeLibraryGroupsInOnePass() {

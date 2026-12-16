@@ -116,7 +116,8 @@ struct NowCardTests {
         #expect(card.main?.progress == 0.6)
         #expect(card.detail == "You can record now. Recordings are processed when setup finishes.")
         #expect(card.main?.action == nil)
-        #expect(card.main?.target == nil)
+        #expect(card.main?.target == .setupStatus)
+        #expect(card.main?.accessibilityHint == "Shows setup's progress")
         #expect(card.accessibilityLabel == "Getting ready on this iPhone, 60%")
     }
 

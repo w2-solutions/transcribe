@@ -49,6 +49,8 @@ private struct LiveNowCard: View {
     @Query private var anyRecording: [Recording]
     /// The sync question's sheet (another Apple Account, many items missing), as the old Library opened it.
     @State private var syncQuestion: SyncQuestion?
+    /// The setup sheet, opened by a tap on the setting-up card, as the old Library's setup capsule opened it.
+    @State private var isShowingSetup = false
     private let presenter = NowCardPresenter.shared
 
     init() {
@@ -70,6 +72,7 @@ private struct LiveNowCard: View {
             }
         }
         .sheet(item: $syncQuestion) { SyncQuestionSheet(question: $0) }
+        .sheet(isPresented: $isShowingSetup) { NowCardSetupSheet() }
         .modifier(AlwaysOnPanelPresentation(router: router))
         .task(id: env.settings.alwaysOn) {
             // The buffer's minutes come from the disk; the panel refreshes them on its own timer, the card once.
@@ -155,6 +158,8 @@ private struct LiveNowCard: View {
             #if os(macOS)
             shortcuts.showShortcutSettings()
             #endif
+        case .setupStatus:
+            isShowingSetup = true
         }
     }
 
@@ -216,5 +221,42 @@ private struct AlwaysOnPanelPresentation: ViewModifier {
             }
             .onDisappear { presenter.alwaysOnPanelOpen = false }
         #endif
+    }
+}
+
+/// The setup sheet (`NowCardTarget.setupStatus`): the full setup card (`ModelsCard`, bare, with the once-only and
+/// keep-open notes and how many recordings wait), titled "Speech models", with Done. It closes itself 1 s after setup
+/// reaches Ready, as the old Library's did (moved here at the swap, 2026-12-16).
+private struct NowCardSetupSheet: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @Query private var recordings: [Recording]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                ModelsCard(waitingCount: ModelsCard.waitingCount(recordings), framed: false)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 20)
+            }
+            .navigationTitle("Speech models")
+            .inlineNavigationTitle()
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .sheetSizing(minWidth: 440, minHeight: 340)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.NowCard.setupSheet)
+        .task(id: env.models.isReady) {
+            guard env.models.isReady else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            dismiss()
+        }
     }
 }

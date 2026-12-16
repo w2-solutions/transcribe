@@ -2,8 +2,8 @@ import XCTest
 
 /// First launch: the models ship in the app; only the on-device setup runs (`firstRun`: fake models `missing`, a
 /// slow first prepare, 20 s at `demo` speed, short steps first: voice recognition 0.5 s, speaker separation 0.5 s,
-/// transcription 19 s). The Library showed the setup card from 1.5 s into setup until it was ready; the redesign's home
-/// (2026-12-16) shows setup only as the Now card's "Getting ready" state, and only once the library holds a recording.
+/// transcription 19 s). The home shows the full setup card from 1.5 s into setup until it is ready while the library is
+/// empty; once it holds a recording, setup is the Now card's "Getting ready" state, which opens the setup sheet.
 final class FirstRunFlowTests: FlowTestCase {
     private let headline = AX.Setup.id(AX.Setup.library, .headline)
     private let step = AX.Setup.id(AX.Setup.library, .step)
@@ -23,10 +23,8 @@ final class FirstRunFlowTests: FlowTestCase {
 
     /// Every query here costs about a second on a simulator clone, and setup lasts 20 s, so each element is read
     /// once (no separate wait before a label check) and the step 3 check, the longest stage (19 s), comes last.
-    @MainActor func testFirstLaunchShowsSetupProgress() throws {
-        try XCTSkipIf(true, "Lost in the redesign: the empty home shows no setup card (`NowCard` leaves an empty library to "
-                      + "the full setup card, which HomeView does not draw), so a first launch shows no setup progress")
-        // What the test checks once an empty home shows the full setup card again (its `library.setup.*` ids).
+    @MainActor func testFirstLaunchShowsSetupProgress() {
+        // The empty home shows the full setup card (`ModelsCard`, its `library.setup.*` ids) above "No recordings yet".
         let app = UITestApp.launch(seed: "firstRun", speed: "demo")
         Wait.label(app.waitFor(headline, timeout: 20), contains: "Getting ready on this iPhone")
         // Steps 1 and 2 last 1 s together, before the card shows; then "Setting up transcription" (no step count).
@@ -113,10 +111,8 @@ final class FirstRunFlowTests: FlowTestCase {
     }
 
     /// The setup sheet counts the recordings waiting for setup, and closes itself once setup is ready.
-    @MainActor func testSetupSheetCountsTheWaitingRecording() throws {
-        try XCTSkipIf(true, "Lost in the redesign: the setup sheet with its waiting note (“1 recording will be processed when "
-                      + "setup finishes.”) has no way in from the home: the Now card's setting-up state has no tap action")
-        // What the test checks once the Now card's setting-up state opens the setup sheet again.
+    @MainActor func testSetupSheetCountsTheWaitingRecording() {
+        // The Now card's setting-up state opens the setup sheet (`NowCardTarget.setupStatus`).
         let app = recordDuringSetup()
         app.waitFor(AX.NowCard.card).press()
         Wait.label(app.waitFor(AX.Setup.id(AX.Setup.library, .waitingNote)),
@@ -175,10 +171,7 @@ final class FirstRunFlowTests: FlowTestCase {
     /// leaves during transcription (step 3, 19 s), the long stage, and comes back before it ends; the stage then
     /// ends in front, is dropped, and setup carries on at once, warm ("Carrying on where it left off." shows only
     /// briefly, with the share of the bar earned so far kept), so the card may already be gone when it is checked.
-    @MainActor func testSetupCarriesOnAfterLeaving() throws {
-        try XCTSkipIf(true, "Lost in the redesign: the empty home shows no setup card, so a first launch shows neither the "
-                      + "setup step nor “Carrying on where it left off.”")
-        // What the test checks once an empty home shows the full setup card again (its `library.setup.*` ids).
+    @MainActor func testSetupCarriesOnAfterLeaving() {
         let app = UITestApp.launch(seed: "firstRun", speed: "demo")
         Wait.label(app.waitFor(step, timeout: 20), contains: "Setting up transcription")
         XCUIDevice.shared.press(.home)
