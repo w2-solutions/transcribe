@@ -528,13 +528,13 @@ struct PersonView: View {
         .frame(minHeight: rowHeight)
     }
 
-    @ViewBuilder
     /// A group's name without its count ("Close · 3" → "Close"), for its buttons' spoken labels.
     private static func groupName(_ header: PersonSamples.Header) -> String {
         let suffix = " · \(header.sampleIndexes.count)"
         return header.title.hasSuffix(suffix) ? String(header.title.dropLast(suffix.count)) : header.title
     }
 
+    @ViewBuilder
     private func headerTitle(_ header: PersonSamples.Header, firstKey: String?) -> some View {
         let text = VStack(alignment: .leading, spacing: 2) {
             Text(header.title)

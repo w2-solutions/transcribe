@@ -118,7 +118,7 @@ struct TabShell: View {
     /// No bar over a pushed transcript (its own bar and player sit at the bottom), nor while the keyboard is up.
     private var showsBar: Bool {
         if keyboardShown { return false }
-        switch router.path.last {
+        return switch router.path.last {
         case .transcript?, .sharedRecording?: false
         default: true
         }
