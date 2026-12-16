@@ -11,7 +11,7 @@ paths:
   - "TranscribeKit/Sources/TranscribeKit/Features/RowAsk*.swift"
   - "TranscribeKit/Sources/TranscribeKit/Features/LibraryStatusSlot.swift"
   - "TranscribeKit/Sources/TranscribeDesign/Components/NowCard*.swift"
-  - "TranscribeKit/Sources/TranscribeDesign/Components/TimelineRow*.swift"
+  - "TranscribeKit/Sources/TranscribeDesign/Components/Timeline*.swift"
   - "TranscribeKit/Sources/TranscribeDesign/Components/PeopleStack*.swift"
   - "TranscribeKit/Tests/TranscribeKitTests/*Timeline*.swift"
   - "TranscribeKit/Tests/TranscribeKitTests/*NowCard*.swift"
@@ -55,7 +55,7 @@ Top to bottom (board Main, 390 wide):
 - Each heading but the first shows its count at the right in secondary text ("3"); the first shows the Group by control instead. Headings stick while scrolling. Ids `home.section.<i>`, value the heading.
 - Empty: with no recordings at all, "No recordings yet" and "Tap the record button to start. Transcribe works on this iPhone, even offline." (`DeviceCopy` for Mac wording). Inside a space with none: "Nothing in Work yet" and "Recordings with Work people, or made on a device Work files, land here." With Whose → Shared with me and none: "Nothing shared with you yet".
 
-### A row (`TranscribeDesign/Components/TimelineRow.swift`, model `TimelineRowModel`)
+### A row (view `Home/TimelineRowView.swift` over the kit's `TimelineRail`, `TimelineCard`, `PeopleStack`, `InlineAskBar`; model `TimelineRow`; `redesign-kit.md`)
 
 - **Gutter** (58 wide, left of the card): the time ("2:24 pm", 12 pt tabular, secondary); under it the space name (11 pt semibold, secondary) when the list shows All and the recording has a space; under that a 2 pt vertical line in 10 % ink joining the rows. A shared copy shows only its time (decision 4; the board's "Personal" under "Quote for the deck" is wrong). In Week, Month and Year grouping the time becomes "Wed 2:24 pm", "16 Dec", "16 Dec" respectively.
 - **Card** (white, radius 20, padding 14/16, soft shadow):

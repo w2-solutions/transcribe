@@ -65,7 +65,7 @@ Ids (new, `AX+Transcript.swift`): `transcript.subtitle`, `transcript.space`, `tr
 
 ## Recording (R-iPhone-Recording, R-Mac-Recording; `RecordingView.swift`, `MacRecordingWindow.swift`)
 
-- **Dark always:** ground ink `#0E1116`, white text, controls on 12 to 14 % white; record red only for the dot and the live caret. Colours from `TranscribeDesign/Components/RecordingDark.swift` (tranche 1.10).
+- **Dark always:** ground ink `#0E1116`, white text, controls on 12 to 14 % white; record red only for the dot and the live caret. Colours and the live text from `TranscribeDesign/Components/RecordingDarkPalette.swift` (`RecordingDarkPalette`, `RecordingLiveText`; tranche 1.10, `redesign-kit.md`).
 - Top: "Minimise recording" (iPhone; chevron down; the home's Now card then shows the recording) or "Hide recording window" (Mac), a centre capsule with the red dot, "Recording" and the elapsed "12:04" (tabular), and "More options" (⋯: Tags…, Language ▸, Discard Recording… (red, with its existing confirmation), on the Mac also Recording Source ▸ disabled while recording).
 - Mac only, under it: "Recording the microphone and Mac audio" (or "Recording the microphone", "Recording Mac audio"), two meters "Microphone" and "Mac audio" (role meter), and the existing headphones hint "Use headphones so the other side isn’t recorded twice." and silent or stopped notes (`mac-audio.md`).
 - **Chips** (centred, 34 high): the language ("Automatic", with a globe; a menu of languages; changes the recording's language), the space ("Work": the space the device rule will give, else "No space"; a menu of spaces and "No Space"; choosing sets it by hand, `spaces.md`), and "+ Tag" (the tag picker; with tags it shows them).
