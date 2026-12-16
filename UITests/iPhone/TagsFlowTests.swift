@@ -267,13 +267,6 @@ final class TagsFlowTests: FlowTestCase {
         expectRowTags(app, row: 2, [])
     }
 
-    /// Lost in the redesign: a home row's tag is drawn (the primary tag and "+N") but is not a control, so tapping it
-    /// no longer filters the list by that tag (the old Library's row chips did, and selected the tag's chip in the
-    /// bar). Filtering by a tag is Search's tag pill now: `testATagPillInSearchFilters`.
-    @MainActor func testARowsTagChipFilters() throws {
-        throw XCTSkip("Lost in the redesign: a home row's tag chip is not a control (it no longer filters by its tag)")
-    }
-
     /// The rows read their tags; Search's tag pill shows that tag's recordings, its chip takes it off again, and a tag on
     /// no recording says so. (The old test's filtering, through Search's pills.)
     @MainActor func testATagPillInSearchFilters() {
@@ -297,18 +290,6 @@ final class TagsFlowTests: FlowTestCase {
 
         // A tag on no recording says so.
         searchByTag(app, "Personal", expect: 0)
-    }
-
-    /// Lost in the redesign: home groups by time (Day, Week, Month, Year in the ⋯ menu), never by tag, so there is no
-    /// group toggle, no section per tag and no "No tag" section; a recording under two tags has one row.
-    @MainActor func testGroupToggleShowsSectionsWithARecordingUnderTwoTags() throws {
-        throw XCTSkip("Lost in the redesign: home has no group-by-tag (sections per tag, \"No tag\", a row per tag)")
-    }
-
-    /// Lost in the redesign: with no sections per tag a recording has one row on home, so deleting it from "its second
-    /// section" cannot happen (the confirmation sits on the swiped row: `home.deleteConfirm`).
-    @MainActor func testGroupedDeleteFromTheSecondSectionAsksOnThatRow() throws {
-        throw XCTSkip("Lost in the redesign: home has no group-by-tag, so no recording has a row in two sections")
     }
 
     /// Manage tags (home's ⋯ menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
@@ -407,12 +388,23 @@ final class TagsFlowTests: FlowTestCase {
         expectRowTags(app, row: 2, ["Client X"])
     }
 
-    /// Lost in the redesign: the transcript's tag chip (and its "Show recordings tagged …") calls
-    /// `Router.showLibrary(tag:)`, which on the iPhone empties the path and sets `libraryTagRequest`, read only by the
-    /// old `LibraryView`: under the tab shell it goes back to home, unfiltered. The old test then expected the Library
-    /// filtered by the tag (its chip selected, one row, tagged Client X). Proposed: open Search with the tag's chip on.
-    @MainActor func testATranscriptTagChipShowsThatTagsRecordings() throws {
-        throw XCTSkip("Lost in the redesign: the transcript's tag chip goes back to home unfiltered (no tag filter there)")
+    /// The transcript's tag chip shows that tag's recordings: the Search tab opens with the tag as its chip and one
+    /// result, C (`Router.showLibrary(tag:)`; the old Library filtered itself by the tag).
+    @MainActor func testATranscriptTagChipShowsThatTagsRecordings() {
+        let app = launchLibrary()
+        app.portBOpenRow(2)
+        app.waitFor(AX.Transcript.addTag).press()
+        app.waitFor(AX.Tags.sheet)
+        type("Client X", in: app)
+        app.waitFor(AX.Tags.create).press()
+        Wait.until(option(app, "Client X"), "isSelected == true", timeout: 5, "Client X is applied")
+        done(app)
+
+        app.waitFor(AX.Transcript.tag(0)).press()
+        Wait.label(app.waitFor(AX.Search.chip(0), timeout: 10), equals: "Tag, Client X")
+        XCTAssertFalse(app.element(AX.Search.chip(1)).exists, "The tag alone")
+        app.assertCount(1, of: AX.Search.result)
+        Wait.value(app.element(AX.Search.result(0)), equals: "recording")
     }
 
     /// A tag name is cut at 40 characters as it is typed, so the tag made is the first 40.
@@ -496,17 +488,5 @@ final class TagsFlowTests: FlowTestCase {
         closeEmojiPicker(app)
         done(app)
         XCTAssertEqual(searchTagNames(app), ["Ideas", "Personal", "Work"])
-    }
-
-    /// Lost in the redesign: home has no sections per tag, so none collapses (the old test collapsed Work and No tag,
-    /// kept them collapsed across a transcript, flat and grouped again, and expanded them with their rows back).
-    @MainActor func testCollapseAndExpandASection() throws {
-        throw XCTSkip("Lost in the redesign: home has no tag sections to collapse")
-    }
-
-    /// Lost in the redesign: the collapsed tag sections (`library.collapsedTagSections`) are read only by the old
-    /// Library; home has no tag sections. The write stays covered by `CollapsedTagSectionsTests` (kit).
-    @MainActor func testACollapsedSectionIsRememberedAcrossALaunch() throws {
-        throw XCTSkip("Lost in the redesign: home has no tag sections, so none is remembered collapsed")
     }
 }

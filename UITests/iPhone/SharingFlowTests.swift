@@ -320,7 +320,8 @@ final class SharingFlowTests: FlowTestCase {
         Wait.until(tagOption(app, "Work").0, "isSelected == true", timeout: 5, "Cancel keeps the tag")
         app.waitFor(AX.Tags.done).press()
         app.waitForGone(AX.Tags.sheet)
-        Wait.label(app.element(AX.Home.rowStatus(1)), contains: ", tagged Ideas, Work.")
+        // B still carries Work, and is still shared (the row's summary goes on to say with whom).
+        Wait.label(app.element(AX.Home.rowStatus(1)), contains: ", tagged Ideas, Work, shared with Sam and Alex.")
 
         // The transcript's tag chip: Remove Tag asks, then takes it off.
         app.portBOpenRow(1)

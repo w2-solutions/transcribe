@@ -132,13 +132,4 @@ final class VoiceDetailFlowTests: FlowTestCase {
             self.selectedSwatches(app) == [AX.SpeakerColours.swatch(6)]
         }
     }
-
-    /// Lost in the redesign: the old transcript's speaker chip had Colour in its touch-and-hold menu, and the colour
-    /// chosen there was the person's (Karan's profile then showed it). The new header's people chips offer Rename…,
-    /// This isn't Karan, Play Karan's turns and Open Karan (`TranscriptChips.menu`), no Colour; the colour is chosen on
-    /// the person's page only (`testChooseAPersonsColour`). Old steps: open B (`library` seed), touch and hold Karan's
-    /// chip, Colour → Pink, then the chip opens Karan's profile and its Colour row has Pink selected.
-    @MainActor func testColourFromTheTranscriptChipIsThePersonsColour() throws {
-        try XCTSkipIf(true, "Lost in the redesign: the transcript's people chip has no Colour menu (TranscriptChips.menu)")
-    }
 }

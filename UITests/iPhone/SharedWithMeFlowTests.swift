@@ -113,13 +113,6 @@ final class SharedWithMeFlowTests: FlowTestCase {
         for i in 0..<5 { XCTAssertFalse(app.element(AX.Home.rowUnseen(i)).exists, "Row \(i) is seen") }
     }
 
-    /// Lost in the redesign: the list no longer names each copy's level ("Transcript", "Summary", "Audio" on Shared
-    /// with me's cards, and "Sam shared the summary only." on C's card); a home row reads its title, length and sender.
-    /// The level shows on the copy's own screen (`AX.SharedTranscript.levelNote`, covered below).
-    @MainActor func testTheListNamesEachCopysLevel() throws {
-        throw XCTSkip("Lost in the redesign: a shared copy's row no longer names its level (Transcript, Summary, Audio)")
-    }
-
     /// A tag filters to the user's own recordings: Search's Work pill finds A and B of this account's own library and
     /// none of the shared copies, which have no tags. (The old test hid the Library's entry row with a tag chosen and
     /// while searching; shared copies now show in Search's results like any recording, contracts decision 4.)
