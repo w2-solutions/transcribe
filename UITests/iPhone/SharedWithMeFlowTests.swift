@@ -504,7 +504,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     }
 
     /// A withdrawal of copies the user is not looking at (here from home) removes them quietly: no notice.
-    /// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` withdraws 8 s after the list shows a sender with copies, so the copies
+    /// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` withdraws 20 s after the list shows a sender with copies, so the copies
     /// are always there first, however slow the launch (a fixed time after launch raced the first fetch). Home sets
     /// the hook's count of senders shown (`SharingTestStates.entrySenders`).
     @MainActor func testWithdrawalOffScreenSaysNothing() {
@@ -513,7 +513,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         expectHomeRows(app, 5)
         XCTAssertEqual(rows(app, from: "Sam").count, 4)
         XCTAssertEqual(rows(app, from: "Priya").count, 1)
-        app.waitForGone(AX.Home.row(0), timeout: 40)
+        app.waitForGone(AX.Home.row(0), timeout: 60)
         XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).waitForExistence(timeout: 3),
                        "no notice for copies that were not on screen")
     }

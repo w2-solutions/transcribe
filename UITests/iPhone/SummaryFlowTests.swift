@@ -90,9 +90,13 @@ final class SummaryFlowTests: FlowTestCase {
         let line = app.waitFor(AX.Transcript.Summary.madeOn)
         Wait.label(line, equals: "Made by Apple’s model on your Mac.")
         line.press()
-        let model = app.waitFor(AX.Transcript.Summary.model(0), timeout: 5)
+        // Inside an iOS menu an item's identifier does not reach the accessibility tree (its label does; G3b).
+        let byID = app.element(AX.Transcript.Summary.model(0))
+        let model = byID.waitForExistence(timeout: 2) ? byID : app.buttons["Apple’s model"].firstMatch
+        XCTAssertTrue(model.waitForExistence(timeout: 5), "the provenance menu lists this iPhone's ready model")
         XCTAssertTrue(model.label.contains("Apple’s model"), model.label)
-        XCTAssertFalse(app.element(AX.Transcript.Summary.model(1)).exists, "Only this iPhone's ready model")
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label CONTAINS[c] 'model' AND NOT (label BEGINSWITH 'Made by')")).count, 1,
+                       "Only this iPhone's ready model")
         model.press()
         Wait.value(section, equals: "updating", timeout: 5)
         XCTAssertTrue(app.element(AX.Transcript.Summary.overview).exists, "The summary stays while it updates")

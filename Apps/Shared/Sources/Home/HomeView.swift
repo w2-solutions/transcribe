@@ -38,6 +38,8 @@ struct HomeView: View {
     @State private var isShowingAlwaysOnConsent = false
     @State private var isImporterPresented = false
     @State private var importer = HomeImport.shared
+    /// Which parts of the Now card show, so its row is laid out again when they change (`NowCardKindProbe`).
+    @State private var nowCardKind = ""
 
     private let onOpen: ((Opening) -> Void)?
     private let selectedItemID: String?
@@ -206,6 +208,8 @@ struct HomeView: View {
             }
             .frame(maxWidth: .infinity)
             .homePlainRow()
+            // A new identity when the card's parts change: the List did not grow the row when the card appeared in it.
+            .id("now." + nowCardKind)
             ForEach(Array(sections.enumerated()), id: \.element.id) { s, section in
                 Section {
                     ForEach(Array(section.rows.enumerated()), id: \.element.id) { r, row in
@@ -223,6 +227,10 @@ struct HomeView: View {
         }
         .listStyle(.plain)
         .environment(\.defaultMinListRowHeight, 0)
+        .background {
+            NowCardKindProbe(kind: $nowCardKind)
+                .environment(\.homeIsImporting, importer.isImporting)
+        }
         .modifier(HomePullToSync())
         .accessibilityIdentifier(AX.Home.timeline)
     }

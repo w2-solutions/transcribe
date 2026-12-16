@@ -65,6 +65,7 @@ private struct DiscardVoiceToastHost: ViewModifier {
     let onError: (String) -> Void
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.toastDuration) private var toastDuration
 
     func body(content: Content) -> some View {
         content
@@ -83,8 +84,10 @@ private struct DiscardVoiceToastHost: ViewModifier {
                     .frame(maxWidth: 520)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .task(id: current.id) {
+                        // 5 s (10 s under VoiceOver), or longer when a UI test holds toasts longer
+                        // (`LaunchConfig.toastHold`), as the Name sheet's discard toast does.
                         let seconds = PeopleScreen.undoSeconds * (voiceOver ? 2 : 1)
-                        try? await Task.sleep(for: .seconds(seconds))
+                        try? await Task.sleep(for: max(.seconds(seconds), toastDuration))
                         guard !Task.isCancelled else { return }
                         if undo?.id == current.id { undo = nil }
                     }

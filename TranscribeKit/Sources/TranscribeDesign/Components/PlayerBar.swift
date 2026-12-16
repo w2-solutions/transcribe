@@ -74,6 +74,8 @@ public struct PlayerBar: View {
                 Text(DisplayFormat.rate(rate))
                     .font(.system(size: Metrics.speedText, weight: .semibold))
                     .foregroundStyle(DS.Colour.ink)
+                    // Never narrower than its text: the scrubber's priority squeezed "1×" to "1" (G3b).
+                    .fixedSize()
                     .padding(.horizontal, Metrics.speedPadding)
                     .frame(height: Metrics.speedHeight)
                     .background { speedShape.fill(DS.Colour.ink.opacity(0.06)) }
