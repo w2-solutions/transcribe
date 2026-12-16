@@ -1,15 +1,23 @@
 import XCTest
 
-/// What others share with this account, on the iPhone (`sharing-ui.md` "Recipient screens"), over the fake iCloud's
-/// sharing scenarios (`TRANSCRIBE_SHARING`; never CloudKit), with an empty library of the user's own.
+/// What others share with this account, on the iPhone, over the fake iCloud's sharing scenarios (`TRANSCRIBE_SHARING`;
+/// never CloudKit), with an empty library of the user's own.
 /// - `recipient`: Sam shares A ("Planning the site visit", transcript, with Sam's summary), B (transcript, no summary),
 ///   C (summary only) and D (audio, its audio in iCloud; shown as older than C); Priya shares "Budget review"
-///   (transcript). Both accepted before. The lists are by sender name, so cards are 0 Priya's "Budget review", then
-///   Sam's 1 A, 2 B, 3 C, 4 D (newest first).
+///   (transcript). Both accepted before. `shared:<n>` counts the copies by sender name, then newest first: 0 Priya's
+///   "Budget review", then Sam's 1 A, 2 B, 3 C, 4 D.
 /// - `recipientBoth`: `recipient` with this account's own summary of B, and Sam's summary of B made after it.
 /// - `recipientInvited`: Sam's share of the same three, invited and not accepted; `TRANSCRIBE_SHARE_INVITE` leaves an
 ///   invitation waiting, as the scene delegate would (`pending` from Sam, `ownShare`, `ended`).
 /// The shared transcript's cases (M25) follow the lists'.
+///
+/// Ported by tranche 3.2b. Shared with me and the Library's entry row are gone (contracts decision 4): a shared copy is
+/// a row of home under All (value `shared`, its summary "From Sam, …") and a result in Search, and People lists who
+/// shares with this account under "Shared with you". Stop Receiving is a shared row's menu item. Home rows are found by
+/// their title or their sender, since the copies' dates interleave. Needs, from the lead (see the hand-back): a shared
+/// row's unseen dot and overview exposed (`home.row.<i>.unseen`, `home.row.<i>.preview`, as an own row's), `shared:<n>`
+/// and an accept no longer pushing the removed Shared with me, and `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` reading
+/// home's shared rows.
 final class SharedWithMeFlowTests: FlowTestCase {
     @MainActor private func launch(_ scenario: String, invite: String? = nil, route: String? = nil,
                                    seed: String = "empty", fetchFails: Bool = false,
@@ -21,87 +29,136 @@ final class SharedWithMeFlowTests: FlowTestCase {
         return UITestApp.launch(seed: seed, route: route, extraEnvironment: environment)
     }
 
-    /// The Library's entry row ("From Priya and Sam", unseen), then a section per sender by name with each copy's
-    /// title, preview and level; opening one marks it seen, while the entry stays unseen for the others.
-    @MainActor func testEntryRowAndSenderSections() {
+    /// Home's rows whose summary starts "From <sender>, ", among the first `limit`.
+    @MainActor private func rows(_ app: XCUIApplication, from sender: String, limit: Int = 12) -> [Int] {
+        (0..<limit).filter { i in
+            let status = app.element(AX.Home.rowStatus(i))
+            return status.exists && status.label.hasPrefix("From \(sender), ")
+        }
+    }
+
+    /// Waits until home shows exactly `count` rows, the last of them loaded (`home.row.<count - 1>`).
+    @MainActor private func expectHomeRows(_ app: XCUIApplication, _ count: Int, timeout: TimeInterval = 30,
+                                           file: StaticString = #filePath, line: UInt = #line) {
+        app.assertCount(count, of: AX.Home.row, timeout: timeout, file: file, line: line)
+    }
+
+    /// The People tab's "Shared with you" row `i` reads `name` with its count ("Sam, 4 recordings").
+    @MainActor private func expectSender(_ app: XCUIApplication, _ i: Int, _ name: String, _ count: String,
+                                         file: StaticString = #filePath, line: UInt = #line) {
+        let row = app.scrollTo(AX.People.sharedWithYou(i), file: file, line: line)
+        Wait.value(row, equals: name, file: file, line: line)
+        Wait.label(row, equals: "\(name), \(count)", file: file, line: line)
+    }
+
+    /// Opens home's row `i`, a shared copy, and waits for its transcript.
+    @MainActor private func openSharedRow(_ app: XCUIApplication, _ i: Int, file: StaticString = #filePath,
+                                          line: UInt = #line) {
+        app.waitFor(AX.Home.rowStatus(i), file: file, line: line).press()
+        app.waitFor(AX.SharedTranscript.title, file: file, line: line)
+    }
+
+    /// Home lists the five copies under All, each a shared row from its sender, with A's title; opening A names its
+    /// sender; People lists Priya and Sam under "Shared with you", by name, with their counts. (The old test's entry
+    /// row and sender sections.)
+    @MainActor func testSharedCopiesShowOnHomeFromTheirSenders() {
         let app = launch("recipient")
-        let entry = app.waitFor(AX.SharedWithMe.entry, timeout: 30)
-        Wait.label(entry, contains: "Shared with me")
-        Wait.label(entry, contains: "From Priya and Sam", timeout: 20)
-        Wait.value(entry, equals: "unseen")
-        entry.press()
+        app.portBWaitForHome()
+        expectHomeRows(app, 5)
+        for i in 0..<5 { Wait.value(app.element(AX.Home.row(i)), equals: "shared") }
+        XCTAssertEqual(rows(app, from: "Sam").count, 4, "Sam's four copies")
+        XCTAssertEqual(rows(app, from: "Priya").count, 1, "Priya's one copy")
+        guard let a = app.portBRow(titled: "Planning the site visit") else { return XCTFail("No row for A") }
+        guard let budget = app.portBRow(titled: "Budget review") else { return XCTFail("No row for Budget review") }
+        Wait.label(app.element(AX.Home.rowStatus(a)), contains: "From Sam, Planning the site visit")
+        Wait.label(app.element(AX.Home.rowStatus(budget)), contains: "From Priya, Budget review")
 
-        app.waitFor(AX.SharedWithMe.screen)
-        XCTAssertTrue(app.navigationBars["Shared with me"].waitForExistence(timeout: 5))
-        Wait.label(app.waitFor(AX.SharedWithMe.sender(0)), equals: "Priya")
-        Wait.label(app.waitFor(AX.SharedWithMe.sender(1)), equals: "Sam")
-        app.assertCount(5, of: AX.SharedWithMe.card)
-        Wait.label(app.element(AX.SharedWithMe.cardStatus(0)), contains: "Budget review")
-        Wait.label(app.element(AX.SharedWithMe.cardLevel(0)), equals: "Transcript")
-        let a = app.element(AX.SharedWithMe.cardStatus(1))
-        Wait.label(a, contains: "Planning the site visit")
-        Wait.label(a, contains: "Sam and Karan planned the site visit for next week.")
-        Wait.value(a, equals: "new")
-        Wait.label(app.element(AX.SharedWithMe.cardLevel(1)), equals: "Transcript")
-        Wait.label(app.element(AX.SharedWithMe.cardLevel(3)), equals: "Summary")
-        Wait.label(app.element(AX.SharedWithMe.cardStatus(3)), contains: "Sam shared the summary only.")
-        Wait.label(app.element(AX.SharedWithMe.cardLevel(4)), equals: "Audio")
-
-        // Opening A: its screen names the sender, and A is seen when the list shows again.
-        app.element(AX.SharedWithMe.card(1)).press()
-        Wait.label(app.waitFor(AX.SharedTranscript.title), equals: "Planning the site visit")
+        // Opening A: its screen names the sender; back is home.
+        openSharedRow(app, a)
+        Wait.label(app.element(AX.SharedTranscript.title), equals: "Planning the site visit")
         Wait.label(app.element(AX.SharedTranscript.from), contains: "From Sam · ")
         app.goBack()
-        Wait.value(app.waitFor(AX.SharedWithMe.cardStatus(1)), equals: "seen")
-        Wait.value(app.element(AX.SharedWithMe.cardStatus(2)), equals: "new")
-        app.goBack()
-        Wait.value(app.waitFor(AX.SharedWithMe.entry), equals: "unseen", timeout: 10)
+        app.waitFor(AX.Home.screen)
 
-        // Opening the other four too: the entry row's dot goes once every item is seen.
-        app.waitFor(AX.SharedWithMe.entry).press()
-        for i in [0, 2, 3, 4] {
-            app.waitFor(AX.SharedWithMe.card(i)).press()
-            app.waitFor(AX.SharedTranscript.title)
+        app.portBOpenPeople()
+        app.waitFor(AX.People.sharedWithYouHeading)
+        expectSender(app, 0, "Priya", "1 recording")
+        expectSender(app, 1, "Sam", "4 recordings")
+        XCTAssertFalse(app.element(AX.People.sharedWithYou(2)).exists)
+    }
+
+    /// A copy shows as unseen until it is opened, and A's row reads Sam's overview; opening A marks it seen while the
+    /// others stay unseen, and opening every copy leaves none unseen. Needs a shared row's unseen dot and overview
+    /// exposed (`home.row.<i>.unseen`, `home.row.<i>.preview`; today `TimelineRowView` hides the sender line, dot
+    /// included, and exposes the overview of own recordings only).
+    @MainActor func testSharedRowsAreUnseenUntilOpened() {
+        let app = launch("recipient")
+        app.portBWaitForHome()
+        expectHomeRows(app, 5)
+        guard let a = app.portBRow(titled: "Planning the site visit") else { return XCTFail("No row for A") }
+        for i in 0..<5 { app.waitFor(AX.Home.rowUnseen(i)) }
+        Wait.label(app.waitFor(AX.Home.rowPreview(a)),
+                   equals: "Summary: Sam and Karan planned the site visit for next week.")
+
+        openSharedRow(app, a)
+        app.goBack()
+        app.waitFor(AX.Home.screen)
+        app.waitForGone(AX.Home.rowUnseen(a))
+        for i in 0..<5 where i != a { app.waitFor(AX.Home.rowUnseen(i)) }
+
+        // Opening the other four too: none is unseen.
+        for i in 0..<5 where i != a {
+            openSharedRow(app, i)
             app.goBack()
-            Wait.value(app.waitFor(AX.SharedWithMe.cardStatus(i)), equals: "seen")
+            app.waitFor(AX.Home.screen)
+            app.waitForGone(AX.Home.rowUnseen(i))
         }
-        app.goBack()
-        Wait.value(app.waitFor(AX.SharedWithMe.entry), equals: "seen", timeout: 10)
+        for i in 0..<5 { XCTAssertFalse(app.element(AX.Home.rowUnseen(i)).exists, "Row \(i) is seen") }
     }
 
-    /// The entry row is not shown with a tag chosen or while searching (`sharing-ui.md` "Lists"), and comes back
-    /// with All. The user's own library here has tags (the `library` seed).
-    @MainActor func testEntryRowHiddenWithATagOrWhileSearching() {
+    /// Lost in the redesign: the list no longer names each copy's level ("Transcript", "Summary", "Audio" on Shared
+    /// with me's cards, and "Sam shared the summary only." on C's card); a home row reads its title, length and sender.
+    /// The level shows on the copy's own screen (`AX.SharedTranscript.levelNote`, covered below).
+    @MainActor func testTheListNamesEachCopysLevel() throws {
+        throw XCTSkip("Lost in the redesign: a shared copy's row no longer names its level (Transcript, Summary, Audio)")
+    }
+
+    /// A tag filters to the user's own recordings: Search's Work pill finds A and B of this account's own library and
+    /// none of the shared copies, which have no tags. (The old test hid the Library's entry row with a tag chosen and
+    /// while searching; shared copies now show in Search's results like any recording, contracts decision 4.)
+    @MainActor func testATagLeavesSharedCopiesOut() {
         let app = launch("recipient", seed: "library")
-        app.waitFor(AX.SharedWithMe.entry, timeout: 30)
-        app.selectTagFilter(named: "Work")
-        app.waitForGone(AX.SharedWithMe.entry)
-        app.pressFilterChip(AX.Library.filter("all"))
-        app.waitFor(AX.SharedWithMe.entry)
-        app.element(AX.Library.searchButton).press()
-        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5), "The search field should appear")
-        app.waitForGone(AX.SharedWithMe.entry)
+        app.portBWaitForHome()
+        expectHomeRows(app, 8)    // A, B and C of the user's own, and the five copies
+        app.portBOpenSearch()
+        app.portBSearchTag("Work")
+        app.assertCount(2, of: AX.Search.result)
+        for i in 0..<2 { Wait.value(app.element(AX.Search.result(i)), equals: "recording") }
     }
 
-    /// `shared:<n>` opens the n-th item counted across the lists as they show (Priya's first, then Sam's newest
-    /// first), marking it seen; an index past the end lands on Shared with me.
+    /// `shared:<n>` opens the n-th copy counted by sender name, then newest first (Priya's first, then Sam's), marking
+    /// it seen; back is home. An index past the end lands on home.
     @MainActor func testSharedItemRoute() {
         let app = launch("recipient", route: "shared:1")
         Wait.label(app.waitFor(AX.SharedTranscript.title, timeout: 30), equals: "Planning the site visit")
         Wait.label(app.element(AX.SharedTranscript.from), contains: "From Sam · ")
         app.goBack()
-        Wait.value(app.waitFor(AX.SharedWithMe.cardStatus(1)), equals: "seen")
-        Wait.value(app.element(AX.SharedWithMe.cardStatus(0)), equals: "new")
+        app.waitFor(AX.Home.screen)
+        expectHomeRows(app, 5)
+        guard let a = app.portBRow(titled: "Planning the site visit"),
+              let budget = app.portBRow(titled: "Budget review") else { return XCTFail("No rows for A and Budget review") }
+        XCTAssertFalse(app.element(AX.Home.rowUnseen(a)).exists, "A was opened, so it is seen")
+        app.waitFor(AX.Home.rowUnseen(budget))
         app.terminate()
 
         let past = launch("recipient", route: "shared:9")
-        past.waitFor(AX.SharedWithMe.screen, timeout: 30)
-        XCTAssertFalse(past.element(AX.SharedTranscript.screen).exists, "no item 9: the list, not a copy")
+        past.portBWaitForHome()
+        XCTAssertFalse(past.element(AX.SharedTranscript.screen).exists, "no item 9: home, not a copy")
     }
 
     /// Settings → Sharing → Paste Invite Link…: text with no link is refused in the sheet; Sam's link asks first
-    /// ("Accept shared recordings?" in the sheet; Return never accepts), then Accept closes the sheet, says where the
-    /// recordings are and opens Shared with me at Sam.
+    /// ("Accept shared recordings?" in the sheet; Return never accepts), then Accept closes the sheet and says where
+    /// the recordings are; Sam's three copies are then on home, and Sam under "Shared with you".
     @MainActor func testPasteInviteLink() {
         let app = launch("recipientInvited", route: "settings:sharing")
         app.waitFor(AX.Sharing.section, timeout: 20)
@@ -135,13 +192,16 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
                    contains: "Recordings from Sam appear under Shared with me.")
-        app.waitFor(AX.SharedWithMe.screen)
-        Wait.label(app.waitFor(AX.SharedWithMe.sender(0)), equals: "Sam")
-        app.assertCount(3, of: AX.SharedWithMe.card)
+
+        app.portBOpenRecordings()
+        expectHomeRows(app, 3)
+        XCTAssertEqual(rows(app, from: "Sam").count, 3, "Sam's three copies are on home")
+        app.portBOpenPeople()
+        expectSender(app, 0, "Sam", "3 recordings")
     }
 
     /// An invitation waiting at launch asks first, naming Sam; nothing is shared before Accept. Accept fetches Sam's
-    /// copies, closes the sheet, says where they are and opens Shared with me; the Library then has its entry row.
+    /// copies, closes the sheet and says where they are; home then has Sam's three copies.
     @MainActor func testAcceptSheetFromAnInvitation() {
         let app = launch("recipientInvited", invite: "pending")
         app.waitFor(AX.Sharing.acceptSheet, timeout: 30)
@@ -149,22 +209,22 @@ final class SharedWithMeFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Sharing.acceptMessage),
                    contains: "Sam invited you to see recordings they share from Transcribe.")
         Wait.label(app.element(AX.Sharing.acceptMessage), contains: "and stay until Sam stops sharing.")
-        XCTAssertFalse(app.element(AX.SharedWithMe.entry).exists, "nothing is shared before Accept")
+        XCTAssertFalse(app.element(AX.Home.row(0)).exists, "nothing is shared before Accept")
 
         app.element(AX.Sharing.acceptButton).press()
         app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
                    contains: "Recordings from Sam appear under Shared with me.")
-        app.waitFor(AX.SharedWithMe.screen)
-        Wait.label(app.waitFor(AX.SharedWithMe.sender(0)), equals: "Sam")
-        app.assertCount(3, of: AX.SharedWithMe.card)
-        app.goBack()
-        Wait.label(app.waitFor(AX.SharedWithMe.entry), contains: "From Sam")
+        app.portBOpenRecordings()
+        expectHomeRows(app, 3)
+        XCTAssertEqual(rows(app, from: "Sam").count, 3, "Sam's three copies are on home")
+        app.portBOpenPeople()
+        expectSender(app, 0, "Sam", "3 recordings")
     }
 
     /// An accept whose fetch fails (offline once, `TRANSCRIBE_SHARING_FETCH_FAILS`) still says where the recordings
-    /// will be, but stays on the Library with no sender yet (no empty Shared with me pushed); the backoff's fetch
-    /// then brings Sam's entry row (M24 review).
+    /// will be, and stays on home with no copy yet; the backoff's fetch then brings Sam's copies to home, opening
+    /// nothing by itself (M24 review).
     @MainActor func testAnAcceptWithNoSenderYetStaysOnTheLibrary() {
         let app = launch("recipientInvited", invite: "pending", fetchFails: true)
         app.waitFor(AX.Sharing.acceptSheet, timeout: 30)
@@ -172,13 +232,12 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
                    contains: "Recordings from Sam appear under Shared with me.")
-        XCTAssertFalse(app.element(AX.SharedWithMe.screen).exists, "no sender yet: the Library stays")
-        let entry = app.waitFor(AX.SharedWithMe.entry, timeout: 20)
-        Wait.label(entry, contains: "From Sam", timeout: 10)
-        XCTAssertFalse(app.element(AX.SharedWithMe.screen).exists, "the sender's arrival opens nothing by itself")
-        entry.press()
-        app.waitFor(AX.SharedWithMe.screen)
-        app.assertCount(3, of: AX.SharedWithMe.card)
+        XCTAssertTrue(app.element(AX.Home.screen).exists, "no sender yet: home stays")
+        let first = app.waitFor(AX.Home.rowStatus(0), timeout: 20)
+        Wait.label(first, contains: "From Sam, ", timeout: 10)
+        XCTAssertTrue(app.element(AX.Home.screen).exists, "the sender's arrival opens nothing by itself")
+        XCTAssertFalse(app.element(AX.SharedTranscript.screen).exists, "the sender's arrival opens nothing by itself")
+        expectHomeRows(app, 3)
     }
 
     /// The account's own share is refused up front, under "Couldn't accept" with its own words and only Done (no
@@ -193,7 +252,8 @@ final class SharedWithMeFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Sharing.acceptMessage).exists, "no invitation wording")
         app.waitFor(AX.Sharing.acceptClose).press()
         app.waitForGone(AX.Sharing.acceptSheet)
-        XCTAssertFalse(app.element(AX.SharedWithMe.entry).exists, "nothing was accepted")
+        app.portBWaitForHome()
+        XCTAssertFalse(app.element(AX.Home.row(0)).waitForExistence(timeout: 3), "nothing was accepted")
         app.terminate()
 
         let ended = launch("recipientInvited", invite: "ended")
@@ -204,17 +264,16 @@ final class SharedWithMeFlowTests: FlowTestCase {
         ended.waitFor(AX.Sharing.acceptClose)
     }
 
-    /// Stop Receiving from Sam asks with the device's own words, then Sam's section goes and the notice is the
-    /// user's own ("You stopped receiving…"), never the withdrawal wording ("Sam stopped sharing with you.").
+    /// Stop Receiving from Sam (a Sam row's menu) asks with the device's own words, then Sam's copies go and the
+    /// notice is the user's own ("You stopped receiving…"), never the withdrawal wording ("Sam stopped sharing with
+    /// you.").
     @MainActor func testStopReceivingRemovesTheSenderWithItsOwnWording() {
-        let app = launch("recipient", route: "shared")
-        app.waitFor(AX.SharedWithMe.screen, timeout: 30)
-        Wait.label(app.waitFor(AX.SharedWithMe.sender(1), timeout: 20), equals: "Sam")
-        app.assertCount(5, of: AX.SharedWithMe.card)
+        let app = launch("recipient")
+        app.portBWaitForHome()
+        expectHomeRows(app, 5)
+        guard let sam = rows(app, from: "Sam").first else { return XCTFail("No row from Sam") }
 
-        app.element(AX.SharedWithMe.senderMenu(1)).press()
-        let byID = app.element(AX.SharedWithMe.senderLeave(1))
-        (byID.waitForExistence(timeout: 3) ? byID : app.buttons["Stop Receiving…"].firstMatch).press()
+        app.portBRowMenu(sam, choose: AX.Home.RowMenu.stopReceiving, title: "Stop Receiving from Sam…")
         // An identifier query is limited to 128 characters: the dialog's text is matched by its label.
         // The question is the dialog's title, the rest its message.
         let question = "Stop receiving recordings from Sam?"
@@ -223,32 +282,31 @@ final class SharedWithMeFlowTests: FlowTestCase {
             .waitForExistence(timeout: 5), "the dialog's title names Sam")
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", detail)).firstMatch
             .waitForExistence(timeout: 5), "its message names this iPhone")
-        app.waitFor(AX.SharedWithMe.leaveConfirm).press()
+        app.waitFor(AX.Home.leaveConfirm).press()
 
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 15),
                    contains: "You stopped receiving recordings from Sam.")
         XCTAssertFalse(app.staticTexts["Sam stopped sharing with you."].exists, "the user's own leave is no withdrawal")
-        app.waitForGone(AX.SharedWithMe.sender(1))
-        Wait.label(app.element(AX.SharedWithMe.sender(0)), equals: "Priya")
-        app.assertCount(1, of: AX.SharedWithMe.card)
-        app.goBack()
-        Wait.label(app.waitFor(AX.SharedWithMe.entry), contains: "From Priya")
+        expectHomeRows(app, 1)
+        Wait.label(app.element(AX.Home.rowStatus(0)), contains: "From Priya, Budget review")
+        app.portBOpenPeople()
+        expectSender(app, 0, "Priya", "1 recording")
+        XCTAssertFalse(app.element(AX.People.sharedWithYou(1)).exists, "Sam is gone from Shared with you")
     }
 
     // MARK: The shared transcript (M25)
 
-    /// Opens card `i` of Shared with me (`shared` route) and waits for its transcript.
-    @MainActor private func open(_ app: XCUIApplication, card i: Int) {
-        app.waitFor(AX.SharedWithMe.screen, timeout: 30)
-        app.waitFor(AX.SharedWithMe.card(i), timeout: 20).press()
-        app.waitFor(AX.SharedTranscript.title)
+    /// Launches on copy `n` (`shared:<n>`: 0 Priya's "Budget review", Sam's 1 A, 2 B, 3 C, 4 D) and waits for its
+    /// transcript. (The old tests opened Shared with me's card `n`, in the same order.)
+    @MainActor private func launchOn(_ scenario: String, copy n: Int, extra: [String: String] = [:]) -> XCUIApplication {
+        let app = launch(scenario, route: "shared:\(n)", extra: extra)
+        app.waitFor(AX.SharedTranscript.title, timeout: 30)
+        return app
     }
-
     /// C is shared at the summary level and Sam has made no summary yet: the level note, "Summary pending…", and no
     /// Summarise (whatever this device can do), no turns and no Copy.
     @MainActor func testSummaryOnlyShowsPendingAndNoSummarise() {
-        let app = launch("recipient", route: "shared")
-        open(app, card: 3)
+        let app = launchOn("recipient", copy: 3)
         Wait.label(app.waitFor(AX.SharedTranscript.levelNote), equals: "Sam shared the summary only.")
         let note = app.waitFor(AX.SharedTranscript.summariseNote)
         Wait.label(note, equals: "Summary pending. It appears here when Sam's devices make it.")
@@ -269,8 +327,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     /// audio; the speaker chips are not buttons; a turn's menu copies but never changes the speaker. Sam's summary shows
     /// alone ("Summary from Sam") and Summarise is not offered (Sam made one).
     @MainActor func testSharedTranscriptIsReadOnly() {
-        let app = launch("recipient", route: "shared")
-        open(app, card: 1)
+        let app = launchOn("recipient", copy: 1)
         Wait.label(app.element(AX.SharedTranscript.title), equals: "Planning the site visit")
         Wait.label(app.waitFor(AX.SharedTranscript.summarySender),
                    equals: "Sam and Karan planned the site visit for next week.")
@@ -312,8 +369,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     /// summaries off (`TRANSCRIBE_SUMMARIES=off`: the switch does not matter); then it shows as "Your summary" and ⋯
     /// offers Summarise Again.
     @MainActor func testSummariseMakesYourOwn() {
-        let app = launch("recipient", route: "shared")
-        open(app, card: 2)
+        let app = launchOn("recipient", copy: 2)
         let note = app.waitFor(AX.SharedTranscript.summariseNote)
         Wait.label(note, equals: "Sam hasn't made a summary of this recording.")
         app.waitFor(AX.SharedTranscript.summarise).press()
@@ -328,8 +384,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     /// B in `recipientBoth`: this account's own summary first and open, Sam's later one collapsed under "Sam's
     /// summary" below it, opening on a tap; Sam's never replaces the own one.
     @MainActor func testBothSummariesShowYoursFirst() {
-        let app = launch("recipientBoth", route: "shared")
-        open(app, card: 2)
+        let app = launchOn("recipientBoth", copy: 2)
         let own = app.waitFor(AX.SharedTranscript.summaryOwn)
         Wait.label(own, equals: "My own overview of the budget talk.")
         let toggle = app.waitFor(AX.SharedTranscript.summarySenderToggle)
@@ -346,8 +401,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     /// D's audio is in iCloud and the phone is on mobile data: the banner says it downloads on Wi-Fi, Download Now
     /// takes it on any network, and the player replaces the banner.
     @MainActor func testAudioDownloadNowOnCellular() {
-        let app = launch("recipient", route: "shared", extra: ["TRANSCRIBE_NETWORK": "cellular"])
-        open(app, card: 4)
+        let app = launchOn("recipient", copy: 4, extra: ["TRANSCRIBE_NETWORK": "cellular"])
         let banner = app.waitFor(AX.Transcript.audioElsewhere)
         Wait.label(banner, contains: "Audio is in iCloud (")
         Wait.label(banner, contains: "It downloads on Wi-Fi.")
@@ -376,8 +430,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
     /// screen's pause when it closes, which leaves it "stopped"). Nothing waits on the playing state itself: the
     /// withdrawal can land within a second of it, while the test still waits for the app to settle.
     @MainActor func testWithdrawnWhileOpenPopsWithNoticeAndStopsAudio() {
-        let app = launch("recipient", route: "shared", extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "playing"])
-        open(app, card: 4)
+        let app = launchOn("recipient", copy: 4, extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "playing"])
         app.waitFor(AX.Player.playButton, timeout: 20).press()   // on Wi-Fi it downloads by itself
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30),
                    equals: "Recordings from Sam and Priya are no longer shared with you.")   // both senders, both named
@@ -385,24 +438,29 @@ final class SharedWithMeFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Player.playButton).exists, "the player went with the copy")
         Wait.value(app.element(AX.Player.state), equals: "unloaded")
         XCTAssertFalse(app.staticTexts["Sam stopped sharing with you."].exists)
-        app.waitForGone(AX.SharedWithMe.entry)
+        // Home, with no copy left (the user's own library is empty).
+        app.waitFor(AX.Home.screen)
+        app.waitForGone(AX.Home.row(0))
     }
 
     /// Sam un-shares only D while it is open and playing (`TRANSCRIBE_SHARING_WITHDRAW_ONE`): the screen closes, the
     /// root names the recording ("Sam stopped sharing “…”."), the player lets the file go, and Sam's other copies stay.
     @MainActor func testOneCopyWithdrawnWhileOpenNamesIt() {
-        let app = launch("recipient", route: "shared",
-                         extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "playing", "TRANSCRIBE_SHARING_WITHDRAW_ONE": "1"])
-        open(app, card: 4)
+        let app = launchOn("recipient", copy: 4,
+                           extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "playing", "TRANSCRIBE_SHARING_WITHDRAW_ONE": "1"])
         let title = app.element(AX.SharedTranscript.title).label
         XCTAssertFalse(title.isEmpty)
         app.waitFor(AX.Player.playButton, timeout: 20).press()   // the withdrawal follows a second after it plays
         Wait.label(app.waitFor(AX.SharedWithMe.removedToast, timeout: 30), equals: "Sam stopped sharing “\(title)”.")
         app.waitForGone(AX.SharedTranscript.screen)
         Wait.value(app.element(AX.Player.state), equals: "unloaded")
-        app.waitFor(AX.SharedWithMe.screen)
-        Wait.label(app.waitFor(AX.SharedWithMe.sender(1)), equals: "Sam")
-        app.assertCount(4, of: AX.SharedWithMe.card)
+        // Back on home: Priya's copy and Sam's other three stay.
+        app.waitFor(AX.Home.screen)
+        expectHomeRows(app, 4)
+        XCTAssertEqual(rows(app, from: "Sam").count, 3, "Sam's other copies stay")
+        XCTAssertNil(app.portBRow(titled: title, limit: 4), "D is gone from home")
+        app.portBOpenPeople()
+        expectSender(app, 1, "Sam", "3 recordings")
     }
 
     /// A open with its chat when Sam lowers it to the summary level (`TRANSCRIBE_SHARING_WITHDRAW_WHEN=chat` with
@@ -410,9 +468,8 @@ final class SharedWithMeFlowTests: FlowTestCase {
     /// transcript lines it held (the probe reads `noChat closed`), A stays on screen with Sam's summary and the level
     /// note, nothing is announced, and neither the summary nor ⋯ offers chat any more.
     @MainActor func testChatGoesWhenTheCopyIsLoweredWhileOpen() {
-        let app = launch("recipient", route: "shared",
-                         extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "chat", "TRANSCRIBE_SHARING_LOWER_ONE": "1"])
-        open(app, card: 1)
+        let app = launchOn("recipient", copy: 1,
+                           extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "chat", "TRANSCRIBE_SHARING_LOWER_ONE": "1"])
         app.waitFor(AX.Transcript.turn(0))
         app.element(AX.SharedTranscript.moreButton).press()
         app.waitFor(AX.SharedTranscript.Menu.chat).press()
@@ -431,13 +488,17 @@ final class SharedWithMeFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.SharedTranscript.Menu.chat).exists, "no chat at the summary level")
     }
 
-    /// A withdrawal of copies the user is not looking at (here from the Library) removes them quietly: no notice.
-    /// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` withdraws 8 s after the entry row shows a sender with copies, so the entry is
-    /// always there first, however slow the launch (a fixed time after launch raced the first fetch).
+    /// A withdrawal of copies the user is not looking at (here from home) removes them quietly: no notice.
+    /// `TRANSCRIBE_SHARING_WITHDRAW_WHEN=listed` withdraws 8 s after the list shows a sender with copies, so the copies
+    /// are always there first, however slow the launch (a fixed time after launch raced the first fetch). Needs the hook
+    /// to read home's shared rows: today `SharingTestStates.entrySenders` is set only by the removed entry row.
     @MainActor func testWithdrawalOffScreenSaysNothing() {
         let app = launch("recipient", extra: ["TRANSCRIBE_SHARING_WITHDRAW_WHEN": "listed"])
-        Wait.label(app.waitFor(AX.SharedWithMe.entry, timeout: 30), contains: "From Priya and Sam", timeout: 20)
-        app.waitForGone(AX.SharedWithMe.entry, timeout: 40)
+        app.portBWaitForHome()
+        expectHomeRows(app, 5)
+        XCTAssertEqual(rows(app, from: "Sam").count, 4)
+        XCTAssertEqual(rows(app, from: "Priya").count, 1)
+        app.waitForGone(AX.Home.row(0), timeout: 40)
         XCTAssertFalse(app.element(AX.SharedWithMe.removedToast).waitForExistence(timeout: 3),
                        "no notice for copies that were not on screen")
     }

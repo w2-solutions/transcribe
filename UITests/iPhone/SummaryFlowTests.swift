@@ -1,11 +1,11 @@
 import XCTest
 
-/// The transcript's Summary section (`summaries-ui.md`), with the `summaries` seed (Library order, newest first: E a
+/// The transcript's Summary section (`summaries-ui.md`), with the `summaries` seed (home's order, newest first: E a
 /// summary from a newer build, D declined, A ready with lists, B none, C a typed title and a stale summary; every
 /// summary made on the Mac) and the fake language model (`TRANSCRIBE_LLM`; by default it is available and makes
 /// "Conversation summary"). UI-test stores are in memory, so each launch starts from the seed.
 final class SummaryFlowTests: FlowTestCase {
-    /// Library indexes of the `summaries` seed (`transcript:<n>` routes, newest first).
+    /// Home's row indexes of the `summaries` seed (and `transcript:<n>` routes), newest first.
     enum Card {
         static let e = 0, d = 1, a = 2, b = 3, c = 4
     }
@@ -102,7 +102,7 @@ final class SummaryFlowTests: FlowTestCase {
     }
 
     /// A recording without a summary is summarised while its transcript is open: "Summarising…", then the summary,
-    /// whose automatic title the bar shows.
+    /// whose automatic title the headline shows.
     @MainActor func testSummarisingThenReady() {
         let app = launch(card: Card.b, llm: "slow")
         let status = app.waitFor(AX.Transcript.Summary.status, timeout: 15)
@@ -111,35 +111,35 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.value(section(app), equals: "ready", timeout: 60)
         app.waitFor(AX.Transcript.Summary.overview)
         XCTAssertFalse(app.element(AX.Transcript.Summary.status).exists, "No status once it is ready")
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle)
+        Wait.label(app.waitFor(AX.Transcript.title), equals: Self.fakeTitle)
     }
 
     /// No Summary section while the recording processes, nor during the completing hold, even with automatic summaries
-    /// off (whose line every ready recording shows): the processing panel is the one status place.
+    /// off (whose line every ready recording shows): the processing card is the one status place.
     @MainActor func testNoSectionWhileProcessing() {
         // Held at separating: no section. The recording is not ready, so its status is `.none` and nothing would show
         // wherever the section sat; this half checks the status, not the view's gate (the second half does).
         let held = UITestApp.launch(seed: "processingHeld", script: "holdAtSeparating", route: "transcript:latest",
                                     extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
         held.waitFor(AX.Transcript.screen, timeout: 20)
-        held.waitFor(AX.Processing.panel)
+        held.waitFor(AX.Processing.card)
         XCTAssertFalse(held.element(AX.Transcript.Summary.section).waitForExistence(timeout: 3),
                        "No Summary section while processing")
         held.terminate()
 
         // A new recording, with the completing hold stretched to 8 s (`TRANSCRIBE_COMPLETING_HOLD`; 0.8 s otherwise,
-        // shorter than one query on a simulator). The panel goes exactly when the hold ends, so the samples taken in
-        // the panel's last 6 s fall inside the hold (a query takes about a second, hence the margin), when the
+        // shorter than one query on a simulator). The card goes exactly when the hold ends, so the samples taken in
+        // the card's last 6 s fall inside the hold (a query takes about a second, hence the margin), when the
         // recording is ready and its status known (`off`): the section must be absent in every sample, and at least
         // one must fall in that window. Then the off line shows.
         let app = UITestApp.launch(seed: "empty", script: "newVoices",
                                    extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off", "TRANSCRIBE_COMPLETING_HOLD": "8"])
-        app.waitFor(AX.Library.recordButton, timeout: 20).press()
+        app.waitFor(AX.Home.recordKey, timeout: 20).press()
         app.waitFor(AX.Recording.screen)
-        Wait.label(app.element(AX.Recording.liveTranscript), contains: "Karan", timeout: 5)
+        Wait.label(app.element(AX.Recording.liveText), contains: "Karan", timeout: 5)
         app.element(AX.Recording.stopButton).press()
         app.waitFor(AX.Transcript.screen)
-        let panel = app.waitFor(AX.Processing.panel, timeout: 10)
+        let panel = app.waitFor(AX.Processing.card, timeout: 10)
         let section = app.element(AX.Transcript.Summary.section)
         var samples: [Date] = []
         let deadline = Date().addingTimeInterval(90)
@@ -147,10 +147,10 @@ final class SummaryFlowTests: FlowTestCase {
             let shown = section.exists
             let stillPanel = panel.exists
             guard stillPanel else { break }
-            XCTAssertFalse(shown, "No Summary section while the processing panel shows")
+            XCTAssertFalse(shown, "No Summary section while the processing card shows")
             samples.append(Date())
         }
-        XCTAssertFalse(panel.exists, "The processing panel went")
+        XCTAssertFalse(panel.exists, "The processing card went")
         let gone = Date()
         XCTAssertTrue(samples.contains { gone.timeIntervalSince($0) <= 6 },
                       "A sample fell inside the completing hold (samples: \(samples.map { gone.timeIntervalSince($0) }))")
@@ -179,19 +179,18 @@ final class SummaryFlowTests: FlowTestCase {
     /// (active 5 minutes ago) will make it soon.
     @MainActor func testSummaryArrivesFromMac() {
         let app = UITestApp.launch(seed: "empty", sync: "summaryFromMac", extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
-        app.waitFor(AX.Library.card(2), timeout: 30)
-        Wait.label(app.waitFor(AX.Library.cardStatus(1)), contains: "Trying out the transcription app")
-        app.openCard(1)
-        app.waitFor(AX.Transcript.screen)
+        app.portBWaitForHome()
+        app.waitFor(AX.Home.row(2), timeout: 30)
+        Wait.label(app.waitFor(AX.Home.rowTitle(1)), equals: "Trying out the transcription app", timeout: 30)
+        app.portBOpenRow(1)
         Wait.value(section(app), equals: "ready")
         Wait.label(app.waitFor(AX.Transcript.Summary.overview),
                    equals: "Liam checked with Karan that the transcription app works.")
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: "Trying out the transcription app")
+        Wait.label(app.waitFor(AX.Transcript.title), equals: "Trying out the transcription app")
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.openCard(0)
-        app.waitFor(AX.Transcript.screen)
+        app.waitFor(AX.Home.screen)
+        app.portBOpenRow(0)
         let status = app.waitFor(AX.Transcript.Summary.status, timeout: 15)
         Wait.value(status, equals: "making")
         Wait.label(status, equals: "Apple's model on your Mac will make this summary soon.")
@@ -229,7 +228,7 @@ final class SummaryFlowTests: FlowTestCase {
         summarise.press()
         Wait.value(section(app), equals: "ready", timeout: 30)
         app.waitFor(AX.Transcript.Summary.overview)
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle)
+        Wait.label(app.waitFor(AX.Transcript.title), equals: Self.fakeTitle)
         expectMadeOnThisIPhone(app)
     }
 
@@ -242,7 +241,7 @@ final class SummaryFlowTests: FlowTestCase {
         let app = launch(card: Card.a, llm: "lingering")
         let section = self.section(app)
         Wait.value(section, equals: "ready")
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.aTitle)
+        Wait.label(app.waitFor(AX.Transcript.title), equals: Self.aTitle)
         app.waitFor(AX.Transcript.moreButton).press()
         let again = app.waitFor(AX.Transcript.Menu.summariseAgain, timeout: 5)
         Wait.label(again, equals: "Summarise again")
@@ -262,7 +261,7 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.check(app.waitFor(AX.Transcript.Summary.overview), "the overview is the new one") {
             $0.label != Self.aOverview
         }
-        Wait.value(app.waitFor(AX.Transcript.titleField), equals: Self.fakeTitle, timeout: 10)
+        Wait.label(app.waitFor(AX.Transcript.title), equals: Self.fakeTitle, timeout: 10)
         // Offered again once it has ended.
         app.waitFor(AX.Transcript.moreButton).press()
         app.waitFor(AX.Transcript.Menu.rename, timeout: 5)
@@ -297,9 +296,8 @@ final class SummaryFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.Summary.action).exists, "This iPhone can't try again")
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.openCard(Card.e)
-        app.waitFor(AX.Transcript.screen)
+        app.waitFor(AX.Home.screen)
+        app.portBOpenRow(Card.e)
         Wait.value(section(app), equals: "newer")
         Wait.label(app.waitFor(AX.Transcript.Summary.status), equals: "Update Transcribe to read this summary.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.overview).exists)
@@ -309,7 +307,7 @@ final class SummaryFlowTests: FlowTestCase {
     }
 
     /// The Copy menu's Copy summary: the toast, and the title then the summary on the clipboard (read by pasting into
-    /// the Library's search field).
+    /// the Search tab's field).
     @MainActor func testCopySummaryFromTheCopyMenu() {
         // The toast shows for 2 s, and the tap's idle wait plus the first look took 1.6 to 2 s on a simulator clone
         // (F1, 2026-12-04: the read sometimes began after the toast had gone and failed with "Failed to get matching
@@ -323,44 +321,47 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.copiedToast), equals: "Summary copied", timeout: 5)
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.waitFor(AX.Library.searchButton).press()
-        let pasted = app.pastedText(into: app.searchFields.firstMatch)
+        app.waitFor(AX.Home.screen)
+        app.portBOpenSearch()
+        let pasted = app.pastedText(into: app.element(AX.Search.bottomField))
         // A search field holds one line: the blocks run together, title first.
         XCTAssertTrue(pasted.hasPrefix(Self.aTitle), "The title comes first: \(pasted)")
         XCTAssertTrue(pasted.contains("Liam and Karan checked"), "Then the overview: \(pasted)")
     }
 
-    /// O1 (2026-12-03, at Liam's request): a Library row's line 2 is the summary's overview when a ready summary exists
-    /// (A, and C's stale one), else the transcript's start (B none, D declined, E newer: no overview element); a
-    /// keyword excerpt still wins while searching. Then, with summaries on and the `lingering` model, B's row first shows
-    /// the transcript's start and redraws with the new overview once its summary is made.
+    /// O1 (2026-12-03, at Liam's request): a home row's line 2 is the summary's overview when a ready summary exists
+    /// (A, and C's stale one), else the transcript's start (B none, D declined, E newer: no overview element); in
+    /// Search a keyword excerpt still wins. Then, with summaries on and the `lingering` model, B's row first shows the
+    /// transcript's start and redraws with the new overview once its summary is made.
     @MainActor func testLibraryRowsShowTheOverview() {
         let app = UITestApp.launch(seed: "summaries", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
-        Wait.label(app.waitFor(AX.Library.cardOverview(Card.a), timeout: 20), equals: "Summary: " + Self.aOverview)
-        Wait.label(app.waitFor(AX.Library.cardOverview(Card.c)), equals: "Summary: Liam went through last week's list.")
+        app.portBWaitForHome()
+        Wait.label(app.waitFor(AX.Home.rowPreview(Card.a), timeout: 20), equals: "Summary: " + Self.aOverview)
+        Wait.label(app.scrollTo(AX.Home.rowPreview(Card.c)), equals: "Summary: Liam went through last week's list.")
         for card in [Card.b, Card.d, Card.e] {
-            app.waitFor(AX.Library.card(card))
-            XCTAssertFalse(app.element(AX.Library.cardOverview(card)).exists, "Card \(card) shows the transcript's start")
+            app.waitFor(AX.Home.row(card))
+            XCTAssertFalse(app.element(AX.Home.rowPreview(card)).exists, "Row \(card) shows the transcript's start")
         }
 
-        app.waitFor(AX.Library.searchButton).press()
-        let field = app.searchFields.firstMatch
+        app.portBOpenSearch()
+        let field = app.element(AX.Search.bottomField)
         XCTAssertTrue(field.waitForExistence(timeout: 5), "The search field shows")
+        field.press()
         field.typeText("remembers")
-        app.assertCount(1, of: AX.Library.card)
-        Wait.label(app.waitFor(AX.Library.cardExcerpt(0)), contains: "remembers")
-        XCTAssertFalse(app.element(AX.Library.cardOverview(0)).exists, "The keyword excerpt wins over the overview")
+        app.assertCount(1, of: AX.Search.result)
+        Wait.label(app.waitFor(AX.Search.resultExcerpt(0)), contains: "remembers")
+        XCTAssertFalse(app.element(AX.Search.resultPreview(0)).exists, "The keyword excerpt wins over the overview")
         app.terminate()
 
         // Summaries on: B (no summary) is summarised by the fake model while its row is on screen, and the row redraws
         // with the new overview. `lingering` (8 s a call, and a summary takes at least two: the notes and the draft)
-        // keeps the summary from arriving before the Library first draws B, so the row starts with the transcript's
-        // start and the test covers a summary that arrives while the row shows (made here, or synced from the Mac).
+        // keeps the summary from arriving before home first draws B, so the row starts with the transcript's start and
+        // the test covers a summary that arrives while the row shows (made here, or synced from the Mac).
         let on = UITestApp.launch(seed: "summaries", extraEnvironment: ["TRANSCRIBE_LLM": "lingering"])
-        on.waitFor(AX.Library.card(Card.b), timeout: 20)
-        XCTAssertFalse(on.element(AX.Library.cardOverview(Card.b)).exists, "B's row starts without an overview")
-        Wait.label(on.waitFor(AX.Library.cardOverview(Card.b), timeout: 90), contains: "Summary: ")
-        Wait.label(on.element(AX.Library.cardOverview(Card.a)), equals: "Summary: " + Self.aOverview)
+        on.portBWaitForHome()
+        on.waitFor(AX.Home.row(Card.b), timeout: 20)
+        XCTAssertFalse(on.element(AX.Home.rowPreview(Card.b)).exists, "B's row starts without an overview")
+        Wait.label(on.waitFor(AX.Home.rowPreview(Card.b), timeout: 90), contains: "Summary: ")
+        Wait.label(on.element(AX.Home.rowPreview(Card.a)), equals: "Summary: " + Self.aOverview)
     }
 }
