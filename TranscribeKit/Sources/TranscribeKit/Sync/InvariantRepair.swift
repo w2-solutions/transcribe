@@ -25,19 +25,36 @@ enum InvariantRepair {
             result.changed = true
         }
 
-        // 2. Folders (tags) whose names match case-insensitively merge into the oldest. Every recording's tag list
-        //    swaps the loser for the survivor, and its primary tag follows (`LibraryStore.retag`, which a rename onto a
-        //    taken name uses too), so lists written on any device reach the same result.
+        // 2. Folders (tags) of the same kind whose names match case-insensitively merge into the oldest. Every
+        //    recording's tag list swaps the loser for the survivor, and its primary tag follows (`LibraryStore.retag`,
+        //    which a rename onto a taken name uses too), so lists written on any device reach the same result; voices'
+        //    lists and share rules move too. A space and an ordinary tag of the same name (V11, `spaces.md`) never
+        //    merge: they are different things, and merging would turn a space into a tag or the other way round.
+        //    Two spaces of the same name (made on two devices at once) merge like tags, and also: every recording in
+        //    the loser moves to the survivor (`retag` never touches `spaceID`), keeping whether it was set by hand,
+        //    and the survivor takes both spaces' rules (`mergedSpaceRules`).
         let folders = try context.fetch(FetchDescriptor<Folder>())
-        let byName = Dictionary(grouping: folders) { folderKey($0.name) }
+        let byName = Dictionary(grouping: folders) { mergeKey($0) }
+        var spaceMoves: [UUID: UUID] = [:]   // loser space id → survivor space id
         for (_, group) in byName where group.count > 1 {
             let sorted = group.sorted(by: older)
             let survivor = sorted[0]
+            if survivor.isSpace {
+                let rules = mergedSpaceRules(sorted.map(\.spaceRules))
+                if survivor.spaceRules != rules { survivor.spaceRules = rules }
+            }
             for loser in sorted.dropFirst() {
                 try store.retag(from: loser.id, to: survivor)
                 for r in Array(loser.recordings) { r.folder = survivor }
+                if survivor.isSpace { spaceMoves[loser.id] = survivor.id }
                 context.delete(loser)
                 result.changed = true
+            }
+        }
+        if !spaceMoves.isEmpty {
+            for r in try context.fetch(FetchDescriptor<Recording>()) {
+                guard let from = r.spaceID, let to = spaceMoves[from] else { continue }
+                r.setSpace(to, byHand: r.isSpaceSetByHand)
             }
         }
 
@@ -64,6 +81,19 @@ enum InvariantRepair {
 
     static func folderKey(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    /// The key folders merge by: the kind (a space never merges with an ordinary tag) and `folderKey` of the name.
+    static func mergeKey(_ folder: Folder) -> String {
+        folder.kind.rawValue + "|" + folderKey(folder.name)
+    }
+
+    /// The rules of spaces merged into one: every device either listed (`filingDeviceIDs`, unioned; `encoded()` sorts
+    /// them), and Claude reads the merged space only when it could read every one of them (a switch turned off stays
+    /// off). The same on every device, whatever the order.
+    static func mergedSpaceRules(_ rules: [SpaceRules]) -> SpaceRules {
+        SpaceRules(filingDeviceIDs: Array(Set(rules.flatMap(\.filingDeviceIDs))).sorted(),
+                   claudeCanRead: rules.allSatisfy(\.claudeCanRead))
     }
 
     static func older(_ a: VoiceProfile, _ b: VoiceProfile) -> Bool {
