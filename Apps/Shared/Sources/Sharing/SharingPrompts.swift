@@ -8,7 +8,7 @@ import TranscribeKit
 /// `.syncPrompts()`:
 /// - removals the owner's coordinator holds (`HeldRemovalsPrompt`);
 /// - an invitation waiting in `ShareInviteInbox` (`AcceptShareSheet`, once the app has launched), one that could not
-///   be read ("Couldn't accept"), and after an accept the toast "Recordings from Sam appear under Shared with me." and
+///   be read ("Couldn't accept"), and after an accept the toast "Sam's recordings now show in Recordings." and
 ///   `onAccepted` (each app goes to that sender);
 /// - shared copies that went (`Router.dropGoneShared`): their screens close; only a server signal that took a copy on
 ///   screen says why (`announceWithdrawal`, M25), and its audio stops.

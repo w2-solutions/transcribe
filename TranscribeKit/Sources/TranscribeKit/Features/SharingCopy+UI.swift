@@ -288,7 +288,8 @@ public struct SharingCopy: Sendable, Equatable {
         let who = name.flatMap { $0.isEmpty ? nil : $0 }
         let start = who.map { "\($0) invited you" } ?? "Someone invited you"
         let until = who ?? "they"
-        return "\(start) to see recordings they share from Transcribe. They appear under Shared with me on every device signed in to your Apple Account with Transcribe, and stay until \(until) \(who == nil ? "stop" : "stops") sharing."
+        let marked = who.map { "marked From \($0)" } ?? "marked with who shared them"
+        return "\(start) to see recordings they share from Transcribe. They appear in your timeline, \(marked), on every device signed in to your Apple Account, and stay until \(until) \(who == nil ? "stop" : "stops") sharing."
     }
     public static let accept = "Accept"
     public static let notNow = "Not Now"
@@ -303,7 +304,8 @@ public struct SharingCopy: Sendable, Equatable {
         case .offline: "You're offline. Try again when you're connected."
         }
     }
-    public static func accepted(_ name: String) -> String { "Recordings from \(name) appear under Shared with me." }
+    /// The toast after an accept (board SH-iPhone-Accept; "Shared with me" is a Show filter, not a place).
+    public static func accepted(_ name: String) -> String { "\(name)'s recordings now show in Recordings." }
     public static let pasteTitle = "Paste Invite Link"
     public static let inviteLinkField = "Invite link"
     /// Paste Invite Link's button: it reads the link, then "Accept shared recordings?" asks (final review).

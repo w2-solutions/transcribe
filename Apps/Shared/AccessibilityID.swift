@@ -385,7 +385,7 @@ enum AX {
         /// "Couldn't accept" with the reason ("This is your own share.").
         static let acceptError = "sharing.accept.error"
         static let acceptSpinner = "sharing.accept.spinner"
-        /// After an accept: "Recordings from Sam appear under Shared with me." (at the root).
+        /// After an accept: "Sam's recordings now show in Recordings." (at the root).
         static let acceptedToast = "sharing.accept.toast"
         /// Paste Invite Link (a sheet from Settings → Sharing).
         static let pasteSheet = "sharing.paste.sheet"

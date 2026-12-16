@@ -181,7 +181,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.element(AX.Sharing.acceptButton).press()
         app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
-                   contains: "Recordings from Sam appear under Shared with me.")
+                   contains: "Sam's recordings now show in Recordings.")
 
         app.portBOpenRecordings()
         expectHomeRows(app, 3)
@@ -204,7 +204,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.element(AX.Sharing.acceptButton).press()
         app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
-                   contains: "Recordings from Sam appear under Shared with me.")
+                   contains: "Sam's recordings now show in Recordings.")
         app.portBOpenRecordings()
         expectHomeRows(app, 3)
         XCTAssertEqual(rows(app, from: "Sam").count, 3, "Sam's three copies are on home")
@@ -221,7 +221,7 @@ final class SharedWithMeFlowTests: FlowTestCase {
         app.element(AX.Sharing.acceptButton).press()
         app.waitForGone(AX.Sharing.acceptSheet, timeout: 20)
         Wait.label(app.waitFor(AX.Sharing.acceptedToast, timeout: 10),
-                   contains: "Recordings from Sam appear under Shared with me.")
+                   contains: "Sam's recordings now show in Recordings.")
         XCTAssertTrue(app.element(AX.Home.screen).exists, "no sender yet: home stays")
         let first = app.waitFor(AX.Home.rowStatus(0), timeout: 20)
         Wait.label(first, contains: "From Sam, ", timeout: 10)
