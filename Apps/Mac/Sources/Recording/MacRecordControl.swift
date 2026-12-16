@@ -8,8 +8,15 @@ import TranscribeKit
 /// attached chevron; while recording, the live strip with its stop button takes the same place.
 ///
 /// Placed by `MacRootView` in a `safeAreaBar(edge: .bottom)` over the list column (recordings and voices), so the
-/// list's content is inset and its last row is never hidden behind it.
+/// list's content is inset and its last row is never hidden behind it. The redesign's home (board A2-Mac) places it
+/// through `MacHomeRecordDock` with `style: .capsule`.
 struct MacRecordDock: View {
+    /// `.key`: the record key with its chevron (round 2, D6; the three-column window). `.capsule`: the key and "New
+    /// Recording" with the source in one glass capsule (the redesign's home, board A2-Mac). Both turn into the live
+    /// strip while recording.
+    enum Style { case key, capsule }
+
+    var style: Style = .key
     let onRecord: () -> Void
     let onPick: (CaptureSources) -> Void
     let onImport: () -> Void
@@ -23,14 +30,37 @@ struct MacRecordDock: View {
                 MacLiveStripDock()
                     .transition(.blurReplace)
             } else {
-                MacRecordControl(onRecord: onRecord, onPick: onPick, onImport: onImport)
-                    .transition(.blurReplace)
+                switch style {
+                case .key:
+                    MacRecordControl(onRecord: onRecord, onPick: onPick, onImport: onImport)
+                        .transition(.blurReplace)
+                case .capsule:
+                    MacRecordCapsule(onRecord: onRecord, onPick: onPick, onImport: onImport)
+                        .transition(.blurReplace)
+                }
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: env.recorder.isActive)
         .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-        .padding(.bottom, 16)
+        // The capsule's home lays out the room around it (the fade, the privacy footer under it).
+        .padding(.top, style == .key ? 8 : 0)
+        .padding(.bottom, style == .key ? 16 : 0)
+    }
+}
+
+/// The record control of the redesign's home (board A2-Mac; `home-timeline.md` "Mac home"), with no arguments, for
+/// `MacHomeView`'s Recordings column: every start goes through `MacRecordingStarter` as the three-column window's
+/// does (`MacRootView.record`/`pick`), and Import Audio… asks `MacRootView` through `MacSelection.importRequested`, as
+/// File → Import Audio… does. The home puts it at the bottom over its fade, with the privacy footer under it.
+struct MacHomeRecordDock: View {
+    @Environment(MacRecordingStarter.self) private var starter
+    @Environment(MacSelection.self) private var selection
+
+    var body: some View {
+        MacRecordDock(style: .capsule,
+                      onRecord: { starter.start(origin: .recordControl) },
+                      onPick: { source in starter.record(from: source, origin: .recordControl) },
+                      onImport: { selection.importRequested = true })
     }
 }
 
@@ -48,7 +78,6 @@ struct MacRecordControl: View {
 
     @Environment(AppEnvironment.self) private var env
     @Environment(MacRecordingStarter.self) private var starter
-    @Environment(MacSelection.self) private var selection
 
     static let chevronSide: CGFloat = 28
     static let chevronGap: CGFloat = 4
@@ -105,7 +134,22 @@ struct MacRecordControl: View {
         .accessibilityIdentifier(AX.Mac.toolbarRecordMenu)
     }
 
-    @ViewBuilder private var menuContent: some View {
+    private var menuContent: some View {
+        MacRecordMenuContent(onPick: onPick, onImport: onImport)
+    }
+}
+
+/// The record control's menu, for the key's chevron and right-click and the capsule's source line: with Mac audio the
+/// sources under "Record From" (picking one remembers it, then records with it; disabled while recording), then Import
+/// Audio… and, when it can be turned on here, Always-On Listening….
+struct MacRecordMenuContent: View {
+    let onPick: (CaptureSources) -> Void
+    let onImport: () -> Void
+
+    @Environment(AppEnvironment.self) private var env
+    @Environment(MacSelection.self) private var selection
+
+    var body: some View {
         if env.macAudioAvailable {
             let current = env.settings.recordingSource
             Section(RecordingSourceCopy.recordFromTitle) {
@@ -124,6 +168,97 @@ struct MacRecordControl: View {
         if AlwaysOnMenuItem.isOffered(env) {
             Button(AlwaysOnMenuItem.title) { AlwaysOnMenuItem.choose(env: env, selection: selection) }
         }
+    }
+}
+
+/// The redesign's record control (board A2-Mac): the record key (`RecordKey`, `.compact`, 58 pt; seven bars, contracts
+/// decision 8) and, beside it, "New Recording" over this Mac's source with a chevron ("Microphone and Mac audio"), in
+/// one glass capsule (4 pt round the key, 16 pt after the words). A click on the key records with the source; the
+/// words open the record menu (`MacRecordMenuContent`: pick a source and record with it, Import Audio…, Always-On
+/// Listening…), as does a right-click on the key. Without Mac audio the words read "Microphone" with no chevron and
+/// record, as the key does; their right-click and the key's still offer Import and Always-On. Disabled while a
+/// dictation runs, as the key-and-chevron control is.
+struct MacRecordCapsule: View {
+    let onRecord: () -> Void
+    let onPick: (CaptureSources) -> Void
+    let onImport: () -> Void
+
+    @Environment(AppEnvironment.self) private var env
+    @Environment(MacRecordingStarter.self) private var starter
+
+    /// The capsule's words.
+    static let title = "New Recording"
+
+    var body: some View {
+        let source = env.recordingSource
+        let blocked = starter.isBlockedByDictation
+        let help = blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source)
+        let mode: RecordKey.Mode = starter.isStarting ? .starting : (blocked ? .disabled : .idle)
+        // The words open the menu with Mac audio ("Record From"), else they record as the key does.
+        let wordsHelp = blocked || !env.macAudioAvailable ? help : RecordingSourceCopy.recordFromTitle
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                RecordKey(mode: mode, size: .compact, levels: nil, label: "Start recording", action: onRecord)
+                    .longPressMenu { MacRecordMenuContent(onPick: onPick, onImport: onImport) }
+                    .help(help)
+                    .accessibilityValue(RecordingSourceCopy.title(source))
+                    .accessibilityIdentifier(AX.MacHome.recordControl)
+                words(source: source)
+                    .disabled(blocked)
+                    .help(wordsHelp)
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 16)
+            .padding(.vertical, 4)
+            .glassEffect(.regular, in: .capsule)
+        }
+    }
+
+    /// "New Recording" over the source: the record menu with Mac audio, else a second way to record.
+    @ViewBuilder private func words(source: CaptureSources) -> some View {
+        if env.macAudioAvailable {
+            Menu {
+                MacRecordMenuContent(onPick: onPick, onImport: onImport)
+            } label: {
+                wordsLabel(source: source, showsChevron: true)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel(Self.title)
+            .accessibilityValue(RecordingSourceCopy.title(source))
+            .accessibilityIdentifier(AX.MacHome.source)
+        } else {
+            Button(action: onRecord) {
+                wordsLabel(source: source, showsChevron: false)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .contextMenu { MacRecordMenuContent(onPick: onPick, onImport: onImport) }
+            .accessibilityLabel(Self.title)
+            .accessibilityValue(RecordingSourceCopy.title(source))
+            .accessibilityIdentifier(AX.MacHome.source)
+        }
+    }
+
+    private func wordsLabel(source: CaptureSources, showsChevron: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(Self.title)
+                .font(DS.Typo.listTitle)
+                .foregroundStyle(DS.Colour.ink)
+            HStack(spacing: 3) {
+                Text(RecordingSourceCopy.title(source))
+                if showsChevron {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                }
+            }
+            .font(DS.Typo.listMeta)
+            .foregroundStyle(DS.Colour.secondary)
+        }
+        .lineLimit(1)
+        .contentShape(Rectangle())
     }
 }
 
