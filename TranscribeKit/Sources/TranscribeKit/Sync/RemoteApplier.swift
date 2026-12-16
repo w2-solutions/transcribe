@@ -142,6 +142,11 @@ final class RemoteApplier {
                         touch(e, effects: &effects)
                         continue
                     }
+                    // And for a saved voice's (V11): a record a V10 build created has no list.
+                    if g == SyncSchema.Group.tags, case .profile(let p) = e, p.tagIDs != nil, serverHashes[g] == nil {
+                        touch(e, effects: &effects)
+                        continue
+                    }
                     applied.insert(g)
                     touch(e, effects: &effects)
                 case .union:
@@ -153,6 +158,10 @@ final class RemoteApplier {
                         // primary tag stays inside the union, since each side's primary is in its own set.
                         let theirs = (server.fields["tagIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:))
                         r.tagIDs = LibraryStore.sortedIDs(tagsBefore.tags + theirs)
+                    } else if case .profile(let p) = e {
+                        // V11: both sides' tags on the voice (the marker is not an id, so a clear adds nothing).
+                        let theirs = (server.fields["tagIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:))
+                        p.tagIDs = LibraryStore.sortedIDs((p.tagIDs ?? []) + theirs)
                     }
                 case .keepLocalJoinSource:
                     if case .speaker(let s) = e {
@@ -169,6 +178,7 @@ final class RemoteApplier {
                 reconcileTags(r, before: tagsBefore, actions: actions, server: server, serverHashes: serverHashes,
                               base: row.baseHashes, unresolved: &unresolved)
             }
+            if case .profile(let p) = e { store.noteMissingTags(of: p, unresolved: &unresolved) }
             // V10 (D29): this device's own record, kept as it is here (a row written before the fetch of a join, as at
             // a reinstall or a join again), still brings the account's copy of its choices, which the send then
             // carries back with the rest of the row. It is merged by stamps, never taken outright: outside a join the
@@ -447,13 +457,23 @@ final class RemoteApplier {
             for (field, raw) in links.sorted(by: { $0.key < $1.key }) {
                 if field == LibraryStore.missingTagsKey {
                     // V6: tag ids with no tag here. Forget the ones that arrived; drop the rest from the list once
-                    // they have been missing as long as a link may be (the write syncs like an edit).
-                    guard case .recording(let r) = e else { links.removeValue(forKey: field); continue }
-                    let missing = store.missingTagIDs(of: r)
+                    // they have been missing as long as a link may be (the write syncs like an edit). V11: a saved
+                    // voice's list the same way.
+                    let missing: [UUID]
+                    switch e {
+                    case .recording(let r): missing = store.missingTagIDs(of: r)
+                    case .profile(let p): missing = store.missingTagIDs(of: p)
+                    default: links.removeValue(forKey: field); continue
+                    }
                     if missing.isEmpty {
                         links.removeValue(forKey: field)
                     } else if clock.now.timeIntervalSince(row.updatedAt) >= Self.unresolvedLinkLifetime {
-                        store.writeTags(Set(r.tagIDs ?? []).subtracting(missing), to: r, index: (try? store.tagIndex()) ?? [:])
+                        if case .recording(let r) = e {
+                            store.writeTags(Set(r.tagIDs ?? []).subtracting(missing), to: r,
+                                            index: (try? store.tagIndex()) ?? [:])
+                        } else if case .profile(let p) = e {
+                            store.writeVoiceTags(p.tagIDSet.subtracting(missing), to: p)
+                        }
                         links.removeValue(forKey: field)
                     } else {
                         links[field] = missing.map(\.uuidString).joined(separator: ",")

@@ -4,7 +4,8 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Screen 8 (§6.8): one saved voice — samples, where it appears, merge, auto-label and forget.
+/// Screen 8 (§6.8): one saved voice — its tags (V11, `voice-tags.md`), samples, where it appears, merge, auto-label and
+/// forget.
 struct VoiceDetailView: View {
     let profileID: UUID
 
@@ -13,8 +14,11 @@ struct VoiceDetailView: View {
     @Query private var matches: [VoiceProfile]
     @Query private var allProfiles: [VoiceProfile]
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query private var tagModels: [Tag]
 
     @State private var sheet: VoiceDetailSheet?
+    /// Mac: the tag picker as a popover anchored to "Add tag" (the iPhone uses the `.tags` sheet).
+    @State private var showsTagPopover = false
     @State private var confirmForget = false
     @State private var pendingRemoval: UUID?
     @State private var labelEditor: GroupLabelEditor?
@@ -72,6 +76,7 @@ struct VoiceDetailView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header(profile)
+                tagsLine(profile)
                 samplesCard(profile, samples: samples, recordingsByID: byID)
                 appearsInCard(profile)
                 actionsCard(profile)
@@ -111,6 +116,28 @@ struct VoiceDetailView: View {
         .frame(minHeight: 100)
         .padding(.leading, 16)
         .padding(.trailing, 4)
+    }
+
+    /// The voice's tags (V11): chips, then "Add tag". Tags only sort and show voices; matching never reads them.
+    private func tagsLine(_ profile: VoiceProfile) -> some View {
+        let byID = Dictionary(tagModels.filter { !GoneModels.isGone($0) }.map { ($0.id, $0) },
+                              uniquingKeysWith: { a, _ in a })
+        return VoiceTagsLine(tags: profile.tags(resolvingIn: byID), profileID: profileID,
+                             onAddTag: {
+                                 #if os(macOS)
+                                 showsTagPopover = true
+                                 #else
+                                 sheet = .tags
+                                 #endif
+                             },
+                             onShowTag: { router.showVoices(tag: $0) },
+                             onRemoveTag: { id in
+                                 do { try env.store.removeTag(id, fromVoice: profileID) } catch {
+                                     errorText = Self.describe(error)
+                                 }
+                             },
+                             addTagPopover: $showsTagPopover)
+            .padding(.horizontal, 16)
     }
 
     private func statusLine(_ profile: VoiceProfile) -> some View {
@@ -636,6 +663,8 @@ struct VoiceDetailView: View {
                 self.sheet = nil
                 popSelf(showVoices: true)
             }
+        case .tags:
+            TagPicker(mode: .applyVoice(profileID: profileID))
         case .addSample:
             VoiceAddSampleSheet(profileID: profileID) { message in
                 self.sheet = nil
@@ -722,12 +751,15 @@ enum VoiceDetailSheet: Identifiable, Hashable {
     case edit(name: String, isMe: Bool)
     case merge
     case addSample
+    /// The tag picker for this voice (V11; iPhone, the Mac uses a popover).
+    case tags
 
     var id: String {
         switch self {
         case .edit: "edit"
         case .merge: "merge"
         case .addSample: "addSample"
+        case .tags: "tags"
         }
     }
 }

@@ -104,6 +104,21 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// Removes the tag from every listed recording in one save. Missing recordings are skipped.
     func removeTag(_ tagID: UUID, fromRecordings recordingIDs: [UUID]) throws
 
+    // MARK: Tags on voices (V11, `voice-tags.md`)
+    // The same tags recordings use. Tags never change who is recognised, suggested or auto-labelled.
+
+    /// Sets the saved voice's tags. Every id new to the voice must name a tag on this device (`StoreError.notFound`
+    /// otherwise); ids it already carries whose tag has not arrived yet are kept. An empty set is a real "no tags".
+    /// Saves only when something changed.
+    func setVoiceTags(profileID: UUID, tagIDs: Set<UUID>) throws
+    /// Adds one tag to the saved voice (nothing when it already has it); the tag must exist.
+    func addTag(_ tagID: UUID, toVoice profileID: UUID) throws
+    /// Removes one tag from the saved voice (nothing when it does not have it).
+    func removeTag(_ tagID: UUID, fromVoice profileID: UUID) throws
+    /// Finds or makes the tag named `name` (as `createTag`) and adds it to the saved voice, in one save: the picker's
+    /// "Add 'Client X'" row on a voice. Returns the tag's id.
+    @discardableResult func addTag(named name: String, emoji: String?, toVoice profileID: UUID) throws -> UUID
+
     // MARK: Speakers and voices
     func nameSpeaker(recordingID: UUID, key: SpeakerKey, as target: NameTarget, remember: Bool) throws -> NameResult
     func confirmSuggestion(recordingID: UUID, key: SpeakerKey) throws -> NameResult
@@ -197,6 +212,16 @@ public extension LibraryStoring {
     }
     func removeGroupLabel(_ ref: SampleGroupRef) throws {
         throw StoreError.notImplemented("removeGroupLabel")
+    }
+
+    /// Stores that do not keep tags on voices (test doubles) throw.
+    func setVoiceTags(profileID: UUID, tagIDs: Set<UUID>) throws { throw StoreError.notImplemented("setVoiceTags") }
+    func addTag(_ tagID: UUID, toVoice profileID: UUID) throws { throw StoreError.notImplemented("addTag(toVoice:)") }
+    func removeTag(_ tagID: UUID, fromVoice profileID: UUID) throws {
+        throw StoreError.notImplemented("removeTag(fromVoice:)")
+    }
+    @discardableResult func addTag(named name: String, emoji: String?, toVoice profileID: UUID) throws -> UUID {
+        throw StoreError.notImplemented("addTag(named:toVoice:)")
     }
 
     /// Stores that do not keep a word list (test doubles) throw.

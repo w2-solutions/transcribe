@@ -29,6 +29,7 @@ struct GoneModelObserver: ViewModifier {
             .onChange(of: tags.map(\.id)) { old, new in
                 let gone = GoneModels.removed(before: old, after: new)
                 if let id = router.libraryTagRequest, gone.contains(id) { router.libraryTagRequest = nil }
+                if let id = router.voicesTagRequest, gone.contains(id) { router.voicesTagRequest = nil }
             }
     }
 }

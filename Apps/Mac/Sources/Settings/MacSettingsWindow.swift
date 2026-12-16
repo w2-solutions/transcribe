@@ -65,12 +65,13 @@ struct MacSettingsWindow: View {
 
     // MARK: Tabs
 
-    /// Appearance, the copy rows and the copy footnote.
+    /// Appearance, tag icons, the copy rows and the copy footnote.
     @ViewBuilder private var general: some View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsSectionHeader("General").settingsSectionHeaderHidden()
             SettingsCard {
                 AppearanceSettingsRow()
+                TagIconsSettingsRow()
                 AutoCopySettingsRow()
                 FillerWordsSettingsRow()
             }

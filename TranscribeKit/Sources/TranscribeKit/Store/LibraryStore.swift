@@ -1053,6 +1053,8 @@ public final class LibraryStore: LibraryStoring {
         // After the samples: the insert can re-enrol dst on src's model, and labels follow dst's model as it is now.
         copyGroupLabels(from: src, into: dst)
         try mergeNegatives(from: src, into: dst)
+        // V11: the merged voice keeps both voices' tags.
+        if src.tagIDs != nil { changeVoiceTags(of: dst, to: dst.tagIDSet.union(src.tagIDSet)) }
         if src.isMe { dst.isMe = true }
         dst.namedAt = max(dst.namedAt, src.namedAt)
         context.delete(src)

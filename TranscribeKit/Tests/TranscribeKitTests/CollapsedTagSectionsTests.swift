@@ -54,4 +54,19 @@ struct CollapsedTagSectionsTests {
         again.setCollapsed(nil, false)
         #expect(defaults.stringArray(forKey: CollapsedTagSections.key) == [])
     }
+
+    /// V11 (`voice-tags.md`): the Voices screen's sections are kept under their own key, so collapsing Work there
+    /// leaves the Library's Work section as it was, and the other way round.
+    @Test func theVoicesSectionsAreKeptApartFromTheLibrarys() {
+        let defaults = freshDefaults()
+        let library = CollapsedTagSections(defaults: defaults)
+        let voices = CollapsedTagSections(defaults: defaults, key: CollapsedTagSections.voicesKey)
+        voices.toggle(work)
+        #expect(voices.isCollapsed(work) && !library.isCollapsed(work))
+        #expect(defaults.stringArray(forKey: CollapsedTagSections.voicesKey) == [work.uuidString])
+        #expect(defaults.stringArray(forKey: CollapsedTagSections.key) == nil)
+        library.toggle(nil)
+        #expect(!voices.isCollapsed(nil))
+        #expect(CollapsedTagSections(defaults: defaults, key: CollapsedTagSections.voicesKey).isCollapsed(work))
+    }
 }

@@ -19,6 +19,8 @@ struct MacSidebar: View {
     @Environment(\.openSettings) private var openSettings
     @Query private var tagModels: [Tag]
     @Query private var recordings: [Recording]
+    /// Saved voices, for the tag prompts' wording (V11: deleting or merging a tag reaches the voices carrying it).
+    @Query private var profiles: [VoiceProfile]
 
     /// The "+" popover (a new tag's emoji and name) is open.
     @State private var creatingTag = false
@@ -55,7 +57,8 @@ struct MacSidebar: View {
             Button(TagCopy.cancel, role: .cancel) {}
         } message: { merge in
             // A merge moves the losing tag's shares (the core keeps the higher level): said when it has any.
-            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName)
+            Text(TagCopy.mergeMessage(from: merge.fromName, into: merge.intoName,
+                                      includesVoices: profiles.contains { !GoneModels.isGone($0) && $0.hasTag(merge.id) })
                  + SharingAsks.mergeSuffix(env, loser: merge.id, into: merge.intoID,
                                            loserTitle: TagName.split(merge.fromName).title))
         }
@@ -66,7 +69,7 @@ struct MacSidebar: View {
             Button(TagCopy.cancel, role: .cancel) {}
                 .accessibilityIdentifier(AX.Mac.tagDeleteCancel)
         } message: { request in
-            Text(TagCopy.deleteMessage(count: request.count, syncOn: env.copy.syncOn)
+            Text(TagCopy.deleteMessage(count: request.count, voiceCount: request.voiceCount, syncOn: env.copy.syncOn)
                  + SharingAsks.deleteTagSuffix(env, tagID: request.id))
         }
         .shareWithSheet($shareRequest)
@@ -225,7 +228,8 @@ struct MacSidebar: View {
                 Divider()
                 Button("Delete…", role: .destructive) {
                     // The full name, emoji included, as the iPhone's tag picker words it.
-                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.name, count: count)
+                    pendingDelete = TagDeleteRequest(id: tag.id, name: tag.name, count: count,
+                                                     voiceCount: VoiceTagGrouping.counts(profiles.filter { !GoneModels.isGone($0) })[tag.id] ?? 0)
                 }
                 .accessibilityIdentifier(AX.Mac.sidebarTagDelete(i))
             }
@@ -464,10 +468,12 @@ private struct TagSidebarRow: View {
                 }
             }
         } icon: {
-            Text(tag.displayEmoji)
+            TagGlyph(tag.displayEmoji)
                 .font(.system(size: 13))
                 .accessibilityHidden(true)
         }
+            // A tag's symbol takes the title's colour (a sidebar tints icons with the accent); an emoji is unaffected.
+            .listItemTint(.monochrome)
             .lineLimit(1)
             .modifier(OnInkWhileTargeted(isTargeted: isTargeted))
             .background {
@@ -519,8 +525,9 @@ private struct NewTagForm: View {
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
                 Button { choosingEmoji = true } label: {
-                    Text(emoji)
+                    TagGlyph(emoji)
                         .font(.system(size: 18))
+                        .foregroundStyle(DS.Colour.ink)
                         .frame(width: 30, height: 28)
                         .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(DS.Colour.neutralFill))
                         .contentShape(Rectangle())
@@ -626,7 +633,10 @@ private struct TagMergeRequest: Equatable {
 private struct TagDeleteRequest: Equatable {
     let id: UUID
     let name: String
+    /// Recordings that carry it.
     let count: Int
+    /// Saved voices that carry it (V11).
+    let voiceCount: Int
 }
 
 /// A sidebar tag row as a drop target: recordings dropped on it gain the tag (redesign §3.10).

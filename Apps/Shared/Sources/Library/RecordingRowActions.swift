@@ -120,8 +120,10 @@ private struct RecordingRowMenu: ViewModifier {
         } else {
             Menu {
                 ForEach(allTags.sorted(by: Folder.displayOrder).prefix(RecordingRowMenuCopy.menuTagLimit)) { tag in
-                    Toggle(tag.title.isEmpty ? tag.displayEmoji : "\(tag.displayEmoji)  \(tag.title)", isOn: Binding(get: { recording.hasTag(tag.id) },
-                                                   set: { setTag(tag.id, on: $0) }))
+                    Toggle(isOn: Binding(get: { recording.hasTag(tag.id) }, set: { setTag(tag.id, on: $0) })) {
+                        TagMenuLabel(emoji: tag.displayEmoji, title: tag.title,
+                                     emojiLine: tag.title.isEmpty ? tag.displayEmoji : "\(tag.displayEmoji)  \(tag.title)")
+                    }
                 }
                 Divider()
                 Button(RecordingRowMenuCopy.findTag, action: onTagsPicker)

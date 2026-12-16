@@ -36,6 +36,14 @@ extension SyncSuites {
                     #expect(Set(ids).subtracting(tagIDs).isSubset(of: noted), "\(d.name) \(r.id) names a tag it does not have")
                     if let primary = r.folder?.id { #expect(ids.contains(primary), "\(d.name) \(r.id) primary outside its tags") }
                 }
+                // V11: a saved voice's list obeys the same rule (no primary).
+                for p in profiles {
+                    guard let ids = p.tagIDs else { continue }
+                    let row = d.stateRow(SyncRecordID(type: .profile, entityID: p.id))
+                    let noted = Set((row?.unresolvedLinks[LibraryStore.missingTagsKey] ?? "").split(separator: ",")
+                        .compactMap { UUID(uuidString: String($0)) })
+                    #expect(Set(ids).subtracting(tagIDs).isSubset(of: noted), "\(d.name) voice \(p.id) names a tag it does not have")
+                }
                 #expect(d.sync.status == .idle(lastSync: d.clock.date), "\(d.name) \(d.sync.status)")
             }
             if !run.undetected.isEmpty || run.devices.contains(where: { $0.pending > 0 }) {

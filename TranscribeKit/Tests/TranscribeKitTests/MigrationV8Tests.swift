@@ -88,8 +88,8 @@ struct MigrationV8Tests {
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a current (V10) store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        // The store on disk is now a current (V11) store, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -131,11 +131,13 @@ struct MigrationV8Tests {
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v7 = try V7FixtureWriter.v7VersionHashes()
-        #expect(hashes == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(hashes == (try MigrationV11Tests.v11VersionHashes()))
         // V9's sharing models are in the store too, since the upgrade goes on to the current schema (`MigrationV9Tests`,
         // `MigrationV10Tests`).
         #expect(Set(hashes.keys) == Set(v7.keys).union(["LibraryDevice", "SharePerson", "ShareRule", "ReceivedSummary"]))
-        for (entity, hash) in v7 where entity != "Recording" && entity != "SyncAccountState" {
+        // V11 then changes `VoiceProfile` (`MigrationV11Tests`); the frozen V8 schema still has V7's.
+        #expect((try Self.v8VersionHashes())["VoiceProfile"] == v7["VoiceProfile"])
+        for (entity, hash) in v7 where entity != "Recording" && entity != "SyncAccountState" && entity != "VoiceProfile" {
             #expect(hashes[entity] == hash, "\(entity)")
         }
         #expect(hashes["Recording"] != v7["Recording"] && hashes["SyncAccountState"] != v7["SyncAccountState"])

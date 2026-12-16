@@ -70,6 +70,23 @@ final class Router {
         #endif
         libraryTagRequest = tag
     }
+    /// A tag the Voices list should filter by (V11, `voice-tags.md`): a tag chip on a voice profile, or its "Show
+    /// voices tagged …". The Voices list selects that tag's chip and clears this.
+    var voicesTagRequest: UUID?
+
+    /// Shows the Voices list filtered by a tag. The iPhone goes back to the Voices screen (pushed when the profile was
+    /// opened from elsewhere, such as a transcript); on the Mac the list is beside the profile, so only the request is
+    /// set.
+    func showVoices(tag: UUID) {
+        #if os(iOS)
+        if let i = path.lastIndex(of: .voices) {
+            path.removeSubrange((i + 1)...)
+        } else {
+            path = [.voices]
+        }
+        #endif
+        voicesTagRequest = tag
+    }
     func nameSpeaker(_ ctx: NameSpeakerContext) { sheet = .nameSpeaker(ctx) }
 
     /// Recordings or voices deleted while on screen (by sync from another device, or elsewhere on this one): their

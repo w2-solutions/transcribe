@@ -283,7 +283,10 @@ struct RecordProjector {
         case .profile(let p):
             f = ["name": .string(p.name), "namedAt": .date(p.namedAt), "isMe": .bool(p.isMe), "autoLabel": .bool(p.autoLabel),
                  "colourSlot": .int(p.colourSlot), "createdAt": .date(p.createdAt),
-                 "embeddingModelKey": .string(p.embeddingModelKey)]
+                 "embeddingModelKey": .string(p.embeddingModelKey),
+                 // V11. nil (never written) hashes as missing and is never sent, so every voice from before V11 keeps
+                 // the hash map a V10 build agreed; an empty list is a real "no tags", sent as the marker.
+                 "tagIDs": p.tagIDs.map { SyncValue.tagList($0) } ?? .null]
         case .sample(let s):
             f = ["profileID": link("profileID", s.profile?.id), "vector": .bytes(s.vectorData),
                  "embeddingModelKey": .string(s.embeddingModelKey), "origin": .string(s.originRaw),

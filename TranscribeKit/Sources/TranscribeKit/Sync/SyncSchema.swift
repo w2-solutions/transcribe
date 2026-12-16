@@ -29,7 +29,8 @@ public enum SyncSchema {
     public enum Group {
         // Recording
         public static let meta = "meta", title = "title", fav = "fav", folder = "folder", result = "result"
-        /// V6: the recording's tags (`tagIDs`); `folder` (the legacy `folderID`) is kept as its primary tag.
+        /// V6: the recording's tags (`tagIDs`); `folder` (the legacy `folderID`) is kept as its primary tag. V11: a
+        /// saved voice's tags too (`voice-tags.md`).
         public static let tags = "tags"
         /// V8: the recording's summary (`summaryData`: the JSON of the summary, its title and its provenance as one
         /// value, so one device's title never pairs with another's summary).
@@ -73,7 +74,10 @@ public enum SyncSchema {
              Group.auto: ["autoLabel"],
              Group.colour: ["colourSlot"],
              Group.meta: ["createdAt"],
-             Group.model: ["embeddingModelKey"]]
+             Group.model: ["embeddingModelKey"],
+             // V11 (2026-12-11, `voice-tags.md`): the voice's tags, a group of their own as a recording's are, so
+             // tagging merges apart from everything an older build writes.
+             Group.tags: ["tagIDs"]]
         case .sample:
             [Group.body: ["profileID", "vector", "embeddingModelKey", "origin", "addedAt", "speechSeconds",
                           "sourceRecordingID", "sourceSpeakerID", "clipStart", "clipEnd", "quote", "captureChannel",
@@ -116,7 +120,7 @@ public enum SyncSchema {
         }
     }
 
-    /// The recording's `tagIDs` after its last tag was removed: one element that is not an id. A missing field means
+    /// A recording's or a saved voice's (V11) `tagIDs` after its last tag was removed: one element that is not an id. A missing field means
     /// unknown (a record an older build wrote, or a device that never wrote the recording's tags), so a clear has to
     /// be a value of its own to reach the other devices, and it must never look like "missing" (an empty list reads
     /// as missing: CloudKit stores none, and the codec decodes an absent list as empty). Readers drop it with every
@@ -129,6 +133,7 @@ public enum SyncSchema {
         case .recording: ["tagIDs", "summary"]   // V6 (2026-11-30), V8 (2026-12-03)
         case .speaker: ["captureSource"]   // V5 (2026-11-26)
         case .device: ["models", "choices"]   // V10 (2026-12-10)
+        case .profile: ["tagIDs"]   // V11 (2026-12-11)
         default: []
         }
     }
@@ -307,7 +312,7 @@ extension SyncValue {
     /// A set of ids, sorted so that order never counts as a change.
     static func uuids(_ ids: [UUID]) -> SyncValue { .strings(Array(Set(ids.map(\.uuidString))).sorted()) }
     /// A recording's written tag list: its primary tag first (when it is in the list), then the others sorted, or
-    /// `SyncSchema.noTagsMarker` when it has none.
+    /// `SyncSchema.noTagsMarker` when it has none. A saved voice's list (V11) has no primary: sorted, or the marker.
     ///
     /// The primary is in the list's value so that a V6 device that changes only the primary (the same set, another
     /// folder: a legacy "Move to folder" whose result matches another device's) also changes the `tags` group. Then

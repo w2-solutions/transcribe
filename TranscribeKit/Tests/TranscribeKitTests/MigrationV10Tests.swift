@@ -11,7 +11,9 @@ import TranscribeCore
 /// account that copy belongs to (`model-providers.md` §2.4). Nothing may be lost, the sharing models, summaries,
 /// device rows and catch-up markers included, the sync state must come through byte for byte so the upgrade sends
 /// nothing, the new fields start empty with `"devices.v10"` not done, and the one-time pre-V10 backup is taken exactly
-/// once. Older libraries reach V10 through `MigrationTests` and `MigrationV3Tests` to `MigrationV9Tests`.
+/// once. Older libraries reach V10 through `MigrationTests` and `MigrationV3Tests` to `MigrationV9Tests`. Since V11 this
+/// is the frozen V9 → V10 step: the store goes on to the current schema, whose own checks (the marker, the backup, a
+/// fresh install) are in `MigrationV11Tests`.
 @Suite("Store migration to V10")
 @MainActor
 struct MigrationV10Tests {
@@ -31,7 +33,7 @@ struct MigrationV10Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The current schema's entity hashes.
+    /// The frozen V10 schema's entity hashes (the current schema's are `MigrationV11Tests.v11VersionHashes()`).
     static func v10VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV10.self))
     }
@@ -54,7 +56,7 @@ struct MigrationV10Tests {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             let context = container.mainContext
 
-            // Every manifest row round-trips through the current (V10) types: sharing, summaries, devices and
+            // Every manifest row round-trips through the current types: sharing, summaries, devices and
             // catch-ups too.
             let readBack = try Self.manifest(context)
             #expect(readBack == expected)
@@ -72,7 +74,7 @@ struct MigrationV10Tests {
             #expect(account.accountHash == V9FixtureWriter.accountHash)
             #expect(account.catchUpsDone == V9FixtureWriter.catchUpsDone)
             #expect(account.catchUpsDone?.contains(SyncCoordinator.CatchUp.devicesV10) == false)
-            #expect(SyncCoordinator.catchUps.last == SyncCoordinator.CatchUp.devicesV10)
+            #expect(SyncCoordinator.catchUps.contains(SyncCoordinator.CatchUp.devicesV10))
 
             // The sharing models read through the current store API.
             let store = store(context, root: root)
@@ -84,8 +86,8 @@ struct MigrationV10Tests {
             #expect(try store.stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a V10 store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v10VersionHashes()))
+        // The store on disk is now a current (V11) store, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -125,17 +127,19 @@ struct MigrationV10Tests {
     }
 
     /// The frozen V9 schema against V10: `LibraryDevice` gains three optional fields and is the only entity that
-    /// changes; no entity is added.
+    /// changes; no entity is added (V11 then changes `VoiceProfile` only, `MigrationV11Tests`).
     @Test func v10AddsTheDeviceModelFields() throws {
         let (root, storeURL, _) = try copyV9Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v9 = try V9FixtureWriter.v9VersionHashes()
-        #expect(hashes == (try Self.v10VersionHashes()))
-        #expect(Set(hashes.keys) == Set(v9.keys))
-        for (entity, hash) in v9 where entity != "LibraryDevice" { #expect(hashes[entity] == hash, "\(entity)") }
-        #expect(hashes["LibraryDevice"] != v9["LibraryDevice"])
+        let v10 = try Self.v10VersionHashes()
+        #expect(hashes == (try MigrationV11Tests.v11VersionHashes()))
+        #expect(Set(hashes.keys) == Set(v9.keys) && Set(v10.keys) == Set(v9.keys))
+        for (entity, hash) in v9 where entity != "LibraryDevice" { #expect(v10[entity] == hash, "\(entity)") }
+        #expect(v10["LibraryDevice"] != v9["LibraryDevice"])
+        for (entity, hash) in v10 where entity != "VoiceProfile" { #expect(hashes[entity] == hash, "\(entity)") }
 
         let fields = { (schema: Schema, entity: String) in
             Dictionary(uniqueKeysWithValues: (schema.entitiesByName[entity]?.attributes ?? []).map { ($0.name, $0.isOptional) })
@@ -147,69 +151,6 @@ struct MigrationV10Tests {
         let device = try #require(Schema(versionedSchema: TranscribeSchemaV10.self).entitiesByName["LibraryDevice"])
         #expect(device.attributes.first { $0.name == "id" }?.isUnique == true)
         #expect(device.relationships.isEmpty)
-    }
-
-    // MARK: Backup and marker
-
-    @Test func backupOnceAndMarkerV10() throws {
-        let (root, storeURL, _) = try copyV9Fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fm = FileManager.default
-        let fixtureBytes = try Data(contentsOf: try V9FixtureWriter.fixtureDirectory.appendingPathComponent("Library.store"))
-        // A device that ran V2 to V9 has their markers and backups next to the store: all must stay untouched.
-        let leftAlone: [(String, Data)] = [
-            ("Library.schema-v2", Data("2.0.0\n".utf8)), ("Library.pre-v2-backup.store", Data("old v1 backup".utf8)),
-            ("Library.schema-v3", Data("3.0.0\n".utf8)), ("Library.pre-v3-backup.store", Data("old v2 backup".utf8)),
-            ("Library.schema-v4", Data("4.0.0\n".utf8)), ("Library.pre-v4-backup.store", Data("old v3 backup".utf8)),
-            ("Library.schema-v5", Data("5.0.0\n".utf8)), ("Library.pre-v5-backup.store", Data("old v4 backup".utf8)),
-            ("Library.schema-v6", Data("6.0.0\n".utf8)), ("Library.pre-v6-backup.store", Data("old v5 backup".utf8)),
-            ("Library.schema-v7", Data("7.0.0\n".utf8)), ("Library.pre-v7-backup.store", Data("old v6 backup".utf8)),
-            ("Library.schema-v8", Data("8.0.0\n".utf8)), ("Library.pre-v8-backup.store", Data("old v7 backup".utf8)),
-            ("Library.schema-v9", Data("9.0.0\n".utf8)), ("Library.pre-v9-backup.store", Data("old v8 backup".utf8)),
-            ("Library.pre-v9-backup.store-wal", Data("old v8 wal".utf8)),
-        ]
-        // The V9 marker says the store was opened by V9; it is not this build's marker, so the backup is still taken.
-        for (name, bytes) in leftAlone { try bytes.write(to: root.appendingPathComponent(name)) }
-
-        let backup = ModelContainerFactory.backupURL(storeURL: storeURL)
-        let marker = ModelContainerFactory.markerURL(storeURL: storeURL)
-        #expect(backup.lastPathComponent == "Library.pre-v10-backup.store" && marker.lastPathComponent == "Library.schema-v10")
-        #expect(ModelContainerFactory.currentVersion == 10)
-        #expect(!fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: marker.path))
-
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
-        }
-        #expect(try Data(contentsOf: backup) == fixtureBytes)
-        #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-wal").path))
-        #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
-        // The backup is the V9 store as it was, still openable by a V9 build (the sharing release).
-        #expect(try MigrationTests.versionHashes(at: backup) == (try V9FixtureWriter.v9VersionHashes()))
-        #expect(try String(contentsOf: marker, encoding: .utf8) == "10.0.0\n")
-        let backupAfterFirst = try Data(contentsOf: backup)
-
-        // Opening again (now a V10 store) takes no new backup.
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
-        }
-        #expect(try Data(contentsOf: backup) == backupAfterFirst)
-        #expect(fm.fileExists(atPath: marker.path))
-        for (name, bytes) in leftAlone { #expect(try Data(contentsOf: root.appendingPathComponent(name)) == bytes, "\(name)") }
-    }
-
-    @Test func freshInstallTakesNoBackup() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("v10-fresh-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        let paths = AppPaths(root: root)
-        try paths.prepare()
-        do { _ = try ModelContainerFactory.make(inMemory: false, url: paths.storeURL) }
-        #expect(try String(contentsOf: ModelContainerFactory.markerURL(storeURL: paths.storeURL), encoding: .utf8) == "10.0.0\n")
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL).path))
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL, suffix: "-wal").path))
-        #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v10VersionHashes()))
     }
 
     // MARK: The new fields

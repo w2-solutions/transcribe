@@ -1,4 +1,5 @@
 import SwiftUI
+import TranscribeCore
 
 public struct FilterChip: View {
     /// regular: 36 tall, padding 16 (14 with dot), 14 pt (semibold when selected, else medium).
@@ -7,15 +8,20 @@ public struct FilterChip: View {
     public enum Size: Sendable { case regular, compact }
 
     let title: String
+    let tagEmoji: String?
     let isSelected: Bool
     let dotColor: Color?
     let size: Size
     let action: () -> Void
+    @Environment(\.tagIconStyle) private var tagIconStyle
 
-    public init(title: String, isSelected: Bool, dotColor: Color? = nil, size: Size = .regular,
+    /// - Parameter tagEmoji: a tag chip's emoji (`Folder.displayEmoji`), drawn before `title` (the tag's title, empty
+    ///   for a tag named only by its emoji): "💼 Work" as one text, or with Tag icons set to Symbols, the symbol then
+    ///   the title (`TagGlyph`).
+    public init(title: String, tagEmoji: String? = nil, isSelected: Bool, dotColor: Color? = nil, size: Size = .regular,
                 action: @escaping () -> Void) {
-        self.title = title; self.isSelected = isSelected; self.dotColor = dotColor; self.size = size
-        self.action = action
+        self.title = title; self.tagEmoji = tagEmoji; self.isSelected = isSelected; self.dotColor = dotColor
+        self.size = size; self.action = action
     }
 
     private var height: CGFloat { size == .compact ? 32 : 36 }
@@ -26,7 +32,7 @@ public struct FilterChip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let dotColor { Circle().fill(dotColor).frame(width: 8, height: 8) }
-                Text(title)
+                label
                     .scaledFont(size: 14, weight: weight, relativeTo: .subheadline)
                     .foregroundStyle(isSelected ? DS.Colour.onInk : DS.Colour.ink)
                     .lineLimit(1)
@@ -43,6 +49,20 @@ public struct FilterChip: View {
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.15), value: isSelected)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    /// The title, after a tag's emoji or symbol when there is one.
+    @ViewBuilder private var label: some View {
+        if let tagEmoji, TagSymbol.drawn(tagEmoji, style: tagIconStyle) != nil {
+            HStack(spacing: 5) {
+                TagGlyph(tagEmoji)
+                if !title.isEmpty { Text(title) }
+            }
+        } else if let tagEmoji {
+            Text(title.isEmpty ? tagEmoji : "\(tagEmoji) \(title)")
+        } else {
+            Text(title)
+        }
     }
 
     /// The compact chip's touch area reaches 44 pt tall on the iPhone (the chips sit 8 apart, so only vertically).
@@ -70,8 +90,9 @@ private struct VerticalHitShape: Shape {
         }
         HStack(spacing: 8) {
             FilterChip(title: "All", isSelected: true, size: .compact) {}
-            FilterChip(title: "💼 Work", isSelected: false, size: .compact) {}
-            FilterChip(title: "Ideas", isSelected: false, size: .compact) {}
+            FilterChip(title: "Work", tagEmoji: "💼", isSelected: false, size: .compact) {}
+            FilterChip(title: "Ideas", tagEmoji: "💡", isSelected: false, size: .compact) {}
+                .environment(\.tagIconStyle, .symbols)
             FilterChip(title: "Work", isSelected: false, size: .compact) {}
         }
     }

@@ -32,7 +32,7 @@ struct MigrationV9Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The frozen V9 schema's entity hashes (the current schema's are `MigrationV10Tests.v10VersionHashes()`).
+    /// The frozen V9 schema's entity hashes (the current schema's are `MigrationV11Tests.v11VersionHashes()`).
     static func v9VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV9.self))
     }
@@ -81,8 +81,8 @@ struct MigrationV9Tests {
             #expect(try store(context, root: root).stampCaptureChannels() == 0)
         }
 
-        // The store on disk is now a current (V10) store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV10Tests.v10VersionHashes()))
+        // The store on disk is now a current (V11) store, and reopening it changes nothing.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV11Tests.v11VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -121,18 +121,21 @@ struct MigrationV9Tests {
     }
 
     /// The frozen V8 schema against V9: three new entities with the fields `sharing.md` lists; every V8 entity is
-    /// exactly as it was in V9 (V10 then changes `LibraryDevice` only, `MigrationV10Tests`).
+    /// exactly as it was in V9 (V10 then changes `LibraryDevice` only, `MigrationV10Tests`, and V11
+    /// `VoiceProfile` only, `MigrationV11Tests`).
     @Test func v9AddsPeopleRulesAndReceivedSummaries() throws {
         let (root, storeURL, _) = try copyV8Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v8 = try V8FixtureWriter.v8VersionHashes()
-        #expect(hashes == (try MigrationV10Tests.v10VersionHashes()))
+        #expect(hashes == (try MigrationV11Tests.v11VersionHashes()))
         #expect(Set(hashes.keys) == Set(v8.keys).union(["SharePerson", "ShareRule", "ReceivedSummary"]))
         let v9 = try Self.v9VersionHashes()
         for (entity, hash) in v8 { #expect(v9[entity] == hash, "\(entity)") }
-        for (entity, hash) in v8 where entity != "LibraryDevice" { #expect(hashes[entity] == hash, "\(entity)") }
+        for (entity, hash) in v8 where entity != "LibraryDevice" && entity != "VoiceProfile" {
+            #expect(hashes[entity] == hash, "\(entity)")
+        }
 
         let v9Schema = Schema(versionedSchema: TranscribeSchemaV9.self)
         let fields = { (entity: String) in
