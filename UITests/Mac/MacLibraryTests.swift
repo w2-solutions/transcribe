@@ -178,16 +178,6 @@ final class MacLibraryTests: FlowTestCase {
         app.assertCount(1, of: AX.Home.row)
     }
 
-    /// A row's tag chip filtered the list by its tag (round 2). The timeline's tag chip is drawn only.
-    @MainActor func testARowsTagChipFiltersByItsTag() throws {
-        let app = launchLibrary()
-        app.waitFor(AX.Home.rowTags(0))
-        try XCTSkipIf(true, "Lost in the redesign: a timeline row's tag chip (`home.row.<i>.tags`) is not a button, so a click no longer filters by its tag (Tag ▾ does)")
-        app.element(AX.Home.rowTags(0)).click()
-        app.assertCount(2, of: AX.Home.row)
-        Wait.value(app.element(AX.MacHome.menu("tag")), equals: "💼 Work")
-    }
-
     /// Renaming a tag to another tag's name asks to merge them; delete asks, and the recordings stay.
     @MainActor func testRenameWithMergeThenDeleteKeepsRecordings() {
         let app = launchLibrary()
@@ -383,7 +373,7 @@ final class MacLibraryTests: FlowTestCase {
     }
 
     /// A row's Rename… starts the inline title edit on its transcript (round 2, D1), with no alert.
-    @MainActor func testRowRenameEditsTheTitleInPlace() throws {
+    @MainActor func testRowRenameEditsTheTitleInPlace() {
         // Automatic summaries off: with them on, the fake model titles C at launch, so it is not found by its date.
         let app = launchLibrary(summaries: false)
         app.contextMenu(on: app.waitFor(AX.Home.rowTitle(1)), choose: ["Rename…"])
@@ -396,7 +386,6 @@ final class MacLibraryTests: FlowTestCase {
         app.waitForGone(AX.Transcript.titleField)
         Wait.check(app.waitFor(AX.Transcript.title), "the new title") { $0.label == "Budget review" }
         Wait.label(app.element(AX.Home.rowTitle(1)), equals: "Budget review")
-        try XCTSkipIf(true, "Lost in the redesign: `TranscriptHeadline` never calls `transcriptTitleKeyboardEnd`, so Return does not give the keyboard focus back to the timeline after a row's Rename…")
         // Return gave the keyboard focus back to the list: ↓ selects the next row (C), whose title shows its date.
         app.typeKey(.downArrow, modifierFlags: [])
         Wait.check(app.element(AX.Transcript.title), "↓ moved to C") { $0.label.contains("17 Nov") }

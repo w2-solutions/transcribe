@@ -8,7 +8,7 @@ import XCTest
 /// The page has no channel headers any more: one header per sound group (`person.group.<i>`, value its title, "Close ·
 /// 3"), whose second line says where it was heard ("On this Mac · from “Kitchen chat”"); a channel's only unlabelled
 /// group is titled by the place ("On your iPad · 2") and has no label control. Every header's controls carry its
-/// title with the count ("Edit label Close · 3", "Play Close · 3").
+/// name without the count ("Edit label Close", "Play Close"; product pick of 2026-12-16).
 final class MacVoiceGroupsTests: FlowTestCase {
     private let channel = "mac"
 
@@ -35,8 +35,8 @@ final class MacVoiceGroupsTests: FlowTestCase {
         header(app, 0, contains: "On this Mac · from \u{201C}Kitchen chat\u{201D}")
         header(app, 1, contains: "On this Mac")
         header(app, 2, contains: "On this Mac")
-        Wait.until(app.waitFor(AX.Person.groupEdit(0)), "label == %@", "Edit label Close · 3", timeout: 10, "Close is labelled")
-        Wait.until(app.waitFor(AX.Person.groupEdit(1)), "label == %@", "Label Group 2 · 3", timeout: 10, "Group 2 is not")
+        Wait.until(app.waitFor(AX.Person.groupEdit(0)), "label == %@", "Edit label Close", timeout: 10, "Close is labelled")
+        Wait.until(app.waitFor(AX.Person.groupEdit(1)), "label == %@", "Label Group 2", timeout: 10, "Group 2 is not")
 
         // The iPad's only group is unlabelled: titled by the place, with no label control.
         Wait.label(app.waitFor(AX.Person.group(3)), equals: "On your iPad · 2")
@@ -60,7 +60,7 @@ final class MacVoiceGroupsTests: FlowTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5), "The alert closes")
 
         Wait.label(app.element(AX.Person.group(1)), equals: "Far · 3")
-        Wait.until(app.element(AX.Person.groupEdit(1)), "label == %@", "Edit label Far · 3", timeout: 10, "Far is labelled")
+        Wait.until(app.element(AX.Person.groupEdit(1)), "label == %@", "Edit label Far", timeout: 10, "Far is labelled")
         Wait.label(app.element(AX.Person.group(0)), equals: "Close · 3")
         Wait.label(app.element(AX.Person.group(2)), equals: "Group 3 · 2")
 
@@ -83,20 +83,20 @@ final class MacVoiceGroupsTests: FlowTestCase {
         XCTAssertTrue(field.waitForNonExistence(timeout: 5), "The alert closes")
 
         Wait.label(app.element(AX.Person.group(0)), equals: "Group 1 · 3")
-        Wait.until(app.element(AX.Person.groupEdit(0)), "label == %@", "Label Group 1 · 3", timeout: 10, "Group 1 is not labelled")
+        Wait.until(app.element(AX.Person.groupEdit(0)), "label == %@", "Label Group 1", timeout: 10, "Group 1 is not labelled")
         Wait.label(app.element(AX.Person.group(1)), equals: "Group 2 · 3")
     }
 
     @MainActor func testPlayGroup() {
         let app = launchTom()
         let play = app.scrollTo(AX.Person.groupPlay(0))
-        Wait.until(play, "label == %@", "Play Close · 3", timeout: 10, "Close's play button")
+        Wait.until(play, "label == %@", "Play Close", timeout: 10, "Close's play button")
         play.click()
         Wait.until(play, "label BEGINSWITH %@", "Pause", timeout: 3, "Close plays")
         // The group plays its first representative, sample 0 (4.45 s from “Kitchen chat”).
         Wait.until(app.element(AX.Person.sample(0)), "label BEGINSWITH %@", "Pause sample", timeout: 10, "sample 0 plays")
         play.click()
-        Wait.until(play, "label == %@", "Play Close · 3", timeout: 10, "Close stops")
+        Wait.until(play, "label == %@", "Play Close", timeout: 10, "Close stops")
     }
 
     /// Mac audio (decision D2): Tom's call samples stay on this Mac's channel and form sound groups of their own

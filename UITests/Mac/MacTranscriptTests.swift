@@ -177,7 +177,7 @@ final class MacTranscriptTests: FlowTestCase {
     }
 
     /// Return or Esc in the title gives the keyboard focus back to the transcript, so Space plays at once.
-    @MainActor func testSpacePlaysRightAfterRenaming() throws {
+    @MainActor func testSpacePlaysRightAfterRenaming() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
         app.waitFor(AX.Transcript.title).click()
@@ -187,9 +187,6 @@ final class MacTranscriptTests: FlowTestCase {
         app.typeKey(.return, modifierFlags: [])
         app.waitForGone(AX.Transcript.titleField, timeout: 5)
         Wait.until(app.element(AX.Transcript.title), "label == %@", "Supplier call", timeout: 5, "Return saves")
-        try XCTSkipIf(true, """
-            Lost in the redesign: `TranscriptHeadline` (the new home's title) takes no `onKeyboardEnd` and never calls             `transcriptTitleKeyboardEnd`, so after Return or Esc nothing gives the focus back to the transcript and             Space is not known to play.
-            """)
         app.typeKey(" ", modifierFlags: [])
         Wait.label(play, equals: "Pause", timeout: 5)
         app.typeKey(" ", modifierFlags: [])

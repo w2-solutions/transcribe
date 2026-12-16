@@ -174,11 +174,9 @@ final class MacSyncTests: FlowTestCase {
         Wait.switchState(app.scrollTo(AX.Sync.audio), on: true)
     }
 
-    @MainActor func testDuplicateVoiceBannerOpensTheMergeSheet() throws {
-        // `DuplicateVoiceBanner` ("Karan appears twice. Merge?", D13) was drawn only by the old Voices list
-        // (`MacVoiceList`, and the iPhone's `VoicesView`); People (`MacPeopleView`) and the person page show no such
-        // banner, so two synced voices with one name are no longer pointed out on the Mac.
-        throw XCTSkip("Lost in the redesign: the duplicate-voice banner (D13) is not on People or the person page")
+    /// `DuplicateVoiceBanner` ("Karan appears twice. Merge?", D13) shows at the top of People since the swap
+    /// (2026-12-16, `PeopleSyncBanners`); Merge… opens the merge sheet on the newer voice.
+    @MainActor func testDuplicateVoiceBannerOpensTheMergeSheet() {
         let app = launch(sync: "duplicateKaran", route: "voices")
         app.waitFor(AX.People.macScreen, timeout: 20)
         Wait.label(app.waitFor(AX.Voices.duplicateBanner, timeout: 15), contains: "Karan appears twice")
