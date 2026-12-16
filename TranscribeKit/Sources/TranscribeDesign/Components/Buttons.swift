@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Ink capsule, white 17 semibold.
+/// A screen's one primary action: an accent capsule, 17 semibold in `onAccent` (the boards' "Accept"; accent rule of
+/// tranche 3c: accent marks a screen's one primary action).
 public struct PrimaryButton: View {
     let title: String
     let height: CGFloat
@@ -15,10 +16,10 @@ public struct PrimaryButton: View {
         Button(action: action) {
             Text(title)
                 .font(.body.weight(.semibold))
-                .foregroundStyle(DS.Colour.onInk)
+                .foregroundStyle(DS.Colour.onAccent)
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .background(Capsule(style: .continuous).fill(DS.Colour.ink.opacity(isEnabled ? 1 : 0.25)))
+                .background(Capsule(style: .continuous).fill(DS.Colour.accent.opacity(isEnabled ? 1 : 0.35)))
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
