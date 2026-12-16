@@ -144,13 +144,16 @@ public enum SpaceFiling {
 
     /// The person rule, or nil when it does not decide (nobody, a tie, or equal space scores).
     ///
-    /// - The top two candidates speaking the same whole seconds while not in exactly the same spaces is a tie.
+    /// - Any other candidate speaking the same whole seconds as the top one while not in exactly the same spaces is a
+    ///   tie. Every such candidate counts, not only the second: candidates of equal seconds are ordered by profile id,
+    ///   so looking at the second alone would make a three-way tie depend on the ids.
     /// - The top candidate in one space → that space. In several → each of those spaces scores the seconds of every
     ///   candidate in it; the highest wins (equal whole-second scores → nil).
     static func personRule(_ input: Input) -> Decision? {
         let cands = candidates(input)
         guard let first = cands.first else { return nil }
-        if cands.count > 1, whole(cands[1].seconds) == whole(first.seconds), cands[1].spaceIDs != first.spaceIDs {
+        let top = whole(first.seconds)
+        if cands.dropFirst().contains(where: { whole($0.seconds) == top && $0.spaceIDs != first.spaceIDs }) {
             return nil
         }
         let reason = Reason.person(profileID: first.profileID)
