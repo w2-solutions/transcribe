@@ -6,15 +6,14 @@ import TranscribeKit
 /// The Mac's new home (redesign of 2026-12-16; board A2-Mac; `home-timeline.md` "Mac home as built"): one header row
 /// (Recordings | People, the search with its four menus, Settings), then for Recordings the timeline column (the
 /// switcher, the Now card, the timeline, the record control and the privacy footer) beside the transcript pane, and for
-/// People `MacPeopleView`. `MacRootView` shows it instead of the three columns with `-newHome` or the Debug setting
-/// (`AppEnvironment.usesNewHome`) until the swap (tranche 3.1); the window's sheets, alerts, importer and toasts stay
-/// `MacRootView`'s, and the menus are `MacCommands` plus `MacHomeCommands`.
+/// People `MacPeopleView`. The main window's only content since the swap (2026-12-16, tranche 3.1, which removed the
+/// three columns); the window's sheets, alerts, importer and toasts stay `MacRootView`'s, and the menus are
+/// `MacCommands` plus `MacHomeCommands`.
 ///
 /// The header is a row of the window's content, not the window toolbar: the transcript in the pane puts its own items
 /// (title, Chat, Share, Copy, ⋯) in the toolbar, as today.
 struct MacHomeView: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(MacSelection.self) private var selection
     @State private var home = MacHomeState.shared
 
     var body: some View {
@@ -40,15 +39,6 @@ struct MacHomeView: View {
         .screenBackground()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.screen)
-        // The shared views still push `.voices` and `.voice(id)` (a speaker chip's "Open voice"); `MacRootView.absorb`
-        // turns them into the sidebar's Voices, which here is People.
-        .onChange(of: selection.sidebar) { _, item in
-            if item == .voices { home.show(.people) }
-        }
-        .onChange(of: home.pane) { _, pane in
-            // Back on Recordings, a Voices selection left by People (or by `absorb`) must not hide the transcript pane.
-            if pane == .recordings, selection.sidebar == .voices { selection.sidebar = .all }
-        }
         .sheet(isPresented: $home.newSpaceRequested) {
             NewSpaceSheet { id in
                 home.newSpaceRequested = false

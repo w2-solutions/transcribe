@@ -53,8 +53,8 @@ public final class AppSettings {
         static let modelListMigrated = "settings.modelListMigrated"
         static let pinFirstWhenFound = "settings.pinFirstWhenFound"
         static let pinFirstUntil = "settings.pinFirstUntil"
-        // The redesign of 2026-12-16 (`redesign-skeleton.md`): per device, never synced.
-        static let useNewHome = "debug.useNewHome"
+        // The redesign of 2026-12-16 (`redesign-skeleton.md`): per device, never synced. (`debug.useNewHome`, the Debug
+        // "Use new home" switch, went at the swap, 2026-12-16; a value left in defaults is never read.)
         static let selectedSpaceID = "home.selectedSpaceID"
         static let timelineGrouping = "home.timelineGrouping"
         static let spaceExplainerSeen = "spaces.explainerSeen"
@@ -179,9 +179,6 @@ public final class AppSettings {
 
     // MARK: The redesign of 2026-12-16 (`redesign-skeleton.md`; per device, never synced)
 
-    /// DEBUG builds only: show the redesign's new root (the iPhone's tab bar, the Mac's home) without `-newHome`
-    /// (`AppEnvironment.usesNewHome`). Default false; Release builds never read it.
-    public var useNewHome: Bool { didSet { defaults.set(useNewHome, forKey: Key.useNewHome) } }
     /// The space chosen in the space switcher, shared by Recordings, People and Search; nil = All (`spaces.md`). A
     /// space deleted here or on another device reads as All where it is used.
     public var selectedSpaceID: UUID? {
@@ -317,7 +314,6 @@ public final class AppSettings {
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
         serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]
-        useNewHome = defaults.object(forKey: Key.useNewHome) as? Bool ?? false
         selectedSpaceID = defaults.string(forKey: Key.selectedSpaceID).flatMap(UUID.init(uuidString:))
         timelineGrouping = defaults.string(forKey: Key.timelineGrouping).flatMap(TimelineGrouping.init(rawValue:)) ?? .day
         spaceExplainerSeen = defaults.object(forKey: Key.spaceExplainerSeen) as? Bool ?? false

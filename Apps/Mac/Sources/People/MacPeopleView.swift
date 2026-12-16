@@ -155,10 +155,17 @@ struct MacPeopleView: View {
                 .padding(.bottom, 8)
             ScrollViewReader { proxy in
                 ScrollView {
-                    list(content, inputs: inputs)
-                        .padding(.leading, 16)
-                        .padding(.trailing, 12)
-                        .padding(.bottom, 16)
+                    VStack(alignment: .leading, spacing: 12) {
+                        // Two saved voices with one name, another device on a different build (moved here from the
+                        // old Voices list at the swap, 2026-12-16).
+                        if PeopleSyncBanners.shows(profiles: profiles, env: env) {
+                            PeopleSyncBanners(profiles: profiles)
+                        }
+                        list(content, inputs: inputs)
+                    }
+                    .padding(.leading, 16)
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 16)
                 }
                 .focusable()
                 .focused($listFocused)

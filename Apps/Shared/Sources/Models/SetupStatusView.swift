@@ -164,7 +164,7 @@ struct SetupStatusView: View {
     }
 }
 
-/// The setup bar: the 6 pt accent bar on an ink 8% track (like `AccentProgressBar`), as a `ProgressView` so
+/// The setup bar: the 6 pt accent bar on an ink 8% track (as the old `AccentProgressBar` was), as a `ProgressView` so
 /// VoiceOver reads it as progress: "Setup progress, 34 percent".
 struct SetupProgressBar: View {
     let fraction: Double

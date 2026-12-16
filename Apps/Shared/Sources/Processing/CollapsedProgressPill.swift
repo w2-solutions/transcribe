@@ -6,8 +6,8 @@ import TranscribeKit
 
 /// Collapsed processing progress (§6.3): a glass capsule reading "Separating speakers · 60%" with a tiny progress
 /// ring. `TranscriptView` (WP6) places it in `safeAreaBar(edge: .top)` and expands the panel when it is tapped.
-/// A floating control, so it stays glass after the redesign (tranche 2.8). Its id follows the root like the card's:
-/// `processing.collapsedPill` on the old root, `processing.pill` on the new one (`AppEnvironment.usesNewHome`).
+/// A floating control, so it stays glass after the redesign (tranche 2.8). Its id is `processing.pill` (the old root's
+/// `processing.collapsedPill` went at the swap, 2026-12-16).
 struct CollapsedProgressPill: View {
     let recordingID: UUID
     @Environment(AppEnvironment.self) private var env
@@ -40,7 +40,7 @@ struct CollapsedProgressPill: View {
         .accessibilityLabel(state.collapsedText)
         .accessibilityHint("Shows processing details")
         .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier(env.usesNewHome ? AX.Processing.pill : AX.Processing.collapsedPill)
+        .accessibilityIdentifier(AX.Processing.pill)
     }
 }
 

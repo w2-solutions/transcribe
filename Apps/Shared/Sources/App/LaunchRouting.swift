@@ -5,13 +5,16 @@ import TranscribeKit
 
 /// A `LaunchRoute` with its references looked up in the library: where the app should open.
 enum ResolvedRoute: Equatable {
-    case library, recording, voices, settings, models, attributions
+    /// `people` is the launch route `voices`: People (the iPhone's tab, the Mac home's section).
+    case library, recording, people, settings, models, attributions
     case transcript(UUID)
     /// The transcript with its chat open.
     case chat(UUID)
     case name(UUID, SpeakerKey)
-    case voice(UUID)
-    /// Shared with me (the iPhone's screen; the Mac's first sender).
+    /// A person's page (`PersonView`), the launch route `voice:<name>`.
+    case person(UUID)
+    /// The copies shared with this account (the iPhone's Recordings with Show → Shared with me; the Mac's first
+    /// sender).
     case sharedWithMe
     /// A shared copy by its key (`SharedCopy.key`).
     case sharedItem(String)
@@ -23,13 +26,13 @@ enum ResolvedRoute: Equatable {
 /// Applies `TRANSCRIBE_ROUTE` once, after launch (§4.10). `resolve` is shared by both apps; each app then
 /// applies the result to its own navigation (`apply` here for the iPhone's stack, `MacLaunchRouting` on the Mac).
 @MainActor enum LaunchRouting {
-    /// Looks up the route's references. A recording reference that matches nothing resolves to the Library;
-    /// a voice name that matches no profile resolves to the Voices list.
+    /// Looks up the route's references. A recording reference that matches nothing resolves to Recordings;
+    /// a voice name that matches no profile resolves to People.
     static func resolve(_ route: LaunchRoute, env: AppEnvironment) async -> ResolvedRoute {
         switch route {
         case .library: return .library
         case .recording: return .recording
-        case .voices: return .voices
+        case .voices: return .people
         case .settings: return .settings
         case .settingsPage: return .settings    // the page itself: `settingsPage(_:)` (iPhone), `MacLaunchRouting` (Mac)
         case .modelSettings: return .models
@@ -49,7 +52,7 @@ enum ResolvedRoute: Equatable {
             // The launch's first fetch may still run: its copies are what `n` counts.
             guard let shared = env.sharedWithMe else { return .library }
             await shared.fetchNow()
-            let items = shared.sections().allItems
+            let items = shared.sections().flatMap(\.items)
             return items.indices.contains(n) ? .sharedItem(items[n].key) : .sharedWithMe
         case .manageSpaces:
             return .manageSpaces
@@ -62,13 +65,14 @@ enum ResolvedRoute: Equatable {
         case .voice(let name):
             let profiles = (try? env.container.mainContext.fetch(FetchDescriptor<VoiceProfile>())) ?? []
             guard let profile = profiles.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else {
-                return .voices
+                return .people
             }
-            return .voice(profile.id)
+            return .person(profile.id)
         }
     }
 
-    /// The navigation-stack apply for the phone, called from `RootView`.
+    /// The phone's apply, called from `RootView`: a tab of `TabShell` (`Router.show(tab:path:)`) or a push on the tab
+    /// showing (Recordings at launch).
     static func apply(_ route: ResolvedRoute, router: Router, env: AppEnvironment) {
         switch route {
         case .library:
@@ -81,17 +85,17 @@ enum ResolvedRoute: Equatable {
                     try await env.recorder.start()
                     router.isRecordingPresented = true
                 } catch {
-                    // Mic denied or engine failure: stay on the Library.
+                    // Mic denied or engine failure: stay on Recordings.
                 }
             }
-        case .voices:
-            router.path = [.voices]
+        case .people:
+            router.show(tab: .people)
         case .settings:
-            router.path = [.settings]
+            router.show(tab: .settings)
         case .models:
-            router.path = [.settings, .modelSettings]
+            router.show(tab: .settings, path: [.modelSettings])
         case .attributions:
-            router.path = [.settings, .attributions]
+            router.show(tab: .settings, path: [.attributions])
         case .transcript(let id):
             router.showTranscript(id, replacingPath: true)
         case .chat(let id):
@@ -105,14 +109,13 @@ enum ResolvedRoute: Equatable {
                 try? await Task.sleep(for: .milliseconds(400))
                 router.nameSpeaker(NameSpeakerContext(recordingID: id, key: key))
             }
-        case .voice(let id):
-            // The redesign's person page replaces Voices under the new home (`people.md`).
-            router.path = env.usesNewHome ? [.person(id)] : [.voices, .voice(id)]
+        case .person(let id):
+            router.show(tab: .people, path: [.person(id)])
         case .sharedWithMe:
-            router.path = [.sharedWithMe]
+            router.showSharedWithMe()
         case .sharedItem(let key):
             env.sharedWithMe?.markSeen(key: key)
-            router.path = [.sharedWithMe, .sharedRecording(key)]
+            router.show(tab: .recordings, path: [.sharedRecording(key)])
         case .manageSpaces:
             router.path = [.manageSpaces]
         case .space(let id):
@@ -128,10 +131,10 @@ enum ResolvedRoute: Equatable {
     }
 
     #if os(iOS)
-    /// iPhone: iCloud, Always-on and Troubleshooting push their page over the Settings root; the Mac-only names and
-    /// Summaries (a section of the root) open the root (redesign §5.11).
+    /// iPhone: the Settings tab with the page pushed over its root; the Mac-only pages (Shortcuts, Claude, Updates)
+    /// open the root (`settings-redesign.md`).
     static func apply(page: SettingsPage, router: Router) {
-        router.path = SettingsPageView.title(page) == nil ? [.settings] : [.settings, .settingsPage(page)]
+        router.show(tab: .settings, path: SettingsPagesModel.title(page) == nil ? [] : [.settingsPage(page)])
     }
     #endif
 

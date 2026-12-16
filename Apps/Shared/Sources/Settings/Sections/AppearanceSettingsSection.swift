@@ -3,20 +3,9 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → General: Appearance and Tag icons (redesign §2.6; the Mac's General tab hosts `AppearanceSettingsRow` and
-/// `TagIconsSettingsRow` beside the copy rows, §3.7).
-struct AppearanceSettingsSection: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("General")
-            SettingsCard {
-                AppearanceSettingsRow()
-                TagIconsSettingsRow()
-            }
-        }
-    }
-}
-
+/// Settings → General's Appearance and Tag icons rows (redesign §2.6), hosted by the iPhone's General page
+/// (`SettingsPhonePages`) and the Mac's General pane (`MacSettingsPaneContent`). The old iPhone section that grouped them
+/// went with the old Settings root at the swap (2026-12-16).
 /// The appearance menu: System, Light or Dark.
 struct AppearanceSettingsRow: View {
     @Environment(AppEnvironment.self) private var env

@@ -137,7 +137,7 @@ struct SummarySection: View {
         #else
         let isMac = false
         #endif
-        if SummaryCardLayout.startsExpanded(isMac: isMac, newHome: env.usesNewHome, cardWidth: Double(cardWidth)) {
+        if SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
             expanded = true
         }
     }

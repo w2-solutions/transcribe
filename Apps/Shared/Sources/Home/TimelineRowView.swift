@@ -7,7 +7,7 @@ import TranscribeKit
 /// then the card: the unseen dot, the title and the duration; the preview; the people stack and line with the primary
 /// tag; the inline ask. A shared copy's card is outlined and starts with its sender ("From Sam"), with no people or
 /// tags. While an own recording is being captured, processed, waiting or has failed, line 3 shows that status in
-/// `RecordingRow`'s words, read live from the recording and the processing monitor (`LibraryRowStatus.make`).
+/// the old `RecordingRow`'s words (deleted at the swap of 2026-12-16), read live from the recording and the processing monitor (`LibraryRowStatus.make`).
 ///
 /// VoiceOver reads the card as one element (`TimelineRow.accessibilitySummary`, id `home.row.<i>.status`, value the
 /// status as the old card's: new | ready | processing | waiting | failed | recording, or `shared`), then the overview
@@ -184,7 +184,7 @@ struct TimelineRowView: View {
         }
     }
 
-    /// Each named person in their colour's text shade; the joining words secondary (as `RecordingRow`'s line).
+    /// Each named person in their colour's text shade; the joining words secondary (as the old `RecordingRow`'s line).
     private var peopleText: Text {
         row.peopleParts.reduce(Text(verbatim: "")) { line, part in
             switch part {
@@ -199,7 +199,7 @@ struct TimelineRowView: View {
         }
     }
 
-    /// Recording, processing, waiting or failed, in `RecordingRow`'s words.
+    /// Recording, processing, waiting or failed, in the old `RecordingRow`'s words.
     @ViewBuilder private func statusLine(_ status: LibraryRowStatus) -> some View {
         HStack(spacing: 6) {
             switch status {
@@ -314,7 +314,7 @@ struct RowAccessibilityAction: Identifiable {
     var id: String { title }
 }
 
-/// The processing ring of line 3 (as `RecordingRow`'s, which is private there).
+/// The processing ring of line 3 (as the old `RecordingRow`'s was).
 private struct HomeProgressRing: View {
     let fraction: Double
 

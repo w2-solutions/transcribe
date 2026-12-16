@@ -5,20 +5,22 @@ import TranscribeDesign
 import TranscribeKit
 import UIKit
 
-/// The iPhone's new root (redesign of 2026-12-16; board Main; `home-timeline.md` "iPhone shell"): a floating glass tab
-/// bar with Recordings, People, the record key in the middle, Search and Settings. Shown instead of the Library with
-/// `-newHome` or the Debug setting (`AppEnvironment.usesNewHome`) until the swap (tranche 3.1).
+/// The iPhone's root (redesign of 2026-12-16; board Main; `home-timeline.md` "iPhone shell"): a floating glass tab bar
+/// with Recordings, People, the record key in the middle, Search and Settings. The only root since the swap
+/// (2026-12-16, tranche 3.1), which removed the Library.
 ///
 /// Each tab keeps its own navigation stack and path (`TabPaths`): the selected tab's stack follows `Router.path` (the
 /// shared views push there), the others keep the path they had. Choosing the tab on screen again pops it to its root.
 /// A tab's stack is made the first time it is chosen and then kept, so its scroll position and state survive a switch.
+/// A tab asked for from elsewhere (`Router.tabRequest`: a launch route, an accepted share, a transcript's tag chip) is
+/// selected with the path it names.
 ///
 /// The bar is drawn here, not by `TabView`, because the record key (the existing `RecordKey`, 84 pt) sits in its
 /// middle, over the capsule. It hides on a pushed transcript (board T-iPhone-Transcript has none) and while the
 /// keyboard is up. The key starts a recording from any tab (as the Library's key: haptics, the microphone sheet, the
 /// "Can't record" alert); while a recording runs it shows the live red key and brings the recording screen back.
 struct TabShell: View {
-    enum Slot: Hashable, CaseIterable { case recordings, people, search, settings }
+    typealias Slot = HomeTab
 
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -57,6 +59,13 @@ struct TabShell: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
             keyboardShown = false
+        }
+        // A tab asked for from outside the bar: select it, then show the path it names.
+        .onChange(of: router.tabRequest, initial: true) { _, request in
+            guard let request else { return }
+            router.tabRequest = nil
+            if request.tab != selection { select(request.tab) }
+            router.path = request.path
         }
         .sensoryFeedback(.start, trigger: startCount)
         .sensoryFeedback(.error, trigger: refusedCount)

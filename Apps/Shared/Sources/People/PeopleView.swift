@@ -57,6 +57,15 @@ struct PeopleView: View {
     private func list(_ data: PeopleData) -> some View {
         let content = data.content
         return List {
+            // Two saved voices with one name, another device on a different build (moved here from the old Voices
+            // list at the swap, 2026-12-16).
+            if PeopleSyncBanners.shows(profiles: profiles, env: env) {
+                Section {
+                    PeopleSyncBanners(profiles: profiles)
+                        .listRowBackground(Color.clear)
+                        .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                }
+            }
             if content.unnamedHeading != nil {
                 unnamedSection(content)
             }
@@ -349,9 +358,9 @@ struct PeopleView: View {
     }
 
     private func senderRow(_ sender: PeopleListModel.Sender, index i: Int) -> some View {
-        // TODO(tranche 2, lead): the board opens the timeline under All with Whose → Shared with me for this sender;
-        // there is no route for that yet, so this opens Shared with me (`people.md`, open below).
-        Button { router.path.append(.sharedWithMe) } label: {
+        // Recordings at All with Show → Shared with me (the swap removed Shared with me's own screen). The board's
+        // filter to this one sender is not built (`people.md`).
+        Button { router.showSharedWithMe() } label: {
             HStack(spacing: 12) {
                 PersonDisc(initial: sender.initial, slot: senderSlot(sender), diameter: Self.disc)
                 VStack(alignment: .leading, spacing: 1) {

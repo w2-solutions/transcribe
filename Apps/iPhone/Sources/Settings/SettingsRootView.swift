@@ -5,31 +5,11 @@ import TranscribeKit
 
 /// The iPhone's Settings root (redesign of 2026-12-16; boards S-iPhone-*; `settings-redesign.md`): "Where your
 /// recordings are", then one row per area with its state. Shown by the Settings tab of `TabShell` and by
-/// `Route.settings`.
-///
-/// With the new home on (`AppEnvironment.usesNewHome`, Debug only until the swap) it shows `SettingsHome`; otherwise
-/// today's `SettingsView`, so the old root and its UI tests are unchanged. In Debug builds (not UI-test runs) both show
-/// the "Use new home" switch (`AppSettings.useNewHome`, `AX.Settings.useNewHome`). Release builds show `SettingsView`.
+/// `Route.settings`. (Until the swap of 2026-12-16 it chose between this and the old `SettingsView`, with a Debug
+/// "Use new home" switch; both went at the swap.)
 struct SettingsRootView: View {
-    @Environment(AppEnvironment.self) private var env
-
     var body: some View {
-        #if DEBUG
-        root
-            .safeAreaInset(edge: .bottom) {
-                if !env.config.uiTesting { DebugNewHomeToggle(settings: env.settings) }
-            }
-        #else
-        root
-        #endif
-    }
-
-    @ViewBuilder private var root: some View {
-        if env.usesNewHome {
-            SettingsHome()
-        } else {
-            SettingsView()
-        }
+        SettingsHome()
     }
 }
 
@@ -111,19 +91,3 @@ struct SettingsHome: View {
         Bundle.main.infoDictionary?[key] as? String ?? ""
     }
 }
-
-#if DEBUG
-/// Debug only: turns the redesign's home on or off (`AppEnvironment.usesNewHome`). The `-newHome` launch argument wins
-/// while it is set.
-private struct DebugNewHomeToggle: View {
-    @Bindable var settings: AppSettings
-
-    var body: some View {
-        Toggle("Use new home (Debug)", isOn: $settings.useNewHome)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(.bar)
-            .accessibilityIdentifier(AX.Settings.useNewHome)
-    }
-}
-#endif

@@ -42,6 +42,13 @@ struct MacTimelineColumn: View {
                         NowCardView()
                             .padding(.horizontal, 12)
                             .padding(.bottom, 8)
+                        // An empty library while the speech models get ready or failed to load: the full setup
+                        // card (the Now card shows setup only with recordings). Moved from the old list at the swap.
+                        if recordings.isEmpty, ModelsCard.isShown(env.models) {
+                            ModelsCard()
+                                .padding(.horizontal, 12)
+                                .padding(.bottom, 8)
+                        }
                         if let empty = content.empty {
                             emptyView(empty)
                         } else {

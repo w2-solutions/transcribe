@@ -12,7 +12,7 @@ import TranscribeMCPHost
 /// apps, each with Remove. Read-only access; what Claude reads goes to Anthropic, and the text under the
 /// card says so.
 ///
-/// With the redesign of 2026-12-16 (`env.usesNewHome`; `spaces.md` "Let Claude read"): "Let Claude read recordings in
+/// With the redesign of 2026-12-16 (`spaces.md` "Let Claude read"): "Let Claude read recordings in
 /// no space" under the main switch (`AppSettings.claudeReadsNoSpace`, per Mac), and under the card the spaces Claude
 /// can't read ("Claude doesn't read: Personal", `ClaudeSpaceGate.unreadableSpaceNames`), each name opening that
 /// space's page in a sheet.
@@ -38,7 +38,7 @@ struct ClaudeSettingsSection: View {
                 ToggleRow(systemImage: "sparkle", tint: .accent, title: "Let Claude read transcripts",
                           isOn: Binding(get: { claude.isEnabled }, set: { on in Task { await claude.setEnabled(on) } }))
                     .accessibilityIdentifier(AX.Claude.master)
-                if on, showsSpaces {
+                if on {
                     ToggleRow(systemImage: "tray", tint: .neutral, title: Self.noSpaceTitle,
                               isOn: Binding(get: { env.settings.claudeReadsNoSpace },
                                             set: { env.settings.claudeReadsNoSpace = $0 }))
@@ -54,7 +54,7 @@ struct ClaudeSettingsSection: View {
                     setupRows(setupDisabled: Self.setupDisabled(problem))
                 }
             }
-            if on, showsSpaces {
+            if on {
                 unreadSpaces
             }
             if on {
@@ -105,9 +105,6 @@ struct ClaudeSettingsSection: View {
     }
 
     // MARK: Spaces
-
-    /// The redesign's spaces show only with the new home (`redesign-skeleton.md`), so the tabbed window is unchanged.
-    private var showsSpaces: Bool { env.usesNewHome }
 
     static let noSpaceTitle = "Let Claude read recordings in no space"
     static let unreadLead = "Claude doesn't read:"

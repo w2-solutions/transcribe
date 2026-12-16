@@ -9,10 +9,10 @@ import TranscribeKit
 /// into `CollapsedProgressPill` on "Show transcript now" and removes it once the recording is ready (the card shows
 /// three ticks when the stage reaches `.ready`).
 ///
-/// Both roots get the card. Its test ids follow the root (`AppEnvironment.usesNewHome`): the old root keeps the old
-/// panel's (`processing.panel`, `processing.step.<slug>` with value inProgress, `processing.showTranscriptNow`), which
-/// its UI tests read, and the new root uses the redesign's (`processing.card`, `processing.step.<i>` with value
-/// running, `processing.showTranscript`). What the card shows and which buttons it has is `ProcessingCard`'s.
+/// Its test ids are the redesign's (`processing.card`, `processing.step.<i>` with value running,
+/// `processing.showTranscript`); the old root's (`processing.panel`, `processing.step.<slug>`,
+/// `processing.showTranscriptNow`) went with it at the swap (2026-12-16). What the card shows and which buttons it has
+/// is `ProcessingCard`'s, always with its new layout (`newLayout: true`).
 ///
 /// The card never grows past `maxHeight` (the space under the navigation bar): at large text sizes the heading, steps
 /// and progress scroll inside it while the buttons stay pinned at its foot.
@@ -41,28 +41,27 @@ struct ProcessingPanel: View {
 
     var body: some View {
         let state = ProcessingPanelData.state(for: recordingID, recording: matches.first, profiles: profiles, env: env)
-        let newLayout = env.usesNewHome
         let scrollLimit = Swift.max(120, maxHeight - Self.chrome - buttonsHeight)
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                info(state, newLayout: newLayout)
+                info(state)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { infoHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(infoHeight > scrollLimit ? .automatic : .hidden)
             .frame(height: infoHeight > 0 ? Swift.min(infoHeight, scrollLimit) : nil)
 
-            buttons(state, newLayout: newLayout)
+            buttons(state)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { buttonsHeight = $0 }
         }
         .padding(EdgeInsets(top: 18, leading: 18, bottom: 12, trailing: 18))
         .background { ProcessingCardBackground() }
         .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(newLayout ? AX.Processing.card : AX.Processing.panel)
+        .accessibilityIdentifier(AX.Processing.card)
     }
 
-    private func info(_ state: ProcessingViewState, newLayout: Bool) -> some View {
+    private func info(_ state: ProcessingViewState) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(state.heading)
@@ -78,14 +77,13 @@ struct ProcessingPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if ProcessingCard.showsSteps(state.mode, newLayout: newLayout) {
+            if ProcessingCard.showsSteps(state.mode, newLayout: true) {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(state.steps.enumerated()), id: \.element.id) { i, status in
                         ProcessingStepLine(title: ProcessingViewState.rowTitle(status), subtitle: status.subtitle,
                                            state: status.state)
-                            .accessibilityValue(newLayout ? ProcessingCard.value(status.state) : status.axValue)
-                            .accessibilityIdentifier(newLayout ? AX.Processing.cardStep(i)
-                                                               : AX.Processing.step(ProcessingViewState.slug(status.step)))
+                            .accessibilityValue(ProcessingCard.value(status.state))
+                            .accessibilityIdentifier(AX.Processing.cardStep(i))
                     }
                 }
                 .padding(.top, 2)
@@ -154,10 +152,10 @@ struct ProcessingPanel: View {
 
     /// `ProcessingCard.buttons`: Try again while setup has failed (it is the only way on), else the leave button
     /// ("Continue in background", or "Back to Recordings" on the iPhone while the recording waits for setup; none on
-    /// the Mac's new layout, whose window stays), then the quiet collapse button.
+    /// the Mac, whose window stays), then the quiet collapse button.
     @ViewBuilder
-    private func buttons(_ state: ProcessingViewState, newLayout: Bool) -> some View {
-        let spec = ProcessingCard.buttons(platform: env.copy.platform, newLayout: newLayout,
+    private func buttons(_ state: ProcessingViewState) -> some View {
+        let spec = ProcessingCard.buttons(platform: env.copy.platform, newLayout: true,
                                           waitingForSetup: state.isWaitingForModels,
                                           setupFailed: state.isWaitingForFailedSetup)
         VStack(spacing: 2) {
@@ -170,7 +168,7 @@ struct ProcessingPanel: View {
             }
             LinkButton(spec.collapse, font: .subheadline.weight(.semibold), action: onShowTranscriptNow)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .accessibilityIdentifier(newLayout ? AX.Processing.showTranscript : AX.Processing.showTranscriptNow)
+                .accessibilityIdentifier(AX.Processing.showTranscript)
         }
         .padding(.top, 14)
     }

@@ -9,7 +9,8 @@ import TranscribeKit
 /// voice is in, auto-labelling, the samples by sound group, the recordings they appear in, Merge and Forget. Reached
 /// through `Route.person(_:)`; the Mac's People section shows it in its detail pane, so it lays out on both.
 ///
-/// Every change goes through the store calls the old Voice profile used (`VoiceDetailView`): nothing about matching
+/// Every change goes through the store calls the old Voice profile used (`VoiceDetailView`, deleted at the swap of
+/// 2026-12-16): nothing about matching
 /// changes. A voice's tags (V11) are never shown here (`people.md` decision 9); only its spaces.
 struct PersonView: View {
     let profileID: UUID

@@ -368,7 +368,7 @@ struct SharedTranscriptView: View {
     #if os(iOS)
     /// The iPhone bar's title: the copy's title over "From Sam · Wed 18 Nov · 2:29 pm" (`sharing-ui.md`'s header line;
     /// the length is left out, since beside ⋯ and Copy the bar has no room for it), centred, in the fonts of the user's
-    /// own transcript title (`TranscriptTitle`), read-only.
+    /// old toolbar title of the user's own transcript (removed at the swap, 2026-12-16), read-only.
     private func barTitle(_ copy: SharedCopy, sender: String) -> some View {
         VStack(spacing: 0) {
             Text(Self.title(copy))

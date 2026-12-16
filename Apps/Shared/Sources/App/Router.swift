@@ -5,8 +5,6 @@ import TranscribeKit
 
 enum Route: Hashable {
     case transcript(UUID)
-    case voices
-    case voice(UUID)
     case settings
     /// A page pushed from the iPhone's Settings root (iCloud, Always-on, Troubleshooting). The Mac shows Settings in
     /// its own window, so there it means Settings, at the matching tab.
@@ -17,11 +15,8 @@ enum Route: Hashable {
     /// Settings → Sharing's person detail (`sharing-ui.md` "Owner screens"). The Mac shows it in its Settings window's
     /// Sharing tab (`MacSettingsNavigator.sharePerson`).
     case sharePerson(UUID)
-    /// The iPhone's Shared with me screen (`sharing-ui.md` "Recipient screens"). The Mac selects the first sender in
-    /// its sidebar instead (`MacRootView.absorb`).
-    case sharedWithMe
-    /// A copy shared with this account, by its key (`SharedCopy.key`): pushed over Shared with me on the iPhone; the
-    /// Mac selects its sender and it.
+    /// A copy shared with this account, by its key (`SharedCopy.key`): pushed on the iPhone's current tab (from home, Search
+    /// or a launch route); the Mac selects it in its home's timeline (`MacRootView.absorb`).
     case sharedRecording(String)
     /// The redesign's person page (`PersonView`, `people.md`), by voice profile id. The Mac shows it in its People
     /// section (`MacPeopleView`).
@@ -44,6 +39,17 @@ struct NameSpeakerContext: Hashable, Identifiable {
     var id: String { "\(recordingID.uuidString)-\(key)-\(followUps.count)" }
 }
 
+/// The iPhone's tabs (`TabShell`, `home-timeline.md` "iPhone shell"). The Mac's home has Recordings and People only
+/// (`MacHomePane`).
+enum HomeTab: Hashable, CaseIterable { case recordings, people, search, settings }
+
+/// A tab asked for from outside the tab bar (a launch route, an accepted share, a transcript's tag chip), with the path
+/// its stack should show. `TabShell` selects the tab, sets the path and clears the request.
+struct TabRequest: Equatable {
+    var tab: HomeTab
+    var path: [Route] = []
+}
+
 enum SheetRoute: Identifiable, Hashable {
     case nameSpeaker(NameSpeakerContext)
     var id: String { switch self { case .nameSpeaker(let c): "name-\(c.id)" } }
@@ -63,36 +69,37 @@ final class Router {
     /// Shows the recording screen (and on the Mac brings its window to the front).
     func presentRecording() { isRecordingPresented = true; recordingFocusRequest += 1 }
     func showTranscript(_ id: UUID, replacingPath: Bool = false) { if replacingPath { path = [.transcript(id)] } else { path.append(.transcript(id)) } }
+    /// Back to the current tab's root (iPhone; the Mac's detail column has nothing pushed to pop).
     func popToLibrary() { path.removeAll() }
 
-    /// A tag the Library should filter by, asked for from somewhere else (a tag chip in a transcript's header or its
-    /// "Show recordings tagged …"). The Library selects that tag's chip (the Mac its sidebar tag) and clears this.
+    /// iPhone: the tab `TabShell` should show, with the path its stack should take (cleared once applied).
+    var tabRequest: TabRequest?
+
+    /// iPhone: shows a tab, with `path` pushed on its stack (`TabShell`).
+    func show(tab: HomeTab, path: [Route] = []) { tabRequest = TabRequest(tab: tab, path: path) }
+
+    /// iPhone: Show (Everything, Mine, Shared with me) that Recordings should switch to, at All (an accepted share, a
+    /// sender in People, the `shared` launch route). `HomeView` applies it and clears it.
+    var homeWhoseRequest: WhoseFilter?
+
+    /// iPhone: Recordings at All with Show → Shared with me (where the copies shared with the user are, decision 4).
+    func showSharedWithMe() {
+        homeWhoseRequest = .sharedWithMe
+        show(tab: .recordings)
+    }
+
+    /// A tag the recordings should be found by, asked for from somewhere else (a tag chip in a transcript's header or
+    /// its "Show recordings tagged …"). The iPhone's Search adds it as a chip (`SearchTabView`); the Mac's home adds it
+    /// to its search (`MacTimelineColumn`). Each clears it.
     var libraryTagRequest: UUID?
 
-    /// Shows the Library filtered by a tag. The iPhone pops to the Library first; on the Mac the Library is always on
-    /// screen beside the transcript, so only the request is set.
+    /// Finds the recordings with a tag. The iPhone opens the Search tab, which adds the tag as a chip; on the Mac the
+    /// home is always on screen beside the transcript, so only the request is set.
     func showLibrary(tag: UUID) {
         #if os(iOS)
-        path.removeAll()
+        show(tab: .search)
         #endif
         libraryTagRequest = tag
-    }
-    /// A tag the Voices list should filter by (V11, `voice-tags.md`): a tag chip on a voice profile, or its "Show
-    /// voices tagged …". The Voices list selects that tag's chip and clears this.
-    var voicesTagRequest: UUID?
-
-    /// Shows the Voices list filtered by a tag. The iPhone goes back to the Voices screen (pushed when the profile was
-    /// opened from elsewhere, such as a transcript); on the Mac the list is beside the profile, so only the request is
-    /// set.
-    func showVoices(tag: UUID) {
-        #if os(iOS)
-        if let i = path.lastIndex(of: .voices) {
-            path.removeSubrange((i + 1)...)
-        } else {
-            path = [.voices]
-        }
-        #endif
-        voicesTagRequest = tag
     }
     func nameSpeaker(_ ctx: NameSpeakerContext) { sheet = .nameSpeaker(ctx) }
 
@@ -103,7 +110,7 @@ final class Router {
         let pruned = GoneModels.prune(path) { route in
             switch route {
             case .transcript(let id): recordings.contains(id)
-            case .voice(let id), .person(let id): profiles.contains(id)
+            case .person(let id): profiles.contains(id)
             default: false
             }
         }
@@ -112,13 +119,12 @@ final class Router {
     }
 
     /// Shared copies that are no longer here (withdrawn, the user stopped receiving, another account): their screens
-    /// pop back to the screen before them, and Shared with me goes too once no sender is left (`sharing-ui.md`
-    /// "Withdrawn"). `live` is every copy key the visible pair holds; `hasSenders` whether it has a sender.
-    func dropGoneShared(live: Set<String>, hasSenders: Bool) {
+    /// pop back to the screen before them (`sharing-ui.md` "Withdrawn"). `live` is every copy key the visible pair
+    /// holds.
+    func dropGoneShared(live: Set<String>) {
         let pruned = GoneModels.prune(path) { route in
             switch route {
             case .sharedRecording(let key): !live.contains(key)
-            case .sharedWithMe: !hasSenders
             default: false
             }
         }

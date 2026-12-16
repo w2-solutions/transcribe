@@ -95,7 +95,7 @@ struct RecordingView: View {
             RecordingChipsRow(isStopping: isStopping, alignment: chipsAlignment, showsTags: $showsTags)
                 .padding(.horizontal, showsSource ? RecordingLayout.textInset : RecordingLayout.sideInset)
                 .padding(.top, showsSource ? 8 : 14)
-            LiveTextSection(isNewHome: env.usesNewHome)
+            LiveTextSection()
                 .padding(.horizontal, RecordingLayout.textInset)
                 .padding(.top, RecordingLayout.liveTop)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -457,9 +457,6 @@ private struct HintLabelStyle: LabelStyle {
 /// The live words and their note, reading the recorder itself so the rest of the screen is not rebuilt with every
 /// word. Paused: no caret.
 private struct LiveTextSection: View {
-    /// The new root names the live text `recording.liveText`; the old keeps `recording.liveTranscript`, as its tests
-    /// read it (one element cannot carry both ids).
-    let isNewHome: Bool
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -468,7 +465,7 @@ private struct LiveTextSection: View {
         LiveTextArea(text: recorder.liveText, note: recorder.liveTextNote,
                      steady: reduceMotion || env.config.uiTesting,
                      showsCaret: !isPausedAtAll(recorder.state),
-                     id: isNewHome ? AX.Recording.liveText : AX.Recording.liveTranscript)
+                     id: AX.Recording.liveText)
     }
 
     private func isPausedAtAll(_ state: RecorderController.State) -> Bool {

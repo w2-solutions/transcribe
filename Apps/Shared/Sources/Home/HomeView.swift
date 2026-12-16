@@ -70,6 +70,13 @@ struct HomeView: View {
                 importer.pickerRequested = false
                 isImporterPresented = true
             }
+            // Show asked for from elsewhere (an accepted share, a sender in People, the `shared` launch route): at All.
+            .onChange(of: router.homeWhoseRequest, initial: true) { _, request in
+                guard let request else { return }
+                router.homeWhoseRequest = nil
+                env.settings.selectedSpaceID = nil
+                whose = request
+            }
             .onChange(of: place.scope) { _, scope in
                 // Show applies under All only; a space shows its own recordings.
                 if !HomeScreen.offersWhose(scope) { whose = .all }
@@ -176,6 +183,14 @@ struct HomeView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 4)
                 .homePlainRow()
+            // An empty library while the speech models get ready or failed to load: the full setup card (the Now
+            // card shows setup only with recordings; `NowCard.resolve`). Moved from the old Library at the swap.
+            if recordings.isEmpty, ModelsCard.isShown(env.models) {
+                ModelsCard()
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .homePlainRow()
+            }
             if sections.isEmpty {
                 emptyState(place: place)
                     .homePlainRow()

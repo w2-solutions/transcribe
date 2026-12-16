@@ -10,7 +10,7 @@ extension FocusedValues {
     /// The transcript, only while keyboard focus is inside the detail column: Find then opens the transcript's find
     /// bar instead of focusing the list's search field.
     @Entry var macTranscriptFocused: UUID?
-    /// The shared copy (`SharedCopy.key`) showing in the detail column while the sidebar is a "Shared with Me" sender:
+    /// The shared copy (`SharedCopy.key`) showing in the home's right pane:
     /// Copy, Copy as Text, Export, Find and Play/Pause act on it (`sharing-ui.md` "Mac selection").
     @Entry var macSharedCopyKey: String?
     /// The shared copy, only while keyboard focus is inside the detail column (Find opens its find bar).
@@ -49,8 +49,8 @@ struct MacCommands: Commands {
     @FocusedValue(\.macSharedCopyKey) private var focusedSharedCopy
     @FocusedValue(\.macSharedCopyFocused) private var sharedCopyHasFocus
 
-    /// The recording a command acts on: the transcript on screen, else the list's selection (none while the sidebar
-    /// shows Voices or a "Shared with Me" sender, whose list holds no recording of the user's).
+    /// The recording a command acts on: the transcript on screen, else the timeline's selection (none while a shared
+    /// copy is selected).
     private var recordingID: UUID? {
         focusedTranscript ?? (selection.sidebar.libraryFilter == nil ? nil : selection.recording)
     }
@@ -117,12 +117,6 @@ struct MacCommands: Commands {
                 .keyboardShortcut("f")
         }
         CommandGroup(before: .toolbar) {
-            // The redesign's home has its own Group By (⌃⌘1–4, `MacHomeCommands`).
-            if !env.usesNewHome {
-                Toggle("Group by Tag", isOn: Binding(get: { env.settings.libraryGroupByTag },
-                                                     set: { env.settings.libraryGroupByTag = $0 }))
-                    .keyboardShortcut("g", modifiers: [.command, .control])
-            }
             Toggle("Hide Filler Words", isOn: Binding(get: { env.settings.removeFillers },
                                                       set: { env.settings.removeFillers = $0 }))
             Button(selection.chatOpen ? SummaryCopy.hideChat : SummaryCopy.showChat) { selection.chatOpen.toggle() }
@@ -156,7 +150,7 @@ struct MacCommands: Commands {
         return r
     }
 
-    /// The shared copy on screen, when it has a transcript to copy or export (the sidebar is its sender).
+    /// The shared copy on screen, when it has a transcript to copy or export.
     private var sharedCopy: SharedCopy? {
         guard selection.sidebar.sharedOwnerKey != nil, let key = focusedSharedCopy ?? selection.sharedCopy,
               let copy = env.sharedWithMe?.copy(key: key), copy.transcriptData != nil else { return nil }

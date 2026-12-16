@@ -4,120 +4,8 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-// MARK: - Edit
-
-/// Rename a voice and mark it as "me" (only one profile can be me).
-struct VoiceEditSheet: View {
-    let profileID: UUID
-    let initialName: String
-    let initialIsMe: Bool
-    let otherNames: [String]
-
-    @Environment(AppEnvironment.self) private var env
-    @Environment(\.dismiss) private var dismiss
-    @State private var name: String
-    @State private var isMe: Bool
-    @State private var errorText: String?
-    @FocusState private var nameFocused: Bool
-
-    init(profileID: UUID, initialName: String, initialIsMe: Bool, otherNames: [String]) {
-        self.profileID = profileID
-        self.initialName = initialName
-        self.initialIsMe = initialIsMe
-        self.otherNames = otherNames
-        _name = State(initialValue: initialName)
-        _isMe = State(initialValue: initialIsMe)
-    }
-
-    private var trimmed: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var isDuplicate: Bool {
-        otherNames.contains { $0.caseInsensitiveCompare(trimmed) == .orderedSame }
-    }
-    private var canSave: Bool { !trimmed.isEmpty && !isDuplicate && (trimmed != initialName || isMe != initialIsMe) }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Name").font(DS.Typo.chip).foregroundStyle(DS.Colour.secondary).padding(.horizontal, 4)
-                    TextField("Name", text: $name)
-                        .font(.title3.weight(.semibold))
-                        .autocorrectionDisabled()
-                        .inputCapitalization(.words)
-                        .textContentType(.name)
-                        .submitLabel(.done)
-                        .focused($nameFocused)
-                        .onSubmit { if canSave { save() } }
-                        .padding(.horizontal, 18)
-                        .frame(height: 56)
-                        .background {
-                            RoundedRectangle(cornerRadius: DS.Radius.field, style: .continuous).fill(DS.Colour.fieldFill)
-                                .overlay {
-                                    RoundedRectangle(cornerRadius: DS.Radius.field, style: .continuous)
-                                        .strokeBorder(nameFocused ? DS.Colour.accent : DS.Colour.chipStroke, lineWidth: nameFocused ? 1.5 : 1)
-                                }
-                        }
-                        .accessibilityIdentifier(AX.VoiceDetail.Edit.nameField)
-
-                    if isDuplicate {
-                        Text("There's already a voice called \(trimmed). Use Merge to combine them.")
-                            .font(DS.Typo.meta).foregroundStyle(DS.Colour.destructive).padding(.horizontal, 4)
-                    }
-
-                    VStack(alignment: .leading, spacing: 0) {
-                        Toggle(isOn: $isMe) {
-                            Text("This is me").font(.callout.weight(.semibold)).foregroundStyle(DS.Colour.ink)
-                        }
-                        .toggleStyle(.switch)
-                        .tint(DS.Colour.accent)
-                        .frame(minHeight: 44)
-                        .accessibilityIdentifier(AX.VoiceDetail.Edit.isMeToggle)
-                        Text("Your own voice is listed first and labelled You.")
-                            .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
-                    }
-                    .cardSurface(padding: EdgeInsets(top: 6, leading: 16, bottom: 14, trailing: 14), radius: DS.Radius.row)
-                    .padding(.top, 10)
-
-                    if let errorText {
-                        Text(errorText).font(DS.Typo.meta).foregroundStyle(DS.Colour.destructive).padding(.horizontal, 4)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-            }
-            .scrollContentBackground(.hidden)
-            .navigationTitle("Edit voice")
-            .inlineNavigationTitle()
-            .macSheetIdentifier(AX.VoiceDetail.Edit.sheet)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                        .tint(DS.Colour.ink)
-                        .accessibilityIdentifier(AX.VoiceDetail.Edit.cancelButton)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save() }
-                        .fontWeight(.semibold)
-                        .disabled(!canSave)
-                        .accessibilityIdentifier(AX.VoiceDetail.Edit.saveButton)
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.VoiceDetail.Edit.sheet)
-    }
-
-    private func save() {
-        do {
-            if trimmed != initialName { try env.store.renameProfile(profileID: profileID, name: trimmed) }
-            if isMe != initialIsMe { try env.store.setIsMe(profileID: isMe ? profileID : nil) }
-            dismiss()
-        } catch {
-            errorText = VoiceDetailView.describe(error)
-        }
-    }
-}
+// The old voice page's rename sheet (`VoiceEditSheet`) went with it at the swap (2026-12-16): the person page
+// (`PersonView`) renames in place.
 
 // MARK: - Merge
 
@@ -211,7 +99,7 @@ struct VoiceMergeSheet: View {
             try env.store.mergeProfiles(source: profileID, into: targetID)
             onMerged()
         } catch {
-            errorText = VoiceDetailView.describe(error)
+            errorText = PersonErrors.describe(error)
         }
     }
 }
@@ -308,7 +196,7 @@ struct VoiceAddSampleSheet: View {
         do {
             candidates = try env.store.sampleCandidates(for: profileID)
         } catch {
-            errorText = VoiceDetailView.describe(error)
+            errorText = PersonErrors.describe(error)
         }
     }
 
@@ -317,7 +205,7 @@ struct VoiceAddSampleSheet: View {
             let result = try env.store.addSample(profileID: profileID, fromSpeaker: c.id)
             onFinished(Self.message(for: result))
         } catch {
-            errorText = VoiceDetailView.describe(error)
+            errorText = PersonErrors.describe(error)
         }
     }
 

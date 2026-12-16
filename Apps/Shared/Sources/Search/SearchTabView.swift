@@ -73,6 +73,14 @@ struct SearchTabView: View {
         .modifier(SearchTabField(text: $fieldText, onSubmit: { suggestionsDismissedFor = fieldText }))
         .modifier(SearchKeywordDebounce(text: $fieldText, applied: $appliedKeyword))
         .onAppear(perform: reopenIfNeeded)
+        // A transcript's tag chip ("Show recordings tagged …", `Router.showLibrary(tag:)`, which opens this tab): the
+        // tag as a chip. The Library's tag filter until the swap (2026-12-16).
+        .onChange(of: router.libraryTagRequest, initial: true) { _, id in
+            guard let id else { return }
+            router.libraryTagRequest = nil
+            reopenIfNeeded()
+            withAnimation(reduceMotion ? nil : .snappy) { query.add(.library(.tag(id))) }
+        }
         // People, tags or spaces deleted here or by sync leave the chips.
         .onChange(of: folders.map(\.id)) { _, _ in prune() }
         .onChange(of: profiles.map(\.id)) { _, _ in prune() }

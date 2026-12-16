@@ -17,9 +17,9 @@ import TranscribeMCPHost
 /// - Panes are the existing sections, placed as the boards order them (`MacSettingsPaneContent`); the Sharing pane
 ///   pushes a person's page on its own stack, with a back button.
 ///
-/// Shown by the Settings scene while the new home is on (`env.usesNewHome`); `MacSettingsWindow` stays for the old
-/// one until the swap (tranche 3.1). Like it, the window has its own `Router`: a shared section that pushes a route
-/// never moves the main window; voices and transcripts are selected there instead.
+/// The Settings scene's only window since the swap (2026-12-16, tranche 3.1, which removed the tabbed
+/// `MacSettingsWindow`). It has its own `Router`: a shared section that pushes a route never moves the main window;
+/// people and transcripts are selected there instead.
 struct MacSettingsSidebarWindow: View {
     @Environment(MacSettingsNavigator.self) private var navigator
     @Environment(AppEnvironment.self) private var env
@@ -233,7 +233,7 @@ struct MacSettingsSidebarWindow: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 4) {
                     paneTitle(.sharing)
-                    if MacSettingsWindow.hasSharing(env) {
+                    if Self.hasSharing(env) {
                         SharingSettingsSection().settingsSectionHeaderHidden()
                     } else {
                         ListFootnote(MacSettingsPaneContent.sharingUnavailable,
@@ -256,6 +256,9 @@ struct MacSettingsSidebarWindow: View {
 
     // MARK: Toasts and routes
 
+    /// Sharing is in this build: a share transport made the owner's or the recipient's coordinator.
+    static func hasSharing(_ env: AppEnvironment) -> Bool { env.sync?.sharing != nil || env.sharedWithMe != nil }
+
     private func showToast(_ text: String, systemImage: String, id: String) {
         toastText = nil
         toastIcon = systemImage
@@ -272,8 +275,8 @@ struct MacSettingsSidebarWindow: View {
         opener.showApp()
     }
 
-    /// A shared section pushed a route: Settings pages become panes; voices and transcripts are selected in the main
-    /// window (as `MacSettingsWindow.absorb`).
+    /// A shared section pushed a route: Settings pages become panes; people and transcripts are selected in the main
+    /// window (as `MacRootView.absorb`).
     private func absorb(_ path: [Route]) {
         guard let first = path.first else { return }
         router.path = []
@@ -285,24 +288,19 @@ struct MacSettingsSidebarWindow: View {
         case .sharePerson(let id):
             navigator.show(MacSettingsPane.sharing)
             navigator.sharePerson = id
-        case .voices:
-            selection.sidebar = .voices
-            opener.showApp()
-        case .voice(let id):
-            selection.sidebar = .voices
+        case .person(let id):
             selection.voice = id
+            MacHomeState.shared.show(.people)
             opener.showApp()
         case .transcript(let id):
             selection.showLibraryRecording(id)
-            opener.showApp()
-        case .sharedWithMe:
-            MacRootView.showShared(copyKey: nil, ownerKey: nil, selection: selection, env: env)
+            MacHomeState.shared.show(.recordings)
             opener.showApp()
         case .sharedRecording(let key):
             MacRootView.showShared(copyKey: key, ownerKey: nil, selection: selection, env: env)
             opener.showApp()
-        // The redesign's pages belong to the main window's new home (`redesign-skeleton.md`).
-        case .person, .space, .manageSpaces:
+        // Spaces belong to the main window's home: it shows them as sheets (`MacRootView.absorb`).
+        case .space, .manageSpaces:
             opener.showApp()
         }
     }

@@ -267,9 +267,6 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let argAlwaysOnDebug = "-alwaysOnDebug"
     /// DEBUG only: `-alwaysOnSessionMode measurement|default` forces the iPhone's always-on session mode.
     public static let argAlwaysOnSessionMode = "-alwaysOnSessionMode"
-    /// `-newHome`: the redesign's new root (the iPhone's tab bar and the Mac's home) instead of the Library, until the
-    /// swap (`redesign-skeleton.md`). Read only in DEBUG builds of the apps (`AppEnvironment.usesNewHome`).
-    public static let argNewHome = "-newHome"
     /// What `TRANSCRIBE_ALWAYS_ON_FACT` may name (design §16): the fake capture plays `call`, `micSilent`,
     /// `noBuiltInMic` and `cannotMix`; the fake conditions `lowPower`, `hot` and `storage`; the environment `otherCopy`.
     public static let alwaysOnFacts: Set<String> = ["call", "lowPower", "hot", "storage", "noBuiltInMic", "otherCopy",
@@ -401,13 +398,10 @@ public struct LaunchConfig: Sendable, Equatable {
     /// `-callDetectionLive`: a fake-engine run watches for real calls (call detection is otherwise off in fake-engine
     /// and UI-test runs). Read only in DEBUG builds; Release ignores it.
     public var callDetectionLive: Bool
-    /// `-newHome`: show the redesign's new root (`argNewHome`). Parsed in every build; the apps honour it in DEBUG only.
-    public var newHome: Bool
 
     public init(arguments: [String], environment: [String: String]) {
         useFakeEngine = arguments.contains(Self.argUseFakeEngine) || environment["TRANSCRIBE_ENGINE"] == "fake"
         uiTesting = arguments.contains(Self.argUITesting)
-        newHome = arguments.contains(Self.argNewHome)
         seed = environment[Self.envSeed].flatMap(SeedName.init(rawValue:))
         script = environment[Self.envScript].flatMap(FakeScriptName.init(rawValue:)) ?? .newVoices
         speed = environment[Self.envSpeed].flatMap(FakeSpeed.init(rawValue:)) ?? (uiTesting ? .instant : .demo)

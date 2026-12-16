@@ -9,10 +9,11 @@ import TranscribeKit
 /// button; a note for keyboards without a usable fn key; and what the shortcuts and dictation do with what you type and
 /// say.
 ///
-/// Seeing it hides the sidebar's permission note for good (`introSeen`). While it is on screen, permissions are read
+/// Seeing it hides the Now card's permission notice for good (`introSeen`). While it is on screen, permissions are read
 /// again every 2 s, so a grant made in System Settings shows here without a relaunch where macOS allows it. "On screen"
-/// is scroll visibility inside the Shortcuts tab's scroll pane (`MacSettingsWindow`), which is on screen only while its
-/// tab is selected. Whatever asks for Shortcuts selects the tab (`MacSettingsNavigator`).
+/// is scroll visibility inside the Shortcuts pane (`MacSettingsSidebarWindow`), which is on screen only while its pane
+/// is selected. Whatever asks for Shortcuts selects the pane (`MacSettingsNavigator`). (The tabbed `MacSettingsWindow`
+/// and the sidebar's note went at the swap, 2026-12-16.)
 ///
 /// In the sidebar window's Shortcuts pane (`inPane`, board S-Mac-Shortcuts) the dictation word list moves to the
 /// Dictation pane, the privacy note keeps its first two sentences with "More" for the dictation part

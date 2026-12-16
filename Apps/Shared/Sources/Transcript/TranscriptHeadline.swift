@@ -3,11 +3,11 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The new header's title block (`transcript-redesign.md` "Header", new home only): the title (24 pt bold on the
+/// The header's title block (`transcript-redesign.md` "Header"): the title (24 pt bold on the
 /// iPhone, 22 on the Mac), renamed in place, over "Yesterday · 4:10 pm · 42 min · Work" whose space name opens the
-/// space control. In the content, not the toolbar, so a plain SwiftUI field takes the focus (the toolbar needed
-/// `TitleTextField`). The same rules as `TranscriptTitle`: `TranscriptHeading` for what shows, `TitleEdit` for what a
-/// rename saves.
+/// space control. In the content, not the toolbar, so a plain SwiftUI field takes the focus (the old root's toolbar
+/// title needed a UIKit / AppKit field; both went at the swap, 2026-12-16). `TranscriptHeading` for what shows,
+/// `TitleEdit` for what a rename saves.
 struct TranscriptHeadline: View {
     let title: String?
     let autoTitle: String?

@@ -52,11 +52,12 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
 }
 
 /// Which Settings tab or pane is selected, shared by the Settings window and everything that opens it at a tab or pane:
-/// "Shortcuts…", the sidebar's "Shortcuts need permission" and the HUD's Accessibility click choose Shortcuts, the
-/// sidebar status line iCloud, "Speaker settings" in Voices Recording. ⌘, and the toolbar gear open the last one.
+/// "Shortcuts…", the Now card's "Shortcuts need permission" and the HUD's Accessibility click choose Shortcuts,
+/// "Speaker settings" in People Recording. ⌘, and the home's Settings button open the last one.
 ///
-/// `tab` is the tabbed window's (`MacSettingsWindow`), `pane` the sidebar window's (`MacSettingsSidebarWindow`, the
-/// redesign of 2026-12-16). Setting `tab` also selects its pane (`MacSettingsPane(tab)`), so callers that still set a
+/// `pane` is the Settings window's (`MacSettingsSidebarWindow`, the redesign of 2026-12-16); `tab` is the old tabbed
+/// window's, kept as a coarser way to name a place (that window went at the swap, 2026-12-16). Setting `tab` also
+/// selects its pane (`MacSettingsPane(tab)`), so callers that still set a
 /// tab land on the right pane of either window; `show(_:)` sets both from a Settings page, keeping the finer pane
 /// (Always-on has a pane of its own, but lives in the Recording tab). The tab is remembered while the app runs only;
 /// the sidebar window also stores the last pane per Mac (`AppSettings.macSettingsPane`) and opens there the first time

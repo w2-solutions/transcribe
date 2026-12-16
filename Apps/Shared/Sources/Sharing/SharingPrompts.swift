@@ -52,7 +52,7 @@ struct SharingPrompts: ViewModifier {
         .onChange(of: env.sharedWithMe?.revision) { _, _ in
             guard let shared = env.sharedWithMe else { return }
             announceWithdrawal(shared)
-            router.dropGoneShared(live: Set(shared.copies().map(\.key)), hasSenders: shared.hasSenders)
+            router.dropGoneShared(live: Set(shared.copies().map(\.key)))
         }
     }
 

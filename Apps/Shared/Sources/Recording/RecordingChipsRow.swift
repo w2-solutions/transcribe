@@ -21,7 +21,7 @@ struct RecordingChipsRow: View {
         let recorder = env.recorder
         RecordingChips(recordingID: recorder.recordingID,
                        isDisabled: isStopping || recorder.state == .stopping || !recorder.isActive,
-                       showsSpace: env.usesNewHome, alignment: alignment, showsTags: $showsTags)
+                       showsSpace: true, alignment: alignment, showsTags: $showsTags)
             .id(recorder.recordingID)
     }
 }
