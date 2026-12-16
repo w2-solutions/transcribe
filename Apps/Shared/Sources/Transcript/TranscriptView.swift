@@ -772,17 +772,21 @@ struct TranscriptView: View {
     /// `content`).
     private func headline(_ recording: Recording) -> some View {
         let spaces = Spaces.items(allTags)
-        let detail = CaptureDetail.decode(recording.captureDetailJSON)
+        // Only the Mac names the source ("· Microphone ·"); the iPhone records the microphone alone
+        // (`transcript-redesign.md` "Header").
         #if os(macOS)
         let form = TranscriptSubtitle.Form.mac
+        let detail = CaptureDetail.decode(recording.captureDetailJSON)
+        let source = TranscriptSubtitle.sourceName(recordingSource: recording.source,
+                                                   captureSources: detail?.captureSources ?? .microphone)
         #else
         let form = TranscriptSubtitle.Form.phone
+        let source: String? = nil
         #endif
         let subtitle = TranscriptSubtitle.make(
             createdAt: recording.createdAt, duration: recording.duration,
             showsDate: recording.title != nil || recording.autoTitle != nil,
-            source: TranscriptSubtitle.sourceName(recordingSource: recording.source,
-                                                  captureSources: detail?.captureSources ?? .microphone),
+            source: source,
             spaceName: TranscriptSubtitle.spaceName(spaceID: recording.spaceID, spaces: spaces),
             form: form, now: env.clock.now)
         return TranscriptHeadline(title: recording.title, autoTitle: recording.autoTitle,

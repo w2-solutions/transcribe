@@ -106,7 +106,8 @@ enum ResolvedRoute: Equatable {
                 router.nameSpeaker(NameSpeakerContext(recordingID: id, key: key))
             }
         case .voice(let id):
-            router.path = [.voices, .voice(id)]
+            // The redesign's person page replaces Voices under the new home (`people.md`).
+            router.path = env.usesNewHome ? [.person(id)] : [.voices, .voice(id)]
         case .sharedWithMe:
             router.path = [.sharedWithMe]
         case .sharedItem(let key):
