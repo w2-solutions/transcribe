@@ -381,7 +381,8 @@ struct ShareSheetView: View {
     }
 
     /// "In this recording" and "Add from Contacts…": the iPhone with Contacts (`AppEnvironment.contacts`; nil on the
-    /// Mac, decision 6, and in test runs that seed no contacts).
+    /// Mac, decision 6, and in test runs that seed no contacts) and with invites on (`ContactInvitesRelease`, off in
+    /// Release builds): Contacts on a person ships without invites, so having Contacts alone shows neither.
     private static func contactInvites(_ env: AppEnvironment) -> Bool {
         #if os(iOS)
         env.contacts != nil && ContactInvitesRelease.isOn

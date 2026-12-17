@@ -319,6 +319,10 @@ extension SummaryJobs {
             return
         }
         let byHand = job.how == .asked
+        // Automatic tags come only with a recording's first ready summary (`auto-tags.md`): none, or only a declined
+        // one, before this job.
+        var firstReady = true
+        if case .ready = r.storedSummary { firstReady = false }
         // D25: the user's summary instructions as they are when the job starts, for every row of its plan; an edit
         // meanwhile is used from the next job. Logged only as custom or not, never the text.
         let guidance = SummaryPrompts.customGuidance(ranking.promptText)
@@ -370,8 +374,13 @@ extension SummaryJobs {
                 let by = provenance(provider, generator, row: row, device: device, hash: hash, guidance: guidance,
                                     job: job)
                 clearBackoffs(of: id)
-                savedReady = save(outcome.summary(by: by), outcome: outcome, job: job, expected: job.expected,
-                                  hash: hash, source: source)
+                let summary = outcome.summary(by: by)
+                savedReady = save(summary, outcome: outcome, job: job, expected: job.expected, hash: hash,
+                                  source: source)
+                if savedReady {
+                    await suggestTags(after: summary, job: job, generator: generator, token: token,
+                                      firstReady: firstReady)
+                }
                 return
             }
         }

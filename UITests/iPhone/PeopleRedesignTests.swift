@@ -78,6 +78,22 @@ final class PeopleRedesignTests: FlowTestCase {
         XCTAssertTrue(app.element(AX.Person.merge).exists)
     }
 
+    /// "Show all 5" under Appears in on Liam's page opens the Search tab with Liam's chip alone and his five
+    /// recordings (2026-12-17; `Router.showRecordings(person:)`, `people.md`).
+    @MainActor func testShowAllOpensSearchFilteredToThePerson() {
+        let app = launchOnPeople()
+        openVoice(0, in: app)   // Liam: in all five recordings, so the page shows two and "Show all 5"
+        app.scrollTo(AX.Person.showAll).press()
+
+        app.waitFor(AX.Search.tab, timeout: 10)
+        Wait.label(app.waitFor(AX.Search.chip(0)), contains: "Liam")
+        XCTAssertFalse(app.element(AX.Search.chip(1)).exists, "The person's chip is the only one")
+        app.waitFor(AX.Search.result(0), timeout: 10)
+        // The results are lazy: the fifth is scrolled to, and there is no sixth.
+        app.scrollTo(AX.Search.result(4))
+        XCTAssertFalse(app.element(AX.Search.result(5)).waitForExistence(timeout: 2), "Liam's five recordings only")
+    }
+
     @MainActor func testSampleGroupsExpandOnTap() {
         let app = launchOnPeople()
         openVoice(1, in: app)   // Karan: two sound groups

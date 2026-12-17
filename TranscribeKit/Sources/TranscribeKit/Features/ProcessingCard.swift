@@ -75,7 +75,7 @@ public enum ProcessingCard {
     public struct Buttons: Equatable, Sendable {
         /// "Try again", in place of the leave button, while the recording waits for a setup that failed.
         public var retry: Bool
-        /// The prominent leave button ("Continue in background", or "Back to Recordings" while an iPhone recording
+        /// The prominent leave button ("Continue in background", or "Back to Home" while an iPhone recording
         /// waits for setup); nil when there is none (the Mac's new layout: its window stays).
         public var leave: String?
         /// The quiet button that folds the card into the progress pill: "Show transcript now", or "Hide" on the Mac's

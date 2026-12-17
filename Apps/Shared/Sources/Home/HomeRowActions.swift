@@ -108,7 +108,11 @@ struct HomeRowActions: ViewModifier {
 }
 
 #if os(iOS)
-/// The iPhone's swipes: leading Tags; trailing Delete, then Move to Space.
+/// The iPhone's swipes: leading Tags; trailing Delete, then Move to Space. Their buttons are words without icons
+/// (2026-12-17; `home-scroll.md`): UIKit offers a row's swipes to accessibility clients as custom actions, and an
+/// action with an image has it drawn and PNG-encoded on every accessibility query (58 % of the main thread under
+/// XCUITest and `axe` in F1's profile, `redesign-gate-f1.md` "Where the time goes"; Voice Control pays it too). The
+/// swipes are off under VoiceOver and Switch Control, which get the row's text-only custom actions instead.
 private struct HomeRowSwipes: ViewModifier {
     let isEnabled: Bool
     let index: Int
@@ -120,9 +124,7 @@ private struct HomeRowSwipes: ViewModifier {
         if isEnabled {
             content
                 .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                    Button(action: onTags) {
-                        Label(HomeRowCopy.tagsSwipe, systemImage: "face.smiling")
-                    }
+                    Button(HomeRowCopy.tagsSwipe, action: onTags)
                     .tint(DS.Colour.ink)
                     .accessibilityIdentifier(AX.Home.rowSwipeTags(index))
                 }
@@ -130,14 +132,10 @@ private struct HomeRowSwipes: ViewModifier {
                     // No `.destructive` role: in a swipe action that role makes the List remove the row at once,
                     // before the confirmation, and the real delete then removed it a second time; UIKit's collection
                     // view asserted and the app ended (G3, 2026-12-16). The tint keeps it red.
-                    Button(action: onDelete) {
-                        Label(HomeRowCopy.deleteSwipe, systemImage: "trash")
-                    }
+                    Button(HomeRowCopy.deleteSwipe, action: onDelete)
                     .tint(DS.Colour.destructive)
                     .accessibilityIdentifier(AX.Home.rowSwipeDelete(index))
-                    Button(action: onAskMove) {
-                        Label(HomeScreen.moveToSpaceTitle, systemImage: "square.stack")
-                    }
+                    Button(HomeScreen.moveToSpaceTitle, action: onAskMove)
                     .tint(DS.Colour.secondary)
                     .accessibilityIdentifier(AX.Home.rowSwipeMove(index))
                 }

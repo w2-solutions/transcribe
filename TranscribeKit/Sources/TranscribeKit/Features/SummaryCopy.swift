@@ -219,6 +219,10 @@ public struct SummaryCopy: Sendable, Equatable {
 
     public static let settingsTitle = "Summaries"
     public static let autoSwitch = "Summarise recordings automatically"
+    /// The switch under it (`AppSettings.suggestTags`, `auto-tags.md`), and what it does.
+    public static let suggestTagsSwitch = "Suggest tags"
+    public static let suggestTagsNote = "When a recording’s first summary is made, the same model adds up to 2 of your tags "
+        + "that fit it, if it has no tags yet. It sees only the summary and your tag names."
     /// The iPhone root's row that opens the model list, and the Mac's header above it.
     public static let modelsRow = "Models"
     /// The iPhone root's Models row with no row ready anywhere.

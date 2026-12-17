@@ -78,8 +78,9 @@ final class Router {
     /// iPhone: shows a tab, with `path` pushed on its stack (`TabShell`).
     func show(tab: HomeTab, path: [Route] = []) { tabRequest = TabRequest(tab: tab, path: path) }
 
-    /// iPhone: Show (Everything, Mine, Shared with me) that Recordings should switch to, at All (an accepted share, a
-    /// sender in People, the `shared` launch route). `HomeView` applies it and clears it.
+    /// iPhone: Show (Everything, Mine, Shared with me) that Recordings should switch to, at All (an accepted share, the
+    /// `shared` launch route; a sender in People opens Search instead since 2026-12-17). `HomeView` applies it and
+    /// clears it.
     var homeWhoseRequest: WhoseFilter?
 
     /// iPhone: Recordings at All with Show → Shared with me (where the copies shared with the user are, decision 4).
@@ -100,6 +101,27 @@ final class Router {
         show(tab: .search)
         #endif
         libraryTagRequest = tag
+    }
+
+    /// One filter the recordings should be found by, alone (no other chip, no space, no words), asked for from
+    /// somewhere else: People's "Shared with you" row (a sender) and a person page's "Show all" (a voice). The
+    /// iPhone's Search replaces its search with it (`SearchTabView`); the Mac's home does (`MacRootView.showOnly`),
+    /// with the switcher at All. Each clears it. Unlike `libraryTagRequest`, which adds a chip to the search there.
+    var searchRequest: SearchTabFilter?
+
+    /// The recordings someone shared with this account (`SharedSection.ownerKey`), and nothing else (2026-12-17, Liam:
+    /// People → Shared with you → a name shows "just their recordings … in the search screen with the filter
+    /// applied"; `search-tab.md` "Shared by one sender"). The iPhone opens the Search tab with that sender's chip.
+    func showRecordings(sharedBy ownerKey: String) { showRecordings(only: .sender(ownerKey)) }
+
+    /// The recordings a voice is named in, and nothing else (a person page's "Show all"; `people.md`).
+    func showRecordings(person profileID: UUID) { showRecordings(only: .library(.person(profileID))) }
+
+    private func showRecordings(only filter: SearchTabFilter) {
+        #if os(iOS)
+        show(tab: .search)
+        #endif
+        searchRequest = filter
     }
     func nameSpeaker(_ ctx: NameSpeakerContext) { sheet = .nameSpeaker(ctx) }
 

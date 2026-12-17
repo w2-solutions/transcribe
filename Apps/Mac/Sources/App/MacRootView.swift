@@ -174,6 +174,13 @@ struct MacRootView: View {
         // The Recording window can be open but covered or minimised: bring it to the front.
         .onChange(of: router.recordingFocusRequest) { _, _ in openWindow(id: "recording") }
         .onChange(of: router.path) { _, path in absorb(path) }
+        // People's "Shared With You" rows and a person page's "Show All" (`Router.showRecordings`): Recordings with
+        // only that sender or person in the search.
+        .onChange(of: router.searchRequest, initial: true) { _, filter in
+            guard let filter else { return }
+            router.searchRequest = nil
+            Self.showOnly(filter, selection: selection, env: env)
+        }
         .modifier(WithdrawnNoticeReset(sidebar: selection.sidebar, sharedCopy: selection.sharedCopy))
         // `initial`: ⌘O and ⌘N also reopen this window, which then sees the request as it appears.
         .onChange(of: selection.importRequested, initial: true) { _, requested in
@@ -334,6 +341,23 @@ struct MacRootView: View {
             selection.sidebar = .sharedFrom(owner)
         } else {
             selection.sidebar = .all
+        }
+    }
+
+    /// Recordings at All with only `filter` in the header's search: a sender's copies (2026-12-17, Liam: People →
+    /// Shared With You → a name shows just their recordings; `search-tab.md` "Shared by one sender") or the recordings
+    /// a voice is named in (a person page's "Show All"). The switcher goes to All (a space hides the copies, and a
+    /// person's recordings are in every space) and the search starts over. A sender also becomes the selection's
+    /// sender, as `showShared` makes it, so the pane waits for a copy to be chosen.
+    static func showOnly(_ filter: SearchTabFilter, selection: MacSelection, env: AppEnvironment) {
+        let home = MacHomeState.shared
+        home.show(.recordings)
+        env.settings.selectedSpaceID = nil
+        home.clearSearch()
+        home.query.add(filter)
+        if case .sender(let owner) = filter, selection.sidebar.sharedOwnerKey != owner,
+           env.sharedWithMe?.sections().contains(where: { $0.ownerKey == owner }) == true {
+            selection.sidebar = .sharedFrom(owner)
         }
     }
 

@@ -67,12 +67,15 @@ public enum SearchFilterMenus {
     ///   - people: every saved voice (`SearchTabModel.people`), in any order (People's order is applied).
     ///   - tags: tags of kind tag only.
     ///   - months: the named months holding a recording, newest first.
+    ///   - senders: the people who share recordings with this account (`SearchSender.make`), listed in Person after
+    ///     the voices.
     public static func menus(query: SearchTabQuery, spaces: [SpaceItem], people: [SearchTabPerson], tags: [SearchTag],
-                             months: [DateRangeFilter],
+                             months: [DateRangeFilter], senders: [SearchSender] = [],
                              environment: SearchEnvironment = .current) -> [SearchFilterMenu] {
-        let mac = SearchTabModel.macMenus(query: query, people: people, tags: tags, months: months,
+        let mac = SearchTabModel.macMenus(query: query, people: people, tags: tags, months: months, senders: senders,
                                           environment: environment)
-        let chips = query.chips(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
+        let chips = query.chips(spaces: spaces, people: people.map(\.person), tags: tags, senders: senders,
+                                environment: environment)
         func value(_ kind: SearchTabFilter.Kind) -> String { MacHomeModel.menuValue(kind, chips: chips) }
         func shown(_ kind: SearchTabFilter.Kind) -> (title: String?, more: Int, emoji: String?) {
             SearchFilterMenus.valueTitle(kind, chips: chips)
@@ -90,7 +93,8 @@ public enum SearchFilterMenus {
                                         valueTitle: shown(.space).title, valueMore: shown(.space).more))
         }
         out.append(SearchFilterMenu(kind: .person, title: SearchTabCopy.person, entries: .items(mac.person),
-                                    chosenCount: query.library.personIDs.count, accessibilityValue: value(.person),
+                                    chosenCount: query.library.personIDs.count + query.senderKeys.count,
+                                    accessibilityValue: value(.person),
                                     emptyText: mac.person.isEmpty ? SearchTabCopy.noPeople : nil,
                                     valueTitle: shown(.person).title, valueMore: shown(.person).more))
         out.append(SearchFilterMenu(kind: .tag, title: SearchTabCopy.tag, entries: .items(mac.tag),

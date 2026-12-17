@@ -27,7 +27,7 @@ and what has not.
   chips, summary card, turns with a time column), chat, the Name sheet with Discard Voice, the dark recording screen
   and the processing card, and the new share sheet (one "They get" level, people to tick).
 - **Data:** schema V11 extended, no new version (`schema-v11.md`).
-- **Release 2** (built 2026-12-16 in tranche 4, never compiled before gate G4): Contacts on a person (`contact-sharing-contacts.md`), inviting by Messages or Mail (`contact-sharing-invite.md`), invite links opening the app at Accept (`contact-sharing.md` "Release 2: the link as built"; the token in the fragment). Off in Release builds (`Composition.contactsAccess`, `ContactInvitesRelease`) until release 2 ships. Before a team-signed build: Liam ticks Associated Domains on both App IDs in the Apple Developer portal; the website's invite page (w2-website #55) must be live before release 2 ships.
+- **Release 2** (built 2026-12-16 in tranche 4, never compiled before gate G4): Contacts on a person (`contact-sharing-contacts.md`), inviting by Messages or Mail (`contact-sharing-invite.md`), invite links opening the app at Accept (`contact-sharing.md` "Release 2: the link as built"; the token in the fragment). Split 2026-12-17 (the product owner, on Liam's question): Contacts on a person ships in the next release on the iPhone (`ContactsOnPersonRelease`; never run with real Contacts or on a device); invites and invite links stay off in Release builds (`ContactInvitesRelease`) until release 2 ships (`contact-sharing.md` "What ships when"). Before a team-signed build: Liam ticks Associated Domains on both App IDs in the Apple Developer portal; the website's invite page (w2-website #55) must be live before release 2 ships.
   The website's invite page is a draft pull request, `w2-solutions/w2-website` #55, not merged.
 - **Not changed:** no version bump, no release notes. The app icon and logo were not changed by the redesign itself; the logo changed 2026-12-17 at Liam's request (six solid bars, board Logo-Vertical; `ui-redesign-rounds.md` "The logo of 2026-12-17", render steps in `design/LOGO-RENDER.md`).
 
@@ -376,9 +376,9 @@ Liam on 0.10.0 (iPhone): opening Settings, People and the other tabs lagged. Cau
 
 Found, not fixed here (other owners' files): Search's `SearchTabContext` is rebuilt on every draw (every chip toggle,
 keyword and `@Query` update) and walks every voice's speakers (`LibraryQuery.recordingIDs(namedFor:)`), every
-recording for months and tag counts; Home works out its timeline over every recording on every draw; the root's
-`GoneModelObserver` fetches every recording, voice and tag again after each save only to compare ids. The same cache
-(key: saves) would fit each. Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
+recording for months and tag counts (since memoised, `search-tab.md`). Home's timeline on every draw and the root's
+`GoneModelObserver` fetching every recording, voice and tag after each save were fixed on `rd/g-scroll`
+(`home-scroll.md`). Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
 through `@Query`, and how long each screen takes now (Instruments' SwiftUI template on an iPhone 15 is the check).
 
 ## F1 (2026-12-17; the 0.10.0 follow-ups)
@@ -387,6 +387,12 @@ Logo, relative date headings, Search's filter line and the tab speed changes bui
 `claude/project-thread-7exiu1`: both apps compiled first time (one kit test needed a compile fix), 196 filtered logic tests and 88 of 88 iPhone UI tests
 (13 classes) passed, no Mac UI test ran. The lag check, its profile and what is left are in `redesign-gate-f1.md`, with
 F2 (tabs kept alive in a `TabView`; written without a compiler, not yet built or run).
+
+## G6 (2026-12-17; release 2 with invites; iPhone simulator only)
+
+Both apps built, the affected logic suites and 143 of 143 iPhone UI tests in 16 classes passed after three kit test
+fixes; Associated Domains ticked on the iPhone App ID. Details, screenshots and what was not covered:
+`redesign-gate-g6.md`.
 
 ## Not yet verified (as of 2026-12-17)
 

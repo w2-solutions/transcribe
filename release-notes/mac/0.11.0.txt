@@ -1,0 +1,9 @@
+Find someone's recordings in one click. In People, click a person under Shared with you, or Show all on a person's page, and Recordings shows only theirs, with a "Shared by" filter you can clear.
+
+Automatic tags. When a recording's summary is made, Transcribe can add up to two of your existing tags that fit it. It never makes up new tags, and a tag you remove isn't added back. Turn it off in Settings → Summaries → Suggest tags.
+
+Smoother scrolling. The recordings list is worked out once and only updated when something changes.
+
+Invite links. An invite to a recording you share now opens straight in Transcribe at Accept, on your Mac or iPhone. On iPhone you can also link a voice to a contact and invite people from Contacts.
+
+Update the iPhone app to 0.11.0 too.

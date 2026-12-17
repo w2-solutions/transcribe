@@ -27,6 +27,10 @@ extension AX.Search {
     /// and Tag's `manage` ("Manage tags…"); When: a date's slug (`today`, `thisMonth`, `month.2026.11`), `month` and
     /// `time` (the submenus), `time.<raw>` (`time.morning`) and `custom`; Whose: `everything`, `mine`, `shared`.
     static func filterMenuItem(_ kind: String, _ item: String) -> String { "search.menu.\(kind).\(item)" }
+    /// A sender in Person ▾, after the voices ("Shared by Sam"; 2026-12-17, `search-tab.md` "Shared by one sender"):
+    /// `search.menu.person.sender.<i>`, counted among the senders (by name). The sender's chip is `search.chip.<i>`,
+    /// labelled "Shared by, Sam".
+    static func senderMenuItem(_ i: Int) -> String { filterMenuItem("person", "sender.\(i)") }
     /// The results list.
     static let results = "search.results"
     /// A day's heading in the results; value the heading ("Today").

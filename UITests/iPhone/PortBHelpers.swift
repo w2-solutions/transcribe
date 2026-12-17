@@ -20,7 +20,7 @@ extension XCUIApplication {
         waitFor(id, timeout: 20, file: file, line: line).press()
     }
 
-    /// The Recordings tab, at home.
+    /// The Home tab (labelled "Recordings" until 2026-12-17), at home.
     @MainActor func portBOpenRecordings(file: StaticString = #filePath, line: UInt = #line) {
         portBTab(AX.Tabs.recordings, file: file, line: line)
         waitFor(AX.Home.screen, file: file, line: line)

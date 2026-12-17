@@ -59,6 +59,21 @@ extension SyncSuites {
             expectConverged(f.devices)
         }
 
+        /// A shared copy never gets tags (`auto-tags.md`): the recipient's own summary asks for none, even with tags in
+        /// the recipient's library whose name the summary uses.
+        @Test func anOwnSummaryOfASharedCopyAsksForNoTags() async throws {
+            let f = try await F.make()
+            defer { f.cleanup() }
+            f.r.settings.autoSummaries = false
+            f.r.startSummaries()
+            #expect(f.r.settings.suggestTags)
+            _ = try f.r.store.createTag(name: "Conversation", emoji: nil)
+            #expect(try await makeOwn(f, on: f.r, f.o.r1) == nil)
+            #expect(own(f, f.r, f.o.r1).summary != nil)
+            #expect(await !f.r.generator.requests.isEmpty)
+            #expect(await !f.r.generator.requests.contains { $0.purpose == .tags })
+        }
+
         /// It runs as a job asked for by hand, under the by-hand gates as built (`sharing-recipient.md`): nothing starts
         /// while a capture holds the microphone, and it runs once the capture ends; Low Power Mode, `.serious` heat and
         /// a chat answering (or preparing) do not hold it, as they do not hold Summarise on the user's own recordings.

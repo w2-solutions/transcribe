@@ -30,7 +30,7 @@ paths:
 
 # Home: the timeline, the Now card and Search (redesign of 2026-12-16)
 
-What each tranche actually built (kit and screens, with names, tests and what is not verified) is in `home-timeline-built.md`, split out on 2026-12-16 to keep this file under 40,000 characters.
+What each tranche actually built (kit and screens, with names, tests and what is not verified) is in `home-timeline-built.md`, split out on 2026-12-16 to keep this file under 40,000 characters. The iPhone tab and screen named Home, and the memoised timeline for smooth scrolling (2026-12-17), are in `home-scroll.md`.
 
 The new home of both apps. On the iPhone a tab bar (Recordings, People, Search, Settings, with the record key in the middle) replaces the Library and its dock; on the Mac one window with Recordings and People in the header replaces the sidebar. Decided 2026-12-16 (Liam: "go with your recommendations"; the lead's `contracts.md` in the project files, decisions 4 and 7). Boards: Main (iPhone home), A2-Now-states, R-iPhone-AlwaysOn, A2-iPhone-Search, A2-Mac. Status: specified 2026-12-16; the timeline (1.1), the Now card (1.2) and Search (1.5) logic and the design kit (1.10) written the same day without a compiler ("Timeline logic as built", "As built (tranche 1.2)", "Search logic as built", `redesign-kit.md`); the Now card's views and the restyled panel written in tranche 2.2 ("As built (tranche 2.2)"); the iPhone home, Search and the Mac home in tranches 2.1, 2.3 and 2.12 (`home-timeline-built.md`). Since the swap of 2026-12-16 (tranche 3.1) it is the only home in every build; what ran and what has not is `redesign-status.md`. Spaces and the switcher are `spaces.md`; People is `people.md`; the transcript and recording screens are `transcript-redesign.md`; Settings is `settings-redesign.md`. What stays from the 2026-11-30 redesign (the record key, tags, Copy, the calm unnamed voices) is `ui-redesign.md`.
 
@@ -44,7 +44,7 @@ Tranche 3.1 made this home the only root in every build (the flag is gone: `rede
 
 ## iPhone shell (`Apps/iPhone/Sources/App/TabShell.swift`)
 
-- Tab bar (glass), in order: **Recordings**, **People**, the record key (centre, label "Start recording"; the existing `RecordKey`, decision 8; 6 bars since the logo of 2026-12-17), **Search**, **Settings**. Ids `tab.recordings`, `tab.people`, `tab.search`, `tab.settings`, `home.recordKey`. The record key starts a recording from any tab; while a recording is minimised it shows the red live strip as today.
+- Tab bar (glass), in order: **Home** (labelled "Recordings" until 2026-12-17, which ran off the screen; `home-scroll.md`), **People**, the record key (centre, label "Start recording"; the existing `RecordKey`, decision 8; 6 bars since the logo of 2026-12-17), **Search**, **Settings**. Ids `tab.recordings`, `tab.people`, `tab.search`, `tab.settings`, `home.recordKey`. The record key starts a recording from any tab; while a recording is minimised it shows the red live strip as today.
 - Settings is a tab (no gear button). The old Library's title menu goes; its items move to the ⋯ menu below and to Search.
 
 ## Recordings tab (`Apps/Shared/Sources/Home/HomeView.swift`)

@@ -43,6 +43,7 @@ public final class AppSettings {
         static let alwaysOnKeepFrom = "alwaysOn.keepFrom"
         static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
         static let autoSummaries = "settings.autoSummaries"
+        static let suggestTags = "settings.suggestTags"
         static let askToRecordCalls = "settings.askToRecordCalls"
         // The model list's per-Mac keys (`model-providers.md` §2.4): never synced, each behind `fakeKeyPrefix`.
         static let localServerAddresses = "settings.localServerAddresses"
@@ -63,7 +64,7 @@ public final class AppSettings {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    /// Put before the four always-on keys, the summary switch, the call prompt's switch and the model list's six keys:
+    /// Put before the four always-on keys, the summary switches, the call prompt's switch and the model list's six keys:
     /// "fake." (`fakeKeyPrefix`)
     /// in plain fake-engine runs (not UI tests, which have a suite of their own), so a fake run's switches, choices,
     /// consent and Keep going never change the installed app's (a Debug Mac build shares this Mac's defaults with
@@ -128,6 +129,11 @@ public final class AppSettings {
     /// default (`autoSummariesDefault`) is on, except in Debug builds with the real engine; the key is written only
     /// when the switch flips, so an absent key keeps reading the default. Turning it off never deletes a summary.
     public var autoSummaries: Bool { didSet { defaults.set(autoSummaries, forKey: fakeKeyPrefix + Key.autoSummaries) } }
+    /// "Suggest tags" on this device (Settings → Summaries, `auto-tags.md`): when this device makes a recording's first
+    /// summary and the recording has no tags, the same model picks up to two of the user's existing tags for it. Per
+    /// device, never synced, like `autoSummaries`. On by default; the key is written only when the switch flips. Turning
+    /// it off removes no tag.
+    public var suggestTags: Bool { didSet { defaults.set(suggestTags, forKey: fakeKeyPrefix + Key.suggestTags) } }
     /// "Ask to record calls" on this Mac (Settings → Recording): when another app starts a call, a prompt asks whether
     /// to record it (`CallPromptRules`). Per Mac, never synced; the iPhone never reads it. Default
     /// `defaultAskToRecordCalls`; the key is written only when the switch flips.
@@ -296,6 +302,7 @@ public final class AppSettings {
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
+        suggestTags = defaults.object(forKey: fakeKeyPrefix + Key.suggestTags) as? Bool ?? true
         askToRecordCalls = defaults.object(forKey: fakeKeyPrefix + Key.askToRecordCalls) as? Bool ?? Self.defaultAskToRecordCalls
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
