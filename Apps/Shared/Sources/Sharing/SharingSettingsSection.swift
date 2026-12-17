@@ -307,9 +307,12 @@ struct SharePersonDetailView: View {
                     inviteRow(owner, name: name, status: status, changedOutside: changedOutside)
                     if hasLink, let url = participants?.url {
                         Button {
-                            // The w2solutions.ai form (release 2): it installs Transcribe when it is missing,
-                            // else opens it at Accept; the iCloud link itself when it cannot be made.
-                            Pasteboard.copy((InviteLink.url(forShare: url) ?? url).absoluteString)
+                            // Release 2 (invites on, `ContactInvitesRelease`): the w2solutions.ai form, which
+                            // installs Transcribe when it is missing, else opens it at Accept. Until then (every
+                            // Release build, and the Mac) the iCloud link itself: the website's invite page and the
+                            // apps' universal links are not live yet.
+                            let w2Link = ContactInvitesRelease.isOn ? InviteLink.url(forShare: url) : nil
+                            Pasteboard.copy((w2Link ?? url).absoluteString)
                             toast.show(SharingCopy.linkCopied, systemImage: "link", id: AX.Sharing.toast)
                         } label: {
                             SettingsListAction(title: SharingCopy.copyInviteLink)

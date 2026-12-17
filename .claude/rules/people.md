@@ -97,7 +97,7 @@ A sheet over the transcript (iPhone, medium and large detents) or a sheet 440 wi
 
 1. Header: "Speaker 2 · spoke for 0:13" (secondary, the speaker's `totalSeconds`), the title "Who is this?", and a Close button.
 2. **"Listen"**: two clips, the speaker's two longest clean turns, each with a play disc ("Play clip"), the quoted words (one line, cut with an ellipsis) and its length ("0:08"). Without audio on this device (audio sync), the clips show without play disc and the line "Audio is in iCloud. It plays once it's downloaded." 
-3. **"Name"**: a field (label "Name"), prefilled with the suggestion's name for a suggested voice, else empty and focused; release 2 adds "From Contacts…" at its right (`contact-sharing.md`; not shown in release 1).
+3. **"Name"**: a field (label "Name"), prefilled with the suggestion's name for a suggested voice, else empty and focused; the iPhone adds "From Contacts…" at its right (`contact-sharing.md`; Contacts on a person, in Release builds from the next release, decided 2026-12-17; never on the Mac).
 4. **"Saved voices"**: pills of the saved voices (the suggestion first and pressed, then by the most recent appearance, "You" last), then a dashed "+ New person" (clears the field and focuses it). Picking a pill fills the field. Typing a saved name selects its pill.
 5. "Remember this voice" switch (on by default) with its subtitle: "Adds this recording to Priya’s voice." for a saved person, "Saves Priya’s voice, so Transcribe recognises them next time." for a new name. Off: names the speaker in this recording only (existing remember-off naming).
 6. Primary button "Save and label 14 turns" (the speaker's `turnCount`; "Save and label 1 turn"), disabled while the field is empty.

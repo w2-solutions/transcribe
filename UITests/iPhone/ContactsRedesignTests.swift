@@ -127,12 +127,13 @@ final class ContactsRedesignTests: FlowTestCase {
         app.waitFor(AX.Contacts.pickerRow(0))
     }
 
-    /// The share sheet on the iPhone with Contacts: "In this recording" lists Karan (not linked to a contact) with
-    /// Invite…, and "Add from Contacts…" opens the list. Invite itself is tranche 4.3.
+    /// The share sheet on the iPhone with Contacts and invites (release 2, `TRANSCRIBE_CONTACT_INVITES=1`): "In this
+    /// recording" lists Karan (not linked to a contact) with Invite…, and "Add from Contacts…" opens the list. Invite
+    /// itself is tranche 4.3 (`InviteContactTests`).
     @MainActor func testTheShareSheetOffersContacts() {
         let app = UITestApp.launch(seed: "canvas", route: "transcript:1", now: "2026-12-16T15:30:00+11:00",
                                    extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off",
-                                                      "TRANSCRIBE_CONTACTS": "canvas"])
+                                                      "TRANSCRIBE_CONTACTS": "canvas", "TRANSCRIBE_CONTACT_INVITES": "1"])
         app.waitFor(AX.Transcript.sharedLine, timeout: 20).press()
         app.waitFor(AX.Share.sheet, timeout: 10)
         let speaker = app.scrollTo(AX.Share.speaker(0))
@@ -151,6 +152,22 @@ final class ContactsRedesignTests: FlowTestCase {
         app.element(AX.Contacts.pickerRow(0)).press()
         app.waitForGone(AX.Contacts.picker)
         app.waitFor(AX.Share.sheet)
+    }
+
+    /// What a Release build ships (2026-12-17, `contact-sharing.md` "What ships when"): Contacts on a person without
+    /// invites. With a fake address book and no `TRANSCRIBE_CONTACT_INVITES`, the share sheet has no "In this
+    /// recording" and no "Add from Contacts…". Every other test here but `testTheShareSheetOffersContacts` runs this way,
+    /// so the person page's contact and the Name sheet's From Contacts… are tested in the Release shape.
+    @MainActor func testContactsWithoutInvitesOfferNoInvite() {
+        let app = UITestApp.launch(seed: "canvas", route: "transcript:1", now: "2026-12-16T15:30:00+11:00",
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas", "TRANSCRIBE_SUMMARIES": "off",
+                                                      "TRANSCRIBE_CONTACTS": "canvas"])
+        app.waitFor(AX.Transcript.sharedLine, timeout: 20).press()
+        app.waitFor(AX.Share.sheet, timeout: 10)
+        // The sheet is built once Sam reads paired (as in `ShareSheetRedesignTests`).
+        Wait.value(app.waitFor(AX.Share.person(0)), equals: "paired, ticked", timeout: 30)
+        XCTAssertFalse(app.element(AX.Share.speaker(0)).exists, "In this recording is an invite: release 2")
+        XCTAssertFalse(app.element(AX.Share.addFromContacts).exists, "Add from Contacts is an invite: release 2")
     }
 
     /// Without `TRANSCRIBE_CONTACTS` the run has no Contacts: no From Contacts… and no contact rows.
