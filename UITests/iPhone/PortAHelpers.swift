@@ -166,6 +166,27 @@ extension XCUIApplication {
         return field
     }
 
+    /// Scrolls the Search tab until `id` is clear of the filter line and the field at the bottom (XCUITest calls a pill
+    /// under them hittable, and a tap then lands on the line or the field; G3, 2026-12-16; the filter line since
+    /// 2026-12-17, `search-tab.md`). Returns the element.
+    @MainActor @discardableResult
+    func portASearchShowAboveFilterLine(_ id: String, file: StaticString = #filePath,
+                                        line: UInt = #line) -> XCUIElement {
+        let e = scrollTo(id, file: file, line: line)
+        let bar = element(AX.Search.chipLine)
+        let field = element(AX.Search.bottomField)
+        let top: () -> CGFloat? = {
+            if bar.exists { return bar.frame.minY }
+            return field.exists ? field.frame.minY : nil
+        }
+        for _ in 0..<4 {
+            guard let limit = top(), e.frame.maxY > limit - 8 else { break }
+            let start = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
+        }
+        return e
+    }
+
     /// A pill of the Search tab's offers whose id starts with `prefix` (`search.person.`, `search.tag.`), by its label
     /// ("Person, Karan", "Tag, Ideas").
     @MainActor func portASearchPill(_ prefix: String, label: String) -> XCUIElement {

@@ -3,13 +3,22 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The chips line at the top of Search (`SearchTabQuery.chips`): one ink capsule per filter, in board order (spaces,
-/// people, tags, date, time of day, Whose), then Clear. One line that scrolls sideways with faded edges, as the
-/// Library search's chips do; a tap anywhere on a chip removes it.
-struct SearchTabChipBar: View {
+/// The filter line above the field (2026-12-17, Liam: "difficult to know other filter options after you select the
+/// first one … like it is for the mac app"; `search-tab.md`): the chosen filters first, one ink chip each that removes
+/// itself on a tap (`SearchTabQuery.chips` order: spaces, people, tags, date, time of day, Whose), then Clear, then a menu
+/// for every kind Search knows ("Space ▾", "Person ▾", "Tag ▾", "When ▾", "Whose ▾"; `SearchFilterMenus.menus`), so
+/// what else can narrow the search is always in view, as the Mac header's menus are. A kind with something chosen is
+/// drawn selected; its menu shows the choices checked and takes more (Person, Tag, Space) or another (When, Whose).
+/// One line that scrolls sideways with faded edges.
+struct SearchTabFilterBar: View {
     let chips: [SearchTabChip]
+    let menus: [SearchFilterMenu]
+    let onToggle: (SearchTabFilter) -> Void
     let onRemove: (SearchTabFilter) -> Void
     let onClear: () -> Void
+    let onCustomRange: () -> Void
+    let onManageTags: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -18,17 +27,29 @@ struct SearchTabChipBar: View {
                     SearchTabChipView(chip: chip, index: i) { onRemove(chip.filter) }
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                 }
-                Button(SearchCopy.clear, action: onClear)
-                    .buttonStyle(.plain)
-                    .scaledFont(size: 14, weight: .medium, relativeTo: .subheadline)
-                    .foregroundStyle(DS.Colour.accentText)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: Metrics.hit)
-                    .contentShape(Rectangle())
-                    .accessibilityHint("Removes every filter and the words")
-                    .accessibilityIdentifier(AX.Search.clear)
+                if !chips.isEmpty {
+                    Button(SearchCopy.clear, action: onClear)
+                        .buttonStyle(.plain)
+                        .scaledFont(size: 14, weight: .medium, relativeTo: .subheadline)
+                        .foregroundStyle(DS.Colour.accentText)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: Metrics.hit)
+                        .contentShape(Rectangle())
+                        .accessibilityHint("Removes every filter and the words")
+                        .accessibilityIdentifier(AX.Search.clear)
+                    Rectangle()
+                        .fill(DS.Colour.divider)
+                        .frame(width: 1, height: 20)
+                        .padding(.horizontal, 2)
+                        .accessibilityHidden(true)
+                }
+                ForEach(menus) { menu in
+                    SearchTabKindMenu(menu: menu, onToggle: onToggle, onCustomRange: onCustomRange,
+                                      onManageTags: onManageTags)
+                }
             }
             .padding(.horizontal, Metrics.inset)
+            .animation(reduceMotion ? nil : .snappy, value: chips.map(\.id))
         }
         .scrollIndicators(.hidden)
         .mask {
@@ -42,6 +63,128 @@ struct SearchTabChipBar: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Search.chipLine)
+    }
+}
+
+/// One kind's menu in the filter line: a capsule with the kind's name and ▾ (accent while something of the kind is
+/// chosen). Its entries are the Mac header's (`SearchTabModel.macMenus`), each a checkmark toggle; When has Month ▸ and
+/// Time of day ▸ and Custom range…; Tag ends with Manage tags….
+struct SearchTabKindMenu: View {
+    let menu: SearchFilterMenu
+    let onToggle: (SearchTabFilter) -> Void
+    let onCustomRange: () -> Void
+    let onManageTags: () -> Void
+
+    private var kind: String { menu.kind.rawValue }
+
+    var body: some View {
+        Menu {
+            // No `Section` in these menus: on iOS 27 the ids of items inside a menu's section do not reach XCUITest.
+            if let empty = menu.emptyText {
+                Text(empty)
+            }
+            switch menu.entries {
+            case .items(let items):
+                ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
+                    toggle(item, id: AX.Search.filterMenuItem(kind, menu.kind == .whose ? Self.whoseSlug(item) : "\(i)"))
+                }
+            case .when(let pills):
+                ForEach(pills) { pill in whenEntry(pill) }
+            }
+            if menu.showsManageTags {
+                Divider()
+                Button(SearchTabCopy.manageTags, action: onManageTags)
+                    .accessibilityIdentifier(AX.Search.filterMenuItem(kind, "manage"))
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(menu.title)
+                    .scaledFont(size: 14, weight: menu.isActive ? .semibold : .medium, relativeTo: .subheadline)
+                    .lineLimit(1)
+                if menu.chosenCount > 1 {
+                    Text("\(menu.chosenCount)")
+                        .scaledFont(size: 12, weight: .semibold, relativeTo: .caption)
+                        .monospacedDigit()
+                }
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .opacity(0.7)
+            }
+            .foregroundStyle(menu.isActive ? DS.Colour.accentText : DS.Colour.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: Metrics.height)
+            .background {
+                Capsule(style: .continuous).fill(DS.Colour.surface)
+                if menu.isActive { Capsule(style: .continuous).fill(DS.Colour.accentFill) }
+            }
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(menu.isActive ? Color.clear : DS.Colour.divider, lineWidth: 0.5)
+            }
+            .contentShape(Capsule(style: .continuous))
+            .fixedSize()
+            .frame(minHeight: Metrics.hit)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel(menu.title)
+        .accessibilityValue(menu.accessibilityValue)
+        .accessibilityHint("Shows choices")
+        .accessibilityAddTraits(menu.isActive ? .isSelected : [])
+        .accessibilityIdentifier(AX.Search.kindButton(kind))
+    }
+
+    /// "whose.mine" → "mine".
+    static func whoseSlug(_ item: SearchMenuItem) -> String {
+        item.id.hasPrefix("whose.") ? String(item.id.dropFirst("whose.".count)) : item.id
+    }
+
+    /// "date.today" → "today", "time.morning" → "time.morning", the rest as they are.
+    static func whenSlug(_ id: String) -> String {
+        id.hasPrefix("date.") ? String(id.dropFirst("date.".count)) : id
+    }
+
+    private func toggle(_ item: SearchMenuItem, id: String) -> some View {
+        Toggle(isOn: Binding(get: { item.isSelected }, set: { _ in onToggle(item.filter) })) {
+            if let slot = item.slot {
+                Label { Text(item.title) } icon: { MenuDot.image(slot: slot) }
+            } else if let emoji = item.emoji, !emoji.isEmpty, item.title != emoji {
+                Text("\(emoji)  \(item.title)")
+            } else if let detail = item.detail {
+                Text(item.title)
+                Text(detail)
+            } else {
+                Text(item.title)
+            }
+        }
+        .accessibilityLabel(item.accessibilityLabel)
+        .accessibilityIdentifier(id)
+    }
+
+    @ViewBuilder private func whenEntry(_ pill: SearchPill) -> some View {
+        switch pill.action {
+        case .toggle(let filter):
+            Toggle(pill.title, isOn: Binding(get: { pill.isSelected }, set: { _ in onToggle(filter) }))
+                .accessibilityLabel(pill.accessibilityLabel)
+                .accessibilityIdentifier(AX.Search.filterMenuItem(kind, Self.whenSlug(pill.id)))
+        case .menu(let items):
+            Menu {
+                ForEach(items) { item in
+                    if item.startsGroup { Divider() }
+                    toggle(item, id: AX.Search.filterMenuItem(kind, Self.whenSlug(item.id)))
+                }
+            } label: {
+                Text(pill.title)
+            }
+            .accessibilityLabel(pill.accessibilityLabel)
+            .accessibilityIdentifier(AX.Search.filterMenuItem(kind, pill.id))
+        case .customRange:
+            Divider()
+            Button(pill.isSelected ? pill.title : SearchTabCopy.customRange, action: onCustomRange)
+                .accessibilityLabel(pill.accessibilityLabel)
+                .accessibilityIdentifier(AX.Search.filterMenuItem(kind, "custom"))
+        }
     }
 }
 

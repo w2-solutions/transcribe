@@ -205,4 +205,60 @@ struct SearchTabScreenTests {
         // Matched in the title only: no excerpt, the usual preview shows.
         #expect(copy.excerpt(keyword: "quote", hideFillers: false) == nil)
     }
+
+    // MARK: Kept between searches (2026-12-17, `search-tab.md`)
+
+    @Test func longerWordsNarrowShorterOnes() {
+        #expect(SearchTabScreen.narrows(from: "sup", to: "supplier"))
+        #expect(SearchTabScreen.narrows(from: "sup", to: " Supplier "))
+        #expect(SearchTabScreen.narrows(from: "jose", to: "José Ruiz"))
+        #expect(SearchTabScreen.narrows(from: "plie", to: "supplier"))
+        #expect(!SearchTabScreen.narrows(from: "supplier", to: "sup"))
+        #expect(!SearchTabScreen.narrows(from: "ab", to: "ba"))
+        #expect(!SearchTabScreen.narrows(from: "", to: "supplier"))
+        #expect(!SearchTabScreen.narrows(from: "  ", to: "supplier"))
+        #expect(!SearchTabScreen.narrows(from: "sup", to: ""))
+    }
+
+    /// Looking only at what the shorter words found gives exactly what a search of the whole library gives.
+    @Test func narrowingFromTheLastResultsFindsTheSame() throws {
+        let lib = try seed()
+        defer { withExtendedLifetime(lib) { try? FileManager.default.removeItem(at: lib.paths.root) } }
+        for (short, long) in [("s", "su"), ("su", "supplier"), ("supp", "supplier room"), ("e", "the")] {
+            #expect(SearchTabScreen.narrows(from: short, to: long))
+            let first = results(lib, SearchTabQuery(), keyword: short)
+            let candidates = first.sections.flatMap(\.results).compactMap(\.recording)
+            let narrowed = SearchTabScreen.results(query: SearchTabQuery(), keyword: long, recordings: candidates,
+                                                   folders: lib.folders, profiles: lib.profiles,
+                                                   shared: [Self.samsCopy()], environment: Self.env,
+                                                   locale: Locale(identifier: "en_AU"))
+            let whole = results(lib, SearchTabQuery(), keyword: long)
+            #expect(narrowed.sections.flatMap(\.results).map(\.id) == whole.sections.flatMap(\.results).map(\.id),
+                    "\(short) → \(long)")
+        }
+    }
+
+    /// The row cache makes each own row once and gives the rows a search without it gives.
+    @Test func theRowCacheGivesTheSameRows() throws {
+        let lib = try seed()
+        defer { withExtendedLifetime(lib) { try? FileManager.default.removeItem(at: lib.paths.root) } }
+        let cache = SearchTabRowCache()
+        var mine = SearchTabQuery()
+        mine.toggle(.whose(.mine))
+        let plain = results(lib, mine, keyword: "")
+        let cached = SearchTabScreen.results(query: mine, keyword: "", recordings: lib.recordings,
+                                             folders: lib.folders, profiles: lib.profiles, shared: [],
+                                             environment: Self.env, locale: Locale(identifier: "en_AU"), rows: cache)
+        #expect(cache.count == 3)
+        #expect(cached.sections.flatMap(\.results).map(\.row) == plain.sections.flatMap(\.results).map(\.row))
+        // A second search reads the same rows from the cache.
+        let again = SearchTabScreen.results(query: SearchTabQuery(spaceIDs: [Self.work]), keyword: "",
+                                            recordings: lib.recordings, folders: lib.folders, profiles: lib.profiles,
+                                            shared: [], environment: Self.env, locale: Locale(identifier: "en_AU"),
+                                            rows: cache)
+        #expect(again.sections.flatMap(\.results).compactMap { $0.recording?.id } == [ID.recordingA])
+        #expect(cache.count == 3)
+        cache.removeAll()
+        #expect(cache.count == 0)
+    }
 }
