@@ -5,7 +5,7 @@ import Testing
 /// What ships when (`ContactsRelease`, `contact-sharing.md` "What ships when"; decided 2026-12-17): Contacts on a
 /// person is on in every iPhone build, Release included; contact invites are on in iPhone Release builds too (Liam,
 /// 2026-12-17: release 2 ships whole) and never on the Mac. The source checks pin that the apps read the two switches
-/// where they should (`InviteLinkTests.theSignedIPhoneAppClaimsTheInviteDomain` pins the universal link).
+/// where they should (`InviteLinkTests.bothSignedAppsClaimTheInviteDomain` pins the universal link).
 @Suite("ContactsRelease")
 struct ContactsReleaseTests {
     private static let invitesOn = [ContactsRelease.envInvites: "1"]
