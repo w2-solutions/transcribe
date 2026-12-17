@@ -42,7 +42,7 @@ Changes:
 
 ## Not changed here, and found on the way
 
-- **`TabShell`'s `HiddenUnless`** (`if isOn { content } else { content.hidden() }`) gives a tab's content a new identity on every tab switch, so each tab's `NavigationStack` and root (Search, People, Settings) is destroyed and rebuilt on every switch: every `@Query` fetches again and every `@State` is lost. That is probably the general lag Liam saw when opening Settings or People, and it also means Search loses its search (and this memo) when the tab is left, against "the same selection keeps the search". Left for the agent on tab lag; a fix would keep one identity (`.opacity`/`.allowsHitTesting`/`.accessibilityHidden` on a single branch), checking G3's accessibility duplication.
+- **`TabShell`** (fixed in F1 and F2, 2026-12-17): it used to rebuild each tab on every switch (`HiddenUnless`), losing Search's state; since F2 it keeps each tab alive in a system `TabView`, so Search keeps its chips and words between visits (`redesign-gate-f1.md`).
 - `SearchFilterRow.swift` (the old Library filter row) is dead code; untouched.
 
 ## Tests
