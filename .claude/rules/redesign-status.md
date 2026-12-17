@@ -388,6 +388,12 @@ Logo, relative date headings, Search's filter line and the tab speed changes bui
 (13 classes) passed, no Mac UI test ran. The lag check, its profile and what is left are in `redesign-gate-f1.md`, with
 F2 (tabs kept alive in a `TabView`; written without a compiler, not yet built or run).
 
+## G6 (2026-12-17; release 2 with invites; iPhone simulator only)
+
+Both apps built, the affected logic suites and 143 of 143 iPhone UI tests in 16 classes passed after three kit test
+fixes; Associated Domains ticked on the iPhone App ID. Details, screenshots and what was not covered:
+`redesign-gate-g6.md`.
+
 ## Not yet verified (as of 2026-12-17)
 
 - **UI tests:** iPhone: the whole suite 271 of 271 at G5 (2026-12-17). Mac: the whole suite 196 of 200 at G5 part 2
