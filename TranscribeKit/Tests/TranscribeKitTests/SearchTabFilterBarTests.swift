@@ -83,7 +83,7 @@ struct SearchTabFilterBarTests {
         q.toggle(.whose(.mine))
         all = menus(q)
         #expect(all.map(\.kind) == [.space, .person, .tag, .when, .whose])
-        #expect(all.allSatisfy(\.isActive))
+        #expect(all.allSatisfy { $0.isActive })
         #expect(menu(.person, all)?.chosenCount == 2)
         #expect(menu(.person, all)?.accessibilityValue == "Karan, Sam")
         #expect(items(menu(.person, all)).filter(\.isSelected).map(\.title) == ["Karan", "Sam"])
