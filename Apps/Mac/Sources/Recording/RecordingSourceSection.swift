@@ -3,7 +3,7 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Recording (Mac only): the default source (where this Mac can record Mac audio) and the language. The
+/// Settings → Recording (Mac only; board S-Mac-Recording, its first card): the default source (where this Mac can record Mac audio) and the language. The
 /// source is this Mac's (`settings.recordingSource`, default Microphone and Mac audio), never synced; the record
 /// control's menu and File → Record From change the same setting. Disabled while a recording runs: a running recording
 /// keeps what it started with.
@@ -12,9 +12,8 @@ struct RecordingSourceSection: View {
 
     var body: some View {
         @Bindable var settings = env.settings
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("Recording")
-            SettingsCard {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            ListCard {
                 if env.macAudioAvailable {
                     Menu {
                         Picker(RecordingSourceCopy.pickerTitle, selection: $settings.recordingSource) {
@@ -26,9 +25,8 @@ struct RecordingSourceSection: View {
                         }
                         .pickerStyle(.inline)
                     } label: {
-                        ValueRow(systemImage: RecordingSourceCopy.symbol(settings.recordingSource), tint: .neutral,
-                                 title: RecordingSourceCopy.pickerTitle, value: RecordingSourceCopy.title(settings.recordingSource),
-                                 accessory: .menu)
+                        SettingsListRow(RecordingSourceCopy.pickerTitle,
+                                        value: RecordingSourceCopy.title(settings.recordingSource), accessory: .menu)
                     }
                     .buttonStyle(.plain)
                     .disabled(env.recorder.isActive)
@@ -40,8 +38,8 @@ struct RecordingSourceSection: View {
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AX.RecordingSource.section)
             if env.macAudioAvailable {
-                SettingsFootnote(RecordingSourceCopy.footnote(settings.recordingSource))
-                    .accessibilityIdentifier(AX.RecordingSource.footnote)
+                SettingsListFootnote(RecordingSourceCopy.footnote(settings.recordingSource),
+                                     id: AX.RecordingSource.footnote)
             }
         }
     }

@@ -7,7 +7,7 @@ import Testing
 @testable import TranscribeMCP
 @testable import TranscribeMCPHost
 
-/// The switch, the app's pairing key pair, Allow / Don't Allow / Remove and the server behind Settings → Claude, over
+/// The switch, the app's pairing key pair, Allow / Don’t Allow / Remove and the server behind Settings → Claude, over
 /// real loopback sockets. Each test has its own temp root and its own ports (port 0, or ports it found free); nothing
 /// touches the real library or the well-known ports.
 @Suite("MCP: Claude access", .serialized)

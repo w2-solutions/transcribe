@@ -368,7 +368,7 @@ struct SharedTranscriptView: View {
     #if os(iOS)
     /// The iPhone bar's title: the copy's title over "From Sam · Wed 18 Nov · 2:29 pm" (`sharing-ui.md`'s header line;
     /// the length is left out, since beside ⋯ and Copy the bar has no room for it), centred, in the fonts of the user's
-    /// own transcript title (`TranscriptTitle`), read-only.
+    /// old toolbar title of the user's own transcript (removed at the swap, 2026-12-16), read-only.
     private func barTitle(_ copy: SharedCopy, sender: String) -> some View {
         VStack(spacing: 0) {
             Text(Self.title(copy))
@@ -704,8 +704,8 @@ final class SharedExportCache {
 }
 
 /// What the fake sender's UI-test hooks wait for (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`): a shared copy's chat was made
-/// (`chat`), and how many senders with copies the iPhone Library's Shared with me entry row shows (`listed`). Read
-/// only there.
+/// (`chat`), and how many senders have copies among the iPhone home's rows (`listed`, set by `HomeView`). Read only
+/// there.
 @MainActor
 enum SharingTestStates {
     static var chatMade = false

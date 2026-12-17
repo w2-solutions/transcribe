@@ -3,19 +3,9 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → General: Appearance (redesign §2.6; the Mac's General tab hosts `AppearanceSettingsRow` beside the copy
-/// rows, §3.7).
-struct AppearanceSettingsSection: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("General")
-            SettingsCard {
-                AppearanceSettingsRow()
-            }
-        }
-    }
-}
-
+/// Settings → General's Appearance and Tag icons rows (redesign §2.6), hosted by the iPhone's General page
+/// (`SettingsPhonePages`) and the Mac's General pane (`MacSettingsPaneContent`). The old iPhone section that grouped them
+/// went with the old Settings root at the swap (2026-12-16).
 /// The appearance menu: System, Light or Dark.
 struct AppearanceSettingsRow: View {
     @Environment(AppEnvironment.self) private var env
@@ -27,10 +17,32 @@ struct AppearanceSettingsRow: View {
                 ForEach(AppearanceSetting.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         } label: {
-            ValueRow(systemImage: "circle.lefthalf.filled", tint: .neutral, title: "Appearance",
-                     value: settings.appearance.title, accessory: .menu)
+            SettingsListRow("Appearance", value: settings.appearance.title, accessory: .menu)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Appearance")
+        .accessibilityValue(settings.appearance.title)
         .accessibilityIdentifier(AX.Settings.appearanceRow)
+    }
+}
+
+/// The tag icons menu: Emoji (the default) or Symbols, how this device draws tags (`ui-redesign-rounds.md` "Tag icons").
+/// Per device, never synced; the emoji stays in each tag's name either way.
+struct TagIconsSettingsRow: View {
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        @Bindable var settings = env.settings
+        Menu {
+            Picker("Tag icons", selection: $settings.tagIconStyle) {
+                ForEach(TagIconStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+        } label: {
+            SettingsListRow("Tag icons", value: settings.tagIconStyle.title, accessory: .menu)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Tag icons")
+        .accessibilityValue(settings.tagIconStyle.title)
+        .accessibilityIdentifier(AX.Settings.tagIconsRow)
     }
 }

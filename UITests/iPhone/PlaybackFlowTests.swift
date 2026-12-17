@@ -25,15 +25,16 @@ final class PlaybackFlowTests: FlowTestCase {
         play.press()
         Wait.label(play, equals: "Play")
 
-        let speed = app.waitFor(AX.Player.speedButton)
-        Wait.label(speed, equals: "1×")
+        let speed = app.waitFor(AX.Transcript.playerSpeed)
+        Wait.label(speed, equals: "Speed")
+        Wait.value(speed, equals: "1×")
         speed.press()
-        Wait.label(speed, equals: "1.5×")
+        Wait.value(speed, equals: "1.5×")
 
         // The timestamp is still a button of its own: turn 2 starts at 0:15 (rounded to the nearest second).
         app.waitFor(AX.Transcript.turnTimestamp(2)).press()
         // The scrubber's value reads "0:15 of 0:24"; anything from 0:14 to the end means the seek landed.
-        Wait.until(app.element(AX.Player.scrubber), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
+        Wait.until(app.element(AX.Transcript.playerPosition), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
                    "Seeking to turn 2 should move the playhead to 0:14 or later")
     }
 
@@ -44,10 +45,10 @@ final class PlaybackFlowTests: FlowTestCase {
     @MainActor func testTappingATurnPlaysFromItAndTappingAgainPauses() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
-        let scrubber = app.waitFor(AX.Player.scrubber)
+        let scrubber = app.waitFor(AX.Transcript.playerPosition)
         Wait.label(play, equals: "Play")
 
-        let turn2 = app.waitFor(AX.Transcript.turnText(2))
+        let turn2 = app.showTurn(2)
         XCTAssertTrue(turn2.label.hasPrefix("Liam, "), "A turn's text names its speaker for VoiceOver: \(turn2.label)")
         turn2.press()
         Wait.label(play, equals: "Pause", timeout: 5)
@@ -60,7 +61,7 @@ final class PlaybackFlowTests: FlowTestCase {
         Wait.label(play, equals: "Play", timeout: 5)
 
         // Another turn plays from its own start.
-        app.element(AX.Transcript.turnText(0)).press()
+        app.showTurn(0).press()
         Wait.label(play, equals: "Pause", timeout: 5)
         Wait.until(scrubber, "value MATCHES %@", "0:0[0-6] of 0:24", timeout: 5,
                    "Tapping turn 0 should play from its start")
@@ -75,8 +76,11 @@ final class PlaybackFlowTests: FlowTestCase {
     /// screen scrolls up to the reading line as it plays; a manual scroll away shows "Back to now", which brings the
     /// playing turn back and goes.
     @MainActor func testFollowsPlaybackAndBackToNowReturnsToThePlayingTurn() {
+        // Summaries off: with them on, the fake model summarises the seeded recordings at launch, and the summary card
+        // arriving in the header pushed the chosen turn down under the player between choosing it and the tap (G4
+        // reruns: "turn 4 has no hit point"). The header's layout is not what this test is about.
         let app = UITestApp.launch(seed: "library", route: "transcript:2",
-                                   extraEnvironment: ["TRANSCRIBE_STRETCH": "5"])
+                                   extraEnvironment: ["TRANSCRIBE_STRETCH": "5", "TRANSCRIBE_SUMMARIES": "off"])
         app.waitFor(AX.Transcript.screen, timeout: 20)
         app.waitFor(AX.Transcript.turn(0))
         let play = app.waitFor(AX.Player.playButton)
@@ -85,11 +89,23 @@ final class PlaybackFlowTests: FlowTestCase {
 
         // The lowest turn whose text is on screen, below the middle of the window and clear of the player (text that
         // runs under the player's hard bottom edge is obscured, and a tap there lands on the bar's band, not the turn).
-        let playerTop = app.waitFor(AX.Player.bar).frame.minY
-        let low = (1...12).last { i in
-            let text = app.element(AX.Transcript.turnText(i))
-            return text.exists && text.isHittable && text.frame.minY > window.frame.height * 0.5
-                && text.frame.maxY < playerTop
+        // Chosen again until it holds still for half a second, so a late layout change never moves it under the bar.
+        app.waitFor(AX.Transcript.player)
+        func lowestTurn() -> Int? {
+            let playerTop = app.element(AX.Transcript.player).frame.minY
+            return (1...12).last { i in
+                let text = app.element(AX.Transcript.turnText(i))
+                return text.exists && text.isHittable && text.frame.minY > window.frame.height * 0.5
+                    && text.frame.maxY < playerTop
+            }
+        }
+        var low: Int?
+        for _ in 0..<6 {
+            guard let found = lowestTurn() else { break }
+            let before = app.element(AX.Transcript.turnText(found)).frame
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            let text = app.element(AX.Transcript.turnText(found))
+            if text.frame == before, text.isHittable { low = found; break }
         }
         guard let low else { return XCTFail("No turn on the lower half of the screen") }
         let lowText = app.element(AX.Transcript.turnText(low))
@@ -130,7 +146,7 @@ final class PlaybackFlowTests: FlowTestCase {
         Wait.label(play, equals: "Play")
         let window = app.windows.firstMatch
 
-        let scrubber = app.waitFor(AX.Player.scrubber)
+        let scrubber = app.waitFor(AX.Transcript.playerPosition)
         scrubber.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)).tap()
         Wait.until(scrubber, "value MATCHES %@", "^[34]:[0-9]{2} of .*", timeout: 5,
                    "The tap should seek about 80% into the recording")

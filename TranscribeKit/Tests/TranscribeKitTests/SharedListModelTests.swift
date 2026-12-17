@@ -32,6 +32,7 @@ struct SharedListModelTests {
         #expect(item.level == .audio && item.zoneName == "Share-2", "the highest level wins")
         #expect(item.isUnseen, "unseen when either copy is")
         #expect(item.preview == "Hello there")
+        #expect(!item.previewIsOverview, "a transcript's start is no overview")
         #expect(sam.items[0].level == nil, "a level this build does not know still lists")
     }
 
@@ -65,6 +66,16 @@ struct SharedListModelTests {
         // A transcript or audio copy with no text yet (no speech, nothing decoded) never claims to be summary only.
         #expect(SharedListModel.preview(copy("a", "z", Self.r1, .transcript, day: 1), senderName: "Sam") == "")
         #expect(SharedListModel.preview(copy("a", "z", Self.r1, .audio, day: 1, start: "  "), senderName: "Sam") == "")
+    }
+
+    /// A home row reads a copy's preview as "Summary: …" only when it is the sender's overview.
+    @Test func anItemSaysWhenItsPreviewIsTheOverview() {
+        let senders = [SharedSenderItem(ownerKey: "sam", zoneName: "Share-1", name: "Sam")]
+        let copies = [copy("sam", "Share-1", Self.r1, .transcript, day: 2, overview: " Planned it. ", start: "Hi"),
+                      copy("sam", "Share-1", Self.r2, .transcript, day: 1, overview: "  ", start: "Hi")]
+        let items = SharedListModel.items(copies, senders: senders)[0].items
+        #expect(items.map(\.preview) == ["Planned it.", "Hi"])
+        #expect(items.map(\.previewIsOverview) == [true, false])
     }
 
     /// Two zones of one owner share a recording: the higher level is shown whichever comes first, then the lower key.

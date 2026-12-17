@@ -20,7 +20,6 @@ struct TranscriptView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.transcriptPlaybackStarted) private var playbackStarted
-    @Environment(\.transcriptTitleKeyboardEnd) private var titleKeyboardEnd
     /// The Mac's chat inspector, open across recordings (`MacSelection.chatOpen`); nil on the iPhone, whose sheet is
     /// this view's own (`showsChat`).
     @Environment(\.transcriptChatPresented) private var macChatPresented
@@ -48,7 +47,7 @@ struct TranscriptView: View {
     @State private var copyGeneration = 0
     @State private var errorMessage: String?
     // Rename, delete, tags, export
-    /// The title is being renamed in place (`TranscriptTitle`).
+    /// The title is being renamed in place (`TranscriptHeadline`).
     @State private var isEditingTitle = false
     @State private var isConfirmingDelete = false
     @State private var showsTagSheet = false
@@ -76,6 +75,18 @@ struct TranscriptView: View {
     @State private var chatDetent: PresentationDetent = .medium
     /// iPhone: a presentation from the transcript waiting for the chat sheet to close (one sheet at a time).
     @State private var afterChat: (() -> Void)?
+
+    // The redesign of 2026-12-16 (`transcript-redesign.md`, tranche 2.6; new home only unless said otherwise).
+    /// iPhone: the in-content title has scrolled under the bar, so the bar shows the title.
+    @State private var headlineHidden = false
+    /// The space control (a sheet on the iPhone, a popover on the Mac) and its reason line, worked out when it opens.
+    @State private var showsSpaceSheet = false
+    @State private var spaceExplanation: SpaceFiling.Explanation = .notInSpace
+    /// Discard Voice… waiting for its confirmation.
+    @State private var discarding: TranscriptChip?
+    /// Play Karan's turns: only that speaker's turns play until it ends, a turn is tapped, the player seeks, or × .
+    @State private var playFilterKey: SpeakerKey?
+    @State private var playFilterName = ""
 
     init(recordingID: UUID) {
         self.recordingID = recordingID
@@ -163,12 +174,14 @@ struct TranscriptView: View {
                 ready(recording, state, audio: audio)
             }
         }
-        // The bar draws `TranscriptTitle` (one tap renames); the navigation title still names the screen for the back
-        // button, the Window menu and VoiceOver's screen change.
+        // The header draws `TranscriptHeadline` (one tap renames); the navigation title still names the screen for the
+        // back button, the Window menu and VoiceOver's screen change.
         .navigationTitle(recording.displayTitle)
         .macWindowTitle(recording.displayTitle, subtitle: subtitle(recording))
         .inlineNavigationTitle()
+        #if os(iOS)
         .toolbar { toolbar(recording, state, audio: audio, processing: isProcessingLayout) }
+        #endif
         .onChange(of: recordingID) { isEditingTitle = false }
         .confirmationDialog(env.copy.deleteTranscriptTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
             Button(CopyControl.title("Delete recording", mac: "Delete Recording"), role: .destructive) { delete(recording) }
@@ -180,6 +193,29 @@ struct TranscriptView: View {
                  + (isConfirmingDelete ? SharingAsks.deleteSuffix(env, recordingIDs: [recordingID]) : ""))
         }
         .sheet(isPresented: $showsTagSheet) { TagPicker(mode: .apply(recordingID: recordingID)) }
+        #if os(iOS)
+        // The space control (new home): a sheet here; the Mac's is a popover from the title block.
+        .sheet(isPresented: $showsSpaceSheet) { spaceSheet(recording) }
+        #endif
+        // Discard Voice… (new home's chip menu): confirmed first.
+        .confirmationDialog(discarding.map { TranscriptChips.discardTitle($0.name) } ?? "",
+                            isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+                            titleVisibility: .visible) {
+            Button(TranscriptChips.discardButton, role: .destructive) {
+                if let chip = discarding { discard(chip) }
+                discarding = nil
+            }
+            .accessibilityIdentifier(AX.Transcript.discardConfirm)
+            Button("Cancel", role: .cancel) { discarding = nil }
+        } message: {
+            Text(discarding.map { TranscriptChips.discardMessage($0.name) } ?? "")
+        }
+        #if os(macOS)
+        // The Mac pane's header row (new home): Chat, Share ▾, Copy and ⋯, in place of the window toolbar's items.
+        .safeAreaBar(edge: .top) {
+            macPaneHeader(recording, state, audio: audio, processing: isProcessingLayout)
+        }
+        #endif
         .shareWithSheet($shareRequest)
         // A tag chip's Remove tag that takes a copy from someone: a dialog, as Delete's.
         .untagQuestion($untagging, dialog: true) { q in
@@ -278,6 +314,8 @@ struct TranscriptView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
+                    // The title block is in the content (the bar no longer shows it).
+                    headline(recording)
                     tagsLine(recording)
                     HStack {
                         StatusPill("Speakers pending")
@@ -413,6 +451,8 @@ struct TranscriptView: View {
             $0.contentOffset.y + $0.contentInsets.top < 60
         } action: { _, onScreen in
             scroll.headerOnScreen = onScreen
+            // iPhone (new home): the bar shows the title once the in-content title has scrolled under it.
+            if headlineHidden == onScreen { headlineHidden = !onScreen }
         }
         .background {
             PlayingTurnProbe(turns: state.turns, audioURL: url, playingTurn: $playingTurn)
@@ -420,6 +460,7 @@ struct TranscriptView: View {
         .onChange(of: playingTurn) { _, turn in
             reportPlayingTurnVisibility(state)
             apply(.playingTurnChanged(turn), state)
+            stepPlayFilter(turn, state)
         }
         .onChange(of: playsHere) { _, playing in apply(playing ? .playbackStarted : .playbackPaused, state) }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in apply(.voiceOver(on), state) }
@@ -454,10 +495,27 @@ struct TranscriptView: View {
             }
         }
         .safeAreaBar(edge: .bottom) {
-            TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
-                             marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
-                             showsPlayer: !env.recorder.isActive, slot: .recording(audio, recording.id),
-                             pulse: slotPulse, onScrub: { t in seeked(to: t, state) })
+            VStack(spacing: 8) {
+                // Play Karan's turns (new home's chip menu): what is playing, and × to play everyone again.
+                if playFilterKey != nil {
+                    TranscriptPlayFilterBar(name: playFilterName) { playFilterKey = nil }
+                        .transition(.opacity)
+                }
+                TranscriptPlayer(audioURL: url, peaks: recording.peaks, duration: recording.duration, turns: state.turns,
+                                 marks: recording.marks, slotForKey: { state.speaker($0)?.slot },
+                                 showsPlayer: !env.recorder.isActive, slot: .recording(audio, recording.id),
+                                 pulse: slotPulse, onScrub: { t in
+                                     playFilterKey = nil
+                                     seeked(to: t, state)
+                                 })
+                #if os(iOS)
+                // New home: "Ask about this conversation" opens the chat sheet (`transcript-redesign.md` "Chat entry").
+                if !isSearching, offersChat(state, processing: false) {
+                    TranscriptAskField { openChat(recording, state) }
+                        .padding(.horizontal, DS.Space.screenInset)
+                }
+                #endif
+            }
         }
         // The search field sits at the top; keep the player at the bottom behind the keyboard.
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -465,107 +523,132 @@ struct TranscriptView: View {
         .screenBackground()
     }
 
+    #if os(iOS)
+    /// The bar (tranche 2.6): only ⋯ and Copy, with the title in the middle once the in-content title has scrolled
+    /// away. The Mac has none: the pane's own header row (`macPaneHeader`) holds Chat, Share, Copy and ⋯. The classic
+    /// bar (the title, Chat, Share With… and Share in the toolbar) went with the old roots at the swap (2026-12-16).
     @ToolbarContentBuilder
     private func toolbar(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                          processing: Bool) -> some ToolbarContent {
-        #if os(macOS)
-        // The transcript's title and "date · length", at the leading edge of the detail column's toolbar, over the
-        // transcript it names (the window's own title, which sat over the list column, is removed by MacRootView).
-        // (`.navigation` would put it after the sidebar toggle, over the list column: the detail column's own items
-        // start at its leading edge, and the flexible spacer then pushes Share, ⋯ and Copy to the right.) One click
-        // renames it in place (round 2, D1).
-        ToolbarItem(placement: .primaryAction) {
-            titleView(recording)
-        }
-        .sharedBackgroundVisibility(.hidden)
-        // The detail column's own items sit at the window's trailing edge (top right), apart from the list column's
-        // record control and gear.
-        ToolbarSpacer(.flexible, placement: .primaryAction)
-        #else
-        // The title and "date · length" in the bar's middle; one tap renames it in place (round 2, D1).
         ToolbarItem(placement: .principal) {
-            titleView(recording)
+            Text(headlineHidden ? recording.displayTitle : "")
+                .font(DS.Typo.headline)
+                .foregroundStyle(DS.Colour.ink)
+                .lineLimit(1)
+                .accessibilityHidden(!headlineHidden)
         }
         .sharedBackgroundVisibility(.hidden)
-        #endif
-        // Share… of the named .txt: on the Mac its own toolbar item before ⋯ (redesign §3.2); on the iPhone it is in
-        // the Copy menu.
-        let share = processing ? nil : exports.export(recording, document: cache.document(recording.transcriptData),
-                                                      tags: recording.tags(resolvingIn: tagsByID),
-                                                      hideFillers: env.settings.removeFillers)
-        #if os(macOS)
-        // Chat (before Share): shows or hides the chat inspector, which stays open across recordings.
-        if offersChat(state, processing: processing) {
-            ToolbarItem(placement: .primaryAction) {
+        ToolbarItemGroup(placement: .trailingBar) {
+            moreMenu(recording, state, audio: audio, processing: processing)
+            copyControl(recording, state, processing: processing)
+        }
+    }
+    #endif
+
+    #if os(macOS)
+    /// The Mac pane's header row in the new home (`transcript-redesign.md` "Mac transcript pane"): at the right "Chat"
+    /// (a toggle, pressed while the panel is open; ⌘J still works), "Share ▾" (Share With…, Share…, Export…), Copy and
+    /// ⋯. The title and subtitle are the content's own `TranscriptHeadline`, which scrolls; this row stays.
+    private func macPaneHeader(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
+                               processing: Bool) -> some View {
+        let share = shareExport(recording, processing: processing)
+        let chatOpen = macChatPresented?.wrappedValue ?? showsChat
+        let copy = SharingCopy(platform: .mac)
+        return HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            if offersChat(state, processing: processing) {
                 Button {
                     toggleChat(recording, state)
                 } label: {
                     Label(SummaryCopy.chatToolbar, systemImage: "bubble.left.and.text.bubble.right")
                 }
+                .buttonStyle(.bordered)
+                .tint(chatOpen ? DS.Colour.accent : DS.Colour.ink)
                 .help(SummaryCopy.chatToolbarHelp)
                 .accessibilityLabel(SummaryCopy.chatToolbar)
-                .accessibilityIdentifier(AX.Transcript.toolbarChat)
+                .accessibilityValue(chatOpen ? "On" : "Off")
+                .accessibilityAddTraits(chatOpen ? .isSelected : [])
+                .accessibilityIdentifier(AX.Transcript.chatToggle)
             }
-        }
-        // Share With… (before Share): the share sheet for this recording, ready recordings only.
-        if !processing, recording.stage == .ready, env.sync?.sharing != nil {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    openShareSheet(recording)
+            if !processing, !state.turns.isEmpty {
+                Menu {
+                    if recording.stage == .ready, env.sync?.sharing != nil {
+                        Button(copy.shareWith, systemImage: "person.2") { openShareSheet(recording) }
+                            .accessibilityIdentifier(AX.Transcript.shareMenuShareWith)
+                    }
+                    if let share {
+                        ShareLink(item: share, preview: SharePreview(share.fileName)) {
+                            Label("Share…", systemImage: "square.and.arrow.up")
+                        }
+                        .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+                    }
+                    Button("Export…", systemImage: "square.and.arrow.down") { startExport(recording) }
+                        .accessibilityIdentifier(AX.Transcript.shareMenuExport)
                 } label: {
-                    Label(SharingCopy(platform: .mac).shareWith, systemImage: "person.2")
-                }
-                .help(SharingCopy(platform: .mac).shareWith)
-                .accessibilityLabel(SharingCopy(platform: .mac).shareWith)
-                .accessibilityIdentifier(AX.Transcript.toolbarShareWith)
-            }
-        }
-        if let share, !state.turns.isEmpty {
-            ToolbarItem(placement: .primaryAction) {
-                ShareLink(item: share, preview: SharePreview(share.fileName)) {
                     Label("Share", systemImage: "square.and.arrow.up")
                 }
+                .menuStyle(.button)
+                .buttonStyle(.bordered)
+                .tint(DS.Colour.ink)
+                .fixedSize()
                 .help("Share transcript")
-                .accessibilityLabel("Share transcript")
-                .accessibilityIdentifier(AX.Transcript.Menu.shareText)
+                .accessibilityIdentifier(AX.Transcript.shareMenu)
             }
+            copyControl(recording, state, processing: processing)
+            moreMenu(recording, state, audio: audio, processing: processing)
         }
-        #endif
-        ToolbarItemGroup(placement: .trailingBar) {
-            TranscriptMoreMenu(
-                layout: processing ? .processing : .ready,
-                showsNameSpeakers: !state.speakersNeedingName.isEmpty,
-                hideFillers: Binding(get: { env.settings.removeFillers }, set: { env.settings.removeFillers = $0 }),
-                audioURL: audio.canPlay ? audioURL(recording) : nil,
-                shareTitle: recording.displayTitle,
-                onFind: { openFind() },
-                onRename: { isEditingTitle = true },
-                onTags: { afterClosingChat { showsTagSheet = true } },
-                onNameSpeakers: { nameSpeakers(state) },
-                summaryRecording: processing ? nil : recording,
-                // Chat about this recording: the ready layout with turns (none for no speech). It opens the panel
-                // even when chat can't run here, which then says why.
-                onChat: offersChat(state, processing: processing) ? { openChat(recording, state) } : nil,
-                canDelete: recording.stage != .capturing,
-                onDelete: { afterClosingChat { isConfirmingDelete = true } })
-            .tint(DS.Colour.ink)
-            // Shown whenever there is text: ready or failed with turns (also while a recording runs elsewhere), and
-            // the processing layout once paragraphs exist.
-            if !state.turns.isEmpty {
-                CopyControl(layout: processing ? .processing : .ready, didCopy: didCopy,
-                            onCopy: { style in
-                                TranscriptCommands.copy(recording, style: style, hideFillers: env.settings.removeFillers)
-                            },
-                            share: Self.sharesInCopyMenu ? share : nil,
-                            onExport: processing ? nil : { afterClosingChat { startExport(recording) } },
-                            onCopySummary: processing || readySummary(recording) == nil ? nil : {
-                                copySummary(recording)
-                            },
-                            // iPhone: Share with… is in the Copy menu (the Mac has its own toolbar item).
-                            onShareWith: Self.sharesInCopyMenu && !processing && recording.stage == .ready
-                                && env.sync?.sharing != nil ? { openShareSheet(recording) } : nil)
-                    .tint(DS.Colour.ink)
-            }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+    #endif
+
+    /// The share file of this transcript (nil while processing).
+    private func shareExport(_ recording: Recording, processing: Bool) -> TranscriptExport? {
+        processing ? nil : exports.export(recording, document: cache.document(recording.transcriptData),
+                                          tags: recording.tags(resolvingIn: tagsByID),
+                                          hideFillers: env.settings.removeFillers)
+    }
+
+    /// ⋯ (the bar's, and the Mac pane header's in the new home).
+    private func moreMenu(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
+                          processing: Bool) -> some View {
+        TranscriptMoreMenu(
+            layout: processing ? .processing : .ready,
+            showsNameSpeakers: !state.speakersNeedingName.isEmpty,
+            hideFillers: Binding(get: { env.settings.removeFillers }, set: { env.settings.removeFillers = $0 }),
+            audioURL: audio.canPlay ? audioURL(recording) : nil,
+            shareTitle: recording.displayTitle,
+            onFind: { openFind() },
+            onRename: { isEditingTitle = true },
+            onTags: { afterClosingChat { showsTagSheet = true } },
+            onNameSpeakers: { nameSpeakers(state) },
+            summaryRecording: processing ? nil : recording,
+            // Chat about this recording: the ready layout with turns (none for no speech). It opens the panel
+            // even when chat can't run here, which then says why.
+            onChat: offersChat(state, processing: processing) ? { openChat(recording, state) } : nil,
+            canDelete: recording.stage != .capturing,
+            onDelete: { afterClosingChat { isConfirmingDelete = true } })
+        .tint(DS.Colour.ink)
+    }
+
+    /// Copy (shown whenever there is text: ready or failed with turns, also while a recording runs elsewhere, and the
+    /// processing layout once paragraphs exist).
+    @ViewBuilder
+    private func copyControl(_ recording: Recording, _ state: TranscriptViewState, processing: Bool) -> some View {
+        if !state.turns.isEmpty {
+            CopyControl(layout: processing ? .processing : .ready, didCopy: didCopy,
+                        onCopy: { style in
+                            TranscriptCommands.copy(recording, style: style, hideFillers: env.settings.removeFillers)
+                        },
+                        share: Self.sharesInCopyMenu ? shareExport(recording, processing: processing) : nil,
+                        onExport: processing ? nil : { afterClosingChat { startExport(recording) } },
+                        onCopySummary: processing || readySummary(recording) == nil ? nil : {
+                            copySummary(recording)
+                        },
+                        // iPhone: Share with… is in the Copy menu (the Mac has its own toolbar item).
+                        onShareWith: Self.sharesInCopyMenu && !processing && recording.stage == .ready
+                            && env.sync?.sharing != nil ? { openShareSheet(recording) } : nil)
+                .tint(DS.Colour.ink)
         }
     }
 
@@ -578,65 +661,203 @@ struct TranscriptView: View {
 
     // MARK: Header (redesign §2.3.2)
 
+    /// The header of 2026-12-16 (`transcript-redesign.md` "Header", tranche 2.6): the title and
+    /// "Yesterday · 4:10 pm · 42 min · Work" (the space opens the space control), the people chips with their menus,
+    /// the tags line, then the ask row, "Shared with", the summary, the failed and no-speech cards. The classic header
+    /// (the speakers line) went with the old roots at the swap (2026-12-16).
     @ViewBuilder
     private func header(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            let speakers = shownSpeakers(state)
-            if state.phase == .ready, !speakers.isEmpty {
-                TranscriptSpeakersLine(speakers: speakers, onTap: { speakerTapped($0, state: state) },
-                                       onSetColour: { id, slot in
-                                           perform { try env.store.setProfileColour(profileID: id, slot: slot) }
-                                       })
-            }
-            if let speaker = state.askingSpeaker(isDismissed: {
-                env.askDismissals.isDismissed(recordingID: recordingID, speaker: $0)
-            }) {
-                AskRow(speaker: speaker, detail: askDetail(speaker, recording: recording), canPlay: hasAudio,
-                       isPlaying: env.player.playingClipID == askClipID(speaker.key),
-                       onPlay: { playAskClip(speaker, recording: recording, state: state) },
-                       onYes: { perform { _ = try env.store.confirmSuggestion(recordingID: recordingID, key: speaker.key) } },
-                       onNo: {
-                           perform {
-                               try env.store.rejectSuggestion(recordingID: recordingID, key: speaker.key)
-                               let key = speaker.key
-                               afterClosingChat {
-                                   router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key))
-                               }
-                           }
-                       },
-                       onDismiss: {
-                           withAnimation(reduceMotion ? nil : .snappy) {
-                               env.askDismissals.dismiss(recordingID: recordingID, speaker: speaker.key)
-                           }
-                       })
-                    .transition(.opacity)
+        VStack(alignment: .leading, spacing: 12) {
+            headline(recording)
+            let chips = TranscriptChips.chips(speakers: state.speakers, turnKeys: state.turns.map(\.effectiveSpeakerKey))
+            if state.phase == .ready, !chips.isEmpty {
+                TranscriptPeopleChips(chips: chips) { chip, action in
+                    chipAction(chip, action, recording: recording, state: state)
+                }
+                .equatable()
             }
             tagsLine(recording)
-            // Shared with someone: "Shared with Sam · Sending…"; a tap opens the share sheet.
-            if recording.stage == .ready {
-                TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
-            }
-            // The Summary section (ready layout only; the processing layout and its completing hold have none).
-            SummarySection(recording: recording, onChat: sectionChat(recording, state))
-            switch state.banner {
-            case .failed(let message):
-                FailedCard(message: message) {
-                    Task { await env.coordinator.retry(recordingID) }
-                }
-                .padding(.top, 6)
-            case .noSpeech:
-                NoSpeechCard(canPlay: hasAudio)
-                    .padding(.top, 6)
-            default:
-                EmptyView()
-            }
+            headerTail(recording, state, hasAudio: hasAudio)
         }
     }
 
-    /// The speakers line: every speaker with a turn here (a speaker whose turns all moved elsewhere is left out).
-    private func shownSpeakers(_ state: TranscriptViewState) -> [TranscriptSpeaker] {
-        let heard = Set(state.turns.compactMap(\.effectiveSpeakerKey))
-        return state.speakers.filter { heard.contains($0.key) }
+    /// The title block, with the space control (a popover from it on the Mac; a sheet on the iPhone, from
+    /// `content`).
+    private func headline(_ recording: Recording) -> some View {
+        let spaces = Spaces.items(allTags)
+        // Only the Mac names the source ("· Microphone ·"); the iPhone records the microphone alone
+        // (`transcript-redesign.md` "Header").
+        #if os(macOS)
+        let form = TranscriptSubtitle.Form.mac
+        let detail = CaptureDetail.decode(recording.captureDetailJSON)
+        let source = TranscriptSubtitle.sourceName(recordingSource: recording.source,
+                                                   captureSources: detail?.captureSources ?? .microphone)
+        #else
+        let form = TranscriptSubtitle.Form.phone
+        let source: String? = nil
+        #endif
+        let subtitle = TranscriptSubtitle.make(
+            createdAt: recording.createdAt, duration: recording.duration,
+            showsDate: recording.title != nil || recording.autoTitle != nil,
+            source: source,
+            spaceName: TranscriptSubtitle.spaceName(spaceID: recording.spaceID, spaces: spaces),
+            form: form, now: env.clock.now)
+        return TranscriptHeadline(title: recording.title, autoTitle: recording.autoTitle,
+                                  dateTitle: DisplayFormat.cardDate(recording.createdAt), subtitle: subtitle,
+                                  isEditing: $isEditingTitle,
+                                  onCommit: { title in perform { try env.store.rename(id: recordingID, title: title) } },
+                                  onSpace: recording.stage == .capturing ? nil : { openSpaceControl(recording) })
+        #if os(macOS)
+            .popover(isPresented: $showsSpaceSheet, arrowEdge: .bottom) {
+                spaceSheet(recording)
+            }
+        #endif
+    }
+
+    /// The space control's content: the reason line, the spaces, "No space".
+    private func spaceSheet(_ recording: Recording) -> some View {
+        let spaces = Spaces.items(allTags)
+        return TranscriptSpaceSheet(recordingID: recordingID, current: recording.spaceID,
+                                    setByHand: recording.isSpaceSetByHand, spaces: spaces,
+                                    explanation: spaceExplanation) { option in
+            guard TranscriptSpaceControl.writes(option, current: recording.spaceID, spaces: spaces,
+                                                setByHand: recording.isSpaceSetByHand) else { return }
+            perform { try env.store.setSpace(option.spaceID, for: recordingID, byHand: true) }
+        }
+    }
+
+    /// Works out the reason line (the store's filing rules where it can; else what the recording holds), then shows
+    /// the space control.
+    private func openSpaceControl(_ recording: Recording) {
+        let spaces = Spaces.items(allTags)
+        let fallback = TranscriptSpaceControl.fallbackExplanation(current: recording.spaceID,
+                                                                  setByHand: recording.isSpaceSetByHand, spaces: spaces)
+        if let store = env.store as? LibraryStore, let explained = try? store.spaceExplanation(recordingID: recordingID) {
+            spaceExplanation = explained
+        } else {
+            spaceExplanation = fallback
+        }
+        afterClosingChat { showsSpaceSheet = true }
+    }
+
+    /// A people chip's choice (`TranscriptChips.menu`).
+    private func chipAction(_ chip: TranscriptChip, _ action: TranscriptChip.Action, recording: Recording,
+                            state: TranscriptViewState) {
+        let key = chip.key
+        switch action {
+        case .name:
+            let rest = state.speakersNeedingName.map(\.key).filter { $0 != key }
+            afterClosingChat {
+                router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key, mode: .name, followUps: rest))
+            }
+        case .rename:
+            afterClosingChat { router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key, mode: .name)) }
+        case .notThisPerson:
+            afterClosingChat {
+                router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key, mode: .correct(turnID: nil)))
+            }
+        case .playTurns:
+            playSpeaker(key, name: chip.name, recording: recording, state: state)
+        case .open(let profileID):
+            afterClosingChat { router.path.append(.person(profileID)) }
+        case .discard:
+            discarding = chip
+        }
+    }
+
+    /// Discard Voice…, confirmed: the voice stays in the transcript, learns nothing and is never asked about again.
+    private func discard(_ chip: TranscriptChip) {
+        perform { _ = try env.store.discardSpeaker(recordingID: recordingID, key: chip.key) }
+        showToast(TranscriptChips.discardedToast(chip.name), announce: true)
+    }
+
+    /// Play Karan's turns: plays from their first turn and skips everyone else's until × , a turn tapped, a seek, or
+    /// their last turn ends (`TranscriptSpeakerPlayback`).
+    private func playSpeaker(_ key: SpeakerKey, name: String, recording: Recording, state: TranscriptViewState) {
+        let audio = env.audioState(recording)
+        guard !env.recorder.isActive else { return }
+        guard audio.canPlay else {
+            slotPulse += 1
+            if let text = env.copy.audioBanner(audio)?.text { AccessibilityNotification.Announcement(text).post() }
+            return
+        }
+        guard let start = TranscriptSpeakerPlayback.start(for: key, in: state.turns) else { return }
+        let player = env.player
+        loadAudio(recording)
+        player.seek(to: start)
+        seeked(to: start, state)
+        playFilterKey = key
+        playFilterName = name
+        player.play()
+        playbackStarted?()
+    }
+
+    /// While Play Karan's turns runs, each turn the playhead enters: keep playing, skip ahead to their next turn, or
+    /// stop after their last.
+    private func stepPlayFilter(_ turn: Int?, _ state: TranscriptViewState) {
+        guard let key = playFilterKey, env.player.isPlaying else { return }
+        switch TranscriptSpeakerPlayback.step(enteringTurn: turn, at: env.player.currentTime, key: key, turns: state.turns) {
+        case .keepPlaying:
+            break
+        case .seek(let time):
+            env.player.seek(to: time)
+            seeked(to: time, state)
+        case .stop:
+            env.player.pause()
+            playFilterKey = nil
+        }
+    }
+
+    /// The header's tail: the ask row, "Shared with", the summary and the cards.
+    @ViewBuilder
+    private func headerTail(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
+        askRow(recording, state, hasAudio: hasAudio)
+        // Shared with someone: "Shared with Sam · Sending…"; a tap opens the share sheet.
+        if recording.stage == .ready {
+            TranscriptSharingLine(recordingID: recordingID) { openShareSheet(recording) }
+        }
+        // The Summary section (ready layout only; the processing layout and its completing hold have none).
+        SummarySection(recording: recording, onChat: sectionChat(recording, state))
+        switch state.banner {
+        case .failed(let message):
+            FailedCard(message: message) {
+                Task { await env.coordinator.retry(recordingID) }
+            }
+            .padding(.top, 6)
+        case .noSpeech:
+            NoSpeechCard(canPlay: hasAudio)
+                .padding(.top, 6)
+        default:
+            EmptyView()
+        }
+    }
+
+    /// "▶ Speaker 2 sounds like Karan. Yes No ×" (at most one).
+    @ViewBuilder
+    private func askRow(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
+        if let speaker = state.askingSpeaker(isDismissed: {
+            env.askDismissals.isDismissed(recordingID: recordingID, speaker: $0)
+        }) {
+            AskRow(speaker: speaker, detail: askDetail(speaker, recording: recording), canPlay: hasAudio,
+                   isPlaying: env.player.playingClipID == askClipID(speaker.key),
+                   onPlay: { playAskClip(speaker, recording: recording, state: state) },
+                   onYes: { perform { _ = try env.store.confirmSuggestion(recordingID: recordingID, key: speaker.key) } },
+                   onNo: {
+                       perform {
+                           try env.store.rejectSuggestion(recordingID: recordingID, key: speaker.key)
+                           let key = speaker.key
+                           afterClosingChat {
+                               router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: key))
+                           }
+                       }
+                   },
+                   onDismiss: {
+                       withAnimation(reduceMotion ? nil : .snappy) {
+                           env.askDismissals.dismiss(recordingID: recordingID, speaker: speaker.key)
+                       }
+                   })
+                .transition(.opacity)
+        }
     }
 
     private func tagsLine(_ recording: Recording) -> some View {
@@ -679,7 +900,7 @@ struct TranscriptView: View {
             router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key, mode: .name, followUps: rest))
         case .filled:
             if let profileID = speaker.profileID {
-                router.path.append(.voice(profileID))
+                router.path.append(.person(profileID))
             } else {
                 router.nameSpeaker(NameSpeakerContext(recordingID: recordingID, key: speaker.key,
                                                       mode: .correct(turnID: nil)))
@@ -756,6 +977,7 @@ struct TranscriptView: View {
         }
         let player = env.player
         flash(i)
+        playFilterKey = nil
         if playingTurn == i, player.loadedURL == audioURL(recording), player.isPlaying, player.playingClipID == nil {
             player.pause()
             return
@@ -786,6 +1008,7 @@ struct TranscriptView: View {
         case .play:
             break
         }
+        playFilterKey = nil
         let player = env.player
         loadAudio(recording)
         // A time at the very end starts a second before it: the player would take the end itself as finished and
@@ -984,7 +1207,11 @@ struct TranscriptView: View {
 
     /// The Mac's toolbar Chat: shows or hides the inspector.
     private func toggleChat(_ recording: Recording, _ state: TranscriptViewState) {
-        guard let macChatPresented else { openChat(recording, state); return }
+        guard let macChatPresented else {
+            // No root binding (the new home's fallback): the panel's state is this view's own.
+            if showsChat { showsChat = false } else { openChat(recording, state) }
+            return
+        }
         if macChatPresented.wrappedValue { macChatPresented.wrappedValue = false } else { openChat(recording, state) }
     }
 
@@ -1008,12 +1235,17 @@ struct TranscriptView: View {
     /// chat is an inspector): two sheets never show at once, so the chat closes before any other presentation from
     /// the transcript. The chat itself is kept.
     private func afterClosingChat(_ present: @escaping () -> Void) {
+        #if os(macOS)
+        // The Mac's chat is an inspector beside the transcript (also the new home's fallback, `ChatPresentation`).
+        present()
+        #else
         if showsChat {
             afterChat = present
             showsChat = false
         } else {
             present()
         }
+        #endif
     }
 
     // MARK: Summary
@@ -1037,14 +1269,6 @@ struct TranscriptView: View {
         guard let export = TranscriptCommands.export(recording, hideFillers: env.settings.removeFillers) else { return }
         exportItem = export
         isExporting = true
-    }
-
-    /// The title, renamed in place (`TranscriptTitle`): nil clears it, so the automatic title or the date shows again.
-    private func titleView(_ recording: Recording) -> some View {
-        TranscriptTitle(title: recording.title, autoTitle: recording.autoTitle, dateTitle: DisplayFormat.cardDate(recording.createdAt),
-                        subtitle: subtitle(recording), isEditing: $isEditingTitle, onCommit: { title in
-            perform { try env.store.rename(id: recordingID, title: title) }
-        }, onKeyboardEnd: titleKeyboardEnd)
     }
 
     /// The share sheet for this recording (the chat closes first: one sheet at a time).
@@ -1157,8 +1381,9 @@ extension EnvironmentValues {
     /// Called after a click or tap on a turn (or a pending paragraph) starts playback. The Mac's main window uses it
     /// to give the detail column keyboard focus, so Space keeps playing and pausing after a click.
     @Entry var transcriptPlaybackStarted: (() -> Void)? = nil
-    /// Called after Return or Esc ends an in-place rename of the title (round 2, D1). The Mac's main window puts the
-    /// keyboard focus back (the transcript, or the list after a row's Rename…), which the field's end left nowhere.
+    /// Called after Return or Esc ends an in-place rename of the title (round 2, D1; `TranscriptHeadline`, restored in
+    /// tranche 3b). The Mac's home puts the keyboard focus back (the transcript, or the timeline after a row's
+    /// Rename…), which the field's end left nowhere.
     @Entry var transcriptTitleKeyboardEnd: (() -> Void)? = nil
     /// The Mac's chat inspector, shown or hidden across recordings (`MacSelection.chatOpen`). Nil on the iPhone.
     @Entry var transcriptChatPresented: Binding<Bool>? = nil
@@ -1197,9 +1422,13 @@ struct ChatPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        let shown = ready && (macPresented?.wrappedValue ?? false)
+        // A root that hands no `transcriptChatPresented` binding (the new home's, until it does) keeps the panel's
+        // state here, per transcript.
+        let shown = ready && (macPresented?.wrappedValue ?? showsChat)
         content
-            .inspector(isPresented: Binding(get: { shown }, set: { macPresented?.wrappedValue = $0 })) {
+            .inspector(isPresented: Binding(get: { shown }, set: { value in
+                if let macPresented { macPresented.wrappedValue = value } else { showsChat = value }
+            })) {
                 Group {
                     if let chat {
                         ChatPanel(chat: chat, onOpenSettings: onOpenSettings, onNewChat: newChat,

@@ -28,7 +28,7 @@ public enum SearchFold {
     }
 }
 
-public extension TranscribeSchemaV10.RecordingSpeaker {
+public extension TranscribeSchemaV11.RecordingSpeaker {
     /// Named by the user or recognised automatically, with a saved person: what the Person filter counts (never a
     /// suggestion).
     var isNamedPerson: Bool { (label == .named || label == .autoLabelled) && profile != nil }
@@ -127,7 +127,7 @@ public enum SearchMenus {
     @MainActor
     public static func tags(_ tags: [Tag], recordings: [Recording]) -> [SearchTag] {
         let counts = LibraryQuery.tagCounts(recordings)
-        return tags.sorted(by: Folder.displayOrder).map {
+        return tags.filter { !$0.isSpace }.sorted(by: Folder.displayOrder).map {   // V11: never a space
             SearchTag(id: $0.id, emoji: $0.displayEmoji, title: $0.title, recordingCount: counts[$0.id] ?? 0)
         }
     }

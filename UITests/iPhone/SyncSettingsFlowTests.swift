@@ -1,6 +1,7 @@
 import XCTest
 
-/// Settings → iCloud on the iPhone (§8.6; since the redesign a page of its own, route `settings:icloud`), over the fake iCloud (`TRANSCRIBE_SYNC=fake:<scenario>`; never CloudKit):
+/// Settings → iCloud on the iPhone (§8.6; a page of its own, opened by the where card's iCloud step or the route
+/// `settings:icloud`), over the fake iCloud (`TRANSCRIBE_SYNC=fake:<scenario>`; never CloudKit):
 /// the switch is off by default and says what syncs, turning it on joins, turning it off asks whether to keep the
 /// iCloud copy, and the paused states read plainly. Sync audio (on by default, acting only while sync is on) moves
 /// the audio of recordings made on another device: it downloads on Wi-Fi, waits on mobile data until Download Now,
@@ -14,18 +15,25 @@ final class SyncSettingsFlowTests: FlowTestCase {
         return app
     }
 
-    /// Privacy is on the Settings root (About), one step back from the iCloud page.
-    @MainActor private func privacyOnRoot(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    /// The privacy text is on the About page (its first sentence, then "More"): from the iCloud page, back to the
+    /// Settings root, into About, and the text shown whole.
+    @MainActor private func privacyOnAbout(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
         app.goBack()
-        app.waitFor(AX.Settings.syncRow, file: file, line: line)
-        return app.scrollTo(AX.Settings.privacyRow, file: file, line: line)
+        app.waitFor(AX.Settings.root, file: file, line: line)
+        app.portBOpenSettingsRow("about", file: file, line: line)
+        let privacy = app.scrollTo(AX.Settings.privacyDetail, file: file, line: line)
+        if (privacy.value as? String) == "collapsed" {
+            privacy.press()
+            Wait.value(privacy, equals: "expanded", file: file, line: line)
+        }
+        return privacy
     }
 
-    /// From the Settings root back to the iCloud page.
+    /// From the About page back to the iCloud page, through the Settings root's iCloud step.
     @MainActor private func backToICloud(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        // The iCloud row is the root's first; the root may be scrolled down to Privacy.
-        app.scrollTo(AX.Settings.syncRow, up: false, file: file, line: line)
-        app.openSettingsPage("icloud", file: file, line: line)
+        app.goBack()
+        app.waitFor(AX.Settings.root, file: file, line: line)
+        app.portBOpenSettingsStep("icloud", file: file, line: line)
         app.waitFor(AX.Sync.master, file: file, line: line)
     }
 
@@ -38,6 +46,10 @@ final class SyncSettingsFlowTests: FlowTestCase {
         Wait.switchState(audio, on: true)
         Wait.check(audio, "Sync audio disabled while sync is off") { !$0.toggleControl.isEnabled }
         let explanation = app.scrollTo(AX.Sync.explanation)
+        // The footnote shows its first two sentences; a tap shows the rest (`SettingsPagesModel.iCloudFootnote`).
+        Wait.value(explanation, equals: "collapsed")
+        explanation.press()
+        Wait.value(explanation, equals: "expanded")
         for part in ["Transcripts, summaries, audio, speaker labels, tags and voice profiles sync through your private iCloud",
                      "Audio moves on Wi-Fi as a compressed copy",
                      "A voice learned on another device is asked about first"] {
@@ -63,7 +75,7 @@ final class SyncSettingsFlowTests: FlowTestCase {
         Wait.switchState(audio, on: false)
         app.waitForGone(AX.Sync.audioStatus)
         Wait.label(app.scrollTo(AX.Sync.explanation), contains: "With Sync audio off")
-        Wait.label(privacyOnRoot(app), contains: "Audio on this iPhone only")
+        Wait.label(privacyOnAbout(app), contains: "With Sync audio off, new audio stays on this iPhone")
 
         // On again.
         backToICloud(app)
@@ -128,59 +140,68 @@ final class SyncSettingsFlowTests: FlowTestCase {
         Wait.label(app.scrollTo(AX.Sync.status), contains: "Up to date", timeout: 15)
     }
 
-    /// Sync trouble shows on the Library as one quiet capsule above the dock (redesign §2.1.5), never a banner: with the
-    /// account question kept for later it reads "iCloud needs a decision" and opens the question again; answered, it
-    /// goes. Healthy sync shows nothing.
+    /// Sync trouble shows on home as the Now card's notice line (`home-timeline.md` "The Now card"; it replaces the
+    /// Library's capsule above the dock), never a banner: with the account question kept for later it reads "iCloud
+    /// needs a decision" and opens the question again; answered, it goes. Healthy sync shows no card.
     @MainActor func testSyncQuestionShowsTheLibraryCapsule() {
         let app = UITestApp.launch(seed: "library", sync: "accountSwitched")
         app.waitFor(AX.Sync.Account.sheet, timeout: 20)
         app.waitFor(AX.Sync.Account.keepPaused).press()
         app.waitForGone(AX.Sync.Account.sheet)
-        let capsule = app.waitFor(AX.Library.syncCapsule)
-        Wait.label(capsule, contains: "iCloud needs a decision")
-        XCTAssertGreaterThan(capsule.frame.minY, app.windows.firstMatch.frame.height * 0.7, "The capsule sits above the dock")
-        XCTAssertLessThan(capsule.frame.maxY, app.element(AX.Library.recordButton).frame.minY, "Above the record key")
-        capsule.press()
+        app.portBWaitForHome()
+        let notice = app.waitFor(AX.NowCard.notice)
+        Wait.value(notice, equals: "syncQuestion")
+        Wait.label(notice, contains: "iCloud needs a decision")
+        XCTAssertLessThan(notice.frame.maxY, app.element(AX.Home.row(0)).frame.minY, "The card sits above the rows")
+        notice.press()
         app.waitFor(AX.Sync.Account.sheet)
         app.waitFor(AX.Sync.Account.merge).press()
         app.waitForGone(AX.Sync.Account.sheet)
-        app.waitForGone(AX.Library.syncCapsule, timeout: 15)
+        app.waitForGone(AX.NowCard.notice, timeout: 15)
 
-        // Healthy sync: no capsule.
+        // Healthy sync: no card.
         let healthy = UITestApp.launch(seed: "library", sync: "fresh")
-        healthy.waitFor(AX.Library.card(2), timeout: 20)
-        XCTAssertFalse(healthy.element(AX.Library.syncCapsule).exists, "No capsule while sync is fine")
-        XCTAssertFalse(healthy.element(AX.Library.statusSlot).exists, "Nothing above the dock")
+        healthy.portBWaitForHome()
+        healthy.waitFor(AX.Home.row(2), timeout: 20)
+        XCTAssertFalse(healthy.element(AX.NowCard.notice).exists, "No notice while sync is fine")
+        XCTAssertFalse(healthy.element(AX.NowCard.card).exists, "No Now card at all")
     }
 
-    /// The root's iCloud row and Privacy row follow the switch.
+    /// The where card's iCloud step and the About page's privacy text follow the switch.
     @MainActor func testPrivacyFollowsTheSwitch() {
-        let app = UITestApp.launch(seed: "library", route: "settings", sync: "fresh")
-        Wait.label(app.waitFor(AX.Settings.syncRow, timeout: 20), contains: "Off")
-        Wait.label(app.scrollTo(AX.Settings.privacyRow), contains: "On this iPhone only")
+        let app = UITestApp.launch(seed: "library", sync: "fresh")
+        app.portBWaitForHome()
+        app.portBOpenSettings()
+        Wait.value(app.waitFor(AX.Settings.whereStep("icloud"), timeout: 20), equals: "Off")
+        app.portBOpenSettingsRow("about")
+        let local = app.scrollTo(AX.Settings.privacyDetail)
+        Wait.label(local, contains: "Audio, transcripts, summaries and voice profiles are stored only on this iPhone.")
         backToICloud(app)
         app.scrollTo(AX.Sync.master).flipSwitch()
         Wait.label(app.waitFor(AX.Sync.status), contains: "Up to date", timeout: 15)
         // Sync audio is on by default, so audio goes to iCloud too.
-        Wait.label(privacyOnRoot(app), contains: "This iPhone and your iCloud")
-        Wait.label(app.element(AX.Settings.syncRow), contains: "On · Up to date")
+        Wait.label(privacyOnAbout(app),
+                   contains: "Audio, transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud")
+        app.goBack()
+        Wait.value(app.waitFor(AX.Settings.whereStep("icloud")), equals: "On · Up to date")
 
         // With Sync audio off, only the audio stays here.
         let off = launchSettings(sync: "fresh", extraEnvironment: ["TRANSCRIBE_SYNC_AUDIO": "off"])
         off.scrollTo(AX.Sync.master).flipSwitch()
         Wait.label(off.waitFor(AX.Sync.status), contains: "Up to date", timeout: 15)
         Wait.switchState(off.scrollTo(AX.Sync.audio), on: false)
-        Wait.label(privacyOnRoot(off), contains: "Audio on this iPhone only")
+        Wait.label(privacyOnAbout(off), contains: "With Sync audio off, new audio stays on this iPhone")
     }
 
-    /// Copy sync log moved from the iCloud page to Troubleshooting.
+    /// Copy sync log is not on the iCloud page: it is under Troubleshooting, on the About page.
     @MainActor func testCopySyncLogIsUnderTroubleshooting() {
         let app = launchSettings(sync: "fresh")
         app.scrollTo(AX.Sync.explanation)
         XCTAssertFalse(app.element("sync.copyLog").exists, "No Copy sync log on the iCloud page")
         app.goBack()
-        app.openSettingsPage("troubleshooting")
-        app.waitFor("sync.copyLog").press()
+        app.waitFor(AX.Settings.root)
+        app.portBOpenSettingsRow("about")
+        app.scrollTo("sync.copyLog").press()
         // Reading the app's log (OSLogStore) can hold the app for a while on a simulator, and the toast then shows for
         // only 2 s, so it is caught in one predicate (exists and reads "Log copied") rather than a wait and a read.
         Wait.until(app.element(AX.Settings.copiedToast), "exists == true AND label CONTAINS %@", "Log copied",
@@ -191,9 +212,8 @@ final class SyncSettingsFlowTests: FlowTestCase {
     /// shows no player.
     @MainActor func testSyncedTranscriptHasNoPlayer() {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibrary")
-        app.waitFor(AX.Library.screen, timeout: 20)
-        app.openCard(0)
-        app.waitFor(AX.Transcript.screen)
+        app.portBWaitForHome()
+        app.portBOpenRow(0)
         let banner = app.waitFor(AX.Transcript.audioElsewhere)
         Wait.label(banner, contains: "Audio is on your other iPhone")
         // The audio line takes the player's place in the bottom slot, under the text.
@@ -203,16 +223,15 @@ final class SyncSettingsFlowTests: FlowTestCase {
         let copy = app.waitFor(AX.Transcript.copyButton)
         XCTAssertLessThan(copy.frame.midY, app.windows.firstMatch.frame.midY / 2, "Copy sits at the top")
         XCTAssertGreaterThan(copy.frame.midX, app.windows.firstMatch.frame.midX, "Copy sits on the right")
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player without local audio")
     }
 
     /// The other iPhone's audio is in iCloud: on Wi-Fi it downloads by itself, the banner goes and the player plays it.
     @MainActor func testSyncedAudioDownloadsAndPlays() {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibraryWithAudio")
-        app.waitFor(AX.Library.screen, timeout: 20)
-        app.openCard(0)
-        app.waitFor(AX.Transcript.screen)
-        app.waitFor(AX.Player.bar, timeout: 20)
+        app.portBWaitForHome()
+        app.portBOpenRow(0)
+        app.waitFor(AX.Transcript.player, timeout: 20)
         app.waitForGone(AX.Transcript.audioElsewhere)
         let play = app.waitFor(AX.Player.playButton)
         Wait.label(play, equals: "Play")
@@ -226,15 +245,14 @@ final class SyncSettingsFlowTests: FlowTestCase {
     @MainActor func testOnMobileDataAudioWaitsThenDownloadNow() {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibraryWithAudio",
                                    extraEnvironment: ["TRANSCRIBE_NETWORK": "cellular"])
-        app.waitFor(AX.Library.screen, timeout: 20)
-        app.openCard(0)
-        app.waitFor(AX.Transcript.screen)
+        app.portBWaitForHome()
+        app.portBOpenRow(0)
         Wait.label(app.waitFor(AX.Transcript.audioElsewhere, timeout: 15), contains: "It downloads on Wi-Fi", timeout: 15)
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player until the audio is here")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player until the audio is here")
         let action = app.waitFor(AX.Transcript.audioBannerAction)
         Wait.label(action, equals: "Download Now")
         action.press()
-        app.waitFor(AX.Player.bar, timeout: 20)
+        app.waitFor(AX.Transcript.player, timeout: 20)
         app.waitForGone(AX.Transcript.audioElsewhere)
     }
 
@@ -257,17 +275,21 @@ final class SyncSettingsFlowTests: FlowTestCase {
         XCTAssertFalse(off.element(AX.Sync.downloadAudioFirst).exists, "No Download Audio First while Sync audio is off")
     }
 
-    /// A device that already synced before audio sync came in is told once that its audio now syncs; Turn Off turns
-    /// Sync audio off on this device.
+    /// A device that already synced before audio sync came in is told once, on home's Now card, that its audio now
+    /// syncs; Turn Off turns Sync audio off on this device.
     @MainActor func testAudioIntroTurnOff() {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibraryWithAudio",
                                    extraEnvironment: ["TRANSCRIBE_SYNC_AUDIO": "intro"])
-        let card = app.waitFor(AX.Sync.audioIntro, timeout: 20)
+        app.portBWaitForHome()
+        let card = app.waitFor(AX.NowCard.notice, timeout: 20)
+        Wait.value(card, equals: "audioSyncIntro")
         Wait.label(card, contains: "Audio now syncs with iCloud")
-        app.waitFor(AX.Sync.audioIntroTurnOff).press()
-        app.waitForGone(AX.Sync.audioIntro)
+        app.waitFor(AX.NowCard.noticeTurnOff).press()
+        app.waitForGone(AX.NowCard.notice)
 
-        app.openSettingsPage("icloud")
+        app.portBOpenSettings()
+        app.portBOpenSettingsStep("icloud")
+        app.waitFor(AX.Sync.master)
         Wait.switchState(app.scrollTo(AX.Sync.audio), on: false)
         Wait.label(app.scrollTo(AX.Sync.explanation), contains: "With Sync audio off")
     }

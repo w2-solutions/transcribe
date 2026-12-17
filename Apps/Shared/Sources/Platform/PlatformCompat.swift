@@ -23,17 +23,6 @@ extension View {
         #endif
     }
 
-    /// Mac: `label` as the element's accessibility label. A Mac menu button otherwise takes its title from every text
-    /// in its label view, the value included ("Sam, Not shared" with the value "Not shared"), so VoiceOver read the
-    /// value twice (2026-12-05). iOS: unchanged (its label already reads as the row).
-    func accessibilityLabelOnMac(_ label: String) -> some View {
-        #if os(macOS)
-        accessibilityLabel(label)
-        #else
-        self
-        #endif
-    }
-
     /// Mac Debug builds: a 1 pt static text over the view's top leading corner whose value is `value`, under `id`, for
     /// the UI tests to read a container's state. A container (`.accessibilityElement(children: .contain)`) is an
     /// AXGroup on the Mac, and SwiftUI publishes no value for a group, whatever its traits (F2, 2026-12-04). Not in
@@ -66,6 +55,17 @@ extension View {
     /// the Library and the transcript are (redesign §2.1, "words first"). The spec's inline-large draws a band of its
     /// own under the back button on iOS 27 whenever a back button shows (about 55 pt), so these take the spec's
     /// day-one fallback, as the Library already does.
+    /// The title of a tab's root screen (Search, Settings under the new home): the large title the boards draw, which
+    /// collapses into the toolbar on scroll. No back button shows there, so the band `largeNavigationTitle()` avoids
+    /// does not arise.
+    func tabRootTitle() -> some View {
+        #if os(iOS)
+        navigationBarTitleDisplayMode(.large)
+        #else
+        self
+        #endif
+    }
+
     func largeNavigationTitle() -> some View {
         #if os(iOS)
         toolbarTitleDisplayMode(.inline)
@@ -161,17 +161,6 @@ extension ToolbarItemPlacement {
         .topBarLeading
         #else
         .cancellationAction
-        #endif
-    }
-}
-
-extension SearchFieldPlacement {
-    /// iOS: `.navigationBarDrawer(displayMode: .always)`.
-    static var librarySearch: SearchFieldPlacement {
-        #if os(iOS)
-        .navigationBarDrawer(displayMode: .always)
-        #else
-        .toolbar
         #endif
     }
 }

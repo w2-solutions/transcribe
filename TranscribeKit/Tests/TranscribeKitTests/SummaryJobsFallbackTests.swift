@@ -5,7 +5,7 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// The fallback down a job's plan (`model-providers.md` §4, D13 to D16): a Mac with a model server's row (qwen) at
-/// the top of its list and Apple's model below it, both ready, over `FakeLocalModelSource` (no network). A failure
+/// the top of its list and Apple’s model below it, both ready, over `FakeLocalModelSource` (no network). A failure
 /// starts again on the next row, never mixing models; `busy`, a cancel, a refused write and a store error do not move
 /// on; a decline moves on before anything is written; the plan is fixed when the job starts.
 @Suite("Summary jobs: fallback down the list", .serialized)
@@ -25,7 +25,7 @@ struct SummaryJobsFallbackTests {
         func cleanUp() { s.cleanUp() }
     }
 
-    /// qwen first (its replies from `qwenResponder`), Apple's model second (its own, `appleResponder`).
+    /// qwen first (its replies from `qwenResponder`), Apple’s model second (its own, `appleResponder`).
     static func fixture(qwenStatus: RowStatus = .ready,
                         qwenResponder: @escaping ScriptedTextGenerator.Responder = ScriptedTextGenerator.defaultReply,
                         appleResponder: @escaping ScriptedTextGenerator.Responder = ScriptedTextGenerator.defaultReply,
@@ -62,7 +62,7 @@ struct SummaryJobsFallbackTests {
             Issue.record("no summary: \(f.s.diagnostics())")
             return
         }
-        // Apple's model made the whole summary from the start: its own notes, its by.
+        // Apple’s model made the whole summary from the start: its own notes, its by.
         #expect(made.by.provider == f.apple.kind.rawValue && made.by.model == f.apple.textGenerator.info.modelID)
         let appleAsked = await f.apple.textGenerator.requests
         #expect(appleAsked.first?.purpose == qwenAsked.first?.purpose, "the next row starts from the beginning")
@@ -178,7 +178,7 @@ struct SummaryJobsFallbackTests {
         let id = try f.s.record()
         await f.s.jobs.drain()
         guard case .ready(let made) = try f.s.stored(id) else {
-            Issue.record("Apple's model did not answer: \(f.s.diagnostics())")
+            Issue.record("Apple’s model did not answer: \(f.s.diagnostics())")
             return
         }
         #expect(made.by.provider == f.apple.kind.rawValue)
@@ -468,7 +468,7 @@ struct SummaryJobsFallbackTests {
         _ = f.s.jobs.viewStatus(of: try f.s.recording(id))
         #expect(f.s.jobs.serverAppQuestion == nil, "a status read never asks")
         #expect(opener.opened.isEmpty)
-        // Asked once the next job is picked; Apple's model makes it meanwhile ("nothing waits").
+        // Asked once the next job is picked; Apple’s model makes it meanwhile ("nothing waits").
         f.s.jobs.isBusy = { false }
         await f.s.jobs.drain()
         #expect(f.s.jobs.serverAppQuestion == .ollama)
@@ -488,7 +488,7 @@ struct SummaryJobsFallbackTests {
             Issue.record("not waiting for qwen: \(f.s.jobs.status(of: try f.s.recording(next)))")
             return
         }
-        // Not opened again within 10 minutes; after the hold Apple's model makes it.
+        // Not opened again within 10 minutes; after the hold Apple’s model makes it.
         f.s.clock.advance(SummaryPolicy.openingHold + 1)
         await f.s.jobs.drain()
         #expect(opener.opened == [.ollama])

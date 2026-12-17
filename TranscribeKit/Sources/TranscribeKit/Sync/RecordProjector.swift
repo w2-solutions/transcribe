@@ -266,6 +266,11 @@ struct RecordProjector {
                  // V8. The stored JSON exactly as written or received, so applying and projecting again gives the
                  // same hash. nil (no summary, or one this device never fetched) hashes as missing and is never sent.
                  "summary": .bytes(r.summaryData),
+                 // V11 (`schema-v11.md`). Both nil (every recording from before V11) hash as missing and are never sent.
+                 // Once the group is written (`spaceSetByHand` set), no space is sent as `SyncSchema.clearedID`, so
+                 // taking a recording out of its space reaches the other devices.
+                 "spaceID": .uuid(r.spaceID ?? (r.spaceSetByHand != nil ? SyncSchema.clearedID : nil)),
+                 "spaceSetByHand": r.spaceSetByHand.map { SyncValue.bool($0) } ?? .null,
                  "duration": .double(r.duration), "noSpeech": .bool(r.noSpeech), "marks": .doubles(r.marks),
                  "peaks": .floats(r.peaks), "asrModelID": .string(r.asrModelID),
                  "embeddingModelKey": .string(r.embeddingModelKey),
@@ -279,11 +284,17 @@ struct RecordProjector {
                  "label": .string(s.labelRaw), "profileID": link("profileID", s.profile?.id),
                  "suggestedProfileID": .uuid(s.suggestedProfileID), "nameSnapshot": .string(s.nameSnapshot),
                  "matchScore": .double(s.matchScore), "matchMargin": .double(s.matchMargin),
-                 "rejectedProfileIDs": .uuids(s.rejectedProfileIDs)]
+                 "rejectedProfileIDs": .uuids(s.rejectedProfileIDs),
+                 // V11. nil (never discarded) hashes as missing and is never sent; an undone discard is a value
+                 // (`RecordingSpeaker.discardUndone`).
+                 "discardedAt": .date(s.discardedAt)]
         case .profile(let p):
             f = ["name": .string(p.name), "namedAt": .date(p.namedAt), "isMe": .bool(p.isMe), "autoLabel": .bool(p.autoLabel),
                  "colourSlot": .int(p.colourSlot), "createdAt": .date(p.createdAt),
-                 "embeddingModelKey": .string(p.embeddingModelKey)]
+                 "embeddingModelKey": .string(p.embeddingModelKey),
+                 // V11. nil (never written) hashes as missing and is never sent, so every voice from before V11 keeps
+                 // the hash map a V10 build agreed; an empty list is a real "no tags", sent as the marker.
+                 "tagIDs": p.tagIDs.map { SyncValue.tagList($0) } ?? .null]
         case .sample(let s):
             f = ["profileID": link("profileID", s.profile?.id), "vector": .bytes(s.vectorData),
                  "embeddingModelKey": .string(s.embeddingModelKey), "origin": .string(s.originRaw),
@@ -298,7 +309,11 @@ struct RecordProjector {
                  "sourceSpeakerID": .uuid(n.sourceSpeakerID), "captureChannel": .string(n.captureChannel),
                  "captureInput": .string(n.captureInput)]
         case .folder(let fd):
-            f = ["name": .string(fd.name), "createdAt": .date(fd.createdAt)]
+            // V11 (`schema-v11.md`): the kind, order and rules as stored (an unknown kind and the rules' bytes exactly as
+            // written or received, so applying and projecting again gives the server's hash). nil hashes as missing and
+            // is never sent, so every tag from before V11 hashes as before.
+            f = ["name": .string(fd.name), "createdAt": .date(fd.createdAt), "kind": .string(fd.kindRaw),
+                 "spaceOrder": fd.spaceOrder.map { SyncValue.int($0) } ?? .null, "spaceRules": .bytes(fd.spaceRulesData)]
         case .groupLabel(let l):
             // The anchor travels as its stored bytes, never decoded and packed again: the resolver compares it with
             // the samples' vectors bit for bit, and a sample's `vector` travels as its stored bytes too.
@@ -323,7 +338,10 @@ struct RecordProjector {
                  // account's list never reaches another account's devices.
                  "choices": isLocal && !Self.choicesCount(d, account: account) ? .null : .bytes(d.choicesData)]
         case .sharePerson(let p):
-            f = ["label": .string(p.label), "senderName": .string(p.senderName), "createdAt": .date(p.createdAt)]
+            // V11 (`schema-v11.md`): a plain id as stored (`SharePerson.unlinkedVoice` included); nil hashes as missing and
+            // is never sent.
+            f = ["label": .string(p.label), "senderName": .string(p.senderName), "createdAt": .date(p.createdAt),
+                 "voiceProfileID": .uuid(p.voiceProfileID)]
         case .shareRule(let r):
             // Plain ids (never links) and the stored raw kind and level, so a value from a newer build goes back as it
             // came.

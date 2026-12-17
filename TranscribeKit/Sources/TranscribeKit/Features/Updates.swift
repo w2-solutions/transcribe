@@ -82,13 +82,13 @@ public enum UpdateCopy {
     public static func note(for availability: UpdateAvailability) -> String {
         switch availability {
         case .on:
-            "Transcribe asks w2solutions.ai whether a newer version exists: once a day if automatic checks are on, and whenever you choose Check for Updates. It sends no recordings, transcripts or names, only which version you have and what any web request carries, such as your Mac's internet address and language. Updates are large because the speech models are inside. One installs only when you choose, and only if it comes from W2 Solutions."
+            "Transcribe asks w2solutions.ai whether a newer version exists: once a day if automatic checks are on, and whenever you choose Check for Updates. It sends no recordings, transcripts or names, only which version you have and what any web request carries, such as your Mac’s internet address and language. Updates are large because the speech models are inside. One installs only when you choose, and only if it comes from W2 Solutions."
         case .offDebugBuild:
             "Updates are off in Debug builds."
         case .offTestRun:
             "Updates are off while testing."
         case .offNotConfigured:
-            "This copy of Transcribe can't check for updates. Download the latest version from w2solutions.ai/transcribe."
+            "This copy of Transcribe can’t check for updates. Download the latest version from w2solutions.ai/transcribe."
         }
     }
 
@@ -101,10 +101,10 @@ public enum UpdateCopy {
     /// The sidebar reminder, its tooltip and its accessibility label.
     public static func reminderTitle(version: String) -> String { "Update available · \(version)" }
     public static func reminderHelp(version: String) -> String {
-        "Transcribe \(version) is ready to download. Click to see what's new."
+        "Transcribe \(version) is ready to download. Click to see what’s new."
     }
     public static func reminderAccessibilityLabel(version: String) -> String { "Update available: Transcribe \(version)" }
-    public static let reminderAccessibilityHint = "Shows what's new and lets you install it"
+    public static let reminderAccessibilityHint = "Shows what’s new and lets you install it"
 
     /// The alert when the user installs an update while a recording runs.
     public static let postponeTitle = "Update after this recording"

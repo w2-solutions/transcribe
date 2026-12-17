@@ -29,7 +29,8 @@ public enum SyncSchema {
     public enum Group {
         // Recording
         public static let meta = "meta", title = "title", fav = "fav", folder = "folder", result = "result"
-        /// V6: the recording's tags (`tagIDs`); `folder` (the legacy `folderID`) is kept as its primary tag.
+        /// V6: the recording's tags (`tagIDs`); `folder` (the legacy `folderID`) is kept as its primary tag. V11: a
+        /// saved voice's tags too (`voice-tags.md`).
         public static let tags = "tags"
         /// V8: the recording's summary (`summaryData`: the JSON of the summary, its title and its provenance as one
         /// value, so one device's title never pairs with another's summary).
@@ -44,6 +45,14 @@ public enum SyncSchema {
         public static let sender = "sender"
         // ShareRule (meta is shared)
         public static let tagKey = "tagKey", level = "level"
+        // V11 (`schema-v11.md`). Recording: the one space it is in and who chose it.
+        public static let space = "space"
+        // V11. Speaker: Discard Voice.
+        public static let discard = "discard"
+        // V11. Folder (a tag or a space): its kind, its place among the spaces and its rules, each merging apart.
+        public static let kind = "kind", spaceOrder = "spaceOrder", spaceRules = "spaceRules"
+        // V11. SharePerson: the saved voice the person is.
+        public static let voice = "voice"
     }
 
     /// group → fields, per type.
@@ -59,6 +68,9 @@ public enum SyncSchema {
              Group.tags: ["tagIDs"],
              // V8 (2026-12-03): one field, one merge unit; the first summary to reach iCloud is kept (`MergePolicy`).
              Group.summary: ["summary"],
+             // V11 (`schema-v11.md`): the recording's space and whether the user chose it, one merge unit (a space set
+             // by hand and its flag never pair with another device's filing).
+             Group.space: ["spaceID", "spaceSetByHand"],
              Group.result: ["duration", "noSpeech", "marks", "peaks", "asrModelID", "embeddingModelKey", "transcript"]]
         case .speaker:
             [Group.ident: ["recordingID", "key", "ordinal", "colourSlot", "cleanSeconds", "vector", "embeddingModelKey",
@@ -66,14 +78,19 @@ public enum SyncSchema {
              // `captureSource` (V5, Mac audio) is here because "Same as" changes it together with the turn counts.
              Group.stats: ["turnCount", "totalSeconds", "captureSource"],
              Group.label: ["label", "profileID", "suggestedProfileID", "nameSnapshot", "matchScore", "matchMargin"],
-             Group.rejected: ["rejectedProfileIDs"]]
+             Group.rejected: ["rejectedProfileIDs"],
+             // V11 (`schema-v11.md`): Discard Voice, a group of its own so it merges apart from naming.
+             Group.discard: ["discardedAt"]]
         case .profile:
             [Group.name: ["name", "namedAt"],
              Group.me: ["isMe"],
              Group.auto: ["autoLabel"],
              Group.colour: ["colourSlot"],
              Group.meta: ["createdAt"],
-             Group.model: ["embeddingModelKey"]]
+             Group.model: ["embeddingModelKey"],
+             // V11 (2026-12-11, `voice-tags.md`): the voice's tags, a group of their own as a recording's are, so
+             // tagging merges apart from everything an older build writes.
+             Group.tags: ["tagIDs"]]
         case .sample:
             [Group.body: ["profileID", "vector", "embeddingModelKey", "origin", "addedAt", "speechSeconds",
                           "sourceRecordingID", "sourceSpeakerID", "clipStart", "clipEnd", "quote", "captureChannel",
@@ -82,7 +99,10 @@ public enum SyncSchema {
             [Group.body: ["profileID", "vector", "embeddingModelKey", "addedAt", "speechSeconds", "sourceRecordingID",
                           "sourceSpeakerID", "captureChannel", "captureInput"]]
         case .folder:
-            [Group.name: ["name"], Group.meta: ["createdAt"]]
+            // V11 (`schema-v11.md`): a space's kind, order and rules, each a group of its own, so reordering spaces on
+            // one device and changing a space's rules on another never undo each other.
+            [Group.name: ["name"], Group.meta: ["createdAt"], Group.kind: ["kind"], Group.spaceOrder: ["spaceOrder"],
+             Group.spaceRules: ["spaceRules"]]
         case .groupLabel:
             // One group: a Save writes the text, the date and the anchor together, so they never merge apart.
             [Group.body: ["profileID", "text", "createdAt", "editedAt", "embeddingModelKey", "captureChannel", "anchor",
@@ -100,7 +120,8 @@ public enum SyncSchema {
         case .sharePerson:
             // V9 (2026-12-03). The owner's label for the person and the owner's name as the person sees it change
             // apart, so they merge apart.
-            [Group.name: ["label"], Group.sender: ["senderName"], Group.meta: ["createdAt"]]
+            // V11 (`schema-v11.md`): the saved voice the person is, a plain id, a group of its own.
+            [Group.name: ["label"], Group.sender: ["senderName"], Group.meta: ["createdAt"], Group.voice: ["voiceProfileID"]]
         case .shareRule:
             // V9. Person, target and creation never change after the create; the tag's name key follows renames and
             // merges, and the level changes on its own.
@@ -116,19 +137,28 @@ public enum SyncSchema {
         }
     }
 
-    /// The recording's `tagIDs` after its last tag was removed: one element that is not an id. A missing field means
+    /// A recording's or a saved voice's (V11) `tagIDs` after its last tag was removed: one element that is not an id. A missing field means
     /// unknown (a record an older build wrote, or a device that never wrote the recording's tags), so a clear has to
     /// be a value of its own to reach the other devices, and it must never look like "missing" (an empty list reads
     /// as missing: CloudKit stores none, and the codec decodes an absent list as empty). Readers drop it with every
     /// other string that is not a UUID, so it reads as no tags.
     public static let noTagsMarker = "none"
 
+    /// V11 (`schema-v11.md`): a plain id field cleared after it was written, all zeros: a recording taken out of its
+    /// space (`Recording.spaceID` on the wire while `spaceSetByHand` is written) and a person unlinked from a voice
+    /// (`SharePerson.voiceProfileID`, stored so too: `SharePerson.unlinkedVoice`). A nil added field is never sent, so a
+    /// clear has to be a value; it names no record.
+    public static let clearedID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
     /// Fields added to an existing group after its hashes were agreed (see the type's doc): omitted while null.
     public static func addedFields(_ type: SyncRecordType) -> Set<String> {
         switch type {
-        case .recording: ["tagIDs", "summary"]   // V6 (2026-11-30), V8 (2026-12-03)
-        case .speaker: ["captureSource"]   // V5 (2026-11-26)
+        case .recording: ["tagIDs", "summary", "spaceID", "spaceSetByHand"]   // V6 (2026-11-30), V8 (2026-12-03), V11
+        case .speaker: ["captureSource", "discardedAt"]   // V5 (2026-11-26), V11
         case .device: ["models", "choices"]   // V10 (2026-12-10)
+        case .profile: ["tagIDs"]   // V11 (2026-12-11)
+        case .folder: ["kind", "spaceOrder", "spaceRules"]   // V11 (2026-12-16)
+        case .sharePerson: ["voiceProfileID"]   // V11 (2026-12-16)
         default: []
         }
     }
@@ -307,7 +337,7 @@ extension SyncValue {
     /// A set of ids, sorted so that order never counts as a change.
     static func uuids(_ ids: [UUID]) -> SyncValue { .strings(Array(Set(ids.map(\.uuidString))).sorted()) }
     /// A recording's written tag list: its primary tag first (when it is in the list), then the others sorted, or
-    /// `SyncSchema.noTagsMarker` when it has none.
+    /// `SyncSchema.noTagsMarker` when it has none. A saved voice's list (V11) has no primary: sorted, or the marker.
     ///
     /// The primary is in the list's value so that a V6 device that changes only the primary (the same set, another
     /// folder: a legacy "Move to folder" whose result matches another device's) also changes the `tags` group. Then

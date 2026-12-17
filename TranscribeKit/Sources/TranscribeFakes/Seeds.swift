@@ -98,8 +98,11 @@ public enum Seeds {
         switch seed {
         case .firstRun, .empty, .twoSpeakersUnnamed, .processingHeld, .failedProcessing: []
         case .library, .karanFromIPhone, .askKaran, .shortKaran, .voiceGroups, .voiceGroupsCalls, .summaries,
-             .modelsSyncOff:
+             .modelsSyncOff, .voiceTags:
             ["💡 Ideas", "Personal", "💼 Work"]
+        // Spaces are `Folder` rows too (V11, kind space), so they are listed with the tags, by title.
+        case .canvas:
+            ["Clients", "Footy club", "Health", "Home", "Ideas", "Personal", "Renovation", "Work"]
         }
     }
 
@@ -113,9 +116,10 @@ public enum Seeds {
         case .shortKaran: (4, 2, 5)
         case .processingHeld: (1, 2, 5)
         case .failedProcessing: (1, 0, 0)
-        case .voiceGroups: (5, 3, 15)
+        case .voiceGroups, .voiceTags: (5, 3, 15)
         case .voiceGroupsCalls: (6, 3, 18)
         case .summaries: (5, 2, 5)
+        case .canvas: (5, 5, 13)
         }
     }
 
@@ -166,6 +170,12 @@ public enum Seeds {
         case .modelsSyncOff:
             try s.library()
             s.modelListDevices(now: clock.now, account: FakeCloud.uiTestAccount)
+        case .voiceTags:
+            try s.library()
+            try s.tomGroups()
+            try s.voiceTags()
+        case .canvas:
+            try s.canvas(now: clock.now)
         }
         s.linkSamplesToSpeakers()
         try context.save()
@@ -439,6 +449,18 @@ struct SeedBuilder {
                                     anchors: close.compactMap(\.vector))
         context.insert(label)
         label.profile = p
+    }
+
+    /// `voiceTags` (V11, `voice-tags.md`): on top of `voiceGroups`, Karan tagged Work and Ideas, Tom Work and Personal,
+    /// Liam untagged (the Voices screen that showed them went at the swap of 2026-12-16; the data stays).
+    mutating func voiceTags() throws {
+        let profiles = try context.fetch(FetchDescriptor<VoiceProfile>())
+        let tags: [UUID: [UUID]] = [Seeds.ID.karan: [Seeds.ID.tagWork, Seeds.ID.tagIdeas],
+                                    Seeds.ID.tom: [Seeds.ID.tagWork, Seeds.ID.tagPersonal]]
+        for p in profiles {
+            guard let ids = tags[p.id] else { continue }
+            p.tagIDs = ids.sorted { $0.uuidString < $1.uuidString }
+        }
     }
 
     /// `voiceGroupsCalls`: on top of `voiceGroups`, a Teams call (T3) recorded on this device with the microphone and

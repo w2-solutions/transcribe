@@ -85,6 +85,19 @@ final class RemoteApplier {
 
     // MARK: Merge
 
+    /// The V11 groups made only of added fields that a server copy without them never clears (`schema-v11.md`): a
+    /// space's kind, order and rules, a recording's space, a speaker's discard, a person's voice.
+    static func keptWhenServerLacks(_ type: SyncRecordType, group g: String) -> Bool {
+        typealias G = SyncSchema.Group
+        switch type {
+        case .folder: return g == G.kind || g == G.spaceOrder || g == G.spaceRules
+        case .recording: return g == G.space
+        case .speaker: return g == G.discard
+        case .sharePerson: return g == G.voice
+        default: return false
+        }
+    }
+
     /// The three-way merge of a server copy into the local entity (or a new local entity).
     ///
     /// - The entity's recording is being processed here: skipped, base unchanged. The row keeps its (now old) system
@@ -113,8 +126,15 @@ final class RemoteApplier {
             let local = RecordProjector.hashes(e, unresolved: unresolved)
             var ownDevice = false
             if case .device(_, let isLocal, _) = e { ownDevice = isLocal }
-            let actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
+            var actions = MergePolicy.decide(type: id.type, local: local, base: row.baseHashes, server: serverHashes,
                                              ownDevice: ownDevice)
+            // V11 (decision 2): filing never moves a recording whose space was set by hand, on any device. Both sides
+            // changed the space, this device by filing and the server by hand (another device's choice this device
+            // had not seen when it filed): the hand choice wins, not the device saving now.
+            if case .recording(let r) = e, actions[SyncSchema.Group.space] == .keepLocal, r.spaceSetByHand != true,
+               server.fields["spaceSetByHand"]?.boolValue == true {
+                actions[SyncSchema.Group.space] = .takeServer
+            }
             let tagsBefore = TagsBefore(e, unresolved: unresolved)
             var applied: Set<String> = []
             for g in SyncSchema.groupNames(id.type) {
@@ -142,6 +162,18 @@ final class RemoteApplier {
                         touch(e, effects: &effects)
                         continue
                     }
+                    // And for a saved voice's (V11): a record a V10 build created has no list.
+                    if g == SyncSchema.Group.tags, case .profile(let p) = e, p.tagIDs != nil, serverHashes[g] == nil {
+                        touch(e, effects: &effects)
+                        continue
+                    }
+                    // And for the V11 space, discard and voice groups (`schema-v11.md`): a record without the group (one
+                    // a build before V11 created) is unknown, never a clear; `remoteApply` left the value here as it
+                    // was, and leaving the base at the server's sends it back.
+                    if Self.keptWhenServerLacks(id.type, group: g), local[g] != nil, serverHashes[g] == nil {
+                        touch(e, effects: &effects)
+                        continue
+                    }
                     applied.insert(g)
                     touch(e, effects: &effects)
                 case .union:
@@ -153,6 +185,10 @@ final class RemoteApplier {
                         // primary tag stays inside the union, since each side's primary is in its own set.
                         let theirs = (server.fields["tagIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:))
                         r.tagIDs = LibraryStore.sortedIDs(tagsBefore.tags + theirs)
+                    } else if case .profile(let p) = e {
+                        // V11: both sides' tags on the voice (the marker is not an id, so a clear adds nothing).
+                        let theirs = (server.fields["tagIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:))
+                        p.tagIDs = LibraryStore.sortedIDs((p.tagIDs ?? []) + theirs)
                     }
                 case .keepLocalJoinSource:
                     if case .speaker(let s) = e {
@@ -169,6 +205,7 @@ final class RemoteApplier {
                 reconcileTags(r, before: tagsBefore, actions: actions, server: server, serverHashes: serverHashes,
                               base: row.baseHashes, unresolved: &unresolved)
             }
+            if case .profile(let p) = e { store.noteMissingTags(of: p, unresolved: &unresolved) }
             // V10 (D29): this device's own record, kept as it is here (a row written before the fetch of a join, as at
             // a reinstall or a join again), still brings the account's copy of its choices, which the send then
             // carries back with the rest of the row. It is merged by stamps, never taken outright: outside a join the
@@ -447,13 +484,23 @@ final class RemoteApplier {
             for (field, raw) in links.sorted(by: { $0.key < $1.key }) {
                 if field == LibraryStore.missingTagsKey {
                     // V6: tag ids with no tag here. Forget the ones that arrived; drop the rest from the list once
-                    // they have been missing as long as a link may be (the write syncs like an edit).
-                    guard case .recording(let r) = e else { links.removeValue(forKey: field); continue }
-                    let missing = store.missingTagIDs(of: r)
+                    // they have been missing as long as a link may be (the write syncs like an edit). V11: a saved
+                    // voice's list the same way.
+                    let missing: [UUID]
+                    switch e {
+                    case .recording(let r): missing = store.missingTagIDs(of: r)
+                    case .profile(let p): missing = store.missingTagIDs(of: p)
+                    default: links.removeValue(forKey: field); continue
+                    }
                     if missing.isEmpty {
                         links.removeValue(forKey: field)
                     } else if clock.now.timeIntervalSince(row.updatedAt) >= Self.unresolvedLinkLifetime {
-                        store.writeTags(Set(r.tagIDs ?? []).subtracting(missing), to: r, index: (try? store.tagIndex()) ?? [:])
+                        if case .recording(let r) = e {
+                            store.writeTags(Set(r.tagIDs ?? []).subtracting(missing), to: r,
+                                            index: (try? store.tagIndex()) ?? [:])
+                        } else if case .profile(let p) = e {
+                            store.writeVoiceTags(p.tagIDSet.subtracting(missing), to: p)
+                        }
                         links.removeValue(forKey: field)
                     } else {
                         links[field] = missing.map(\.uuidString).joined(separator: ",")

@@ -64,7 +64,8 @@ import TranscribeMCPHost
                 await sharedWithMe?.scope
             }
         }
-        let claude = ClaudeAccess(container: env.container, shared: shared, root: env.paths.root, serverVersion: version,
+        let claude = ClaudeAccess(container: env.container, shared: shared,
+            readsNoSpace: { [settings = env.settings] in await settings.claudeReadsNoSpace }, root: env.paths.root, serverVersion: version,
             options: options,
             otherCopyRunning: {
                 NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
@@ -172,6 +173,7 @@ import TranscribeMCPHost
         .windowResizability(.contentMinSize)
         .commands {
             MacCommands(env: env, router: router, selection: selection, updater: updater, shortcuts: shortcuts)
+            MacHomeCommands(env: env)
             #if DEBUG
             if shortcuts.availability == .simulated { ShortcutSimulationCommands(center: shortcuts.center) }
             #endif
@@ -207,9 +209,10 @@ import TranscribeMCPHost
         // Opened only from the Edit menu (which is disabled without a last dictation), never from the Window menu.
         .commandsRemoved()
 
-        // Settings (⌘, and the toolbar gear): tabs, each 600 × 560 (MacSettingsWindow).
+        // Settings (⌘, and the home's gear): the sidebar window (MacSettingsSidebarWindow; the tabbed window went at the
+        // swap, 2026-12-16).
         Settings {
-            MacSettingsWindow()
+            MacSettingsSidebarWindow()
                 .modifier(SceneEnvironment(env: env, claude: claude, updater: updater, router: router, selection: selection,
                                            shortcuts: shortcuts))
                 .task { updater.startIfNeeded() }
@@ -242,7 +245,8 @@ import TranscribeMCPHost
 }
 
 /// What every scene gets: the app environment, Claude access, the updater, the router, the Mac selection, the
-/// shortcuts and dictation services, the SwiftData container, tint and appearance, and (UI tests) no animations.
+/// shortcuts and dictation services, the SwiftData container, tint, appearance and tag icons, and (UI tests) no
+/// animations.
 private struct SceneEnvironment: ViewModifier {
     let env: AppEnvironment
     let claude: ClaudeAccess
@@ -270,6 +274,7 @@ private struct SceneEnvironment: ViewModifier {
             .modelContainer(env.container)
             .tint(DS.Colour.accent)
             .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
+            .environment(\.tagIconStyle, env.settings.tagIconStyle)
             .transaction { if env.config.uiTesting { $0.disablesAnimations = true } }
     }
 }

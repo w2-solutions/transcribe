@@ -3,7 +3,8 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The transcript's one floating bottom slot (redesign §2.3.5), never two things at once: the player bar while the
+/// The transcript's one bottom slot (redesign §2.3.5), never two things at once: the player bar (the boards' capsule
+/// floating on the iPhone, a bar docked across the column on the Mac; `PlayerBar`) while the
 /// audio is here and nothing records, "Playback is off while recording" while a recording runs, or the audio banner
 /// (where the audio is, with Download Now or Try Again) while the audio is not on this device. When the file lands the
 /// slot crossfades to the player. A tap on a turn that cannot play pulses the slot once (`pulse`).
@@ -47,6 +48,8 @@ struct TranscriptPlayer: View {
         Group {
             if !slot.canPlay {
                 banner
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
                     .transition(.opacity)
             } else if showsPlayer {
                 // The bar count follows the scrubber's measured width (PlayerBar), so Dynamic Type never
@@ -57,7 +60,13 @@ struct TranscriptPlayer: View {
                                   WaveformBars.bars(peaks: peaks, count: count, duration: duration, turns: covering,
                                                     slotForKey: slotForKey, fallback: DS.Colour.ink)
                               })
+                    #if os(iOS)
+                    // The boards' floating capsule (T-iPhone-Transcript).
                     .frame(height: DS.Size.playerHeight)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
+                    #endif
+                    // The Mac's bar is docked across the transcript column, hairline above (T-Mac-Transcript).
                     .transition(.opacity)
             } else {
                 Text("Playback is off while recording")
@@ -67,6 +76,8 @@ struct TranscriptPlayer: View {
                     .frame(minHeight: 36)
                     .glassEffect(.regular, in: .capsule)
                     .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 2)
                     .accessibilityIdentifier("player.offWhileRecording")
             }
         }
@@ -82,8 +93,6 @@ struct TranscriptPlayer: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 12)
-        .padding(.bottom, 2)
     }
 
     @ViewBuilder private var banner: some View {

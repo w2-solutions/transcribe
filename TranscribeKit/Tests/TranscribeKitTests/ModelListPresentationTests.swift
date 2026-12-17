@@ -56,9 +56,9 @@ struct ModelListPresentationTests {
             mbpReport,
             Self.device(Self.phone, .iPhone, [Self.row(.apple, .aiOff)], activeAt: Self.now.addingTimeInterval(-3 * 3600)),
         ]))
-        #expect(p.rows.map(\.title) == ["1. Apple's model", "2. qwen/qwen3-8b", "3. qwen3:14b", "4. Apple's model"])
+        #expect(p.rows.map(\.title) == ["1. Apple’s model", "2. qwen/qwen3-8b", "3. qwen3:14b", "4. Apple’s model"])
         #expect(p.rows.map(\.rank) == [1, 2, 3, 4])
-        #expect(p.rows.map(\.model) == ["Apple's model", "qwen/qwen3-8b", "qwen3:14b", "Apple's model"])
+        #expect(p.rows.map(\.model) == ["Apple’s model", "qwen/qwen3-8b", "qwen3:14b", "Apple’s model"])
         #expect(p.canReorder)
         #expect(p.rows.map(\.subtitle) == [
             "on this Mac · Ready",
@@ -69,7 +69,7 @@ struct ModelListPresentationTests {
         #expect(p.rows.map(\.index) == [0, 1, 2, 3])
         #expect(p.rows.map(\.isThisDevice) == [true, true, false, false])
         #expect(p.order == "apple on this Mac; local|lmstudio|qwen/qwen3-8b on this Mac; local|ollama|qwen3:14b on MacBook Pro; apple on your iPhone")
-        #expect(p.firstReady == "Apple's model on this Mac")
+        #expect(p.firstReady == "Apple’s model on this Mac")
         #expect(!p.appleOnly)
     }
 
@@ -172,7 +172,7 @@ struct ModelListPresentationTests {
         #expect(p.apps == [.openApp(.ollama, title: "Open Ollama")])
         #expect(p.addServer == .addServer(title: "Add a Server Address…"))
         #expect(p.addNothing == nil)
-        #expect(p.removedNote == "Removed models aren't added again by themselves. Use Add Model to bring one back.")
+        #expect(p.removedNote == "Removed models aren’t added again by themselves. Use Add Model to bring one back.")
         // An offered model already in the list is not offered again.
         var added = i
         added.list = ModelList.effective(selfID: Self.mac, devices: [
@@ -199,23 +199,23 @@ struct ModelListPresentationTests {
         let synced = ModelListPresentation.make(Self.inputs([Self.device(Self.mac, .mac, [Self.row(.apple)])]))
         #expect(synced.syncOffNote == nil && synced.appleOnly && synced.emptyText == nil)
         #expect(synced.listNote
-                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this Mac. New models are added at the bottom.",
+                == "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this Mac. New models are added at the bottom.",
                 "one row: nothing to drag")
         #expect(!synced.canReorder)
         #expect(synced.serverNote
-                == "Transcribe sends transcript text only to model servers on this Mac. It can't tell whether a server passes it on.")
+                == "Transcribe sends transcript text only to model servers on this Mac. It can’t tell whether a server passes it on.")
         let off = ModelListPresentation.make(Self.inputs([
             Self.device(Self.mac, .mac, [Self.row(.apple)]), Self.device(Self.mbp, .mac, [Self.row(Self.qwen)]),
         ], syncOn: false))
         #expect(off.syncOffNote == "Sync with iCloud is off, so only this Mac's models are listed.")
         #expect(off.rows.map(\.ref) == [RowRef(device: Self.mac, key: .apple)], "only this Mac's rows (D7)")
         #expect(off.appleOnly)
-        // An empty list on a device that can run Apple's model (its row was removed): nothing will make summaries,
+        // An empty list on a device that can run Apple’s model (its row was removed): nothing will make summaries,
         // so not Apple's footnote ("made on this Mac by Apple's on-device model").
         let empty = ModelListPresentation.make(Self.inputs([Self.device(Self.mac, .mac, [])]))
         #expect(empty.rows.isEmpty && !empty.appleOnly && empty.firstReady == "No model ready")
         #expect(empty.emptyText == "No models yet. Models on this Mac are added by themselves when found.")
-        // On a device that can't run Apple's model, an empty list keeps the ineligible footnote.
+        // On a device that can't run Apple’s model, an empty list keeps the ineligible footnote.
         var ineligible = Self.inputs([Self.device(Self.mac, .mac, [])])
         ineligible.appleIneligible = true
         #expect(ModelListPresentation.make(ineligible).appleOnly)
@@ -228,7 +228,7 @@ struct ModelListPresentationTests {
         #expect(phone.firstReady == "qwen3:14b on your Mac")
         #expect(!phone.appleOnly)
         #expect(phone.listNote
-                == "Summaries use the first model in your list that's ready, on any of your devices. Chat uses the first one that's ready on this iPhone. Drag to change the order; new models are added at the bottom.")
+                == "Summaries use the first model in your list that’s ready, on any of your devices. Chat uses the first one that’s ready on this iPhone. Drag to change the order; new models are added at the bottom.")
         #expect(phone.canReorder)
         // While the list loads from iCloud (D3a) nothing can be dragged; the note still says how, once it can.
         let loading = ModelListPresentation.make(Self.inputs([Self.device(Self.mac, .iPhone, [Self.row(.apple)]),
@@ -250,16 +250,16 @@ struct ModelListPresentationTests {
         #expect(first(mbp) == "qwen3:14b on MacBook Pro")
         var stale = mbp
         stale.activeAt = Self.now.addingTimeInterval(-35 * 86_400)
-        #expect(first(stale) == "Apple's model on this iPhone", "not seen for 5 weeks")
+        #expect(first(stale) == "Apple’s model on this iPhone", "not seen for 5 weeks")
         var old = mbp
         old.activeAt = Self.now.addingTimeInterval(-2 * 3600)
-        #expect(first(old) == "Apple's model on this iPhone", "seen 2 hours ago: not open now")
+        #expect(first(old) == "Apple’s model on this iPhone", "seen 2 hours ago: not open now")
         var away = mbp
         away.report?.away = true
-        #expect(first(away) == "Apple's model on this iPhone", "asleep")
+        #expect(first(away) == "Apple’s model on this iPhone", "asleep")
         var off = mbp
         off.report?.auto = false
-        #expect(first(off) == "Apple's model on this iPhone", "summaries are off there")
+        #expect(first(off) == "Apple’s model on this iPhone", "summaries are off there")
         // With nothing that can run now: "No model ready".
         let alone = ModelListPresentation.make(Self.inputs([stale, Self.device(Self.mac, .iPhone,
                                                                                [Self.row(.apple, .aiOff)])],
@@ -267,17 +267,16 @@ struct ModelListPresentationTests {
         #expect(alone.firstReady == "No model ready")
     }
 
-    /// `List.onMove` gives the place before the move: a drag down lands one above it, a drop on the row's own place or
-    /// right below it moves nothing, and only one row moves at a time.
-    @Test func theIPhonesDragReadsAsOneMove() {
-        #expect(ModelListPresentation.moveTarget(from: [0], to: 3, count: 4).map { [$0.row, $0.place] } == [0, 2])
-        #expect(ModelListPresentation.moveTarget(from: [3], to: 0, count: 4).map { [$0.row, $0.place] } == [3, 0])
-        #expect(ModelListPresentation.moveTarget(from: [1], to: 4, count: 4).map { [$0.row, $0.place] } == [1, 3])
-        #expect(ModelListPresentation.moveTarget(from: [2], to: 2, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [2], to: 3, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [0, 1], to: 3, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [], to: 3, count: 4) == nil)
-        #expect(ModelListPresentation.moveTarget(from: [5], to: 0, count: 4) == nil)
+    /// The Summaries page's handle dropped on a row: the dragged row takes the target's place, up or down; dropping it
+    /// on itself, an unknown id or a place past the list moves nothing.
+    @Test func aHandleDroppedOnARowTakesItsPlace() {
+        let ids = ["a", "b", "c", "d"]
+        #expect(ModelListPresentation.dropTarget(dragged: "b", onto: 0, ids: ids).map { [$0.row, $0.place] } == [1, 0])
+        #expect(ModelListPresentation.dropTarget(dragged: "a", onto: 3, ids: ids).map { [$0.row, $0.place] } == [0, 3])
+        #expect(ModelListPresentation.dropTarget(dragged: "c", onto: 2, ids: ids) == nil)
+        #expect(ModelListPresentation.dropTarget(dragged: "x", onto: 0, ids: ids) == nil)
+        #expect(ModelListPresentation.dropTarget(dragged: "a", onto: 4, ids: ids) == nil)
+        #expect(ModelListPresentation.dropTarget(dragged: "a", onto: -1, ids: ids) == nil)
     }
 
     // MARK: The wait field and the instructions editor
@@ -294,7 +293,7 @@ struct ModelListPresentationTests {
         #expect(WaitEntry.unit("20") == "minutes" && WaitEntry.unit("") == "minutes" && WaitEntry.unit("x") == "minutes")
     }
 
-    /// "If a preferred model isn't ready": the menu, top first; a stored wait shows as its preset, else as Custom with
+    /// "If a preferred model isn’t ready": the menu, top first; a stored wait shows as its preset, else as Custom with
     /// the minutes in the field; choosing a preset stores its minutes; the footnote follows the stored wait.
     @Test func theWaitChoiceShowsTheStoredMinutes() {
         #expect(WaitChoice.all.map(\.title) == ["Use the next one", "Wait up to 5 minutes", "Wait up to 15 minutes",
@@ -310,9 +309,9 @@ struct ModelListPresentationTests {
         #expect(WaitChoice.fieldText(minutes: 20) == "20")
 
         #expect(WaitChoice.footnote(minutes: 0)
-                == "Summaries are made straight away by the first model in your list that's ready.")
+                == "Summaries are made straight away by the first model in your list that’s ready.")
         #expect(WaitChoice.footnote(minutes: 15)
-                == "If a model higher in your list isn't ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that's ready.")
+                == "If a model higher in your list isn’t ready (its device may be asleep), summaries wait up to 15 minutes for it, then use the next one that’s ready.")
         #expect(WaitChoice.footnote(minutes: 60).contains("wait up to 1 hour for it"))
         #expect(WaitChoice.footnote(minutes: 1).contains("wait up to 1 minute for it"))
         #expect(WaitChoice.footnote(minutes: 90).contains("wait up to 90 minutes for it"))
@@ -375,7 +374,7 @@ struct ModelListPresentationTests {
         let opener = FakeServerAppOpener(installed: [.ollama, .lmstudio])
         d.settings.serverApps = ["ollama": "open"]
         var p = ranking.presentation(opener: opener, locale: Self.en)
-        #expect(p.rows.map(\.title) == ["1. Apple's model", "2. qwen3:14b"])
+        #expect(p.rows.map(\.title) == ["1. Apple’s model", "2. qwen3:14b"])
         #expect(p.rows[1].openApp?.kind == .ollama && p.rows[1].openWhenNeeded?.opensWhenNeeded == true)
         #expect(p.apps == [.openApp(.lmstudio, title: "Open LM Studio")])
         #expect(p.addServer == .addServer(title: "Add a Server Address…"), "the fake takes typed addresses")

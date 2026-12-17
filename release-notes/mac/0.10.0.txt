@@ -1,0 +1,9 @@
+A new look for Transcribe. Recordings now open on one timeline, with a Now card at the top for what is happening right now: a recording, setup, always-on listening or a notice.
+
+Spaces. Keep work and personal recordings apart. Each space has its own recordings, and Transcribe can file new recordings into the right space for you.
+
+People. Everyone whose voice Transcribe knows is in one place. Discard a voice you don't want kept.
+
+Search, a new transcript and recording window, a simpler share sheet, and Settings rebuilt as one sidebar.
+
+Your recordings, voices and settings carry over. Update Transcribe on your iPhone too: older versions can't read this version's library.

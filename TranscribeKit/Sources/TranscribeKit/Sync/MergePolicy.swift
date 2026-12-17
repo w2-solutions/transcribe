@@ -38,7 +38,8 @@ enum MergePolicy {
         case takeServer
         /// Keep the local value; it is re-sent.
         case keepLocal
-        /// Both sides changed a speaker's `rejected` group or a recording's `tags` group: write the union.
+        /// Both sides changed a speaker's `rejected` group, or a recording's or a saved voice's (V11) `tags` group:
+        /// write the union.
         case union
         /// Both sides changed a speaker's `stats` group: keep the local counts and join the two sources.
         case keepLocalJoinSource
@@ -75,7 +76,7 @@ enum MergePolicy {
                 out[g] = .takeServer
             } else if g == SyncSchema.Group.rejected, type == .speaker, s != b {
                 out[g] = .union
-            } else if g == SyncSchema.Group.tags, type == .recording, s != b {
+            } else if g == SyncSchema.Group.tags, type == .recording || type == .profile, s != b {
                 out[g] = .union
             } else if g == SyncSchema.Group.stats, type == .speaker, s != b {
                 out[g] = .keepLocalJoinSource

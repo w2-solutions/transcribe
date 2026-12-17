@@ -2,7 +2,7 @@ import XCTest
 
 /// Chat with a transcript on the iPhone (`summaries-ui.md` "Decisions: chat UI"): the sheet, its messages, Stop, the
 /// suggestions, New chat, the unavailable note and the Summary section's chat button. The `summaries` seed with
-/// automatic summaries off (Library order E, D, A, B, C; `chat:2` is A, with a ready summary) and the fake model,
+/// automatic summaries off (home order E, D, A, B, C, rows 0 to 4; `chat:2` is A, with a ready summary) and the fake model,
 /// whose chat answer is fixed and streams in four snapshots (`FakeChatSession.answer`; `TRANSCRIBE_LLM=lingering` takes
 /// 3 s a snapshot, so a test can read a part of it and press Stop; at `slow`'s 1 s the queries missed the stream). Nothing is saved: UI-test stores are in memory, and the chat lives only as long as the transcript.
 final class ChatFlowTests: FlowTestCase {
@@ -133,22 +133,22 @@ final class ChatFlowTests: FlowTestCase {
         app.waitForGone(AX.Chat.panel)
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.openCard(Self.cardA)
+        app.waitFor(AX.Home.screen)
+        app.portAOpenRow(Self.cardA)
         app.waitFor(AX.Transcript.screen)
         openChatFromTheMenu(app)
         app.waitFor(AX.Chat.note)
         XCTAssertFalse(app.element(AX.Chat.message(0)).exists, "Nothing kept after leaving the transcript")
     }
 
-    /// An iPhone that can't run Apple's model: ⋯ still opens the panel, which says why, with no input bar, and New
+    /// An iPhone that can't run Apple’s model: ⋯ still opens the panel, which says why, with no input bar, and New
     /// chat is offered to pick a model again (D18: enabled while the chat can't run). (The iPhone never offers Open
     /// Settings: no model of its own needs setting up.)
     @MainActor func testUnavailableOnAnIneligiblePhone() {
         let app = launch(route: "transcript:\(Self.cardA)", llm: "ineligible")
         openChatFromTheMenu(app)
         Wait.label(app.waitFor(AX.Chat.unavailable),
-                   equals: "Chat isn't available on this iPhone: it needs Apple Intelligence.")
+                   equals: "Chat isn’t available on this iPhone: it needs Apple Intelligence.")
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         XCTAssertFalse(app.element(AX.Chat.send).exists, "No Send")
         XCTAssertFalse(app.element(AX.Chat.suggestion(0)).exists, "No suggestions")
@@ -178,18 +178,18 @@ final class ChatFlowTests: FlowTestCase {
                        "No chat button while Apple Intelligence is off")
     }
 
-    /// With the chat open at its medium height the transcript stays usable: tapping a speaker chip closes the chat
-    /// and opens Name Speaker (one sheet at a time); closing that, the chat opens again with its messages.
+    /// With the chat open at its medium height the transcript stays usable: a speaker's people chip → Name… closes
+    /// the chat and opens Name Speaker (one sheet at a time); closing that, the chat opens again with its messages.
     @MainActor func testTappingASpeakerChipWithChatOpenShowsNameSpeaker() {
         let app = launch(route: "chat:latest", seed: "twoSpeakersUnnamed")
         app.waitFor(AX.Chat.panel, timeout: 15)
         app.waitFor(AX.Chat.suggestion(0)).press()
         Wait.value(app.waitFor(AX.Chat.message(1)), equals: "answer", timeout: 15)
 
-        let chip = app.waitFor(AX.Transcript.speaker(2))
-        Wait.label(chip, equals: "Speaker 2")
-        XCTAssertTrue(chip.isHittable, "The speakers line shows above the chat at its medium height")
-        chip.press()
+        app.portAWaitChip(1, unnamed: "Speaker 2")
+        let chip = app.element(AX.Transcript.chip(1))
+        XCTAssertTrue(chip.isHittable, "The people chips show above the chat at its medium height")
+        app.portAChooseChipMenu(1, "name", title: "Name…")
         app.waitFor(AX.NameSpeaker.sheet)
         app.waitForGone(AX.Chat.panel)
 
@@ -243,8 +243,8 @@ final class ChatFlowTests: FlowTestCase {
         app.waitForGone(AX.Chat.panel)
 
         app.goBack()
-        app.waitFor(AX.Library.screen)
-        app.openCard(0)
+        app.waitFor(AX.Home.screen)
+        app.portAOpenRow(0)
         app.waitFor(AX.Transcript.screen)
         XCTAssertFalse(app.element(AX.Chat.panel).waitForExistence(timeout: 3), "No chat unasked")
     }
@@ -283,7 +283,7 @@ final class ChatFlowTests: FlowTestCase {
         // Closed, the player bar shows where it played from: 0:12 or a moment later.
         app.waitFor(AX.Chat.done).press()
         app.waitForGone(AX.Chat.panel)
-        Wait.until(app.waitFor(AX.Player.scrubber), "value MATCHES %@", "0:1[2-9] of 0:20", timeout: 5,
+        Wait.until(app.waitFor(AX.Transcript.playerPosition), "value MATCHES %@", "0:1[2-9] of 0:20", timeout: 5,
                    "Playback started at the answer's 0:12")
     }
 
@@ -292,8 +292,8 @@ final class ChatFlowTests: FlowTestCase {
     /// does without the audio is `ChatCitationsTests.linkedOnlyWhenChoosingWouldPlay`.)
     @MainActor func testACitationWithoutLocalAudioPlaysNothing() {
         let app = UITestApp.launch(seed: "empty", sync: "remoteLibrary", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
-        app.waitFor(AX.Library.screen, timeout: 20)
-        app.openCard(0)
+        app.portAWaitForHome()
+        app.portAOpenRow(0)
         app.waitFor(AX.Transcript.screen)
         app.waitFor(AX.Transcript.audioElsewhere)
         openChatFromTheMenu(app)
@@ -304,7 +304,7 @@ final class ChatFlowTests: FlowTestCase {
         XCTAssertFalse(app.links["0:04"].exists, "No link without the audio here")
         XCTAssertFalse(app.links["0:12"].exists, "No link without the audio here")
         XCTAssertFalse(app.element(AX.Chat.playPause).exists, "No play/pause: nothing plays")
-        XCTAssertFalse(app.element(AX.Player.bar).exists, "No player without local audio")
+        XCTAssertFalse(app.element(AX.Transcript.player).exists, "No player without local audio")
     }
 
     /// Checks `condition` every 0.2 s until it holds (true) or `timeout` passes (false).

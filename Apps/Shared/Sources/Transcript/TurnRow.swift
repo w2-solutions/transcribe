@@ -51,39 +51,20 @@ struct TurnRow: View, Equatable {
     private func onCopyText() { actions.current?.copyText(index) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            header
-            HighlightedText(text: text, highlights: highlights)
-                .font(DS.Typo.transcript)
-                .lineSpacing(DS.Typo.transcriptLineSpacing)   // iPhone 17 pt on a 26 pt line; Mac 15 on 24
-                .foregroundStyle(DS.Colour.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(spokenLabel)
-                .accessibilityValue(highlights.nowPlaying == nil ? "" : "Now playing")
-                .accessibilityHint(canPlay ? "Plays from here" : "")
-                .accessibilityAddTraits(canPlay ? .isButton : [])
-                .accessibilityAction { onPlay() }
-                .accessibilityAction(named: CopyControl.title("Copy turn", mac: "Copy Turn")) { onCopyTurn() }
-                .modifier(ChangeSpeakerAction(enabled: offersChangeSpeaker, perform: onChangeSpeaker))
-                .accessibilityIdentifier(AX.Transcript.turnText(index))
-                .accessibilitySortPriority(2)
-        }
+        rowBody
         .background {
-            // The playing turn's wash (accent, soft enough that the now-playing phrase's own mark still reads on it),
-            // the pressed flash after a tap, and the Mac's hover: one rounded fill that reaches from just outside the
-            // speaker bar to 8 pt past the text, so the bar always sits inside it.
-            RoundedRectangle(cornerRadius: flash ? 12 : 10, style: .continuous)
+            // The playing turn's wash (accent 8 %, radius 12; the now-playing phrase's own mark still reads on it), the
+            // pressed flash after a tap, and the Mac's hover: one rounded fill over the time column, the bar and the
+            // text, reaching 8 pt past the text.
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(flash || (isHovered && canPlay && !isPlayingTurn) ? DS.Colour.neutralFill : Self.playingWash)
-                .padding(.leading, -Self.washLeading)
+                .padding(.leading, -washLeading)
                 .padding(.trailing, -8)
                 .padding(.vertical, -6)
                 .opacity(flash || isPlayingTurn || (isHovered && canPlay) ? 1 : 0)
                 .animation(.easeOut(duration: 0.2), value: isPlayingTurn)
                 .accessibilityHidden(true)
         }
-        .overlay(alignment: .leading) { speakerBar }
         .contentShape(Rectangle())
         // Always reported: without the audio here the screen pulses the bottom slot; while recording it does nothing.
         .onTapGesture { onPlay() }
@@ -110,7 +91,55 @@ struct TurnRow: View, Equatable {
         }
         .tint(DS.Colour.ink)   // menu glyphs in ink: accent means only "playing now"
         .accessibilityElement(children: .contain)
+        .accessibilityValue(isPlayingTurn ? "playing" : "")
         .accessibilityIdentifier(AX.Transcript.turn(index))
+    }
+
+    /// The redesign of 2026-12-16 (`transcript-redesign.md` "Turns", both roots): a time column (42 pt on the iPhone,
+    /// 36 on the Mac, right-aligned), then the speaker's 3 pt bar and, 10 pt in, the name (when the speaker changes)
+    /// over the text. At accessibility sizes the time goes back under the name, as before, so the text keeps its width.
+    @ViewBuilder private var rowBody: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                header
+                textView
+            }
+            .overlay(alignment: .leading) { speakerBar.offset(x: -Self.barInset) }
+        } else {
+            HStack(alignment: .top, spacing: Self.timeGap) {
+                timestampView
+                    .frame(width: Self.timeColumn, alignment: .trailing)
+                VStack(alignment: .leading, spacing: 4) {
+                    if showsSpeaker || hasMark {
+                        leading.frame(minHeight: 18)
+                    }
+                    textView
+                }
+                .padding(.leading, Self.textInset)
+                .overlay(alignment: .leading) { speakerBar }
+            }
+        }
+    }
+
+    private var washLeading: CGFloat { dynamicTypeSize.isAccessibilitySize ? Self.washLeading : 6 }
+
+    private var textView: some View {
+            HighlightedText(text: text, highlights: highlights)
+                .font(Self.textFont)
+                .lineSpacing(Self.textLineSpacing)   // iPhone 16 pt on a 23 pt line; Mac 15 on 22
+                .foregroundStyle(DS.Colour.ink)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenLabel)
+                .accessibilityValue(highlights.nowPlaying == nil ? "" : "Now playing")
+                .accessibilityHint(canPlay ? "Plays from here" : "")
+                .accessibilityAddTraits(canPlay ? .isButton : [])
+                .accessibilityAction { onPlay() }
+                .accessibilityAction(named: CopyControl.title("Copy turn", mac: "Copy Turn")) { onCopyTurn() }
+                .modifier(ChangeSpeakerAction(enabled: offersChangeSpeaker, perform: onChangeSpeaker))
+                .accessibilityIdentifier(AX.Transcript.turnText(index))
+                .accessibilitySortPriority(2)
     }
 
     /// "Karan, 7 seconds. Uh yes, testing…": always names the speaker, even when the header does not.
@@ -142,7 +171,7 @@ struct TurnRow: View, Equatable {
             if showsSpeaker, let speaker, !speakerActions {
                 // A shared transcript: the name as plain text, in the speaker's colour (nothing to open or change).
                 Text(speaker.chipName)
-                    .font(DS.Typo.subheadline.weight(Self.nameWeight(speaker)))
+                    .font(DS.Typo.meta.weight(Self.nameWeight(speaker)))
                     .foregroundStyle(Self.nameColour(speaker))
                     .lineLimit(1)
                     .accessibilityLabel(TranscriptSpeakersLine.chipLabel(speaker))
@@ -152,7 +181,7 @@ struct TurnRow: View, Equatable {
             } else if showsSpeaker, let speaker {
                 Button { onChip() } label: {
                     Text(speaker.chipStyle == .suggested ? "\(speaker.chipName)?" : speaker.chipName)
-                        .font(DS.Typo.subheadline.weight(Self.nameWeight(speaker)))
+                        .font(DS.Typo.meta.weight(Self.nameWeight(speaker)))
                         .foregroundStyle(Self.nameColour(speaker))
                         .lineLimit(1)
                     .frame(minHeight: DS.Space.hit)
@@ -192,15 +221,17 @@ struct TurnRow: View, Equatable {
 
     /// Read last (spec 4.9: name, text, timestamp), and spoken as "7 seconds", not "0:07".
     @ViewBuilder private var timestampView: some View {
+        // 12 pt tabular; the playing turn's time in accent, semibold (accent means "playing now").
         let label = Text(timestamp)
-            .font(DS.Typo.monoSmall)
-            .foregroundStyle(DS.Colour.tertiary)
+            .font(.system(size: 12, weight: isPlayingTurn ? .semibold : .regular).monospacedDigit())
+            .foregroundStyle(isPlayingTurn ? DS.Colour.accentText : DS.Colour.tertiary)
             .lineLimit(1)
             .fixedSize()
         if canPlay {
             Button { onPlay() } label: {
                 label
-                    .frame(minWidth: DS.Space.hit, minHeight: DS.Space.hit, alignment: .trailing)
+                    .frame(minWidth: dynamicTypeSize.isAccessibilitySize ? DS.Space.hit : Self.timeColumn,
+                           minHeight: DS.Space.hit, alignment: .trailing)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -230,7 +261,6 @@ struct TurnRow: View, Equatable {
                 .fill(SpeakerPalette.colour(slot: speaker.slot).dot)
                 .frame(width: Self.barWidth)
                 .padding(.vertical, 1)
-                .offset(x: -Self.barInset)
                 .modifier(BarAccessibility(index: index, colourName: SpeakerPalette.name(slot: speaker.slot)))
         }
     }
@@ -241,9 +271,22 @@ struct TurnRow: View, Equatable {
     /// The playing wash and the flash reach this far left of the text: 4 pt past the bar.
     static let washLeading: CGFloat = 16
 
-    /// The playing turn's wash: accent at 6% (light) / 11% (dark), under the phrase mark's 10%.
-    static let playingWash = Color.adaptive(light: Color(hex: 0x2457F5, opacity: 0.06),
-                                            dark: Color(hex: 0x5B82FF, opacity: 0.11))
+    /// The playing turn's wash: accent at 8 % (light) / 13 % (dark) (`transcript-redesign.md` "Turns").
+    static let playingWash = Color.adaptive(light: Color(hex: 0x2457F5, opacity: 0.08),
+                                            dark: Color(hex: 0x5B82FF, opacity: 0.13))
+
+    /// The time column (right-aligned), the gap after it, and the text's inset past the bar's leading edge.
+    #if os(macOS)
+    static let timeColumn: CGFloat = 36
+    static let textFont = DS.Typo.transcript
+    static let textLineSpacing: CGFloat = 4
+    #else
+    static let timeColumn: CGFloat = 42
+    static let textFont = DS.Typo.cardBody
+    static let textLineSpacing: CGFloat = 3.3
+    #endif
+    static let timeGap: CGFloat = 8
+    static let textInset: CGFloat = 13
 
     /// Every speaker's name is drawn in its colour's text shade; a suggestion ("Karan?") stays secondary, as before.
     static func nameColour(_ s: TranscriptSpeaker) -> Color {
@@ -293,6 +336,8 @@ private struct BarAccessibility: ViewModifier {
         } else {
             content
                 .accessibilityElement()
+                // A role, so macOS publishes the value (a role-less element's value is dropped; G3b).
+                .accessibilityAddTraits(.isStaticText)
                 .accessibilityLabel("Speaker colour")
                 .accessibilityValue(colourName)
                 .accessibilityIdentifier(AX.Transcript.turnBar(index))

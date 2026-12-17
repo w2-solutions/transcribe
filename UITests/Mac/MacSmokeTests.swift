@@ -1,131 +1,126 @@
 import XCTest
 
-/// The Mac main window with the `library` seed (redesign §3.1 to §3.4, round 2): the sidebar (All Recordings, the tags
-/// Ideas, Personal and Work, Voices, and the Settings row at its foot; no Favourites, no Unnamed item, no New Recording
-/// pill, no counts), the record key floating at the foot of the list column, the list header, and a row opening its
-/// transcript. Also the screenshots the spec asks for (main window light and dark, every Settings tab, the Recording
+/// The Mac main window with the `library` seed, on the home of 2026-12-16 (board A2-Mac, `home-timeline.md` "Mac home
+/// as built"; ported in tranche 3.3a): the header (Recordings | People, the search with Person, Tag, When and Whose,
+/// the Settings gear), the timeline column with the record control at its foot and the privacy footer, the pane, and
+/// a row opening its transcript. No sidebar any more: no Favourites, Unnamed item or New Recording pill to look for
+/// there. Also the screenshots the spec asks for (main window light and dark, every Settings pane, the Recording
 /// window in Both mode) as kept attachments.
 final class MacSmokeTests: FlowTestCase {
     @MainActor func testMainWindowSidebarAndTranscript() {
-        let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Mac.sidebarAll)
-        app.waitFor(AX.Mac.sidebarTags)
-        app.waitFor(AX.Mac.sidebarNewTag)
-        app.waitFor(AX.Mac.sidebarVoices)
-        // The tags, by name, under their header.
+        // Summaries off: with them on, the fake model titles the untitled recordings "Conversation summary" at launch,
+        // and this test reads the date title (as the other date-title tests do).
+        let app = UITestApp.launch(seed: "library", extraEnvironment: ["TRANSCRIBE_SUMMARIES": "off"])
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        for id in [AX.MacHome.sections, AX.MacHome.search, AX.MacHome.menu("person"), AX.MacHome.menu("tag"),
+                   AX.MacHome.menu("when"), AX.MacHome.menu("whose"), AX.MacHome.settings, AX.MacHome.column,
+                   AX.MacHome.footer] {
+            app.waitFor(id)
+        }
+        // The tags, by name, in the Tag menu.
         XCTAssertEqual(app.sidebarTagNames(), ["Ideas", "Personal", "Work"])
         // Gone in the redesign: Favourites (round 2), the Unnamed filter, the New Recording pill and its source line, the
         // Voices badge.
-        XCTAssertFalse(app.element(AX.Mac.sidebarFavourites).exists, "No Favourites in the sidebar")
-        XCTAssertFalse(app.outlines.staticTexts["Favourites"].exists, "No Favourites in the sidebar")
-        XCTAssertFalse(app.element(RetiredAX.sidebarUnnamed).exists, "No Unnamed item in the sidebar")
-        XCTAssertFalse(app.element(RetiredAX.sidebarNewRecording).exists, "No New Recording pill in the sidebar")
+        XCTAssertFalse(app.staticTexts["Favourites"].exists, "No Favourites")
+        XCTAssertFalse(app.element(RetiredAX.sidebarUnnamed).exists, "No Unnamed item")
+        XCTAssertFalse(app.element(RetiredAX.sidebarNewRecording).exists, "No New Recording pill")
         XCTAssertFalse(app.element(RetiredAX.sidebarNewRecordingSource).exists)
-        XCTAssertFalse(app.element(RetiredAX.sidebarVoicesBadge).exists, "No badge on Voices")
-        Wait.label(app.waitFor(AX.Mac.sidebarFooter), contains: "Nothing is uploaded")
+        XCTAssertFalse(app.element(RetiredAX.sidebarVoicesBadge).exists, "No badge on People")
+        Wait.label(app.waitFor(AX.MacHome.footer), contains: "Nothing is uploaded")
 
-        // Round 2 (D6): the one record key floats at the foot of the list column, and Settings is a row at the foot of
-        // the sidebar; neither is in the toolbar.
-        let key = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
-        let list = app.waitFor(AX.Mac.recordingList)
-        app.waitFor(AX.Mac.toolbarRecordMenu)
-        XCTAssertEqual(key.frame.midX, list.frame.midX, accuracy: 24, "The key sits on the list column's centre line")
-        XCTAssertGreaterThan(key.frame.midY, list.frame.midY, "The key sits at the foot of the list column")
-        let settings = app.waitFor(AX.Mac.settingsButton)
-        XCTAssertLessThan(settings.frame.maxX, list.frame.minX + 1, "Settings is in the sidebar, left of the list")
-        XCTAssertGreaterThan(settings.frame.minY, app.element(AX.Mac.sidebarVoices).frame.maxY,
-                             "Settings sits below the sidebar's items")
-        XCTAssertLessThan(settings.frame.maxY, app.element(AX.Mac.sidebarFooter).frame.minY + 1,
-                          "Settings sits above the privacy line")
-        for id in [AX.Mac.settingsButton, AX.Mac.toolbarRecordSourceMenu, AX.Mac.toolbarRecordMenu] {
+        // The one record control floats at the foot of the timeline column, and Settings is the header's gear; neither
+        // is in the window toolbar.
+        let key = app.waitFor(AX.MacHome.recordControl)
+        let column = app.waitFor(AX.MacHome.column)
+        XCTAssertTrue(column.frame.minX <= key.frame.midX && key.frame.midX <= column.frame.maxX,
+                      "The key is in the timeline column")
+        XCTAssertGreaterThan(key.frame.midY, column.frame.midY, "The key sits at the foot of the column")
+        let settings = app.waitFor(AX.MacHome.settings)
+        XCTAssertLessThan(settings.frame.maxY, column.frame.minY + 1, "Settings is in the header, above the column")
+        XCTAssertGreaterThan(settings.frame.minX, column.frame.maxX, "Settings sits at the header's right")
+        for id in [AX.MacHome.settings, AX.MacHome.recordControl, AX.MacHome.source] {
             XCTAssertFalse(app.toolbars.descendants(matching: .any).matching(identifier: id).firstMatch.exists,
                            "\(id) is not in the toolbar")
         }
         XCTAssertFalse(app.element(AX.Mac.toolbarStop).exists, "No stop button while nothing records")
 
-        // The list: its header names the selection and counts it; three rows; nothing selected yet.
-        let header = app.waitFor(AX.Mac.listHeader)
-        XCTAssertTrue(app.text("All Recordings", in: header).waitForExistence(timeout: 5), "The header names the list")
-        XCTAssertTrue(app.text("3 recordings", in: header).exists, "The header counts the list")
-        app.waitFor(AX.Mac.recordingList)
-        app.assertCount(3, of: AX.Library.card)
-        app.waitFor(AX.Mac.detailEmpty)
-        let window = app.windows.containing(.any, identifier: AX.Mac.main).firstMatch
+        // The timeline: three rows under Today and Yesterday; nothing selected yet.
+        Wait.value(app.waitFor(AX.Home.section(0)), equals: "Today")
+        app.assertCount(3, of: AX.Home.row)
+        app.waitFor(AX.MacHome.detailEmpty)
+        let window = app.windows.containing(.any, identifier: AX.MacHome.screen).firstMatch
         XCTAssertEqual(window.title, "Transcribe", "The window is named Transcribe with nothing selected")
 
-        app.openCard(1)
+        app.openHomeRow(1)
         app.waitFor(AX.Transcript.screen)
         app.waitFor(AX.Transcript.turn(0))
         Wait.label(app.element(AX.Transcript.turnChip(1)), equals: "Karan")
-        Wait.label(app.waitFor(AX.Transcript.speaker(1)), equals: "Liam")
-        Wait.label(app.waitFor(AX.Transcript.speaker(2)), equals: "Karan")
+        // The people chips (a chip's value is its kind, so its name is read from its label).
+        Wait.until(app.waitFor(AX.Transcript.chip(0)), "label == %@ OR title == %@", "Liam", "Liam")
+        Wait.until(app.waitFor(AX.Transcript.chip(1)), "label == %@ OR title == %@", "Karan", "Karan")
         app.waitFor(AX.Transcript.copyButton)
-        app.waitForGone(AX.Mac.detailEmpty)
-        // The transcript's title (an untitled recording: its date) sits over the detail column, not over the list.
-        app.waitFor(AX.Transcript.title)
-        let title = app.waitFor(AX.Transcript.titleField)
-        Wait.label(title, contains: "Wed 18 Nov")
-        XCTAssertGreaterThanOrEqual(title.frame.minX, app.element(AX.Mac.recordingList).frame.maxX,
-                                    "The title is over the transcript, right of the list column")
+        app.waitForGone(AX.MacHome.detailEmpty)
+        // The transcript's title (an untitled recording: its date) heads the pane, right of the timeline column.
+        let title = app.waitFor(AX.Transcript.title)
+        Wait.until(title, "label CONTAINS %@", "Wed 18 Nov")
+        XCTAssertGreaterThanOrEqual(title.frame.minX, app.element(AX.MacHome.column).frame.maxX,
+                                    "The title is over the transcript, right of the timeline column")
     }
 
-    /// The record key, and the chevron beside it that opens the source menu with a click; while recording the live strip
-    /// and its stop button take the key's place at the foot of the list column.
+    /// The record key, and "New Recording" beside it that opens the source menu with a click; while recording the live
+    /// strip and its stop button take the control's place at the foot of the column.
     @MainActor func testRecordControlChevronOpensItsMenu() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        let control = app.waitFor(AX.Mac.toolbarRecordSourceMenu)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        let control = app.waitFor(AX.MacHome.recordControl)
         // Its label; `Wait.label` would read its value on the Mac, the default source ("Microphone").
         Wait.until(control, "label == %@", "Start recording")
-        app.chooseFromPlainMenu(AX.Mac.toolbarRecordMenu, item: "Microphone",
-                                id: AX.Mac.toolbarRecordSource("microphone"))
+        app.chooseFromPlainMenu(AX.MacHome.source, item: "Microphone", id: AX.Mac.toolbarRecordSource("microphone"))
         // Choosing a source records with it.
         let stop = app.waitFor(AX.Mac.toolbarStop, timeout: 10)
         app.waitFor(AX.Mac.toolbarRecordingPill)
-        let list = app.element(AX.Mac.recordingList).frame
-        XCTAssertTrue(list.minX <= stop.frame.midX && stop.frame.midX <= list.maxX, "Stop is in the list column")
-        XCTAssertFalse(app.element(AX.Mac.toolbarRecordSourceMenu).exists, "The strip takes the key's place")
+        let column = app.element(AX.MacHome.column).frame
+        XCTAssertTrue(column.minX <= stop.frame.midX && stop.frame.midX <= column.maxX, "Stop is in the column")
+        XCTAssertFalse(app.element(AX.MacHome.recordControl).exists, "The strip takes the control's place")
         stop.click()
-        app.waitFor(AX.Mac.toolbarRecordSourceMenu, timeout: 20)
+        app.waitFor(AX.MacHome.recordControl, timeout: 20)
 
         // A right-click on the key opens the same menu (Escape closes it without recording).
-        app.element(AX.Mac.toolbarRecordSourceMenu).rightClick()
+        app.element(AX.MacHome.recordControl).rightClick()
         XCTAssertTrue(app.menuItems["Import Audio…"].firstMatch.waitForExistence(timeout: 5), "The key's menu")
         app.typeKey(.escape, modifierFlags: [])
         XCTAssertFalse(app.element(AX.Mac.toolbarStop).exists, "Nothing records")
     }
 
-    /// An empty library: the list says "No recordings yet" and the detail column says nothing (there is nothing to
-    /// select).
+    /// An empty library: the timeline says "No recordings yet" and the pane says nothing (there is nothing to select).
     @MainActor func testEmptyLibraryLeavesTheDetailPlain() {
         let app = UITestApp.launch(seed: "empty")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        app.waitFor(AX.Library.emptyState, timeout: 20)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        app.waitFor(AX.MacHome.timelineEmpty, timeout: 20)
+        Wait.value(app.macState(AX.MacHome.timelineEmpty), equals: "empty")
         XCTAssertFalse(app.staticTexts["Select a recording"].exists, "Nothing to select, so no instruction")
+        XCTAssertFalse(app.element(AX.MacHome.detailEmpty).exists, "Nothing to select, so no instruction")
     }
 
-    /// The Settings row at the foot of the sidebar opens Settings (round 2, D6). With the sidebar collapsed the row
-    /// goes with it, and ⌘, still opens Settings.
+    /// The header's gear opens Settings (the sidebar window); ⌘, opens it too. The sidebar and its ⌃⌘S went with the
+    /// redesign, so the gear is always on screen.
     @MainActor func testSettingsRowOpensSettings() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        let row = app.waitFor(AX.Mac.settingsButton)
-        XCTAssertTrue(app.text("Settings", in: row).exists || row.label == "Settings", "The row reads Settings")
-        row.click()
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        let gear = app.waitFor(AX.MacHome.settings)
+        XCTAssertEqual(gear.label, "Settings", "The gear reads Settings")
+        gear.click()
+        app.waitFor(AX.Settings.sidebarWindow)
         app.waitFor(AX.Settings.screen)
         app.closeSettingsWindow()
 
-        // View → Hide Sidebar (⌃⌘S): the row hides with the sidebar; ⌘, still opens Settings.
-        app.typeKey("s", modifierFlags: [.command, .control])
-        app.waitUntilHidden(AX.Mac.sidebarAll)
-        app.waitUntilHidden(AX.Mac.settingsButton)
         app.shortcut(",")
+        app.waitFor(AX.Settings.sidebarWindow)
         app.waitFor(AX.Settings.screen)
     }
 
     /// Screenshots for review (kept attachments): the main window light and dark with a transcript, every Settings
-    /// tab, and the Recording window recording the microphone and Mac audio. Automatic summaries are off, so the
+    /// pane, and the Recording window recording the microphone and Mac audio. Automatic summaries are off, so the
     /// fake model never titles every recording "Conversation summary" and the screenshots keep the seed's titles.
     @MainActor func testScreenshotsForReview() {
         let noSummaries = ["TRANSCRIBE_SUMMARIES": "off"]
@@ -133,9 +128,10 @@ final class MacSmokeTests: FlowTestCase {
         app.waitFor(AX.Transcript.screen, timeout: 20)
         app.waitFor(AX.Transcript.turn(0))
         attach(app.windows.firstMatch, "main-light")
-        for tab in ["general", "recording", "icloud", "shortcuts", "claude", "updates", "about"] {
-            app.openSettings(tab: tab)
-            attach(app.windows.containing(.any, identifier: AX.Settings.screen).firstMatch, "settings-\(tab)")
+        for pane in ["overview", "icloud", "sharing", "claude", "recording", "alwaysOn", "shortcuts", "dictation",
+                     "summaries", "general", "about"] {
+            app.openSettings(tab: pane)
+            attach(app.windows.containing(.any, identifier: AX.Settings.screen).firstMatch, "settings-\(pane)")
         }
         app.closeSettingsWindow()
         app.terminate()
@@ -149,13 +145,13 @@ final class MacSmokeTests: FlowTestCase {
 
         let both = UITestApp.launch(seed: "empty", script: "newVoices", source: "both", macAudioExplained: true,
                                     outputRoute: "builtInSpeaker", extraEnvironment: noSummaries)
-        both.waitFor(AX.Mac.main, timeout: 20)
+        both.waitFor(AX.MacHome.screen, timeout: 20)
         both.shortcut("n")
         both.waitFor(AX.Mac.recordingWindow)
         Wait.label(both.waitFor(AX.Recording.source), equals: "Recording the microphone and Mac audio")
         both.waitFor(AX.Recording.levelMeterMic)
         attach(both.windows.containing(.any, identifier: AX.Mac.recordingWindow).firstMatch, "recording-both")
-        attach(both.windows.containing(.any, identifier: AX.Mac.main).firstMatch, "main-while-recording")
+        attach(both.windows.containing(.any, identifier: AX.MacHome.screen).firstMatch, "main-while-recording")
         both.shortcut(".")
         both.waitForGone(AX.Mac.recordingWindow, timeout: 15)
     }

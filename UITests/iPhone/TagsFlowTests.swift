@@ -1,15 +1,21 @@
 import XCTest
 
-/// Tags end to end (redesign §2.1.3, §2.1.4, §2.4, §4.4) with the `library` seed: A (card 0) is tagged Work, B
-/// (card 1) Work and Ideas, C (card 2) has no tag, and Personal is on no recording. Tags show in display order (by
-/// title): Ideas, Personal, Work. Round 2 (D2): Work and Ideas carry their own emoji ("💼 Work", "💡 Ideas"), Personal has
+/// Tags end to end with the `library` seed, on the redesign's screens: home (Recordings) rows 0, 1, 2 are A, B and C,
+/// newest first. A is tagged Work, B Work and Ideas, C has no tag, and Personal is on no recording. Tags show in display
+/// order (by title): Ideas, Personal, Work. Work and Ideas carry their own emoji ("💼 Work", "💡 Ideas"), Personal has
 /// none and draws its default; every label reads the title alone, so the emoji is checked in the emoji picker.
+///
+/// Ported by tranche 3.2b. The old Library's chip bar and its row tag chips are gone: a row's tags are read from its
+/// VoiceOver summary (`home.row.<i>.status`, "…, tagged Ideas, Work."), the list of tags from Search's tag pills
+/// (`search.tag.<i>`, "Tag, Work", every tag in display order), and filtering by a tag is Search's tag pill. The tag
+/// picker opens from a row's leading swipe "Tags" (or its menu's Tags…); Manage tags from home's ⋯ menu.
 final class TagsFlowTests: FlowTestCase {
     // MARK: Helpers
 
     @MainActor private func launchLibrary() -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Library.card(2), timeout: 20)
+        app.portBWaitForHome()
+        app.waitFor(AX.Home.rowStatus(2), timeout: 20)
         return app
     }
 
@@ -38,28 +44,6 @@ final class TagsFlowTests: FlowTestCase {
         return names
     }
 
-    /// The chip bar's tag chips, left to right.
-    @MainActor private func chipNames(_ app: XCUIApplication) -> [String] {
-        var names: [String] = []
-        var i = 0
-        while app.element(AX.Library.tagFilter(i)).exists {
-            names.append(app.element(AX.Library.tagFilter(i)).label)
-            i += 1
-        }
-        return names
-    }
-
-    /// The tag chips on a Library row, as their VoiceOver labels ("Filter by tag Work").
-    @MainActor private func rowTags(_ app: XCUIApplication, card i: Int) -> [String] {
-        var labels: [String] = []
-        var j = 0
-        while app.element(AX.Library.cardTag(i, j)).exists {
-            labels.append(app.element(AX.Library.cardTag(i, j)).label)
-            j += 1
-        }
-        return labels
-    }
-
     /// Types a name into the picker's field.
     @MainActor private func type(_ text: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let field = app.waitFor(AX.Tags.field, file: file, line: line)
@@ -71,18 +55,6 @@ final class TagsFlowTests: FlowTestCase {
     @MainActor private func done(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.waitFor(AX.Tags.done, file: file, line: line).press()
         app.waitForGone(AX.Tags.sheet, file: file, line: line)
-    }
-
-    /// Opens the title menu (the inline navigation title "Recordings") and chooses Manage tags….
-    @MainActor private func openManageTags(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        app.openLibraryTitleMenu(file: file, line: line)
-        let byID = app.element(AX.Library.TitleMenu.manageTags)
-        let item = byID.waitForExistence(timeout: 3) ? byID : app.buttons["Manage tags…"].firstMatch
-        XCTAssertTrue(item.waitForExistence(timeout: 5), "The title menu offers Manage tags…", file: file, line: line)
-        item.press()
-        app.waitFor(AX.Tags.sheet, file: file, line: line)
-        XCTAssertTrue(app.navigationBars["Manage tags"].waitForExistence(timeout: 5), "The picker is in manage mode",
-                      file: file, line: line)
     }
 
     /// Opens a picker row's swipe action ("Rename…" or "Delete…"), by its identifier or its title.
@@ -178,14 +150,68 @@ final class TagsFlowTests: FlowTestCase {
         }
     }
 
+    /// Home row `i` carries exactly `tags` (at most two, in display order), read from its summary: "…, tagged Ideas,
+    /// Work." (none: no "tagged" at all). Home must be on screen.
+    @MainActor private func expectRowTags(_ app: XCUIApplication, row i: Int, _ tags: [String],
+                                          file: StaticString = #filePath, line: UInt = #line) {
+        let status = app.waitFor(AX.Home.rowStatus(i), file: file, line: line)
+        if tags.isEmpty {
+            Wait.until(status, "exists == true AND NOT (label CONTAINS %@)", ", tagged ", timeout: 10,
+                       "Row \(i) has no tag", file: file, line: line)
+        } else {
+            precondition(tags.count <= 2, "A row reads out its first two tags only")
+            Wait.label(status, contains: ", tagged " + tags.joined(separator: ", ") + ".", file: file, line: line)
+        }
+    }
+
+    /// The Search tab's tag pills, left to right and top to bottom (their labels without "Tag, "). Opens the tab,
+    /// clearing any chip first so the offers show.
+    @MainActor private func searchTagNames(_ app: XCUIApplication, file: StaticString = #filePath,
+                                           line: UInt = #line) -> [String] {
+        openSearchOffers(app, file: file, line: line)
+        var names: [String] = []
+        var i = 0
+        while app.element(AX.Search.tagItem(i)).waitForExistence(timeout: i == 0 ? 5 : 1) {
+            let label = app.element(AX.Search.tagItem(i)).label
+            names.append(label.hasPrefix("Tag, ") ? String(label.dropFirst("Tag, ".count)) : label)
+            i += 1
+        }
+        return names
+    }
+
+    /// The Search tab with no chip on, showing its offers (Search keeps its chips while another tab is shown).
+    @MainActor private func openSearchOffers(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        app.portBTab(AX.Tabs.search, file: file, line: line)
+        let clear = app.element(AX.Search.clear)
+        if clear.waitForExistence(timeout: 2) { clear.press() }
+        app.waitFor(AX.Search.offers, file: file, line: line)
+    }
+
+    /// Search filtered by the tag `name` alone: its chip reads "Tag, name" and the results are `count` recordings (or
+    /// Search's empty result for 0).
+    @MainActor private func searchByTag(_ app: XCUIApplication, _ name: String, expect count: Int,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        openSearchOffers(app, file: file, line: line)
+        app.portBSearchTag(name, file: file, line: line)
+        Wait.label(app.waitFor(AX.Search.chip(0), file: file, line: line), equals: "Tag, \(name)", file: file, line: line)
+        XCTAssertFalse(app.element(AX.Search.chip(1)).exists, "Only the tag's chip is on", file: file, line: line)
+        if count == 0 {
+            app.waitFor(AX.Search.empty, file: file, line: line)
+            app.assertCount(0, of: AX.Search.result, file: file, line: line)
+        } else {
+            app.assertCount(count, of: AX.Search.result, file: file, line: line)
+        }
+    }
+
     // MARK: Tests
 
     /// "Create “Client X”" in the picker makes the tag and puts it on the recording at once (no Save): the row shows
-    /// it, the chip bar gains it, and it filters to that recording.
+    /// it, Search lists it among the tags, and its pill finds that recording alone.
     @MainActor func testCreateFromThePickerAppliesItToTheRowAtOnce() {
         let app = launchLibrary()
-        XCTAssertEqual(rowTags(app, card: 2), [], "C has no tag")
-        app.openTagPicker(fromCard: 2)
+        let c = app.waitFor(AX.Home.rowTitle(2)).label
+        expectRowTags(app, row: 2, [])
+        app.portBOpenTagPicker(row: 2)
         XCTAssertTrue(app.navigationBars["Tags"].waitForExistence(timeout: 5), "The picker is in apply mode")
         XCTAssertFalse(app.element(AX.Tags.create).exists, "No create row before anything is typed")
 
@@ -201,19 +227,17 @@ final class TagsFlowTests: FlowTestCase {
         Wait.value(created, equals: "1 recording")
         done(app)
 
-        Wait.check(app.element(AX.Library.cardTag(2, 0)), "C shows Client X") { _ in
-            self.rowTags(app, card: 2) == ["Filter by tag Client X"]
-        }
-        XCTAssertEqual(chipNames(app), ["Client X", "Ideas", "Personal", "Work"], "The chip bar lists the new tag")
-        app.selectTagFilter(named: "Client X")
-        app.assertCount(1, of: AX.Library.card)
-        XCTAssertEqual(rowTags(app, card: 0), ["Filter by tag Client X"])
+        expectRowTags(app, row: 2, ["Client X"])
+        XCTAssertEqual(searchTagNames(app), ["Client X", "Ideas", "Personal", "Work"], "Search lists the new tag")
+        searchByTag(app, "Client X", expect: 1)
+        Wait.label(app.waitFor(AX.Search.resultTitle(0)), equals: c)
     }
 
     /// Picking an existing tag applies it at once, and picking it again takes it off.
     @MainActor func testPickAnExistingTag() {
         let app = launchLibrary()
-        app.openTagPicker(fromCard: 2)
+        let c = app.waitFor(AX.Home.rowTitle(2)).label
+        app.portBOpenTagPicker(row: 2)
         // Nothing applied to C, so every tag is in display order, each with its count.
         XCTAssertEqual(optionNames(app), ["Ideas", "Personal", "Work"])
         Wait.value(option(app, "Personal"), equals: "0 recordings")
@@ -226,127 +250,54 @@ final class TagsFlowTests: FlowTestCase {
         // The order stays put while the picker is open, so the row does not move from under the finger.
         XCTAssertEqual(optionNames(app), ["Ideas", "Personal", "Work"])
         done(app)
-        Wait.check(app.element(AX.Library.cardTag(2, 0)), "C shows Personal") { _ in
-            self.rowTags(app, card: 2) == ["Filter by tag Personal"]
-        }
-        app.selectTagFilter(named: "Personal")
-        app.assertCount(1, of: AX.Library.card)
-        app.pressFilterChip(AX.Library.filter("all"))
-        app.assertCount(3, of: AX.Library.card)
+        expectRowTags(app, row: 2, ["Personal"])
+        searchByTag(app, "Personal", expect: 1)
+        Wait.label(app.waitFor(AX.Search.resultTitle(0)), equals: c)
+        // Every recording is still on home.
+        app.portBOpenRecordings()
+        app.assertCount(3, of: AX.Home.rowStatus)
 
         // Opened again, the applied tag comes first; a second tap takes it off.
-        app.openTagPicker(fromCard: 2)
+        app.portBOpenTagPicker(row: 2)
         XCTAssertEqual(optionNames(app), ["Personal", "Ideas", "Work"], "Applied tags are listed first")
         option(app, "Personal").press()
         Wait.until(option(app, "Personal"), "isSelected == false", timeout: 5, "Personal is taken off")
         Wait.value(option(app, "Personal"), equals: "0 recordings")
         done(app)
-        app.waitForGone(AX.Library.cardTag(2, 0))
+        expectRowTags(app, row: 2, [])
     }
 
-    /// A tag chip on a row filters the Library by that tag; tapping the selected chip in the bar clears it.
-    @MainActor func testARowsTagChipFilters() {
+    /// The rows read their tags; Search's tag pill shows that tag's recordings, its chip takes it off again, and a tag on
+    /// no recording says so. (The old test's filtering, through Search's pills.)
+    @MainActor func testATagPillInSearchFilters() {
         let app = launchLibrary()
+        let a = app.waitFor(AX.Home.rowTitle(0)).label, b = app.waitFor(AX.Home.rowTitle(1)).label
         // B carries both of its tags, A only Work, in display order.
-        XCTAssertEqual(rowTags(app, card: 1), ["Filter by tag Ideas", "Filter by tag Work"])
-        XCTAssertEqual(rowTags(app, card: 0), ["Filter by tag Work"])
+        expectRowTags(app, row: 1, ["Ideas", "Work"])
+        expectRowTags(app, row: 0, ["Work"])
 
-        element(app, prefix: AX.Library.card(1) + ".tag.", label: "Filter by tag Work").press()
-        app.assertCount(2, of: AX.Library.card)
-        let work = element(app, prefix: "library.filter.tag.", label: "Work")
-        Wait.until(work, "isSelected == true", timeout: 5, "The Work chip is selected")
-        XCTAssertFalse(app.element(AX.Library.filter("all")).isSelected, "All is no longer selected")
-        // Grouping is off while a single tag is shown.
-        Wait.enabled(app.element(AX.Library.groupToggle), false)
+        searchByTag(app, "Work", expect: 2)
+        XCTAssertEqual(Set([app.element(AX.Search.resultTitle(0)).label, app.element(AX.Search.resultTitle(1)).label]),
+                       Set([a, b]), "Work holds A and B")
 
-        // B's Ideas chip switches the filter to Ideas.
-        let ideasOnB = element(app, prefix: "library.card.", label: "Filter by tag Ideas")
-        XCTAssertTrue(ideasOnB.waitForExistence(timeout: 5))
-        ideasOnB.press()
-        app.assertCount(1, of: AX.Library.card)
-        Wait.until(element(app, prefix: "library.filter.tag.", label: "Ideas"), "isSelected == true", timeout: 5,
-                   "The Ideas chip is selected")
+        // The chip takes the filter off: the offers again, the pill no longer selected.
+        app.element(AX.Search.chip(0)).press()
+        app.waitFor(AX.Search.offers)
+        XCTAssertFalse(app.element(AX.Search.chip(0)).exists, "No chip is on")
 
-        // Tapping the selected chip goes back to All.
-        app.selectTagFilter(named: "Ideas")
-        app.assertCount(3, of: AX.Library.card)
-        Wait.until(app.element(AX.Library.filter("all")), "isSelected == true", timeout: 5, "All is selected again")
-        Wait.enabled(app.element(AX.Library.groupToggle), true)
+        searchByTag(app, "Ideas", expect: 1)
+        Wait.label(app.waitFor(AX.Search.resultTitle(0)), equals: b)
 
         // A tag on no recording says so.
-        app.selectTagFilter(named: "Personal")
-        app.waitFor(AX.Library.noResults)
-        app.assertCount(0, of: AX.Library.card)
+        searchByTag(app, "Personal", expect: 0)
     }
 
-    /// The group toggle shows one section per tag (in display order) and "No tag" last; a recording under two tags
-    /// shows in both sections. A tag's chip shows that tag alone, without sections.
-    @MainActor func testGroupToggleShowsSectionsWithARecordingUnderTwoTags() {
-        let app = launchLibrary()
-        let toggle = app.waitFor(AX.Library.groupToggle)
-        XCTAssertFalse(toggle.isSelected, "Grouping starts off")
-        toggle.press()
-        Wait.until(toggle, "isSelected == true", timeout: 5, "The group toggle reads on")
-
-        Wait.label(app.waitFor(AX.Library.section(0)), equals: "Ideas, 1 recording")
-        Wait.label(app.waitFor(AX.Library.section(1)), equals: "Work, 2 recordings")
-        Wait.label(app.waitFor(AX.Library.section(2)), equals: "No tag, 1 recording")
-        XCTAssertFalse(app.element(AX.Library.section(3)).exists, "Personal has no recordings, so no section")
-        // Ideas: B. Work: A, B (newest first). No tag: C. Four rows for three recordings.
-        app.assertCount(4, of: AX.Library.card)
-        let b = app.element(AX.Library.cardStatus(0)).label
-        XCTAssertEqual(app.element(AX.Library.cardStatus(2)).label, b, "B shows under Ideas and under Work")
-        XCTAssertNotEqual(app.element(AX.Library.cardStatus(1)).label, b, "A is the other Work row")
-        XCTAssertNotEqual(app.element(AX.Library.cardStatus(3)).label, b, "C is under No tag")
-        XCTAssertEqual(rowTags(app, card: 3), [], "The No tag row has no chips")
-
-        // A tag's chip shows only that tag (the section header collapses instead: see the collapse tests).
-        app.selectTagFilter(named: "Work")
-        app.assertCount(2, of: AX.Library.card)
-        Wait.until(element(app, prefix: "library.filter.tag.", label: "Work"), "isSelected == true", timeout: 5,
-                   "The Work chip is selected")
-        XCTAssertFalse(app.element(AX.Library.section(0)).exists, "No sections while one tag is shown")
-
-        // Back to All: still grouped; the toggle again shows the flat list.
-        app.pressFilterChip(AX.Library.filter("all"))
-        app.waitFor(AX.Library.section(2))
-        app.assertCount(4, of: AX.Library.card)
-        app.element(AX.Library.groupToggle).press()
-        app.waitForGone(AX.Library.section(0))
-        app.assertCount(3, of: AX.Library.card)
-    }
-
-    /// Grouped by tag, a recording under two tags has a row in each section. Deleting it from its second section asks
-    /// on that row (the confirmation used to hang on its first row, elsewhere or off screen), and it goes from both.
-    @MainActor func testGroupedDeleteFromTheSecondSectionAsksOnThatRow() {
-        let app = launchLibrary()
-        app.waitFor(AX.Library.groupToggle).press()
-        Wait.label(app.waitFor(AX.Library.section(1)), equals: "Work, 2 recordings")
-        // Ideas: B (card 0). Work: A (card 1), B (card 2). No tag: C (card 3).
-        let b = app.element(AX.Library.cardStatus(0)).label
-        XCTAssertEqual(app.element(AX.Library.cardStatus(2)).label, b)
-        let row = app.waitFor(AX.Library.card(2))
-        row.swipeLeft()
-        let delete = app.element(AX.Library.cardDelete(2))
-        let deleteButton = delete.waitForExistence(timeout: 2) ? delete : app.buttons["Delete"].firstMatch
-        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5), "Swipe should reveal Delete")
-        deleteButton.press()
-        let confirm = app.waitFor(AX.Library.deleteConfirm)
-        let swiped = app.element(AX.Library.card(2)).frame.midY, first = app.element(AX.Library.card(0)).frame.midY
-        XCTAssertLessThan(abs(confirm.frame.midY - swiped), abs(confirm.frame.midY - first),
-                          "The confirmation points at the swiped row, not the recording's first row")
-        confirm.press()
-        // B is gone from Ideas and Work: A under Work, C under No tag.
-        app.assertCount(2, of: AX.Library.card)
-        Wait.label(app.waitFor(AX.Library.section(0)), equals: "Work, 1 recording")
-        Wait.label(app.waitFor(AX.Library.section(1)), equals: "No tag, 1 recording")
-    }
-
-    /// Manage tags (title menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
+    /// Manage tags (home's ⋯ menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
     /// merge, and Merge leaves one tag carrying the recordings of both. Rename… edits the title only: the emoji stays.
     @MainActor func testRenameWithMerge() {
         let app = launchLibrary()
-        openManageTags(app)
+        app.portBManageTags()
+        XCTAssertTrue(app.navigationBars["Manage tags"].waitForExistence(timeout: 5), "The picker is in manage mode")
         XCTAssertEqual(optionNames(app), ["Ideas", "Personal", "Work"])
         Wait.value(option(app, "Ideas"), equals: "1 recording")
         Wait.value(option(app, "Personal"), equals: "0 recordings")
@@ -376,20 +327,19 @@ final class TagsFlowTests: FlowTestCase {
         Wait.value(option(app, "Clients"), equals: "2 recordings")
         done(app)
 
-        XCTAssertEqual(chipNames(app), ["Clients", "Personal"])
-        XCTAssertEqual(rowTags(app, card: 1), ["Filter by tag Clients", "Filter by tag Personal"], "B keeps both, renamed")
-        app.selectTagFilter(named: "Personal")
-        app.assertCount(1, of: AX.Library.card)
+        expectRowTags(app, row: 1, ["Clients", "Personal"])    // B keeps both, renamed
+        XCTAssertEqual(searchTagNames(app), ["Clients", "Personal"])
+        searchByTag(app, "Personal", expect: 1)
     }
 
-    /// Deleting a tag asks first, takes it off its recordings and keeps the recordings. Deleting the tag the Library
-    /// is filtered by goes back to All.
+    /// Deleting a tag asks first, takes it off its recordings and keeps the recordings. A Search filtered by the tag
+    /// loses that chip (the old Library went back to All).
     @MainActor func testDeleteKeepsRecordings() {
         let app = launchLibrary()
-        app.selectTagFilter(named: "Work")
-        app.assertCount(2, of: AX.Library.card)
+        searchByTag(app, "Work", expect: 2)
 
-        openManageTags(app)
+        app.portBOpenRecordings()
+        app.portBManageTags()
         let work = option(app, "Work")
         let i = Int(work.identifier.replacingOccurrences(of: "tags.option.", with: "")) ?? 0
         swipeAction(app, on: work, id: AX.Tags.optionDelete(i), title: "Delete…")
@@ -402,21 +352,24 @@ final class TagsFlowTests: FlowTestCase {
         }
         done(app)
 
-        // Back to All, every recording still here; A has no tag now, B only Ideas.
-        Wait.until(app.element(AX.Library.filter("all")), "isSelected == true", timeout: 5, "The Library is on All")
-        app.assertCount(3, of: AX.Library.card)
-        XCTAssertEqual(chipNames(app), ["Ideas", "Personal"])
-        XCTAssertEqual(rowTags(app, card: 0), [], "A lost its only tag")
-        XCTAssertEqual(rowTags(app, card: 1), ["Filter by tag Ideas"])
-        XCTAssertEqual(rowTags(app, card: 2), [])
+        // Every recording still here; A has no tag now, B only Ideas.
+        app.assertCount(3, of: AX.Home.rowStatus)
+        expectRowTags(app, row: 0, [])      // A lost its only tag
+        expectRowTags(app, row: 1, ["Ideas"])
+        expectRowTags(app, row: 2, [])
+
+        // Search dropped the Work chip by itself and shows its offers, without Work.
+        app.portBTab(AX.Tabs.search)
+        app.waitFor(AX.Search.offers)
+        XCTAssertFalse(app.element(AX.Search.chip(0)).exists, "The deleted tag's chip is gone")
+        XCTAssertEqual(searchTagNames(app), ["Ideas", "Personal"])
     }
 
-    /// "Add tag" in the transcript header opens the picker for that recording; the new chip shows in the header,
-    /// and tapping it shows the Library filtered by that tag.
+    /// "Add tag" in the transcript header opens the picker for that recording; the new chip shows in the header and
+    /// on the recording's home row.
     @MainActor func testAddATagFromTheTranscriptHeader() {
         let app = launchLibrary()
-        app.openCard(2)
-        app.waitFor(AX.Transcript.screen)
+        app.portBOpenRow(2)
         app.waitFor(AX.Transcript.tags)
         XCTAssertFalse(app.element(AX.Transcript.tag(0)).exists, "C has no tag")
 
@@ -429,20 +382,35 @@ final class TagsFlowTests: FlowTestCase {
 
         Wait.label(app.waitFor(AX.Transcript.tag(0)), equals: "Tag, Client X")
         XCTAssertFalse(app.element(AX.Transcript.tag(1)).exists)
-        app.element(AX.Transcript.tag(0)).press()
 
-        // The Library, filtered by Client X.
-        app.waitFor(AX.Library.screen)
-        Wait.until(element(app, prefix: "library.filter.tag.", label: "Client X"), "isSelected == true", timeout: 5,
-                   "The Client X chip is selected")
-        app.assertCount(1, of: AX.Library.card)
-        XCTAssertEqual(rowTags(app, card: 0), ["Filter by tag Client X"])
+        app.goBack()
+        app.waitFor(AX.Home.screen)
+        expectRowTags(app, row: 2, ["Client X"])
+    }
+
+    /// The transcript's tag chip shows that tag's recordings: the Search tab opens with the tag as its chip and one
+    /// result, C (`Router.showLibrary(tag:)`; the old Library filtered itself by the tag).
+    @MainActor func testATranscriptTagChipShowsThatTagsRecordings() {
+        let app = launchLibrary()
+        app.portBOpenRow(2)
+        app.waitFor(AX.Transcript.addTag).press()
+        app.waitFor(AX.Tags.sheet)
+        type("Client X", in: app)
+        app.waitFor(AX.Tags.create).press()
+        Wait.until(option(app, "Client X"), "isSelected == true", timeout: 5, "Client X is applied")
+        done(app)
+
+        app.waitFor(AX.Transcript.tag(0)).press()
+        Wait.label(app.waitFor(AX.Search.chip(0), timeout: 10), equals: "Tag, Client X")
+        XCTAssertFalse(app.element(AX.Search.chip(1)).exists, "The tag alone")
+        app.assertCount(1, of: AX.Search.result)
+        Wait.value(app.element(AX.Search.result(0)), equals: "recording")
     }
 
     /// A tag name is cut at 40 characters as it is typed, so the tag made is the first 40.
     @MainActor func testATagNameIsCutAt40Characters() {
         let app = launchLibrary()
-        app.openTagPicker(fromCard: 2)
+        app.portBOpenTagPicker(row: 2)
         let long = "Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel"     // 49 characters
         let cut = String(long.prefix(40))                                   // "… Foxtrot G"
         XCTAssertEqual(cut.count, 40)
@@ -452,16 +420,18 @@ final class TagsFlowTests: FlowTestCase {
         app.element(AX.Tags.create).press()
         Wait.until(option(app, cut), "isSelected == true", timeout: 5, "The 40-character tag is applied")
         done(app)
-        XCTAssertTrue(chipNames(app).contains(cut), "The chip bar lists the 40-character tag: \(chipNames(app))")
-        XCTAssertEqual(rowTags(app, card: 2), ["Filter by tag \(cut)"])
+        expectRowTags(app, row: 2, [cut])
+        let names = searchTagNames(app)
+        XCTAssertTrue(names.contains(cut), "Search lists the 40-character tag: \(names)")
     }
+
     // MARK: Round 2: tag emoji (D2) and collapsible sections (D3)
 
     /// A new tag shows the emoji it will get on the create row (a keyword suggestion for "Garden"); choosing another in
     /// the emoji picker (pushed inside the sheet) changes it before the tag is made, and the tag keeps it.
     @MainActor func testCreateATagWithAChosenEmoji() {
         let app = launchLibrary()
-        app.openTagPicker(fromCard: 2)
+        app.portBOpenTagPicker(row: 2)
         type("Garden", in: app)
         Wait.label(app.waitFor(AX.Tags.create), equals: "Create “Garden”")
         let emoji = app.waitFor(AX.Tags.createEmoji)
@@ -481,10 +451,8 @@ final class TagsFlowTests: FlowTestCase {
         assertEmoji(app, selected: Emoji.rocket, "Garden was made with 🚀")
         closeEmojiPicker(app)
         done(app)
-        Wait.check(app.element(AX.Library.cardTag(2, 0)), "C shows Garden") { _ in
-            self.rowTags(app, card: 2) == ["Filter by tag Garden"]
-        }
-        XCTAssertEqual(chipNames(app), ["Garden", "Ideas", "Personal", "Work"], "Sorted by title, not by emoji")
+        expectRowTags(app, row: 2, ["Garden"])
+        XCTAssertEqual(searchTagNames(app), ["Garden", "Ideas", "Personal", "Work"], "Sorted by title, not by emoji")
     }
 
     /// A tag can be given a new emoji from its row (swipe "Emoji…"), and "Default" takes it back to the default.
@@ -492,7 +460,8 @@ final class TagsFlowTests: FlowTestCase {
     /// their own.
     @MainActor func testGiveATagANewEmojiAndBackToDefault() {
         let app = launchLibrary()
-        openManageTags(app)
+        app.portBManageTags()
+        XCTAssertTrue(app.navigationBars["Manage tags"].waitForExistence(timeout: 5), "The picker is in manage mode")
         XCTAssertEqual(optionNames(app), ["Ideas", "Personal", "Work"], "Titles only, sorted by title")
         openEmojiPicker(app, for: "Work")
         assertEmoji(app, selected: Emoji.briefcase, "Work's own emoji")
@@ -518,81 +487,6 @@ final class TagsFlowTests: FlowTestCase {
         assertEmoji(app, selected: nil, "Default again")
         closeEmojiPicker(app)
         done(app)
-        XCTAssertEqual(chipNames(app), ["Ideas", "Personal", "Work"])
-    }
-
-    /// Grouped by tag, a section header collapses its section (its rows go; the header stays with its count) and
-    /// expands it again. VoiceOver hears the state as the header's value.
-    @MainActor func testCollapseAndExpandASection() {
-        let app = launchLibrary()
-        app.waitFor(AX.Library.groupToggle).press()
-        let work = app.waitFor(AX.Library.section(1))
-        Wait.label(work, equals: "Work, 2 recordings")
-        Wait.value(work, equals: "Expanded")
-        app.assertCount(4, of: AX.Library.card)
-
-        work.press()
-        Wait.value(work, equals: "Collapsed")
-        Wait.label(work, equals: "Work, 2 recordings")    // a collapsed header keeps its count
-        // Ideas: B (card 0); Work collapsed; No tag: C (card 1). Collapsed rows take no index.
-        app.assertCount(2, of: AX.Library.card)
-        Wait.value(app.element(AX.Library.section(0)), equals: "Expanded")
-        Wait.label(app.element(AX.Library.section(2)), equals: "No tag, 1 recording")
-        XCTAssertEqual(rowTags(app, card: 1), [], "Card 1 is C, under No tag")
-        // Still the full library: no tag is selected.
-        Wait.until(app.element(AX.Library.filter("all")), "isSelected == true", timeout: 5, "All stays selected")
-
-        // Collapsing No tag too leaves only Ideas' row.
-        app.element(AX.Library.section(2)).press()
-        Wait.value(app.element(AX.Library.section(2)), equals: "Collapsed")
-        app.assertCount(1, of: AX.Library.card)
-
-        // Opening a transcript and coming back keeps both collapsed; so does flat and grouped again.
-        app.openCard(0)
-        app.waitFor(AX.Transcript.screen)
-        app.goBack()
-        Wait.value(app.waitFor(AX.Library.section(1)), equals: "Collapsed")
-        app.assertCount(1, of: AX.Library.card)
-        app.element(AX.Library.groupToggle).press()
-        app.waitForGone(AX.Library.section(0))
-        app.assertCount(3, of: AX.Library.card)
-        app.element(AX.Library.groupToggle).press()
-        Wait.value(app.waitFor(AX.Library.section(1)), equals: "Collapsed")
-        Wait.value(app.element(AX.Library.section(2)), equals: "Collapsed")
-        app.assertCount(1, of: AX.Library.card)
-
-        // Expanding brings the rows back.
-        app.element(AX.Library.section(1)).press()
-        app.element(AX.Library.section(2)).press()
-        Wait.value(app.element(AX.Library.section(1)), equals: "Expanded")
-        Wait.value(app.element(AX.Library.section(2)), equals: "Expanded")
-        app.assertCount(4, of: AX.Library.card)
-    }
-
-    /// The collapsed sections are kept in this device's settings (`library.collapsedTagSections`, never synced), and
-    /// a launch reads them back. UI tests run each launch on a fresh settings suite of their own, so the second launch is
-    /// handed what the first one stored (the Work tag's id) in the launch arguments' defaults, which the app reads
-    /// through the same `UserDefaults` call. The write itself is covered by `CollapsedTagSectionsTests` (kit).
-    @MainActor func testACollapsedSectionIsRememberedAcrossALaunch() {
-        let workKey = "F0000000-0000-4000-8000-000000000001"     // Seeds.ID.tagWork
-        let first = launchLibrary()
-        first.waitFor(AX.Library.groupToggle).press()
-        let work = first.waitFor(AX.Library.section(1))
-        work.press()
-        Wait.value(work, equals: "Collapsed")
-        first.terminate()
-
-        let second = UITestApp.launch(seed: "library",
-                                      extraArguments: ["-library.collapsedTagSections", "(\(workKey))"])
-        second.waitFor(AX.Library.card(2), timeout: 20)
-        second.waitFor(AX.Library.groupToggle).press()
-        let again = second.waitFor(AX.Library.section(1))
-        Wait.label(again, equals: "Work, 2 recordings")
-        Wait.value(again, equals: "Collapsed")
-        Wait.value(second.element(AX.Library.section(0)), equals: "Expanded")
-        second.assertCount(2, of: AX.Library.card)
-        again.press()
-        Wait.value(again, equals: "Expanded")
-        second.assertCount(4, of: AX.Library.card)
+        XCTAssertEqual(searchTagNames(app), ["Ideas", "Personal", "Work"])
     }
 }

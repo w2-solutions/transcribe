@@ -3,12 +3,10 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries", `model-providers.md` §8). The Mac's tab,
+/// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries", `model-providers.md` §8). The Mac's pane,
 /// top to bottom: "Summarise recordings automatically"; Models, the one list across devices (`ModelListCard`) and its
 /// notes; "When a model isn't ready" (`WaitCard`); Summary instructions, "Default" or "Custom" with Edit… (`SummaryInstructionsSheet`);
-/// the footnote. The iPhone's root shows the switch, a Models row naming the first ready model, which opens the Models
-/// page (`ModelListPage`), a Summary instructions row ("Default" or "Custom"), which opens its page
-/// (`InstructionsPage`), and the footnote.
+/// the footnote. Only the Mac shows this view; the iPhone's Summaries page is `SummariesPhonePage`.
 ///
 /// Everything shown comes from `ModelRanking.presentation`; this view only lays it out and hands each choice to the
 /// ranking or the summary jobs. Turning the switch off never deletes a summary. The switch is disabled on a device
@@ -47,9 +45,6 @@ struct SummariesSettingsSection: View {
                     ToggleRow(systemImage: "text.append", tint: .accent, title: SummaryCopy.autoSwitch,
                               isOn: $settings.autoSummaries, isEnabled: !ineligible)
                         .accessibilityIdentifier(AX.Summaries.auto)
-                    #if os(iOS)
-                    SummariesPageRows(firstReady: model.firstReady, instructions: instructionsValue(ranking))
-                    #endif
                 }
                 #if os(macOS)
                 models(model, ranking)
@@ -81,14 +76,21 @@ struct SummariesSettingsSection: View {
 
     // MARK: The Mac's tab
 
-    private func header(_ title: String) -> some View {
-        SectionHeader(title).padding(.top, 14).padding(.bottom, 6)
+    /// A heading in the board's case (S-Mac-Summaries), with "All your devices" (or "This Mac" with sync off) at the
+    /// right of the two that hold synced choices.
+    private func header(_ title: String, showsScope: Bool = false) -> some View {
+        let syncOn = env.sync != nil && env.settings.syncEnabled
+        return SectionHeading(title,
+                              trailing: showsScope ? SettingsPagesModel.modelsScope(syncOn: syncOn, platform: .current) : nil,
+                              style: .list)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
     }
 
     /// The Models header, the list card and its notes.
     @ViewBuilder
     private func models(_ model: ModelListPresentation, _ ranking: ModelRanking) -> some View {
-        header(SummaryCopy.modelsRow)
+        header(SummaryCopy.modelsRow, showsScope: true)
         ModelListCard(model: model, actions: actions(ranking))
         ModelListNotes(model: model, listFull: listFull)
     }
@@ -101,7 +103,7 @@ struct SummariesSettingsSection: View {
 
     @ViewBuilder
     private func instructions(_ ranking: ModelRanking) -> some View {
-        header(SummaryCopy.instructionsHeader)
+        header(SummaryCopy.instructionsHeader, showsScope: true)
         SettingsCard {
             HStack(spacing: 8) {
                 ValueRow(systemImage: "text.badge.star", tint: .neutral, title: SummaryCopy.instructionsRow,
@@ -198,27 +200,3 @@ private struct FollowsModelList: ViewModifier {
             .onChange(of: env.sync?.status) { ranking.refresh() }
     }
 }
-
-#if os(iOS)
-/// The iPhone root's two rows under the switch: Models (the first ready row anywhere, or "No model ready"), which pushes
-/// the Models page, and Summary instructions ("Default" or "Custom"), which pushes its page.
-private struct SummariesPageRows: View {
-    let firstReady: String
-    let instructions: String
-    @Environment(Router.self) private var router
-
-    var body: some View {
-        Button { router.path.append(.settingsPage(.models)) } label: {
-            ValueRow(systemImage: "cpu", tint: .neutral, title: SummaryCopy.modelsRow, value: firstReady)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(AX.Summaries.model)
-        Button { router.path.append(.settingsPage(.summaryInstructions)) } label: {
-            ValueRow(systemImage: "text.badge.star", tint: .neutral, title: SummaryCopy.instructionsHeader,
-                     value: instructions)
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier(AX.Summaries.instructionsRow)
-    }
-}
-#endif

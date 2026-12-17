@@ -145,6 +145,16 @@ extension LibraryStore {
             // text once per touched recording after every group is applied, so an arriving title is searchable at once.
             guard let data = v["summary"]?.bytesValue else { break }
             r.storeSummaryData(data)
+        case (.recording(let r), G.space):
+            // V11 (`schema-v11.md`). A group missing both fields is unknown, never a clear (a record a build before V11
+            // wrote has neither), so the recording's space here is kept (`RemoteApplier.merge` sends it back). Otherwise
+            // the server's pair replaces the local one; `SyncSchema.clearedID` reads as no space.
+            guard v["spaceID"] != nil || v["spaceSetByHand"] != nil else { break }
+            let raw = v["spaceID"]?.uuidValue
+            let space = raw == SyncSchema.clearedID ? nil : raw
+            if r.spaceID != space { r.spaceID = space }
+            let byHand = v["spaceSetByHand"]?.boolValue
+            if r.spaceSetByHand != byHand { r.spaceSetByHand = byHand }
         case (.recording(let r), G.result):
             r.duration = v["duration"]?.doubleValue ?? 0
             r.noSpeech = v["noSpeech"]?.boolValue ?? false
@@ -183,6 +193,10 @@ extension LibraryStore {
             }
         case (.speaker(let s), G.rejected):
             s.rejectedProfileIDs = Self.sortedIDs((v["rejectedProfileIDs"]?.stringsValue ?? []).compactMap(UUID.init(uuidString:)))
+        case (.speaker(let s), G.discard):
+            // V11. Missing is unknown, never a clear (an undone discard is the value `RecordingSpeaker.discardUndone`).
+            guard let at = v["discardedAt"]?.dateValue else { break }
+            if s.discardedAt != at { s.discardedAt = at }
 
         case (.profile(let p), G.name):
             if let n = v["name"]?.stringValue { p.name = n }
@@ -197,6 +211,15 @@ extension LibraryStore {
             if let d = v["createdAt"]?.dateValue { p.createdAt = d }
         case (.profile(let p), G.model):
             if let k = v["embeddingModelKey"]?.stringValue { p.embeddingModelKey = k }
+        case (.profile(let p), G.tags):
+            // V11, as a recording's list (V6): a missing list is unknown, never a clear (a record a V10 build created
+            // has none, and a device that never tagged the voice never sends one), so nil stays nil and a list this
+            // device holds is kept (`RemoteApplier.merge` sends it back). The marker reads as an empty list. Ids of tags
+            // that have not arrived are kept, and noted so they can expire.
+            guard let list = v["tagIDs"]?.stringsValue else { break }
+            let ids = Self.sortedIDs(list.compactMap(UUID.init(uuidString:)))
+            if p.tagIDs != ids { p.tagIDs = ids }
+            noteMissingTags(of: p, unresolved: &unresolved)
 
         case (.sample(let s), G.body):
             s.profile = resolve("profileID", v, &unresolved) { id in try? self.profile(id) }
@@ -258,6 +281,10 @@ extension LibraryStore {
             p.senderName = v["senderName"]?.stringValue ?? ""
         case (.sharePerson(let p), G.meta):
             if let d = v["createdAt"]?.dateValue { p.createdAt = d }
+        case (.sharePerson(let p), G.voice):
+            // V11. A plain id as sent (`SharePerson.unlinkedVoice` included); missing is unknown, never a clear.
+            guard let id = v["voiceProfileID"]?.uuidValue else { break }
+            if p.voiceProfileID != id { p.voiceProfileID = id }
 
         case (.shareRule(let r), G.meta):
             // Exactly what the server holds (an unknown kind included), so the rule projects back to its hash.
@@ -280,6 +307,17 @@ extension LibraryStore {
             if let n = v["name"]?.stringValue { f.name = n }
         case (.folder(let f), G.meta):
             if let d = v["createdAt"]?.dateValue { f.createdAt = d }
+        case (.folder(let f), G.kind):
+            // V11 (`schema-v11.md`). Each of the three space groups: missing is unknown, never a clear, and a value is
+            // stored as it came (an unknown kind included, which reads as `.tag`), so it projects back to its hash.
+            guard let kind = v["kind"]?.stringValue else { break }
+            if f.kindRaw != kind { f.kindRaw = kind }
+        case (.folder(let f), G.spaceOrder):
+            guard let order = v["spaceOrder"]?.intValue else { break }
+            if f.spaceOrder != Int(order) { f.spaceOrder = Int(order) }
+        case (.folder(let f), G.spaceRules):
+            guard let rules = v["spaceRules"]?.bytesValue else { break }
+            if f.spaceRulesData != rules { f.spaceRulesData = rules }
 
         default:
             break   // a group this build does not know (never sent by a build with the same `sv`)
@@ -412,19 +450,32 @@ extension LibraryStore {
 
     /// Notes which of the recording's tag ids have no tag on this device (or forgets the note when none are missing).
     func noteMissingTags(of r: Recording, unresolved: inout [String: String]) {
-        let missing = missingTagIDs(of: r)
-        if missing.isEmpty {
-            unresolved.removeValue(forKey: Self.missingTagsKey)
-        } else {
-            unresolved[Self.missingTagsKey] = missing.map(\.uuidString).joined(separator: ",")
-        }
+        Self.note(missing: missingTagIDs(of: r), in: &unresolved)
     }
 
     /// The recording's explicit tag ids that have no tag on this device, sorted.
-    func missingTagIDs(of r: Recording) -> [UUID] {
-        guard let ids = r.tagIDs, !ids.isEmpty else { return [] }
+    func missingTagIDs(of r: Recording) -> [UUID] { missingTagIDs(in: r.tagIDs) }
+
+    /// Notes which of the voice's tag ids have no tag on this device, as for a recording (V11).
+    func noteMissingTags(of p: VoiceProfile, unresolved: inout [String: String]) {
+        Self.note(missing: missingTagIDs(of: p), in: &unresolved)
+    }
+
+    /// The voice's tag ids that have no tag on this device, sorted (V11).
+    func missingTagIDs(of p: VoiceProfile) -> [UUID] { missingTagIDs(in: p.tagIDs) }
+
+    private func missingTagIDs(in ids: [UUID]?) -> [UUID] {
+        guard let ids, !ids.isEmpty else { return [] }
         let index = (try? tagIndex()) ?? [:]
         return Self.sortedIDs(ids.filter { index[$0] == nil })
+    }
+
+    private static func note(missing: [UUID], in unresolved: inout [String: String]) {
+        if missing.isEmpty {
+            unresolved.removeValue(forKey: missingTagsKey)
+        } else {
+            unresolved[missingTagsKey] = missing.map(\.uuidString).joined(separator: ",")
+        }
     }
 
     // MARK: Link resolution
@@ -498,6 +549,9 @@ extension LibraryStore {
             // Its share rules still here (V9) move to a same-name merge survivor or go with it, decided now
             // (`settleShareRules(ofRemovedTag:)`).
             try? settleShareRules(ofRemovedTag: f)
+            try? settleVoiceTags(ofRemovedTag: f)
+            // V11: recordings here in a space merged away elsewhere move to the survivor (`settleRecordingSpaces`).
+            try? settleRecordingSpaces(ofRemovedSpace: f)
             // A tag deleted elsewhere leaves every list here too (`removeTagEverywhere`), with a new primary inside
             // what is left; recordings are kept.
             if (try? removeTagEverywhere(f.id)) == nil {

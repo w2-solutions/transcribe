@@ -103,6 +103,18 @@ let pushLog = Logger(subsystem: "ai.w2solutions.transcribe", category: "push")
         }
     }
 
+    /// A w2solutions.ai invite link (a universal link, `applinks:w2solutions.ai`; contact-sharing.md "Release 2: the
+    /// link, the invite page and accepting"): it waits in `ShareInviteInbox` to be read, the inbox's hook brings the
+    /// main window forward, and its `.sharingPrompts()` then asks. Any other activity is left to the system. Never run
+    /// yet: whether macOS hands a universal link to a Developer ID build is open, hence Paste Invite Link….
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity,
+                     restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == NSUserActivityTypeBrowsingWeb, let url = userActivity.webpageURL,
+              ShareInviteInbox.shared.receive(link: url) else { return false }
+        pushLog.notice("Invite link received")
+        return true
+    }
+
     func application(_ application: NSApplication, didReceiveRemoteNotification userInfo: [String: Any]) {
         let target = CloudPushRouter.target(userInfo: userInfo)
         pushLog.notice("Remote notification received (iCloud: \(userInfo["ck"] != nil, privacy: .public), for: \(target.rawValue, privacy: .public))")

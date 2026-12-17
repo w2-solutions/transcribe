@@ -397,7 +397,7 @@ struct ModelListRow: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .accessibilityLabel(SummaryCopy.rowOptions)
+        .accessibilityLabel(SummaryCopy.rowOptions(row.model))
         .accessibilityIdentifier(AX.Summaries.modelMenu(row.index))
     }
 

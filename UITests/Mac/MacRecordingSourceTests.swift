@@ -3,8 +3,9 @@ import XCTest
 /// What a recording captures on the Mac (redesign §3.5, §0: "Microphone and Mac audio" is the default). The fake
 /// engine offers Mac audio when the launch names a fake Mac audio stream (`TRANSCRIBE_MAC_AUDIO`, given here on every
 /// launch); the source starts from `TRANSCRIBE_SOURCE` in this run's fresh settings, or, with `appDefaultSource`, from
-/// the app's own default. The record control (`mac.toolbar.record.sourceMenu`) says the source as its value; a click
-/// records with it and a long press lists the sources. Before the first Mac audio recording from inside the app the
+/// the app's own default. Since the redesign of 2026-12-16 the record control is the record key at the foot of the
+/// home's column (`mac.home.recordControl`): the words under "New Recording" (`mac.home.source`) say the source as
+/// their value, a click on the key records with it and a right-click lists the sources. Before the first Mac audio recording from inside the app the
 /// explainer asks once: Continue, Microphone Only or Cancel. Scripts: `newVoices` (two microphone voices) and
 /// `callVoices` (a local speaker, a speaker heard through Mac audio and one heard on both).
 ///
@@ -22,17 +23,15 @@ final class MacRecordingSourceTests: FlowTestCase {
         let app = UITestApp.launch(seed: seed, script: script, mic: mic, source: source, macAudio: macAudio,
                                    macAudioExplained: explained, outputRoute: outputRoute,
                                    appDefaultSource: appDefaultSource, extraEnvironment: extraEnvironment)
-        app.waitFor(AX.Mac.main, timeout: 20)
+        app.portBWaitForHome()
         return app
     }
 
-    /// The record control reads this source (its accessibility value; the label is "Start recording").
+    /// The record control reads this source (the source under "New Recording"; the key's label is "Start recording").
     @MainActor private func assertRecordControl(_ app: XCUIApplication, reads source: String,
                                                 file: StaticString = #filePath, line: UInt = #line) {
-        let control = app.waitFor(AX.Mac.toolbarRecordSourceMenu, file: file, line: line)
-        Wait.check(control, "the record control to read “\(source)”", file: file, line: line) {
-            ($0.value as? String) == source
-        }
+        app.waitFor(AX.MacHome.recordControl, file: file, line: line)
+        app.portBAssertRecordSource(source, file: file, line: line)
     }
 
     /// ⌘N, then the Recording window with its source line.
@@ -52,8 +51,8 @@ final class MacRecordingSourceTests: FlowTestCase {
 
     /// Two captioned meters and no single one.
     @MainActor private func assertTwoMeters(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        Wait.label(app.waitFor(AX.Recording.levelMeterMic, file: file, line: line), equals: "Microphone", file: file, line: line)
-        Wait.label(app.waitFor(AX.Recording.levelMeterMacAudio, file: file, line: line), equals: "Mac audio",
+        Wait.label(app.waitFor(AX.Recording.levelMeterMic, file: file, line: line), equals: "Microphone level", file: file, line: line)
+        Wait.label(app.waitFor(AX.Recording.levelMeterMacAudio, file: file, line: line), equals: "Mac audio level",
                    file: file, line: line)
         XCTAssertFalse(app.element(AX.Recording.levelMeter).exists, "Two captioned meters replace the single one",
                        file: file, line: line)
@@ -70,13 +69,13 @@ final class MacRecordingSourceTests: FlowTestCase {
     /// with it (headphones advice only with both; never Mac audio with the microphone alone).
     @MainActor private func assertSettingsSource(_ app: XCUIApplication, reads source: String,
                                                  file: StaticString = #filePath, line: UInt = #line) {
-        app.openSettings(tab: "recording", file: file, line: line)
+        app.portBOpenSettings(.recording, file: file, line: line)
         let picker = app.scrollTo(AX.RecordingSource.picker, file: file, line: line)
         Wait.check(picker, "Default source “\(source)”", file: file, line: line) { ($0.value as? String) == source }
         let expected = [
-            both: "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.",
-            microphone: "New recordings use the microphone only. Let people know you're recording.",
-            macAudioOnly: "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.",
+            both: "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording.",
+            microphone: "New recordings use the microphone only. Let people know you’re recording.",
+            macAudioOnly: "New recordings include your Mac’s audio, such as calls, without the microphone. Let people know you’re recording.",
         ][source] ?? ""
         Wait.label(app.scrollTo(AX.RecordingSource.footnote, file: file, line: line), equals: expected,
                    file: file, line: line)
@@ -141,8 +140,8 @@ final class MacRecordingSourceTests: FlowTestCase {
         app.button(AX.MacAudioExplainer.cancel, title: "Cancel").click()
         app.waitForGone(AX.MacAudioExplainer.sheet)
         XCTAssertFalse(app.element(AX.Mac.recordingWindow).waitForExistence(timeout: 2), "Cancel records nothing")
-        app.waitFor(AX.Library.emptyState)
-        app.assertCount(0, of: AX.Library.card)
+        app.portBWaitForEmptyTimeline()
+        app.assertCount(0, of: AX.Home.row)
         assertRecordControl(app, reads: both)
 
         app.shortcut("n")
@@ -150,7 +149,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         app.typeKey(.escape, modifierFlags: [])
         app.waitForGone(AX.MacAudioExplainer.sheet)
         XCTAssertFalse(app.element(AX.Mac.recordingWindow).waitForExistence(timeout: 2), "Esc records nothing")
-        app.assertCount(0, of: AX.Library.card)
+        app.assertCount(0, of: AX.Home.row)
     }
 
     /// A Mac set to the microphone: one meter, and Settings shows it.
@@ -177,7 +176,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         let app = launch(source: "both", outputRoute: "builtInSpeaker")
         record(app, expecting: "Recording the microphone and Mac audio")
         Wait.label(app.waitFor(AX.Recording.headphonesHint, timeout: 15),
-                   equals: "Use headphones so the other side isn't recorded twice.")
+                   equals: "Use headphones so the other side isn’t recorded twice.")
         stop(app)
     }
 
@@ -196,13 +195,13 @@ final class MacRecordingSourceTests: FlowTestCase {
         assertSettingsSource(app, reads: macAudioOnly)
     }
 
-    /// The record control's menu lists the sources (the default first), Import Audio… and Always-On Listening…;
+    /// The record key's menu lists the sources (the default first), Import Audio… and Always-On Listening…;
     /// choosing a source remembers it and records with it.
-    @MainActor func testToolbarMenuStartsMacAudioOnly() {
+    @MainActor func testRecordKeyMenuStartsMacAudioOnly() {
         let app = launch()
-        app.waitFor(AX.Mac.toolbarRecordSourceMenu)
-        // A click records with the current source; the chevron beside the key opens the menu of sources.
-        app.openRecordMenu()
+        app.waitFor(AX.MacHome.recordControl)
+        // A click records with the current source; a right-click on the key opens its menu.
+        app.portBOpenRecordMenu()
         for title in [both, microphone, macAudioOnly, "Import Audio…"] {
             XCTAssertTrue(app.menuItems[title].firstMatch.waitForExistence(timeout: 5), "The menu lists “\(title)”")
         }
@@ -213,10 +212,10 @@ final class MacRecordingSourceTests: FlowTestCase {
         assertRecordControl(app, reads: macAudioOnly)
     }
 
-    /// A click on the record control records with the current source.
+    /// A click on the record key records with the current source.
     @MainActor func testRecordControlClickRecords() {
         let app = launch(source: "both")
-        app.waitFor(AX.Mac.toolbarRecordSourceMenu).click()
+        app.waitFor(AX.MacHome.recordControl).click()
         app.waitFor(AX.Mac.recordingWindow)
         Wait.label(app.waitFor(AX.Recording.source), equals: "Recording the microphone and Mac audio")
         stop(app)
@@ -231,11 +230,12 @@ final class MacRecordingSourceTests: FlowTestCase {
         XCTAssertTrue(submenu.waitForExistence(timeout: 5))
         XCTAssertFalse(submenu.isEnabled, "Record From is disabled while recording")
         app.typeKey(.escape, modifierFlags: [])
-        // The record control gives way to the live strip.
+        // The record control (the key and the source under it) gives way to the live strip.
         app.waitFor(AX.Mac.toolbarRecordingPill)
-        XCTAssertFalse(app.element(AX.Mac.toolbarRecordSourceMenu).exists, "No source menu while recording")
+        app.waitForGone(AX.MacHome.recordControl)
+        XCTAssertFalse(app.element(AX.MacHome.source).exists, "No source menu while recording")
 
-        app.openSettings(tab: "recording")
+        app.portBOpenSettings(.recording)
         let picker = app.scrollTo(AX.RecordingSource.picker)
         Wait.enabled(picker, false)
         Wait.check(picker, "Default source “\(both)”") { ($0.value as? String) == self.both }
@@ -283,14 +283,14 @@ final class MacRecordingSourceTests: FlowTestCase {
     @MainActor func testOneTimeOKNoticeExplainsWithoutRecording() {
         let app = launch(appDefaultSource: true, explained: nil,
                          extraEnvironment: ["TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN": "1"])
-        let note = app.waitFor(AX.Mac.sidebarMacAudioNote)
+        let note = app.portBWaitForNotice("macAudioOK")
         Wait.check(note, "the one-time OK notice") { $0.label == "Mac audio needs a one-time OK" }
         note.click()
         app.waitFor(AX.MacAudioExplainer.sheet)
         app.button(AX.MacAudioExplainer.continueButton, title: "Continue").click()
         app.waitForGone(AX.MacAudioExplainer.sheet)
         XCTAssertFalse(app.element(AX.Mac.recordingWindow).waitForExistence(timeout: 2), "The notice records nothing")
-        app.waitForGone(AX.Mac.sidebarMacAudioNote)
+        app.portBWaitForNoNotice("macAudioOK")
 
         record(app, expecting: "Recording the microphone and Mac audio")
         XCTAssertFalse(app.element(AX.MacAudioExplainer.sheet).exists, "Explained: no second question")
@@ -333,7 +333,7 @@ final class MacRecordingSourceTests: FlowTestCase {
         let app = launch(source: "macAudio", macAudio: "muted")
         record(app, expecting: "Recording Mac audio only")
         Wait.label(app.waitFor(AX.Recording.macAudioNote, timeout: 20),
-                   equals: "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it.")
+                   equals: "Your Mac’s sound is muted, so Mac audio is recording silence. Unmute to record it.")
         XCTAssertFalse(app.element(AX.Recording.macAudioNoteOpenSettings).exists)
         stop(app)
     }

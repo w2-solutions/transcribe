@@ -30,7 +30,12 @@ import TranscribeFakes
         if config.useFakeEngine {
             // The same start rule as the real engine, so leaving the app mid-setup pauses it here too.
             engine = FakeSpeechEngine(config: config, paths: paths, activity: activity)
-            seeder = { seed, context, paths, clock in try Seeds.apply(seed, context: context, paths: paths, clock: clock) }
+            // `TRANSCRIBE_CONTACTS=canvas-linked`: the seeded voice Karan is linked to the fake contact Karan Mehta.
+            let linksContacts = Self.fakeContactsScenario(config: config)?.linksCanvasVoices ?? false
+            seeder = { seed, context, paths, clock in
+                try Seeds.apply(seed, context: context, paths: paths, clock: clock)
+                if linksContacts { try Seeds.linkCanvasContacts(context: context) }
+            }
         }
         if config.useFakeEngine || config.uiTesting {
             // `TRANSCRIBE_ALWAYS_ON=buffer:<min>`: a synthetic buffer in the run's own root, never the real one.
@@ -73,7 +78,8 @@ import TranscribeFakes
                                       serverAppOpener: Self.serverAppOpener(localPlan, config: config),
                                       deviceName: Self.deviceName(config: config),
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
-                                      shareTransport: shareTransport)
+                                      shareTransport: shareTransport,
+                                      contactsAccess: Self.contactsAccess(config: config))
         // The iPhone's always-on notices (none on the Mac or in UI tests).
         env.alwaysOn.notifier = PlatformServices.alwaysOnNotifier(uiTesting: config.uiTesting)
         // VoiceOver hears "Transcribe is ready." once, when a shown setup card turns to ready.
@@ -106,13 +112,16 @@ import TranscribeFakes
             // `TRANSCRIBE_SHARE_INVITE`: an invitation waiting at launch, as the scene or app delegate would leave
             // one (the accept sheet shows once launch has finished).
             if let invite = config.shareInvite { ShareInviteInbox.shared.receive(FakeCloud.fakeInvitation(invite)) }
+            // `TRANSCRIBE_INVITE_LINK`: a w2solutions.ai invite link opened at launch, through the same path as a
+            // universal link (`InviteLink`, then the root reads it once launch has finished).
+            if let link = config.inviteLink { ShareInviteInbox.shared.receive(link: FakeCloud.fakeInviteLink(link)) }
             // `TRANSCRIBE_SHARING_FETCH_FAILS`: the first shared-database fetch (an accept's) fails as offline.
             if config.sharingFetchFails {
                 let cloud = fakeSharing.desk.cloud
                 Task { await cloud.failNextShare(.fetchSharedDatabase, with: .networkUnavailable) }
             }
-            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 8 s
-            // after the Library's entry row shows a sender with copies), instead of a fixed time after launch, so a test never
+            // `TRANSCRIBE_SHARING_WITHDRAW_WHEN` (`open`, `playing`, `chat`: a second after that state; `listed`: 20 s
+            // after home's rows show a sender with copies), instead of a fixed time after launch, so a test never
             // races its own steps; `TRANSCRIBE_SHARING_WITHDRAW_ONE`: only Sam's D; `TRANSCRIBE_SHARING_LOWER_ONE`:
             // Sam lowers A to the summary level instead.
             if config.sharingWithdraw != nil || config.sharingWithdrawWhen != nil {
@@ -132,7 +141,7 @@ import TranscribeFakes
                             if reached { break }
                             try? await Task.sleep(for: .milliseconds(250))
                         }
-                        try? await Task.sleep(for: .seconds(when == .listed ? 8 : 1))
+                        try? await Task.sleep(for: .seconds(when == .listed ? 20 : 1))
                     }
                     if lower {
                         await fakeSharing.lowerOne(clock: clock)
@@ -333,6 +342,34 @@ import TranscribeFakes
         if config.uiTesting || config.useFakeEngine { return nil }
         return CloudKitShareTransport(codec: CKShareCodec(outgoingDirectory: paths.shareOutgoingDirectory))
     }
+
+    /// Apple Contacts (release 2, `contact-sharing.md`; iPhone only, decision 6): `SystemContacts` over `CNContactStore`,
+    /// which asks iOS for nothing until the user first picks a contact. In a DEBUG UI-test or fake-engine run, the fake
+    /// address book `TRANSCRIBE_CONTACTS` names (`FakeContactsScenario`), or no contacts at all when it is unset, so the
+    /// simulator's Contacts are never read. None on the Mac.
+    static func contactsAccess(config: LaunchConfig) -> (any ContactsAccess)? {
+        #if os(iOS)
+        #if DEBUG
+        if config.uiTesting || config.useFakeEngine {
+            return fakeContactsScenario(config: config)?.makeContacts()
+        }
+        return SystemContacts()
+        #else
+        // Release 2 (Contacts) is off in Release builds until it ships (`contact-sharing.md`).
+        return nil
+        #endif
+        #else
+        return nil
+        #endif
+    }
+
+    #if DEBUG
+    /// `TRANSCRIBE_CONTACTS` (UI-test and fake-engine runs only): which fake address book, if any.
+    static func fakeContactsScenario(config: LaunchConfig) -> FakeContactsScenario? {
+        guard config.uiTesting || config.useFakeEngine else { return nil }
+        return FakeContactsScenario(ProcessInfo.processInfo.environment["TRANSCRIBE_CONTACTS"])
+    }
+    #endif
 
     /// The speech models ship read-only in the app bundle (`BundledModels/`). DEBUG builds may point the real
     /// engine at a complete folder on the Mac instead (`TRANSCRIBE_MODELS_DIR`, set by the Run scheme), because

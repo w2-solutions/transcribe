@@ -14,6 +14,9 @@ public struct SavedVoiceRow: Sendable, Equatable, Identifiable {
     public var subtitle: String
     /// 9 bar heights, 0…1 (from the newest sample's clip, else a fixed pattern).
     public var bars: [Float]
+    /// The voice's tag ids (V11, `voice-tags.md`), sorted; ids of tags that have not arrived are included (the
+    /// filter and the sections resolve them against the tags there are).
+    public var tagIDs: [UUID] = []
 }
 
 /// One speaker that still needs a name (§6.7 "Waiting for a name").
@@ -71,7 +74,8 @@ public struct VoicesListModel {
             recordingCount: count, needsResample: p.needsResample,
             subtitle: subtitle(recordingCount: count, isMe: p.isMe, namedAt: p.namedAt, needsResample: p.needsResample,
                                locale: locale, timeZone: timeZone, platform: platform),
-            bars: bars(for: p, recordingsByID: recordingsByID))
+            bars: bars(for: p, recordingsByID: recordingsByID),
+            tagIDs: LibraryStore.sortedIDs(p.tagIDs ?? []))
     }
 
     public static func subtitle(recordingCount: Int, isMe: Bool, namedAt: Date, needsResample: Bool,

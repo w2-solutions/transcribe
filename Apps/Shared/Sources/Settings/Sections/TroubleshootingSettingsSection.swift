@@ -12,11 +12,11 @@ struct TroubleshootingSettingsSection: View {
     let showToast: (String, String) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
             #if os(macOS)
-            SettingsSectionHeader("Troubleshooting")
+            SectionHeading(SettingsPagesModel.troubleshootingHeading, style: .list)
             #endif
-            SettingsCard {
+            ListCard {
                 CopyMatchLogRow(showToast: showToast)
                 if env.sync != nil { CopySyncLogRow(showToast: showToast) }
             }
@@ -31,13 +31,9 @@ struct CopyMatchLogRow: View {
     let showToast: (String, String) -> Void
 
     var body: some View {
-        Button { copyLog() } label: {
-            ValueRow(systemImage: "doc.on.clipboard", tint: .neutral, title: "Copy voice matching log", value: nil,
-                     accessory: .none)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint("Copies match scores for tuning. No voices, names or text.")
-        .accessibilityIdentifier(AX.Settings.copyMatchLogRow)
+        TroubleshootingCopyRow(title: "Copy voice matching log",
+                               hint: "Copies match scores for tuning. No voices, names or text.",
+                               id: AX.Settings.copyMatchLogRow) { copyLog() }
     }
 
     private func copyLog() {
@@ -57,7 +53,9 @@ struct CopySyncLogRow: View {
     @State private var isReading = false
 
     var body: some View {
-        Button {
+        TroubleshootingCopyRow(title: "Copy sync log",
+                               hint: "Copies what sync did, for troubleshooting. No titles, names or text.",
+                               id: "sync.copyLog") {
             guard !isReading else { return }
             isReading = true
             // Reading the log store can take seconds: off the main actor, so the screen never stalls meanwhile.
@@ -67,11 +65,35 @@ struct CopySyncLogRow: View {
                 showToast("Log copied", "checkmark")
                 isReading = false
             }
-        } label: {
-            ValueRow(systemImage: "icloud", tint: .neutral, title: "Copy sync log", value: nil, accessory: .none)
+        }
+    }
+}
+
+/// One log row. iPhone: the whole row is the action, in accent text. Mac (board S-Mac-About): the title, with "Copy"
+/// at its right; the button carries the id, and the row's title as its label.
+private struct TroubleshootingCopyRow: View {
+    let title: String
+    let hint: String
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        #if os(macOS)
+        HStack(spacing: SettingsListMetrics.spacing) {
+            SettingsListRow(title)
+            Button("Copy", action: action)
+                .buttonStyle(SettingsPillButtonStyle())
+                .accessibilityLabel(title)
+                .accessibilityHint(hint)
+                .accessibilityIdentifier(id)
+        }
+        #else
+        Button(action: action) {
+            SettingsListAction(title: title)
         }
         .buttonStyle(.plain)
-        .accessibilityHint("Copies what sync did, for troubleshooting. No titles, names or text.")
-        .accessibilityIdentifier("sync.copyLog")
+        .accessibilityHint(hint)
+        .accessibilityIdentifier(id)
+        #endif
     }
 }

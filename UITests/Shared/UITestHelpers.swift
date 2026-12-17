@@ -18,7 +18,8 @@ extension XCUIElement {
     @MainActor var textValue: String {
         #if os(macOS)
         if let text = value as? String, !text.isEmpty { return text }
-        return label
+        // A menu button (a SwiftUI `Menu`) carries its accessibility label in `title`, not `label` (G3b).
+        return label.isEmpty ? title : label
         #else
         label
         #endif
@@ -107,54 +108,57 @@ extension XCUIApplication {
         return e
     }
 
-    /// Opens a Library card by its title area (the centre can land on a speaker chip or the name link).
+    /// Opens a timeline row (Recordings on the iPhone, the Mac home's left column) by its title area (the centre can
+    /// land on a speaker name or a tag). Rows count from 0 across the day sections: `AX.Home.row(i)`. Since the swap of
+    /// 2026-12-16 the old Library's `library.card.<i>` is gone.
     @MainActor func openCard(_ i: Int, file: StaticString = #filePath, line: UInt = #line) {
-        let card = waitFor(AX.Library.card(i), file: file, line: line)
+        let row = waitFor(AX.Home.row(i), file: file, line: line)
         #if os(macOS)
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).click()
+        // The row's title (`home.row.<i>.title`): the card starts after the 62 pt gutter, and a shared copy's first
+        // line is its sender.
+        _ = row
+        waitFor(AX.Home.rowTitle(i), file: file, line: line).click()
         #else
-        card.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap()
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.15)).tap()
         #endif
     }
 
-    /// iPhone: taps the navigation bar's back button. Mac: pops the detail column with ⌘[ when it has pushed a
-    /// screen, otherwise clicks the sidebar item that is selected now (back to its list).
+    /// iPhone: taps the navigation bar's back button. Mac: ⌘[, which only the Settings window's pushed pages answer
+    /// (Sharing's person page): the main window has no stack since the swap of 2026-12-16 (a transcript or a person
+    /// is a selection; go back to the list with `openMacRecordings()` or `openMacPeople()`).
     @MainActor func goBack() {
         #if os(macOS)
-        let selected = outlines.firstMatch.descendants(matching: .any)
-            .matching(NSPredicate(format: "isSelected == true")).firstMatch
-        if selected.exists {
-            selected.click()
-        } else {
-            typeKey("[", modifierFlags: .command)
-        }
+        typeKey("[", modifierFlags: .command)
         #else
         navigationBars.buttons.element(boundBy: 0).press()
         #endif
     }
 
-    // MARK: Redesign helpers (F0). Some drive UI that later packages build; they compile now and work once it exists.
+    // MARK: Helpers for the new root (retargeted at the swap of 2026-12-16)
 
-    /// Opens Settings: the Library's gear on the iPhone, ⌘, on the Mac. Waits for `settings.screen`.
+    /// Opens Settings: the Settings tab on the iPhone (waits for its root, `settings.root`), ⌘, on the Mac (waits for
+    /// `settings.screen`).
     @MainActor func openSettings(file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
         typeKey(",", modifierFlags: .command)
-        #else
-        waitFor(AX.Library.settingsButton, timeout: 20, file: file, line: line).press()
-        #endif
         waitFor(AX.Settings.screen, file: file, line: line)
+        #else
+        waitFor(AX.Tabs.settings, timeout: 20, file: file, line: line).press()
+        waitFor(AX.Settings.root, file: file, line: line)
+        #endif
     }
 
     /// Opens a Settings page by its `SettingsPage` raw value ("icloud", "alwaysOn", "troubleshooting"). iPhone: from
-    /// its row on the Settings root (opening Settings first when the row is not on screen). Mac: the tab that holds
-    /// it, as the launch routes map it (iCloud → iCloud, Always-on → Recording, Troubleshooting → About).
+    /// the Settings tab's root (iCloud is a step of "Where your recordings are", Always-on a row, Troubleshooting a row
+    /// of About). Mac: the sidebar window's pane of that name (Always-on has its own pane; Troubleshooting is in
+    /// About), through `openSettings(tab:)` in `MacTestHelpers.swift`.
     @MainActor func openSettingsPage(_ page: String, file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
-        let tabs = ["icloud": "icloud", "alwaysOn": "recording", "troubleshooting": "about"]
-        openSettings(tab: tabs[page] ?? page, file: file, line: line)
+        let panes = ["icloud": "icloud", "alwaysOn": "alwaysOn", "troubleshooting": "about"]
+        openSettings(tab: panes[page] ?? page, file: file, line: line)
         #else
-        let rows = ["icloud": AX.Settings.syncRow, "alwaysOn": AX.Settings.alwaysOnRow,
-                    "troubleshooting": AX.Settings.troubleshootingRow]
+        let rows = ["icloud": AX.Settings.whereStep("icloud"), "alwaysOn": AX.Settings.row("alwaysOn"),
+                    "troubleshooting": AX.Settings.row("about")]
         guard let row = rows[page] else {
             XCTFail("No Settings page “\(page)” on the iPhone", file: file, line: line)
             return
@@ -162,58 +166,65 @@ extension XCUIApplication {
         if !element(row).exists { openSettings(file: file, line: line) }
         scrollTo(row, file: file, line: line).press()
         waitFor(AX.Settings.screen, file: file, line: line)
+        if page == "troubleshooting" {
+            scrollTo(AX.Settings.troubleshootingRow, file: file, line: line).press()
+            waitFor(AX.Settings.screen, file: file, line: line)
+        }
         #endif
     }
 
-    /// Opens Voices: the dock button on the iPhone (waits for `voices.screen`), the sidebar item on the Mac (waits
-    /// for the voice list).
+    /// Opens People (the old Voices): the People tab on the iPhone (waits for `people.screen`), the home's People
+    /// section on the Mac (waits for `mac.people`).
     @MainActor func openVoices(file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
-        waitFor(AX.Mac.sidebarVoices, timeout: 20, file: file, line: line).click()
-        waitFor(AX.Mac.voiceList, file: file, line: line)
+        waitFor(AX.MacHome.people, timeout: 20, file: file, line: line).click()
+        waitFor(AX.People.macScreen, file: file, line: line)
         #else
-        waitFor(AX.Library.voicesButton, timeout: 20, file: file, line: line).press()
-        waitFor(AX.Voices.screen, file: file, line: line)
+        waitFor(AX.Tabs.people, timeout: 20, file: file, line: line).press()
+        waitFor(AX.People.screen, file: file, line: line)
         #endif
     }
 
-    /// Expands the collapsed "Unnamed voices · N" section in Voices (it starts collapsed), so `voices.waiting.<i>`
-    /// rows exist. Does nothing when it is already open.
-    @MainActor func expandUnnamedVoices(file: StaticString = #filePath, line: UInt = #line) {
-        let section = waitFor(AX.Voices.waitingSection, file: file, line: line)
-        if element(AX.Voices.waiting(0)).exists { return }
-        section.press()
-        waitFor(AX.Voices.waiting(0), file: file, line: line)
-    }
-
-    /// Shows the full setup card with every `library.setup.*` id. With an empty library it is already on screen;
-    /// otherwise this opens it from `library.modelsCard` (the iPhone status capsule opens the setup sheet, the Mac
-    /// compact row a popover).
-    @MainActor func openSetupStatus(file: StaticString = #filePath, line: UInt = #line) {
-        let headline = AX.Setup.id(AX.Setup.library, .headline)
-        if element(headline).exists { return }
-        waitFor(AX.Library.modelsCard, timeout: 20, file: file, line: line).press()
-        #if !os(macOS)
-        waitFor(AX.Library.setupSheet, file: file, line: line)
-        #endif
-        waitFor(headline, file: file, line: line)
-    }
-
-    /// Waits until a Library row has finished processing: its status reads "new" or "ready" (spec 7.5).
+    /// Waits until a timeline row has finished processing: its status reads "new" or "ready" (spec 7.5).
     @MainActor func waitForFinished(card i: Int, timeout: TimeInterval = 45,
                                     file: StaticString = #filePath, line: UInt = #line) {
-        Wait.value(element(AX.Library.cardStatus(i)), in: ["new", "ready"], timeout: timeout, file: file, line: line)
+        Wait.value(element(AX.Home.rowStatus(i)), in: ["new", "ready"], timeout: timeout, file: file, line: line)
     }
 
     /// Opens a transcript turn's context menu (long press on the iPhone, right-click on the Mac) on the turn's text
     /// and chooses an item. `item` is the item's identifier (`AX.Transcript.TurnMenu.*`) or, when no element has
     /// that identifier, its title ("Copy turn"; macOS menus may not carry identifiers).
+    /// iPhone: scrolls the transcript until turn `i`'s text sits clear of the player and the ask field at the bottom
+    /// (and below the top bar), so a tap reaches the turn and not the bar over it: the redesign's header pushes the
+    /// turns down to the bottom of the screen (G3, 2026-12-16). Returns the turn's text. The Mac needs nothing.
+    @discardableResult
+    @MainActor func showTurn(_ i: Int, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let text = waitFor(AX.Transcript.turnText(i), file: file, line: line)
+        #if os(iOS)
+        let window = windows.firstMatch.frame
+        let bottomBar = element(AX.Transcript.player).exists ? element(AX.Transcript.player).frame.minY : window.maxY - 150
+        for _ in 0..<6 {
+            let f = text.frame
+            let start = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            if f.maxY > bottomBar - 8 {
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -min(f.maxY - bottomBar + 60, 300))))
+            } else if f.minY < window.minY + 140 {
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: min(window.minY + 200 - f.minY, 300))))
+            } else {
+                break
+            }
+        }
+        #endif
+        return text
+    }
+
     @MainActor func openTurnMenu(_ i: Int, choose item: String, file: StaticString = #filePath, line: UInt = #line) {
         let text = waitFor(AX.Transcript.turnText(i), file: file, line: line)
         #if os(macOS)
         text.rightClick()
         let choice = menuItems.matching(NSPredicate(format: "identifier == %@ OR title == %@", item, item)).firstMatch
         #else
+        showTurn(i, file: file, line: line)
         text.press(forDuration: 1.0)
         let byID = element(item)
         let choice = byID.waitForExistence(timeout: 2) ? byID : buttons[item].firstMatch
@@ -222,81 +233,37 @@ extension XCUIApplication {
         choice.press()
     }
 
-    /// Filters the Library by a tag, by its name: the chip in the chip bar on the iPhone (scrolling the bar
-    /// sideways when needed), the sidebar tag on the Mac.
+    /// Filters recordings by a tag, by its name (the old Library's chip bar and the Mac sidebar's tags went at the swap
+    /// of 2026-12-16). iPhone: the Search tab's tag pill (`search.tag.<i>`). Mac: the home header's Tag menu
+    /// (`mac.home.menu.tag`), then the item with that name.
     @MainActor func selectTagFilter(named name: String, file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
-        let prefix = "mac.sidebar.tag."
+        waitFor(AX.MacHome.menu("tag"), file: file, line: line).click()
+        // macOS menus may not carry identifiers, so the item is found by its title ("💼 Work").
+        let item = menuItems.matching(NSPredicate(format: "title CONTAINS %@ OR label CONTAINS %@", name, name)).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "No tag “\(name)” in the Tag menu", file: file, line: line)
+        item.click()
         #else
-        let prefix = "library.filter.tag."
-        #endif
-        let chip = descendants(matching: .any).matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND (label == %@ OR value == %@)", prefix, name, name)).firstMatch
-        XCTAssertTrue(chip.waitForExistence(timeout: 10), "No tag filter “\(name)”", file: file, line: line)
-        #if !os(macOS)
-        scrollChipBar(to: chip)
-        #endif
-        chip.press()
-    }
-
-    #if !os(macOS)
-    /// iPhone: scrolls the Library's chip bar sideways until the chip can be tapped, towards whichever side it is
-    /// on (a chip selected from elsewhere scrolls the bar, so All can end up off its leading edge). Reads frames, not
-    /// `isHittable`: a chip scrolled past the leading edge has no activation point, and asking throws. The chips'
-    /// visible stretch starts after the group toggle and its fade (when tags exist) and ends at the window's edge.
-    @MainActor func scrollChipBar(to chip: XCUIElement) {
-        let bar = element(AX.Library.filterBar)
-        guard bar.exists else { return }
-        let toggle = element(AX.Library.groupToggle)
-        func bounds() -> (CGFloat, CGFloat) {
-            let b = bar.frame
-            // The toggle's frame includes its 44 pt touch area; its 8 pt fade follows the 32 pt circle.
-            let left = toggle.exists ? toggle.frame.maxX + 8 : b.minX
-            return (max(left, 0), min(b.maxX, windows.firstMatch.frame.maxX))
+        if !element(AX.Search.offers).exists {
+            waitFor(AX.Tabs.search, timeout: 20, file: file, line: line).press()
         }
-        var swipes = 0
-        while chip.exists && swipes < 6 {
-            let (left, right) = bounds()
-            let c = chip.frame
-            if c.minX >= left - 0.5 && c.maxX <= right + 0.5 { return }
-            // Swipe on the chips, right of the toggle.
-            let start = bar.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-                .withOffset(CGVector(dx: (left + right) / 2 - bar.frame.minX, dy: 0))
-            let distance = min(c.minX < left ? left - c.minX + 24 : c.maxX - right + 24, (right - left) * 0.8)
-            let end = start.withOffset(CGVector(dx: c.minX < left ? distance : -distance, dy: 0))
-            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
-            swipes += 1
-        }
+        let pill = descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND (label CONTAINS %@ OR value CONTAINS %@)", "search.tag.", name, name))
+            .firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 10), "No tag pill “\(name)”", file: file, line: line)
+        pill.press()
+        #endif
     }
 
-    /// iPhone: presses a chip of the Library's chip bar by identifier (`AX.Library.filter("all")`, …), scrolling the
-    /// bar to it first.
-    @MainActor func pressFilterChip(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
-        let chip = waitFor(id, file: file, line: line)
-        scrollChipBar(to: chip)
-        chip.press()
-    }
-
-    /// iPhone: opens the Library's title menu. The inline title "Recordings" is a button VoiceOver reads as
-    /// "Recordings, Actions Menu" (no identifier reaches the tree, so it is found by its label).
-    @MainActor func openLibraryTitleMenu(file: StaticString = #filePath, line: UInt = #line) {
-        let bar = navigationBars["Recordings"]
-        XCTAssertTrue(bar.waitForExistence(timeout: 10), "No Library navigation bar", file: file, line: line)
-        let title = bar.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Recordings")).firstMatch
-        XCTAssertTrue(title.waitForExistence(timeout: 5), "The Library title is not a menu", file: file, line: line)
-        title.press()
-    }
-    #endif
-
-    /// Opens the tag picker for a Library row: the row's trailing swipe "Tags" on the iPhone; on the Mac, selects
-    /// the row and presses ⌘T (File → Tags…). Waits for `tags.sheet`.
+    /// Opens the tag picker for a timeline row: the row's trailing swipe "Tags" on the iPhone
+    /// (`home.row.<i>.swipe.tags`); on the Mac, selects the row and presses ⌘T (File → Tags…). Waits for `tags.sheet`.
     @MainActor func openTagPicker(fromCard i: Int, file: StaticString = #filePath, line: UInt = #line) {
         #if os(macOS)
         openCard(i, file: file, line: line)
         typeKey("t", modifierFlags: .command)
         #else
-        waitFor(AX.Library.card(i), file: file, line: line).swipeLeft()
-        waitFor(AX.Library.cardTags(i), file: file, line: line).press()
+        waitFor(AX.Home.row(i), file: file, line: line).swipeLeft()
+        waitFor(AX.Home.rowSwipeTags(i), file: file, line: line).press()
         #endif
         waitFor(AX.Tags.sheet, file: file, line: line)
     }
@@ -325,7 +292,7 @@ extension XCUIApplication {
     static func label(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 10,
                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
         #if os(macOS)
-        pollText(element, "contains", text, timeout: timeout, file: file, line: line) { $0.contains(text) }
+        pollText(element, "contains", text, timeout: timeout, file: file, line: line, anyText: true) { $0.contains(text) }
         #else
         until(element, "exists == true AND label CONTAINS %@", text, timeout: timeout, file: file, line: line)
         #endif
@@ -335,7 +302,7 @@ extension XCUIApplication {
     static func label(_ element: XCUIElement, equals text: String, timeout: TimeInterval = 10,
                       file: StaticString = #filePath, line: UInt = #line) -> Bool {
         #if os(macOS)
-        pollText(element, "==", text, timeout: timeout, file: file, line: line) { $0 == text }
+        pollText(element, "==", text, timeout: timeout, file: file, line: line, anyText: true) { $0 == text }
         #else
         until(element, "exists == true AND label == %@", text, timeout: timeout, file: file, line: line)
         #endif
@@ -352,9 +319,14 @@ extension XCUIApplication {
     }
 
     #if os(macOS)
+    /// `anyText`: the visible text, the spoken label or a menu button's title may hold it (a chip's or a row's value
+    /// is its kind, and its words are its label; a `Menu` puts its label in `title`).
     private static func pollText(_ element: XCUIElement, _ op: String, _ expected: String, timeout: TimeInterval,
-                                 file: StaticString, line: UInt, matches: @escaping (String) -> Bool) -> Bool {
-        check(element, "text \(op) “\(expected)”", timeout: timeout, file: file, line: line) { matches($0.textValue) }
+                                 file: StaticString, line: UInt, anyText: Bool = false,
+                                 matches: @escaping (String) -> Bool) -> Bool {
+        check(element, "text \(op) “\(expected)”", timeout: timeout, file: file, line: line) {
+            matches($0.textValue) || (anyText && (matches($0.label) || matches($0.title)))
+        }
     }
     #endif
 

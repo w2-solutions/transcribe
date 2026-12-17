@@ -8,6 +8,8 @@ public enum SeedName: String, Sendable, CaseIterable {
     case voiceGroupsCalls  // voiceGroups + a Teams call recorded with Mac audio: Tom's call group, labelled "Teams"
     case summaries         // library + D and E, summaries of every kind, and a Mac that makes them (`Seeds`)
     case modelsSyncOff     // library + `modelsAcrossDevices`' other devices, stored here, for the model list with sync off
+    case voiceTags         // voiceGroups + tags on saved voices (V11): Karan Work and Ideas, Tom Work and Personal
+    case canvas            // the redesign boards' library (V11 spaces; `home-timeline.md` "Seed", `Seeds+Canvas.swift`)
 }
 public enum FakeScriptName: String, Sendable, CaseIterable {
     case newVoices, knownVoices, askKaran, noSpeech, failSeparation, holdAtSeparating
@@ -67,11 +69,20 @@ public enum FakeSharingScenario: String, Sendable, CaseIterable {
     /// An empty library and sync off: Sam's share of `recipient` (A, B, C) with this account invited and not accepted,
     /// and no sender yet: accepting from an invitation (`TRANSCRIBE_SHARE_INVITE=pending`) or a pasted link.
     case recipientInvited
+    /// Run with the `canvas` seed (`FakeCloud+CanvasSharing.swift`): sync on, Sam accepted this account's share (all of
+    /// Work, and the site handover), and Sam's "Quote for the deck" shared with this account.
+    case canvas
 }
 /// The invitation a UI-test run finds waiting when it opens (`TRANSCRIBE_SHARE_INVITE`): one from Sam (`pending`), the
 /// account's own share (`ownShare`), or one that has ended (`ended`).
 public enum FakeShareInvite: String, Sendable, CaseIterable {
     case pending, ownShare, ended
+}
+/// A w2solutions.ai invite link a UI-test run is opened with at launch (`TRANSCRIBE_INVITE_LINK`), as the scene or app
+/// delegate would pass a universal link on: Sam's share with this account (`pending`), or the invite page with a token
+/// that is no share link (`notAnInvite`) (contact-sharing.md "Release 2: the link, the invite page and accepting").
+public enum FakeInviteLink: String, Sendable, CaseIterable {
+    case pending, notAnInvite
 }
 /// When the fake sender withdraws (`TRANSCRIBE_SHARING_WITHDRAW_WHEN`), instead of a fixed time after launch: a second
 /// after a shared transcript is on screen (`open`), after playback has started (`playing`), or after a shared copy's
@@ -118,17 +129,19 @@ public enum FakeLanguageBehaviour: String, Sendable, CaseIterable {
     case hold
 }
 
-/// A page of Settings a launch route can open (`settings:<page>`). The iPhone pushes `icloud`, `alwaysOn`,
-/// `troubleshooting`, `sharing`, `models` and `summaryInstructions` and opens the Settings root for the Mac-only names
-/// and `summaries` (a section of the iPhone's root, not a page); the Mac selects the matching tab (`icloud` → iCloud,
-/// `alwaysOn` → Recording, `troubleshooting` → About, `summaries`, `models` and `summaryInstructions` → Summaries,
-/// `sharing` → Sharing).
+/// A page of Settings that a launch route (`settings:<page>`) or `Route.settingsPage` opens (the redesign of
+/// 2026-12-16, `settings-redesign.md`). The iPhone pushes it over the Settings root (`SettingsRedesignPageView`):
+/// `recording`, `general`, `icloud`, `sharing`, `alwaysOn`, `about` and `troubleshooting` are pages of their own,
+/// `summaries` and `models` both open the Summaries page (the model list is on it), `summaryInstructions` is its own
+/// page, and the Mac-only `shortcuts`, `claude` and `updates` open the root. The Mac selects a pane of its Settings
+/// window (`MacSettingsPane(_:)`): each name its own pane, except `troubleshooting` and `updates` → About and `models`
+/// and `summaryInstructions` → Summaries.
 public enum SettingsPage: String, Sendable, CaseIterable, Hashable {
     case icloud, alwaysOn, troubleshooting, general, recording, shortcuts, claude, updates, about, summaries
-    /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing tab.
+    /// Settings → Sharing (`sharing-ui.md`): an iPhone page pushed over the root, the Mac's Sharing pane.
     case sharing
-    /// Settings → Summaries → Models and → Summary instructions (`model-providers.md` §8): the iPhone's pages for the
-    /// model list and the instructions; on the Mac, both are on the Summaries tab.
+    /// The model list and the summary instructions (`model-providers.md` §8): on the iPhone, `models` opens the
+    /// Summaries page and `summaryInstructions` the Instructions page; on the Mac, both open the Summaries pane.
     case models, summaryInstructions
 }
 
@@ -146,8 +159,12 @@ public enum LaunchRoute: Sendable, Equatable {
     /// A copy shared with this account, by its place in the Shared with me lists (senders by name, each newest first,
     /// counted across senders from 0): the iPhone pushes it over Shared with me, the Mac selects its sender and it.
     case sharedItem(Int)                    // "shared:1"
+    /// Manage Spaces (`spaces.md`, redesign of 2026-12-16).
+    case manageSpaces                       // "spaces"
+    /// A space's page, by its name (case-insensitive; Manage Spaces when no space has it).
+    case space(String)                      // "space:Work"
     /// Parses TRANSCRIBE_ROUTE: library | recording | voices | settings | settings:<page> | models | attributions |
-    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n> | shared | shared:<n>. An
+    /// transcript:<latest|n> | name:<latest|n>:<key> | voice:<name> | chat:<latest|n> | shared | shared:<n> | spaces | space:<name>. An
     /// unknown settings page, or a shared item that is not a number from 0, is no route.
     public init?(_ raw: String) {
         let p = raw.split(separator: ":", maxSplits: 2).map(String.init)
@@ -169,6 +186,8 @@ public enum LaunchRoute: Sendable, Equatable {
         case "shared" where p.count == 2:
             guard let n = Int(p[1]), n >= 0 else { return nil }
             self = .sharedItem(n)
+        case "spaces" where p.count == 1: self = .manageSpaces
+        case "space" where p.count == 2: self = .space(p[1])
         default: return nil
         }
     }
@@ -238,6 +257,7 @@ public struct LaunchConfig: Sendable, Equatable {
     public static let envToastHold = "TRANSCRIBE_TOAST_HOLD" // seconds, 1–30 (UI tests only)
     public static let envSharing = "TRANSCRIBE_SHARING"            // a `FakeSharingScenario` (UI tests only)
     public static let envShareInvite = "TRANSCRIBE_SHARE_INVITE"   // pending | ownShare | ended (UI tests only)
+    public static let envInviteLink = "TRANSCRIBE_INVITE_LINK"     // pending | notAnInvite (UI tests only)
     public static let envSharingWithdraw = "TRANSCRIBE_SHARING_WITHDRAW" // seconds, 1–600 (UI tests only)
     public static let envSharingFetchFails = "TRANSCRIBE_SHARING_FETCH_FAILS" // 1 (UI tests only)
     public static let envSharingWithdrawWhen = "TRANSCRIBE_SHARING_WITHDRAW_WHEN" // open | playing | chat | listed (UI tests only)
@@ -366,6 +386,9 @@ public struct LaunchConfig: Sendable, Equatable {
     public var sharing: FakeSharingScenario?
     /// An invitation waiting at launch (`TRANSCRIBE_SHARE_INVITE`). Read only with `-uiTesting`.
     public var shareInvite: FakeShareInvite?
+    /// An invite link opened at launch (`TRANSCRIBE_INVITE_LINK`), read through `InviteLink` like a universal link.
+    /// Read only with `-uiTesting`.
+    public var inviteLink: FakeInviteLink?
     /// Seconds after launch at which the fake sender withdraws what they share (`TRANSCRIBE_SHARING_WITHDRAW`, 1–600,
     /// else ignored). Read only with `-uiTesting`.
     public var sharingWithdraw: Int?
@@ -430,6 +453,7 @@ public struct LaunchConfig: Sendable, Equatable {
         // plain fake-engine run (whose stores and switches persist in `Transcribe-Fake/`) never prepares.
         sharing = uiTesting ? Self.trimmed(environment[Self.envSharing]).flatMap(FakeSharingScenario.init(rawValue:)) : nil
         shareInvite = uiTesting ? Self.trimmed(environment[Self.envShareInvite]).flatMap(FakeShareInvite.init(rawValue:)) : nil
+        inviteLink = uiTesting ? Self.trimmed(environment[Self.envInviteLink]).flatMap(FakeInviteLink.init(rawValue:)) : nil
         sharingWithdraw = uiTesting ? Self.trimmed(environment[Self.envSharingWithdraw]).flatMap { Int($0) }.flatMap {
             (1...600).contains($0) ? $0 : nil
         } : nil

@@ -33,6 +33,6 @@ struct HeadphonesHintPolicyTests {
     @Test func constants() {
         #expect(HeadphonesHintPolicy.recentWindow == 5)
         #expect(HeadphonesHintPolicy.soundThreshold == 0.02)
-        #expect(RecordingSourceCopy.headphonesHint == "Use headphones so the other side isn't recorded twice.", "text unchanged")
+        #expect(RecordingSourceCopy.headphonesHint == "Use headphones so the other side isn’t recorded twice.", "text unchanged")
     }
 }

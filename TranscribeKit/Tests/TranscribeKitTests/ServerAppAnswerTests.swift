@@ -6,7 +6,7 @@ import TranscribeCore
 
 /// Opening a model server's app when a job needs it (`model-providers.md` D23), with `FakeServerAppOpener` (which opens
 /// nothing): a Mac whose list has qwen on Ollama at the top, its server not running and Ollama.app installed, and
-/// Apple's model below. The question is asked once per app, only from `nextJob`, only while Transcribe is the active
+/// Apple’s model below. The question is asked once per app, only from `nextJob`, only while Transcribe is the active
 /// app and nothing is recorded; the answer is kept per Mac; with "Open When Needed" the app is opened at most once
 /// every 10 minutes, the source looks at once, and the row is held for 2 minutes.
 @Suite("Summary jobs: opening a model server's app", .serialized)
@@ -24,7 +24,7 @@ struct ServerAppAnswerTests {
         var now: Date { s.clock.date }
         func cleanUp() { s.cleanUp() }
 
-        /// Summarised by Apple's model (qwen's server is not running).
+        /// Summarised by Apple’s model (qwen's server is not running).
         func madeByApple(_ id: UUID) throws -> Bool {
             guard case .ready(let made) = try s.stored(id) else { return false }
             return made.by.provider == s.provider.kind.rawValue
@@ -51,7 +51,7 @@ struct ServerAppAnswerTests {
         #expect(f.jobs.serverAppQuestion == .ollama)
         #expect(f.opener.opened.isEmpty && f.local.looks.isEmpty, "asking opens nothing")
         #expect(try f.madeByApple(first), "nothing waits for the answer")
-        // Answered "Don't Open": kept for Ollama on this Mac, and never asked again.
+        // Answered "Don’t Open": kept for Ollama on this Mac, and never asked again.
         f.jobs.answerServerAppQuestion(.never)
         #expect(f.jobs.serverAppQuestion == nil)
         #expect(f.s.app.settings.serverApps == ["ollama": "never"])
@@ -151,7 +151,7 @@ struct ServerAppAnswerTests {
 
     /// A row whose server is still being looked at (`preparing`: at launch before the first look ends, or when its
     /// models could not be told) is not a server that isn't running: it is never openable, nothing is asked or opened
-    /// for it, and an automatic job waits for it (`SummaryPolicy.lookHold`) rather than letting Apple's model make a
+    /// for it, and an automatic job waits for it (`SummaryPolicy.lookHold`) rather than letting Apple’s model make a
     /// summary that would then be kept (D17). When the look finds it ready, it makes the summary; a row that stays
     /// `preparing` is passed over once the hold is over.
     @Test func aRowBeingLookedAtIsWaitedForAndNeverOpened() async throws {
@@ -174,7 +174,7 @@ struct ServerAppAnswerTests {
         guard case .ready(let made) = try s.stored(id) else { Issue.record("no summary"); return }
         #expect(made.by.provider == "localServer" && made.by.model == "qwen3:14b")
 
-        // Its models can't be told again: held for at most `lookHold`, then Apple's model makes the next one.
+        // Its models can't be told again: held for at most `lookHold`, then Apple’s model makes the next one.
         local.setStatus(.preparing, of: Self.qwen)
         let next = try s.record(ago: 5)
         await s.jobs.drain()

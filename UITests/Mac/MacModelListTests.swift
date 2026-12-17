@@ -2,7 +2,7 @@ import XCTest
 
 /// Settings → Summaries on the Mac: the model list (`model-providers.md` §8; written and compiled in M5, never run
 /// without Liam's OK). The fake iCloud's `modelsAcrossDevices` scenario puts three other devices in the list: the list
-/// at rev 3 is qwen3:14b on the MacBook Pro, then Apple's model there, on the iPhone and on the other Mac, and this
+/// at rev 3 is qwen3:14b on the MacBook Pro, then Apple’s model there, on the iPhone and on the other Mac, and this
 /// Mac's Apple model is added at the bottom; gemma3:12b on the MacBook Pro is removed; the instructions are custom.
 /// The order is read from the Debug probe `settings.summaries.order` ("key on device; …", top first). Rows are
 /// `settings.summaries.modelRow.<i>`, 0-based, top first: static text whose label is the title ("1. qwen3:14b") and
@@ -21,7 +21,8 @@ final class MacModelListTests: FlowTestCase {
     static let customPrompt = "Keep it short. Put the action items first, each with who will do it."
     /// `SummaryPrompts.defaultGuidance`.
     static let defaultPrompt = "Give a title of at most 6 words, an overview of two to four sentences, the main points "
-        + "(as many as the conversation needs, most important first), what was decided, and the action items with the "
+        + "grouped by topic (as many as the conversation needs, most important first; each a short headline with its "
+        + "details under it), what was decided, and the action items grouped by topic in the same way, with the "
         + "person who will do each one."
 
     @MainActor private func launch() -> XCUIApplication {
@@ -43,7 +44,7 @@ final class MacModelListTests: FlowTestCase {
         app.waitFor(AX.Summaries.modelMenu(1)).click()
         app.chooseMenuItem("Move to Top", id: AX.Summaries.moveTop(1))
         Wait.until(order(app), "value BEGINSWITH %@", "\(Self.appleOnMacBookPro); \(Self.qwen); ")
-        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
 
         app.waitFor(AX.Summaries.modelMenu(0)).click()
         app.chooseMenuItem("Move Down", id: AX.Summaries.moveDown(0))
@@ -68,7 +69,7 @@ final class MacModelListTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Summaries.listNote), contains: "Drag to change the order")
         app.waitFor(AX.Summaries.modelRow(1)).press(forDuration: 0.3, thenDragTo: app.waitFor(AX.Summaries.modelRow(0)))
         Wait.until(order(app), "value BEGINSWITH %@", "\(Self.appleOnMacBookPro); \(Self.qwen); ")
-        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple's model")
+        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
         Self.title(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
 
         app.waitFor(AX.Summaries.modelRow(0)).press(forDuration: 0.3, thenDragTo: app.waitFor(AX.Summaries.modelRow(1)))
@@ -85,7 +86,7 @@ final class MacModelListTests: FlowTestCase {
         app.waitFor(AX.Summaries.modelMenu(0)).click()
         app.chooseMenuItem("Remove from List", id: AX.Summaries.remove(0))
         Wait.until(order(app), "NOT (value CONTAINS %@)", "qwen3:14b")
-        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "Apple's model")
+        Self.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "Apple’s model")
 
         app.waitFor(AX.Summaries.addModel).click()
         let gemma = app.menuItems.matching(NSPredicate(format: "title == %@", "gemma3:12b on MacBook Pro")).firstMatch
@@ -93,10 +94,10 @@ final class MacModelListTests: FlowTestCase {
         app.chooseMenuItem("qwen3:14b on MacBook Pro")
         Wait.until(order(app), "value ENDSWITH %@", Self.qwen)
         Wait.label(app.waitFor(AX.Summaries.removedNote),
-                   contains: "Removed models aren't added again by themselves.")
+                   contains: "Removed models aren’t added again by themselves.")
     }
 
-    /// "If a preferred model isn't ready": Use the next one by default (no minutes field); a preset is saved at once and
+    /// "If a preferred model isn’t ready": Use the next one by default (no minutes field); a preset is saved at once and
     /// the footnote follows; Custom… shows the field, where an entry that is not a whole number from 1 to 1440 shows
     /// the amber hint and is not saved, and a good one is; Use the next one takes the field away again.
     @MainActor func testTheWaitChoice() {
@@ -131,7 +132,7 @@ final class MacModelListTests: FlowTestCase {
     }
 
     /// The wait's footnote while summaries don't wait.
-    static let waitNow = "Summaries are made straight away by the first model in your list that's ready."
+    static let waitNow = "Summaries are made straight away by the first model in your list that’s ready."
 
     /// Summary instructions: Edit… opens the sheet with the custom text; Reset to Default fills in the default and
     /// Save stores it ("Default"); a change is saved as "Custom". Save is disabled while nothing changed.

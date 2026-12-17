@@ -17,7 +17,7 @@ public enum ToolCatalog {
             "speaker": ["type": "string",
                         "description": "Only recordings where a speaker with this name spoke (named by the user or recognised automatically; guesses are not counted). Case-insensitive; part of a name is fine."],
             "tag": ["type": "string",
-                    "description": "Only recordings with this tag. The whole tag name, with or without its emoji, case-insensitive. When no tag has this name, the reply lists the tags there are."],
+                    "description": "Only recordings with this tag, or in the space with this name. The whole name, with or without its emoji, case-insensitive. When no tag or space has this name, the reply lists the tags there are."],
             "from_date": ["type": "string",
                           "description": "Earliest date, YYYY-MM-DD or an ISO 8601 date-time, in the user's time zone."],
             "to_date": ["type": "string", "description": "Latest date, inclusive, YYYY-MM-DD or an ISO 8601 date-time."],

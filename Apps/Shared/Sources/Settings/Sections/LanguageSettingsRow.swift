@@ -18,17 +18,19 @@ struct LanguageSettingsRow: View {
                 ForEach(Languages.parakeetV3, id: \.code) { Text($0.name).tag(LanguageHint.language($0.code)) }
             }
         } label: {
-            ValueRow(systemImage: "globe", tint: .neutral, title: "Language",
-                     value: Self.value(settings.language), accessory: .menu)
+            SettingsListRow("Language", value: Self.value(settings.language), accessory: .menu)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Language")
+        .accessibilityValue(Self.value(settings.language))
         .accessibilityIdentifier(AX.Settings.languageRow)
         #else
         Button { router.path.append(.language) } label: {
-            ValueRow(systemImage: "globe", tint: .neutral, title: "Language",
-                     value: Self.value(env.settings.language))
+            SettingsListRow("Language", value: Self.value(env.settings.language), accessory: .chevron)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Language")
+        .accessibilityValue(Self.value(env.settings.language))
         .accessibilityIdentifier(AX.Settings.languageRow)
         #endif
     }

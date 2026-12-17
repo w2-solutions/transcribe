@@ -5,7 +5,9 @@ import TranscribeDesign
 import TranscribeKit
 import UniformTypeIdentifiers
 
-/// The Mac main window (§5): sidebar, a recordings or voices list, and the transcript or voice in the detail column.
+/// The Mac main window: the redesign's home (`MacHomeView`: Recordings with the transcript pane, or People), the only
+/// content since the swap (2026-12-16, tranche 3.1, which removed the sidebar, the lists and the detail column), with
+/// the window's sheets, alerts, importer, exporter and toasts.
 struct MacRootView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -19,11 +21,8 @@ struct MacRootView: View {
     @Environment(MacRecordingStarter.self) private var starter
     @Environment(MacSettingsNavigator.self) private var navigator
 
-    @State private var columns = NavigationSplitViewVisibility.all
-    /// The title and subtitle the detail column asks for (`macWindowTitle`); nil shows "Transcribe".
+    /// The title and subtitle the transcript pane asks for (`macWindowTitle`); nil shows "Transcribe".
     @State private var windowTitle: MacWindowTitle?
-    /// The transcript in the detail column has keyboard focus: Space plays and pauses. Set by clicking a turn.
-    @FocusState private var transcriptFocused: Bool
     @State private var isImporterPresented = false
     @State private var importAfterMicSheet = false
     @State private var macAudioAfterMicSheet = false
@@ -32,51 +31,48 @@ struct MacRootView: View {
     @State private var pendingExport: TranscriptExport?
 
     private struct MacAlert: Identifiable { let id = UUID(); let title: String; let message: String }
+    /// The redesign's Spaces screens, which the Mac shows as sheets (`spaces.md` "The screens as built").
+    private enum SpacesSheet: Identifiable, Equatable {
+        case manage
+        case space(UUID)
+        var id: String {
+            switch self {
+            case .manage: "manage"
+            case .space(let id): id.uuidString
+            }
+        }
+    }
+    @State private var spacesSheet: SpacesSheet?
 
     var body: some View {
         @Bindable var router = router
         @Bindable var starter = starter
         @Bindable var selection = selection
-        NavigationSplitView(columnVisibility: $columns) {
-            MacSidebar()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 220, max: 280)
-        } content: {
-            contentColumn
-                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 440)
-                // The record control floats at the bottom centre of the list column (round 2, D6: the Voice Memos
-                // place, and the iPhone's), so it stays with the sidebar collapsed; while recording the live strip
-                // takes its place. A bar, not an overlay: the list's content is inset and its last row never hides
-                // behind it. The detail column owns the toolbar's items (Share, ⋯, Copy).
-                .safeAreaBar(edge: .bottom, spacing: 0) {
-                    MacRecordDock(onRecord: record, onPick: pick, onImport: { isImporterPresented = true })
-                }
-                // The list column's toolbar is empty now, but it must still claim its width: without an item of its
-                // own, the detail column's leading items (the transcript's title) slide over the list column.
-                .toolbar { ToolbarSpacer(.flexible, placement: .primaryAction) }
-        } detail: {
-            NavigationStack(path: $router.path) {
-                detailRoot
-                    .navigationDestination(for: Route.self) { route in destination(route) }
-            }
-        }
-        // The window's title is the detail's (redesign §3.1): the transcript's title and its date and length, or
-        // "Transcribe" with nothing selected. A title set inside the detail column never reaches the window, so the
-        // transcript hands it up as a preference and the split view sets it.
+        MacHomeView()
+        // The window's title is the transcript's (redesign §3.1): its title and its date and length, or "Transcribe"
+        // with nothing selected. The transcript hands it up as a preference.
         .navigationTitle(windowTitle?.title ?? "Transcribe")
         .navigationSubtitle(windowTitle?.subtitle ?? "")
         .onPreferenceChange(MacWindowTitleKey.self) { windowTitle = $0 }
         // The window keeps that title for the Window menu, Mission Control and VoiceOver, but does not draw it: the
-        // toolbar put it over the list column, squeezed beside the record control. The transcript draws its own title
-        // over the detail column (`MacTranscriptTitle`).
+        // transcript draws its own title in its pane.
         .toolbar(removing: .title)
-        // `.contain` gives the split view its own element, so the identifier reaches the accessibility tree.
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.Mac.main)
+        // No container of its own here: `MacHomeView` is one (`mac.home`), and a `.contain` wrapped round another
+        // `.contain` as its only child folds the two into one element with the outer id, so `mac.home` never reached
+        // the accessibility tree and every Mac UI test waiting for it timed out (G3b). `AX.Mac.main` is unused.
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .sheet(item: $router.sheet) { sheet in
             switch sheet {
             case .nameSpeaker(let ctx):
-                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 480, minHeight: 560)
+                NameSpeakerSheet(context: ctx).id(ctx.id).sheetSizing(minWidth: 440, minHeight: 560)
+            }
+        }
+        // Outside the sheet, so the Undo toast outlives the Name sheet's close (`people.md`, tranche 2.5).
+        .discardUndoHost(bottomInset: 16)
+        .sheet(item: $spacesSheet) { sheet in
+            switch sheet {
+            case .manage: ManageSpacesSheet()
+            case .space(let id): SpaceDetailSheet(spaceID: id)
             }
         }
         // A start from inside the app met a denied microphone (MacRecordingStarter).
@@ -91,7 +87,7 @@ struct MacRootView: View {
                            onMacAudioOnly: request.duringBoth ? { macAudioAfterMicSheet = true } : nil)
                 .sheetSizing(minWidth: 480, minHeight: 360)
         }
-        // The first Mac audio recording from inside the app, or the sidebar's one-time OK (redesign §3.5.4). Esc and
+        // The first Mac audio recording from inside the app, or the Now card's one-time OK (redesign §3.5.4). Esc and
         // a dismissal by any other means are Cancel.
         .sheet(item: Binding(get: { starter.explainer }, set: { if $0 == nil { starter.explainerCancel() } })) { _ in
             MacAudioExplainerSheet(onContinue: { starter.explainerContinue() },
@@ -158,14 +154,19 @@ struct MacRootView: View {
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
-        // After an accept (an invitation or a pasted link): that sender in the sidebar, once its row exists, else
-        // All Recordings; the main window comes forward too (a paste from the Settings window).
+        // After an accept (an invitation or a pasted link): that sender selected on Recordings, once it exists, else
+        // the user's own recordings; the main window comes forward too (a paste from the Settings window).
         .sharingPrompts(onAccepted: { accepted in
             Self.showShared(copyKey: nil, ownerKey: accepted.ownerKey, selection: selection, env: env)
             opener.showApp()
         })
+        // A w2solutions.ai invite link (a universal link) opens Accept. `PushDelegate` gets it too when SwiftUI passes
+        // it on; the inbox takes one tap once (contact-sharing.md "Release 2: the link, the invite page and accepting").
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { _ = ShareInviteInbox.shared.receive(link: url) }
+        }
         // Always-on's toasts (saves from the menu bar while Transcribe is in front, Keep going's parts): Open selects
-        // the saved recording. Quiet while the sidebar chip's panel is open: it shows its own.
+        // the saved recording. Quiet while the Now card's panel is open: it shows its own.
         .alwaysOnToast(isSuppressed: selection.alwaysOnPanelOpen, onOpen: { show(recording: $0) })
         .onChange(of: router.isRecordingPresented) { _, presented in
             if presented { openWindow(id: "recording") } else { dismissWindow(id: "recording") }
@@ -173,10 +174,7 @@ struct MacRootView: View {
         // The Recording window can be open but covered or minimised: bring it to the front.
         .onChange(of: router.recordingFocusRequest) { _, _ in openWindow(id: "recording") }
         .onChange(of: router.path) { _, path in absorb(path) }
-        .onChange(of: selection.sidebar) { _, _ in router.path = [] }
         .modifier(WithdrawnNoticeReset(sidebar: selection.sidebar, sharedCopy: selection.sharedCopy))
-        .onChange(of: selection.recording) { _, _ in router.path = [] }
-        .onChange(of: selection.voice) { _, _ in router.path = [] }
         // `initial`: ⌘O and ⌘N also reopen this window, which then sees the request as it appears.
         .onChange(of: selection.importRequested, initial: true) { _, requested in
             guard requested else { return }
@@ -224,14 +222,14 @@ struct MacRootView: View {
     #endif
 
     #if DEBUG
-    /// Screenshot hooks, read only with the fake engine: `TRANSCRIBE_MAC_SIDEBAR` = `voices` or `tag:<title>` (a tag's
-    /// title, with or without its emoji) selects a sidebar item; `TRANSCRIBE_APPEARANCE=dark` or `light` draws every
-    /// window so (the app's appearance, not the setting), whatever the Mac's own appearance. Some change settings, so
-    /// only in UI-test runs, whose settings are a fresh suite: `TRANSCRIBE_GROUP_BY_TAG=1` turns on Group by tag,
-    /// `TRANSCRIBE_COLLAPSED_TAGS=<title>,…` collapses those tag sections (`untagged` is "No tag"),
-    /// `TRANSCRIBE_UNNAMED_EXPANDED=1` opens "Unnamed voices", `TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN=1` shows "Mac audio
-    /// needs a one-time OK". `TRANSCRIBE_MAC_SELECT=<index>` selects that recording (newest first), so its transcript
-    /// shows beside the list.
+    /// Screenshot hooks, read only with the fake engine: `TRANSCRIBE_MAC_SIDEBAR` = `voices` (People) or `tag:<title>`
+    /// (a tag's title, with or without its emoji: the home's search by that tag); `TRANSCRIBE_APPEARANCE=dark` or
+    /// `light` draws every window so (the app's appearance, not the setting), whatever the Mac's own appearance. In
+    /// UI-test runs only, whose settings are a fresh suite: `TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN=1` shows "Mac audio needs
+    /// a one-time OK". `TRANSCRIBE_MAC_SELECT=<index>` selects that recording (newest first), so its transcript shows
+    /// beside the timeline; `TRANSCRIBE_MAC_TAGS=<index>` opens the tag picker on that recording's row. (The old
+    /// Library's `TRANSCRIBE_GROUP_BY_TAG`, `TRANSCRIBE_COLLAPSED_TAGS` and `TRANSCRIBE_UNNAMED_EXPANDED` went with it at
+    /// the swap, 2026-12-16.)
     private func applyScreenshotHooks() {
         guard env.config.useFakeEngine || env.config.uiTesting else { return }
         DebugWindowSnapshot.scheduleIfAsked()
@@ -244,228 +242,89 @@ struct MacRootView: View {
         let tags = (try? env.container.mainContext.fetch(FetchDescriptor<Tag>())) ?? []
         func tag(named name: String) -> Tag? { tags.first { Folder.sameTag($0.name, name) } }
         if env.config.uiTesting {
-            if environment["TRANSCRIBE_GROUP_BY_TAG"] == "1" { env.settings.libraryGroupByTag = true }
-            if let list = environment["TRANSCRIBE_COLLAPSED_TAGS"] {
-                for name in list.split(separator: ",").map(String.init) {
-                    if name == "untagged" { env.collapsedTagSections.setCollapsed(nil, true) }
-                    else if let t = tag(named: name) { env.collapsedTagSections.setCollapsed(t.id, true) }
-                }
-            }
-            if environment["TRANSCRIBE_UNNAMED_EXPANDED"] == "1" { env.settings.unnamedVoicesExpanded = true }
-            // As after a shortcut start that fell back to the microphone: the sidebar's one-time OK.
+            // As after a shortcut start that fell back to the microphone: the Now card's one-time OK.
             if environment["TRANSCRIBE_MAC_AUDIO_FALLBACK_SEEN"] == "1" { env.settings.macAudioFallbackSeen = true }
         }
         if let item = environment["TRANSCRIBE_MAC_SIDEBAR"] {
             if item == "voices" {
-                selection.sidebar = .voices
+                MacHomeState.shared.show(.people)
             } else if item.hasPrefix("tag:"), let t = tag(named: String(item.dropFirst(4))) {
-                selection.sidebar = .tag(t.id)
+                MacHomeState.shared.query.add(.library(.tag(t.id)))
             }
         }
-        if let raw = environment["TRANSCRIBE_MAC_SELECT"], let index = Int(raw) {
+        func recording(at raw: String?) -> UUID? {
+            guard let raw, let index = Int(raw) else { return nil }
             var d = FetchDescriptor<Recording>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
             d.fetchLimit = index + 1
             let recordings = (try? env.container.mainContext.fetch(d)) ?? []
-            if recordings.indices.contains(index) { selection.recording = recordings[index].id }
+            return recordings.indices.contains(index) ? recordings[index].id : nil
         }
+        if let id = recording(at: environment["TRANSCRIBE_MAC_SELECT"]) { selection.recording = id }
+        // The tag picker on that recording's row, as its row menu's Tags… opens it.
+        if let id = recording(at: environment["TRANSCRIBE_MAC_TAGS"]) { selection.tagPickerRequest = id }
     }
     #endif
 
-    // MARK: Columns
+    // MARK: Routes
 
-    @ViewBuilder private var contentColumn: some View {
-        if selection.sidebar == .voices {
-            MacVoiceList()
-        } else if let ownerKey = selection.sidebar.sharedOwnerKey {
-            MacSharedList(ownerKey: ownerKey)
-        } else {
-            MacRecordingList(onImport: { urls in Task { await runImport(urls) } })
-        }
-    }
-
-    @ViewBuilder private var detailRoot: some View {
-        if let owner = selection.sidebar.sharedOwnerKey {
-            // A copy shared with this account, from the sender the sidebar shows: the read-only transcript (M25).
-            if let key = selection.sharedCopy, env.sharedWithMe?.copy(key: key)?.ownerKey == owner {
-                sharedTranscript(key)
-            } else if let withdrawn = SharingNavigation.shared.withdrawnHere, withdrawn.ownerKey == owner,
-                      selection.sharedCopy == nil || selection.sharedCopy == withdrawn.key {
-                // `MacSharedList` deselects the gone copy in the same update that removed it, so the notice matches
-                // by its own key and sender, not by the selection.
-                // Withdrawn while it was on screen: said in place ("Sam stopped sharing this recording.").
-                Text(withdrawn.text)
-                    .font(DS.Typo.subheadline)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .multilineTextAlignment(.center)
-                    .padding(24)
-                    .accessibilityIdentifier(AX.SharedTranscript.withdrawn)
-                    .staticTextOnMac()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .screenBackground()
-                    // The notice belongs to the copy it named: choosing anything else ends it.
-                    .onDisappear { SharingNavigation.shared.withdrawnHere = nil }
-            } else if env.sharedWithMe?.sections().first(where: { $0.ownerKey == owner })?.items.isEmpty == false {
-                // No copy chosen yet: the same hint as the library's (final review: the column was blank).
-                Text("Select a recording")
-                    .font(DS.Typo.listTitle)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .screenBackground()
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier(AX.Mac.detailEmpty)
-            } else {
-                Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity).screenBackground()
-            }
-        } else if selection.sidebar == .voices, let id = selection.voice {
-            VoiceDetailView(profileID: id).id(id)
-        } else if selection.sidebar != .voices, let id = selection.recording {
-            TranscriptView(recordingID: id).id(id)
-                // Clicking a turn plays it and puts keyboard focus here (a click on plain text takes none), so Space
-                // pauses and plays again without first clicking the empty part of the column.
-                .environment(\.transcriptPlaybackStarted, {
-                    selection.renameFromList = nil
-                    transcriptFocused = true
-                })
-                // Return or Esc in the title field leaves no first responder: give the focus back, so Space (or, after
-                // a row's Rename…, the arrow keys) works at once.
-                .environment(\.transcriptTitleKeyboardEnd, {
-                    if selection.renameFromList == id {
-                        selection.renameFromList = nil
-                        selection.listFocusRequest += 1
-                    } else {
-                        transcriptFocused = true
-                    }
-                })
-                // The chat inspector stays open across recordings; "Open Settings" under a model not set up lands on
-                // the Summaries tab.
-                .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
-                                                               set: { selection.chatOpen = $0 }))
-                .environment(\.transcriptOpenSummariesSettings, {
-                    navigator.tab = .summaries
-                    openSettings()
-                })
-                .focusedSceneValue(\.macTranscriptID, id)
-                .focusedValue(\.macTranscriptFocused, id)
-                .focusable()
-                .focused($transcriptFocused)
-                .focusEffectDisabled()
-                .onKeyPress(.space) {
-                    // A space typed into a field (Find in transcript, a rename) is text, never Play.
-                    if Self.textFieldHasFocus { return .ignored }
-                    return env.togglePlayback(of: id) ? .handled : .ignored
-                }
-        } else {
-            emptyDetail
-        }
-    }
-
-    /// A shared copy's transcript in the detail column, wired as the user's own (`TranscriptView` above): a click on
-    /// a turn gives it keyboard focus, Space plays and pauses its audio, the chat inspector stays open across
-    /// transcripts, and the menu commands find it through `macSharedCopyKey` (`MacCommands`).
-    private func sharedTranscript(_ key: String) -> some View {
-        SharedTranscriptView(copyKey: key).id(key)
-            .environment(\.transcriptPlaybackStarted, { transcriptFocused = true })
-            .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
-                                                           set: { selection.chatOpen = $0 }))
-            .environment(\.transcriptOpenSummariesSettings, {
-                navigator.tab = .summaries
-                openSettings()
-            })
-            .focusedSceneValue(\.macSharedCopyKey, key)
-            .focusedValue(\.macSharedCopyFocused, key)
-            .focusable()
-            .focused($transcriptFocused)
-            .focusEffectDisabled()
-            .onKeyPress(.space) {
-                if Self.textFieldHasFocus { return .ignored }
-                return env.toggleSharedPlayback(of: key) ? .handled : .ignored
-            }
-    }
-
-    /// The key window's first responder is a text field's editor (or a text view): keys are typing there.
-    private static var textFieldHasFocus: Bool {
-        NSApp.keyWindow?.firstResponder is NSText
-    }
-
-    private var emptyDetail: some View {
-        EmptyDetailText(voices: selection.sidebar == .voices)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .screenBackground()
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(AX.Mac.detailEmpty)
-    }
-
-    @ViewBuilder private func destination(_ route: Route) -> some View {
-        switch route {
-        case .transcript(let id): TranscriptView(recordingID: id)
-        case .voices: MacVoiceList()
-        case .voice(let id): VoiceDetailView(profileID: id)
-        // Settings is its own window on the Mac: `absorb` turns these pushes into it at once.
-        case .settings, .settingsPage: EmptyView()
-        case .modelSettings: ModelSettingsView()
-        case .language: LanguagePickerView()
-        case .attributions: AttributionsView()
-        // The person detail lives in the Settings window's Sharing tab, and Shared with me is a sidebar section:
-        // `absorb` turns these pushes into them.
-        case .sharePerson, .sharedWithMe, .sharedRecording: EmptyView()
-        }
-    }
-
-    /// The shared views navigate as on the iPhone (`showTranscript`, `path.append(.voices)` …). On the Mac a
-    /// transcript, a voice or the voices list is a selection, and Settings is its own window, so those pushes
-    /// become selections here instead of stacking up in the detail column.
+    /// The shared views navigate as on the iPhone (`showTranscript`, `path.append(.person(id))` …). The Mac's window
+    /// has no navigation stack: a transcript or a person is a selection in the home, a space a sheet, and Settings its
+    /// own window, so every push becomes one of those here and the path is cleared.
     private func absorb(_ path: [Route]) {
         guard let first = path.first else { return }
+        router.path = []
         switch first {
-        case .transcript(let id) where path.count == 1:
+        case .transcript(let id):
             show(recording: id)
-        case .voices:
-            selection.sidebar = .voices
-            if case .voice(let id)? = path.dropFirst().first { selection.voice = id }
-            router.path = []
-        case .voice(let id) where path.count == 1:
-            selection.sidebar = .voices
+        case .person(let id):
+            // People shows the person page in its right pane (tranche 2.13).
             selection.voice = id
-            router.path = []
+            MacHomeState.shared.show(.people)
+        case .manageSpaces:
+            if case .space(let id)? = path.last { spacesSheet = .space(id) } else { spacesSheet = .manage }
+        case .space(let id):
+            spacesSheet = .space(id)
         case .settingsPage(let page):
-            // "Speaker settings" and the other shared links that name a page land on its tab.
-            router.path = []
-            navigator.tab = MacSettingsTab(page)
+            // "Speaker settings" and the other shared links that name a page land on its pane.
+            navigator.show(page)
             openSettings()
         case .sharePerson(let id):
-            router.path = []
             navigator.tab = .sharing
             navigator.sharePerson = id
             openSettings()
-        case .sharedWithMe:
-            router.path = []
-            showShared(copyKey: nil)
         case .sharedRecording(let key):
-            router.path = []
             showShared(copyKey: key)
         case .settings, .modelSettings, .language, .attributions:
-            router.path = []
             if first == .modelSettings || first == .language { navigator.tab = .recording }
             if first == .attributions { navigator.tab = .about }
             openSettings()
-        default:
-            break
         }
     }
 
+    /// One of the user's own recordings, on Recordings with its transcript in the pane.
     private func show(recording id: UUID) {
         selection.showLibraryRecording(id)
+        MacHomeState.shared.show(.recordings)
         router.path = []
     }
 
-    /// "Shared with Me": a copy's sender with that copy selected (and marked seen), or with no copy the first sender
-    /// (by name); All Recordings when there is no such sender.
+    /// A shared copy: that copy selected (and marked seen), or with no copy the first sender (by name).
     private func showShared(copyKey: String?) {
         Self.showShared(copyKey: copyKey, ownerKey: nil, selection: selection, env: env)
     }
 
+    /// The copies shared with this account, on Recordings at All (shared copies show only there): a copy selected in
+    /// the timeline (its sender and it, marked seen), else a sender with nothing selected yet and the timeline at
+    /// Whose → Shared with me (an accepted share, People's "Shared With You", the `shared` route; product pick of
+    /// 2026-12-16); the user's own recordings when there is no such sender. The search is cleared, since a person, tag
+    /// or When choice would hide the copies.
     static func showShared(copyKey: String?, ownerKey: String?, selection: MacSelection, env: AppEnvironment) {
+        let home = MacHomeState.shared
+        home.show(.recordings)
         guard let shared = env.sharedWithMe else { selection.sidebar = .all; return }
+        env.settings.selectedSpaceID = nil
+        home.clearSearch()
+        if copyKey == nil { home.query.add(.whose(.sharedWithMe)) }
         let sections = shared.sections()
         if let copyKey, let copy = shared.copy(key: copyKey) {
             selection.sidebar = .sharedFrom(copy.ownerKey)
@@ -478,13 +337,7 @@ struct MacRootView: View {
         }
     }
 
-    // MARK: Record dock
-
-    /// The record control: records with this Mac's current source.
-    private func record() { starter.start(origin: .recordControl) }
-
-    /// Chooses a source from the record control's menu: remembered as this Mac's setting, then recorded with.
-    private func pick(_ source: CaptureSources) { starter.record(from: source, origin: .recordControl) }
+    // MARK: Import
 
     private func runImport(_ urls: [URL]) async {
         var lastID: UUID?
@@ -496,36 +349,6 @@ struct MacRootView: View {
             }
         }
         if let lastID { show(recording: lastID) }
-    }
-}
-
-/// The empty detail column: "Select a recording" (or "Select a voice") only while there is one to select; with an
-/// empty library (or no saved voice) it is plain ground, so the list's own "No recordings yet" is the only message.
-private struct EmptyDetailText: View {
-    let voices: Bool
-    @Query(Self.oneRecording) private var recordings: [Recording]
-    @Query(Self.oneVoice) private var profiles: [VoiceProfile]
-
-    private static var oneRecording: FetchDescriptor<Recording> {
-        var d = FetchDescriptor<Recording>()
-        d.fetchLimit = 1
-        return d
-    }
-
-    private static var oneVoice: FetchDescriptor<VoiceProfile> {
-        var d = FetchDescriptor<VoiceProfile>()
-        d.fetchLimit = 1
-        return d
-    }
-
-    var body: some View {
-        if voices ? !profiles.isEmpty : !recordings.isEmpty {
-            Text(voices ? "Select a voice" : "Select a recording")
-                .font(DS.Typo.listTitle)
-                .foregroundStyle(DS.Colour.secondary)
-        } else {
-            Color.clear
-        }
     }
 }
 

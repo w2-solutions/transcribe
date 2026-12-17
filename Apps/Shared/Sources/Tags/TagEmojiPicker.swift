@@ -27,12 +27,17 @@ struct TagEmojiPicker: View {
     @State private var rejected = false
     @FocusState private var fieldFocused: Bool
 
+    @Environment(\.tagIconStyle) private var tagIconStyle
+
     #if os(macOS)
     private static let cell: CGFloat = 32
     private static let glyph: CGFloat = 20
+    /// A symbol at the emoji's size reads heavier than the emoji (Tag icons: Symbols).
+    private static let symbolGlyph: CGFloat = 16
     #else
     private static let cell: CGFloat = 44
     private static let glyph: CGFloat = 26
+    private static let symbolGlyph: CGFloat = 21
     #endif
 
     /// Each suggested emoji with its position across all groups (the identifier's index).
@@ -90,6 +95,11 @@ struct TagEmojiPicker: View {
         .frame(width: 312, height: 340)
         #endif
         .animation(.easeOut(duration: 0.15), value: rejected)
+        #if os(macOS)
+        // Focus in the page, so Esc reaches its own exit command (back to the tags) and not the sheet under it,
+        // which closed Manage Tags altogether (G4).
+        .task { fieldFocused = true }
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Tags.emojiPicker)
     }
@@ -116,7 +126,7 @@ struct TagEmojiPicker: View {
             choose(nil)
         } label: {
             HStack(spacing: 4) {
-                if let preview = defaultPreview { Text(preview) }
+                if let preview = defaultPreview { TagGlyph(preview) }
                 Text(TagCopy.emojiDefault)
             }
             .font(DS.Typo.listBody)
@@ -140,8 +150,9 @@ struct TagEmojiPicker: View {
         return Button {
             choose(candidate)
         } label: {
-            Text(candidate)
-                .font(.system(size: Self.glyph))
+            TagGlyph(candidate)
+                .font(.system(size: tagIconStyle == .symbols ? Self.symbolGlyph : Self.glyph))
+                .foregroundStyle(DS.Colour.ink)
                 .frame(width: Self.cell, height: Self.cell)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? DS.Colour.accentFill : Color.clear))

@@ -25,12 +25,12 @@ public final class AppSettings {
         static let language = "settings.language"            // "auto" or ISO 639-1 code
         static let removeFillers = "settings.removeFillers"
         static let appearance = "settings.appearance"
+        static let tagIcons = "settings.tagIcons"
         static let autoCopy = "settings.autoCopy"
         static let syncEnabled = "settings.syncEnabled"
         static let recordingSource = "settings.recordingSource"   // CaptureSources raw value (Mac only)
         static let macAudioExplained = "settings.macAudioExplained"
         static let macAudioFallbackSeen = "settings.macAudioFallbackSeen"
-        static let libraryGroupByTag = "settings.libraryGroupByTag"
         static let unnamedVoicesExpanded = "voices.unnamedExpanded"
         static let syncCloudEnvironment = "sync.cloudEnvironment"
         static let syncAudio = "settings.syncAudio"
@@ -51,6 +51,15 @@ public final class AppSettings {
         static let modelListMigrated = "settings.modelListMigrated"
         static let pinFirstWhenFound = "settings.pinFirstWhenFound"
         static let pinFirstUntil = "settings.pinFirstUntil"
+        // The redesign of 2026-12-16 (`redesign-skeleton.md`): per device, never synced. (`debug.useNewHome`, the Debug
+        // "Use new home" switch, went at the swap, 2026-12-16; a value left in defaults is never read.)
+        static let selectedSpaceID = "home.selectedSpaceID"
+        static let timelineGrouping = "home.timelineGrouping"
+        static let spaceExplainerSeen = "spaces.explainerSeen"
+        static let discardHintSeen = "people.discardHintSeen"
+        static let claudeReadsNoSpace = "settings.claudeReadsNoSpace"
+        static let macSettingsPane = "settings.macSettingsPane"
+        static let peopleUnnamedCollapsed = "people.unnamedCollapsed"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -75,6 +84,9 @@ public final class AppSettings {
     public var language: LanguageHint { didSet { defaults.set(Self.encode(language), forKey: Key.language) } }           // default .automatic
     public var removeFillers: Bool { didSet { defaults.set(removeFillers, forKey: Key.removeFillers) } }               // default false
     public var appearance: AppearanceSetting { didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) } }  // default .system
+    /// "Tag icons" (Settings → General): tags drawn with their emoji, or with SF Symbols (`TagSymbol`). Per device,
+    /// never synced; drawing only, so the emoji stays in the tag's name. Default `.emoji`.
+    public var tagIconStyle: TagIconStyle { didSet { defaults.set(tagIconStyle.rawValue, forKey: Key.tagIcons) } }
     /// "Copy when a recording finishes". Only auto copy reads it: the Copy button, ⇧⌘C, the row menu, Share and Export
     /// always include speakers and times. The key is written only when the user picks, so a device that never chose
     /// reads the default (`defaultAutoCopy`, with speakers and times since the redesign; it was text only before).
@@ -100,9 +112,6 @@ public final class AppSettings {
     /// The sidebar notice "Mac audio needs a one-time OK": a background start fell back to the microphone, the
     /// explainer is still unanswered, and the chosen source still includes Mac audio.
     public var macAudioNeedsOK: Bool { macAudioFallbackSeen && !macAudioExplained && recordingSource.includesSystemAudio }
-    /// The Library lists recordings in sections by tag (under All only). Per device, never synced. Which sections are
-    /// collapsed is `CollapsedTagSections`.
-    public var libraryGroupByTag: Bool { didSet { defaults.set(libraryGroupByTag, forKey: Key.libraryGroupByTag) } }  // default false
     /// Voices: the "Unnamed voices" group is expanded. Per device, never synced.
     public var unnamedVoicesExpanded: Bool {
         didSet { defaults.set(unnamedVoicesExpanded, forKey: Key.unnamedVoicesExpanded) }
@@ -158,6 +167,36 @@ public final class AppSettings {
     public var pinFirstUntil: Date? {
         get { defaults.object(forKey: fakeKeyPrefix + Key.pinFirstUntil) as? Date }
         set { defaults.set(newValue, forKey: fakeKeyPrefix + Key.pinFirstUntil) }
+    }
+
+    // MARK: The redesign of 2026-12-16 (`redesign-skeleton.md`; per device, never synced)
+
+    /// The space chosen in the space switcher, shared by Recordings, People and Search; nil = All (`spaces.md`). A
+    /// space deleted here or on another device reads as All where it is used.
+    public var selectedSpaceID: UUID? {
+        didSet { defaults.set(selectedSpaceID?.uuidString, forKey: Key.selectedSpaceID) }
+    }
+    /// How the home timeline is grouped (Day, Week, Month or Year; decision 7, `home-timeline.md`). Default `.day`.
+    public var timelineGrouping: TimelineGrouping {
+        didSet { defaults.set(timelineGrouping.rawValue, forKey: Key.timelineGrouping) }
+    }
+    /// A space's page has been opened once, so its explainer paragraph no longer shows (`spaces.md`). Default false.
+    public var spaceExplainerSeen: Bool { didSet { defaults.set(spaceExplainerSeen, forKey: Key.spaceExplainerSeen) } }
+    /// The user has discarded a voice once, so People's discard footnote no longer shows (`people.md`). Default false.
+    public var discardHintSeen: Bool { didSet { defaults.set(discardHintSeen, forKey: Key.discardHintSeen) } }
+    /// "Let Claude read recordings in no space" (Mac, Settings → Claude; `spaces.md`). Per Mac, never synced.
+    public var claudeReadsNoSpace: Bool {
+        didSet { defaults.set(claudeReadsNoSpace, forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) }
+    }
+    public static let defaultClaudeReadsNoSpace = true
+    /// People's "Unnamed voices" section is collapsed (`people.md`, tranche 2.4). Default false (open).
+    public var peopleUnnamedCollapsed: Bool {
+        didSet { defaults.set(peopleUnnamedCollapsed, forKey: Key.peopleUnnamedCollapsed) }
+    }
+    /// The Mac Settings pane shown last (`MacSettingsPane.rawValue`; read through `SettingsPanes.restored(_:)`). Per
+    /// Mac, never synced; nil = Overview.
+    public var macSettingsPane: String? {
+        didSet { defaults.set(macSettingsPane, forKey: fakeKeyPrefix + Key.macSettingsPane) }
     }
 
     /// The kept answer for a server app kind (D23): `ask` when there is none, or one this build does not know.
@@ -250,13 +289,13 @@ public final class AppSettings {
         language = Self.decode(defaults.string(forKey: Key.language))
         removeFillers = defaults.object(forKey: Key.removeFillers) as? Bool ?? false
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceSetting.init(rawValue:)) ?? .system
+        tagIconStyle = defaults.string(forKey: Key.tagIcons).flatMap(TagIconStyle.init(rawValue:)) ?? .emoji
         autoCopy = defaults.string(forKey: Key.autoCopy).flatMap(CopyFormat.init(rawValue:)) ?? Self.defaultAutoCopy
         syncEnabled = defaults.object(forKey: Key.syncEnabled) as? Bool ?? false
         recordingSource = defaults.string(forKey: Key.recordingSource).flatMap(CaptureSources.init(rawValue:))
             ?? Self.defaultRecordingSource
         macAudioExplained = defaults.object(forKey: Key.macAudioExplained) as? Bool ?? false
         macAudioFallbackSeen = defaults.object(forKey: Key.macAudioFallbackSeen) as? Bool ?? false
-        libraryGroupByTag = defaults.object(forKey: Key.libraryGroupByTag) as? Bool ?? false
         unnamedVoicesExpanded = defaults.object(forKey: Key.unnamedVoicesExpanded) as? Bool ?? false
         syncAudio = defaults.object(forKey: Key.syncAudio) as? Bool ?? syncAudioDefault
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
@@ -265,6 +304,14 @@ public final class AppSettings {
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
         serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]
+        selectedSpaceID = defaults.string(forKey: Key.selectedSpaceID).flatMap(UUID.init(uuidString:))
+        timelineGrouping = defaults.string(forKey: Key.timelineGrouping).flatMap(TimelineGrouping.init(rawValue:)) ?? .day
+        spaceExplainerSeen = defaults.object(forKey: Key.spaceExplainerSeen) as? Bool ?? false
+        discardHintSeen = defaults.object(forKey: Key.discardHintSeen) as? Bool ?? false
+        claudeReadsNoSpace = defaults.object(forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) as? Bool
+            ?? Self.defaultClaudeReadsNoSpace
+        macSettingsPane = defaults.string(forKey: fakeKeyPrefix + Key.macSettingsPane)
+        peopleUnnamedCollapsed = defaults.object(forKey: Key.peopleUnnamedCollapsed) as? Bool ?? false
     }
 
     /// What a new recording captures here: the chosen source when this engine can record Mac audio, else the

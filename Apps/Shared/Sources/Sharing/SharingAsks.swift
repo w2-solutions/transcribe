@@ -69,12 +69,6 @@ struct UntagQuestion: Identifiable, Equatable {
     }
 }
 
-extension EnvironmentValues {
-    /// Where a row's untag question goes: the list sets it and shows the question beside its own alerts, not from
-    /// inside a row. Without it the row asks itself.
-    @Entry var untagAsker: (@MainActor (UntagQuestion) -> Void)? = nil
-}
-
 extension View {
     /// The untag question while `question` is set; Remove Tag runs `onRemove`. An alert, or with `dialog` a
     /// confirmation dialog: the transcript asks with a dialog, as its Delete does.

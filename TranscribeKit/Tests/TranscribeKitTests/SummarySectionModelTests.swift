@@ -51,15 +51,15 @@ import TranscribeCore
     @Test func tooShortNewerUnreadable() {
         #expect(Self.line(.tooShort) == .init(text: "Too short to summarise.", slug: "tooShort"))
         #expect(Self.line(.newer) == .init(text: "Update Transcribe to read this summary.", slug: "newer"))
-        #expect(Self.line(.unreadable) == .init(text: "This summary can't be read.", slug: "unreadable"))
+        #expect(Self.line(.unreadable) == .init(text: "This summary can’t be read.", slug: "unreadable"))
     }
 
     @Test func readyShowsTheSummary() throws {
         let s = Self.summary()
         let m = try #require(Self.make(.ready(s, update: nil)))
         #expect(m.summary == s && m.slug == "ready" && m.status == nil)
-        #expect(m.madeOn == "Made by Apple's model on your Mac.")
-        #expect(m.provenance == "Apple's model · your Mac")
+        #expect(m.madeOn == "Made by Apple’s model on your Mac.")
+        #expect(m.provenance == "Apple’s model · your Mac")
         #expect(!m.showsPartialNote && !m.canExpand && m.retryRow == nil)
     }
 
@@ -78,11 +78,11 @@ import TranscribeCore
     @Test func declinedOffersTryAgainOnlyWhenItCan() {
         let refused = RecordingSummary.declined(.refused, method: .structured, by: Self.summary().by)
         #expect(Self.line(.declined(refused, canRetry: true))
-                == .init(text: "The model wouldn't summarise this conversation.", slug: "declined", action: .tryAgain))
+                == .init(text: "The model wouldn’t summarise this conversation.", slug: "declined", action: .tryAgain))
         #expect(Self.line(.declined(refused, canRetry: false))
-                == .init(text: "The model wouldn't summarise this conversation.", slug: "declined"))
+                == .init(text: "The model wouldn’t summarise this conversation.", slug: "declined"))
         let language = RecordingSummary.declined(.language, method: .structured, by: Self.summary().by)
-        #expect(Self.line(.declined(language, canRetry: false))?.text == "Summaries aren't available in this recording's language.")
+        #expect(Self.line(.declined(language, canRetry: false))?.text == "Summaries aren’t available in this recording’s language.")
     }
 
     /// Final review: Try Again on a declined summary shows progress and offers neither Try Again nor Summarise Again
@@ -115,9 +115,9 @@ import TranscribeCore
 
     @Test func failedOffersTryAgainOnlyWhenItCan() {
         #expect(Self.line(.failed(.model, canRetry: true))
-                == .init(text: "Couldn't make a summary.", slug: "failed.model", action: .tryAgain))
+                == .init(text: "Couldn’t make a summary.", slug: "failed.model", action: .tryAgain))
         #expect(Self.line(.failed(.unknown, canRetry: false))
-                == .init(text: "Couldn't make a summary.", slug: "failed.unknown"))
+                == .init(text: "Couldn’t make a summary.", slug: "failed.unknown"))
         #expect(SummarySectionModel.Action.tryAgain.title(SummaryCopy(platform: .iPhone)) == "Try again")
         #expect(SummarySectionModel.Action.tryAgain.title(SummaryCopy(platform: .mac)) == "Try Again")
         #expect(SummarySectionModel.Action.summarise.title(SummaryCopy(platform: .mac)) == "Summarise")
@@ -130,7 +130,7 @@ import TranscribeCore
         #expect(Self.line(.notHere(.appleIntelligenceOff), copy: Self.mac)?.text
                 == "Turn on Apple Intelligence in System Settings to make summaries on this Mac.")
         #expect(Self.line(.notHere(.modelNotReady))
-                == .init(text: "Apple Intelligence is still getting ready on this iPhone. Summaries start when it's done.",
+                == .init(text: "Apple Intelligence is still getting ready on this iPhone. Summaries start when it’s done.",
                          slug: "noModel.modelNotReady"))
     }
 
@@ -163,12 +163,12 @@ import TranscribeCore
     }
 
     @Test func waitingWithAndWithoutALastActiveTime() {
-        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple's model")))
-                == .init(text: "Apple's model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.",
+        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: 2 * 3600), model: "Apple’s model")))
+                == .init(text: "Apple’s model on your Mac will make this summary when Transcribe is open there; last active 2 hours ago.",
                          slug: "waiting"))
         // The other device's clock runs ahead of this one's: no "last active".
-        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: -60), model: "Apple's model")))
-                == .init(text: "Apple's model on your Mac will make this summary when Transcribe is open there.", slug: "waiting"))
+        #expect(Self.line(.elsewhere(.notOpen(Self.info(.mac, ago: -60), model: "Apple’s model")))
+                == .init(text: "Apple’s model on your Mac will make this summary when Transcribe is open there.", slug: "waiting"))
     }
 
     @Test func nounsForIPhoneIPadAndMac() {
@@ -180,16 +180,16 @@ import TranscribeCore
             // The other device is "your other {device}" when it is of this kind.
             for other in DevicePlatform.allCases {
                 let name = other == platform ? "your other \(other.noun)" : "your \(other.noun)"
-                #expect(Self.line(.elsewhere(.elsewhere(Self.info(other, ago: 60), model: "Apple's model", until: Self.now)),
+                #expect(Self.line(.elsewhere(.elsewhere(Self.info(other, ago: 60), model: "Apple’s model", until: Self.now)),
                                   copy: copy)?.text
-                        == "Apple's model on \(name) will make this summary soon.")
+                        == "Apple’s model on \(name) will make this summary soon.")
             }
         }
     }
 
     /// This device's switch is off but another device is making it: the resolved status is the wait, never "off".
     @Test func offButAnotherDeviceWillMakeItShowsTheWait() {
-        let wait = SummaryWait.elsewhere(Self.info(.mac, ago: 60), model: "Apple's model", until: Self.now)
+        let wait = SummaryWait.elsewhere(Self.info(.mac, ago: 60), model: "Apple’s model", until: Self.now)
         let status = SummaryStatus.resolve(.init(here: .off, available: true, wait: wait))
         #expect(status == .elsewhere(wait))
         #expect(Self.line(status)?.slug == "making")
@@ -203,21 +203,21 @@ import TranscribeCore
     @Test func madeOnThisVersusYourOtherMac() throws {
         let mine = Self.summary(device: Self.me, channel: "mac")
         #expect(try #require(Self.make(.ready(mine, update: nil), copy: Self.mac)).madeOn
-                == "Made by Apple's model on this Mac.")
+                == "Made by Apple’s model on this Mac.")
         #expect(try #require(Self.make(.ready(mine, update: nil), copy: Self.mac)).provenance
-                == "Apple's model · this Mac")
+                == "Apple’s model · this Mac")
         let other = Self.summary(device: Self.macID, channel: "mac")
         #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.mac)).madeOn
-                == "Made by Apple's model on your other Mac.")
+                == "Made by Apple’s model on your other Mac.")
         #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.mac)).provenance
-                == "Apple's model · your other Mac")
+                == "Apple’s model · your other Mac")
         #expect(try #require(Self.make(.ready(other, update: nil), copy: Self.phone)).madeOn
-                == "Made by Apple's model on your Mac.")
+                == "Made by Apple’s model on your Mac.")
         let phoneMade = Self.summary(device: Self.macID, channel: "iphone")
         #expect(try #require(Self.make(.ready(phoneMade, update: nil), copy: Self.mac)).madeOn
-                == "Made by Apple's model on your iPhone.")
+                == "Made by Apple’s model on your iPhone.")
         #expect(try #require(Self.make(.ready(phoneMade, update: nil), copy: Self.mac)).provenance
-                == "Apple's model · your iPhone")
+                == "Apple’s model · your iPhone")
     }
 
     /// The redesign (2026-12-11): only a list makes a summary expand in the model; a long overview expands through
@@ -268,7 +268,7 @@ import TranscribeCore
         let decline = SummaryAskedDecline(reason: .refused, over: s.by)
         let m = try #require(Self.make(.ready(s, update: nil), askedDeclined: decline))
         #expect(m.summary == s && m.slug == "declined")
-        #expect(m.status == .init(text: "The model wouldn't summarise this conversation.", slug: "declined"))
+        #expect(m.status == .init(text: "The model wouldn’t summarise this conversation.", slug: "declined"))
         // A new run making it again wins.
         let updating = try #require(Self.make(.ready(s, update: .updating(.preparing)), askedDeclined: decline))
         #expect(updating.slug == "updating")

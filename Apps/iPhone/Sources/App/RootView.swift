@@ -6,38 +6,31 @@ import TranscribeKit
 struct RootView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var router = Router()
+
     var body: some View {
-        NavigationStack(path: $router.path) {
-            LibraryView()
-                .navigationDestination(for: Route.self) { route in
-                    switch route {
-                    case .transcript(let id): TranscriptView(recordingID: id)
-                    case .voices: VoicesView()
-                    case .voice(let id): VoiceDetailView(profileID: id)
-                    case .settings: SettingsView()
-                    case .settingsPage(let page): SettingsPageView(page: page)
-                    case .modelSettings: ModelSettingsView()
-                    case .language: LanguagePickerView()
-                    case .attributions: AttributionsView()
-                    case .sharePerson(let id): SharePersonDetailView(personID: id)
-                    case .sharedWithMe: SharedWithMeView()
-                    case .sharedRecording(let key): SharedTranscriptView(copyKey: key)
-                    }
-                }
-        }
+        // The redesign's tab bar, the only root since the swap (2026-12-16; `redesign-skeleton.md`).
+        TabShell()
         .presentRecording(isPresented: $router.isRecordingPresented) { RecordingView() }
         .sheet(item: $router.sheet) { sheet in
             switch sheet { case .nameSpeaker(let ctx): NameSpeakerSheet(context: ctx).id(ctx.id) }
         }
+        // Outside the sheet, so the Undo toast outlives the Name sheet's close (`people.md`, tranche 2.5).
+        .discardUndoHost(bottomInset: 88)
         .modifier(AutoCopyObserver())
         .modifier(GoneModelObserver())
         .syncPrompts()
-        // After an accept (an invitation or a pasted link): Shared with me, where that sender's recordings are, once a
-        // sender is here. With none yet (the fetch after the accept failed, or iCloud does not list the zone yet) the
-        // Library stays, and its entry row comes when the sender does, as the Mac falls back to All Recordings.
+        // After an accept (an invitation or a pasted link): Recordings at All with Show → Shared with me, where that
+        // sender's recordings are, once a sender is here. With none yet (the fetch after the accept failed, or iCloud
+        // does not list the zone yet) the screen stays, and the copies join the timeline when the sender does.
         .sharingPrompts(onAccepted: { _ in
-            if env.sharedWithMe?.hasSenders == true { router.path = [.sharedWithMe] }
+            if env.sharedWithMe?.hasSenders == true { router.showSharedWithMe() }
         })
+        // A w2solutions.ai invite link (a universal link) opens Accept. `ShareSceneDelegate` gets it too; the inbox
+        // takes one tap once (contact-sharing.md "Release 2: the link, the invite page and accepting").
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            if let url = activity.webpageURL { _ = ShareInviteInbox.shared.receive(link: url) }
+        }
+        .onOpenURL { url in _ = ShareInviteInbox.shared.receive(link: url) }
         // A system end while the recording screen is minimised: the recorder has already stopped and saved.
         // With the screen showing, RecordingView presents this alert instead.
         .alert(env.recorder.systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",
@@ -58,6 +51,7 @@ struct RootView: View {
         .overlay(alignment: .topLeading) { if env.config.uiTesting { PlaybackStateProbe() } }
         #endif
         .preferredColorScheme(env.settings.appearance == .light ? .light : env.settings.appearance == .dark ? .dark : nil)
+        .environment(\.tagIconStyle, env.settings.tagIconStyle)
         .tint(DS.Colour.accent)
         .environment(router)
         .task {
@@ -69,6 +63,27 @@ struct RootView: View {
                     LaunchRouting.apply(await LaunchRouting.resolve(route, env: env), router: router, env: env)
                 }
             }
+        }
+    }
+}
+
+/// Where each `Route` goes on the iPhone, for each of the tab bar's stacks (`TabShell`).
+struct PhoneRouteDestination: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .transcript(let id): TranscriptView(recordingID: id)
+        case .settings: SettingsRootView()
+        case .settingsPage(let page): SettingsRedesignPageView(page: page)
+        case .modelSettings: ModelSettingsView()
+        case .language: LanguagePickerView()
+        case .attributions: AttributionsView()
+        case .sharePerson(let id): SharePersonDetailView(personID: id)
+        case .sharedRecording(let key): SharedTranscriptView(copyKey: key)
+        case .person(let id): PersonView(profileID: id)
+        case .space(let id): SpaceDetailView(spaceID: id)
+        case .manageSpaces: ManageSpacesView()
         }
     }
 }

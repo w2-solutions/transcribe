@@ -14,6 +14,13 @@ import TranscribeKit
 /// lines, its last line fading when it is cut, and under it Show more saying what it hides ("3 key points · 1 decision
 /// · 2 action items"); tapping the overview expands it too. A summary with nothing to expand shows whole with no
 /// control. Without a summary the card holds one quiet status line and at most one button (Try again, Summarise).
+///
+/// Drawn to the redesign of 2026-12-16 (boards T-iPhone-Transcript, T-Mac-Transcript; `transcript-redesign.md`
+/// "Header"): the iPhone's white card (radius 20, soft shadow), the Mac's soft grey one (radius 14); a quiet "Summary"
+/// heading with a chevron that turns when open (the heading row toggles too); sentence-case list headings; an action
+/// item's owner in their person's colour (`SummaryOwnerColours`); Show more / Show less as a link-styled control.
+/// Collapsed when it opens, except on the Mac under the new home with a wide card (`SummaryCardLayout`), decided once
+/// at the first width it is drawn at.
 struct SummarySection: View {
     let recording: Recording
     /// Opens the chat (iPhone only, and only while chat is available). Nil: no button.
@@ -22,6 +29,10 @@ struct SummarySection: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Not remembered: the transcript view is made again for every recording (and every opening).
     @State private var expanded = false
+    /// Set once the card opened expanded by itself or the user toggled it; after that the width never changes it.
+    /// (G4: a decision at the first measured width left a wide Mac card collapsed, since the pane is first laid out
+    /// narrower than the window it ends up in.)
+    @State private var startDecided = false
     /// The overview's height whole and at three lines, measured at the width it is drawn at (nil until measured).
     @State private var wholeHeight: CGFloat?
     @State private var cutHeight: CGFloat?
@@ -36,6 +47,7 @@ struct SummarySection: View {
                                                 lastPin: jobs.lastPinned[recording.id]) {
             content(model, menu: jobs.modelMenu(status: status))
                 .summaryCard()
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { decideStart(cardWidth: $0) }
                 .macStateProbe(AX.Transcript.Summary.state, value: model.slug)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(SummaryCopy.sectionTitle)
@@ -50,15 +62,22 @@ struct SummarySection: View {
 
     // MARK: Layout
 
+    /// What the card shows of a summary, worked out once per draw: whether the overview is cut, whether the card can
+    /// open, whether it is open, whether the lists show, and whether the overview is held to three lines.
+    private struct BodyLayout {
+        let cut: Bool
+        let expandable: Bool
+        let isExpanded: Bool
+        let whole: Bool
+        let limited: Bool
+    }
+
     private func content(_ model: SummarySectionModel, menu: SummaryModelMenu) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SummaryCardHeader(title: SummaryCopy.sectionTitle) {
-                if let status = model.status, status.inHeader {
-                    headerStatus(status)
-                }
-            }
-            if let summary = model.summary {
-                summaryBody(summary, model: model, menu: menu)
+        let layout = model.summary.map { _ in bodyLayout(model) }
+        return VStack(alignment: .leading, spacing: 12) {
+            header(model, layout: layout)
+            if let summary = model.summary, let layout {
+                summaryBody(summary, model: model, menu: menu, layout: layout)
             } else if let status = model.status {
                 statusBlock(status, retryRow: model.retryRow)
                 if let onChat {
@@ -69,33 +88,102 @@ struct SummarySection: View {
         }
     }
 
+    /// The heading row: "Summary", its status ("Updating…"), and while the card can open a chevron that turns when it
+    /// is open. A tap anywhere on the row opens or closes the card; the chevron is the row's accessible button.
+    @ViewBuilder
+    private func header(_ model: SummarySectionModel, layout: BodyLayout?) -> some View {
+        let canToggle = layout?.expandable ?? false
+        let row = SummaryCardHeader(title: SummaryCopy.sectionTitle) {
+            HStack(spacing: 6) {
+                if let status = model.status, status.inHeader {
+                    headerStatus(status)
+                }
+                if let layout, layout.expandable {
+                    headerChevron(expanded: layout.isExpanded, hint: model.hiddenPartsSpoken)
+                }
+            }
+        }
+        if canToggle {
+            row
+                .contentShape(Rectangle())
+                .onTapGesture { toggle() }
+        } else {
+            row
+        }
+    }
+
+    private func headerChevron(expanded isExpanded: Bool, hint: String?) -> some View {
+        Button(action: toggle) {
+            Image(systemName: "chevron.down")
+                .font(DS.Typo.caption.weight(.bold))
+                .foregroundStyle(DS.Colour.secondary)
+                .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                .frame(minWidth: 24, minHeight: 20)
+                .phoneHitHeight(drawn: 20)
+        }
+        .buttonStyle(.plain)
+        .help(isExpanded ? copy.showLess : copy.showMore)
+        .accessibilityLabel(SummaryCopy.sectionTitle)
+        .accessibilityValue(isExpanded ? SummaryCopy.expanded : SummaryCopy.collapsed)
+        .accessibilityHint(isExpanded ? "" : (hint ?? ""))
+        .accessibilityIdentifier(AX.Transcript.Summary.header)
+    }
+
+    /// The Mac opens a wide card expanded, as its board draws it: the first time the card is measured wide, before the
+    /// user's own toggle. A narrower window later never closes it, and the user's own toggle wins.
+    private func decideStart(cardWidth: CGFloat) {
+        guard !startDecided, cardWidth > 0 else { return }
+        #if os(macOS)
+        let isMac = true
+        #else
+        let isMac = false
+        #endif
+        if SummaryCardLayout.startsExpanded(isMac: isMac, newHome: true, cardWidth: Double(cardWidth)) {
+            startDecided = true
+            expanded = true
+        }
+    }
+
     /// Whether the overview is cut at three lines, once measured at its width (nil before).
     private var measuredCut: Bool? {
         guard let wholeHeight, let cutHeight else { return nil }
         return wholeHeight > cutHeight + 1
     }
 
-    @ViewBuilder
-    private func summaryBody(_ summary: RecordingSummary, model: SummarySectionModel, menu: SummaryModelMenu) -> some View {
+    private func bodyLayout(_ model: SummarySectionModel) -> BodyLayout {
         // Until the overview is measured it is drawn at three lines with no Show more (unless there are lists): an
         // overview that fits looks the same either way, and one that is cut never shows whole for a frame, so the text
         // itself never jumps; Show more and the fade appear once the measure says it is cut.
         let cut = measuredCut ?? false
         let expandable = model.canExpand || cut
         let isExpanded = expanded && expandable
-        let whole = model.showsWhole(expanded: isExpanded, overviewCut: cut)
-        let limited = !isExpanded && (measuredCut ?? true)
+        return BodyLayout(cut: cut, expandable: expandable, isExpanded: isExpanded,
+                          whole: model.showsWhole(expanded: isExpanded, overviewCut: cut),
+                          limited: !isExpanded && (measuredCut ?? true))
+    }
+
+    @ViewBuilder
+    private func summaryBody(_ summary: RecordingSummary, model: SummarySectionModel, menu: SummaryModelMenu,
+                             layout: BodyLayout) -> some View {
         let overview = summary.overview.trimmingCharacters(in: .whitespacesAndNewlines)
         if !overview.isEmpty {
-            overviewText(overview, limited: limited, fades: limited && cut, tapExpands: limited && expandable)
+            overviewText(overview, limited: layout.limited, fades: layout.limited && layout.cut,
+                         tapExpands: layout.limited && layout.expandable)
         }
-        if whole {
-            SummaryLists(summary: summary, ids: .transcript)
+        if layout.whole {
+            SummaryLists(summary: summary, ids: .transcript, ownerSlots: ownerSlots)
         }
-        if expandable {
-            disclosure(model, expanded: isExpanded)
+        if layout.expandable {
+            disclosure(model, expanded: layout.isExpanded)
         }
-        footer(model, menu: menu, whole: whole)
+        footer(model, menu: menu, whole: layout.whole)
+    }
+
+    /// Each named or auto-labelled speaker's colour slot by name, for the action items' owner chips.
+    private var ownerSlots: [String: Int] {
+        let slots = recording.displaySlots
+        let named = recording.sortedSpeakers.filter { $0.label == .named || $0.label == .autoLabelled }
+        return SummaryOwnerColours.table(named.map { (name: $0.displayName, slot: slots[$0.key] ?? $0.colourSlot) })
     }
 
     /// The lead paragraph. Limited: three lines, the last fading when the overview goes on, no text selection, and
@@ -129,12 +217,13 @@ struct SummarySection: View {
     }
 
     private func toggle() {
+        startDecided = true
         withAnimation(reduceMotion ? nil : .snappy) { expanded.toggle() }
     }
 
     /// Show more (with what it hides) under a collapsed summary; Show less at the end of an expanded one.
     private func disclosure(_ model: SummarySectionModel, expanded isExpanded: Bool) -> some View {
-        SummaryDisclosureButton(title: isExpanded ? copy.showLess : copy.showMore, expanded: isExpanded,
+        SummaryDisclosureLink(title: isExpanded ? copy.showLess : copy.showMore, expanded: isExpanded,
                                 hint: isExpanded ? nil : model.hiddenParts, action: toggle)
             .accessibilityValue(isExpanded ? SummaryCopy.expanded : SummaryCopy.collapsed)
             .accessibilityHint(isExpanded ? "" : (model.hiddenPartsSpoken ?? ""))
@@ -269,12 +358,42 @@ extension View {
         if let id { accessibilityIdentifier(id) } else { self }
     }
 
-    /// The Summary section's boundary: a soft plain card in the app's card language (`cardSurface`, the banners'
-    /// radius), never glass.
+    /// The Summary card's boundary (redesign of 2026-12-16): on the iPhone the plain white card (`surfaceCard`,
+    /// radius 20, the boards' soft shadow); on the Mac a soft grey card (radius 14) on the transcript pane. Never glass.
     func summaryCard() -> some View {
+        #if os(macOS)
         frame(maxWidth: .infinity, alignment: .leading)
-            .cardSurface(padding: EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16), radius: DS.Radius.banner)
+            .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SummaryStyle.macCardFill))
+        #else
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))
+            .surfaceCard(radius: DS.Radius.list)
+        #endif
     }
+}
+
+/// The Summary card's type and colours from the boards (iPhone T-iPhone-Transcript, Mac T-Mac-Transcript): the iPhone's
+/// text scales with Dynamic Type; the Mac's is fixed, as its other panes are.
+enum SummaryStyle {
+    #if os(macOS)
+    /// The overview and list items (14/21).
+    static let body = Font.system(size: 14)
+    static let lineSpacing: CGFloat = 4
+    /// A key point's details.
+    static let detail = Font.system(size: 13)
+    /// "Summary" and the list headings (12 semibold, secondary).
+    static let heading = Font.system(size: 12, weight: .semibold)
+    #else
+    /// The overview and list items (15/21).
+    static let body = DS.Typo.subheadline
+    static let lineSpacing: CGFloat = 3
+    static var detail: Font { DS.Typo.callout14 }
+    /// "Summary" and the list headings (13 semibold, secondary).
+    static let heading = DS.Typo.meta.weight(.semibold)
+    #endif
+    /// The Mac card: #F4F6F9 on the white pane; a lifted grey in dark mode.
+    static let macCardFill = Color.adaptive(light: Color(hex: 0xF4F6F9), dark: Color.white.opacity(0.06))
 }
 
 /// The card's header: a small symbol, the title, and on the trailing side what `trailing` gives (the status).
@@ -287,12 +406,12 @@ struct SummaryCardHeader<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: systemImage)
-                    .font(DS.Typo.meta.weight(.semibold))
+                    .font(SummaryStyle.heading)
                     .foregroundStyle(DS.Colour.secondary)
                     .accessibilityHidden(true)
                 Text(title)
-                    .font(DS.Typo.subheadline.weight(.semibold))
-                    .foregroundStyle(DS.Colour.ink)
+                    .font(SummaryStyle.heading)
+                    .foregroundStyle(DS.Colour.secondary)
                     .accessibilityAddTraits(.isHeader)
                     .staticTextOnMac()
             }
@@ -308,13 +427,13 @@ struct SummaryOverviewText: View {
     let text: String
     var lineLimit: Int?
     var fades: Bool
-    /// About one line of `cardBody` with its spacing.
-    @ScaledMetric(relativeTo: .callout) private var fadeHeight: CGFloat = 20
+    /// About one line of `SummaryStyle.body` with its spacing.
+    @ScaledMetric(relativeTo: .subheadline) private var fadeHeight: CGFloat = 20
 
     var body: some View {
         Text(text)
-            .font(DS.Typo.cardBody)
-            .lineSpacing(3)
+            .font(SummaryStyle.body)
+            .lineSpacing(SummaryStyle.lineSpacing)
             .foregroundStyle(DS.Colour.ink)
             .lineLimit(lineLimit)
             .fixedSize(horizontal: false, vertical: true)
@@ -384,6 +503,58 @@ struct SummaryDisclosureButton: View {
                 .font(DS.Typo.caption.weight(.bold))
                 .foregroundStyle(DS.Colour.secondary)
         }
+        .fixedSize()
+    }
+
+    private func hintText(_ hint: String) -> some View {
+        Text(hint)
+            .font(DS.Typo.meta)
+            .foregroundStyle(DS.Colour.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The transcript card's Show more / Show less (redesign of 2026-12-16): a link-styled control in the accent's text
+/// shade with its chevron, and beside it or under it what it hides, at the card's leading edge; 44 pt to touch on the
+/// iPhone. The shared transcript keeps `SummaryDisclosureButton` for its sender toggle.
+struct SummaryDisclosureLink: View {
+    let title: String
+    let expanded: Bool
+    var hint: String?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    titleRow
+                    if let hint {
+                        Text(verbatim: "·").foregroundStyle(DS.Colour.tertiary)
+                        hintText(hint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    titleRow
+                    if let hint { hintText(hint) }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .phoneHitHeight(drawn: 22)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+    }
+
+    private var titleRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(title)
+                .font(SummaryStyle.body.weight(.semibold))
+            Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                .font(DS.Typo.caption.weight(.bold))
+        }
+        .foregroundStyle(DS.Colour.accentText)
         .fixedSize()
     }
 
@@ -498,6 +669,8 @@ struct SummaryLists: View {
 
     let summary: RecordingSummary
     var ids: IDs = .none
+    /// An owner's colour slot by folded name (`SummaryOwnerColours.table`); an owner not in it is a neutral chip.
+    var ownerSlots: [String: Int] = [:]
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The groups that are open: "p<i>" for key point i, "a<i>" for action topic i.
@@ -573,7 +746,7 @@ struct SummaryLists: View {
         }
     }
 
-    private var bullet: Text { Text(verbatim: "•").font(DS.Typo.cardBody.weight(.bold)) }
+    private var bullet: Text { Text(verbatim: "•").font(SummaryStyle.body.weight(.bold)) }
 
     /// The action topics that have a task that is not blank, each with those tasks and the index of its first task in
     /// the whole list (so a task's id is the same grouped or not).
@@ -617,7 +790,7 @@ struct SummaryLists: View {
                         .foregroundStyle(DS.Colour.secondary)
                         .frame(width: 14, alignment: .center)
                     Text(title)
-                        .font(DS.Typo.cardBody.weight(.medium))
+                        .font(SummaryStyle.body.weight(.medium))
                         .lineSpacing(2)
                         .foregroundStyle(DS.Colour.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -660,12 +833,12 @@ struct SummaryLists: View {
             ForEach(Array(details.enumerated()), id: \.offset) { j, detail in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(verbatim: "–")
-                        .font(DS.Typo.subheadline)
+                        .font(SummaryStyle.detail)
                         .foregroundStyle(DS.Colour.tertiary)
                         .frame(width: 10, alignment: .leading)
                         .accessibilityHidden(true)
                     Text(detail)
-                        .font(DS.Typo.subheadline)
+                        .font(SummaryStyle.detail)
                         .lineSpacing(2)
                         .foregroundStyle(DS.Colour.ink.opacity(0.85))
                         .fixedSize(horizontal: false, vertical: true)
@@ -687,14 +860,14 @@ struct SummaryLists: View {
 
     private func group<Rows: View>(_ title: String, systemImage: String, @ViewBuilder rows: () -> Rows) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            // Sentence case since the redesign of 2026-12-16 (the boards' "Key points"), no longer uppercase.
             Label {
-                Text(title.uppercased())
-                    .tracking(0.4)
+                Text(title)
             } icon: {
                 Image(systemName: systemImage)
             }
             .labelStyle(SummaryGroupLabelStyle())
-            .font(DS.Typo.sectionHeader)
+            .font(SummaryStyle.heading)
             .foregroundStyle(DS.Colour.secondary)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
@@ -713,7 +886,7 @@ struct SummaryLists: View {
                 .frame(width: 14, alignment: .center)
                 .accessibilityHidden(true)
             text
-                .font(DS.Typo.cardBody)
+                .font(SummaryStyle.body)
                 .lineSpacing(2)
                 .foregroundStyle(DS.Colour.ink)
                 .fixedSize(horizontal: false, vertical: true)
@@ -743,14 +916,17 @@ struct SummaryLists: View {
         }
     }
 
+    /// The owner as a chip: in their person's tint and its text shade when they are a named speaker of the recording
+    /// (the Mac board's owner chip), else quiet and neutral.
     private func ownerChip(_ owner: String) -> some View {
-        Text(owner)
+        let colour = SummaryOwnerColours.slot(owner: owner, in: ownerSlots).map { SpeakerPalette.colour(slot: $0) }
+        return Text(owner)
             .font(DS.Typo.caption.weight(.semibold))
-            .foregroundStyle(DS.Colour.secondary)
+            .foregroundStyle(colour?.text ?? DS.Colour.secondary)
             .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Capsule(style: .continuous).fill(DS.Colour.neutralFill))
+            .background(Capsule(style: .continuous).fill(colour?.fill ?? DS.Colour.neutralFill))
             .fixedSize()
     }
 }

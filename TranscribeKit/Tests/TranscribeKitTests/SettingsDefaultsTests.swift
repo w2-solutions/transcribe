@@ -22,14 +22,13 @@ struct SettingsDefaultsTests {
         #expect(AppSettings.defaultRecordingSource == .both)
         #expect(s.autoCopy == .withSpeakers)
         #expect(AppSettings.defaultAutoCopy == .withSpeakers)
-        #expect(!s.libraryGroupByTag)
         #expect(!s.macAudioFallbackSeen)
         #expect(!s.unnamedVoicesExpanded)
         #expect(!s.macAudioExplained)
         #expect(AskDismissals(defaults: defaults).list.entries.isEmpty)
         // Reading the defaults writes nothing, so a later default change still reaches a user who never chose.
-        for key in ["settings.recordingSource", "settings.autoCopy", "settings.libraryGroupByTag",
-                    "settings.macAudioFallbackSeen", "voices.unnamedExpanded", "transcript.dismissedAsks"] {
+        for key in ["settings.recordingSource", "settings.autoCopy", "settings.macAudioFallbackSeen",
+                    "voices.unnamedExpanded", "transcript.dismissedAsks"] {
             #expect(defaults.object(forKey: key) == nil, "\(key)")
         }
     }
@@ -38,13 +37,12 @@ struct SettingsDefaultsTests {
         let defaults = Self.freshDefaults()
         defaults.set("microphone", forKey: "settings.recordingSource")
         defaults.set("textOnly", forKey: "settings.autoCopy")
-        defaults.set(true, forKey: "settings.libraryGroupByTag")
         defaults.set(true, forKey: "settings.macAudioFallbackSeen")
         defaults.set(true, forKey: "voices.unnamedExpanded")
         let s = AppSettings(defaults: defaults)
         #expect(s.recordingSource == .microphone, "a user who chose the microphone keeps it")
         #expect(s.autoCopy == .textOnly, "a stored auto copy choice is kept")
-        #expect(s.libraryGroupByTag && s.macAudioFallbackSeen && s.unnamedVoicesExpanded)
+        #expect(s.macAudioFallbackSeen && s.unnamedVoicesExpanded)
         defaults.set("off", forKey: "settings.autoCopy")
         #expect(AppSettings(defaults: defaults).autoCopy == .off)
     }
@@ -52,16 +50,28 @@ struct SettingsDefaultsTests {
     @Test func newSettingsAreWrittenUnderTheirKeys() {
         let defaults = Self.freshDefaults()
         let s = AppSettings(defaults: defaults)
-        s.libraryGroupByTag = true
         s.macAudioFallbackSeen = true
         s.unnamedVoicesExpanded = true
         s.autoCopy = .off
-        #expect(defaults.bool(forKey: "settings.libraryGroupByTag"))
         #expect(defaults.bool(forKey: "settings.macAudioFallbackSeen"))
         #expect(defaults.bool(forKey: "voices.unnamedExpanded"))
         #expect(defaults.string(forKey: "settings.autoCopy") == "off")
         let again = AppSettings(defaults: defaults)
-        #expect(again.libraryGroupByTag && again.macAudioFallbackSeen && again.unnamedVoicesExpanded && again.autoCopy == .off)
+        #expect(again.macAudioFallbackSeen && again.unnamedVoicesExpanded && again.autoCopy == .off)
+    }
+
+    /// Tag icons (Settings → General) start on emoji, write nothing until chosen, and keep a choice; a value this
+    /// build does not know reads as emoji.
+    @Test func tagIconsDefaultToEmojiAndKeepAChoice() {
+        let defaults = Self.freshDefaults()
+        let s = AppSettings(defaults: defaults)
+        #expect(s.tagIconStyle == .emoji)
+        #expect(defaults.object(forKey: "settings.tagIcons") == nil, "reading the default writes nothing")
+        s.tagIconStyle = .symbols
+        #expect(defaults.string(forKey: "settings.tagIcons") == "symbols")
+        #expect(AppSettings(defaults: defaults).tagIconStyle == .symbols)
+        defaults.set("stickers", forKey: "settings.tagIcons")
+        #expect(AppSettings(defaults: defaults).tagIconStyle == .emoji)
     }
 
     @Test func macAudioNeedsOKAfterAFallbackUntilExplained() {

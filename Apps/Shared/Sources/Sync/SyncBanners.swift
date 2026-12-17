@@ -159,66 +159,8 @@ struct SharedAudioBanner: View {
     }
 }
 
-/// "Audio now syncs with iCloud" (decision 24): shown once at the top of the Library to a device that already synced
-/// before this version, while it has audio to upload or download. Turn Off turns Sync audio off on this device; OK
-/// keeps it on. Compact (redesign §2.1, about 76 pt): the title, one or two lines of detail, and two small buttons,
-/// on a quiet fill rather than a card.
-struct AudioIntroCard: View {
-    let audio: AudioSync
-
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-
-    var body: some View {
-        let summary = audio.summary
-        let layout = dynamicTypeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
-        layout {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(SyncCopy.audioIntroTitle)
-                    .font(DS.Typo.listMeta.weight(.semibold))
-                    .foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                Text(SyncCopy.audioIntroBody(uploads: summary.uploadsLeft, bytes: summary.uploadBytesLeft, platform: .current))
-                    .font(DS.Typo.listMeta)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            HStack(spacing: 6) {
-                smallButton(SyncCopy.audioIntroTurnOff, prominent: false) { audio.dismissIntro(turnOff: true) }
-                    .accessibilityLabel("Turn off Sync audio")
-                    .accessibilityIdentifier(AX.Sync.audioIntroTurnOff)
-                smallButton(SyncCopy.audioIntroOK, prominent: true) { audio.dismissIntro(turnOff: false) }
-                    .accessibilityIdentifier(AX.Sync.audioIntroOK)
-            }
-            .fixedSize()
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(DS.Colour.neutralFill))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(SyncCopy.audioIntroTitle)
-        .accessibilityIdentifier(AX.Sync.audioIntro)
-    }
-
-    private func smallButton(_ title: String, prominent: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(DS.Typo.callout14.weight(.semibold))
-                .foregroundStyle(prominent ? DS.Colour.onInk : DS.Colour.ink)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 30)
-                .background(Capsule(style: .continuous).fill(prominent ? DS.Colour.ink : DS.Colour.neutralFill))
-                .contentShape(Capsule())
-                .frame(minHeight: DS.Space.hit)
-        }
-        .buttonStyle(.plain)
-    }
-}
+// "Audio now syncs with iCloud" (decision 24) is a notice on the Now card (`NowCardContent`) since the swap
+// (2026-12-16), which removed the old Library's `AudioIntroCard`.
 
 /// "Karan appears twice. Merge?" (D13): two saved voices share a name after sync. Never merged automatically; Merge
 /// opens the existing merge sheet for the newer one.

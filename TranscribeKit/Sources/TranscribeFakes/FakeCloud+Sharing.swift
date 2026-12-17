@@ -21,6 +21,8 @@ extension FakeCloud {
         // Record-level audio shares (`FakeCloud+AudioShares.swift`).
         case ensureAudioShare, setAudioParticipants, deleteAudioShare, fetchAudioShares, acceptAudioShare
         case leaveAudioShares
+        // Inviting a contact by address (`FakeCloud+Invites.swift`).
+        case lookUpAppleAccount, inviteParticipant
     }
 
     /// One participant of a fake share (the owner is implied).
@@ -412,7 +414,10 @@ extension FakeCloud {
         try shareGate(.invitation)
         for (owner, zones) in sharing.zones {
             for (name, zone) in zones where zone.share?.url == url {
-                return ShareInvitation(ownerName: nil, url: url, zone: SharedZoneID(zoneName: name, ownerName: owner),
+                // As CloudKit's metadata names the owner: here the sender name the zone's `info` carries.
+                var ownerName: String?
+                if case .string(let sender)? = zone.records["info"]?.fields[ShareKey.senderName] { ownerName = sender }
+                return ShareInvitation(ownerName: ownerName, url: url, zone: SharedZoneID(zoneName: name, ownerName: owner),
                                        isOwnShare: owner == account, platformHandle: nil, fakeOwnerAccount: owner)
             }
         }
@@ -615,6 +620,8 @@ struct FakeSharingState {
     var subscriptions: [String: Int] = [:]
     var missingOnce: Set<SharedZoneID> = []
     var hiddenListings: [SharedZoneID: Int] = [:]
+    /// Apple Accounts found by address (`InviteAddress.lookupValue` → account), for invites (`FakeCloud+Invites.swift`).
+    var appleAccounts: [String: String] = [:]
 }
 
 /// One account's shared-database feed: each zone's last change (or deletion) by sequence.

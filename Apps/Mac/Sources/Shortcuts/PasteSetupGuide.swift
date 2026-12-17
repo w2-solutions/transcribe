@@ -5,7 +5,7 @@ import TranscribeKit
 /// Settings → Shortcuts' guided setup for pasting, shown under the Accessibility row while pasting is not allowed:
 /// three numbered steps (open the pane, turn Transcribe on, come back), a live status line, and Relaunch Transcribe
 /// once the user has come back and macOS still says no (`PasteSetup` has the rules). Once allowed it gives way to a
-/// one-line "Pasting is on. Try it…".
+/// one-line "Pasting is on. Try it…". It is a row of the Shortcuts pane's Permissions `ListCard`, which insets it.
 struct PasteSetupGuide: View {
     @Environment(ShortcutPermissions.self) private var permissions
     @Environment(ShortcutSettings.self) private var settings
@@ -21,8 +21,8 @@ struct PasteSetupGuide: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier(AX.Shortcuts.pasteDone)
             } else {
-                Text(PasteSetupCopy.title).font(DS.Typo.rowTitle).foregroundStyle(DS.Colour.ink)
-                Text(PasteSetupCopy.intro).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                Text(PasteSetupCopy.title).modifier(SettingsListTitleFont()).foregroundStyle(DS.Colour.ink)
+                Text(PasteSetupCopy.intro).modifier(SettingsListSubtitleFont()).foregroundStyle(DS.Colour.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 step(1, PasteSetupCopy.step1) {
                     Button(stage == .notStarted ? PasteSetupCopy.openSettings : PasteSetupCopy.openSettingsAgain) {
@@ -41,8 +41,7 @@ struct PasteSetupGuide: View {
                 status(stage)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Shortcuts.pasteGuide)

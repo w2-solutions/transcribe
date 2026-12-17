@@ -18,7 +18,7 @@ final class MacTranscriptTests: FlowTestCase {
     @MainActor func testClickingATurnPlaysFromItAndClickingAgainPauses() {
         let app = launchB()
         let play = app.waitFor(AX.Player.playButton)
-        let scrubber = app.waitFor(AX.Player.scrubber)
+        let scrubber = app.waitFor(AX.Transcript.playerPosition)
         Wait.label(play, equals: "Play")
 
         let turn2 = app.waitFor(AX.Transcript.turnText(2))
@@ -70,7 +70,7 @@ final class MacTranscriptTests: FlowTestCase {
     @MainActor func testTimestampSeeks() {
         let app = launchB()
         app.waitFor(AX.Transcript.turnTimestamp(2)).click()
-        Wait.until(app.element(AX.Player.scrubber), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
+        Wait.until(app.element(AX.Transcript.playerPosition), "value MATCHES %@", "0:(1[4-9]|2[0-4]) of 0:24", timeout: 5,
                    "Clicking turn 2's time should move the playhead to 0:14 or later")
     }
 
@@ -78,18 +78,20 @@ final class MacTranscriptTests: FlowTestCase {
     /// "Transcribe" again once nothing is selected.
     @MainActor func testWindowTitleFollowsTheTranscript() {
         let app = UITestApp.launch(seed: "library")
-        app.waitFor(AX.Mac.main, timeout: 20)
-        // Clicking the row (rather than a launch route) gives the list keyboard focus for ⌫ below.
-        app.openCard(1)
+        app.waitFor(AX.MacHome.screen, timeout: 20)
+        app.openHomeRow(1)
         app.waitFor(AX.Transcript.screen)
-        let window = app.windows.containing(.any, identifier: AX.Mac.main).firstMatch
+        let window = app.windows.containing(.any, identifier: AX.MacHome.screen).firstMatch
         XCTAssertTrue(window.waitForExistence(timeout: 5))
         // B is untitled, recorded on Wed 18 Nov at 2:24 pm.
         Wait.check(window, "the window title to name B") { $0.title.contains("18 Nov") && $0.title.contains("2:24") }
 
+        // A click on the row's title gives the timeline the keyboard focus for ⌫ (opening the row may have moved it
+        // to the transcript).
+        app.element(AX.Home.rowTitle(1)).click()
         app.typeKey(.delete, modifierFlags: [])
-        app.button(AX.Library.deleteConfirm, title: "Delete").click()
-        app.waitFor(AX.Mac.detailEmpty)
+        app.button(AX.MacHome.deleteConfirm, title: "Delete").click()
+        app.waitFor(AX.MacHome.detailEmpty)
         Wait.check(window, "the window title to read Transcribe") { $0.title == "Transcribe" }
     }
 
@@ -104,8 +106,9 @@ final class MacTranscriptTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.backToNow).exists, "Following: no Back to now")
 
         // Scroll far down with the wheel, away from the playing turn.
-        let scroll = app.scrollViews.containing(.any, identifier: AX.Transcript.turnText(0)).firstMatch
-        for _ in 0..<6 { scroll.scroll(byDeltaX: 0, deltaY: -2000) }
+        // The turns' list is not an AXScrollView on the Mac since the redesign: scroll over the turns themselves.
+        let pane = app.element(AX.Transcript.screen)
+        for _ in 0..<6 { pane.scroll(byDeltaX: 0, deltaY: -2000) }
         let back = app.waitFor(AX.Transcript.backToNow, timeout: 5)
         Wait.label(back, equals: "Back to now")
         back.click()
@@ -120,67 +123,82 @@ final class MacTranscriptTests: FlowTestCase {
     }
     // MARK: Round 2 (D1): the title, renamed in place
 
-    /// One click on the title (the detail toolbar's leading item) edits it in place with all of it selected, so typing
-    /// replaces it; Return saves; Esc cancels; an empty field clears the title (B shows its date again).
+    /// One click on the title (the transcript pane's headline, above the people line) edits it in place with all of it
+    /// selected, so typing replaces it; Return saves; Esc cancels; an empty field clears the title (B shows its date
+    /// again). Under the redesign the title is a text (`transcript.title`, its label the title shown) that becomes the
+    /// field (`transcript.titleField`) only while editing.
     @MainActor func testOneClickRenamesTheTitleInPlace() {
         // Automatic summaries off: with them on, the fake model titles B at launch, so it never shows its date.
         let app = launchB(summaries: false)
-        app.waitFor(AX.Transcript.title)
-        let field = app.waitFor(AX.Transcript.titleField)
-        let dateTitle = field.value as? String ?? ""
+        let title = app.waitFor(AX.Transcript.title)
+        let dateTitle = title.label
         XCTAssertTrue(dateTitle.contains("18 Nov"), "B is untitled, so it shows its date: \(dateTitle)")
-        let list = app.element(AX.Mac.recordingList).frame
-        XCTAssertGreaterThanOrEqual(field.frame.minX, list.maxX, "The title is over the transcript, right of the list")
+        XCTAssertFalse(app.element(AX.Transcript.titleField).exists, "No field until the title is clicked")
+        let column = app.waitFor(AX.MacHome.column).frame
+        XCTAssertGreaterThanOrEqual(title.frame.minX, column.maxX, "The title is over the transcript, right of the timeline")
 
-        field.click()
+        title.click()
+        var field = app.waitFor(AX.Transcript.titleField)
         Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
         app.typeText("Supplier call")
         app.typeKey(.return, modifierFlags: [])
-        Wait.check(field, "Return saves") { ($0.value as? String) == "Supplier call" && !$0.hasKeyboardFocusValue }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
+        Wait.until(app.element(AX.Transcript.title), "label == %@", "Supplier call", timeout: 5, "Return saves")
 
         // A second click selects all of it: typing replaces it.
-        field.click()
+        app.element(AX.Transcript.title).click()
+        field = app.waitFor(AX.Transcript.titleField)
         Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
         app.typeText("Weekly sync")
         app.typeKey(.return, modifierFlags: [])
-        Wait.check(field, "replaced, not appended") { ($0.value as? String) == "Weekly sync" }
-        Wait.check(app.element(AX.Library.cardStatus(1)), "the row reads the new title") { $0.label.contains("Weekly sync") }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
+        Wait.until(app.element(AX.Transcript.title), "label == %@", "Weekly sync", timeout: 5, "replaced, not appended")
+        Wait.label(app.element(AX.Home.rowTitle(1)), contains: "Weekly sync", timeout: 5)
 
         // Esc cancels what was typed.
-        field.click()
+        app.element(AX.Transcript.title).click()
+        field = app.waitFor(AX.Transcript.titleField)
         Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
         app.typeText("Not this")
         app.typeKey(.escape, modifierFlags: [])
-        Wait.check(field, "Esc cancels") { ($0.value as? String) == "Weekly sync" && !$0.hasKeyboardFocusValue }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
+        Wait.until(app.element(AX.Transcript.title), "label == %@", "Weekly sync", timeout: 5, "Esc cancels")
 
         // An empty field clears the title: the date again.
-        field.click()
+        app.element(AX.Transcript.title).click()
+        field = app.waitFor(AX.Transcript.titleField)
         Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
         app.typeKey(.delete, modifierFlags: [])
         app.typeKey(.return, modifierFlags: [])
-        Wait.check(field, "the date again") { ($0.value as? String) == dateTitle }
-        Wait.check(app.element(AX.Library.cardStatus(1)), "the row is untitled again") { !$0.label.contains("Weekly sync") }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
+        Wait.until(app.element(AX.Transcript.title), "label == %@", dateTitle, timeout: 5, "the date again")
+        Wait.check(app.element(AX.Home.rowTitle(1)), "the row is untitled again", timeout: 5) {
+            !$0.textValue.contains("Weekly sync")
+        }
     }
 
     /// Return or Esc in the title gives the keyboard focus back to the transcript, so Space plays at once.
     @MainActor func testSpacePlaysRightAfterRenaming() {
-        let app = launchB()
+        // Automatic summaries off, as `testOneClickRenamesTheTitleInPlace` (which passes): with them on, the fake model
+        // titles B and fills its Summary card in the moments the test clicks the title (T5).
+        let app = launchB(summaries: false)
         let play = app.waitFor(AX.Player.playButton)
+        app.waitFor(AX.Transcript.title).click()
         let field = app.waitFor(AX.Transcript.titleField)
-        field.click()
         Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
         app.typeText("Supplier call")
         app.typeKey(.return, modifierFlags: [])
-        Wait.check(field, "Return saves") { ($0.value as? String) == "Supplier call" && !$0.hasKeyboardFocusValue }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
+        Wait.until(app.element(AX.Transcript.title), "label == %@", "Supplier call", timeout: 5, "Return saves")
         app.typeKey(" ", modifierFlags: [])
         Wait.label(play, equals: "Pause", timeout: 5)
         app.typeKey(" ", modifierFlags: [])
         Wait.label(play, equals: "Play", timeout: 5)
 
-        field.click()
-        Wait.check(field, "the title field takes the focus") { $0.hasKeyboardFocusValue }
+        app.element(AX.Transcript.title).click()
+        Wait.check(app.waitFor(AX.Transcript.titleField), "the title field takes the focus") { $0.hasKeyboardFocusValue }
         app.typeKey(.escape, modifierFlags: [])
-        Wait.check(field, "Esc ends the edit") { !$0.hasKeyboardFocusValue }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
         app.typeKey(" ", modifierFlags: [])
         Wait.label(play, equals: "Pause", timeout: 5)
     }
@@ -194,6 +212,7 @@ final class MacTranscriptTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.Transcript.Menu.renameField).exists, "No rename alert")
         app.typeText("Roadmap")
         app.typeKey(.return, modifierFlags: [])
-        Wait.check(field, "Return saves") { ($0.value as? String) == "Roadmap" }
+        app.waitForGone(AX.Transcript.titleField, timeout: 5)
+        Wait.until(app.element(AX.Transcript.title), "label == %@", "Roadmap", timeout: 5, "Return saves")
     }
 }

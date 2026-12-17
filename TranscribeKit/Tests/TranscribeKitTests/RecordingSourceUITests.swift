@@ -58,13 +58,13 @@ struct RecordingSourceCopyTests {
         #expect(CaptureSources.allCases.map(RecordingSourceCopy.title) == ["Microphone", "Microphone and Mac audio", "Mac audio only"])
         #expect(RecordingSourceCopy.sourceLine(.both) == "Recording the microphone and Mac audio")
         #expect(RecordingSourceCopy.footnote
-                == "New recordings include your Mac's audio, such as calls. Use headphones so the other side isn't recorded twice. Let people know you're recording.")
+                == "New recordings include your Mac’s audio, such as calls. Use headphones so the other side isn’t recorded twice. Let people know you’re recording.")
         #expect(RecordingSourceCopy.footnote(.both) == RecordingSourceCopy.footnote)
         #expect(RecordingSourceCopy.footnote(.microphone)
-                == "New recordings use the microphone only. Let people know you're recording.",
+                == "New recordings use the microphone only. Let people know you’re recording.",
                 "never says Mac audio is recorded when the default is the microphone")
         #expect(RecordingSourceCopy.footnote(.macAudio)
-                == "New recordings include your Mac's audio, such as calls, without the microphone. Let people know you're recording.")
+                == "New recordings include your Mac’s audio, such as calls, without the microphone. Let people know you’re recording.")
         #expect(RecordingSourceCopy.pickerTitle == "Default source")
         #expect(RecordingSourceCopy.recordTitle == "Record")
         #expect(RecordingSourceCopy.recordHelp(.both) == "Record (Microphone and Mac audio) ⌘N")
@@ -75,9 +75,9 @@ struct RecordingSourceCopyTests {
 
     /// Redesign §3.5.4: the explainer's wording and its three buttons.
     @Test func explainer() {
-        #expect(RecordingSourceCopy.explainerTitle == "Record your Mac's audio too")
-        #expect(RecordingSourceCopy.explainerBody == "New recordings include the sound of calls and other apps as well as your microphone. macOS will ask to let Transcribe record your Mac's audio. It's listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone's audio.")
-        #expect(RecordingSourceCopy.explainerFootnote == "Let people know you're recording. You can change this any time from the record button's menu.")
+        #expect(RecordingSourceCopy.explainerTitle == "Record your Mac’s audio too")
+        #expect(RecordingSourceCopy.explainerBody == "New recordings include the sound of calls and other apps as well as your microphone. macOS will ask to let Transcribe record your Mac’s audio. It’s listed under Screen & System Audio Recording. Transcribe records sound only, never your screen, and keeps it with the recording like the microphone’s audio.")
+        #expect(RecordingSourceCopy.explainerFootnote == "Let people know you’re recording. You can change this any time from the record button’s menu.")
         #expect([RecordingSourceCopy.explainerCancel, RecordingSourceCopy.explainerMicrophoneOnly,
                   RecordingSourceCopy.explainerContinue] == ["Cancel", "Microphone Only", "Continue"])
         for text in [RecordingSourceCopy.explainerBody, RecordingSourceCopy.explainerFootnote]
@@ -93,7 +93,7 @@ struct RecordingSourceCopyTests {
         // 2026-12-01: a muted output says so in either mode, and never sends the user to Privacy & Security.
         for sources in [CaptureSources.both, .macAudio] {
             #expect(RecordingSourceCopy.note(.systemAudioMuted, sources: sources)
-                    == "Your Mac's sound is muted, so Mac audio is recording silence. Unmute to record it.")
+                    == "Your Mac’s sound is muted, so Mac audio is recording silence. Unmute to record it.")
             #expect(RecordingSourceCopy.note(.systemAudioUnmuted, sources: sources) == nil)   // unmuted: the note goes
         }
         #expect(!RecordingSourceCopy.mutedNote.contains("Privacy"))
@@ -107,7 +107,7 @@ struct RecordingSourceCopyTests {
         #expect(RecordingSourceCopy.note(.systemAudioLost, sources: .macAudio) == nil)
         // 2026-12-08: the microphone lost in a Both recording, Mac audio carrying on; its return takes the note away.
         #expect(RecordingSourceCopy.note(.microphoneLost, sources: .both)
-                == "Your microphone stopped. Recording Mac audio until it's back.")
+                == "Your microphone stopped. Recording Mac audio until it’s back.")
         #expect(RecordingSourceCopy.note(.microphoneLost, sources: .microphone) == nil)
         #expect(RecordingSourceCopy.note(.microphoneRestored, sources: .both) == nil)
     }
@@ -226,7 +226,7 @@ struct SpeakerSourceDisplayTests {
         let m = try f.model("S2")
         #expect(m.notLearnedNote == RecordingSourceCopy.mixedNotLearned)
         #expect(m.notLearnedNote
-                == "This voice was heard on both your microphone and Mac audio, so Transcribe won't learn it from this recording.")
+                == "This voice was heard on both your microphone and Mac audio, so Transcribe won’t learn it from this recording.")
         #expect(!m.showsRemember && !m.rememberEnabled && !m.remember)
         m.name = "Karan"
         #expect(m.action == .name(.newPerson(name: "Karan"), remember: false), "the name only: no sample, no negative")

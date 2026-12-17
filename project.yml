@@ -72,6 +72,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         NSMicrophoneUsageDescription: "Transcribe records conversations on this iPhone and turns them into text on this iPhone. If you turn on always-on, it keeps listening and holds the last hour of sound on this iPhone."
+        # Release 2 (contact-sharing.md): a voice linked to a contact shows its details, read live; nothing is stored or synced.
+        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, and helps you invite them to recordings you share. Contact details are read from Contacts each time and are never synced."
         # remote-notification: CKSyncEngine fetches when iCloud pushes a change (only while sync is on).
         UIBackgroundModes: [audio, processing, remote-notification]
         # Sharing (schema V9): the system hands an accepted CloudKit share to the app (sharing.md).
@@ -99,7 +101,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe
         # TestFlight needs a build number higher than the last upload for this version.
-        MARKETING_VERSION: "0.8.0"
+        MARKETING_VERSION: "0.10.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         TARGETED_DEVICE_FAMILY: "1"
@@ -160,7 +162,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe.AssetDownloader
-        MARKETING_VERSION: "0.8.0"
+        MARKETING_VERSION: "0.10.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
@@ -291,7 +293,7 @@ targets:
         # target alone (overriding PRODUCT_BUNDLE_IDENTIFIER there would rename the helper too).
         PRODUCT_BUNDLE_IDENTIFIER: $(TRANSCRIBE_MAC_BUNDLE_ID)
         TRANSCRIBE_MAC_BUNDLE_ID: ai.w2solutions.transcribe.mac
-        MARKETING_VERSION: "0.9.0"
+        MARKETING_VERSION: "0.10.0"
         # Debug builds stay "1"; release-mac.sh sets the real build number (major*10000 + minor*100 + patch).
         CURRENT_PROJECT_VERSION: "1"
         TRANSCRIBE_FEED_URL: https://w2solutions.ai/transcribe/appcast.xml
@@ -360,6 +362,8 @@ targets:
       - UITests/Shared
       - UITests/iPhone
       - Apps/Shared/AccessibilityID.swift
+      # The per-feature test ids (`extension AX`, redesign of 2026-12-16): one file per feature, shared like the above.
+      - Apps/Shared/AccessibilityIDs
     dependencies:
       - target: Transcribe
     settings:
@@ -374,6 +378,8 @@ targets:
       - UITests/Shared
       - UITests/Mac
       - Apps/Shared/AccessibilityID.swift
+      # The per-feature test ids (`extension AX`, redesign of 2026-12-16): one file per feature, shared like the above.
+      - Apps/Shared/AccessibilityIDs
     dependencies:
       - target: TranscribeMac
     settings:

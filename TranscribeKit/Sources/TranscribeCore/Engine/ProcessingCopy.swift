@@ -15,6 +15,9 @@ public enum ProcessingCopy {
             return n == 0 ? "No speech found" : (n == 1 ? "1 voice found" : "\(n) voices found")
         case (.separating, .active(let f)): return "Listening for different voices" + percent(f)
         case (.separating, _): return "Finds who spoke when"
+        case (.matching, .waiting):
+            // Before step 3 starts (board R-iPhone-Processing): what it will do, not whom it compared.
+            return comparedWith.isEmpty ? "No saved voices yet" : "Compares with your saved voices"
         case (.matching, _):
             return comparedWith.isEmpty ? "No saved voices yet" : "Compared with " + joinNames(comparedWith)
         }

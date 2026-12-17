@@ -457,7 +457,8 @@ extension SyncSuites {
             jobs.ranking.refresh()
             #expect(jobs.ranking.promptText == "Short.")
             #expect(jobs.ranking.effective.rows.first?.ref == p.pApple)
-            #expect(p.mac.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // Every catch-up is done; "devices.v10" is recorded last, after the later "profiles.v11" (V11) it kept.
+            #expect(Set(p.mac.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
         }
 
         // MARK: The choice across devices
@@ -475,7 +476,7 @@ extension SyncSuites {
                 Issue.record("not waiting for the Mac")
                 return
             }
-            #expect(info.label == "MacBook Pro" && model == "Apple's model")
+            #expect(info.label == "MacBook Pro" && model == "Apple’s model")
             await p.settleBoth()
             await p.macJobs.drain()
             await p.settleBoth()

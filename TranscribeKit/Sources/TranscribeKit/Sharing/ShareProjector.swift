@@ -28,19 +28,23 @@ public struct ShareRecordingSnapshot: Sendable, Equatable {
     public var tagIDs: Set<UUID>
     public var transcriptData: Data?
     public var speakers: [SharedSpeaker]
+    /// The space the recording is in (`Recording.spaceID`, V11), which a rule on a space reaches it by. Never sent:
+    /// a copy carries no space, as it carries no tags.
+    public var spaceID: UUID?
 
     public init(id: UUID, isReady: Bool, createdAt: Date, duration: Double, typedTitle: String?, summaryData: Data?,
-                language: String?, tagIDs: Set<UUID>, transcriptData: Data?, speakers: [SharedSpeaker]) {
+                language: String?, tagIDs: Set<UUID>, transcriptData: Data?, speakers: [SharedSpeaker],
+                spaceID: UUID? = nil) {
         self.id = id; self.isReady = isReady; self.createdAt = createdAt; self.duration = duration
         self.typedTitle = typedTitle; self.summaryData = summaryData; self.language = language; self.tagIDs = tagIDs
-        self.transcriptData = transcriptData; self.speakers = speakers
+        self.transcriptData = transcriptData; self.speakers = speakers; self.spaceID = spaceID
     }
 
     /// Reads a stored recording (its speakers by `ShareCopyContent.speakers(of:)`).
     public init(_ r: Recording) {
         self.init(id: r.id, isReady: r.stage == .ready, createdAt: r.createdAt, duration: r.duration,
                   typedTitle: r.title, summaryData: r.summaryData, language: r.languageRaw, tagIDs: r.tagIDSet,
-                  transcriptData: r.transcriptData, speakers: ShareCopyContent.speakers(of: r))
+                  transcriptData: r.transcriptData, speakers: ShareCopyContent.speakers(of: r), spaceID: r.spaceID)
     }
 
     /// The copy's title: the typed title, else the summary's automatic title, else nil (the recipient shows the
@@ -48,14 +52,20 @@ public struct ShareRecordingSnapshot: Sendable, Equatable {
     public var sentTitle: String? { typedTitle ?? RecordingSummary.read(summaryData).autoTitle }
 }
 
-/// Everything the projection reads: the people, the rules that count here, and the recordings those rules reach.
+/// Everything the projection reads: the people, the rules that count here, the recordings those rules reach, and
+/// which rule targets are spaces.
 public struct ShareProjectionInput: Sendable, Equatable {
     public var people: [SharePersonSnapshot]
     public var rules: [ActiveShareRule]
     public var recordings: [UUID: ShareRecordingSnapshot]
+    /// The `.tag` rule targets that are spaces (`Folder.kind == .space`, V11): such a rule ("Share all of Work with")
+    /// reaches the recordings whose `spaceID` is the space, never by `tagIDs`. Every other `.tag` target is an
+    /// ordinary tag.
+    public var spaceIDs: Set<UUID>
 
-    public init(people: [SharePersonSnapshot], rules: [ActiveShareRule], recordings: [UUID: ShareRecordingSnapshot]) {
-        self.people = people; self.rules = rules; self.recordings = recordings
+    public init(people: [SharePersonSnapshot], rules: [ActiveShareRule], recordings: [UUID: ShareRecordingSnapshot],
+                spaceIDs: Set<UUID> = []) {
+        self.people = people; self.rules = rules; self.recordings = recordings; self.spaceIDs = spaceIDs
     }
 }
 
@@ -94,17 +104,33 @@ public enum ShareProjector {
         return String(digest.map { String(format: "%02x", $0) }.joined().prefix(16))
     }
 
-    /// The level each person gets each recording at: the highest of their rules whose target is the recording or one
-    /// of its tags; ready recordings only. Agrees with `LibraryStore.effectiveShares(recordingID:)`.
+    /// Whether a rule on `target` reaches a recording (`reaches`' one rule, so the projection, the store's
+    /// `effectiveShares` and the owner's local check agree): a recording rule its own recording; a rule on a space
+    /// (`target` in `spaceIDs`) the recordings in that space (`spaceID`); a rule on an ordinary tag the recordings
+    /// carrying it (`tagIDs`).
+    public static func reaches(_ target: ShareTarget, recordingID: UUID, tagIDs: Set<UUID>, spaceID: UUID?,
+                               spaceIDs: Set<UUID>) -> Bool {
+        switch target {
+        case .recording(let id): return id == recordingID
+        case .tag(let id): return spaceIDs.contains(id) ? spaceID == id : tagIDs.contains(id)
+        }
+    }
+
+    /// The level each person gets each recording at: the highest of their rules whose target is the recording, one
+    /// of its tags or its space (`reaches`); ready recordings only. Agrees with
+    /// `LibraryStore.effectiveShares(recordingID:)`.
     public static func levels(_ input: ShareProjectionInput) -> [UUID: [UUID: ShareLevel]] {
         var out: [UUID: [UUID: ShareLevel]] = [:]
-        let byTag = Dictionary(grouping: input.recordings.values.filter(\.isReady).flatMap { r in r.tagIDs.map { ($0, r.id) } },
-                               by: \.0).mapValues { $0.map(\.1) }
+        let ready = input.recordings.values.filter(\.isReady)
+        let byTag = Dictionary(grouping: ready.flatMap { r in r.tagIDs.map { ($0, r.id) } }, by: \.0)
+            .mapValues { $0.map(\.1) }
+        let bySpace = Dictionary(grouping: ready.compactMap { r in r.spaceID.map { ($0, r.id) } }, by: \.0)
+            .mapValues { $0.map(\.1) }
         for rule in input.rules {
             let reached: [UUID]
             switch rule.target {
             case .recording(let id): reached = input.recordings[id]?.isReady == true ? [id] : []
-            case .tag(let id): reached = byTag[id] ?? []
+            case .tag(let id): reached = (input.spaceIDs.contains(id) ? bySpace[id] : byTag[id]) ?? []
             }
             for id in reached {
                 let current = out[rule.personID]?[id]
@@ -172,28 +198,36 @@ public enum ShareProjector {
 }
 
 public extension LibraryStore {
-    /// The projection's input, read on the main actor: every person, the active rules, and a snapshot of each ready
-    /// recording a rule reaches (by id, or by one of its tags). Recordings no rule reaches are never loaded whole: tag
-    /// rules first read only ids and tags (`propertiesToFetch`), then the reached recordings are fetched by id, so a
-    /// pass never pulls every transcript into memory.
+    /// The projection's input, read on the main actor: every person, the active rules, which rule targets are spaces,
+    /// and a snapshot of each ready recording a rule reaches (by id, by one of its tags, or by its space). Recordings
+    /// no rule reaches are never loaded whole: tag and space rules first read only ids, tags and spaces
+    /// (`propertiesToFetch`), then the reached recordings are fetched by id, so a pass never pulls every transcript
+    /// into memory.
     func shareProjectionInput() throws -> ShareProjectionInput {
         let people = try people().map { SharePersonSnapshot(id: $0.id, senderName: $0.senderName) }
         let rules = try activeShareRules()
-        var recordingIDs = Set<UUID>(), tagIDs = Set<UUID>()
+        var recordingIDs = Set<UUID>(), folderIDs = Set<UUID>()
         for rule in rules {
             switch rule.target {
             case .recording(let id): recordingIDs.insert(id)
-            case .tag(let id): tagIDs.insert(id)
+            case .tag(let id): folderIDs.insert(id)
             }
         }
+        // An active `.tag` rule's folder is here (`activeShareRules`), so its kind is known.
+        var spaceIDs = Set<UUID>()
+        if !folderIDs.isEmpty { spaceIDs = Spaces.spaceIDs(Array(try tagIndex().values)).intersection(folderIDs) }
+        let tagIDs = folderIDs.subtracting(spaceIDs)
         var snapshots: [UUID: ShareRecordingSnapshot] = [:]
         let ready = RecordingStage.ready.rawValue
         var reached = recordingIDs
-        if !tagIDs.isEmpty {
+        if !folderIDs.isEmpty {
             var light = FetchDescriptor<Recording>(predicate: #Predicate { $0.stageRaw == ready })
-            light.propertiesToFetch = [\.id, \.tagIDs]
+            light.propertiesToFetch = [\.id, \.tagIDs, \.spaceID]
             light.relationshipKeyPathsForPrefetching = [\.folder]
-            for r in try context.fetch(light) where !r.tagIDSet.isDisjoint(with: tagIDs) { reached.insert(r.id) }
+            for r in try context.fetch(light) {
+                let inSpace = r.spaceID.map { spaceIDs.contains($0) } ?? false
+                if inSpace || !r.tagIDSet.isDisjoint(with: tagIDs) { reached.insert(r.id) }
+            }
         }
         if !reached.isEmpty {
             let ids = Array(reached)
@@ -203,6 +237,6 @@ public extension LibraryStore {
                 snapshots[r.id] = ShareRecordingSnapshot(r)
             }
         }
-        return ShareProjectionInput(people: people, rules: rules, recordings: snapshots)
+        return ShareProjectionInput(people: people, rules: rules, recordings: snapshots, spaceIDs: spaceIDs)
     }
 }

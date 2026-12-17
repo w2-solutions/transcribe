@@ -3,10 +3,13 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The recording screen (redesign §2.2, §3.6): a `fullScreenCover` over the Library on iPhone, its own Recording
-/// window on the Mac. Minimise (Hide on the Mac) dismisses it while the recording carries on; the record key, now a
-/// red glass disc whose bars are the live meter, stops and saves it and shows its transcript. The words fill the screen:
-/// no title, no date and no separate meter. ⋯ offers this recording's Language and Tags, and Discard.
+/// The recording screen: a `fullScreenCover` on iPhone, its own Recording window on the Mac. Dark always (redesign of
+/// 2026-12-16, `transcript-redesign.md` "Recording"; boards R-iPhone-Recording and R-Mac-Recording), in both the old
+/// root and the new: an ink ground, a centre capsule with the red dot and the elapsed time, the chips (language, space,
+/// tags), large live text with the newest words at the bottom, the note, and Pause, the record key (stop) and Mark.
+/// Minimise (Hide on the Mac) dismisses it while the recording carries on (the new home's Now card, or the old
+/// Library's live strip, then shows it); the key stops and saves it and shows its transcript. ⋯ offers Tags…,
+/// Language, on the Mac Recording Source (disabled: it is set before recording), and Discard.
 struct RecordingView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -14,53 +17,106 @@ struct RecordingView: View {
 
     @State private var isStopping = false
     @State private var stopError: String?
-    @State private var dockHeight: CGFloat = 160
     @State private var isConfirmingDiscard = false
     @State private var showsTags = false
     @State private var stopCount = 0
     /// Both mode on the Mac: the Mac's sound plays through its built-in speakers (checked every few seconds).
     @State private var playsThroughSpeakers = false
     @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var recorder: RecorderController { env.recorder }
     private var isPaused: Bool { if case .paused = recorder.state { true } else { false } }
     /// The recorder stops and saves on its own after a system end; this screen only shows the alert.
     private var systemStop: RecorderController.SystemStop? { recorder.systemStop }
 
-    #if os(macOS)
-    private let sideInset: CGFloat = 16
-    private let topInset: CGFloat = 12
-    #else
-    private let sideInset: CGFloat = 20
-    private let topInset: CGFloat = 4
-    #endif
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        content
+            .environment(\.colorScheme, .dark)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Recording.screen)
+            .onAppear { env.player.stop() }
+            // Both mode: whether the Mac's sound plays through its speakers (the headphones hint). Polled, since the
+            // user can plug headphones in mid-recording; nothing to check in the other modes or on the iPhone.
+            .task(id: recorder.sources == .both && recorder.isActive) {
+                guard recorder.sources == .both, recorder.isActive else { playsThroughSpeakers = false; return }
+                while !Task.isCancelled {
+                    playsThroughSpeakers = Platform.outputIsBuiltInSpeaker()
+                    try? await Task.sleep(for: .seconds(3))
+                }
+            }
+            .onChange(of: recorder.isActive) { _, active in
+                // A new capture: the Mac's single Recording window keeps this view's state between recordings, so the
+                // previous recording's finished stop must not leave Stop disabled.
+                if active { isStopping = false; stopError = nil }
+                // Ended elsewhere (discarded, or a failed start): nothing left to show. A system end shows its alert.
+                if !active, !isStopping, recorder.systemEndReason == nil { dismiss() }
+            }
+            .alert(systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",
+                   isPresented: Binding(get: { systemStop != nil }, set: { if !$0 { recorder.acknowledgeSystemStop() } }),
+                   presenting: systemStop) { stop in
+                Button("OK") {
+                    recorder.acknowledgeSystemStop()
+                    finish(with: stop.recordingID)
+                }
+            } message: { stop in
+                Text(RecordingStatus.systemStopMessage(stop.reason))
+            }
+            .alert("Couldn't stop recording", isPresented: Binding(get: { stopError != nil }, set: { if !$0 { stopError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(stopError ?? "")
+            }
+            .alert("Discard this recording?", isPresented: $isConfirmingDiscard) {
+                Button("Discard", role: .destructive) { discard() }
+                    .accessibilityIdentifier(AX.Recording.discardConfirm)
+                Button(title("Keep recording", mac: "Keep Recording"), role: .cancel) {}
+            } message: {
+                Text("The audio and text so far are deleted. This can't be undone.")
+            }
+            // Outside the dark environment: the tag picker keeps the app's own appearance.
+            .sheet(isPresented: $showsTags) {
+                if let id = recorder.recordingID {
+                    TagPicker(mode: .apply(recordingID: id))
+                }
+            }
+    }
+
+    /// The screen itself, top to bottom. The live text takes the room that is left and never more, so the newest
+    /// words are always on screen above the note and the controls.
+    private var content: some View {
+        VStack(spacing: 0) {
             topRow
-                .padding(.horizontal, sideInset - 4)
-            sourceBlock
-                .padding(.horizontal, sideInset)
-                .padding(.top, 10)
-            // The words take the room that is left above the dock and never more, so the newest are always on screen.
-            LiveTextArea(text: recorder.liveText, note: recorder.liveTextNote,
-                         steady: reduceMotion || env.config.uiTesting,
-                         hint: "Transcribed on this \(env.copy.platform.noun). Speakers are separated when you stop.")
-                .padding(.horizontal, sideInset)
-                .padding(.top, 20)
-                .frame(maxHeight: .infinity, alignment: .top)
+                .padding(.horizontal, RecordingLayout.sideInset)
+            if showsSource {
+                sourceBlock
+                    .padding(.horizontal, RecordingLayout.textInset)
+                    .padding(.top, 12)
+            }
+            RecordingChipsRow(isStopping: isStopping, alignment: chipsAlignment, showsTags: $showsTags)
+                .padding(.horizontal, showsSource ? RecordingLayout.textInset : RecordingLayout.sideInset)
+                .padding(.top, showsSource ? 8 : 14)
+            LiveTextSection()
+                .padding(.horizontal, RecordingLayout.textInset)
+                .padding(.top, RecordingLayout.liveTop)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .layoutPriority(1)
+            Text(RecordingScreen.note(env.copy.platform))
+                .recordingFont(13, mac: 12, relativeTo: .footnote)
+                .foregroundStyle(RecordingDarkPalette.secondaryText)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, RecordingLayout.textInset)
+                .padding(.top, RecordingLayout.noteTop)
+                .accessibilityIdentifier(AX.Recording.note)
+            controls
+                .padding(.top, RecordingLayout.controlsTop)
+                .padding(.bottom, RecordingLayout.controlsBottom)
         }
-        .padding(.top, topInset)
-        .padding(.bottom, dockHeight)
+        .padding(.top, RecordingLayout.topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay(alignment: .bottom) {
-            dock
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { dockHeight = $0 + 16 }
-                .padding(.bottom, dockBottom)
-                .ignoresSafeArea(.container, edges: .bottom)
-        }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .background(RecordingDarkPalette.background.ignoresSafeArea())
         .repeatingToast(recorder.lastMarkAt.map { "Moment marked \(DisplayFormat.duration($0))" },
                         systemImage: "bookmark.fill", trigger: recorder.marks.count, id: AX.Recording.markToast,
                         topPadding: 60)   // below the status row, so the capsule stays readable
@@ -68,110 +124,29 @@ struct RecordingView: View {
         #if os(iOS)
         .sensoryFeedback(.stop, trigger: stopCount)
         #endif
-        .ambientBackground(drift: true)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AX.Recording.screen)
-        .onAppear { env.player.stop() }
-        // Both mode: whether the Mac's sound plays through its speakers (the headphones hint). Polled, since the user
-        // can plug headphones in mid-recording; nothing to check in the other modes or on the iPhone.
-        .task(id: recorder.sources == .both && recorder.isActive) {
-            guard recorder.sources == .both, recorder.isActive else { playsThroughSpeakers = false; return }
-            while !Task.isCancelled {
-                playsThroughSpeakers = Platform.outputIsBuiltInSpeaker()
-                try? await Task.sleep(for: .seconds(3))
-            }
-        }
-        .onChange(of: recorder.isActive) { _, active in
-            // A new capture: the Mac's single Recording window keeps this view's state between recordings, so the
-            // previous recording's finished stop must not leave Stop disabled.
-            if active { isStopping = false; stopError = nil }
-            // Ended elsewhere (discarded, or a failed start): nothing left to show. A system end shows its alert.
-            if !active, !isStopping, recorder.systemEndReason == nil { dismiss() }
-        }
-        .alert(systemStop.map { RecordingStatus.systemStopTitle($0.reason) } ?? "Recording stopped",
-               isPresented: Binding(get: { systemStop != nil }, set: { if !$0 { recorder.acknowledgeSystemStop() } }),
-               presenting: systemStop) { stop in
-            Button("OK") {
-                recorder.acknowledgeSystemStop()
-                finish(with: stop.recordingID)
-            }
-        } message: { stop in
-            Text(RecordingStatus.systemStopMessage(stop.reason))
-        }
-        .alert("Couldn't stop recording", isPresented: Binding(get: { stopError != nil }, set: { if !$0 { stopError = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(stopError ?? "")
-        }
-        .alert("Discard this recording?", isPresented: $isConfirmingDiscard) {
-            Button("Discard", role: .destructive) { discard() }
-                .accessibilityIdentifier(AX.Recording.discardConfirm)
-            Button(title("Keep recording", mac: "Keep Recording"), role: .cancel) {}
-        } message: {
-            Text("The audio and text so far are deleted. This can't be undone.")
-        }
-        .sheet(isPresented: $showsTags) {
-            if let id = recorder.recordingID {
-                TagPicker(mode: .apply(recordingID: id))
-            }
-        }
+    }
+
+    private var chipsAlignment: HorizontalAlignment {
+        #if os(macOS)
+        .leading
+        #else
+        .center
+        #endif
     }
 
     // MARK: Top row
 
     private var topRow: some View {
         HStack(spacing: 0) {
-            roundButton(systemImage: "chevron.down",
-                        label: title("Minimise recording", mac: "Hide recording window")) { dismiss() }
-                .help(title("Minimise recording", mac: "Hide"))
+            DarkRoundButton(systemImage: "chevron.down", diameter: RecordingLayout.topButton,
+                            symbolSize: RecordingLayout.topSymbol,
+                            label: title("Minimise recording", mac: "Hide recording window")) { dismiss() }
                 .accessibilityIdentifier(AX.Recording.minimiseButton)
             Spacer(minLength: 8)
-            statusCapsule
+            RecordingStatusCapsule()
             Spacer(minLength: 8)
             RecordingMoreMenu(isStopping: isStopping, showsTags: $showsTags, isConfirmingDiscard: $isConfirmingDiscard)
         }
-    }
-
-    /// The glass circle of the top row: 44 pt on the iPhone, 32 pt on the Mac.
-    @ViewBuilder
-    private func roundButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
-        #if os(macOS)
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.ink)
-                .frame(width: 32, height: 32)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(label)
-        #else
-        GlassCircleButton(systemImage: systemImage, accessibilityLabel: label, action: action)
-        #endif
-    }
-
-    private var statusCapsule: some View {
-        HStack(spacing: 9) {
-            PulsingRecordDot(isPulsing: RecordingStatus.isLive(recorder.state))
-                .frame(width: 8, height: 8)
-            Text(RecordingStatus.title(recorder.state, sources: recorder.sources))
-                .scaledFont(size: 14, weight: .semibold, relativeTo: .subheadline)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text(DisplayFormat.duration(recorder.elapsed))
-                .font(DS.Typo.monoStatus)
-                .accessibilityLabel(DisplayFormat.duration(recorder.elapsed))
-                .accessibilityIdentifier(AX.Recording.elapsed)
-        }
-        .foregroundStyle(DS.Colour.ink)
-        .padding(.leading, 12)
-        .padding(.trailing, 14)
-        .frame(minHeight: 36)
-        .floatingGlass(Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(RecordingStatus.accessibilityLabel(recorder.state, elapsed: recorder.elapsed, sources: recorder.sources))
-        .accessibilityIdentifier(AX.Recording.statusCapsule)
     }
 
     // MARK: Source, meters and notes (Mac)
@@ -179,27 +154,27 @@ struct RecordingView: View {
     /// What this recording captures, the Both mode's two captioned meters and its notes. The iPhone records the
     /// microphone only and shows none of it.
     @ViewBuilder private var sourceBlock: some View {
-        if showsSource {
-            VStack(alignment: .leading, spacing: 8) {
-                Text(RecordingSourceCopy.sourceLine(recorder.sources))
-                    .font(DS.Typo.meta)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(RecordingSourceCopy.sourceLine(recorder.sources))
-                    .accessibilityValue(RecordingSourceCopy.sourceLine(recorder.sources))
-                    .accessibilityIdentifier(AX.Recording.source)
-                if recorder.sources == .both {
-                    VStack(spacing: 4) {
-                        SourceMeterRow(caption: RecordingSourceCopy.micMeterCaption, stream: .microphone,
-                                       id: AX.Recording.levelMeterMic)
-                        SourceMeterRow(caption: RecordingSourceCopy.macAudioMeterCaption, stream: .macAudio,
-                                       id: AX.Recording.levelMeterMacAudio)
-                    }
-                    HeadphonesHint(playsThroughSpeakers: playsThroughSpeakers)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(RecordingSourceCopy.sourceLine(recorder.sources))
+                .recordingFont(15, mac: 13, weight: .semibold, relativeTo: .subheadline)
+                .foregroundStyle(RecordingDarkPalette.text)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel(RecordingSourceCopy.sourceLine(recorder.sources))
+                .accessibilityValue(RecordingSourceCopy.sourceLine(recorder.sources))
+                .accessibilityIdentifier(AX.Recording.source)
+            if recorder.sources == .both {
+                VStack(spacing: 8) {
+                    SourceMeterRow(caption: RecordingSourceCopy.micMeterCaption, stream: .microphone,
+                                   id: AX.Recording.levelMeterMic)
+                    SourceMeterRow(caption: RecordingSourceCopy.macAudioMeterCaption, stream: .macAudio,
+                                   id: AX.Recording.levelMeterMacAudio)
                 }
-                if let note = RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) {
-                    macAudioNote(note, offersSettings: recorder.notice == .systemAudioSilent)
-                }
+                HeadphonesHint(playsThroughSpeakers: playsThroughSpeakers)
+            }
+            if let note = RecordingSourceCopy.note(recorder.notice, sources: recorder.sources) {
+                macAudioNote(note, offersSettings: recorder.notice == .systemAudioSilent)
             }
         }
     }
@@ -218,8 +193,8 @@ struct RecordingView: View {
                 Image(systemName: "speaker.slash").font(.system(size: 12, weight: .medium))
             }
             .labelStyle(HintLabelStyle(spacing: 6))
-            .font(DS.Typo.meta)
-            .foregroundStyle(offersSettings ? DS.Colour.warningText : DS.Colour.secondary)
+            .recordingFont(13, mac: 12, relativeTo: .footnote)
+            .foregroundStyle(offersSettings ? DS.Colour.warningText : RecordingDarkPalette.secondaryText)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(text)
             .accessibilityValue(text)
@@ -234,43 +209,59 @@ struct RecordingView: View {
         }
     }
 
-    // MARK: Dock
+    // MARK: Controls
 
-    private var dockBottom: CGFloat {
-        #if os(macOS)
-        16
-        #else
-        DS.Space.dockBottom - 4
-        #endif
-    }
-
-    private var dock: some View {
-        ControlDock {
-            sideButton(systemImage: isPaused ? "play" : "pause",
-                       label: isPaused ? "Resume recording" : "Pause recording") {
-                Task { isPaused ? await recorder.resume() : await recorder.pause() }
+    /// Pause, the record key (stop) and Mark. The iPhone names Pause and Mark under them ("Pause" / "Resume", "Mark" /
+    /// "3 marks"); the Mac shows the three without labels.
+    private var controls: some View {
+        HStack(alignment: .top, spacing: RecordingLayout.controlsSpacing) {
+            captioned(RecordingScreen.pauseCaption(isPaused: isPaused), id: nil) {
+                DarkRoundButton(systemImage: isPaused ? "play.fill" : "pause.fill", diameter: RecordingLayout.sideButton,
+                                symbolSize: RecordingLayout.sideSymbol,
+                                label: isPaused ? "Resume recording" : "Pause recording") {
+                    Task { isPaused ? await recorder.resume() : await recorder.pause() }
+                }
+                .disabled(recorder.state == .starting || isStopping)
+                .accessibilityIdentifier(AX.Recording.pauseButton)
             }
-            .disabled(recorder.state == .starting || isStopping)
-            .accessibilityIdentifier(AX.Recording.pauseButton)
             RecordKey(mode: keyMode, size: keySize, levels: recorder, label: keyLabel,
-                      levelsAccessibilityID: levelsAccessibilityID) { stop() }
+                      levelsAccessibilityID: levelsAccessibilityID,
+                      buttonAccessibilityID: AX.Recording.stopButton) { stop() }
                 .disabled(isStopping || recorder.systemEndReason != nil)
-                .accessibilityIdentifier(AX.Recording.stopButton)
-            sideButton(systemImage: "bookmark", label: "Mark this moment") {
-                Task { await recorder.markMoment() }
+            captioned(RecordingScreen.markCaption(recorder.marks.count),
+                      id: recorder.marks.isEmpty ? nil : AX.Recording.markCount) {
+                DarkRoundButton(systemImage: "bookmark", diameter: RecordingLayout.sideButton,
+                                symbolSize: RecordingLayout.sideSymbol, label: "Mark this moment") {
+                    Task { await recorder.markMoment() }
+                }
+                .disabled(recorder.state == .starting || isStopping)
+                .accessibilityIdentifier(AX.Recording.markButton)
             }
-            .disabled(recorder.state == .starting || isStopping)
-            .accessibilityIdentifier(AX.Recording.markButton)
         }
+        // The side buttons line up with the key's centre.
+        .frame(height: keyHit, alignment: .center)
     }
 
+    /// A side button with its caption under it (iPhone). The caption is read by VoiceOver only when it says more than
+    /// the button (the mark count): `id` is then its test id.
     @ViewBuilder
-    private func sideButton(systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+    private func captioned<Button: View>(_ caption: String, id: String?, @ViewBuilder button: () -> Button) -> some View {
         #if os(macOS)
-        GlassCircleButton(systemImage: systemImage, accessibilityLabel: label, action: action)
-            .help(label)
+        button()
         #else
-        GlassCircleButton(systemImage: systemImage, size: .large, accessibilityLabel: label, action: action)
+        VStack(spacing: 4) {
+            button()
+            Text(caption)
+                .recordingFont(12, mac: 11, relativeTo: .caption)
+                .foregroundStyle(RecordingDarkPalette.secondaryText)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityHidden(id == nil)
+                .modifier(OptionalID(id: id))
+        }
+        // Centre the button (not the button and its caption) on the key.
+        .padding(.top, (keyHit - RecordingLayout.sideButton) / 2)
+        .frame(height: keyHit, alignment: .top)
         #endif
     }
 
@@ -279,6 +270,15 @@ struct RecordingView: View {
         .window
         #else
         .hero
+        #endif
+    }
+
+    /// The key's hit size (`RecordKey.Size`): hero 84, window 64.
+    private var keyHit: CGFloat {
+        #if os(macOS)
+        64
+        #else
+        84
         #endif
     }
 
@@ -346,7 +346,46 @@ struct RecordingView: View {
     private func title(_ phone: String, mac: String) -> String { CopyControl.title(phone, mac: mac) }
 }
 
-/// One captioned meter of a Both recording: "Microphone" or "Mac audio", 22 pt. Only this view reads its 20 Hz levels.
+/// Sets an accessibility identifier only when there is one.
+private struct OptionalID: ViewModifier {
+    let id: String?
+    func body(content: Content) -> some View {
+        if let id { content.accessibilityIdentifier(id) } else { content }
+    }
+}
+
+/// The centre capsule: the red dot (pulsing while live), "Recording" (or "Paused", …) and the elapsed time. A view of
+/// its own, so only it is rebuilt with every tick of the elapsed time.
+private struct RecordingStatusCapsule: View {
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        let recorder = env.recorder
+        HStack(spacing: 6) {
+            PulsingRecordDot(isPulsing: RecordingStatus.isLive(recorder.state))
+            Text(RecordingStatus.title(recorder.state, sources: recorder.sources))
+                .recordingFont(15, mac: 13, weight: .semibold, relativeTo: .subheadline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Text(DisplayFormat.duration(recorder.elapsed))
+                .recordingFont(15, mac: 13, weight: .medium, relativeTo: .subheadline)
+                .monospacedDigit()
+                .accessibilityLabel(DisplayFormat.duration(recorder.elapsed))
+                .accessibilityIdentifier(AX.Recording.elapsed)
+        }
+        .foregroundStyle(RecordingDarkPalette.text)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .frame(minHeight: 36)
+        .background(Capsule().fill(RecordingDarkPalette.chipFill))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(RecordingStatus.accessibilityLabel(recorder.state, elapsed: recorder.elapsed, sources: recorder.sources))
+        .accessibilityIdentifier(AX.Recording.statusCapsule)
+    }
+}
+
+/// One captioned meter of a Both recording: "Microphone" or "Mac audio" and 16 segments (R-Mac-Recording). Only this
+/// view reads its 20 Hz levels.
 private struct SourceMeterRow: View {
     enum Stream { case microphone, macAudio }
     let caption: String
@@ -358,16 +397,15 @@ private struct SourceMeterRow: View {
         let levels = stream == .microphone ? env.recorder.levels : env.recorder.systemLevels
         HStack(spacing: 10) {
             Text(caption)
-                .font(DS.Typo.caption)
-                .foregroundStyle(DS.Colour.secondary)
-                .frame(width: 72, alignment: .leading)
-            LiveLevelMeter(levels: Array(levels.suffix(40)), recentCount: 6, maxHeight: 18, height: 22)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .clipped()
+                .recordingFont(12, mac: 12, relativeTo: .caption)
+                .foregroundStyle(RecordingDarkPalette.secondaryText)
+                .frame(width: 76, alignment: .leading)
+            SegmentMeter(lit: RecordingScreen.litSegments(Array(levels.suffix(3))))
+                .frame(maxWidth: .infinity)
         }
-        .frame(height: 22)
+        .frame(minHeight: 16)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(caption)
+        .accessibilityLabel("\(caption) level")
         .accessibilityValue(caption)
         .accessibilityIdentifier(id)
     }
@@ -391,8 +429,8 @@ private struct HeadphonesHint: View {
                     Image(systemName: "headphones").font(.system(size: 12, weight: .medium))
                 }
                 .labelStyle(HintLabelStyle(spacing: 6))
-                .font(DS.Typo.meta)
-                .foregroundStyle(DS.Colour.secondary)
+                .recordingFont(13, mac: 12, relativeTo: .footnote)
+                .foregroundStyle(RecordingDarkPalette.secondaryText)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(RecordingSourceCopy.headphonesHint)
                 .accessibilityValue(RecordingSourceCopy.headphonesHint)
@@ -416,20 +454,42 @@ private struct HintLabelStyle: LabelStyle {
     }
 }
 
-/// The live words (redesign §2.2), full width on the ground with no card and no header. Before the first words:
-/// "Listening…" and one quiet line saying where it is transcribed; it goes with the first words. The words arrive a
-/// word at a time at about speaking pace; the paragraph being spoken is in full ink (its newest, still-settling words
-/// in secondary, then a blinking accent caret) and earlier paragraphs step back. It grows with the text up to the room
-/// it is given, then keeps the newest lines in view while older ones fade out under its top edge.
+/// The live words and their note, reading the recorder itself so the rest of the screen is not rebuilt with every
+/// word. Paused: no caret.
+private struct LiveTextSection: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let recorder = env.recorder
+        LiveTextArea(text: recorder.liveText, note: recorder.liveTextNote,
+                     steady: reduceMotion || env.config.uiTesting,
+                     showsCaret: !isPausedAtAll(recorder.state),
+                     id: AX.Recording.liveText)
+    }
+
+    private func isPausedAtAll(_ state: RecorderController.State) -> Bool {
+        if case .paused = state { return true }
+        return false
+    }
+}
+
+/// The live words (R-iPhone-Recording), full width on the ink ground: 26 pt medium on a 35 pt line (Mac 18 on 26),
+/// bottom-aligned, newest at the bottom. Before the first words: "Listening…" and the caret. The words arrive a word
+/// at a time at about speaking pace; the paragraph being spoken is white (its newest, still-settling words dimmer,
+/// then the red caret) and earlier paragraphs dim to 72 % white. It grows with the text up to the room it is given,
+/// then keeps the newest lines in view while older ones fade out under its top edge. Display only: no speaker labels.
 private struct LiveTextArea: View {
     let text: TranscribeCore.LiveText
     let note: String?
     /// Show text at once and hold the caret still (Reduce Motion, UI tests).
     let steady: Bool
-    /// "Transcribed on this iPhone. Speakers are separated when you stop."
-    let hint: String
+    /// The red caret after the newest word (off while paused).
+    let showsCaret: Bool
+    /// `recording.liveText` (new root) or `recording.liveTranscript` (old root).
+    let id: String
 
-    @State private var contentHeight: CGFloat = 26
+    @State private var contentHeight: CGFloat = 35
     @State private var viewportHeight: CGFloat = 0
     /// Words shown so far; nil until the area first appears (text already spoken is then shown at once).
     @State private var revealed: Int?
@@ -444,14 +504,14 @@ private struct LiveTextArea: View {
         Group {
             if let note {
                 Text(note)
-                    .font(DS.Typo.subheadline)
-                    .foregroundStyle(DS.Colour.secondary)
+                    .recordingFont(17, mac: 14, weight: .medium, relativeTo: .body)
+                    .foregroundStyle(RecordingDarkPalette.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier(AX.Recording.liveTextNote)
             } else {
                 ScrollView {
-                    LiveTextBody(paragraphs: paragraphs, steady: steady, hint: hint)
+                    LiveTextBody(paragraphs: paragraphs, steady: steady, showsCaret: showsCaret)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }
@@ -466,7 +526,7 @@ private struct LiveTextArea: View {
                 .task(id: totalWords) { await reveal(upTo: totalWords) }
             }
         }
-        .modifier(LiveCardAccessibility(hasNote: note != nil, spoken: spokenText))
+        .modifier(LiveCardAccessibility(hasNote: note != nil, spoken: spokenText, id: id))
     }
 
     private var paragraphs: [LiveParagraph] {
@@ -509,25 +569,20 @@ private struct LiveTextArea: View {
     private struct LiveTextBody: View {
         let paragraphs: [LiveParagraph]
         let steady: Bool
-        let hint: String
+        let showsCaret: Bool
         @State private var blink = 1.0
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: Self.paragraphSpacing) {
                 if paragraphs.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        styled(Text("\(Text("Listening…").foregroundStyle(DS.Colour.ink))\(caret)"))
-                        Text(hint)
-                            .font(DS.Typo.subheadline)
-                            .foregroundStyle(DS.Colour.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .transition(.opacity)
+                    styled(showsCaret
+                           ? Text("\(Text("Listening…").foregroundStyle(RecordingDarkPalette.olderText))\(caret)")
+                           : Text("Listening…").foregroundStyle(RecordingDarkPalette.olderText))
+                        .transition(.opacity)
                 }
                 ForEach(paragraphs) { paragraph in
                     let isCurrent = paragraph.id == paragraphs.last?.id
                     styled(content(paragraph, isCurrent: isCurrent))
-                        .opacity(isCurrent ? 1 : 0.5)
                 }
             }
             .animation(steady ? nil : .easeOut(duration: 0.4), value: paragraphs.last?.id)
@@ -537,33 +592,56 @@ private struct LiveTextArea: View {
             }
         }
 
+        /// 10 pt between paragraphs (Mac 6), as the boards.
+        #if os(macOS)
+        static let paragraphSpacing: CGFloat = 6
+        #else
+        static let paragraphSpacing: CGFloat = 10
+        #endif
+
         private func styled(_ text: Text) -> some View {
             text
-                .font(DS.Typo.transcript)
-                .lineSpacing(DS.Typo.transcriptLineSpacing)
+                .recordingFont(RecordingDarkPalette.liveTextSize, mac: RecordingDarkPalette.liveTextSize,
+                               weight: .medium, relativeTo: .title)
+                .tracking(-0.2)
+                .lineSpacing(RecordingDarkPalette.liveLineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
                 .textRenderer(CaretBlinkRenderer(opacity: steady ? 1 : blink))
         }
 
         private var caret: Text {
             Text(Self.caret)
-                .foregroundStyle(DS.Colour.accent)
+                .foregroundStyle(RecordingDarkPalette.record)
                 .customAttribute(CaretAttribute())
         }
 
+        /// The current paragraph: settled words white, still-settling words dimmer, then the caret. Earlier
+        /// paragraphs: 72 % white.
         private func content(_ paragraph: LiveParagraph, isCurrent: Bool) -> Text {
             let gap = !paragraph.confirmed.isEmpty && !paragraph.volatile.isEmpty ? " " : ""
-            let confirmed = Text(paragraph.confirmed).foregroundStyle(DS.Colour.ink)
-            let volatile = Text(gap + paragraph.volatile).foregroundStyle(DS.Colour.secondary)
-            return isCurrent ? Text("\(confirmed)\(volatile)\(caret)") : Text("\(confirmed)\(volatile)")
+            guard isCurrent else {
+                return Text(paragraph.confirmed + gap + paragraph.volatile).foregroundStyle(RecordingDarkPalette.olderText)
+            }
+            let confirmed = Text(paragraph.confirmed).foregroundStyle(RecordingDarkPalette.text)
+            let volatile = Text(gap + paragraph.volatile).foregroundStyle(RecordingDarkPalette.tentativeText)
+            return showsCaret ? Text("\(confirmed)\(volatile)\(caret)") : Text("\(confirmed)\(volatile)")
         }
 
-        /// 2 × 16 pt rounded caret with a 3 pt lead, standing on the baseline (so it never grows the line), drawn once
-        /// as a template image so it can sit inside `Text`.
-        static let caret: Image = Image(size: CGSize(width: 5, height: 16)) { ctx in
-            ctx.fill(Path(roundedRect: CGRect(x: 3, y: 0, width: 2, height: 16), cornerRadius: 1, style: .circular), with: .color(.black))
+        /// The board's caret: a rounded bar 4 pt after the last word, 3 × 26 pt (Mac 2 × 18 after 3 pt), standing on
+        /// the baseline a little below it, drawn once as a template image so it can sit inside `Text`.
+        #if os(macOS)
+        static let caret: Image = Image(size: CGSize(width: 5, height: 18)) { ctx in
+            ctx.fill(Path(roundedRect: CGRect(x: 3, y: 0, width: 2, height: 18), cornerRadius: 1, style: .circular),
+                     with: .color(.black))
         }
         .renderingMode(.template)
+        #else
+        static let caret: Image = Image(size: CGSize(width: 7, height: 26)) { ctx in
+            ctx.fill(Path(roundedRect: CGRect(x: 4, y: 0, width: 3, height: 26), cornerRadius: 1.5, style: .circular),
+                     with: .color(.black))
+        }
+        .renderingMode(.template)
+        #endif
     }
 }
 
@@ -588,30 +666,31 @@ private struct CaretBlinkRenderer: TextRenderer, Animatable {
     }
 }
 
-/// With live text the card is one element whose label carries the text; with a note, the note is its own element.
+/// With live text the area is one element whose label carries the text; with a note, the note is its own element.
 private struct LiveCardAccessibility: ViewModifier {
     let hasNote: Bool
     let spoken: String
+    let id: String
 
     func body(content: Content) -> some View {
         if hasNote {
             content
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("Live transcript")
-                .accessibilityIdentifier(AX.Recording.liveTranscript)
+                .accessibilityIdentifier(id)
         } else {
             content
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spoken)
                 .accessibilityAddTraits(.updatesFrequently)
-                .accessibilityIdentifier(AX.Recording.liveTranscript)
+                .accessibilityIdentifier(id)
         }
     }
 }
 
-/// The recording screen's ⋯ menu: this recording's Language and Tags…, and Discard recording…. A view of its own, so
-/// it is not rebuilt with every tick of the elapsed time and every word of the live text: an open menu rebuilt under
-/// the finger dropped the tap on its item.
+/// The recording screen's ⋯ menu: Tags…, this recording's Language, on the Mac Recording Source (disabled: the source
+/// is set before recording), and Discard Recording…. A view of its own, so it is not rebuilt with every tick of the
+/// elapsed time and every word of the live text: an open menu rebuilt under the finger dropped the tap on its item.
 private struct RecordingMoreMenu: View {
     @Environment(AppEnvironment.self) private var env
     let isStopping: Bool
@@ -622,6 +701,10 @@ private struct RecordingMoreMenu: View {
 
     var body: some View {
         Menu {
+            // A beat later: a sheet asked for while the menu closes did not show on the Mac's recording window (G4).
+            Button("Tags…", systemImage: "face.smiling") { DispatchQueue.main.async { showsTags = true } }
+                .disabled(recorder.recordingID == nil)
+                .accessibilityIdentifier(AX.Recording.Menu.tags)
             Picker(selection: Binding(get: { env.settings.language }, set: { env.settings.language = $0 })) {
                 Text("Automatic").tag(LanguageHint.automatic)
                 ForEach(Languages.parakeetV3, id: \.code) { language in
@@ -632,35 +715,33 @@ private struct RecordingMoreMenu: View {
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier(AX.Recording.Menu.language)
-            Button("Tags…", systemImage: "face.smiling") { showsTags = true }
-                .disabled(recorder.recordingID == nil)
-                .accessibilityIdentifier(AX.Recording.Menu.tags)
+            #if os(macOS)
+            // What this recording captures; the source is chosen before recording (every source control is
+            // disabled while recording, `mac-audio.md`).
+            Picker(selection: .constant(recorder.sources)) {
+                ForEach(CaptureSources.allCases, id: \.self) { source in
+                    Text(RecordingSourceCopy.title(source)).tag(source)
+                }
+            } label: {
+                Label("Recording Source", systemImage: RecordingSourceCopy.symbol(recorder.sources))
+            }
+            .pickerStyle(.menu)
+            .disabled(true)
+            .accessibilityIdentifier(AX.Recording.Menu.source)
+            #endif
             Divider()
             Button(CopyControl.title("Discard recording…", mac: "Discard Recording…"), systemImage: "trash", role: .destructive) {
                 isConfirmingDiscard = true
             }
             .accessibilityIdentifier(AX.Recording.Menu.discard)
         } label: {
-            #if os(macOS)
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.ink)
-                .frame(width: 32, height: 32)
-                .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
-            #else
-            Image(systemName: "ellipsis")
-                .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(DS.Colour.ink)
-                .frame(width: DS.Size.toolbarButton, height: DS.Size.toolbarButton)
-                .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
-            #endif
+            DarkRoundFace(systemImage: "ellipsis", diameter: RecordingLayout.topButton,
+                          symbolSize: RecordingLayout.topSymbol)
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(DarkPressStyle())
         .menuIndicator(.hidden)
-        .tint(DS.Colour.ink)
+        .tint(RecordingDarkPalette.text)
         .fixedSize()
         .disabled(isStopping || recorder.state == .stopping || !recorder.isActive)
         .help("More Options")

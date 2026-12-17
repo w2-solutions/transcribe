@@ -88,7 +88,7 @@ extension SyncSuites {
             let wait = try t.a.otherDeviceWait()
             #expect(makingDevice(wait) == (try id(t.b)), "\(wait)")
             if case .elsewhere(let info, let model, _) = wait {
-                #expect(info.platform == .mac && info.activeAt == t.b.clock.date && model == "Apple's model")
+                #expect(info.platform == .mac && info.activeAt == t.b.clock.date && model == "Apple’s model")
             }
 
             // A change to another device's row here (never made by the app) is never sent, by the fast path or a scan.
@@ -353,12 +353,13 @@ extension SyncSuites {
             #expect(await t.b.transport.refetchCount == 1)
 
             // The next start: the record arrives once, nothing is sent, and the marker is set. The "sharing.v9"
-            // catch-up (V9) refetches its three types after it, and "devices.v10" (V10) the devices again, so five
-            // refetches in all.
+            // catch-up (V9) refetches its three types after it, "devices.v10" (V10) the devices again, "spaces.v11"
+            // (V11) its three types (no space exists, so it reads no recording) and "profiles.v11" (V11) the voices,
+            // so nine refetches in all.
             await t.b.relaunch()
             let sequence = await t.cloud.sequence(account: Self.account)
             await t.b.sync.start()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 1)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2 + SyncCoordinator.spacesTypes.count)
             #expect(row(t.b, try id(t.a))?.summarizerRaw == "ready")
             #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
             #expect(t.b.pending == 0)
@@ -368,7 +369,7 @@ extension SyncSuites {
 
             // Never again: not later in this run, nor after a relaunch.
             await t.b.sync.syncNow()
-            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 1)
+            #expect(await t.b.transport.refetchCount == 1 + SyncCoordinator.sharingTypes.count + 2 + SyncCoordinator.spacesTypes.count)
             await t.b.relaunch()
             await t.b.sync.syncNow()
             #expect(await t.b.transport.refetchCount == 0)
@@ -420,7 +421,8 @@ extension SyncSuites {
             #expect(row(t.b, aID)?.modelsData == models && row(t.b, aID)?.choicesData == choices)
             // `choicesAccount` is local only: another device's row never holds one.
             #expect(row(t.b, aID)?.choicesAccount == nil)
-            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // In any order: "devices.v10" is done after "profiles.v11" here (only the V10 marker was taken out).
+            #expect(Set(t.b.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
             expectDevicesConverged(t.devices)
@@ -448,7 +450,7 @@ extension SyncSuites {
         // MARK: Who the user waits for
 
         /// D12: a ready iPhone never makes a recording older than its 30-day window by itself, so the wait of such a
-        /// recording never names it ("Apple's model on your iPhone will make this summary soon"); a recent one does.
+        /// recording never names it ("Apple’s model on your iPhone will make this summary soon"); a recent one does.
         @Test func summaryWaitNeverNamesAHandheldForAnOldRecording() {
             let now = Date(timeIntervalSince1970: 1_765_000_000)
             let me = UUID(), phone = UUID()
@@ -476,7 +478,7 @@ extension SyncSuites {
                 Issue.record("not the iPhone: \(wait(madeAgo: 1))")
                 return
             }
-            #expect(info.id == phone && model == "Apple's model")
+            #expect(info.id == phone && model == "Apple’s model")
         }
 
         /// Who the user waits for, from a recording's route (`DeviceDirectory.summaryWait`, `model-providers.md` §8).

@@ -19,14 +19,18 @@ public struct TranscriptSpeaker: Sendable, Equatable, Identifiable {
     public var totalSeconds: Double
     /// Which stream the speaker was heard on (a `system` speaker's chip carries a speaker glyph).
     public var source: SpeakerSource
+    /// Discard Voice (V11, `people.md`): never needs a name and is never asked about.
+    public var isDiscarded: Bool
     public var id: SpeakerKey { key }
 
     public init(key: SpeakerKey, ordinal: Int, slot: Int, label: SpeakerLabelState, name: String,
                 profileID: UUID? = nil, suggestedProfileID: UUID? = nil, suggestedName: String? = nil,
-                cleanSeconds: Double = 0, totalSeconds: Double = 0, source: SpeakerSource = .mic) {
+                cleanSeconds: Double = 0, totalSeconds: Double = 0, source: SpeakerSource = .mic,
+                isDiscarded: Bool = false) {
         self.key = key; self.ordinal = ordinal; self.slot = slot; self.label = label; self.name = name
         self.profileID = profileID; self.suggestedProfileID = suggestedProfileID; self.suggestedName = suggestedName
         self.cleanSeconds = cleanSeconds; self.totalSeconds = totalSeconds; self.source = source
+        self.isDiscarded = isDiscarded
     }
 
     /// - Parameter slot: the slot to draw in, from `Recording.displaySlots`; nil uses `speaker.displaySlot` (the
@@ -35,7 +39,8 @@ public struct TranscriptSpeaker: Sendable, Equatable, Identifiable {
         self.init(key: speaker.key, ordinal: speaker.ordinal, slot: slot ?? speaker.displaySlot, label: speaker.label,
                   name: speaker.displayName, profileID: speaker.profile?.id,
                   suggestedProfileID: speaker.suggestedProfileID, suggestedName: suggestedName,
-                  cleanSeconds: speaker.cleanSeconds, totalSeconds: speaker.totalSeconds, source: speaker.source)
+                  cleanSeconds: speaker.cleanSeconds, totalSeconds: speaker.totalSeconds, source: speaker.source,
+                  isDiscarded: speaker.isDiscarded)
     }
 
     /// The chip shows the Mac audio glyph: the speaker was heard through Mac audio only.
@@ -44,10 +49,13 @@ public struct TranscriptSpeaker: Sendable, Equatable, Identifiable {
     /// Same rule as `Recording.speakersNeedingName`.
     public var needsName: Bool {
         (label == .unnamed || label == .suggested) && cleanSeconds >= MatchPolicy.default.minIdentifySeconds
+            && !isDiscarded
     }
 
     /// A suggestion that can be asked about ("Is this Karan?").
-    public var isAskable: Bool { label == .suggested && suggestedProfileID != nil && suggestedName != nil }
+    public var isAskable: Bool {
+        label == .suggested && suggestedProfileID != nil && suggestedName != nil && !isDiscarded
+    }
 
     public var chipStyle: ChipStyle {
         switch label {

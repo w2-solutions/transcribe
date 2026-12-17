@@ -111,6 +111,18 @@ public extension FakeCloud {
         }
     }
 
+    /// The w2solutions.ai invite link a UI-test run opens at launch (`TRANSCRIBE_INVITE_LINK`): Sam's share link
+    /// (`samShareLink`) as `InviteLink` makes it (`pending`; accepting works in `recipientInvited`), or the invite page
+    /// with a token that decodes to "not-a-link" (`notAnInvite`).
+    static func fakeInviteLink(_ link: FakeInviteLink) -> URL {
+        switch link {
+        case .pending:
+            InviteLink.url(forShare: samShareLink)!
+        case .notAnInvite:
+            URL(string: "https://" + InviteLink.host + InviteLink.path + "?t=bm90LWEtbGluaw")!
+        }
+    }
+
     /// The owner's name as the people see it.
     static let ownerSenderName = "Liam"
     /// The title of the summary Sam made of A (`recipient`).
@@ -127,6 +139,9 @@ public extension FakeCloud {
         let startsOn: Bool
         var prepareStore: @MainActor @Sendable (ModelContext, Date) throws -> Void = { _, _ in }
         switch scenario {
+        case .canvas:
+            // Its own cloud, people and sender (`FakeCloud+CanvasSharing.swift`), run with the `canvas` seed.
+            return canvasSharing(clock: clock)
         case .owner, .ownerSyncOff, .ownerQuota:
             // Sam accepted Liam's share; Alex was invited and has not accepted. The zones hold no copies yet: the
             // owner's first pass writes them.
@@ -203,7 +218,7 @@ public extension FakeCloud {
 
     // MARK: Building blocks
 
-    private static func shareZone(incarnation: Int, now: Date, url: Int,
+    internal static func shareZone(incarnation: Int, now: Date, url: Int,
                                   participants: [String: FakeShareParticipant]) -> FakeShareZone {
         var zone = FakeShareZone(incarnation: incarnation, created: now)
         let link = URL(string: ShareInvitation.linkPrefix + String(format: "0fake%06d", url))!
@@ -212,7 +227,7 @@ public extension FakeCloud {
         return zone
     }
 
-    private static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
+    internal static func feed(_ zones: [SharedZoneID]) -> SharedFeed {
         var feed = SharedFeed()
         for zone in zones {
             feed.seq += 1
@@ -313,11 +328,13 @@ public extension FakeCloud {
     /// A sender's zone for this account, projected by `ShareProjector` from a seed of their own, with the given
     /// rules, typed titles, dates and summaries (title, overview); `audioOf` adds that recording's `xa.` pointer with
     /// the given link, and its blob: the seed's audio file (the WAV as it is, labelled `pcm-s16le/16000/1`, as the
-    /// bytes are), as the owner's one copy in their `Audio` zone.
-    @MainActor private static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
-                                                 seed: SeedName, shares: [(UUID, ShareLevel)],
-                                                 summaries: [UUID: (String, String)], titles: [UUID: String],
-                                                 createdAt: [UUID: Date], audioOf: (UUID, URL)?) -> SenderRecords {
+    /// bytes are), as the owner's one copy in their `Audio` zone. `then` adds to the sender's library after the seed
+    /// (`canvasSharing` builds Sam's recording there on the `empty` seed).
+    @MainActor static func senderRecords(senderName: String, personID: UUID, device: String, clock: AppClock,
+                                         seed: SeedName, shares: [(UUID, ShareLevel)],
+                                         summaries: [UUID: (String, String)], titles: [UUID: String],
+                                         createdAt: [UUID: Date], audioOf: (UUID, URL)?,
+                                         then: (@MainActor (ModelContext, AppPaths) throws -> Void)? = nil) -> SenderRecords {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("transcribe-fake-\(device)-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -326,6 +343,7 @@ public extension FakeCloud {
             let paths = AppPaths(root: root)
             try paths.prepare()
             try Seeds.apply(seed, context: container.mainContext, paths: paths, clock: clock)
+            try then?(container.mainContext, paths)
             let store = LibraryStore(context: container.mainContext, paths: paths,
                                      deviceIdentity: FixedDeviceIdentity(device), clock: clock,
                                      localChannel: CaptureChannel.iphone)

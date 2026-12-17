@@ -3,18 +3,18 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Transcripts (redesign §2.6; on the Mac, the General tab's copy rows, §3.7): Copy when a recording
+/// Settings → Transcripts (redesign §2.6; on the Mac, the General pane's copy rows, §3.7): Copy when a recording
 /// finishes, Hide filler words and the copy footnote. The Copy button itself never reads a setting: it always copies
-/// with speakers and times.
+/// with speakers and times. The General pages place the rows themselves with Appearance; this view groups the two rows
+/// on their own.
 struct TranscriptsSettingsSection: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsSectionHeader("Transcripts")
-            SettingsCard {
+        VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+            ListCard {
                 AutoCopySettingsRow()
                 FillerWordsSettingsRow()
             }
-            SettingsFootnote(Self.footnote)
+            SettingsListFootnote(Self.footnote)
         }
     }
 
@@ -31,7 +31,7 @@ struct FillerWordsSettingsRow: View {
 
     var body: some View {
         @Bindable var settings = env.settings
-        ToggleRow(systemImage: "text.badge.minus", tint: .neutral, title: "Hide filler words", isOn: $settings.removeFillers)
+        SettingsListToggle(title: "Hide filler words", isOn: $settings.removeFillers)
             .accessibilityIdentifier(AX.Settings.removeFillers)
     }
 }
@@ -47,12 +47,14 @@ struct AutoCopySettingsRow: View {
                 ForEach(CopyFormat.allCases, id: \.self) { Text($0.title).tag($0) }
             }
         } label: {
-            // On the iPhone the choice doesn't fit beside the title, so ValueRow puts it under the title.
-            ValueRow(systemImage: "doc.on.doc", tint: .neutral, title: Self.title,
-                     value: settings.autoCopy.title, accessory: .menu)
+            // The board's layout: the choice under the title when it doesn't fit beside it.
+            SettingsListRow(Self.title, value: settings.autoCopy.title, accessory: .menu)
                 .multilineTextAlignment(.leading)
         }
         .buttonStyle(.plain)
+        // The label is a drawn row, which the Mac exposes with no words: say them outright (G3b).
+        .accessibilityLabel(Self.title)
+        .accessibilityValue(settings.autoCopy.title)
         .accessibilityIdentifier(AX.Settings.autoCopyRow)
     }
 

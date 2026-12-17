@@ -9,7 +9,7 @@ import TranscribeCore
 //
 // These accessors extend the current schema's types: a later schema moves them with the other computed accessors.
 
-public extension TranscribeSchemaV10.Folder {
+public extension TranscribeSchemaV11.Folder {
     /// The longest tag title the store accepts, after trimming and without the emoji (every tag text field cuts input
     /// at this length).
     nonisolated static let maxNameLength = 40
@@ -63,7 +63,7 @@ public extension TranscribeSchemaV10.Folder {
     var displayEmoji: String { emoji ?? TagName.defaultEmoji(title: title, id: id) }
 }
 
-public extension TranscribeSchemaV10.Recording {
+public extension TranscribeSchemaV11.Recording {
     /// The recording's tag ids: `tagIDs` once written on this device, else the legacy folder's id (every recording a
     /// pre-V6 build wrote), else none. Ids of tags that have not arrived, or were deleted, are included; resolving
     /// them (`tags`, `tags(resolvingIn:)`) skips them.
@@ -84,17 +84,37 @@ public extension TranscribeSchemaV10.Recording {
 
     /// The recording's tags in display order (`Folder.displayOrder`), resolved against `byID`; ids with no tag in
     /// `byID` are skipped. Use this in lists, with one dictionary built from a `@Query` of the tags.
+    ///
+    /// V11: a space is never one of a recording's tags (its space is `spaceID`), so a space's id in the list is skipped
+    /// too. A build before V11 sees spaces as tags and can put one in `tagIDs` (or make it the legacy folder).
     func tags(resolvingIn byID: [UUID: Folder]) -> [Folder] {
         var seen = Set<UUID>()
-        return effectiveTagIDs.compactMap { id in seen.insert(id).inserted ? byID[id] : nil }.sorted(by: Folder.displayOrder)
+        return effectiveTagIDs.compactMap { id in seen.insert(id).inserted ? byID[id] : nil }
+            .filter { !$0.isSpace }.sorted(by: Folder.displayOrder)
     }
 
     /// The recording's tags in display order, resolved in its own model context (one fetch of the tags). Ids with no
     /// tag here are skipped. A recording that has no context (deleted) reads its legacy folder only.
     var tags: [Folder] {
-        if tagIDs == nil { return folder.map { [$0] } ?? [] }
+        if tagIDs == nil { return folder.flatMap { $0.isSpace ? nil : [$0] } ?? [] }
         guard !effectiveTagIDs.isEmpty else { return [] }
         guard let context = modelContext, let all = try? context.fetch(FetchDescriptor<Folder>()) else { return [] }
         return tags(resolvingIn: Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }))
+    }
+}
+
+public extension TranscribeSchemaV11.VoiceProfile {
+    /// The voice's tag ids (V11, `voice-tags.md`): `tagIDs`, nil read as none. Ids of tags that have not arrived, or
+    /// were deleted, are included; resolving them (`tags(resolvingIn:)`) skips them.
+    var tagIDSet: Set<UUID> { Set(tagIDs ?? []) }
+
+    /// Whether the voice carries the tag.
+    func hasTag(_ id: UUID) -> Bool { tagIDs?.contains(id) ?? false }
+
+    /// The voice's tags in display order (`Folder.displayOrder`), resolved against `byID`; ids with no tag in `byID`
+    /// are skipped. Use this in lists, with one dictionary built from a `@Query` of the tags.
+    func tags(resolvingIn byID: [UUID: Folder]) -> [Folder] {
+        // V11: a voice's spaces are in `tagIDs` too (`spaces.md`); they are never shown as its tags.
+        tagIDSet.compactMap { byID[$0] }.filter { !$0.isSpace }.sorted(by: Folder.displayOrder)
     }
 }

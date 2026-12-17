@@ -478,6 +478,7 @@ struct ProcessingCopyTests {
         #expect(s(.separating, .done, 0) == "No speech found")
         #expect(s(.separating, .waiting) == "Finds who spoke when")
         #expect(s(.matching, .waiting) == "No saved voices yet")
+        #expect(s(.matching, .waiting, nil, ["Liam", "Karan"]) == "Compares with your saved voices")
         #expect(s(.matching, .active(fraction: nil), nil, ["Liam", "Karan"]) == "Compared with Liam and Karan")
         #expect(s(.matching, .skipped("Identify speakers is off")) == "Identify speakers is off")
     }

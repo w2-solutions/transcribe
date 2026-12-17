@@ -221,7 +221,7 @@ struct CopyControl: View {
         .menuIndicator(.hidden)
         #endif
         .help(Self.title("Copy with speakers and times", mac: "Copy with Speakers and Times (⇧⌘C)"))
-        .accessibilityLabel("Copy transcript")
+        .accessibilityLabel(Self.title("Copy with speakers and times", mac: "Copy transcript"))
         .accessibilityIdentifier(AX.Transcript.copyButton)
     }
 
