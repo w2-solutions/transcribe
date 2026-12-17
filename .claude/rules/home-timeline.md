@@ -58,14 +58,14 @@ Top to bottom (board Main, 390 wide):
 ### The timeline (`Features/Timeline.swift`, `TimelineModel`)
 
 - One list from the library and, under All only, the shared copies from `Sharing.store` (a read-only union; nothing is copied; decision 4). Within a space only that space's own recordings show. Newest first by `createdAt` (a shared copy by the time it was recorded, not received).
-- **Grouping (decision 7): Day, Week, Month or Year** is how the list is grouped, never a filter: every recording stays in the list. A segmented control "Group by" sits at the right of the first section's heading only (ids `home.groupBy`, `home.groupBy.day|week|month|year`), remembered per device (`AppSettings.timelineGrouping`, default Day, never synced).
-- Section headings (20 pt bold): Day: "Today", "Yesterday", then "Thu 10 Dec", with the year added when it is not this year ("Thu 4 Dec 2025"); the boards' "Thu 10 Dec · 18 min" uses the same date form. Week: "This week", "Last week", then "7–13 Dec" (Monday to Sunday by the locale's first weekday). Month: "December", then "November", with the year when not this year ("December 2025"). Year: "2026", "2025".
-- Each heading but the first shows its count at the right in secondary text ("3"); the first shows the Group by control instead. Headings stick while scrolling. Ids `home.section.<i>`, value the heading.
+- **Relative date headings, no grouping choice** (decided 2026-12-17 at Liam's request: "the group by day, week and month and year filter is basically useless… remove it altogether and we just have relative dates for scrolling the list"; this replaces decision 7's Group by Day, Week, Month or Year, its control, its ⋯ and View menu items and `AppSettings.timelineGrouping`, whose stored value is no longer read). Every recording stays in the list.
+- Section headings (20 pt bold), newest first, in the user's calendar, locale and first weekday (`TimelineDateSections`): "Today" (a recording dated later, from a clock that runs ahead, too), "Yesterday", each earlier day of this week by name ("Monday"), "Last week" (the rest of the previous calendar week), "Earlier this month" (only when this month has days before last week), then one per month: "November", with the year for another year's months ("December 2025"). A heading shows only when a recording falls under it.
+- Every heading shows its count at the right in secondary text ("3"). Headings stick while scrolling. Ids `home.section.<i>`, value the heading.
 - Empty: with no recordings at all, "No recordings yet" and "Tap the record button to start. Transcribe works on this iPhone, even offline." (`DeviceCopy` for Mac wording). Inside a space with none: "Nothing in Work yet" and "Recordings with Work people, or made on a device Work files, land here." With Whose → Shared with me and none: "Nothing shared with you yet".
 
 ### A row (view `Home/TimelineRowView.swift` over the kit's `TimelineRail`, `TimelineCard`, `PeopleStack`, `InlineAskBar`; model `TimelineRow`; `redesign-kit.md`)
 
-- **Gutter** (58 wide, left of the card): the time ("2:24 pm", 12 pt tabular, secondary); under it the space name (11 pt semibold, secondary) when the list shows All and the recording has a space; under that a 2 pt vertical line in 10 % ink joining the rows. A shared copy shows only its time (decision 4; the board's "Personal" under "Quote for the deck" is wrong). In Week, Month and Year grouping the time becomes "Wed 2:24 pm", "16 Dec", "16 Dec" respectively.
+- **Gutter** (58 wide, left of the card): the time ("2:24 pm", 12 pt tabular, secondary); under it the space name (11 pt semibold, secondary) when the list shows All and the recording has a space; under that a 2 pt vertical line in 10 % ink joining the rows. A shared copy shows only its time (decision 4; the board's "Personal" under "Quote for the deck" is wrong). Under "Last week" the time is "Wed 2:24 pm"; under "Earlier this month" and the months, "16 Dec".
 - **Card** (white, radius 20, padding 14/16, soft shadow):
   - Line 1: the unseen dot (8 pt accent blue, label "New", only while `hasUnseenResult`) and the title (17 pt semibold, one line), with the duration at the right ("27 min", "1 h 4 min", "45 s"; 13 pt tabular, secondary).
   - Line 2: the preview, 2 lines, 15 pt secondary: the summary's overview when there is one, else the transcript preview (`previewText`).
@@ -108,7 +108,7 @@ A sheet over home (iPhone; a popover from the card on the Mac): title "Always-on
 
 - Title "Search". The search field sits at the bottom above the tab bar (iOS search tab), placeholder "Search words, people, tags, dates" (label "Search recordings").
 - Before typing, sections of tappable pills, each adding a filter chip to the field: **Spaces** (in space order), **People** (named voices, disc and name, ordered by recordings in the last 30 days, the user last), **Tags** with "Manage tags…" at the right of the heading, **When** ("Today", "Yesterday", "Last 7 days", "Last 30 days", "Month ▾", "Time of day ▾", "Custom range…", the existing date filters), **Whose** ("Mine", "Shared with me"). The space selected in the switcher is a filter chip when Search opens.
-- Results are timeline rows grouped by Day, newest first, with the matched words highlighted in the preview (the existing search highlighting). Shared copies are in the results unless Whose → Mine, and are never matched by a Spaces filter.
+- Results are timeline rows under the home's relative headings (2026-12-17; they were grouped by Day), newest first, with the matched words highlighted in the preview (the existing search highlighting). Shared copies are in the results unless Whose → Mine, and are never matched by a Spaces filter.
 - Ids: the existing `search.*` ids, plus `search.space.<i>`, `search.whose.mine`, `search.whose.shared`, `search.manageTags`.
 
 ## Mac home (A2-Mac; `Apps/Mac/Sources/Home/`)
@@ -116,7 +116,7 @@ A sheet over home (iPhone; a popover from the card on the Mac): title "Always-on
 - **Header** (one row): the Sections control "Recordings | People" (segmented, ids `mac.home.recordings`, `mac.home.people`; ⌘1 and ⌘2), the search field (placeholder "Search words, people, tags, dates", max 560 wide) with four menus inside it: "Person ▾", "Tag ▾", "When ▾", "Whose ▾" (the existing Mac search menus plus Whose), then a Settings button (gear, label "Settings", ⌘,).
 - **Left column** (384 wide): the space switcher; the Now card (Mac sizes: the Save pills 28 high); the timeline as on the iPhone (the gutter, the cards, the inline ask). At the bottom, over a fade, the record control: the record key (58 pt) and "New Recording" with the source under it ("Microphone and Mac audio ▾", the menu that chooses the source, `mac-audio.md`) in one glass capsule; under it the privacy footer as a button ("Transcribed on-device · synced with iCloud", `SyncCopy.footer`; it opens Settings → iCloud).
 - **Right pane:** the selected recording's transcript (`transcript-redesign.md`), white, radius 18, inset 12. With nothing selected: "Select a recording".
-- The old sidebar's Tags section, Shared with me list and chips go: tags are in Search's Tag menu and Manage Tags…, shared copies in the timeline under All and in Whose, the chips in the Now card. View menu: "Group by ▸ Day / Week / Month / Year" (⌃⌘1 to ⌃⌘4), "Manage Spaces…", "Manage Tags…".
+- The old sidebar's Tags section, Shared with me list and chips go: tags are in Search's Tag menu and Manage Tags…, shared copies in the timeline under All and in Whose, the chips in the Now card. View menu: "Manage Spaces…", "Manage Tags…" (Group by ▸ and ⌃⌘1 to ⌃⌘4 went on 2026-12-17).
 - Ids: `mac.home`, `mac.home.search`, `mac.home.menu.person|tag|when|whose`, `mac.home.settings`, `mac.home.recordControl`, `mac.home.source`, `mac.home.footer`; the timeline and Now card ids as on the iPhone.
 
 ## Seed (`TRANSCRIBE_SEED=canvas`)
@@ -132,7 +132,7 @@ A sheet over home (iPhone; a popover from the card on the Mac): title "Always-on
 
 ## Tests (to write with the logic)
 
-- `TimelineModelTests`: the union under All only, sections and headings for each grouping across year ends and the locale's first weekday, counts, shared copies' gutter without a space, Whose.
+- `TimelineModelTests`: the union under All only, the sections and their gutter, counts, shared copies' gutter without a space, Whose. `TimelineDateSectionsTests`: the headings' boundaries at midnight, the week's first day (en_AU, en_US), a month that began this week or last, the year's end and a daylight-saving day.
 - `NowCardTests` (written, tranche 1.2; not yet run): every row of the table, its wording and order, every always-on status, the notice order and the Mac-only notices, setup hidden for an empty library, saving, and the Save pills at the buffer's edges through the real `SaveChoices.resolve`.
 - `RowAskTests`: which speaker is asked, discarded and answered speakers skipped, Yes and No reaching the existing confirm and reject.
 - `SearchWhoseTests`, `SearchSpacesTests`, `SearchTabQueryTests`, `SearchTabModelTests`: written ("Search logic as built").

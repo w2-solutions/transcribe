@@ -28,13 +28,14 @@ final class HomeRedesignTests: FlowTestCase {
         Wait.label(app.waitFor(AX.Home.rowTitle(1)), contains: "Site handover with Karan")
     }
 
-    /// Group by Week: "This week", then "Last week" for the committee six days ago; the choice is kept.
-    @MainActor func testGroupByWeek() {
+    /// The headings are always relative (Group by went on 2026-12-17): "Today", "Yesterday", then "Last week" for the
+    /// committee six days ago (Thu 10 Dec), each with its count.
+    @MainActor func testRelativeHeadings() {
         let app = launch()
-        app.waitFor(AX.Home.groupByOption("week"), timeout: 30).press()
-        Wait.value(app.waitFor(AX.Home.section(0)), equals: "This week")
-        Wait.value(app.scrollTo(AX.Home.section(1)), equals: "Last week")
-        Wait.value(app.element(AX.Home.groupBy), equals: "week")
+        Wait.value(app.waitFor(AX.Home.section(0), timeout: 30), equals: "Today")
+        Wait.value(app.waitFor(AX.Home.section(1)), equals: "Yesterday")
+        Wait.value(app.scrollTo(AX.Home.section(2)), equals: "Last week")
+        XCTAssertFalse(app.element("home.groupBy").exists, "No Group by control")
     }
 
     /// The inline ask: Yes names the voice, says "Saved as Priya", and the ask goes.

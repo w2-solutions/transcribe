@@ -4,7 +4,7 @@ import SwiftUI
 ///
 /// | Style | Title | Trailing text | Where |
 /// |---|---|---|---|
-/// | `.timeline` | 20 pt bold ink (Mac 15) | the row count, 13 pt secondary (Mac 12) | the timeline's day, week, month and year headings (board Main: "Yesterday" · "3"); the first heading carries the Group by control instead |
+/// | `.timeline` | 20 pt bold ink (Mac 15) | the row count, 13 pt secondary (Mac 12) | the timeline's date headings (board Main: "Yesterday" · "3"), every one with its count |
 /// | `.list` | 13 pt semibold secondary (Mac 12) | 12 pt secondary (Mac 11) | grouped lists (P-iPhone-People: "Voices" · "5 voices"; SH-iPhone-ShareSheet: "They get", "People") |
 ///
 /// Not the uppercased `SectionHeader` of the old screens. It is a header for VoiceOver, its value the title (so a UI
@@ -18,7 +18,7 @@ public struct SectionHeading<Accessory: View>: View {
     let id: String?
     let accessory: Accessory
 
-    /// A heading with a control at its right (the first timeline heading's Group by).
+    /// A heading with a control at its right.
     public init(_ title: String, style: Style = .timeline, id: String? = nil, @ViewBuilder accessory: () -> Accessory) {
         self.title = title; self.trailing = nil; self.style = style; self.id = id; self.accessory = accessory()
     }

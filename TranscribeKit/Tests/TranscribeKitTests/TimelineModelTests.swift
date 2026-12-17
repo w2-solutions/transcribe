@@ -4,8 +4,8 @@ import TranscribeCore
 @testable import TranscribeKit
 
 // The home timeline (`home-timeline.md` "The timeline", "A row"; tranche 1.1): the union of the library and shared
-// copies under All only, Whose, a space that is gone, the four groupings and their headings across midnight, the week's
-// first day and the year's end, the gutter, and the row's wording.
+// copies under All only, Whose, a space that is gone, the relative sections and their gutter (the boundaries are
+// `TimelineDateSectionsTests`), and the row's wording.
 @Suite("TimelineModel")
 struct TimelineModelTests {
     // MARK: Fixtures
@@ -44,10 +44,10 @@ struct TimelineModelTests {
         .shared(sharedItem(at, owner: owner, title: title, unseen: unseen), senderName: sender)
     }
 
-    static func sections(_ items: [TimelineItem], _ grouping: TimelineGrouping, scope: TimelineScope = .all,
+    static func sections(_ items: [TimelineItem], scope: TimelineScope = .all,
                          spaceNames: [UUID: String] = [:], now: Date = now, locale: Locale = au,
                          senderSlots: [String: Int] = [:]) -> [TimelineSection] {
-        TimelineModel.sections(items, grouping: grouping, scope: scope, spaceNames: spaceNames, now: now,
+        TimelineModel.sections(items, scope: scope, spaceNames: spaceNames, now: now,
                                calendar: cal(locale), locale: locale, senderSlots: senderSlots)
     }
 
@@ -65,9 +65,7 @@ struct TimelineModelTests {
 
     // MARK: Basics (kept from the skeleton)
 
-    @Test func groupingsAndWhose() {
-        #expect(TimelineGrouping.allCases == [.day, .week, .month, .year])
-        #expect(TimelineGrouping.day.title == "Day")
+    @Test func whoseChoices() {
         #expect(WhoseFilter.allCases == [.all, .mine, .sharedWithMe])
     }
 
@@ -141,7 +139,7 @@ struct TimelineModelTests {
         #expect(TimelineModel.items(own: [dangling], shared: [], scope: .space(gone), whose: .all).count == 1)
         // The gutter shows no name for a space not in `spaceNames`.
         let rows = Self.sections(TimelineModel.items(own: [dangling, filed], shared: [], scope: .all, whose: .all),
-                                 .day, spaceNames: [work: "Work"]).flatMap(\.rows)
+                                 spaceNames: [work: "Work"]).flatMap(\.rows)
         #expect(rows.map(\.spaceName) == [nil, "Work"])
     }
 
@@ -159,145 +157,58 @@ struct TimelineModelTests {
         #expect(TimelineModel.sharedItems([section]) == [.shared(one, senderName: "Sam")])
     }
 
-    // MARK: Day
+    // MARK: Sections
 
-    @Test func dayHeadingsTodayYesterdayThenDates() {
+    /// Wed 16 Dec 2026: every kind of heading once, newest first, each with its gutter.
+    @Test func sectionsRunFromTodayBackThroughTheMonths() {
         let items = TimelineModel.items(own: [
             Self.own(Self.date(2026, 12, 16, 14, 24)),
             Self.own(Self.date(2026, 12, 15, 16, 10)),
             Self.own(Self.date(2026, 12, 15, 11, 30)),
-            Self.own(Self.date(2026, 12, 15, 9, 5)),
+            Self.own(Self.date(2026, 12, 14, 9, 0)),
             Self.own(Self.date(2026, 12, 10, 19, 30)),
-            Self.own(Self.date(2025, 12, 4, 10)),
+            Self.own(Self.date(2026, 12, 3, 10)),
+            Self.own(Self.date(2026, 11, 20, 10)),
+            Self.own(Self.date(2026, 1, 5, 10)),
+            Self.own(Self.date(2025, 12, 20, 10)),
         ], shared: [], scope: .all, whose: .all)
-        let sections = Self.sections(items, .day)
-        #expect(Self.headings(sections) == ["Today", "Yesterday", "Thu 10 Dec", "Thu 4 Dec 2025"])
-        #expect(sections.map(\.count) == [1, 3, 1, 1])
+        let sections = Self.sections(items)
+        #expect(Self.headings(sections) == ["Today", "Yesterday", "Monday", "Last week", "Earlier this month",
+                                            "November", "January", "December 2025"])
+        #expect(sections.map(\.count) == [1, 2, 1, 1, 1, 1, 1, 1])
+        #expect(sections.flatMap(\.rows).map(\.time) == ["2:24 pm", "4:10 pm", "11:30 am", "9:00 am", "Thu 7:30 pm",
+                                                         "3 Dec", "20 Nov", "5 Jan", "20 Dec"])
         #expect(sections[1].start == Self.date(2026, 12, 15, 0, 0))
+        #expect(sections[3].start == Self.date(2026, 12, 7, 0, 0))
+        #expect(sections[5].start == Self.date(2026, 11, 1, 0, 0))
     }
 
-    @Test func midnightSplitsTheDays() {
+    @Test func onlySectionsWithRecordingsShow() {
         let items = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 12, 16, 0, 0, 0), title: "Just after"),
-            Self.own(Self.date(2026, 12, 15, 23, 59, 59), title: "Just before"),
+            Self.own(Self.date(2026, 12, 16, 9)),
+            Self.own(Self.date(2026, 10, 2, 9)),
         ], shared: [], scope: .all, whose: .all)
-        let sections = Self.sections(items, .day)
-        #expect(Self.headings(sections) == ["Today", "Yesterday"])
-        #expect(sections.map { $0.rows.map(\.title) } == [["Just after"], ["Just before"]])
+        #expect(Self.headings(Self.sections(items)) == ["Today", "October"])
     }
 
-    @Test func aDayInTheFutureShowsItsDate() {
+    @Test func aRecordingInTheFutureIsUnderToday() {
         let items = [TimelineItem.own(Self.own(Self.date(2026, 12, 18, 9)))]
-        #expect(Self.headings(Self.sections(items, .day)) == ["Fri 18 Dec"])
-    }
-
-    @Test func yesterdayAcrossTheYearsEnd() {
-        let newYear = Self.date(2026, 1, 1, 10)
-        let items = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 1, 1, 8)),
-            Self.own(Self.date(2025, 12, 31, 22)),
-            Self.own(Self.date(2025, 12, 30, 22)),
-        ], shared: [], scope: .all, whose: .all)
-        #expect(Self.headings(Self.sections(items, .day, now: newYear)) == ["Today", "Yesterday", "Tue 30 Dec 2025"])
+        let sections = Self.sections(items)
+        #expect(Self.headings(sections) == ["Today"])
+        #expect(sections[0].rows[0].time == "9:00 am")
     }
 
     @Test func sectionsSortItemsThatAreNotInOrder() {
         let older = TimelineItem.own(Self.own(Self.date(2026, 12, 15), title: "Older"))
         let newer = TimelineItem.own(Self.own(Self.date(2026, 12, 16, 9), title: "Newer"))
-        let sections = Self.sections([older, newer], .day)
+        let sections = Self.sections([older, newer])
         #expect(Self.headings(sections) == ["Today", "Yesterday"])
-        #expect(Self.sections([], .day).isEmpty)
+        #expect(Self.sections([]).isEmpty)
     }
 
-    // MARK: Week
-
-    @Test func weeksStartOnMondayInAustralia() {
-        let items = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 12, 14, 0, 0), title: "Monday this week"),
-            Self.own(Self.date(2026, 12, 13, 23, 59), title: "Sunday last week"),
-            Self.own(Self.date(2026, 12, 7, 9), title: "Monday last week"),
-            Self.own(Self.date(2026, 12, 6, 9), title: "Week across months"),
-            Self.own(Self.date(2026, 11, 18, 9), title: "November week"),
-        ], shared: [], scope: .all, whose: .all)
-        let sections = Self.sections(items, .week)
-        #expect(Self.headings(sections) == ["This week", "Last week", "30 Nov – 6 Dec", "16–22 Nov"])
-        #expect(sections.map(\.count) == [1, 2, 1, 1])
-    }
-
-    @Test func weeksStartOnSundayInTheUS() {
-        let at = { (y: Int, m: Int, d: Int, h: Int) in Self.date(y, m, d, h, locale: Self.us) }
-        let items = TimelineModel.items(own: [
-            Self.own(at(2026, 12, 13, 9), title: "Sunday this week"),
-            Self.own(at(2026, 12, 12, 9), title: "Saturday last week"),
-            Self.own(at(2026, 12, 5, 9), title: "Week across months"),
-        ], shared: [], scope: .all, whose: .all)
-        let sections = Self.sections(items, .week, locale: Self.us)
-        #expect(Self.headings(sections) == ["This week", "Last week", "29 Nov – 5 Dec"])
-    }
-
-    @Test func weeksAcrossTheYearsEnd() {
-        // Thursday 1 January 2026: the week runs Monday 29 December 2025 to Sunday 4 January 2026.
-        let newYear = Self.date(2026, 1, 1, 10)
-        let items = TimelineModel.items(own: [
-            Self.own(Self.date(2025, 12, 30, 9), title: "This week, last year"),
-            Self.own(Self.date(2025, 12, 24, 9), title: "Last week"),
-            Self.own(Self.date(2025, 12, 17, 9), title: "Earlier"),
-        ], shared: [], scope: .all, whose: .all)
-        #expect(Self.headings(Self.sections(items, .week, now: newYear)) == ["This week", "Last week", "15–21 Dec 2025"])
-
-        // Seen from later in 2026 the same week names both years; a week wholly in 2025 names it once.
-        let later = Self.date(2026, 3, 4, 10)
-        let old = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 1, 2, 9)),
-            Self.own(Self.date(2025, 12, 17, 9)),
-        ], shared: [], scope: .all, whose: .all)
-        #expect(Self.headings(Self.sections(old, .week, now: later)) == ["29 Dec 2025 – 4 Jan 2026", "15–21 Dec 2025"])
-    }
-
-    // MARK: Month and year
-
-    @Test func monthHeadingsAddTheYearWhenNotThisYear() {
-        let items = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 12, 1, 0, 0)),
-            Self.own(Self.date(2026, 11, 30, 23, 59)),
-            Self.own(Self.date(2026, 11, 2)),
-            Self.own(Self.date(2025, 12, 20)),
-        ], shared: [], scope: .all, whose: .all)
-        let sections = Self.sections(items, .month)
-        #expect(Self.headings(sections) == ["December", "November", "December 2025"])
-        #expect(sections.map(\.count) == [1, 2, 1])
-    }
-
-    @Test func monthsAcrossTheYearsEnd() {
-        let newYear = Self.date(2026, 1, 1, 10)
-        let items = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 1, 1, 0, 0)),
-            Self.own(Self.date(2025, 12, 31, 23, 59, 59)),
-        ], shared: [], scope: .all, whose: .all)
-        #expect(Self.headings(Self.sections(items, .month, now: newYear)) == ["January", "December 2025"])
-    }
-
-    @Test func yearHeadings() {
-        let items = TimelineModel.items(own: [
-            Self.own(Self.date(2026, 1, 1, 0, 0)),
-            Self.own(Self.date(2025, 12, 31, 23, 59, 59)),
-            Self.own(Self.date(2025, 3, 1)),
-        ], shared: [], scope: .all, whose: .all)
-        let sections = Self.sections(items, .year)
-        #expect(Self.headings(sections) == ["2026", "2025"])
-        #expect(sections.map(\.count) == [1, 2])
-    }
-
-    // MARK: The gutter
-
-    @Test func theGuttersTimeFollowsTheGrouping() {
-        let item = TimelineItem.own(Self.own(Self.date(2026, 12, 16, 14, 24)))
-        #expect(Self.sections([item], .day)[0].rows[0].time == "2:24 pm")
-        #expect(Self.sections([item], .week)[0].rows[0].time == "Wed 2:24 pm")
-        #expect(Self.sections([item], .month)[0].rows[0].time == "16 Dec")
-        #expect(Self.sections([item], .year)[0].rows[0].time == "16 Dec")
+    @Test func theGutterReadsInTheLocale() {
         let morning = TimelineItem.own(Self.own(Self.date(2026, 12, 16, 11, 5)))
-        #expect(Self.sections([morning], .day, locale: Self.us)[0].rows[0].time == "11:05 am")
+        #expect(Self.sections([morning], locale: Self.us)[0].rows[0].time == "11:05 am")
     }
 
     @Test func theSpaceNameShowsUnderAllForOwnRecordingsOnly() {
@@ -306,9 +217,9 @@ struct TimelineModelTests {
         let loose = TimelineItem.own(Self.own(Self.date(2026, 12, 16, 12)))
         let copy = Self.shared(Self.date(2026, 12, 16, 11, 5))
         let names = [personal: "Personal"]
-        let all = Self.sections([mine, copy, loose], .day, spaceNames: names).flatMap(\.rows)
+        let all = Self.sections([mine, copy, loose], spaceNames: names).flatMap(\.rows)
         #expect(all.map(\.spaceName) == ["Personal", nil, nil])
-        let inSpace = Self.sections([mine], .day, scope: .space(personal), spaceNames: names).flatMap(\.rows)
+        let inSpace = Self.sections([mine], scope: .space(personal), spaceNames: names).flatMap(\.rows)
         #expect(inSpace.map(\.spaceName) == [nil])
     }
 
@@ -350,7 +261,7 @@ struct TimelineModelTests {
 
     @Test func aSharedRowNamesItsSenderAndShowsNoPeopleOrTags() {
         let item = Self.shared(Self.date(2026, 12, 16, 11, 5), unseen: true)
-        let row = Self.sections([item], .day, spaceNames: [:])[0].rows[0]
+        let row = Self.sections([item], spaceNames: [:])[0].rows[0]
         #expect(row.kind == "shared")
         #expect(row.sender == TimelineSender(name: "Sam", initial: "S", slot: TimelineSender.defaultSlot))
         #expect(row.sender?.marker == "From Sam")
@@ -371,13 +282,13 @@ struct TimelineModelTests {
                 == "Physio appointment, 27 minutes, shared with Sam and Alex.")
         #expect(row.accessibilitySummary() == "Physio appointment, 27 minutes.")
 
-        let shared = Self.sections([Self.shared(Self.date(2026, 12, 16, 11, 5))], .day, spaceNames: [:])[0].rows[0]
+        let shared = Self.sections([Self.shared(Self.date(2026, 12, 16, 11, 5))], spaceNames: [:])[0].rows[0]
         #expect(shared.accessibilitySummary(sharedWith: ["Alex"]) == "From Sam, Quote for the deck, 18 minutes.")
     }
 
     @Test func aSendersLinkedVoiceGivesTheirColour() {
         let item = Self.shared(Self.date(2026, 12, 16, 11, 5), owner: "owner-sam")
-        let row = Self.sections([item], .day, senderSlots: ["owner-sam": 0])[0].rows[0]
+        let row = Self.sections([item], senderSlots: ["owner-sam": 0])[0].rows[0]
         #expect(row.sender?.slot == 0)
     }
 
@@ -480,15 +391,17 @@ struct TimelineModelTests {
     // MARK: Size
 
     @Test func aLargeLibraryGroupsInOnePass() {
-        // 5,000 recordings an hour apart: sections are contiguous, counts add up, and every row keeps its order.
+        // 5,000 recordings an hour apart (back to June 2026): sections are contiguous, counts add up, every row keeps
+        // its order, and no heading repeats.
         let base = Self.now
         let own = (0..<5_000).map { Self.own(base.addingTimeInterval(Double(-$0) * 3_600), title: "R\($0)") }
         let items = TimelineModel.items(own: own, shared: [], scope: .all, whose: .all)
-        for grouping in TimelineGrouping.allCases {
-            let sections = Self.sections(items, grouping)
-            #expect(sections.reduce(0) { $0 + $1.count } == 5_000)
-            #expect(sections.flatMap(\.rows).map(\.title) == items.map(\.title))
-            #expect(Set(sections.map(\.start)).count == sections.count)
-        }
+        let sections = Self.sections(items)
+        #expect(sections.reduce(0) { $0 + $1.count } == 5_000)
+        #expect(sections.flatMap(\.rows).map(\.title) == items.map(\.title))
+        #expect(Set(sections.map(\.start)).count == sections.count)
+        #expect(Set(sections.map(\.heading)).count == sections.count)
+        #expect(Array(Self.headings(sections).prefix(6)) == ["Today", "Yesterday", "Monday", "Last week",
+                                                             "Earlier this month", "November"])
     }
 }

@@ -1,12 +1,12 @@
 import SwiftUI
 
 /// The redesign's segmented control (redesign of 2026-12-16): a grey track with the chosen segment on a raised white
-/// thumb. Boards: Main and A2-Mac (Group by: Day, Week, Month, Year; and the Mac header's Recordings | People),
-/// SH-iPhone-ShareSheet ("They get", through `LevelSegmentedControl`).
+/// thumb. Boards: A2-Mac (the Mac header's Recordings | People), SH-iPhone-ShareSheet ("They get", through
+/// `LevelSegmentedControl`). (The timeline's Group by, the boards' `.compact` use, was removed on 2026-12-17.)
 ///
 /// | Size | iPhone | Mac |
 /// |---|---|---|
-/// | `.compact` (Group by) | segments 28 high, 13 pt, 10 in, track radius 10 | 22 high, 12 pt, track radius 8 |
+/// | `.compact` | segments 28 high, 13 pt, 10 in, track radius 10 | 22 high, 12 pt, track radius 8 |
 /// | `.regular` (They get, Sections) | segments 32 high in a 36 track, 14 pt, 14 in | 30 high, 13 pt |
 ///
 /// The chosen segment is ink and semibold on `segmentThumb` with a soft shadow; the others secondary (medium in
@@ -31,11 +31,11 @@ public struct CompactSegmentedControl<Value: Hashable>: View {
     @Environment(\.isEnabled) private var isEnabled
 
     /// - Parameters:
-    ///   - label: what VoiceOver calls the control ("Group by", "What they get").
+    ///   - label: what VoiceOver calls the control ("Sections", "What they get").
     ///   - options: the segments, in order.
     ///   - title: each segment's title (`\.title`).
-    ///   - id: the control's accessibility id (`AX.Home.groupBy`).
-    ///   - optionID: each segment's id (`{ AX.Home.groupByOption($0.rawValue) }`).
+    ///   - id: the control's accessibility id (`AX.MacHome.sections`).
+    ///   - optionID: each segment's id (`AX.MacHome.recordings`, `AX.MacHome.people`).
     ///   - valueText: the control's accessibility value for the chosen option (default its title), e.g. a raw value.
     public init(_ label: String, options: [Value], selection: Binding<Value>, title: @escaping (Value) -> String,
                 size: Size = .compact, fillsWidth: Bool = false, id: String? = nil,
@@ -96,7 +96,7 @@ public struct CompactSegmentedControl<Value: Hashable>: View {
 
 /// `CompactSegmentedControl.Size`.
 public enum CompactSegmentedControlSize: Sendable, Equatable {
-    /// Group by (28 high on the iPhone, 22 on the Mac).
+    /// A small control beside a heading (28 high on the iPhone, 22 on the Mac).
     case compact
     /// They get and the Mac's Sections (32 high on the iPhone, 30 on the Mac).
     case regular
@@ -139,13 +139,13 @@ private struct SegmentFont: ViewModifier {
 }
 
 #Preview("Segmented controls") {
-    @Previewable @State var grouping = "Day"
+    @Previewable @State var pane = "Recordings"
     @Previewable @State var level = 1
     VStack(alignment: .leading, spacing: 20) {
         HStack {
             Text("Today").font(.title3.bold())
             Spacer()
-            CompactSegmentedControl("Group by", options: ["Day", "Week", "Month", "Year"], selection: $grouping,
+            CompactSegmentedControl("Sections", options: ["Recordings", "People"], selection: $pane,
                                     title: { $0 })
         }
         CompactSegmentedControl("What they get", options: [0, 1, 2], selection: $level,

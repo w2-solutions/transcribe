@@ -3,12 +3,12 @@ import XCTest
 /// The Mac's recordings with the `library` seed, on the home of 2026-12-16 (`home-timeline.md` "Mac home as built";
 /// ported in tranche 3.3a): recordings A (newest, tagged Work), B (tagged Work and Ideas) and C (untagged, with an
 /// unnamed Speaker 2; its text holds "Morning"); the tags "💡 Ideas", "Personal" (no emoji of its own, on no recording;
-/// it draws 🙂) and "💼 Work". The timeline under Day: "Today" rows 0 = A, 1 = B; "Yesterday" row 2 = C.
+/// it draws 🙂) and "💼 Work". The timeline: "Today" rows 0 = A, 1 = B; "Yesterday" row 2 = C.
 ///
 /// The row menu, Find and the header's search, ⌫ with its confirmation, tags through the header's Tag ▾ menu and
 /// Manage Tags (new, rename with merge, change emoji, delete; no Favourites), and Tags… on ⌘T. The sidebar, its tag
-/// rows, Group by tag and its collapsible sections went with the redesign (decision 7: Group by Day, Week, Month or
-/// Year), so their tests went too.
+/// rows, Group by tag and its collapsible sections went with the redesign (the timeline's relative date headings), so
+/// their tests went too.
 final class MacLibraryTests: FlowTestCase {
     /// `summaries` off: an untitled recording then shows its date, not an automatic title made at launch (F2).
     @MainActor private func launchLibrary(summaries: Bool = true) -> XCUIApplication {

@@ -47,9 +47,9 @@ struct HomeScreenModelTests {
 
     @Test func theMenuInOrder() {
         #expect(HomeScreen.moreItems(scope: .all, alwaysOn: .askConsent)
-                == [.importAudio, .alwaysOn, .manageSpaces, .manageTags, .groupBy, .whose])
+                == [.importAudio, .alwaysOn, .manageSpaces, .manageTags, .whose])
         #expect(HomeScreen.moreItems(scope: .space(UUID()), alwaysOn: nil)
-                == [.importAudio, .manageSpaces, .manageTags, .groupBy])
+                == [.importAudio, .manageSpaces, .manageTags])
     }
 
     @Test func theMenuTitlesAreTheRuleFiles() {

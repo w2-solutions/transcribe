@@ -19,10 +19,6 @@ extension AX {
         static let more = "home.more"
         static let timeline = "home.timeline"
         static let empty = "home.empty"
-        /// The Group by control on the first heading; value the grouping.
-        static let groupBy = "home.groupBy"
-        /// `day`, `week`, `month`, `year`.
-        static func groupByOption(_ raw: String) -> String { "home.groupBy.\(raw)" }
         /// A section heading; value the heading.
         static func section(_ i: Int) -> String { "home.section.\(i)" }
         /// A row; value "recording" or "shared".
