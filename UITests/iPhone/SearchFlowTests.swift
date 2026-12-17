@@ -5,7 +5,7 @@ import XCTest
 /// 14:29, Liam and Karan recognised, Work), B (Wed 18 Nov 14:24, Liam and Karan named, Work and Ideas), C (Tue 17 Nov
 /// 09:02, Liam named and an unnamed Speaker 2, no tag). Before anything is chosen the tab offers pills (people, tags,
 /// When, Whose); once a chip is on, the results take their place, and further filters come from the field's
-/// suggestions. Clearing every chip brings the offers back (the Library showed every recording instead).
+/// suggestions or the filter line's menus above the field (2026-12-17, `testTheFilterLineAddsAFilterAfterTheFirst`). Clearing every chip brings the offers back (the Library showed every recording instead).
 final class SearchFlowTests: FlowTestCase {
     @MainActor private func openSearch(file: StaticString = #filePath, line: UInt = #line) -> XCUIApplication {
         let app = UITestApp.launch(seed: "library")
@@ -21,6 +21,8 @@ final class SearchFlowTests: FlowTestCase {
         let pill = app.portASearchPill(prefix, label: label)
         XCTAssertTrue(pill.waitForExistence(timeout: 10), "Search offers “\(label)”", file: file, line: line)
         if !pill.isHittable { app.swipeUp(velocity: .slow) }
+        // Clear of the filter line and the field at the bottom (2026-12-17).
+        app.portASearchShowAboveFilterLine(pill.identifier, file: file, line: line)
         pill.press()
     }
 
@@ -89,7 +91,7 @@ final class SearchFlowTests: FlowTestCase {
     /// and B began after noon).
     @MainActor func testWhenPresetsAndTimeOfDay() {
         let app = openSearch()
-        app.scrollTo(AX.Search.dateItem("yesterday")).press()
+        app.portASearchShowAboveFilterLine(AX.Search.dateItem("yesterday")).press()
         app.assertCount(1, of: AX.Search.result)
         Wait.label(app.waitFor(AX.Search.chip(0)), contains: "Date, Yesterday")
 
@@ -110,11 +112,51 @@ final class SearchFlowTests: FlowTestCase {
     /// Custom range…: From and To start at the last seven days (12 to 18 Nov), Apply adds the chip.
     @MainActor func testCustomRange() {
         let app = openSearch()
-        app.scrollTo(AX.Search.customRange).press()
+        app.portASearchShowAboveFilterLine(AX.Search.customRange).press()
         app.waitFor(AX.Search.customApply, timeout: 5).press()
         app.waitForGone(AX.Search.customApply)
         Wait.label(app.waitFor(AX.Search.chip(0)), contains: "12 to 18 November 2026")
         app.assertCount(3, of: AX.Search.result)
+    }
+
+    // MARK: The filter line (2026-12-17)
+
+    /// After the first choice every other kind stays in sight above the field (Liam: "difficult to know other filter
+    /// options after you select the first one"): Karan from the pills, then Ideas from the filter line's Tag menu, which
+    /// leaves only B. Person, When and Whose are still offered after both.
+    @MainActor func testTheFilterLineAddsAFilterAfterTheFirst() {
+        let app = openSearch()
+        // Before anything is chosen the line already offers every kind.
+        for kind in ["person", "tag", "when", "whose"] {
+            app.waitFor(AX.Search.kindButton(kind))
+        }
+        pressPill(app, "search.person.", "Person, Karan")
+        app.assertCount(2, of: AX.Search.result)
+        Wait.label(app.waitFor(AX.Search.chip(0)), equals: "Person, Karan")
+
+        for kind in ["person", "tag", "when", "whose"] {
+            XCTAssertTrue(app.element(AX.Search.kindButton(kind)).waitForExistence(timeout: 5),
+                          "The filter line still offers \(kind) after the first choice")
+        }
+        app.element(AX.Search.kindButton("tag")).press()
+        // Menu items are found by their identifier where it reaches XCUITest, else by their label.
+        var ideas = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH 'search.menu.tag.' AND label CONTAINS %@", "Ideas")).firstMatch
+        if !ideas.waitForExistence(timeout: 3) {
+            ideas = app.buttons.matching(NSPredicate(
+                format: "label CONTAINS %@ AND NOT (identifier BEGINSWITH 'search.result')", "Ideas")).firstMatch
+        }
+        XCTAssertTrue(ideas.waitForExistence(timeout: 5), "The Tag menu lists Ideas")
+        ideas.press()
+
+        Wait.label(app.waitFor(AX.Search.chip(1)), equals: "Tag, Ideas")
+        app.assertCount(1, of: AX.Search.result)
+        XCTAssertTrue(app.element(AX.Search.kindButton("person")).exists, "Person stays on the line")
+        XCTAssertTrue(app.element(AX.Search.kindButton("when")).exists, "When stays on the line")
+
+        // Clear on the line removes both and brings the offers back.
+        app.element(AX.Search.clear).press()
+        assertOffersBack(app)
     }
 
     // MARK: Typing
