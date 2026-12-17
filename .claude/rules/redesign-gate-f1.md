@@ -88,7 +88,7 @@ Both apps Debug, simulator, canvas seed (5 recordings, 5 voices), the same simul
   ones from the accessibility tree and keeps scroll positions; G3's duplicate ids came from `hidden()` and opacity, not
   from `TabView`). Not done in F1 (not in the brief); measure it the same way when it is.
 
-## F2: tabs kept alive (2026-12-17; branch `rd/f2-tabs`; written without a compiler, not yet built or run)
+## F2: tabs kept alive (2026-12-17; branch `rd/f2-tabs`; written without a compiler; built and run in "F2 as run" below)
 
 `TabShell` now holds the four stacks in a system `TabView(selection:)`, each `NavigationStack` tagged with its slot,
 and draws its own bar and record key over it as before. The system bar is hidden with `toolbarVisibility(.hidden, for:
@@ -116,17 +116,67 @@ To check when it is built (simulator, then an iPhone 15):
   always opened fresh); `Router.dropGone` prunes only the shown tab's path, so a tab not shown can keep a gone
   transcript pushed (its `@Query` finds nothing; as before, it shows on return).
 
-## Seen on the screenshots, not fixed
+## F2 as run (2026-12-17; branch `claude/project-thread-f2tabs` from 9cfdcb0)
 
-- Search's filter line scrolls sideways: with one chip chosen only Space and Person show; Tag, When and Whose are off
-  the edge on an iPhone 15. The kinds are there, but on a narrow phone the line does not yet show "what else" at a
-  glance as the Mac's four menus do. A second row for the chips (kinds always fully in view), or shorter kind buttons,
-  would.
+9cfdcb0 is F1 plus (a) the `TabView` above and (b) Search's two-row filter bar (`search-tab.md`). Fake engine, the
+same iPhone 15 simulator (iOS 27.0) as F1; `/Applications/Transcribe.app` (open during the run) was neither quit nor
+touched.
+
+- **Builds:** the iPhone app with its UI test target and the Mac app built at 9cfdcb0 with no change.
+- **Logic tests:** `swift test --filter 'SearchTabFilterBar|SearchTabModel|SearchTabScreen|SearchTabQuery'`: 50 of 50.
+- **iPhone UI tests** (the 17 classes of the brief: `HomeRedesignTests`, `SmokeTests`, `LibraryFlowTests`,
+  `PeopleRedesignTests`, `SettingsRedesignTests`, `SpacesRedesignTests`, `ContactsRedesignTests`, `SearchFlowTests`,
+  `SearchTabRedesignTests`, `TagsFlowTests`, `TagIconsFlowTests`, `SummaryFlowTests`, `SharedWithMeFlowTests`,
+  `ProcessingFlowTests`, `VoiceDetailFlowTests`, `VoiceGroupsFlowTests`, `NameSpeakerRedesignTests`; 3 workers):
+  **122 of 122 on the first run.** No test assumed Search opens fresh on a second visit, so none needed changing.
+  After the pill fix below, the four classes that open Search again (`SearchFlowTests`, `SearchTabRedesignTests`,
+  `TagsFlowTests`, `TagIconsFlowTests`): 27 of 27.
+- **Mac UI tests** (Liam's OK, 2026-12-17 "can do it now"; `TRANSCRIBE_MAC_BUNDLE_ID=ai.w2solutions.transcribe.mac.redesign`,
+  fresh DerivedData, F2's tree with the pill fix): `MacHomeRedesignTests`, `MacVoicesTests`, `MacVoiceGroupsTests`
+  **21 of 22** (7 min). The one failure is `testDraggingARowOntoASpaceFilesItThere`, the synthesized drag that has
+  failed under XCUITest since G4 (`redesign-status.md`); not rerun. So Group by's removal from the Mac's menus, the
+  relative headings and People's caches pass on the Mac.
+- **By eye** (simulator, light and dark; `axe` for the tree):
+  - No system tab bar at launch, on each tab's root, Manage Spaces, a space's page, its People page and its Devices
+    page (pushed by `SpaceDetailView` itself): only `TabShell`'s bar shows, and no `UITabBar` is in the tree.
+  - The last rows of Recordings, People and Settings clear the bar once (no double room).
+  - No accessibility id is matched twice from two tabs. One id does repeat, from before F2: `home.timeline` is on the
+    list and on the Now card's zero-size probe in its background (`HomeView`, `NowCardKindProbe` inherits it).
+  - Search keeps its chip after a trip to People and back (the brief's "same selection keeps the search").
+  - The filter bar in dark mode: the kinds on dark capsules, the chosen kind in accent, the chips row below; reads
+    well (`design/redesign-shots/F2/02-…-dark.png`).
+  - **Fixed:** at the default text size "Whose" read "Who…" and "Person" had shrunk in their 70 pt capsules. The
+    capsule's inner padding went from 7 to 5 pt and the icon gap from 4 to 3 pt (`SearchTabChips.swift`, `Metrics`):
+    "Person" now draws at full size and "Whose" whole, a little smaller (its two-person icon is the widest).
+- **Lag** (Debug, simulator, canvas seed; F1's tree 7f531c5 against F2 with the pill fix):
+  - XCUITest timing: every step 1.43 to 1.53 s on both, within 40 ms of each other. XCUITest's own wait is the floor,
+    so this probe cannot see the difference; not used further.
+  - App CPU over each step, taps by coordinate so `axe` queries nothing while a step is measured (3 runs each, mean,
+    ms; first, second, later opens):
+
+    | Step | 7f531c5 | F2 |
+    |---|---|---|
+    | Settings | 246 / 93 / 88 | 270 / 83 / 88 |
+    | People | 230 / 123 / 120 | 250 / 113 / 111 |
+    | Search | 433 / 116 / 103 | 456 / 96 / 98 |
+    | Back to Recordings (from Settings, People, Search; later) | 125, 128, 123 | 105, 108, 106 |
+
+    First opens cost the same (both build the screen once). Second and later opens and returns are 5 to 20 % cheaper.
+    The CPU counted is the whole 1.5 s after the tap, the bar's selection animation included.
+  - What the user waits for (Time Profiler, main thread, 18 warm switches each, the burst of work that answers each
+    tap): **7f531c5 median 70 ms busy over 94 ms; F2 52 ms over 71 ms**, about a quarter less.
+  - Where F2's warm switch goes (1,333 ms over 18): `UITabBarController`'s own transition about 4.5 ms a switch; the
+    home `List` diffing its rows again on every return to Recordings, about 13 ms a return
+    (`UICollectionViewListCoordinatorBase.performUpdates`: `HomeView` rebuilds its rows in `body` when it shows again);
+    trait collections and environment pushed into the shown tab; render and Core Animation commit. The app's own code
+    is under 2 ms a switch. Next steps, if the remaining 50 ms matter on a device: keep `HomeView`'s rows from being
+    rebuilt when nothing changed (equatable rows or a row cache keyed by saves, as People's), and measure on an
+    iPhone 15 in Release before anything else, since this Mac's Debug simulator is neither.
+- **Screenshots** (`design/redesign-shots/F2/`): `01-search-one-filter-five-kinds` (Work chosen: Space shows "Work" in
+  accent, then Person, Tag, When, Whose, all in view; the Work chip and Clear below) and `02-…-dark`.
 
 ## Still to run
 
-- The Mac UI classes the changes touch: `MacHomeRedesignTests` (Group by is gone from the View menu and the ⋯ menu,
-  relative headings), `MacVoicesTests` and `MacVoiceGroupsTests` (People's caches). They need Liam's OK: they take over
-  the screen.
 - The menu bar icons and the Dock icon in a real Mac app; the logo on a real Home Screen.
-- Timing on a real iPhone 15 (Instruments' SwiftUI template), before and after keeping tabs alive.
+- Timing on a real iPhone 15 (Instruments' SwiftUI template), Release.
+- The full iPhone and Mac UI suites on the F2 tree (only the classes above ran).
