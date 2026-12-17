@@ -63,9 +63,10 @@ public enum MacHomeModel {
         return q
     }
 
-    /// Something beyond the switcher narrows the list: a keyword, a person, a tag, When or Whose.
+    /// Something beyond the switcher narrows the list: a keyword, a person, a sender, a tag, When or Whose.
     public static func isSearching(_ query: SearchTabQuery) -> Bool {
         query.library.hasFilterChips || !query.library.normalisedSearch.isEmpty || query.whose != .all
+            || !query.senderKeys.isEmpty
     }
 
     /// The timeline's sections.
@@ -99,7 +100,7 @@ public enum MacHomeModel {
                                                       spaceName: spaceName, platform: platform))
         }
         let onlyShared = query.whose == .sharedWithMe && !query.library.hasFilterChips
-            && query.library.normalisedSearch.isEmpty
+            && query.library.normalisedSearch.isEmpty && query.senderKeys.isEmpty
         if onlyShared, selectedSpace == nil {
             return .timeline(TimelineModel.emptyState(scope: .all, whose: .sharedWithMe, platform: platform))
         }

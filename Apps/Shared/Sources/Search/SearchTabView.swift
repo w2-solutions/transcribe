@@ -42,6 +42,9 @@ struct SearchTabView: View {
     @State private var suggestionsDismissedFor: String?
     /// The copies shared with this account, read from `Sharing.store` when it changes (never per keystroke).
     @State private var sharedCopies: [SearchSharedCopy] = []
+    /// The people who share with this account, by name: the sender chips' names and the Person menu's "Shared by …"
+    /// entries. Read with `sharedCopies`.
+    @State private var senders: [SearchSender] = []
     @State private var isShowingCustomRange = false
     @State private var isShowingManageTags = false
     /// The library context's saves since this screen appeared (`ModelContext.didSave`): with the counts of the
@@ -55,7 +58,7 @@ struct SearchTabView: View {
         let context = memo.context(libraryKey) {
             SearchTabContext(recordings: recordings, folders: folders, profiles: profiles, now: env.clock.now)
         }
-        let chips = context.chips(query)
+        let chips = context.chips(query, senders: senders)
         let showsResults = SearchTabScreen.showsResults(query, keyword: appliedKeyword, opening: opening)
         ScrollView {
             if showsResults {
@@ -78,7 +81,8 @@ struct SearchTabView: View {
         .navigationTitle(SearchTabCopy.title)
         .tabRootTitle()
         .modifier(SearchTabField(text: $fieldText, onSubmit: { suggestionsDismissedFor = fieldText }) {
-            SearchTabFilterBar(chips: chips, menus: context.filterMenus(query), onToggle: toggle, onRemove: remove,
+            SearchTabFilterBar(chips: chips, menus: context.filterMenus(query, senders: senders), onToggle: toggle,
+                               onRemove: remove,
                                onClear: clearAll, onCustomRange: { isShowingCustomRange = true },
                                onManageTags: { isShowingManageTags = true })
                 .dynamicTypeSize(...DynamicTypeSize.accessibility3)
@@ -96,6 +100,17 @@ struct SearchTabView: View {
             router.libraryTagRequest = nil
             reopenIfNeeded()
             query.add(.library(.tag(id)))
+        }
+        // People's "Shared with you" row or a person page's "Show all" (`Router.showRecordings`, which opens this
+        // tab): that sender's or person's recordings alone, whatever was searched before.
+        .onChange(of: router.searchRequest, initial: true) { _, filter in
+            guard let filter else { return }
+            router.searchRequest = nil
+            reopenIfNeeded()
+            query = .only(filter)
+            fieldText = ""
+            appliedKeyword = ""
+            suggestionsDismissedFor = nil
         }
         // People, tags or spaces deleted here or by sync leave the chips.
         .onChange(of: folders.map(\.id)) { _, _ in prune() }
@@ -241,14 +256,20 @@ struct SearchTabView: View {
         if pruned != query { query = pruned }
     }
 
-    /// The shared copies as Search reads them, once per change of `Sharing.store` (each transcript decoded once).
+    /// The shared copies and their senders as Search reads them, once per change of `Sharing.store` (each transcript
+    /// decoded once). A sender who no longer shares with this account leaves the chips.
     private func rebuildShared() {
         guard let shared = env.sharedWithMe else {
             if !sharedCopies.isEmpty { sharedCopies = []; sharedGeneration &+= 1 }
+            if !senders.isEmpty { senders = [] }
             return
         }
-        sharedCopies = SearchSharedCopy.make(shared.sections(), copies: shared.copies())
+        let sections = shared.sections()
+        sharedCopies = SearchSharedCopy.make(sections, copies: shared.copies())
+        senders = SearchSender.make(sections, slots: TimelineSenderColours.slots(env: env, profiles: profiles))
         sharedGeneration &+= 1
+        let known = Set(sections.map(\.ownerKey))
+        if !query.senderKeys.isSubset(of: known) { query.senderKeys.formIntersection(known) }
     }
 }
 
@@ -365,8 +386,8 @@ struct SearchTabContext {
         tagsByID = Dictionary(plain.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
-    func chips(_ query: SearchTabQuery) -> [SearchTabChip] {
-        query.chips(spaces: spaces, people: searchPeople, tags: tags, environment: environment)
+    func chips(_ query: SearchTabQuery, senders: [SearchSender] = []) -> [SearchTabChip] {
+        query.chips(spaces: spaces, people: searchPeople, tags: tags, senders: senders, environment: environment)
     }
 
     func sections(_ query: SearchTabQuery) -> [SearchTabSection] {
@@ -374,10 +395,11 @@ struct SearchTabContext {
                                 environment: environment)
     }
 
-    /// The filter line's kind menus (Space ▾ when there are spaces, Person ▾, Tag ▾, When ▾, Whose ▾).
-    func filterMenus(_ query: SearchTabQuery) -> [SearchFilterMenu] {
+    /// The filter line's kind menus (Space ▾ when there are spaces, Person ▾ with the senders after the voices,
+    /// Tag ▾, When ▾, Whose ▾).
+    func filterMenus(_ query: SearchTabQuery, senders: [SearchSender] = []) -> [SearchFilterMenu] {
         SearchFilterMenus.menus(query: query, spaces: spaces, people: people, tags: tags, months: months,
-                                environment: environment)
+                                senders: senders, environment: environment)
     }
 
     /// At most five suggestions for the field's text (none for an empty field).

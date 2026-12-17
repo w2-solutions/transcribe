@@ -111,6 +111,45 @@ final class SharedWithMeFlowTests: FlowTestCase {
         XCTAssertFalse(app.element(AX.People.sharedWithYou(2)).exists)
     }
 
+    /// People → Shared with you → Sam (2026-12-17, Liam: "just their recordings … in the search screen with the filter
+    /// applied"; `search-tab.md` "Shared by one sender"): the Search tab opens with Sam's chip alone ("Shared by, Sam",
+    /// Person reading "Sam") and lists Sam's four copies, never Priya's; taking the chip off brings back the offers.
+    @MainActor func testASenderInPeopleOpensSearchWithOnlyTheirCopies() {
+        let app = launch("recipient")
+        app.portBWaitForHome()
+        app.portBOpenPeople()
+        app.waitFor(AX.People.sharedWithYouHeading)
+        expectSender(app, 1, "Sam", "4 recordings")
+        app.element(AX.People.sharedWithYou(1)).press()
+
+        app.waitFor(AX.Search.tab, timeout: 10)
+        let chip = app.waitFor(AX.Search.chip(0))
+        Wait.label(chip, equals: "Shared by, Sam")
+        XCTAssertFalse(app.element(AX.Search.chip(1)).exists, "The sender's chip is the only one")
+        Wait.value(app.waitFor(AX.Search.kindButton("person")), equals: "Sam")
+        app.waitFor(AX.Search.results, timeout: 10)
+        // The results are lazy: each row is scrolled to before it is read.
+        for i in 0..<4 {
+            Wait.value(app.scrollTo(AX.Search.result(i)), equals: "shared")
+            Wait.label(app.waitFor(AX.Search.resultSender(i)), contains: "From Sam")
+        }
+        XCTAssertFalse(app.element(AX.Search.result(4)).waitForExistence(timeout: 2), "Only Sam's four copies")
+        for _ in 0..<3 { app.swipeDown(velocity: .fast) }
+
+        chip.press()
+        app.waitFor(AX.Search.offers)
+        app.waitForGone(AX.Search.chip(0))
+
+        // Back on People, Priya: Search starts over with Priya's chip alone and her one copy.
+        app.portBOpenPeople()
+        expectSender(app, 0, "Priya", "1 recording")
+        app.element(AX.People.sharedWithYou(0)).press()
+        Wait.label(app.waitFor(AX.Search.chip(0), timeout: 10), equals: "Shared by, Priya")
+        app.waitFor(AX.Search.result(0), timeout: 10)
+        XCTAssertFalse(app.element(AX.Search.result(1)).waitForExistence(timeout: 2), "Only Priya's one copy")
+        Wait.label(app.waitFor(AX.Search.resultSender(0)), contains: "From Priya")
+    }
+
     /// A copy shows as unseen until it is opened, and A's row reads Sam's overview; opening A marks it seen while the
     /// others stay unseen, and opening every copy leaves none unseen.
     @MainActor func testSharedRowsAreUnseenUntilOpened() {

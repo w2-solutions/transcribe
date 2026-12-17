@@ -76,10 +76,16 @@ private struct MacHomeSearchField: View {
         let spaces = Spaces.items(folders)
         let people = SearchTabModel.people(profiles, environment: environment)
         let tags = SearchTabModel.tags(folders, recordings: recordings)
-        let chips = home.query.chips(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
+        // The people who share with this account: Person ▾ lists them after the voices, and a sender's choice reads
+        // their name (`search-tab.md` "Shared by one sender").
+        let sections = env.sharedWithMe?.sections() ?? []
+        let senders = SearchSender.make(sections, slots: sections.isEmpty ? [:]
+                                            : TimelineSenderColours.slots(env: env, profiles: profiles))
+        let chips = home.query.chips(spaces: spaces, people: people.map(\.person), tags: tags, senders: senders,
+                                     environment: environment)
         let menus = SearchTabModel.macMenus(query: home.query, people: people, tags: tags,
                                             months: SearchMenus.months(recordings, environment: environment),
-                                            environment: environment)
+                                            senders: senders, environment: environment)
         HStack(spacing: 6) {
             MacHomeSearchText(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
             HStack(spacing: 2) {
@@ -101,6 +107,12 @@ private struct MacHomeSearchField: View {
         .onChange(of: folders.map(\.id)) { _, ids in
             home.query = home.query.pruned(spaceIDs: [], personIDs: Set(profiles.map(\.id)), tagIDs: Set(ids))
         }
+        // A sender who no longer shares with this account leaves the search (Person ▾ no longer lists them).
+        .onChange(of: senders.map(\.ownerKey), initial: true) { _, keys in
+            guard env.sharedWithMe != nil else { return }
+            let known = Set(keys)
+            if !home.query.senderKeys.isSubset(of: known) { home.query.senderKeys.formIntersection(known) }
+        }
         .sheet(isPresented: $customRange) {
             CustomRangeSheet(environment: environment, current: home.query.library.dateRange) { from, to in
                 home.query.add(.library(.date(.custom(from: from, to: to))))
@@ -110,16 +122,27 @@ private struct MacHomeSearchField: View {
 
     // MARK: Menus
 
-    /// "Person ▾": every saved person, each a checkmark toggle.
+    /// "Person ▾": every saved person, each a checkmark toggle, then after a divider the people who share with this
+    /// account ("Shared by Sam"; `mac.home.menu.person.sender.<i>`, counted among the senders).
     private func personMenu(_ items: [SearchMenuItem], chips: [SearchTabChip]) -> some View {
         headerMenu(.person, slug: "person", chips: chips) {
             if items.isEmpty {
                 Text(SearchTabCopy.noPeople)
             }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                toggle(item).accessibilityIdentifier(AX.MacHome.menuItem("person", "\(i)"))
+                if item.startsGroup { Divider() }
+                toggle(item).accessibilityIdentifier(Self.personItemID(item, index: i, in: items))
             }
         }
+    }
+
+    /// A Person ▾ entry's id: a voice by its index, a sender by its place among the senders.
+    private static func personItemID(_ item: SearchMenuItem, index i: Int, in items: [SearchMenuItem]) -> String {
+        if case .sender = item.filter,
+           let first = items.firstIndex(where: { if case .sender = $0.filter { true } else { false } }) {
+            return AX.MacHome.senderMenuItem(i - first)
+        }
+        return AX.MacHome.menuItem("person", "\(i)")
     }
 
     /// "Tag ▾": every tag (never a space), then Manage Tags….

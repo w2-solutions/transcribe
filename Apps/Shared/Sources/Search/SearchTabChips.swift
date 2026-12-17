@@ -160,7 +160,8 @@ struct SearchTabKindMenu: View {
             switch menu.entries {
             case .items(let items):
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                    toggle(item, id: AX.Search.filterMenuItem(kind, menu.kind == .whose ? Self.whoseSlug(item) : "\(i)"))
+                    if item.startsGroup { Divider() }
+                    toggle(item, id: Self.itemID(item, index: i, kind: menu.kind, in: items))
                 }
             case .when(let pills):
                 ForEach(pills) { pill in whenEntry(pill) }
@@ -244,6 +245,20 @@ struct SearchTabKindMenu: View {
         case .when: "calendar"
         case .whose: "person.2"
         }
+    }
+
+    /// The index of Person's first sender entry ("Shared by Sam", after the voices), or nil.
+    static func firstSenderIndex(_ items: [SearchMenuItem]) -> Int? {
+        items.firstIndex { if case .sender = $0.filter { true } else { false } }
+    }
+
+    /// An entry's id: Whose by its slug, a sender by its place among the senders (`search.menu.person.sender.<i>`),
+    /// the rest by index.
+    static func itemID(_ item: SearchMenuItem, index i: Int, kind: SearchTabFilter.Kind,
+                       in items: [SearchMenuItem]) -> String {
+        if kind == .whose { return AX.Search.filterMenuItem(kind.rawValue, whoseSlug(item)) }
+        if case .sender = item.filter, let first = firstSenderIndex(items) { return AX.Search.senderMenuItem(i - first) }
+        return AX.Search.filterMenuItem(kind.rawValue, "\(i)")
     }
 
     /// "whose.mine" → "mine".
@@ -349,19 +364,27 @@ struct SearchTabChipView: View {
         .accessibilityIdentifier(AX.Search.chip(index))
     }
 
+    /// A person's (or a sender's) colour dot.
+    private var personDot: some View {
+        Circle()
+            .fill(chip.slot.map { SpeakerPalette.colour(slot: $0).dot } ?? DS.Colour.secondary)
+            .frame(width: 8, height: 8)
+            .overlay { Circle().strokeBorder(DS.Colour.onInk.opacity(0.5), lineWidth: 0.5) }
+    }
+
     @ViewBuilder private var leading: some View {
         switch chip.filter {
         case .space:
             Image(systemName: "rectangle.stack").font(Metrics.glyphFont)
         case .whose(let whose):
             Image(systemName: whose == .sharedWithMe ? "person.2" : "person").font(Metrics.glyphFont)
+        case .sender:
+            // A sender is drawn as a person (Liam's pick, 2026-12-17): their colour dot and name.
+            personDot
         case .library(let filter):
             switch filter {
             case .person:
-                Circle()
-                    .fill(chip.slot.map { SpeakerPalette.colour(slot: $0).dot } ?? DS.Colour.secondary)
-                    .frame(width: 8, height: 8)
-                    .overlay { Circle().strokeBorder(DS.Colour.onInk.opacity(0.5), lineWidth: 0.5) }
+                personDot
             case .tag:
                 EmptyView()
             case .date:

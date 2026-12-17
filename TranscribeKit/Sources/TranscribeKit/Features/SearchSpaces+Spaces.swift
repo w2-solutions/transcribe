@@ -7,7 +7,8 @@ import TranscribeCore
 // with AND, except that several chosen spaces mean any of them. Shared copies (`Sharing.store`, read where they are,
 // never copied) are in the results unless Whose → Mine, and never with a Spaces, person or tag filter on: a copy is in
 // no space (decision 4), carries no tags, and names its speakers as text only, never as one of the user's voices.
-// Per device, never saved or synced.
+// A sender (2026-12-17, People → Shared with you; `search-tab.md` "Shared by one sender") keeps only that sender's
+// copies and none of the user's own recordings. Per device, never saved or synced.
 
 /// One removable filter of Search: a space, Whose, or one of the Library search's filters.
 public enum SearchTabFilter: Hashable, Sendable {
@@ -17,6 +18,11 @@ public enum SearchTabFilter: Hashable, Sendable {
     case whose(WhoseFilter)
     /// A person, a tag, a date range or a time of day.
     case library(SearchFilter)
+    /// Someone who shares recordings with this account, by owner key (`SharedSection.ownerKey`): only the copies they
+    /// shared, none of the user's own recordings (2026-12-17, Liam: People → Shared with you → a name shows "just
+    /// their recordings"). Drawn as a person's chip with the sender's name, so its kind is `.person`; several senders
+    /// mean any of them (a copy has one sender).
+    case sender(String)
 
     /// The board's sections, in order: Spaces, People, Tags, When, Whose.
     public enum Kind: String, Hashable, Sendable, CaseIterable {
@@ -27,6 +33,7 @@ public enum SearchTabFilter: Hashable, Sendable {
         switch self {
         case .space: .space
         case .whose: .whose
+        case .sender: .person
         case .library(let f):
             switch f.kind {
             case .person: .person
@@ -36,12 +43,13 @@ public enum SearchTabFilter: Hashable, Sendable {
         }
     }
 
-    /// Stable within a query: "space.<uuid>", "whose", or the library filter's id ("person.<uuid>", "tag.<uuid>",
-    /// "date", "time").
+    /// Stable within a query: "space.<uuid>", "whose", "sender.<owner key>", or the library filter's id
+    /// ("person.<uuid>", "tag.<uuid>", "date", "time").
     public var id: String {
         switch self {
         case .space(let id): "space.\(id.uuidString)"
         case .whose: "whose"
+        case .sender(let key): "sender.\(key)"
         case .library(let f): f.id
         }
     }
@@ -52,9 +60,9 @@ public struct SearchTabChip: Identifiable, Hashable, Sendable {
     public var filter: SearchTabFilter
     /// "Work", "Karan", "💼 Clients", "Yesterday", "Morning", "Mine".
     public var label: String
-    /// "Space, Work", "Person, Karan", "Whose, Shared with me".
+    /// "Space, Work", "Person, Karan", "Shared by, Sam", "Whose, Shared with me".
     public var accessibilityLabel: String
-    /// A person's colour slot.
+    /// A person's (or a sender's) colour slot.
     public var slot: Int?
     /// A tag's emoji.
     public var emoji: String?
@@ -81,8 +89,8 @@ public struct SearchTabChip: Identifiable, Hashable, Sendable {
     }
 }
 
-/// Search's query: the Library query (keyword, people, tags, When) with the chosen spaces and Whose. Pure apart from
-/// `ownResults`, which reads the recordings it is given.
+/// Search's query: the Library query (keyword, people, tags, When) with the chosen spaces, Whose and senders. Pure
+/// apart from `ownResults`, which reads the recordings it is given.
 public struct SearchTabQuery: Equatable, Sendable {
     /// The keyword and the person, tag and When filters. Its `filter` (the old Library's chip bar) stays `.all` here.
     public var library: LibraryQuery
@@ -90,9 +98,13 @@ public struct SearchTabQuery: Equatable, Sendable {
     public var spaceIDs: Set<UUID>
     /// Whose recordings: everything (default), mine, or shared with me.
     public var whose: WhoseFilter
+    /// Senders (owner keys) a shared copy must come from one of; empty = no sender filter. Any sender chosen leaves the
+    /// user's own recordings out.
+    public var senderKeys: Set<String>
 
-    public init(library: LibraryQuery = LibraryQuery(), spaceIDs: Set<UUID> = [], whose: WhoseFilter = .all) {
-        self.library = library; self.spaceIDs = spaceIDs; self.whose = whose
+    public init(library: LibraryQuery = LibraryQuery(), spaceIDs: Set<UUID> = [], whose: WhoseFilter = .all,
+                senderKeys: Set<String> = []) {
+        self.library = library; self.spaceIDs = spaceIDs; self.whose = whose; self.senderKeys = senderKeys
     }
 
     /// The query Search opens with: the space chosen in the switcher as its one space chip (nil, All: none).
@@ -107,19 +119,26 @@ public struct SearchTabQuery: Equatable, Sendable {
     }
 
     /// At least one chip is on.
-    public var hasFilterChips: Bool { library.hasFilterChips || !spaceIDs.isEmpty || whose != .all }
+    public var hasFilterChips: Bool {
+        library.hasFilterChips || !spaceIDs.isEmpty || whose != .all || !senderKeys.isEmpty
+    }
 
     /// A chip or a keyword narrows the results. Without either Search shows what it offers before typing.
     public var isNarrowing: Bool { hasFilterChips || !library.normalisedSearch.isEmpty }
 
-    /// The user's own recordings can be in the results (Whose is not Shared with me).
-    public var admitsOwn: Bool { whose.includes(isShared: false) }
+    /// The user's own recordings can be in the results: Whose is not Shared with me, and no sender is chosen.
+    public var admitsOwn: Bool { whose.includes(isShared: false) && senderKeys.isEmpty }
 
     /// Shared copies can be in the results: Whose is not Mine, and no space, person or tag is chosen (a copy is in no
     /// space, has no tags and names no voice of the user's; decision 4).
     public var admitsShared: Bool {
         whose.includes(isShared: true) && spaceIDs.isEmpty && library.personIDs.isEmpty
             && library.selectedTagIDs.isEmpty && library.filter == .all
+    }
+
+    /// A copy from this sender (owner key) passes the sender filter: no sender is chosen, or this one is.
+    public func admits(sender ownerKey: String) -> Bool {
+        senderKeys.isEmpty || senderKeys.contains(ownerKey)
     }
 
     // MARK: Chips
@@ -129,6 +148,7 @@ public struct SearchTabQuery: Equatable, Sendable {
         switch filter {
         case .space(let id): spaceIDs.contains(id)
         case .whose(let w): whose == w
+        case .sender(let key): senderKeys.contains(key)
         case .library(let f): library.contains(f)
         }
     }
@@ -138,6 +158,7 @@ public struct SearchTabQuery: Equatable, Sendable {
         switch filter {
         case .space(let id): spaceIDs.insert(id)
         case .whose(let w): whose = w
+        case .sender(let key): senderKeys.insert(key)
         case .library(let f): library.add(f)
         }
     }
@@ -147,6 +168,7 @@ public struct SearchTabQuery: Equatable, Sendable {
         switch filter {
         case .space(let id): spaceIDs.remove(id)
         case .whose(let w): if whose == w { whose = .all }
+        case .sender(let key): senderKeys.remove(key)
         case .library(let f): library.remove(f)
         }
     }
@@ -158,10 +180,10 @@ public struct SearchTabQuery: Equatable, Sendable {
         if contains(filter) { remove(filter) } else { add(filter) }
     }
 
-    /// The chips in board order: spaces (switcher order), then people, tags, date and time of day (the Library
-    /// search's order), then Whose. A space no longer in `spaces` still gets a chip ("Unknown space") so it can be
-    /// removed.
-    public func chips(spaces: [SpaceItem], people: [SearchPerson], tags: [SearchTag],
+    /// The chips in board order: spaces (switcher order), then people, the senders (`senders` order, by name), tags,
+    /// date and time of day (the Library search's order), then Whose. A space no longer in `spaces` still gets a chip
+    /// ("Unknown space") so it can be removed, and so does a sender not in `senders` ("Someone").
+    public func chips(spaces: [SpaceItem], people: [SearchPerson], tags: [SearchTag], senders: [SearchSender] = [],
                       environment: SearchEnvironment = .current) -> [SearchTabChip] {
         let order = Dictionary(spaces.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { a, _ in a })
         let names = Dictionary(spaces.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -172,7 +194,12 @@ public struct SearchTabQuery: Equatable, Sendable {
             let name = names[id] ?? SearchTabCopy.unknownSpace
             return SearchTabChip(filter: .space(id), label: name, accessibilityLabel: "Space, \(name)")
         }
-        out += library.chips(people: people, tags: tags, environment: environment).map { SearchTabChip($0) }
+        let libraryChips = library.chips(people: people, tags: tags, environment: environment).map { SearchTabChip($0) }
+        // The senders are drawn as people, so they follow the people and come before the tags.
+        let afterPeople = libraryChips.firstIndex { $0.kind != .person } ?? libraryChips.count
+        out += libraryChips[..<afterPeople]
+        out += senderChips(senders)
+        out += libraryChips[afterPeople...]
         if whose != .all {
             out.append(SearchTabChip(filter: .whose(whose), label: whose.title,
                                      accessibilityLabel: "Whose, \(whose.title)"))
@@ -180,26 +207,57 @@ public struct SearchTabQuery: Equatable, Sendable {
         return out
     }
 
+    /// The chosen senders' chips, in `senders` order (then by key): the sender's name ("Someone" when unknown) with
+    /// their colour, read "Shared by, Sam".
+    func senderChips(_ senders: [SearchSender]) -> [SearchTabChip] {
+        guard !senderKeys.isEmpty else { return [] }
+        let order = Dictionary(senders.enumerated().map { ($0.element.ownerKey, $0.offset) },
+                               uniquingKeysWith: { a, _ in a })
+        let byKey = Dictionary(senders.map { ($0.ownerKey, $0) }, uniquingKeysWith: { a, _ in a })
+        return senderKeys.sorted {
+            let a = order[$0] ?? Int.max, b = order[$1] ?? Int.max
+            return a != b ? a < b : $0 < $1
+        }.map { (key: String) -> SearchTabChip in
+            let sender = byKey[key]
+            let name = sender?.shownName ?? SharingCopy.someone
+            return SearchTabChip(filter: .sender(key), label: name,
+                                 accessibilityLabel: SearchTabCopy.sharedByAccessibility(name), slot: sender?.slot)
+        }
+    }
+
     /// Removes the last chip of `chips(...)` order (Delete in an empty field). Returns the removed filter.
     @discardableResult
-    public mutating func removeLastChip(spaces: [SpaceItem], people: [SearchPerson], tags: [SearchTag]) -> SearchTabFilter? {
-        guard let last = chips(spaces: spaces, people: people, tags: tags).last else { return nil }
+    public mutating func removeLastChip(spaces: [SpaceItem], people: [SearchPerson], tags: [SearchTag],
+                                        senders: [SearchSender] = []) -> SearchTabFilter? {
+        guard let last = chips(spaces: spaces, people: people, tags: tags, senders: senders).last else { return nil }
         remove(last.filter)
         return last.filter
     }
 
-    /// "Clear all": every chip, the spaces and Whose included, and the keyword.
+    /// "Clear all": every chip, the spaces, Whose and the senders included, and the keyword.
     public mutating func clearAll() {
         library.clearAll()
         spaceIDs = []
         whose = .all
+        senderKeys = []
     }
 
-    /// The query without spaces, people or tags that no longer exist (call when they change).
-    public func pruned(spaceIDs knownSpaces: Set<UUID>, personIDs known: Set<UUID>, tagIDs knownTags: Set<UUID>) -> SearchTabQuery {
+    /// The query with only `filter` on: no other chip, no space, no words (People's "Shared with you" row and a
+    /// person page's "Show all" open Search this way, so it lists exactly that sender's or person's recordings).
+    public static func only(_ filter: SearchTabFilter) -> SearchTabQuery {
+        var q = SearchTabQuery()
+        q.add(filter)
+        return q
+    }
+
+    /// The query without spaces, people or tags that no longer exist (call when they change), and, when
+    /// `senderKeys` is given, without senders that no longer share with this account.
+    public func pruned(spaceIDs knownSpaces: Set<UUID>, personIDs known: Set<UUID>, tagIDs knownTags: Set<UUID>,
+                       senderKeys knownSenders: Set<String>? = nil) -> SearchTabQuery {
         var q = self
         q.library = library.pruned(personIDs: known, tagIDs: knownTags)
         q.spaceIDs = spaceIDs.intersection(knownSpaces)
+        if let knownSenders { q.senderKeys = senderKeys.intersection(knownSenders) }
         return q
     }
 
@@ -241,13 +299,15 @@ public struct SearchTabQuery: Equatable, Sendable {
         return matched
     }
 
-    /// The shared copies that pass, newest first (then by key): none unless `admitsShared`; then the When filter on
-    /// the time the copy was recorded, and the keyword in its title, transcript, speaker names and sender's name.
+    /// The shared copies that pass, newest first (then by key): none unless `admitsShared`; then the chosen senders,
+    /// the When filter on the time the copy was recorded, and the keyword in its title, transcript, speaker names and
+    /// sender's name.
     public func sharedResults(_ copies: [SearchSharedCopy], environment: SearchEnvironment = .current) -> [SearchSharedCopy] {
         guard admitsShared else { return [] }
         let prepared = LibraryQuery.Prepared(query: library, environment: environment)
         return copies.filter { copy in
-            Self.passesWhen(copy.item.createdAt, prepared: prepared, environment: environment)
+            admits(sender: copy.item.ownerKey)
+                && Self.passesWhen(copy.item.createdAt, prepared: prepared, environment: environment)
                 && (prepared.term.map { SearchFold.contains(copy.searchText, $0) } ?? true)
         }.sorted {
             $0.item.createdAt != $1.item.createdAt ? $0.item.createdAt > $1.item.createdAt : $0.item.key < $1.item.key
@@ -255,11 +315,12 @@ public struct SearchTabQuery: Equatable, Sendable {
     }
 
     /// The results as timeline items, newest first, for `TimelineModel.sections(_:scope: .all, …)`:
-    /// `own` are `ownResults` as the timeline reads them, `shared` are `sharedResults`. Applies Whose once more, so a
-    /// caller that passes unfiltered lists still gets none of what Whose leaves out.
+    /// `own` are `ownResults` as the timeline reads them, `shared` are `sharedResults`. Applies Whose and the senders
+    /// once more, so a caller that passes unfiltered lists still gets none of what they leave out.
     public func items(own: [TimelineRecording], shared: [SearchSharedCopy]) -> [TimelineItem] {
         let mine: [TimelineItem] = admitsOwn ? own.map { TimelineItem.own($0) } : []
-        let theirs: [TimelineItem] = admitsShared ? shared.map(\.timelineItem) : []
+        let theirs: [TimelineItem] = admitsShared
+            ? shared.filter { admits(sender: $0.item.ownerKey) }.map(\.timelineItem) : []
         return (mine + theirs).sorted {
             $0.createdAt != $1.createdAt ? $0.createdAt > $1.createdAt : $0.id < $1.id
         }
@@ -300,12 +361,19 @@ public enum SearchTabCopy {
     public static let noTags = "No tags yet"
     public static let unknownSpace = "Unknown space"
     public static let nothingShared = "Nothing shared with you yet"
+    /// A sender's chip, read by VoiceOver: "Shared by, Sam" (as "Person, Karan").
+    public static func sharedByAccessibility(_ name: String) -> String { "Shared by, \(name)" }
+    /// A sender's entry in the Person menu, after the voices: "Shared by Sam".
+    public static func sharedBy(_ name: String) -> String { "Shared by \(name)" }
 
     /// The empty result's line, naming what was searched: "Nothing found for “budget” · Work · Yesterday."; under
-    /// Whose → Shared with me alone, "Nothing shared with you yet".
+    /// Whose → Shared with me alone, "Nothing shared with you yet"; a sender alone, "Nothing shared by Sam yet.".
     public static func noResults(keyword: String, chips: [SearchTabChip]) -> String {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty, chips.count == 1, chips[0].filter == .whose(.sharedWithMe) { return nothingShared }
+        if trimmed.isEmpty, chips.count == 1, case .sender = chips[0].filter {
+            return SharingCopy.nothingYet(chips[0].label)
+        }
         var parts: [String] = []
         if !trimmed.isEmpty { parts.append("“\(trimmed)”") }
         parts += chips.map(\.label)

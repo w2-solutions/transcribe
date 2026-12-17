@@ -381,9 +381,9 @@ struct PeopleView: View {
     }
 
     private func senderRow(_ sender: PeopleListModel.Sender, index i: Int) -> some View {
-        // Recordings at All with Show → Shared with me (the swap removed Shared with me's own screen). The board's
-        // filter to this one sender is not built (`people.md`).
-        Button { router.showSharedWithMe() } label: {
+        // Search with this sender alone: their copies, nothing else (2026-12-17, Liam; `search-tab.md` "Shared by one
+        // sender"). The swap removed Shared with me's own screen.
+        Button { router.showRecordings(sharedBy: sender.ownerKey) } label: {
             HStack(spacing: 12) {
                 PersonDisc(initial: sender.initial, slot: senderSlot(sender), diameter: Self.disc)
                 VStack(alignment: .leading, spacing: 1) {

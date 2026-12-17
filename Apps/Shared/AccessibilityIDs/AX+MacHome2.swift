@@ -10,6 +10,9 @@ extension AX.MacHome {
     static func suggestion(_ i: Int) -> String { "mac.home.suggestion.\(i)" }
     /// An item of a header menu: `menuItem("whose", "mine")`, `menuItem("person", "0")`, `menuItem("when", "today")`.
     static func menuItem(_ menu: String, _ item: String) -> String { "mac.home.menu.\(menu).\(item)" }
+    /// A sender in Person ▾, after the voices ("Shared by Sam"; `search-tab.md` "Shared by one sender"):
+    /// `mac.home.menu.person.sender.<i>`, counted among the senders (by name).
+    static func senderMenuItem(_ i: Int) -> String { menuItem("person", "sender.\(i)") }
     /// The left column (switcher, Now card, timeline, record control).
     static let column = "mac.home.column"
     /// The ⋯ menu beside the switcher, and its items.
