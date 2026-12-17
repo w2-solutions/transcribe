@@ -204,6 +204,24 @@ struct PeopleListModelTests {
         #expect(person.spaceIDs.isEmpty && person.autoLabel == karan.autoLabel)
     }
 
+    /// People counts each voice's recordings in one pass (performance, 2026-12-17): the same numbers as
+    /// `VoiceProfile.recordingCount`, which walks each voice's speakers.
+    @Test func recordingCountsInOnePassMatchEachVoicesOwnCount() throws {
+        let h = try WP3Harness()
+        defer { h.cleanup() }
+        try h.seed(.library)
+        let recordings = try h.context.fetch(FetchDescriptor<Recording>())
+        let counts = M.recordingCounts(in: recordings)
+        let profiles = try h.context.fetch(FetchDescriptor<VoiceProfile>())
+        #expect(!profiles.isEmpty)
+        for p in profiles {
+            #expect((counts[p.id] ?? 0) == p.recordingCount, "\(p.name)")
+            #expect(M.person(p, spaceIDs: [], localChannel: nil, recordingCount: counts[p.id] ?? 0).recordingCount
+                        == p.recordingCount)
+        }
+        #expect(profiles.contains { (counts[$0.id] ?? 0) > 0 })
+    }
+
     @Test func aPersonsSpacesAreTheirTagsThatAreSpaces() throws {
         let h = try WP3Harness()
         defer { h.cleanup() }

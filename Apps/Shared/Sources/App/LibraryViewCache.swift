@@ -14,6 +14,9 @@ final class LibraryViewCache<Key: Equatable, Value> {
     private var key: Key?
     private var value: Value?
 
+    /// The value kept now, whatever its key (a key that depends on what the last value read).
+    var current: Value? { value }
+
     /// The kept value while `key` is the one it was made for; otherwise `make()`'s, kept for `key`.
     func value(for key: Key, make: () -> Value) -> Value {
         if let value, self.key == key { return value }

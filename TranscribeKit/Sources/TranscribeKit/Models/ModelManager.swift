@@ -150,7 +150,10 @@ public final class ModelManager {
     /// Reads the engine's status (left alone while a prepare is running here).
     public func refresh() async {
         guard !isBusy else { return }
-        status = await engine.modelStatus()
+        let current = await engine.modelStatus()
+        // Only a change is written: Settings asks on every visit, and an equal write still redrew every view that reads
+        // the status (performance, 2026-12-17).
+        if current != status { status = current }
     }
 
     /// Prepares the models when the engine reports them shipped but not loaded. Does nothing after a failure:
