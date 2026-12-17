@@ -52,7 +52,7 @@ struct SearchTabSenderTests {
         #expect(keys(q) == ["sam-a", "sam-b"])
         let items = q.items(own: Self.own, shared: Self.copies)
         #expect(items.map(\.title) == ["sam-a", "sam-b"])
-        #expect(items.allSatisfy(\.isShared))
+        #expect(items.allSatisfy { $0.isShared })
         // `items` applies the sender too, for a caller that passes unfiltered copies.
         #expect(q.items(own: Self.own, shared: Self.copies).count == 2)
     }

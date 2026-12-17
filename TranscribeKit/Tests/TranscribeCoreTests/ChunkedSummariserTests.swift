@@ -87,6 +87,7 @@ import TranscribeFakes
             case .draft: .draft(draft)
             case .labelledText: .text("TITLE: Supplier quote\nOVERVIEW: They went over the quote.\nPOINTS:\n- The quote")
             case .title: .text("Supplier quote")
+            case .tags: .text("")
             case .other: .text("other")
             }
         }

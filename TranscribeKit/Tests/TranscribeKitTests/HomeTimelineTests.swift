@@ -22,6 +22,7 @@ struct HomeTimelineTests {
     static let locale = Locale(identifier: "en_AU")
     static var calendar: Calendar { TimelineModel.calendar(locale: locale) }
 
+    @MainActor
     struct Library {
         let container: ModelContainer
         let paths: AppPaths
@@ -47,7 +48,8 @@ struct HomeTimelineTests {
         c.insert(space)
         c.insert(Folder(id: Self.ideas, name: "💡 Ideas", createdAt: Seeds.Dates.c))
         for r in try c.fetch(FetchDescriptor<Recording>()) {
-            if r.id == ID.recordingA { r.setSpace(Self.work, byHand: true) }
+            // The seed tags A "💼 Work"; clear it so A has a space and no tag.
+            if r.id == ID.recordingA { r.tagIDs = []; r.setSpace(Self.work, byHand: true) }
             if r.id == ID.recordingB { r.tagIDs = [Self.ideas] }
         }
         try c.save()
