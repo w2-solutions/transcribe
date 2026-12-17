@@ -44,7 +44,7 @@ Tranche 3.1 made this home the only root in every build (the flag is gone: `rede
 
 ## iPhone shell (`Apps/iPhone/Sources/App/TabShell.swift`)
 
-- Tab bar (glass), in order: **Recordings**, **People**, the record key (centre, label "Start recording"; the existing `RecordKey`, 7 bars, decision 8), **Search**, **Settings**. Ids `tab.recordings`, `tab.people`, `tab.search`, `tab.settings`, `home.recordKey`. The record key starts a recording from any tab; while a recording is minimised it shows the red live strip as today.
+- Tab bar (glass), in order: **Recordings**, **People**, the record key (centre, label "Start recording"; the existing `RecordKey`, decision 8; 6 bars since the logo of 2026-12-17), **Search**, **Settings**. Ids `tab.recordings`, `tab.people`, `tab.search`, `tab.settings`, `home.recordKey`. The record key starts a recording from any tab; while a recording is minimised it shows the red live strip as today.
 - Settings is a tab (no gear button). The old Library's title menu goes; its items move to the ⋯ menu below and to Search.
 
 ## Recordings tab (`Apps/Shared/Sources/Home/HomeView.swift`)

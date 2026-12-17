@@ -372,14 +372,15 @@ struct NowCardContent: View {
     #endif
 }
 
-/// The card's leading mark (board A2-Now-states): six bars, each in its prism band on the ink cards, white on the red
-/// card, grey on the paused card. 34 × 28 (Mac 26 × 21). Decorative.
+/// The card's leading mark (board A2-Now-states): the logo's six bars, each in its own colour on the ink cards, white on
+/// the red card, grey on the paused card. 34 × 28 (Mac 26 × 21). Decorative.
 struct NowCardMark: View {
     enum Style { case prism, white, grey }
     let style: Style
 
-    /// The board's bar heights in a 28 pt box (bars 3 wide, 2 apart).
-    static let heights: [CGFloat] = [6.1, 13.4, 26, 16.25, 22.75, 7.7]
+    /// The logo's bar heights with the tallest at 26, in a 28 pt box (bars 3 wide, 2 apart): 6.1, 13.4, 26, 16.25,
+    /// 22.75, 7.7, the board's.
+    static let heights: [CGFloat] = RecordKeyGeometry.restingHeights(tallest: 26)
 
     #if os(macOS)
     private static let scale: CGFloat = 0.75
@@ -403,7 +404,7 @@ struct NowCardMark: View {
     private func colour(_ index: Int) -> Color {
         switch style {
         case .prism:
-            let bands = RecordKeyGeometry.prismBandHex
+            let bands = RecordKeyGeometry.barHex
             return Color(hex: bands[index % bands.count])
         case .white:
             return Color.white

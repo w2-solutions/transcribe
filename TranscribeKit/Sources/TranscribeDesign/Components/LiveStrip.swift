@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A recording in progress while its screen is hidden: a red capsule whose seven white bars are the live meter (the
+/// A recording in progress while its screen is hidden: a red capsule whose six white bars are the live meter (the
 /// record key's own bars), the elapsed time, and a way back. On the iPhone Library it takes the record key's place
 /// in the dock (no stop target: stopping happens on the recording screen); on the Mac toolbar it replaces the record
 /// control and carries a stop button.
@@ -143,7 +143,7 @@ private struct OptionalIdentifier: ViewModifier {
 }
 
 @MainActor private final class StripPreviewLevels: RecordKeyLevelSource {
-    var recordKeyLevels: [Float] = [0.30, 0.62, 0.18, 0.84, 0.46, 0.27, 0.55]
+    var recordKeyLevels: [Float] = [0.30, 0.62, 0.84, 0.46, 0.27, 0.55]
 }
 
 #Preview("Live strip") {

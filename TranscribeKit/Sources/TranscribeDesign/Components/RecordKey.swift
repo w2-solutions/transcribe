@@ -8,9 +8,9 @@ import SwiftUI
 }
 
 /// The record control: the app icon made pressable, in Liquid Glass. A glass disc carries a lens (the icon's ground:
-/// light in light mode, dark in dark mode) with the icon's seven prism bars, inside a record-red ring (a ring says
-/// "press to capture"). While recording the key stays a circle: the glass and the lens turn record red and the seven
-/// bars, now white, are the live level meter.
+/// light in light mode, dark in dark mode) with the icon's six bars, one colour each, inside a record-red ring (a ring
+/// says "press to capture"). While recording the key stays a circle: the glass and the lens turn record red and the
+/// six bars, now white, are the live level meter.
 ///
 /// Touching it is the system's interactive glass (it swells and its highlight follows the finger), and the key adds
 /// its own: the glass blushes red, the ring glows, the lens dips, its rim highlight swings round and the bars squash.
@@ -312,9 +312,10 @@ private struct PressReportingStyle: ButtonStyle {
 
 // MARK: - Bars
 
-/// The seven bars, shared by the key and the live strip, and the only view that reads the levels.
+/// The six bars, shared by the key and the live strip, and the only view that reads the levels.
 ///
-/// The bars are one animatable `Shape` (all seven capsules in one path, one fill), so SwiftUI animates their heights
+/// The bars are one animatable `Shape` (all six capsules in one path, one fill: at rest a horizontal hard-stop
+/// gradient that gives each bar its own solid colour), so SwiftUI animates their heights
 /// with the transaction (the press spring, the ease to flat on stop, the 0.05 s linear step between level ticks)
 /// without redrawing on every frame. Live levels are sampled by a `TimelineView` at most 20 times a second (4 under
 /// Reduce Motion, where the step is not interpolated); a level change between two ticks re-renders this view only and
@@ -413,12 +414,11 @@ struct RecordKeyBars: View {
         return RecordKeyGeometry.liveHeights(levels: values, min: metrics.liveMin, max: metrics.liveMax)
     }
 
-    /// One gradient from the tallest resting bar's top to its bottom, in the bars' own space: a shorter bar shows only
-    /// the middle bands, exactly as in the icon.
+    /// One solid colour per bar, as in the icon: a horizontal hard-stop gradient across the bars' frame (the core),
+    /// changing colour only half way across each gap.
     private var prismFill: LinearGradient {
-        let half = metrics.restingTallest / 2 / metrics.core
-        return LinearGradient(gradient: RecordKeyGeometry.prismGradient,
-                              startPoint: UnitPoint(x: 0.5, y: 0.5 - half), endPoint: UnitPoint(x: 0.5, y: 0.5 + half))
+        LinearGradient(gradient: RecordKeyGeometry.barGradient(layout: metrics.layout, width: metrics.core),
+                       startPoint: .leading, endPoint: .trailing)
     }
 
     private var flatColour: Color {
@@ -474,7 +474,7 @@ private struct LevelMeterElement: ViewModifier {
     }
 }
 
-/// Seven bar heights as one animatable vector (SwiftUI interpolates all seven in one transaction).
+/// The bar heights (up to eight) as one animatable vector (SwiftUI interpolates them all in one transaction).
 struct BarHeights: VectorArithmetic, Sendable {
     var values: SIMD8<Double>
 
@@ -495,7 +495,7 @@ struct BarHeights: VectorArithmetic, Sendable {
     var magnitudeSquared: Double { (values * values).sum() }
 }
 
-/// All seven capsules, centred vertically, their horizontal edges snapped to the display's pixels so the bars stay
+/// All six capsules, centred vertically, their horizontal edges snapped to the display's pixels so the bars stay
 /// crisp at 84 pt.
 struct BarsShape: Shape {
     var heights: BarHeights
@@ -527,7 +527,7 @@ struct BarsShape: Shape {
 // MARK: - Previews
 
 @MainActor private final class PreviewLevels: RecordKeyLevelSource {
-    var recordKeyLevels: [Float] = [0.05, 0.22, 0.48, 0.71, 0.36, 0.58, 0.12]
+    var recordKeyLevels: [Float] = [0.05, 0.22, 0.71, 0.36, 0.58, 0.12]
 }
 
 private struct RecordKeyStates: View {

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TranscribeKit
 
-/// The menu bar item's icon: the app icon's seven bars as a template image (`MenuBarIcon`), with a record dot beside
+/// The menu bar item's icon: the app icon's six bars as a template image (`MenuBarIcon`), with a record dot beside
 /// them while a meeting records (`MenuBarIconRecording`), as the Dock badge shows, or a hollow ring while always-on
 /// listens and no recording runs (`MenuBarIconListening`). The user hides the item in System Settings → Menu Bar.
 struct MacMenuBarLabel: View {

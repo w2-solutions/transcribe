@@ -33,11 +33,11 @@ import TranscribeCore
         #expect(SpeakerPalette.name(slot: 0) == "Cyan" && SpeakerPalette.name(slot: 12) == "Cyan")
     }
 
-    /// The default slots are exactly the icon's six prism bands (pinned to `design/AppIcon.svg` by
+    /// The default slots are exactly the icon's six bar colours (pinned to `design/AppIcon.svg` by
     /// `RecordKeyGeometryTests`), in the contrast order cyan, orange, purple, green, yellow, red.
     @Test func defaultSlotsAreTheIconsColours() {
         let defaults = SpeakerPalette.entries.prefix(SpeakerSlots.defaultCount).map(\.base)
-        #expect(Set(defaults) == Set(RecordKeyGeometry.prismBandHex))
+        #expect(Set(defaults) == Set(RecordKeyGeometry.barHex))
         #expect(defaults == [0x0094B8, 0xE07020, 0x7E5BB8, 0x2E9E5B, 0xFFC72C, 0xC42A2F])
         // In dark mode (the icon's own ground) the dot is the icon colour itself.
         #expect(SpeakerPalette.entries.prefix(6).allSatisfy { $0.dotDark == $0.base })
