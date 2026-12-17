@@ -300,15 +300,33 @@ public extension PeopleListModel {
 
     /// A saved voice as People lists it. `spaceIDs` are the ids of the spaces there are (the voice's `tagIDs` that are
     /// spaces become `Person.spaceIDs`); `localChannel` is this device's capture channel (`LibraryStore.localChannel`).
-    @MainActor static func person(_ p: VoiceProfile, spaceIDs: Set<UUID>, localChannel: String?) -> Person {
+    /// `recordingCount` is the number of recordings the voice is named in when the caller counted them in one pass
+    /// over the library (People, `recordingCounts(in:)`); nil reads `VoiceProfile.recordingCount`, which walks the
+    /// voice's speakers and their recordings.
+    @MainActor static func person(_ p: VoiceProfile, spaceIDs: Set<UUID>, localChannel: String?,
+                                  recordingCount: Int? = nil) -> Person {
         let facts = p.samples.filter { $0.embeddingModelKey == p.embeddingModelKey }.map {
             SampleFact(channel: $0.captureChannel, isTrusted: $0.isTrusted)
         }
         return Person(id: p.id, name: p.name, slot: SpeakerSlots.wrapped(p.colourSlot), isMe: p.isMe,
-                      recordingCount: p.recordingCount,
+                      recordingCount: recordingCount ?? p.recordingCount,
                       needsResample: needsSampleHere(needsResample: p.needsResample, samples: facts,
                                                      localChannel: localChannel),
                       spaceIDs: p.tagIDSet.intersection(spaceIDs), autoLabel: p.autoLabel)
+    }
+
+    /// How many recordings each saved voice is named in (`VoiceProfile.recordingCount`), by voice id, in one pass over
+    /// `recordings` and their speakers, so People does not walk every voice's speakers and their recordings one by
+    /// one. A voice in no recording has no entry.
+    @MainActor static func recordingCounts(in recordings: [Recording]) -> [UUID: Int] {
+        var seen: [UUID: Set<UUID>] = [:]
+        for r in recordings {
+            for s in r.speakers {
+                guard let profile = s.profile else { continue }
+                seen[profile.id, default: []].insert(r.id)
+            }
+        }
+        return seen.mapValues(\.count)
     }
 
     /// A person the user shares with, from Settings' row summary (`SharingIndex.personSummaries`), the stored person

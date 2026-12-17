@@ -352,6 +352,37 @@ touched. One Mac run at a time; the iPhone classes ran after the Mac runs ended.
 - Left on the Mac: the `.redesign` copy stays registered and its container (fake data) stays; `lsregister -u` and
   deleting `~/Library/Containers/ai.w2solutions.transcribe.mac.redesign` clean them up.
 
+## Performance (2026-12-17; branch `rd/f-perf`; read from the code, never compiled or measured)
+
+Liam on 0.10.0 (iPhone): opening Settings, People and the other tabs lagged. Causes found and fixed:
+
+- **`TabShell` remade two tabs per switch and kept the rest drawing.** `HiddenUnless` put `hidden()` in the other
+  branch of an `if`, so each switch made the tab left again as a hidden copy (leaving Recordings rebuilt its whole
+  timeline and its `@Query` of every recording) besides the tab chosen; every opened tab stayed alive, hidden, and
+  redrew on every save, sync revision and setting. A hidden copy never kept its state either. Now only the chosen
+  tab's stack is made; paths stay in `TabPaths` (no change: scroll positions were never kept). A hidden tab is not in
+  the accessibility tree, as before.
+- **People worked out everything on every draw** (`PeopleData`): every finished recording's speakers (one store read
+  per recording, faulted one at a time), each voice's samples and recording count (`VoiceProfile.recordingCount` walks
+  the voice's speakers and their recordings), its bars, a contact read. Now `PeopleLibrary` holds the library part in a
+  `LibraryViewCache` (`Apps/Shared/Sources/App/LibraryViewCache.swift`), made again only when the library saves
+  (`onLibrarySave`, `ModelContext.didSave` of the store's context), the queries' counts, the spaces or Contacts change;
+  counts come from one pass (`PeopleListModel.recordingCounts(in:)`); the queries prefetch speakers and samples. The
+  sharing lists are still read on each draw (their coordinators cache).
+- **A person's page grouped the samples on every draw** (`VoiceSampleGroups.build` compares every sample's vector and
+  checks each clip's file), so every keystroke in the name field, toast or playback change did it again; the
+  appearances were worked out twice. Now `PersonPageData` keeps both per save; audio sync's revision is in its key only
+  while a sample's audio is not on the device.
+- `PeopleScreen.day` made two `DateFormatter`s per unnamed row per draw: now one per locale, calendar, zone and format.
+- `ModelManager.refresh()` (every Settings visit) wrote an equal status, which redrew every view reading it.
+
+Found, not fixed here (other owners' files): Search's `SearchTabContext` is rebuilt on every draw (every chip toggle,
+keyword and `@Query` update) and walks every voice's speakers (`LibraryQuery.recordingIDs(namedFor:)`), every
+recording for months and tag counts; Home works out its timeline over every recording on every draw; the root's
+`GoneModelObserver` fetches every recording, voice and tag again after each save only to compare ids. The same cache
+(key: saves) would fit each. Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
+through `@Query`, and how long each screen takes now (Instruments' SwiftUI template on an iPhone 15 is the check).
+
 ## Not yet verified (as of 2026-12-17)
 
 - **UI tests:** iPhone: the whole suite 271 of 271 at G5 (2026-12-17). Mac: the whole suite 196 of 200 at G5 part 2

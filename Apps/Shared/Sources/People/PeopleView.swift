@@ -17,19 +17,41 @@ struct PeopleView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Query private var profiles: [VoiceProfile]
-    @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
+    @Query private var recordings: [Recording]
     @Query private var folders: [Folder]
 
     /// "Show all 12" pressed (not remembered).
     @State private var showAllUnnamed = false
     @State private var undo: PeopleDiscardUndo?
     @State private var errorText: String?
+    /// Saves of the library's context while People is made (`onLibrarySave`): the key of `library`.
+    @State private var saves = 0
+    /// What People reads from the library (performance, 2026-12-17): made again after a save, a change of spaces or of
+    /// Contacts, not on every draw (`PeopleLibrary`).
+    @State private var library = LibraryViewCache<PeopleLibrary.Key, PeopleLibrary>()
 
     private static let disc: CGFloat = 40
 
+    init() {
+        // Every recording's speakers in the same fetch: People reads them all for its unnamed voices and counts, and
+        // a speaker list faulted in one recording at a time was a store read per recording (performance, 2026-12-17).
+        var recordingsFetch = FetchDescriptor<Recording>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)])
+        recordingsFetch.relationshipKeyPathsForPrefetching = [\.speakers]
+        _recordings = Query(recordingsFetch)
+        // Each voice's samples (its "needs a sample here" and its bars) in the same fetch too.
+        var profilesFetch = FetchDescriptor<VoiceProfile>()
+        profilesFetch.relationshipKeyPathsForPrefetching = [\.samples]
+        _profiles = Query(profilesFetch)
+    }
+
     var body: some View {
-        let data = PeopleData(env: env, profiles: profiles, recordings: recordings, folders: folders,
-                              showAllUnnamed: showAllUnnamed)
+        let spaces = Spaces.items(folders)
+        let key = PeopleLibrary.Key(saves: saves, recordings: recordings.count, profiles: profiles.count,
+                                    spaceIDs: spaces.map(\.id), contacts: env.contacts?.revision ?? 0)
+        let lib = library.value(for: key) {
+            PeopleLibrary(env: env, profiles: profiles, recordings: recordings, spaceIDs: Set(spaces.map(\.id)))
+        }
+        let data = PeopleData(env: env, library: lib, spaces: spaces, showAllUnnamed: showAllUnnamed)
         VStack(spacing: 0) {
             SpaceSwitcherView()
                 .padding(.horizontal, 16)
@@ -44,6 +66,7 @@ struct PeopleView: View {
         .modifier(HiddenNavigationBar())
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.People.screen)
+        .onLibrarySave(env.store.context) { saves += 1 }
         .discardVoiceToast($undo, store: env.store, onError: { errorText = $0 })
         .alert("Something went wrong", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
             Button("OK", role: .cancel) { errorText = nil }
@@ -413,7 +436,48 @@ struct PeopleView: View {
     }
 }
 
-/// What People reads from the store for one draw: the space, the lists and the voices' bars.
+/// What People reads from the library, made once per key (performance, 2026-12-17; `redesign-status.md`): the unnamed
+/// voices of every finished recording, each saved voice as listed (with its recordings counted in one pass) and its
+/// bars. Until then all of it was worked out on every draw of People, which came with every save, sync revision,
+/// setting and toast, and touched every speaker of every recording and every voice's samples.
+@MainActor
+private struct PeopleLibrary {
+    /// What it is made from: the library's saves while People is up (and the queries' counts, so a query that refreshes
+    /// after the save is read again), the spaces there are, and Contacts (a linked contact's company).
+    struct Key: Equatable {
+        var saves: Int
+        var recordings: Int
+        var profiles: Int
+        var spaceIDs: [UUID]
+        var contacts: Int
+    }
+
+    let unnamed: [PeopleListModel.UnnamedVoice]
+    let people: [PeopleListModel.Person]
+    let bars: [UUID: [Float]]
+
+    init(env: AppEnvironment, profiles: [VoiceProfile], recordings: [Recording], spaceIDs: Set<UUID>) {
+        let live = profiles.filter { !GoneModels.isGone($0) }
+        let localChannel = env.config.channel ?? CaptureChannel.current
+        let names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        unnamed = PeopleListModel.unnamedVoices(in: recordings, profileNames: names)
+        let counts = PeopleListModel.recordingCounts(in: recordings)
+        people = live.map { profile -> PeopleListModel.Person in
+            var person = PeopleListModel.person(profile, spaceIDs: spaceIDs, localChannel: localChannel,
+                                                recordingCount: counts[profile.id] ?? 0)
+            // Release 2: the linked contact's organisation, read from Contacts now ("Northside Build · In 12 recordings").
+            person.company = env.contacts?.card(for: profile)?.company
+            return person
+        }
+        let byRecording = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var bars: [UUID: [Float]] = [:]
+        for p in live { bars[p.id] = PeopleScreen.bars(for: p, recordingsByID: byRecording) }
+        self.bars = bars
+    }
+}
+
+/// What People shows for one draw: the library's part (`PeopleLibrary`, kept between draws) with the space, Show all
+/// and the sharing lists, which are read from the sharing coordinators on each draw (they keep their own caches).
 @MainActor
 private struct PeopleData {
     let content: PeopleListModel.Content
@@ -422,22 +486,9 @@ private struct PeopleData {
     let linkedVoiceIDs: Set<UUID>
     let bars: [UUID: [Float]]
 
-    init(env: AppEnvironment, profiles: [VoiceProfile], recordings: [Recording], folders: [Folder],
-         showAllUnnamed: Bool) {
-        let live = profiles.filter { !GoneModels.isGone($0) }
-        let spaces = Spaces.items(folders)
+    init(env: AppEnvironment, library: PeopleLibrary, spaces: [SpaceItem], showAllUnnamed: Bool) {
         let spaceID = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
         spaceName = spaces.first { $0.id == spaceID }?.name
-        let spaceIDs = Set(spaces.map(\.id))
-        let localChannel = env.config.channel ?? CaptureChannel.current
-        let names = Dictionary(live.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-        let unnamed = PeopleListModel.unnamedVoices(in: recordings, profileNames: names)
-        let people = live.map { profile -> PeopleListModel.Person in
-            var person = PeopleListModel.person(profile, spaceIDs: spaceIDs, localChannel: localChannel)
-            // Release 2: the linked contact's organisation, read from Contacts now ("Northside Build · In 12 recordings").
-            person.company = env.contacts?.card(for: profile)?.company
-            return person
-        }
 
         var sharing: [PeopleListModel.SharingPerson] = []
         var linked = Set<UUID>()
@@ -453,15 +504,10 @@ private struct PeopleData {
         linkedVoiceIDs = linked
         let senders = (env.sharedWithMe?.sections() ?? []).map(PeopleListModel.Sender.init)
 
-        content = PeopleListModel.content(unnamed: unnamed, people: people, spaceID: spaceID,
+        content = PeopleListModel.content(unnamed: library.unnamed, people: library.people, spaceID: spaceID,
                                           showAllUnnamed: showAllUnnamed, sharingWith: sharing,
                                           sharedWithYou: senders)
-        let byRecording = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        var bars: [UUID: [Float]] = [:]
-        for p in live where content.voices.contains(where: { $0.id == p.id }) {
-            bars[p.id] = PeopleScreen.bars(for: p, recordingsByID: byRecording)
-        }
-        self.bars = bars
+        bars = library.bars
     }
 }
 
