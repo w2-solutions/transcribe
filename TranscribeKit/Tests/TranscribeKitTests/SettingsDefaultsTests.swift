@@ -115,11 +115,12 @@ struct SettingsDefaultsTests {
     /// behind the fake-engine prefix.
     static let summaryKeys = ["settings.autoSummaries", "settings.localServerAddresses", "settings.serverKinds",
                               "settings.serverApps", "settings.modelListMigrated", "settings.pinFirstWhenFound",
-                              "settings.pinFirstUntil"]
+                              "settings.pinFirstUntil", "settings.suggestTags"]
 
     /// Sets every summary and model list key on `s`.
     static func setEveryModelKey(_ s: AppSettings, _ value: String) {
         s.autoSummaries = false
+        s.suggestTags = false
         s.localServerAddresses = ["http://127.0.0.1:9\(value.count)"]
         s.serverKinds = ["http://127.0.0.1:8080": value]
         s.serverApps = ["ollama": "open"]
@@ -132,13 +133,14 @@ struct SettingsDefaultsTests {
         let defaults = Self.freshDefaults()
         let s = AppSettings(defaults: defaults)
         #expect(s.autoSummaries && s.localServerAddresses.isEmpty && s.serverKinds.isEmpty && s.serverApps.isEmpty)
+        #expect(s.suggestTags, "Suggest tags is on by default (`auto-tags.md`)")
         #expect(!s.modelListMigrated && s.pinFirstWhenFound == nil && s.pinFirstUntil == nil)
         #expect(ServerKind.allCases.allSatisfy { s.serverAppAnswer($0) == .ask })
         for key in Self.summaryKeys { #expect(defaults.object(forKey: key) == nil, "reading writes nothing: \(key)") }
         Self.setEveryModelKey(s, "qwen3:14b")
         for key in Self.summaryKeys { #expect(defaults.object(forKey: key) != nil, "\(key)") }
         let again = AppSettings(defaults: defaults)
-        #expect(!again.autoSummaries && again.localServerAddresses == ["http://127.0.0.1:99"])
+        #expect(!again.autoSummaries && !again.suggestTags && again.localServerAddresses == ["http://127.0.0.1:99"])
         #expect(again.serverKinds == ["http://127.0.0.1:8080": "qwen3:14b"] && again.serverApps == ["ollama": "open"])
         #expect(again.modelListMigrated && again.pinFirstWhenFound == "qwen3:14b")
         #expect(again.pinFirstUntil == Date(timeIntervalSince1970: 1_000))

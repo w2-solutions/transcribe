@@ -209,6 +209,7 @@ import TranscribeFakes
             case .draft: .draft(SummaryDraftValue(title: "Quote", overview: "They went over the quote."))
             case .labelledText: .text("TITLE: Quote\nOVERVIEW: They went over the quote.")
             case .title: .text("Quote")
+            case .tags: .text(TagSuggester.noneAnswer)
             case .other: .text("other")
             }
         }

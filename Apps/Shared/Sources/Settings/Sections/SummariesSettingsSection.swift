@@ -4,8 +4,8 @@ import TranscribeDesign
 import TranscribeKit
 
 /// Settings → Summaries (`summaries-ui.md` "Decisions: Settings → Summaries", `model-providers.md` §8). The Mac's pane,
-/// top to bottom: "Summarise recordings automatically"; Models, the one list across devices (`ModelListCard`) and its
-/// notes; "When a model isn't ready" (`WaitCard`); Summary instructions, "Default" or "Custom" with Edit… (`SummaryInstructionsSheet`);
+/// top to bottom: "Summarise recordings automatically" and "Suggest tags" (`auto-tags.md`) with its note; Models, the
+/// one list across devices (`ModelListCard`) and its notes; "When a model isn't ready" (`WaitCard`); Summary instructions, "Default" or "Custom" with Edit… (`SummaryInstructionsSheet`);
 /// the footnote. Only the Mac shows this view; the iPhone's Summaries page is `SummariesPhonePage`.
 ///
 /// Everything shown comes from `ModelRanking.presentation`; this view only lays it out and hands each choice to the
@@ -45,7 +45,13 @@ struct SummariesSettingsSection: View {
                     ToggleRow(systemImage: "text.append", tint: .accent, title: SummaryCopy.autoSwitch,
                               isOn: $settings.autoSummaries, isEnabled: !ineligible)
                         .accessibilityIdentifier(AX.Summaries.auto)
+                    ToggleRow(systemImage: "tag", tint: .neutral, title: SummaryCopy.suggestTagsSwitch,
+                              isOn: $settings.suggestTags)
+                        .accessibilityIdentifier(AX.Summaries.suggestTags)
                 }
+                SettingsFootnote(SummaryCopy.suggestTagsNote)
+                    .padding(.top, 6)
+                    .accessibilityIdentifier(AX.Summaries.suggestTagsNote)
                 #if os(macOS)
                 models(model, ranking)
                 waiting(ranking)

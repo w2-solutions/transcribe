@@ -130,6 +130,9 @@ public final class SummaryJobs {
 
     @ObservationIgnored var launched = false
     @ObservationIgnored var launchedAt = Date.distantPast
+    /// The recording whose job has written its first summary and is asking for tags (`suggestTags`, `auto-tags.md`):
+    /// its status reads the written summary, not one still being made.
+    @ObservationIgnored var tagging: UUID?
     /// Summarise Again / Summarise / Try Again, oldest first.
     @ObservationIgnored var asked: [UUID] = []
     /// The row a request in `asked` must run on ("Summarise again with"): that row of this device only, never another
@@ -459,7 +462,7 @@ public final class SummaryJobs {
         guard let entry else {
             // A stored summary resolves before the wait, the hold, the planner or eligibility is read, and reads as
             // not stale, so none of them is gathered here.
-            let running = current?.job.id == r.id ? (progress[r.id] ?? .preparing) : nil
+            let running = current?.job.id == r.id && tagging != r.id ? (progress[r.id] ?? .preparing) : nil
             return SummaryStatus.resolve(SummaryStatus.Facts(
                 ready: r.stage == .ready, noSpeech: r.noSpeech, stored: stored,
                 eligibility: r.noSpeech ? .noSpeech : .eligible, stale: false, running: running,
@@ -468,7 +471,7 @@ public final class SummaryJobs {
         let stale = stored.summary.map {
             SummaryPlanner.isStale($0, currentHash: entry.hash, changeSeen: hashes.change(r.id) != nil)
         } ?? false
-        let running = current?.job.id == r.id ? (progress[r.id] ?? .preparing) : nil
+        let running = current?.job.id == r.id && tagging != r.id ? (progress[r.id] ?? .preparing) : nil
         let context = routeContext(now: now)
         let facts = self.facts(r, entry: entry, context: context, now: now, gates: true).facts
         let decision = SummaryPlanner.decide(facts)

@@ -456,6 +456,9 @@ enum AX {
         static let section = "settings.summaries.section"
         /// "Summarise recordings automatically".
         static let auto = "settings.summaries.auto"
+        /// "Suggest tags" and its note (`auto-tags.md`).
+        static let suggestTags = "settings.summaries.suggestTags"
+        static let suggestTagsNote = "settings.summaries.suggestTagsNote"
         static let footnote = "settings.summaries.footnote"
         // The model list card (`model-providers.md` §8). `i` is the row's 0-based place in the list.
         static let models = "settings.summaries.models"
