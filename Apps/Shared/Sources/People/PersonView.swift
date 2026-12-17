@@ -121,10 +121,11 @@ struct PersonView: View {
     /// while a sample's audio is not on this device (the last value says), so audio sync's revisions redraw nothing
     /// else.
     private func data(_ profile: VoiceProfile) -> PersonPageData {
-        let audio: PersonPageData.AudioKey? = (pageData.current?.watchesAudio ?? true) ? env.sync.map { sync in
-            PersonPageData.AudioKey(revision: sync.audio?.revision ?? 0, syncEnabled: env.settings.syncEnabled,
-                                    syncAudio: env.settings.syncAudio, status: sync.status)
-        } : nil
+        var audio: PersonPageData.AudioKey?
+        if pageData.current?.watchesAudio ?? true, let sync = env.sync {
+            audio = PersonPageData.AudioKey(revision: sync.audio?.revision ?? 0, syncEnabled: env.settings.syncEnabled,
+                                            syncAudio: env.settings.syncAudio, status: sync.status)
+        }
         let key = PersonPageData.Key(profileID: profile.id, saves: saves, recordings: recordings.count,
                                      channel: localChannel, audio: audio)
         return pageData.value(for: key) {
