@@ -184,7 +184,7 @@ struct SearchTabKindMenu: View {
 
     private var label: some View {
         let words = menu.valueTitle ?? menu.title
-        return HStack(spacing: 4) {
+        return HStack(spacing: Metrics.kindIconGap) {
             icon
             if !words.isEmpty {
                 Text(words)
@@ -467,10 +467,12 @@ struct SearchTabSuggestionList: View {
 private enum Metrics {
     static let inset: CGFloat = 16
     /// The kinds row: 12 pt in from each side and 5 pt between, so five capsules are about 70 pt each on a 393 pt
-    /// iPhone 15, room for an icon and "Person" at 13 pt.
+    /// iPhone 15, room for an icon and "Person" or "Whose" at 13 pt. 5 pt inside each capsule and 3 pt between icon and
+    /// word (F2, 2026-12-17: at 7 and 4, "Whose" read "Who…" and "Person" shrank at the default text size).
     static let kindInset: CGFloat = 12
     static let kindSpacing: CGFloat = 5
-    static let kindPadding: CGFloat = 7
+    static let kindPadding: CGFloat = 5
+    static let kindIconGap: CGFloat = 3
     static let kindGlyphFont = Font.system(size: 11.5, weight: .semibold)
     /// The text size from which the kinds row scrolls instead of sharing the width.
     static let kindsScrollFrom = DynamicTypeSize.xxLarge
