@@ -4,7 +4,8 @@ import TranscribeDesign
 import TranscribeKit
 
 /// Settings → Summaries on the iPhone (board S-iPhone-Summaries; `model-providers-ui.md` "iPhone"), the model list
-/// inline. Top to bottom: "Summarise recordings automatically"; the heading "Models" with "All your devices" (or "This
+/// inline. Top to bottom: "Summarise recordings automatically" and "Suggest tags" with its note (`auto-tags.md`); the
+/// heading "Models" with "All your devices" (or "This
 /// iPhone" with sync off) at its right; one card with the list's rows (rank badge, model, "on MacBook Pro · Ready · seen
 /// 2 minutes ago", the ⋯ menu, the drag handle) and "Add Model" last; the list's notes; one card with "If a preferred
 /// model isn't ready" (the wait, `WaitCard`) and "Summary instructions" (Default or Custom, opening its page); the
@@ -43,7 +44,10 @@ struct SummariesPhonePage: View {
                             SettingsListToggle(title: SummaryCopy.autoSwitch, isOn: $settings.autoSummaries,
                                                isEnabled: !ineligible)
                                 .accessibilityIdentifier(AX.Summaries.auto)
+                            SettingsListToggle(title: SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags)
+                                .accessibilityIdentifier(AX.Summaries.suggestTags)
                         }
+                        SettingsListFootnote(SummaryCopy.suggestTagsNote, id: AX.Summaries.suggestTagsNote)
                         SectionHeading(SummaryCopy.modelsRow,
                                        trailing: SettingsPagesModel.modelsScope(syncOn: ranking.listsOtherDevices,
                                                                                 platform: .current),

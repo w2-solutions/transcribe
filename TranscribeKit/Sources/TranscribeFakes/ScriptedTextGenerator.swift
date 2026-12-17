@@ -221,9 +221,42 @@ public actor ScriptedTextGenerator: TextGenerating {
             return .text("TITLE: \(title)\nOVERVIEW: \(long)\nPOINTS:\n- \(short)")
         case .title:
             return .text(title)
+        case .tags:
+            let picked = ScriptedTextGenerator.tagsNamed(in: request.prompt)
+            return .text(picked.isEmpty ? TagSuggester.noneAnswer : picked.joined(separator: "\n"))
         case .other:
             return .text(long)
         }
+    }
+
+    /// The fake's tag choice (`auto-tags.md`), deterministic so UI tests can see automatic tags: the listed names
+    /// (`TagSuggester.prompt`) that appear in the summary as whole words, any letter case, in the list's order, at most
+    /// `TagSuggester.maxTags`. None appear: none.
+    public static func tagsNamed(in prompt: String) -> [String] {
+        let lines = prompt.components(separatedBy: "\n")
+        guard let tagsAt = lines.firstIndex(of: TagSuggester.tagsHeading),
+              let summaryAt = lines.firstIndex(of: TagSuggester.summaryHeading), summaryAt > tagsAt else { return [] }
+        let names = lines[(tagsAt + 1)..<summaryAt].compactMap { line -> String? in
+            guard line.hasPrefix("- ") else { return nil }
+            let name = String(line.dropFirst(2)).trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? nil : name
+        }
+        let summary = lines[(summaryAt + 1)...].joined(separator: "\n").lowercased()
+        return Array(names.filter { containsWord($0.lowercased(), in: summary) }.prefix(TagSuggester.maxTags))
+    }
+
+    /// Whether `word` (already lower-cased) appears in `text` with no letter or digit right before or after it.
+    static func containsWord(_ word: String, in text: String) -> Bool {
+        guard !word.isEmpty else { return false }
+        var searchFrom = text.startIndex
+        while let range = text.range(of: word, range: searchFrom..<text.endIndex) {
+            let before = range.lowerBound == text.startIndex ? nil : text[text.index(before: range.lowerBound)]
+            let after = range.upperBound == text.endIndex ? nil : text[range.upperBound]
+            let isBoundary: (Character?) -> Bool = { c in c.map { !$0.isLetter && !$0.isNumber } ?? true }
+            if isBoundary(before), isBoundary(after) { return true }
+            searchFrom = text.index(after: range.lowerBound)
+        }
+        return false
     }
 
     /// The first `words` words of the last non-empty line of `prompt`.

@@ -1,0 +1,88 @@
+import Foundation
+import TranscribeCore
+
+/// One of the user's tags as the model is offered it (`LibraryStore.autoTagChoices`): its id and its title, the name
+/// without the emoji.
+public struct AutoTagChoice: Sendable, Equatable {
+    public var id: UUID
+    public var title: String
+
+    public init(id: UUID, title: String) { self.id = id; self.title = title }
+}
+
+/// When a summary just written gets tags suggested (`auto-tags.md`). Pure.
+public enum AutoTagRule {
+    public struct Facts: Sendable, Equatable {
+        /// "Suggest tags" is on on this device (`AppSettings.suggestTags`).
+        public var switchOn: Bool
+        /// The summary written is the recording's first ready one (none, or only a declined one, before it).
+        public var firstReadySummary: Bool
+        /// The recipient's own summary of a shared copy (never a recording of the user's library).
+        public var sharedCopy: Bool
+        /// The recording carries a tag (`LibraryStore.recordingHasTags`).
+        public var recordingHasTags: Bool
+        /// How many tags the model could pick from (`LibraryStore.autoTagChoices`).
+        public var choices: Int
+
+        public init(switchOn: Bool, firstReadySummary: Bool, sharedCopy: Bool, recordingHasTags: Bool, choices: Int) {
+            self.switchOn = switchOn; self.firstReadySummary = firstReadySummary; self.sharedCopy = sharedCopy
+            self.recordingHasTags = recordingHasTags; self.choices = choices
+        }
+    }
+
+    /// The model is asked only when every fact allows it: the switch on, the first ready summary of one of the user's
+    /// own recordings, no tag on it yet, and at least one tag to pick from (no tags: no request at all).
+    public static func asks(_ f: Facts) -> Bool {
+        f.switchOn && f.firstReadySummary && !f.sharedCopy && !f.recordingHasTags && f.choices > 0
+    }
+
+    /// The ids of the names the model picked (`TagSuggester.pick` returns them as written in the choices' titles), in
+    /// the model's order; a name with no choice is dropped.
+    public static func ids(of names: [String], in choices: [AutoTagChoice]) -> [UUID] {
+        var byTitle: [String: UUID] = [:]
+        for choice in choices where byTitle[choice.title] == nil { byTitle[choice.title] = choice.id }
+        return names.compactMap { byTitle[$0] }
+    }
+}
+
+extension SummaryJobs {
+    /// After a job wrote a recording's first ready summary (`execute`): asks the model that made it for up to two of the
+    /// user's existing tags and adds them, when `AutoTagRule.asks` allows it (`auto-tags.md`). One short call through
+    /// the job's gate, so it waits and is cancelled as any of the job's calls; any failure, refusal or cancel just leaves
+    /// the recording untagged (it is never tried again: the summary is no longer the first). The model gets the summary's
+    /// text and the tag titles only. Logs say how many tags were added, never which.
+    func suggestTags(after summary: RecordingSummary, job: Job, generator: any TextGenerating, token: Int,
+                     firstReady: Bool) async {
+        let id = job.id
+        let hasTags = (try? store.recordingHasTags(id)) ?? true
+        let choices = hasTags ? [] : ((try? store.autoTagChoices()) ?? [])
+        let facts = AutoTagRule.Facts(switchOn: settings.suggestTags, firstReadySummary: firstReady,
+                                      sharedCopy: job.shared != nil, recordingHasTags: hasTags, choices: choices.count)
+        guard AutoTagRule.asks(facts) else { return }
+        // The summary is written: the section shows it as ready, not as still being made, while this call runs.
+        tagging = id
+        revision += 1
+        defer {
+            tagging = nil
+            revision += 1
+        }
+        let names: [String]
+        do {
+            try await gate(token: token, byHand: job.how == .asked)
+            names = try await TagSuggester.suggest(summary: summary, tagNames: choices.map(\.title),
+                                                   generator: generator)
+        } catch {
+            log.notice("summary \(id, privacy: .public): no tags (\(LanguageError(error).logName, privacy: .public))")
+            return
+        }
+        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled, settings.suggestTags else {
+            return
+        }
+        do {
+            let added = try store.applyAutoTags(AutoTagRule.ids(of: names, in: choices), toRecording: id)
+            log.notice("summary \(id, privacy: .public): \(added.count, privacy: .public) tags added")
+        } catch {
+            log.error("summary \(id, privacy: .public): adding tags failed")
+        }
+    }
+}

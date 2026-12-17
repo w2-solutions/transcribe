@@ -13,6 +13,8 @@ public enum GenerationPurpose: String, Sendable, Equatable, CaseIterable {
     case labelledText
     /// One more call for a missing title.
     case title
+    /// Up to two of the user's existing tags for a recording, from its summary (`TagSuggester`, `auto-tags.md`).
+    case tags
     case other
 }
 
