@@ -1,0 +1,5 @@
+A new icon. Transcribe's logo is now six solid bars, on the app icon, the record button and the menu bar.
+
+Simpler dates. The Group by control is gone: recordings are headed Today, Yesterday, the days of this week, Last week, then by month as you scroll.
+
+Faster and smoother. Screens you've opened stay ready, so moving between Recordings, Search, People and Settings is quicker, and People and a person's page no longer redo their work on every change.
