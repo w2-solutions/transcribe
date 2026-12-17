@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 import TranscribeCore
@@ -15,6 +16,9 @@ import UniformTypeIdentifiers
 /// keeps the old list's keys: ↑ and ↓ move the selection (a recording still being captured is passed over), ⌫ asks to
 /// delete it, and audio files dropped on the column are imported. A row dropped on a space's name in the switcher is
 /// filed in that space by hand.
+///
+/// What it draws is made only when something it is made from changes (`ContentKey`: a library save, the day, the
+/// search and the space, the shared copies), not on every draw (smooth scrolling, 2026-12-17; `home-scroll.md`).
 struct MacTimelineColumn: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -29,6 +33,14 @@ struct MacTimelineColumn: View {
     /// The shared copies with their transcripts decoded, for a keyword search; rebuilt when `Sharing.store` changes
     /// while words are typed, never per keystroke.
     @State private var searchableShared: [SearchSharedCopy] = []
+    /// Bumped each time `searchableShared` is made again, for the content's key.
+    @State private var searchableSharedBuilds = 0
+    /// What the column draws, kept until its key changes.
+    @State private var contentCache = LibraryViewCache<ContentKey, Content>()
+    /// Saves of the library's context, counted a turn of the main queue later (the `@Query` arrays then hold them).
+    @State private var librarySaves = 0
+    /// Bumped at midnight, so the headings move on with the day.
+    @State private var dayChanges = 0
     @State private var importError: String?
     /// The row whose delete asks (⌫ or its menu's Delete…); the dialog is `MacTimelineActions`'.
     @State private var actions = MacTimelineActions()
@@ -90,11 +102,17 @@ struct MacTimelineColumn: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.column)
         .onChange(of: selection.listFocusRequest) { listFocused = true }
-        // A recording deleted here or by sync leaves the selection.
-        .onChange(of: recordings.map(\.id)) { _, ids in
-            if let id = selection.recording, !ids.contains(id) { selection.recording = nil }
-            if let id = selection.tagPickerRequest, !ids.contains(id) { selection.tagPickerRequest = nil }
+        // Every save of the library (here, by processing or by sync) makes the content again, and a recording deleted
+        // here or by sync leaves the selection. The next turn of the main queue, so the `@Query` arrays hold the save.
+        // (Until 2026-12-17 this compared every recording's id on every draw.)
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: env.store.context)
+            .receive(on: DispatchQueue.main)) { _ in
+            librarySaves &+= 1
+            if let id = selection.recording, env.libraryRecording(id) == nil { selection.recording = nil }
+            if let id = selection.tagPickerRequest, env.libraryRecording(id) == nil { selection.tagPickerRequest = nil }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .receive(on: DispatchQueue.main)) { _ in dayChanges &+= 1 }
         // A shared copy that went (withdrawn, Stop Receiving, another account) is deselected; the pane then says so
         // (`SharingNavigation.withdrawnHere`), else the home goes back to the user's own recordings.
         .onChange(of: env.sharedWithMe?.revision) { _, _ in
@@ -198,10 +216,42 @@ struct MacTimelineColumn: View {
         var recordingsByID: [UUID: Recording]
         var tagsByID: [UUID: Folder]
         var spaces: [SpaceItem]
+        /// Each row's place counted across sections, by section.
+        var firstIndexes: [Int]
+        /// While words are typed, the shared copies with their transcripts by key, for a shared row's excerpt.
+        var sharedSearch: [String: SearchSharedCopy]
+    }
+
+    /// What `Content` is made from besides the queries' rows: when it is equal, the kept content is drawn.
+    private struct ContentKey: Equatable {
+        var saves: Int
+        var recordings: Int
+        var folders: Int
+        var profiles: Int
+        /// The start of today (the headings and When are relative to it).
+        var day: Date
+        var locale: String
+        var query: SearchTabQuery
+        /// The switcher's space as chosen (`Spaces.validSelection` checks it against the spaces when it is made).
+        var selectedSpaceID: UUID?
+        var sharedRevision: Int
+        var searchableShared: Int
     }
 
     private func timeline() -> Content {
-        let environment = SearchEnvironment(now: env.clock.now)
+        _ = dayChanges
+        let now = env.clock.now
+        let key = ContentKey(saves: librarySaves, recordings: recordings.count, folders: folders.count,
+                             profiles: profiles.count, day: TimelineModel.calendar().startOfDay(for: now),
+                             locale: Locale.current.identifier, query: home.query,
+                             selectedSpaceID: env.settings.selectedSpaceID,
+                             sharedRevision: env.sharedWithMe?.revision ?? -1,
+                             searchableShared: searchableSharedBuilds)
+        return contentCache.value(for: key) { makeTimeline(now: now) }
+    }
+
+    private func makeTimeline(now: Date) -> Content {
+        let environment = SearchEnvironment(now: now)
         let spaces = Spaces.items(folders)
         let selectedSpace = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
         let query = MacHomeModel.query(home.query, selectedSpace: selectedSpace)
@@ -219,7 +269,7 @@ struct MacTimelineColumn: View {
         let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         let sections = MacHomeModel.sections(own: own, shared: shared, query: query, selectedSpace: selectedSpace,
                                              spaceNames: spaceNames,
-                                             now: env.clock.now, calendar: TimelineModel.calendar(), locale: .current,
+                                             now: now, calendar: TimelineModel.calendar(), locale: .current,
                                              senderSlots: senderSlots)
         let rowCount = sections.reduce(0) { $0 + $1.count }
         let people = SearchTabModel.people(profiles, environment: environment).map(\.person)
@@ -229,8 +279,12 @@ struct MacTimelineColumn: View {
                                        spaceName: selectedSpace.flatMap { spaceNames[$0] }, chips: chips)
         let byID = Dictionary(ownMatched.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let capturing = Set(ownMatched.filter { $0.stage == .capturing }.map { MacHomeSelectable.recording($0.id) })
+        let searching = !query.library.normalisedSearch.isEmpty
+        let sharedSearch = searching ? Dictionary(searchableShared.map { ($0.item.key, $0) },
+                                                  uniquingKeysWith: { a, _ in a }) : [:]
         return Content(sections: sections, empty: empty, order: MacHomeModel.order(sections), capturing: capturing,
-                       recordingsByID: byID, tagsByID: tagsByID, spaces: spaces)
+                       recordingsByID: byID, tagsByID: tagsByID, spaces: spaces,
+                       firstIndexes: Self.firstIndexes(sections), sharedSearch: sharedSearch)
     }
 
     /// The shared copies: with words typed, the cached copies with their transcripts (so the words find them); else the
@@ -247,24 +301,27 @@ struct MacTimelineColumn: View {
 
     private func rebuildSearchableShared() {
         guard let shared = env.sharedWithMe, !home.query.library.normalisedSearch.isEmpty else {
-            searchableShared = []
+            if !searchableShared.isEmpty {
+                searchableShared = []
+                searchableSharedBuilds &+= 1
+            }
             return
         }
         searchableShared = SearchSharedCopy.make(shared.sections(), copies: shared.copies())
+        searchableSharedBuilds &+= 1
     }
 
     // MARK: Sections and rows
 
     @ViewBuilder private func sectionsView(_ content: Content) -> some View {
         let keyword = home.query.library.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let firstIndex = Self.firstIndexes(content.sections)
+        let firstIndex = content.firstIndexes
         // Who each own recording is shared with, for its row's VoiceOver summary (`sharing-ui.md` "Markers"): the
         // owner's cached index, read once for the whole timeline (it moves with the coordinator's `revision`).
         let shareIndex = env.sync?.sharing?.index()
         // While words are typed, the copies with their transcripts (built when `Sharing.store` changes), for a shared
         // row's excerpt.
-        let sharedSearch = keyword.isEmpty ? [:] : Dictionary(searchableShared.map { ($0.item.key, $0) },
-                                                               uniquingKeysWith: { a, _ in a })
+        let sharedSearch = keyword.isEmpty ? [:] : content.sharedSearch
         LazyVStack(alignment: .leading, spacing: 2, pinnedViews: [.sectionHeaders]) {
             ForEach(Array(content.sections.enumerated()), id: \.element.id) { i, section in
                 Section {

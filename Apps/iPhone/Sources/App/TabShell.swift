@@ -6,7 +6,8 @@ import TranscribeKit
 import UIKit
 
 /// The iPhone's root (redesign of 2026-12-16; board Main; `home-timeline.md` "iPhone shell"): a floating glass tab bar
-/// with Recordings, People, the record key in the middle, Search and Settings. The only root since the swap
+/// with Home (its id stays `AX.Tabs.recordings`; the label was "Recordings" until 2026-12-17, which ran off the
+/// screen), People, the record key in the middle, Search and Settings. The only root since the swap
 /// (2026-12-16, tranche 3.1), which removed the Library.
 ///
 /// Each tab keeps its own navigation stack and path (`TabPaths`): the selected tab's stack follows `Router.path` (the
@@ -14,7 +15,7 @@ import UIKit
 ///
 /// The stacks live in a system `TabView` whose own bar is hidden (F2, 2026-12-17; `redesign-gate-f1.md` "F2"): a tab's
 /// screen is made the first time it is chosen and then kept, so a switch only shows it (its scroll position, Search's
-/// chips and words, a person's page pushed in People all stay), and going back to Recordings no longer builds the whole
+/// chips and words, a person's page pushed in People all stay), and going back to Home no longer builds the whole
 /// timeline again. `TabView` takes the tabs not shown out of the window, so they are neither drawn nor in the
 /// accessibility tree (G3, 2026-12-16: tabs kept in a `ZStack`, at opacity 0 with `accessibilityHidden`, stayed visible
 /// to VoiceOver and XCUITest, because `accessibilityHidden` does not reach the views UIKit hosts inside a
@@ -268,7 +269,7 @@ struct TabShell: View {
 
     private static func title(_ slot: Slot) -> String {
         switch slot {
-        case .recordings: "Recordings"
+        case .recordings: "Home"
         case .people: "People"
         case .search: "Search"
         case .settings: "Settings"

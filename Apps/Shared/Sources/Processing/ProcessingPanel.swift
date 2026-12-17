@@ -151,7 +151,7 @@ struct ProcessingPanel: View {
     }
 
     /// `ProcessingCard.buttons`: Try again while setup has failed (it is the only way on), else the leave button
-    /// ("Continue in background", or "Back to Recordings" on the iPhone while the recording waits for setup; none on
+    /// ("Continue in background", or "Back to Home" on the iPhone while the recording waits for setup; none on
     /// the Mac, whose window stays), then the quiet collapse button.
     @ViewBuilder
     private func buttons(_ state: ProcessingViewState) -> some View {

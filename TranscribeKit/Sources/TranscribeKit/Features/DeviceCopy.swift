@@ -113,7 +113,7 @@ public struct DeviceCopy: Sendable, Equatable {
     /// processed in the background (setup itself carries on only for a short while there), so it says where it goes
     /// rather than promising background work. On the Mac it folds the panel away and processing carries on.
     public func processingLeaveButton(waitingForSetup: Bool) -> String {
-        waitingForSetup && !isMac ? "Back to Recordings" : "Continue in background"
+        waitingForSetup && !isMac ? "Back to Home" : "Continue in background"
     }
 
     // MARK: Setup (the speech models getting ready after an install or update)

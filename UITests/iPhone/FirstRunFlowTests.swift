@@ -142,7 +142,7 @@ final class FirstRunFlowTests: FlowTestCase {
         for i in 0..<3 {
             XCTAssertNil(find(AX.Processing.cardStep(i), in: screen), "No step \(i) runs or waits before setup")
         }
-        XCTAssertTrue(text(AX.Processing.continueInBackground).contains("Back to Recordings"),
+        XCTAssertTrue(text(AX.Processing.continueInBackground).contains("Back to Home"),
                       text(AX.Processing.continueInBackground))
         XCTAssertTrue(text(AX.Transcript.pendingPlaceholder).contains("Transcribing starts when setup finishes."),
                       text(AX.Transcript.pendingPlaceholder))

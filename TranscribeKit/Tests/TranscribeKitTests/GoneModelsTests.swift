@@ -83,6 +83,35 @@ extension SyncSuites {
             #expect(all.dropFirst().allSatisfy { !GoneModels.isGone($0) })
         }
 
+        /// `GoneModelObserver` asks only about what is on screen after each save (2026-12-17, `home-scroll.md`).
+        @Test func missingIDsAreOnlyThoseNoLongerInTheStore() throws {
+            let h = try WP3Harness()
+            defer { h.cleanup() }
+            try h.seed(.library)
+            let recordings = try h.context.fetch(FetchDescriptor<Recording>())
+            let doomed = try #require(recordings.first)
+            let kept = try #require(recordings.last)
+            let profile = try #require(try h.context.fetch(FetchDescriptor<VoiceProfile>()).first)
+            let tag = Folder(name: "💡 Ideas", createdAt: Date())
+            h.context.insert(tag)
+            try h.context.save()
+            let stranger = UUID()
+            #expect(GoneModels.missingRecordings([doomed.id, kept.id], in: h.context).isEmpty)
+            #expect(GoneModels.missingRecordings([stranger], in: h.context) == [stranger])
+            #expect(GoneModels.missingProfiles([profile.id], in: h.context).isEmpty)
+            #expect(GoneModels.missingTags([tag.id], in: h.context).isEmpty)
+
+            let doomedID = doomed.id, profileID = profile.id, tagID = tag.id
+            h.context.delete(doomed)
+            h.context.delete(profile)
+            h.context.delete(tag)
+            try h.context.save()
+            #expect(GoneModels.missingRecordings([doomedID, kept.id], in: h.context) == [doomedID])
+            #expect(GoneModels.missingProfiles([profileID], in: h.context) == [profileID])
+            #expect(GoneModels.missingTags([tagID], in: h.context) == [tagID])
+            #expect(GoneModels.missingRecordings([], in: h.context).isEmpty)
+        }
+
         @Test func removedIDs() {
             let a = UUID(), b = UUID(), c = UUID()
             #expect(GoneModels.removed(before: [a, b, c], after: [c, a]) == [b])

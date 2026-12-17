@@ -38,7 +38,7 @@ struct ProcessingCardTests {
         let running = ProcessingCard.buttons(platform: .iPhone, newLayout: true, waitingForSetup: false, setupFailed: false)
         #expect(running == .init(retry: false, leave: "Continue in background", collapse: "Show transcript now"))
         let waiting = ProcessingCard.buttons(platform: .iPhone, newLayout: true, waitingForSetup: true, setupFailed: false)
-        #expect(waiting.leave == "Back to Recordings")
+        #expect(waiting.leave == "Back to Home")
         let old = ProcessingCard.buttons(platform: .iPhone, newLayout: false, waitingForSetup: false, setupFailed: false)
         #expect(old == running)
     }

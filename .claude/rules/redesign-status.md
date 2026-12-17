@@ -376,9 +376,9 @@ Liam on 0.10.0 (iPhone): opening Settings, People and the other tabs lagged. Cau
 
 Found, not fixed here (other owners' files): Search's `SearchTabContext` is rebuilt on every draw (every chip toggle,
 keyword and `@Query` update) and walks every voice's speakers (`LibraryQuery.recordingIDs(namedFor:)`), every
-recording for months and tag counts; Home works out its timeline over every recording on every draw; the root's
-`GoneModelObserver` fetches every recording, voice and tag again after each save only to compare ids. The same cache
-(key: saves) would fit each. Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
+recording for months and tag counts (since memoised, `search-tab.md`). Home's timeline on every draw and the root's
+`GoneModelObserver` fetching every recording, voice and tag after each save were fixed on `rd/g-scroll`
+(`home-scroll.md`). Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
 through `@Query`, and how long each screen takes now (Instruments' SwiftUI template on an iPhone 15 is the check).
 
 ## F1 (2026-12-17; the 0.10.0 follow-ups)

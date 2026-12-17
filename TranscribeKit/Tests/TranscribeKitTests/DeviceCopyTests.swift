@@ -27,7 +27,7 @@ import TranscribeCore
         #expect(c.setupKeepOpen == "If you leave Transcribe, setup may pause after a short while. It finishes when you come back.")
         #expect(c.processingModelsFailed
                 == "Transcribe couldn't get ready on this iPhone, so this recording is still waiting. Tap Try again to finish setup.")
-        #expect(c.processingLeaveButton(waitingForSetup: true) == "Back to Recordings")
+        #expect(c.processingLeaveButton(waitingForSetup: true) == "Back to Home")
         #expect(c.processingLeaveButton(waitingForSetup: false) == "Continue in background")
         #expect(c.setupWaiting(count: 1) == "1 recording will be processed when setup finishes.")
         #expect(c.setupWaiting(count: 3) == "3 recordings will be processed when setup finishes.")
