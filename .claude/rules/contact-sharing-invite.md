@@ -96,7 +96,7 @@ A rare race remains: the lookup finds the address, then the invite finds no acco
   - iPhone: `MFMessageComposeViewController` or `MFMailComposeViewController`, falling back to `UIActivityViewController` with the same text.
   - Mac: `NSSharingService(.composeMessage / .composeEmail)` with recipients and subject.
   - When neither works, the message is copied to the clipboard and the toast says so. Nothing is sent unless the user sends it.
-- **The gate:** `ContactInvitesRelease.isOn` (`ContactsRelease.invites`): off in every Release build and on the Mac, even though Contacts on a person ships from 2026-12-17 (`contact-sharing.md` "What ships when"); on in DEBUG iPhone runs, except UI-test runs without `TRANSCRIBE_CONTACT_INVITES=1` (a fake address book alone no longer turns it on, so those runs show the Release shape). Release 1's share sheet (and `ShareSheetRedesignTests`, which expects no `share.addFromContacts`) is unchanged. The lead turns it on for release 2, with the usage string's invite clause (`contact-sharing-contacts.md`).
+- **The gate:** `ContactInvitesRelease.isOn` (`ContactsRelease.invites`): on in iPhone Release builds (release 2 ships whole, Liam 2026-12-17: `contact-sharing.md` "What ships when") and never on the Mac; on in DEBUG iPhone runs, except UI-test runs without `TRANSCRIBE_CONTACT_INVITES=1` (a fake address book alone no longer turns it on, so those runs show the Release shape). Release 1's share sheet (and `ShareSheetRedesignTests`, which expects no `share.addFromContacts`) is unchanged. Turned on 2026-12-17 with the usage string's invite clause ("…and helps you invite people to recordings you share.").
 
 ## Test hooks and ids
 

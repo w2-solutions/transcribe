@@ -3,9 +3,9 @@ import Testing
 @testable import TranscribeKit
 
 /// What ships when (`ContactsRelease`, `contact-sharing.md` "What ships when"; decided 2026-12-17): Contacts on a
-/// person is on in every iPhone build, Release included; contact invites stay off in every Release build and on the
-/// Mac. The source checks pin that the apps read the two switches where they should, so turning Contacts on never
-/// turns an invite on (`InviteLinkTests.noAppClaimsTheDomainUntilRelease2` keeps the universal links off).
+/// person is on in every iPhone build, Release included; contact invites are on in iPhone Release builds too (Liam,
+/// 2026-12-17: release 2 ships whole) and never on the Mac. The source checks pin that the apps read the two switches
+/// where they should (`InviteLinkTests.bothSignedAppsClaimTheInviteDomain` pins the universal link).
 @Suite("ContactsRelease")
 struct ContactsReleaseTests {
     private static let invitesOn = [ContactsRelease.envInvites: "1"]
@@ -17,13 +17,13 @@ struct ContactsReleaseTests {
         #expect(!ContactsRelease.contactsOnPerson(platform: .mac), "decision 6: the Mac has no Contacts")
     }
 
-    @Test func invitesAreOffInEveryReleaseBuild() {
+    @Test func invitesAreOnInEveryIPhoneReleaseBuild() {
         let environments: [[String: String]] = [[:], Self.invitesOn, Self.fakeBook, Self.invitesOn.merging(Self.fakeBook) { a, _ in a }]
         for platform in DevicePlatform.allCases {
             for environment in environments {
                 for arguments in [["Transcribe"], ["Transcribe", "-uiTesting"], ["Transcribe", "-useFakeEngine"]] {
-                    #expect(!ContactsRelease.invites(platform: platform, debugBuild: false,
-                                                     arguments: arguments, environment: environment),
+                    #expect(ContactsRelease.invites(platform: platform, debugBuild: false,
+                                                    arguments: arguments, environment: environment) == (platform != .mac),
                             "\(platform) \(arguments) \(environment)")
                 }
             }
@@ -100,15 +100,15 @@ struct ContactsReleaseTests {
         #expect(!settings.contains("InviteLink.url(forShare: url) ?? url"))
     }
 
-    /// The iPhone asks for Contacts in every configuration, says nothing about invites while they are off, and the Mac
-    /// never asks.
-    @Test func theContactsUsageStringIsTheIPhonesAndSaysNothingOfInvites() throws {
+    /// The iPhone asks for Contacts in every configuration and says it helps invite people (release 2 ships whole), and
+    /// the Mac never asks.
+    @Test func theContactsUsageStringIsTheIPhonesAndMentionsInvites() throws {
         let yml = try BackgroundInferenceConfigTests.projectYML()
         let lines = yml.split(separator: "\n").filter { $0.contains("NSContactsUsageDescription:") }
         #expect(lines.count == 1, "the iPhone target's info properties only, which cover every configuration")
         let line = try #require(lines.first)
         #expect(line.contains("contacts you link to voices"))
         #expect(line.contains("never synced"))
-        #expect(!line.lowercased().contains("invite"), "invites are off until release 2")
+        #expect(line.contains("helps you invite people to recordings you share"), "invites ship with release 2")
     }
 }
