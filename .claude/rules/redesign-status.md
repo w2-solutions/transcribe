@@ -383,6 +383,12 @@ recording for months and tag counts; Home works out its timeline over every reco
 (key: saves) would fit each. Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
 through `@Query`, and how long each screen takes now (Instruments' SwiftUI template on an iPhone 15 is the check).
 
+## F1 (2026-12-17; the 0.10.0 follow-ups)
+
+Logo, relative date headings, Search's filter line and the tab speed changes built and ran on branch
+`claude/project-thread-7exiu1`: both apps compiled first time (one kit test needed a compile fix), 196 filtered logic tests and 88 of 88 iPhone UI tests
+(13 classes) passed, no Mac UI test ran. The lag check, its profile and what is left are in `redesign-gate-f1.md`.
+
 ## Not yet verified (as of 2026-12-17)
 
 - **UI tests:** iPhone: the whole suite 271 of 271 at G5 (2026-12-17). Mac: the whole suite 196 of 200 at G5 part 2
