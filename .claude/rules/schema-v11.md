@@ -77,7 +77,7 @@ A device that fetched records on V10 dropped the V11 fields and holds bases that
 ## CloudKit
 
 - `cloudkit/schema.ckdb` gains: `Folder.kind` (ENCRYPTED STRING), `Folder.spaceOrder` (ENCRYPTED INT64), `Folder.spaceRules` (ENCRYPTED BYTES), `Recording.spaceID` (ENCRYPTED STRING), `Recording.spaceSetByHand` (ENCRYPTED INT64), `Speaker.discardedAt` (ENCRYPTED INT64, milliseconds), `SharePerson.voiceProfileID` (ENCRYPTED STRING), and Tom's `VoiceProfile.tagIDs` (LIST<ENCRYPTED STRING>), which the file was missing.
-- None of these is in Development or Production yet. They go in before the V11 release, only through `sync.md` "Who deploys the schema" (`diff-production` must show exactly these additions). `CKRecordCodec.kinds` lists every one, so `CloudSchemaSeeder` fills them (`CKRecordCodecV11Tests.theSchemaSeedFillsTheV11Fields`).
+- Added to Development (`import-dev --yes` with the committed `cloudkit/schema.ckdb`; `pull-dev` left the file unchanged) and deployed to Production on 2026-12-17 for the 0.10.0 release (PR #92), by Claude in Chrome after Liam signed in to the console. `diff-production` before the deploy showed exactly these 8 additions (`Folder.kind`, `Folder.spaceOrder`, `Folder.spaceRules`, `Recording.spaceID`, `Recording.spaceSetByHand`, `Speaker.discardedAt`, `SharePerson.voiceProfileID`, `VoiceProfile.tagIDs`); the console's diff (Production version of 2026-12-10 against Development of 2026-12-16, 383 lines becoming 391) listed the same 8 fields on 5 types, with no new type, index or security role; `diff-production` after it said "no differences". `CKRecordCodec.kinds` lists every one, so `CloudSchemaSeeder` fills them (`CKRecordCodecV11Tests.theSchemaSeedFillsTheV11Fields`).
 
 ## Tests
 
@@ -97,5 +97,5 @@ A device that fetched records on V10 dropped the V11 fields and holds bases that
 ## Not yet verified (as of 2026-12-16)
 
 - Written without a Swift compiler; compiled and `swift test` passed at gate G2 (4,431 tests; G0 fixed `SyncSpaceFieldsTests`' rules order). The data review's sync fixes after G2 (a space set by hand beats another device's filing, a space merged away elsewhere moves this device's recordings) have not compiled yet (G3 running).
-- Nothing has run against CloudKit or on a real device; none of the fields in "CloudKit" above is in Development or Production.
+- Nothing has run against CloudKit or on a real device. The fields in "CloudKit" above are in Development and Production since 2026-12-17, but no build has saved or fetched them there yet.
 - The catch-up's cost on a large library (every speaker record fetched once).

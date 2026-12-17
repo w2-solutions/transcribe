@@ -362,11 +362,10 @@ touched. One Mac run at a time; the iPhone classes ran after the Mac runs ended.
 - **Real devices:** nothing has run on a real iPhone or Mac, or with the real engine.
 - **Real iCloud:** nothing of V11 has run against CloudKit; spaces, filing, Discard Voice and people joined to voices
   have synced through the fake iCloud only.
-- **The CloudKit fields:** none is in Development or Production: `Folder.kind`, `Folder.spaceOrder`,
-  `Folder.spaceRules`, `Recording.spaceID`, `Recording.spaceSetByHand`, `Speaker.discardedAt`,
-  `SharePerson.voiceProfileID` and `VoiceProfile.tagIDs` (Tom's, `voice-tags.md`). They go in before any V11 release,
-  only through `sync.md` "Who deploys the schema" (`diff-production` must show exactly these). Until then no
-  team-signed V11 build runs against real iCloud.
+- **The CloudKit fields:** in Development and Production since 2026-12-17 (deployed for 0.10.0, `schema-v11.md`
+  "CloudKit"): `Folder.kind`, `Folder.spaceOrder`, `Folder.spaceRules`, `Recording.spaceID`,
+  `Recording.spaceSetByHand`, `Speaker.discardedAt`, `SharePerson.voiceProfileID` and `VoiceProfile.tagIDs` (Tom's,
+  `voice-tags.md`). `diff-production` said "no differences" after the deploy.
 - **Claude access** with a space turned off has never run against a real Claude client (`spaces.md`).
 - The design reference artifacts named in `CLAUDE.md` predate the redesign.
 

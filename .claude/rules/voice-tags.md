@@ -66,7 +66,7 @@ The redesign of 2026-12-16 does not ship these screens (its decision 9; `people.
 
 ## Not yet done
 
-- **The CloudKit schema**: `VoiceProfile.tagIDs` (Encrypted String (List)) is not in Development or Production; `cloudkit/schema.ckdb` gained it with the redesign's V11 fields on 2026-12-16 (`schema-v11.md` "CloudKit", which deploys them together). Before any release with V11: add it to Development, `pull-dev`, `diff-production` (it must show exactly that one field), deploy, `diff-production` again (`sync.md` "Who deploys the schema"). Until then no team-signed V11 build should run against real iCloud.
+- **The CloudKit schema**: `VoiceProfile.tagIDs` (LIST<ENCRYPTED STRING>) is in Development and Production since 2026-12-17, deployed with the redesign's V11 fields for 0.10.0 (`schema-v11.md` "CloudKit"; the console's diff for `VoiceProfile` was that one field).
 - No version bump or release notes. Both apps must ship V11 together (0.8.0 cannot open a V11 store).
 
 ## Not yet verified (as of 2026-12-11)
