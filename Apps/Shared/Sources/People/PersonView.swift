@@ -44,6 +44,11 @@ struct PersonView: View {
     @State private var contactRequest: ContactPickRequest?
     /// Release 2: Invite for this person's contact (`InviteContactView` as a sheet), from the Sharing card's action.
     @State private var inviting: InviteContactRequest?
+    /// Saves of the library's context while the page is made (`onLibrarySave`): part of `pageData`'s key.
+    @State private var saves = 0
+    /// The sound groups and the recordings the voice appears in (performance, 2026-12-17): made again after a save
+    /// (or an audio change, while a sample's audio is not here), not on every draw (`PersonPageData`).
+    @State private var pageData = LibraryViewCache<PersonPageData.Key, PersonPageData>()
 
     init(profileID: UUID) {
         self.profileID = profileID
@@ -109,12 +114,29 @@ struct PersonView: View {
         .onDisappear {
             if let id = env.player.playingClipID, isSampleClip(id) { env.player.stop() }
         }
+        .onLibrarySave(env.store.context) { saves += 1 }
+    }
+
+    /// The page's sound groups and appearances, kept while their key holds. The audio part of the key is read only
+    /// while a sample's audio is not on this device (the last value says), so audio sync's revisions redraw nothing
+    /// else.
+    private func data(_ profile: VoiceProfile) -> PersonPageData {
+        var audio: PersonPageData.AudioKey?
+        if pageData.current?.watchesAudio ?? true, let sync = env.sync {
+            audio = PersonPageData.AudioKey(revision: sync.audio?.revision ?? 0, syncEnabled: env.settings.syncEnabled,
+                                            syncAudio: env.settings.syncAudio, status: sync.status)
+        }
+        let key = PersonPageData.Key(profileID: profile.id, saves: saves, recordings: recordings.count,
+                                     channel: localChannel, audio: audio)
+        return pageData.value(for: key) {
+            PersonPageData(profile: profile, recordings: recordings, localChannel: localChannel, env: env)
+        }
     }
 
     // MARK: Content
 
     private func content(_ profile: VoiceProfile) -> some View {
-        let byID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let page = data(profile)
         // Release 2: the linked contact, read from Contacts now (nil with no link, no access, or a deleted contact).
         let card = env.contacts?.card(for: profile)
         let contact = card.map { PersonContactSection.make(card: $0, voiceName: profile.name) }
@@ -140,13 +162,13 @@ struct PersonView: View {
                     // A linked person's page groups the voice's own settings under "Voice" (SH-iPhone-Linked).
                     SectionHeading(ContactCopy.voiceHeading,
                                    trailing: ContactCopy.voiceSummary(samples: profile.sortedSamples.count,
-                                                                      recordings: PersonScreen.appearances(of: profile).count),
+                                                                      recordings: page.appearances.count),
                                    style: .list, id: AX.Person.voiceHeading)
                         .padding(.bottom, -12)
                 }
                 autoLabelCard(profile)
-                samplesBlock(profile, recordingsByID: byID)
-                appearsInBlock(profile)
+                samplesBlock(profile, model: page.samples)
+                appearsInBlock(page.appearances)
                 actionsBlock(profile)
             }
             .padding(.horizontal, DS.Space.screenInset)
@@ -460,16 +482,8 @@ struct PersonView: View {
 
     // MARK: Samples
 
-    private func samplesBlock(_ profile: VoiceProfile, recordingsByID: [UUID: Recording]) -> some View {
+    private func samplesBlock(_ profile: VoiceProfile, model: VoiceSampleGroupsView) -> some View {
         let samples = profile.sortedSamples
-        // Audio sync's state per source recording; reading it observes audio sync, so a sample turns playable when its
-        // recording's audio lands.
-        let audio = env.sync?.audio
-        let model = VoiceSampleGroups.build(profile: profile, recordingsByID: recordingsByID, localChannel: localChannel,
-                                            paths: env.paths,
-                                            audioState: audio.map { audio in
-                                                { id in recordingsByID[id].map(audio.state(of:)) }
-                                            })
         #if os(macOS)
         let expanded: Set<String>? = nil
         #else
@@ -718,8 +732,7 @@ struct PersonView: View {
 
     // MARK: Appears in
 
-    private func appearsInBlock(_ profile: VoiceProfile) -> some View {
-        let appearances = PersonScreen.appearances(of: profile)
+    private func appearsInBlock(_ appearances: [Recording]) -> some View {
         let limit = PersonScreen.appearsInLimit(platform: platform)
         let shown = showAllAppearances ? appearances : Array(appearances.prefix(limit))
         return VStack(alignment: .leading, spacing: 6) {
@@ -988,4 +1001,53 @@ enum PersonSheet: String, Identifiable {
     case addSample
 
     var id: String { rawValue }
+}
+
+/// What a person's page works out from the library (performance, 2026-12-17; `redesign-status.md`): the sound groups
+/// (`VoiceSampleGroups.build`: every sample's vector compared with the others, and a look at the disk for each clip)
+/// and the recordings the voice appears in. Until then both were worked out on every draw of the page, and a draw came
+/// with every keystroke in the name field, toast, playback change and audio sync revision.
+@MainActor
+struct PersonPageData {
+    /// Where the voice's samples' audio stands, while one of them is not on this device: a sample turns playable when its
+    /// recording's audio lands (`AudioSync.state(of:)`).
+    struct AudioKey: Equatable {
+        var revision: Int
+        var syncEnabled: Bool
+        var syncAudio: Bool
+        var status: SyncStatus
+    }
+
+    /// What it is made from: the voice, the library's saves while the page is up (and the query's count, so a query that
+    /// refreshes after the save is read again), this device's channel and, while it matters, the audio.
+    struct Key: Equatable {
+        var profileID: UUID
+        var saves: Int
+        var recordings: Int
+        var channel: String
+        var audio: AudioKey?
+    }
+
+    let samples: VoiceSampleGroupsView
+    let appearances: [Recording]
+    /// A sample's audio is not on this device, so its state follows audio sync (the key reads `AudioKey`).
+    let watchesAudio: Bool
+
+    init(profile: VoiceProfile, recordings: [Recording], localChannel: String, env: AppEnvironment) {
+        let byID = Dictionary(recordings.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // Audio sync's state per source recording, so a sample turns playable when its recording's audio lands.
+        let audio = env.sync?.audio
+        samples = VoiceSampleGroups.build(profile: profile, recordingsByID: byID, localChannel: localChannel,
+                                          paths: env.paths,
+                                          audioState: audio.map { audio in
+                                              { id in byID[id].map(audio.state(of:)) }
+                                          })
+        appearances = PersonScreen.appearances(of: profile)
+        watchesAudio = samples.clipStates.values.contains { state in
+            switch state {
+            case .audioElsewhere, .audioDownloading, .audioInICloud: true
+            case .playable, .recordingDeleted, .noClip: false
+            }
+        }
+    }
 }

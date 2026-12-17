@@ -1,7 +1,7 @@
 #!/bin/sh
 # The app icon is design/AppIcon.icon, an Icon Composer document (Liquid Glass) used by both apps: a light and a dark
-# ground (fill-specializations in icon.json) under two glass groups. In front, Assets/Bars.svg (the seven prism bars,
-# each lit on its own), drawn white in the tinted and clear looks. Behind them, Assets/Disc.svg, a frosted glass lens
+# ground (fill-specializations in icon.json) under two glass groups. In front, Assets/Bars.svg (the six bars, one solid
+# colour each, left to right green, yellow, orange, red, purple, cyan; each lit on its own), drawn white in the tinted and clear looks. Behind them, Assets/Disc.svg, a frosted glass lens
 # (a circle of radius 416, blue-grey in light, slate in dark, mostly see-through): the record key's disc, and the
 # surface that gives the icon its glass rim, highlight and depth. design/AppIcon.svg is the flat master the bars come
 # from (the record key's geometry test reads it too), so change the bars there and run this script; Disc.svg is
@@ -34,15 +34,14 @@ done
 [ -n "$OUT" ] || OUT="$(mktemp -d)"
 mkdir -p "$OUT"
 
-# Assets/Bars.svg = AppIcon.svg's prism gradient and bars, without its flat ground.
+# Assets/Bars.svg = AppIcon.svg's six bars (each with its own solid fill), without its flat ground.
 python3 -I - "$HERE/AppIcon.svg" "$ICON/Assets/Bars.svg" <<'EOF'
 import re, sys
 svg = open(sys.argv[1]).read()
-prism = re.search(r'<linearGradient id="prism".*?</linearGradient>', svg, re.S).group(0)
-bars = re.search(r'<g fill="url\(#prism\)">.*?</g>', svg, re.S).group(0)
+bars = re.search(r'<g id="bars">.*?</g>', svg, re.S).group(0)
 open(sys.argv[2], "w").write(
     '<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">\n'
-    f'<defs>\n{prism}\n</defs>\n{bars}\n</svg>\n')
+    f'{bars}\n</svg>\n')
 EOF
 
 for platform in iOS macOS; do

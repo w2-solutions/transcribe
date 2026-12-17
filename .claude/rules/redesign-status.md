@@ -29,7 +29,7 @@ and what has not.
 - **Data:** schema V11 extended, no new version (`schema-v11.md`).
 - **Release 2** (built 2026-12-16 in tranche 4, never compiled before gate G4): Contacts on a person (`contact-sharing-contacts.md`), inviting by Messages or Mail (`contact-sharing-invite.md`), invite links opening the app at Accept (`contact-sharing.md` "Release 2: the link as built"; the token in the fragment). Off in Release builds (`Composition.contactsAccess`, `ContactInvitesRelease`) until release 2 ships. Before a team-signed build: Liam ticks Associated Domains on both App IDs in the Apple Developer portal; the website's invite page (w2-website #55) must be live before release 2 ships.
   The website's invite page is a draft pull request, `w2-solutions/w2-website` #55, not merged.
-- **Not changed:** no version bump, no app icon or logo change, no release notes.
+- **Not changed:** no version bump, no release notes. The app icon and logo were not changed by the redesign itself; the logo changed 2026-12-17 at Liam's request (six solid bars, board Logo-Vertical; `ui-redesign-rounds.md` "The logo of 2026-12-17", render steps in `design/LOGO-RENDER.md`).
 
 ## The swap (2026-12-16, tranche 3)
 
@@ -351,6 +351,42 @@ touched. One Mac run at a time; the iPhone classes ran after the Mac runs ended.
   `NameSpeakerRedesignTests`, `SmokeTests`, `TranscriptRedesignTests` and `VoicesFlowTests`: 44 of 44 passed.
 - Left on the Mac: the `.redesign` copy stays registered and its container (fake data) stays; `lsregister -u` and
   deleting `~/Library/Containers/ai.w2solutions.transcribe.mac.redesign` clean them up.
+
+## Performance (2026-12-17; branch `rd/f-perf`; read from the code, never compiled or measured)
+
+Liam on 0.10.0 (iPhone): opening Settings, People and the other tabs lagged. Causes found and fixed:
+
+- **`TabShell` remade two tabs per switch and kept the rest drawing.** `HiddenUnless` put `hidden()` in the other
+  branch of an `if`, so each switch made the tab left again as a hidden copy besides the tab chosen, and every hidden
+  copy redrew on every save. 4823c15 made only the chosen tab; F2 (`redesign-gate-f1.md` "F2") keeps each tab once
+  made, in a system `TabView` with its bar hidden.
+- **People worked out everything on every draw** (`PeopleData`): every finished recording's speakers (one store read
+  per recording, faulted one at a time), each voice's samples and recording count (`VoiceProfile.recordingCount` walks
+  the voice's speakers and their recordings), its bars, a contact read. Now `PeopleLibrary` holds the library part in a
+  `LibraryViewCache` (`Apps/Shared/Sources/App/LibraryViewCache.swift`), made again only when the library saves
+  (`onLibrarySave`, `ModelContext.didSave` of the store's context), the queries' counts, the spaces or Contacts change;
+  counts come from one pass (`PeopleListModel.recordingCounts(in:)`); the queries prefetch speakers and samples. The
+  sharing lists are still read on each draw (their coordinators cache).
+- **A person's page grouped the samples on every draw** (`VoiceSampleGroups.build` compares every sample's vector and
+  checks each clip's file), so every keystroke in the name field, toast or playback change did it again; the
+  appearances were worked out twice. Now `PersonPageData` keeps both per save; audio sync's revision is in its key only
+  while a sample's audio is not on the device.
+- `PeopleScreen.day` made two `DateFormatter`s per unnamed row per draw: now one per locale, calendar, zone and format.
+- `ModelManager.refresh()` (every Settings visit) wrote an equal status, which redrew every view reading it.
+
+Found, not fixed here (other owners' files): Search's `SearchTabContext` is rebuilt on every draw (every chip toggle,
+keyword and `@Query` update) and walks every voice's speakers (`LibraryQuery.recordingIDs(namedFor:)`), every
+recording for months and tag counts; Home works out its timeline over every recording on every draw; the root's
+`GoneModelObserver` fetches every recording, voice and tag again after each save only to compare ids. The same cache
+(key: saves) would fit each. Not checked on a device: whether `relationshipKeyPathsForPrefetching` is honoured
+through `@Query`, and how long each screen takes now (Instruments' SwiftUI template on an iPhone 15 is the check).
+
+## F1 (2026-12-17; the 0.10.0 follow-ups)
+
+Logo, relative date headings, Search's filter line and the tab speed changes built and ran on branch
+`claude/project-thread-7exiu1`: both apps compiled first time (one kit test needed a compile fix), 196 filtered logic tests and 88 of 88 iPhone UI tests
+(13 classes) passed, no Mac UI test ran. The lag check, its profile and what is left are in `redesign-gate-f1.md`, with
+F2 (tabs kept alive in a `TabView`; written without a compiler, not yet built or run).
 
 ## Not yet verified (as of 2026-12-17)
 

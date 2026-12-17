@@ -54,7 +54,7 @@ public final class AppSettings {
         // The redesign of 2026-12-16 (`redesign-skeleton.md`): per device, never synced. (`debug.useNewHome`, the Debug
         // "Use new home" switch, went at the swap, 2026-12-16; a value left in defaults is never read.)
         static let selectedSpaceID = "home.selectedSpaceID"
-        static let timelineGrouping = "home.timelineGrouping"
+        // "home.timelineGrouping" held Group by (Day, Week, Month, Year) until 2026-12-17; no longer read.
         static let spaceExplainerSeen = "spaces.explainerSeen"
         static let discardHintSeen = "people.discardHintSeen"
         static let claudeReadsNoSpace = "settings.claudeReadsNoSpace"
@@ -175,10 +175,6 @@ public final class AppSettings {
     /// space deleted here or on another device reads as All where it is used.
     public var selectedSpaceID: UUID? {
         didSet { defaults.set(selectedSpaceID?.uuidString, forKey: Key.selectedSpaceID) }
-    }
-    /// How the home timeline is grouped (Day, Week, Month or Year; decision 7, `home-timeline.md`). Default `.day`.
-    public var timelineGrouping: TimelineGrouping {
-        didSet { defaults.set(timelineGrouping.rawValue, forKey: Key.timelineGrouping) }
     }
     /// A space's page has been opened once, so its explainer paragraph no longer shows (`spaces.md`). Default false.
     public var spaceExplainerSeen: Bool { didSet { defaults.set(spaceExplainerSeen, forKey: Key.spaceExplainerSeen) } }
@@ -305,7 +301,6 @@ public final class AppSettings {
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
         serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]
         selectedSpaceID = defaults.string(forKey: Key.selectedSpaceID).flatMap(UUID.init(uuidString:))
-        timelineGrouping = defaults.string(forKey: Key.timelineGrouping).flatMap(TimelineGrouping.init(rawValue:)) ?? .day
         spaceExplainerSeen = defaults.object(forKey: Key.spaceExplainerSeen) as? Bool ?? false
         discardHintSeen = defaults.object(forKey: Key.discardHintSeen) as? Bool ?? false
         claudeReadsNoSpace = defaults.object(forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) as? Bool

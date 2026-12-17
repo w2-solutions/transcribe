@@ -11,8 +11,15 @@ import UIKit
 ///
 /// Each tab keeps its own navigation stack and path (`TabPaths`): the selected tab's stack follows `Router.path` (the
 /// shared views push there), the others keep the path they had. Choosing the tab on screen again pops it to its root.
-/// A tab's stack is made the first time it is chosen; a tab not shown is `hidden()` (`HiddenUnless`), so its path
-/// survives a switch but not its scroll position.
+///
+/// The stacks live in a system `TabView` whose own bar is hidden (F2, 2026-12-17; `redesign-gate-f1.md` "F2"): a tab's
+/// screen is made the first time it is chosen and then kept, so a switch only shows it (its scroll position, Search's
+/// chips and words, a person's page pushed in People all stay), and going back to Recordings no longer builds the whole
+/// timeline again. `TabView` takes the tabs not shown out of the window, so they are neither drawn nor in the
+/// accessibility tree (G3, 2026-12-16: tabs kept in a `ZStack`, at opacity 0 with `accessibilityHidden`, stayed visible
+/// to VoiceOver and XCUITest, because `accessibilityHidden` does not reach the views UIKit hosts inside a
+/// `NavigationStack`, so every id on two tabs matched twice). Before F2 each switch made the chosen tab from nothing
+/// (since 4823c15), and before that `hidden()` in one branch of an `if` made the tab left again as a hidden copy too.
 /// A tab asked for from elsewhere (`Router.tabRequest`: a launch route, an accepted share, a transcript's tag chip) is
 /// selected with the path it names.
 ///
@@ -28,7 +35,6 @@ struct TabShell: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selection: Slot = .recordings
     @State private var paths = TabPaths<Slot, Route>()
-    @State private var opened: Set<Slot> = [.recordings]
     @State private var isStarting = false
     @State private var isShowingMicDenied = false
     @State private var importAfterMicSheet = false
@@ -39,17 +45,11 @@ struct TabShell: View {
     @State private var keyboardShown = false
 
     var body: some View {
-        ZStack {
+        // Every tab's stack, each made the first time its tab is chosen and kept after (F2, 2026-12-17). The system
+        // bar is hidden in each stack (`stack(_:)`); the bar below is the only one.
+        TabView(selection: tabSelection) {
             ForEach(Slot.allCases, id: \.self) { slot in
-                if opened.contains(slot) {
-                    let isOn = slot == selection
-                    stack(slot)
-                        .modifier(HiddenUnless(isOn: isOn))
-                        .opacity(isOn ? 1 : 0)
-                        .allowsHitTesting(isOn)
-                        .accessibilityHidden(!isOn)
-                        .zIndex(isOn ? 1 : 0)
-                }
+                stack(slot).tag(slot)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -101,11 +101,17 @@ struct TabShell: View {
             // content of a `NavigationStack`, so the last rows of a list stayed behind the bar and the record key
             // (G3, 2026-12-16). Search's field sits above it the same way.
             root(slot)
-                .safeAreaPadding(.bottom, clearance)
+                .safeAreaPadding(.bottom, clearance(slot))
+                .hidesSystemTabBar()
                 .navigationDestination(for: Route.self) { route in
-                    PhoneRouteDestination(route: route).safeAreaPadding(.bottom, clearance)
+                    PhoneRouteDestination(route: route)
+                        .safeAreaPadding(.bottom, clearance(slot))
+                        .hidesSystemTabBar()
                 }
         }
+        // On the stack too, so a screen a view pushes by itself (`navigationDestination(isPresented:)` or `item:`, as
+        // Spaces' pages do) leaves the system bar hidden as well.
+        .hidesSystemTabBar()
     }
 
     @ViewBuilder private func root(_ slot: Slot) -> some View {
@@ -117,8 +123,13 @@ struct TabShell: View {
         }
     }
 
+    /// The `TabView`'s selection. Only the bar below changes it (the system bar is hidden); a change from anywhere else
+    /// goes through `select(_:)` all the same, so the paths stay right.
+    private var tabSelection: Binding<Slot> {
+        Binding(get: { selection }, set: { slot in if slot != selection { select(slot) } })
+    }
+
     private func select(_ slot: Slot) {
-        opened.insert(slot)
         router.path = paths.select(slot, from: selection, current: router.path)
         selection = slot
     }
@@ -249,8 +260,11 @@ struct TabShell: View {
     /// How far the bar reaches above the bottom safe area: the 84 pt key over the 64 pt capsule, plus the 4 pt under it.
     private static let barClearance: CGFloat = 88
     /// The room the bar takes over the bottom safe area of the selected tab's screens; none while the bar is hidden
-    /// (a transcript, the keyboard).
-    private var clearance: CGFloat { showsBar ? Self.barClearance : 0 }
+    /// (a transcript, the keyboard). A tab not shown keeps the full room, so it does not lay out again each time the
+    /// shown tab pushes a transcript or the keyboard comes up; it is worked out again when its tab is chosen.
+    private func clearance(_ slot: Slot) -> CGFloat {
+        slot != selection || showsBar ? Self.barClearance : 0
+    }
 
     private static func title(_ slot: Slot) -> String {
         switch slot {
@@ -280,14 +294,9 @@ struct TabShell: View {
     }
 }
 
-/// Takes a tab that is not selected out of the accessibility tree. `accessibilityHidden` does not reach the views UIKit
-/// hosts inside a `NavigationStack` (checked on iOS 27 with axe and XCUITest, on the stack and on its root and
-/// destinations), so a hidden tab's rows stayed visible to VoiceOver and every id on two tabs matched twice. `hidden()`
-/// does, at a cost: the stack is made again when its tab is chosen, so its path (`TabPaths`) is kept but not its scroll
-/// position. (G3, 2026-12-16.)
-private struct HiddenUnless: ViewModifier {
-    let isOn: Bool
-    func body(content: Content) -> some View {
-        if isOn { content } else { content.hidden() }
+private extension View {
+    /// Hides the system tab bar of the `TabView` this screen is in: `TabShell` draws its own bar with the record key.
+    func hidesSystemTabBar() -> some View {
+        toolbarVisibility(.hidden, for: .tabBar)
     }
 }

@@ -1,51 +1,59 @@
 import SwiftUI
 
-/// The record key's numbers. The key is the app icon (`design/AppIcon.svg`) made pressable, so its seven bars, their
-/// rhythm and the prism bands come straight from the SVG; everything here is pure and unit tested
+/// The record key's numbers. The key is the app icon (`design/AppIcon.svg`) made pressable, so its six bars, their
+/// rhythm and their colours come straight from the SVG; everything here is pure and unit tested
 /// (`RecordKeyGeometryTests`).
 ///
-/// In the icon (a 1024 canvas) the bars are 62 wide on a 104 pitch (gap 42), all centred on y = 512, with heights
-/// 150, 330, 500, 640, 400, 560, 190. The prism is a `userSpaceOnUse` vertical gradient across the tallest bar's
-/// extent (y 192 → 832) in six equal hard-stop bands, so a shorter bar shows only the middle bands.
+/// In the icon (a 1024 canvas) the bars are 62 wide on a 104 pitch (gap 42), x 221 to 803, all centred on y = 512,
+/// with heights 150, 330, 640, 400, 560, 190. Each bar is one solid colour, left to right green, yellow, orange, red,
+/// purple, cyan; there is no gradient (the logo Liam chose on the redesign canvas, board Logo-Vertical, 2026-12-15;
+/// applied 2026-12-17. It replaced seven bars under one vertical prism gradient).
 public enum RecordKeyGeometry {
     // MARK: The icon
 
-    public static let barCount = 7
+    public static let barCount = 6
     public static let iconCanvas: CGFloat = 1024
     public static let iconBarWidth: CGFloat = 62
     public static let iconBarPitch: CGFloat = 104
-    public static let iconHeights: [CGFloat] = [150, 330, 500, 640, 400, 560, 190]
+    public static let iconHeights: [CGFloat] = [150, 330, 640, 400, 560, 190]
     public static let iconTallest: CGFloat = 640
-    /// The prism's extent in the icon: the tallest bar's top and bottom.
-    public static let iconPrismTop: CGFloat = 192
-    public static let iconPrismBottom: CGFloat = 832
 
     /// Each bar's height as a fraction of the tallest (150 / 640 … 190 / 640).
     public static var iconRatios: [CGFloat] { iconHeights.map { $0 / iconTallest } }
 
-    /// The six prism bands, top to bottom: green, yellow, orange, red, purple, cyan.
-    public static let prismBandHex: [UInt32] = [0x2E9E5B, 0xFFC72C, 0xE07020, 0xC42A2F, 0x7E5BB8, 0x0094B8]
+    /// The bars' colours, one per bar, left to right: green, yellow, orange, red, purple, cyan (the speaker palette's
+    /// six defaults).
+    public static let barHex: [UInt32] = [0x2E9E5B, 0xFFC72C, 0xE07020, 0xC42A2F, 0x7E5BB8, 0x0094B8]
 
-    /// Hard-stop gradient stops (location 0…1 from the tallest bar's top to its bottom), two per band so the bands
-    /// never blend: (0, green), (1/6, green), (1/6, yellow), (2/6, yellow), … (1, cyan).
-    public static var prismStops: [(Double, Color)] {
-        let n = Double(prismBandHex.count)
-        return prismBandHex.enumerated().flatMap { i, hex in
-            [(Double(i) / n, Color(hex: hex)), (Double(i + 1) / n, Color(hex: hex))]
+    /// Hard-stop stops for a horizontal gradient across a frame `width` wide whose centre is the bars' centre, so that
+    /// every bar is one solid colour: bar i's colour runs from half way across the gap on its left to half way across
+    /// the gap on its right (the outer bars to the frame's edges). Two stops per bar, locations 0…1 from the leading
+    /// edge: (0, green), (g₁, green), (g₁, yellow), … (1, cyan). Drawing the bars as one shape with this fill keeps
+    /// them one animatable path.
+    public static func barColourStops(layout: BarLayout, width: CGFloat) -> [(location: Double, hex: UInt32)] {
+        let centres = layout.centres
+        guard width > 0, !centres.isEmpty else { return [] }
+        // Each change of colour, computed once so the stop that ends a bar and the one that starts the next are equal.
+        let changes = zip(centres, centres.dropFirst()).map { Double(0.5 + ($0 + $1) / 2 / width) }
+        let edges = [0.0] + changes + [1.0]
+        return centres.indices.flatMap { i -> [(location: Double, hex: UInt32)] in
+            let hex = barHex[i % barHex.count]
+            return [(location: edges[i], hex: hex), (location: edges[i + 1], hex: hex)]
         }
     }
 
-    /// `prismStops` as a SwiftUI gradient.
-    public static var prismGradient: Gradient {
-        Gradient(stops: prismStops.map { Gradient.Stop(color: $0.1, location: $0.0) })
+    /// `barColourStops` as a SwiftUI gradient, to draw from `.leading` to `.trailing` of the bars' frame.
+    public static func barGradient(layout: BarLayout, width: CGFloat) -> Gradient {
+        Gradient(stops: barColourStops(layout: layout, width: width)
+            .map { Gradient.Stop(color: Color(hex: $0.hex), location: $0.location) })
     }
 
     // MARK: Heights
 
-    /// The icon's heights scaled so the tallest bar is `tallest` (30 → 7.0, 15.5, 23.4, 30.0, 18.8, 26.3, 8.9).
+    /// The icon's heights scaled so the tallest bar is `tallest` (30 → 7.0, 15.5, 30.0, 18.8, 26.3, 8.9).
     public static func restingHeights(tallest: CGFloat) -> [CGFloat] { iconRatios.map { $0 * tallest } }
 
-    /// The live meter: the last 7 levels (newest last), padded at the front with silence when there are fewer,
+    /// The live meter: the last 6 levels (newest last), padded at the front with silence when there are fewer,
     /// clamped to 0…1 (NaN and infinities read as silence), mapped `h = min + (max − min) × sqrt(level)`. The square
     /// root lifts quiet speech so the bars move for normal talking; silence rests at `min`.
     public static func liveHeights(levels: [Float], min: CGFloat, max: CGFloat) -> [CGFloat] {
@@ -60,7 +68,7 @@ public enum RecordKeyGeometry {
     public static let soundThreshold: Float = 0.05
 
     /// The bar layout for a bar width and gap: each bar's centre relative to the group's centre, and the group's
-    /// width (3.6 + 2.4 → 39.6).
+    /// width (3.6 + 2.4 → 33.6).
     public static func barLayout(width: CGFloat, gap: CGFloat) -> BarLayout {
         let pitch = width + gap
         let mid = CGFloat(barCount - 1) / 2
@@ -148,8 +156,8 @@ public enum RecordKeyGeometry {
         }
     }
 
-    /// A bar width and gap in the icon's proportion for a tallest bar (62 and 42 for 640), so the seven bars keep
-    /// the icon's silhouette at any size: 34 → 3.29 and 2.23 (34.4 wide).
+    /// A bar width and gap in the icon's proportion for a tallest bar (62 and 42 for 640), so the six bars keep
+    /// the icon's silhouette at any size: 34 → 3.29 and 2.23 (30.9 wide).
     public static func iconBarWidthAndGap(tallest: CGFloat) -> (width: CGFloat, gap: CGFloat) {
         (tallest * iconBarWidth / iconTallest, tallest * (iconBarPitch - iconBarWidth) / iconTallest)
     }

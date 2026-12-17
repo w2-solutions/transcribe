@@ -9,7 +9,7 @@ public struct SpeakerColour: Sendable {
 }
 
 /// The 12 speaker colours (redesign round 2, decision D4). Slots 0 to 5 are the app icon's six prism colours
-/// (`design/AppIcon.svg`, gradient "prism"; `RecordKeyGeometry.prismGradient`), ordered so that consecutive speakers
+/// (`design/AppIcon.svg`, one per bar; `RecordKeyGeometry.barHex`), ordered so that consecutive speakers
 /// contrast (cyan, orange, purple, green, yellow, red: red last, so it rarely sits next to the record red); they are the
 /// only ones assigned by default. Slots 6 to 11 are six more a person's colour can be set to.
 ///

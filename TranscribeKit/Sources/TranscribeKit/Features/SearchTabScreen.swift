@@ -4,7 +4,8 @@ import TranscribeCore
 
 // The iPhone Search tab's screen logic (redesign of 2026-12-16, `home-timeline.md` "Search"; board A2-iPhone-Search;
 // tranche 2.3): when Search takes the switcher's space again, when it shows results instead of the sections of pills,
-// and the results themselves as timeline rows grouped by day, each with what opening it and marking its match need.
+// and the results themselves as timeline rows under the home's date headings, each with what opening it and marking
+// its match need.
 // The query and the pills are `SearchTabQuery` and `SearchTabModel` (tranche 1.5); this only puts them together for the
 // screen. Nothing is stored: the search lives in the screen's state, per device, and is gone at the next launch.
 
@@ -57,7 +58,7 @@ public struct SearchTabResult: Identifiable {
 
 /// One day of results.
 public struct SearchTabResultSection: Identifiable {
-    /// "Today", "Yesterday", "Thu 10 Dec".
+    /// "Today", "Yesterday", "Monday", "Last week", "November" (`TimelineDateSections`).
     public var heading: String
     public var start: Date
     public var results: [SearchTabResult]
@@ -70,7 +71,7 @@ public struct SearchTabResultSection: Identifiable {
     }
 }
 
-/// The results, grouped by day, newest first.
+/// The results under the home's relative date headings, newest first.
 public struct SearchTabResults {
     public var sections: [SearchTabResultSection]
 
@@ -102,6 +103,18 @@ public enum SearchTabScreen {
         return chips != opened
     }
 
+    /// Whether the results for `next` can only be among the results for `previous`, so a search for `next` may look
+    /// only at what `previous` found (typing on: "sur" → "surv"). True when both are words (trimmed, not empty) and
+    /// `next` contains `previous`, case and diacritics ignored: every match Search makes (a title, a transcript, a
+    /// speaker's or sender's name, a tag's or space's name) is "contains", so whatever contains `next` contains
+    /// `previous` too. The rest of the query and the library must be unchanged; the caller checks that.
+    public static func narrows(from previous: String, to next: String) -> Bool {
+        let old = previous.trimmingCharacters(in: .whitespacesAndNewlines)
+        let new = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !old.isEmpty, !new.isEmpty else { return false }
+        return SearchFold.contains(new, old)
+    }
+
     /// Recordings per space, for the space suggestions' ranking and count ("Space, Work, 3 recordings").
     public static func spaceCounts(_ spaceIDs: [UUID?]) -> [UUID: Int] {
         var out: [UUID: Int] = [:]
@@ -111,8 +124,8 @@ public enum SearchTabScreen {
 
     /// The results for the query and the keyword (the field's applied words): the user's own recordings
     /// (`SearchTabQuery.ownResults`, the keyword also finding a space by name) and, as `admitsShared` allows, the shared
-    /// copies (`sharedResults`), as timeline rows grouped by day, newest first (`TimelineModel.sections(… grouping:
-    /// .day, scope: .all …)`: the gutter names an own recording's space; a copy names its sender).
+    /// copies (`sharedResults`), as timeline rows under the home's relative date headings, newest first
+    /// (`TimelineModel.sections(… scope: .all …)`: the gutter names an own recording's space; a copy names its sender).
     ///
     /// - Parameters:
     ///   - folders: every tag and space (`Folder`); tags of kind tag filter, spaces name.
@@ -122,7 +135,8 @@ public enum SearchTabScreen {
     public static func results(query: SearchTabQuery, keyword: String, recordings: [Recording], folders: [Folder],
                                profiles: [VoiceProfile], shared: [SearchSharedCopy],
                                environment: SearchEnvironment, locale: Locale = .current,
-                               senderSlots: [String: Int] = [:]) -> SearchTabResults {
+                               senderSlots: [String: Int] = [:],
+                               rows: SearchTabRowCache? = nil) -> SearchTabResults {
         var q = query
         q.searchText = keyword
         let plainTags = Spaces.plainTags(folders)
@@ -133,15 +147,15 @@ public enum SearchTabScreen {
                                environment: environment)
         let ownByID = Dictionary(own.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let timeline = own.map { r -> TimelineRecording in
-            let overview = r.stage == .ready ? SummaryPreviewCache.shared.overview(for: r) : nil
-            return TimelineRecording(r, overview: overview, tagIDs: r.tags(resolvingIn: tagsByID).map(\.id))
+            if let rows { return rows.row(for: r, tagsByID: tagsByID) }
+            return SearchTabRowCache.make(r, tagsByID: tagsByID)
         }
         let copies = q.sharedResults(shared, environment: environment)
         let copiesByKey = Dictionary(copies.map { ($0.item.key, $0) }, uniquingKeysWith: { a, _ in a })
 
         let items = q.items(own: timeline, shared: copies)
         let calendar = TimelineModel.calendar(timeZone: environment.calendar.timeZone, locale: locale)
-        let sections = TimelineModel.sections(items, grouping: .day, scope: .all, spaceNames: spaceNames,
+        let sections = TimelineModel.sections(items, scope: .all, spaceNames: spaceNames,
                                               now: environment.now, calendar: calendar, locale: locale,
                                               senderSlots: senderSlots)
         var next = 0
@@ -158,5 +172,34 @@ public enum SearchTabScreen {
             return SearchTabResultSection(heading: section.heading, start: section.start, results: results)
         }
         return SearchTabResults(sections: out)
+    }
+}
+
+/// The timeline rows of the user's own recordings, kept between searches while the library does not change, so
+/// choosing a chip or typing a letter does not read every result's speakers, preview and summary again (2026-12-17,
+/// Search on the iPhone felt slow; `search-tab.md`). The screen empties it whenever the library saves.
+@MainActor
+public final class SearchTabRowCache {
+    private var rows: [UUID: TimelineRecording] = [:]
+
+    public init() {}
+
+    /// How many rows it holds (tests).
+    public var count: Int { rows.count }
+
+    public func removeAll() { rows.removeAll(keepingCapacity: true) }
+
+    /// The recording's row, made once.
+    public func row(for recording: Recording, tagsByID: [UUID: Folder]) -> TimelineRecording {
+        if let row = rows[recording.id] { return row }
+        let row = Self.make(recording, tagsByID: tagsByID)
+        rows[recording.id] = row
+        return row
+    }
+
+    /// The row as `SearchTabScreen.results` makes it.
+    static func make(_ recording: Recording, tagsByID: [UUID: Folder]) -> TimelineRecording {
+        let overview = recording.stage == .ready ? SummaryPreviewCache.shared.overview(for: recording) : nil
+        return TimelineRecording(recording, overview: overview, tagIDs: recording.tags(resolvingIn: tagsByID).map(\.id))
     }
 }

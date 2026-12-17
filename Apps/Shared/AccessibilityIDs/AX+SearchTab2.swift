@@ -14,8 +14,19 @@ extension AX.Search {
     static let morePeople = "search.person.more"
     /// "No tags yet" in the Tags section.
     static let noTagsYet = "search.tags.empty"
-    /// The chips line above the offers or the results.
+    /// The filter line above the field (iPhone, 2026-12-17; `search-tab.md`): the chips (`search.chip.<i>`), Clear
+    /// (`search.clear`), then a menu per kind. On the Mac build of this screen it is at the top.
     static let chipLine = "search.chips"
+    /// The filter line's kind menus reuse the old filter row's ids (`search.person`, `search.tag`, `search.when`; label
+    /// the kind, value what is chosen or "None"), with these two added: "Space ▾" and "Whose ▾".
+    static let spaceButton = "search.space"
+    static let whoseButton = "search.whose"
+    /// A kind menu's id by its kind (`SearchTabFilter.Kind.rawValue`: space, person, tag, when, whose).
+    static func kindButton(_ kind: String) -> String { "search.\(kind)" }
+    /// An entry of a kind menu: `search.menu.<kind>.<item>`. Space, Person, Tag: the index in the menu (`0`, `1`…),
+    /// and Tag's `manage` ("Manage tags…"); When: a date's slug (`today`, `thisMonth`, `month.2026.11`), `month` and
+    /// `time` (the submenus), `time.<raw>` (`time.morning`) and `custom`; Whose: `everything`, `mine`, `shared`.
+    static func filterMenuItem(_ kind: String, _ item: String) -> String { "search.menu.\(kind).\(item)" }
     /// The results list.
     static let results = "search.results"
     /// A day's heading in the results; value the heading ("Today").

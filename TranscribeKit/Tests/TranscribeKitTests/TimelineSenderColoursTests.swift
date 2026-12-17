@@ -76,7 +76,7 @@ struct TimelineSenderColoursTests {
                                                 people: [], voices: Self.voices)
         let tz = TimeZone(identifier: "Australia/Sydney")!
         let locale = Locale(identifier: "en_AU")
-        let sections = TimelineModel.sections(items, grouping: .day, scope: .all, spaceNames: [:],
+        let sections = TimelineModel.sections(items, scope: .all, spaceNames: [:],
                                               now: Date(timeIntervalSince1970: 1_800_000_200),
                                               calendar: TimelineModel.calendar(timeZone: tz, locale: locale),
                                               locale: locale, senderSlots: slots)

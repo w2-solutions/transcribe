@@ -5,9 +5,9 @@ import TranscribeKit
 
 /// The Mac home's own state (redesign of 2026-12-16, `home-timeline.md` "Mac home as built"): which section shows, the
 /// header's search, and the sheets the menus ask for. One per app, shared by the home's views and `MacHomeCommands`
-/// (the menu bar), like `MacSelection`, so the View menu's Recordings ⌘1 / People ⌘2, Group by, Manage Spaces… and
-/// Manage Tags… reach the window without a new environment value from `TranscribeMacApp`. In memory only: the search
-/// is gone at the next launch, as the old Mac search was. The grouping and the switcher's space are `AppSettings`'.
+/// (the menu bar), like `MacSelection`, so the View menu's Recordings ⌘1 / People ⌘2, Manage Spaces… and Manage Tags…
+/// reach the window without a new environment value from `TranscribeMacApp`. In memory only: the search is gone at the
+/// next launch, as the old Mac search was. The switcher's space is `AppSettings`'.
 @MainActor @Observable
 final class MacHomeState {
     static let shared = MacHomeState()

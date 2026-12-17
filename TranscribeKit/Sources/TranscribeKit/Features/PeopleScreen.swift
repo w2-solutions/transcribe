@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import TranscribeCore
 
 // People's screen wording (redesign of 2026-12-16, `people.md` "People"; board P-iPhone-People): what `PeopleView`
@@ -65,14 +66,25 @@ public enum PeopleScreen {
         if let back = calendar.date(byAdding: .day, value: -1, to: now), start == calendar.startOfDay(for: back) {
             return "Yesterday"
         }
-        let f = DateFormatter()
-        f.locale = locale
-        f.calendar = calendar
-        f.timeZone = calendar.timeZone
         let otherYear = calendar.component(.year, from: date) != calendar.component(.year, from: now)
-        f.dateFormat = otherYear ? "EEE d MMM yyyy" : "EEE d MMM"
-        return f.string(from: date)
+        let format = otherYear ? "EEE d MMM yyyy" : "EEE d MMM"
+        // One formatter per locale, calendar, time zone and format, kept (performance, 2026-12-17): People asked for
+        // two days per unnamed row on every draw, and a `DateFormatter` is slow to make.
+        let key = "\(locale.identifier)|\(calendar.identifier)|\(calendar.timeZone.identifier)|\(format)"
+        return dayFormatters.withLock { cache in
+            if let f = cache[key] { return f.string(from: date) }
+            let f = DateFormatter()
+            f.locale = locale
+            f.calendar = calendar
+            f.timeZone = calendar.timeZone
+            f.dateFormat = format
+            cache[key] = f
+            return f.string(from: date)
+        }
     }
+
+    /// `day`'s formatters, by locale, calendar, time zone and format. Used only inside the lock.
+    private static let dayFormatters = Mutex<[String: DateFormatter]>([:])
 
     /// A voice row's VoiceOver label: "Liam, you. In 61 recordings", "Sam, you share with them. In 9 recordings".
     public static func voiceLabel(name: String, isMe: Bool, sharesWith: Bool, subtitle: String) -> String {

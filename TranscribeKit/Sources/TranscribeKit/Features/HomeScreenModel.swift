@@ -56,28 +56,27 @@ public enum HomeScreen {
 
     /// The ⋯ menu's entries.
     public enum MoreItem: String, CaseIterable, Sendable {
-        case importAudio, alwaysOn, manageSpaces, manageTags, groupBy, whose
+        case importAudio, alwaysOn, manageSpaces, manageTags, whose
 
         /// The rule file's titles: "Import Audio File…", "Always-On Listening…", "Manage Spaces…", "Manage Tags…",
-        /// "Group By", "Show".
+        /// "Show".
         public var title: String {
             switch self {
             case .importAudio: "Import Audio File…"
             case .alwaysOn: "Always-On Listening…"
             case .manageSpaces: "Manage Spaces…"
             case .manageTags: "Manage Tags…"
-            case .groupBy: "Group By"
             case .whose: "Show"
             }
         }
     }
 
-    /// The ⋯ menu in order: Import, Always-on (when it has an action), Manage Spaces, Manage Tags, Group By, and
-    /// under All only Show (Everything, Mine, Shared with me).
+    /// The ⋯ menu in order: Import, Always-on (when it has an action), Manage Spaces, Manage Tags, and under All only
+    /// Show (Everything, Mine, Shared with me). (Group By left it on 2026-12-17: the headings are always relative.)
     public static func moreItems(scope: TimelineScope, alwaysOn: AlwaysOnAction?) -> [MoreItem] {
         var items: [MoreItem] = [.importAudio]
         if alwaysOn != nil { items.append(.alwaysOn) }
-        items += [.manageSpaces, .manageTags, .groupBy]
+        items += [.manageSpaces, .manageTags]
         if offersWhose(scope) { items.append(.whose) }
         return items
     }

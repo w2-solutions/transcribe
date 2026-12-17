@@ -92,19 +92,13 @@ final class SearchTabRedesignTests: FlowTestCase {
         app.waitFor(AX.SharedTranscript.screen, timeout: 10)
     }
 
-    /// Whose → Mine leaves the shared copy out; Shared with me shows only it.
-    /// Scrolls `id` up until it is clear of the search field at the bottom: XCUITest calls a pill under the field
-    /// hittable, and the tap then lands on the field (G3, 2026-12-16).
+    /// Scrolls `id` up until it is clear of the filter line and the search field at the bottom: XCUITest calls a pill
+    /// under them hittable, and the tap then lands on them (G3, 2026-12-16; the filter line since 2026-12-17).
     @MainActor private func showAboveField(_ app: XCUIApplication, _ id: String) -> XCUIElement {
-        let e = app.scrollTo(id)
-        let field = app.element(AX.Search.bottomField)
-        for _ in 0..<4 where field.exists && e.frame.maxY > field.frame.minY - 8 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -150)))
-        }
-        return e
+        app.portASearchShowAboveFilterLine(id)
     }
 
+    /// Whose → Mine leaves the shared copy out; Shared with me shows only it.
     @MainActor func testWhoseChoosesMineOrShared() {
         let app = openSearch()
         showAboveField(app, AX.Search.whoseShared).press()
@@ -130,7 +124,7 @@ final class SearchTabRedesignTests: FlowTestCase {
         XCTAssertNotNil(result(app, titled: "Site handover with Karan"), "Clients holds the site handover")
         app.waitFor(AX.Search.clear).press()
         app.waitFor(AX.Search.offers)
-        app.scrollTo(AX.Search.manageTags).press()
+        showAboveField(app, AX.Search.manageTags).press()
         app.waitFor(AX.Tags.sheet)
     }
 }

@@ -1,3 +1,4 @@
+import Combine
 import SwiftData
 import SwiftUI
 import TranscribeCore
@@ -14,9 +15,15 @@ import TranscribeKit
 /// Placed by `TabShell` (no switcher here: the board has none; the switcher's space is a chip when Search opens). The
 /// deciding logic is the kit's: `SearchTabQuery`, `SearchTabModel`, `SearchTabSuggestions` and `SearchTabScreen`.
 /// Nothing is stored: the search lives in this screen's state, per device, and is gone at the next launch.
+///
+/// Above the field (2026-12-17, `search-tab.md`) the filter line keeps the chosen chips and a menu for every kind
+/// (`SearchTabFilterBar`), so after the first choice the others are still in view. What the screen works out from the
+/// library is kept in `SearchTabMemo` and made again only when the library, the chips, the applied words or the shared
+/// copies change, never on a redraw for anything else.
 struct SearchTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query(sort: \Folder.createdAt) private var folders: [Folder]
@@ -37,10 +44,17 @@ struct SearchTabView: View {
     @State private var sharedCopies: [SearchSharedCopy] = []
     @State private var isShowingCustomRange = false
     @State private var isShowingManageTags = false
+    /// The library context's saves since this screen appeared (`ModelContext.didSave`): with the counts of the
+    /// `@Query` arrays, what tells `memo` the library changed.
+    @State private var librarySaves = 0
+    /// Bumped each time `sharedCopies` is read again.
+    @State private var sharedGeneration = 0
+    @State private var memo = SearchTabMemo()
 
     var body: some View {
-        let context = SearchTabContext(recordings: recordings, folders: folders, profiles: profiles,
-                                       now: env.clock.now)
+        let context = memo.context(libraryKey) {
+            SearchTabContext(recordings: recordings, folders: folders, profiles: profiles, now: env.clock.now)
+        }
         let chips = context.chips(query)
         let showsResults = SearchTabScreen.showsResults(query, keyword: appliedKeyword, opening: opening)
         ScrollView {
@@ -56,22 +70,24 @@ struct SearchTabView: View {
         .contentMargins(.bottom, 24, for: .scrollContent)
         .animation(reduceMotion ? nil : .snappy, value: showsResults)
         .safeAreaBar(edge: .top) {
-            VStack(spacing: 0) {
-                if !chips.isEmpty {
-                    SearchTabChipBar(chips: chips, onRemove: remove, onClear: clearAll)
-                        .transition(.opacity)
-                }
-                SearchTabSuggestionList(context: context, query: query, text: $fieldText,
-                                     dismissedFor: $suggestionsDismissedFor, onChoose: accept)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
-            .animation(reduceMotion ? nil : .snappy, value: chips.map(\.id))
+            SearchTabSuggestionList(context: context, query: query, text: $fieldText,
+                                    dismissedFor: $suggestionsDismissedFor, onChoose: accept)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         }
         .screenBackground()
         .navigationTitle(SearchTabCopy.title)
         .tabRootTitle()
-        .modifier(SearchTabField(text: $fieldText, onSubmit: { suggestionsDismissedFor = fieldText }))
+        .modifier(SearchTabField(text: $fieldText, onSubmit: { suggestionsDismissedFor = fieldText }) {
+            SearchTabFilterBar(chips: chips, menus: context.filterMenus(query), onToggle: toggle, onRemove: remove,
+                               onClear: clearAll, onCustomRange: { isShowingCustomRange = true },
+                               onManageTags: { isShowingManageTags = true })
+                .dynamicTypeSize(...DynamicTypeSize.accessibility3)
+        })
         .modifier(SearchKeywordDebounce(text: $fieldText, applied: $appliedKeyword))
+        // Every save of the library (here, by processing or by sync) makes the lists and results again; the next turn
+        // of the main queue, so the `@Query` arrays already hold the change.
+        .onReceive(NotificationCenter.default.publisher(for: ModelContext.didSave, object: modelContext)
+            .receive(on: DispatchQueue.main)) { _ in librarySaves &+= 1 }
         .onAppear(perform: reopenIfNeeded)
         // A transcript's tag chip ("Show recordings tagged …", `Router.showLibrary(tag:)`, which opens this tab): the
         // tag as a chip. The Library's tag filter until the swap (2026-12-16).
@@ -79,7 +95,7 @@ struct SearchTabView: View {
             guard let id else { return }
             router.libraryTagRequest = nil
             reopenIfNeeded()
-            withAnimation(reduceMotion ? nil : .snappy) { query.add(.library(.tag(id))) }
+            query.add(.library(.tag(id)))
         }
         // People, tags or spaces deleted here or by sync leave the chips.
         .onChange(of: folders.map(\.id)) { _, _ in prune() }
@@ -88,9 +104,7 @@ struct SearchTabView: View {
         .sheet(isPresented: $isShowingCustomRange) {
             CustomRangeSheet(environment: SearchEnvironment(now: env.clock.now), current: query.library.dateRange) {
                 from, to in
-                withAnimation(reduceMotion ? nil : .snappy) {
-                    query.add(.library(.date(.custom(from: from, to: to))))
-                }
+                query.add(.library(.date(.custom(from: from, to: to))))
             }
         }
         .sheet(isPresented: $isShowingManageTags) { TagPicker(mode: .manage) }
@@ -100,12 +114,29 @@ struct SearchTabView: View {
 
     // MARK: Results
 
+    /// What the lists depend on: the library's saves, the counts of what it holds, and the day.
+    private var libraryKey: SearchTabMemo.LibraryKey {
+        SearchTabMemo.LibraryKey(saves: librarySaves, recordings: recordings.count, folders: folders.count,
+                                 profiles: profiles.count, day: Calendar.current.startOfDay(for: env.clock.now))
+    }
+
+    /// What the results depend on: the library, the chips with the applied words, and the shared copies.
+    private var resultsKey: SearchTabMemo.ResultsKey {
+        var keyed = query
+        keyed.searchText = appliedKeyword
+        return SearchTabMemo.ResultsKey(library: libraryKey, query: keyed, shared: sharedGeneration)
+    }
+
     @ViewBuilder private func results(context: SearchTabContext, chips: [SearchTabChip]) -> some View {
-        // A copy's sender in their linked voice's colour (as home and the Mac's timeline), else slot 1.
-        let senderSlots = sharedCopies.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
-        let found = SearchTabScreen.results(query: query, keyword: appliedKeyword, recordings: recordings,
-                                            folders: folders, profiles: profiles, shared: sharedCopies,
-                                            environment: context.environment, senderSlots: senderSlots)
+        let found = memo.results(resultsKey) { candidates in
+            // A copy's sender in their linked voice's colour (as home and the Mac's timeline), else slot 1.
+            let senderSlots = sharedCopies.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
+            return SearchTabScreen.results(query: query, keyword: appliedKeyword,
+                                           recordings: candidates ?? recordings, folders: folders,
+                                           profiles: profiles, shared: sharedCopies,
+                                           environment: context.environment, senderSlots: senderSlots,
+                                           rows: memo.rows)
+        }
         if found.isEmpty {
             SearchEmptyState(text: SearchTabCopy.noResults(keyword: appliedKeyword, chips: chips), onClear: clearAll)
                 .padding(.top, 48)
@@ -161,32 +192,32 @@ struct SearchTabView: View {
 
     // MARK: Chips
 
+    // No `withAnimation` around a change of the query: it animated the whole results list (hundreds of rows on a big
+    // library) on every chip. The filter line animates its own chips, and the swap between the pills and the results
+    // keeps its crossfade (`.animation(value: showsResults)`).
+
     private func toggle(_ filter: SearchTabFilter) {
-        withAnimation(reduceMotion ? nil : .snappy) { query.toggle(filter) }
+        query.toggle(filter)
     }
 
     private func remove(_ filter: SearchTabFilter) {
-        withAnimation(reduceMotion ? nil : .snappy) { query.remove(filter) }
+        query.remove(filter)
     }
 
     private func accept(_ suggestion: SearchTabSuggestion) {
-        withAnimation(reduceMotion ? nil : .snappy) {
-            var q = query
-            q.accept(suggestion)
-            fieldText = q.searchText
-            appliedKeyword = q.searchText
-            q.searchText = ""
-            query = q
-        }
+        var q = query
+        q.accept(suggestion)
+        fieldText = q.searchText
+        appliedKeyword = q.searchText
+        q.searchText = ""
+        query = q
     }
 
     /// "Clear" and the empty result's "Clear filters": every chip, the switcher's space included, and the words.
     private func clearAll() {
-        withAnimation(reduceMotion ? nil : .snappy) {
-            query.clearAll()
-            fieldText = ""
-            appliedKeyword = ""
-        }
+        query.clearAll()
+        fieldText = ""
+        appliedKeyword = ""
     }
 
     // MARK: Upkeep
@@ -213,30 +244,37 @@ struct SearchTabView: View {
     /// The shared copies as Search reads them, once per change of `Sharing.store` (each transcript decoded once).
     private func rebuildShared() {
         guard let shared = env.sharedWithMe else {
-            sharedCopies = []
+            if !sharedCopies.isEmpty { sharedCopies = []; sharedGeneration &+= 1 }
             return
         }
         sharedCopies = SearchSharedCopy.make(shared.sections(), copies: shared.copies())
+        sharedGeneration &+= 1
     }
 }
 
 /// The title stays large on the iPhone (the board's 34 pt "Search").
-/// The field. iPhone: the board's own glass field at the bottom, above `TabShell`'s floating bar (a `.searchable` field
-/// is placed by the system at the very bottom, behind that bar); the bar steps aside while the keyboard is up, so the
-/// field then sits on the keyboard. Mac: `.searchable`.
-private struct SearchTabField: ViewModifier {
+/// The field and the filter line. iPhone: the board's own glass field at the bottom, above `TabShell`'s floating bar (a
+/// `.searchable` field is placed by the system at the very bottom, behind that bar), with the filter line above it; the
+/// bar steps aside while the keyboard is up, so both then sit on the keyboard. Mac: `.searchable`, the filter line at
+/// the top.
+private struct SearchTabField<Bar: View>: ViewModifier {
     @Binding var text: String
     let onSubmit: () -> Void
+    @ViewBuilder let bar: () -> Bar
 
     func body(content: Content) -> some View {
         #if os(iOS)
         content.safeAreaBar(edge: .bottom) {
-            SearchTabBottomField(text: $text, onSubmit: onSubmit)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
+            VStack(spacing: 4) {
+                bar()
+                SearchTabBottomField(text: $text, onSubmit: onSubmit)
+                    .padding(.horizontal, 16)
+            }
+            .padding(.bottom, 8)
         }
         #else
         content
+            .safeAreaBar(edge: .top) { bar() }
             .searchable(text: $text, prompt: Text(SearchTabCopy.fieldPrompt))
             .onSubmit(of: .search, onSubmit)
         #endif
@@ -293,8 +331,8 @@ private struct SearchTabBottomField: View {
 }
 #endif
 
-/// The lists Search draws from, built from the screen's own `@Query` arrays on each redraw of the screen (never per
-/// keystroke: the field's text is not read there).
+/// The lists Search draws from, built from the screen's own `@Query` arrays when the library changes (`SearchTabMemo`;
+/// never per keystroke: the field's text is not read there).
 @MainActor
 struct SearchTabContext {
     let environment: SearchEnvironment
@@ -333,6 +371,12 @@ struct SearchTabContext {
 
     func sections(_ query: SearchTabQuery) -> [SearchTabSection] {
         SearchTabModel.sections(query: query, spaces: spaces, people: people, tags: tags, months: months,
+                                environment: environment)
+    }
+
+    /// The filter line's kind menus (Space ▾ when there are spaces, Person ▾, Tag ▾, When ▾, Whose ▾).
+    func filterMenus(_ query: SearchTabQuery) -> [SearchFilterMenu] {
+        SearchFilterMenus.menus(query: query, spaces: spaces, people: people, tags: tags, months: months,
                                 environment: environment)
     }
 

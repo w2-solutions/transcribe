@@ -4,10 +4,10 @@ import XCTest
 /// since the swap, on the canvas seed at a fixed clock (Wed 16 Dec 2026, 3:30 pm, en_AU) with Sam's shared copy (`TRANSCRIBE_SHARING=
 /// canvas`; read only in UI-test runs). Written in tranche 2.12 without a compiler; first run in tranche 3.3.
 ///
-/// The timeline under All, Day: 0 "Physio appointment" (today 2:24 pm, Personal, "Is this Priya?"), 1 "Quote for the
+/// The timeline under All: 0 "Physio appointment" (today 2:24 pm, Personal, "Is this Priya?"), 1 "Quote for the
 /// deck" (Sam's copy, today 11:05 am), 2 "Site handover with Karan", 3 "Weekly sync" (both Work), 4 "Kitchen tiles with
-/// Sam" (Renovation, all yesterday), 5 "Footy club committee" (Thu 10 Dec). A Mac static text carries its words in
-/// `value`, which `Wait.label` reads.
+/// Sam" (Renovation, all yesterday), 5 "Footy club committee" (Thu 10 Dec, Last week). A Mac static text carries its
+/// words in `value`, which `Wait.label` reads.
 final class MacHomeRedesignTests: FlowTestCase {
     @MainActor private func launch() -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
@@ -22,7 +22,7 @@ final class MacHomeRedesignTests: FlowTestCase {
         let app = launch()
         for id in [AX.MacHome.sections, AX.MacHome.search, AX.MacHome.menu("person"), AX.MacHome.menu("tag"),
                    AX.MacHome.menu("when"), AX.MacHome.menu("whose"), AX.MacHome.settings, AX.Spaces.switcher,
-                   AX.MacHome.recordControl, AX.MacHome.footer, AX.Home.groupBy] {
+                   AX.MacHome.recordControl, AX.MacHome.footer] {
             app.waitFor(id)
         }
         Wait.value(app.element(AX.Home.section(0)), equals: "Today")
@@ -77,14 +77,15 @@ final class MacHomeRedesignTests: FlowTestCase {
         }
     }
 
-    /// Group by Week regroups the timeline under "This week"; the choice stays on the first heading.
-    @MainActor func testGroupByWeekRegroupsTheTimeline() {
+    /// The headings are always relative (Group by went on 2026-12-17): the committee of Thu 10 Dec is under
+    /// "Last week", after Today and Yesterday, and there is no Group by control.
+    @MainActor func testTheHeadingsAreRelative() {
         let app = launch()
-        app.waitFor(AX.Home.groupByOption("week")).click()
-        Wait.value(app.element(AX.Home.section(0)), equals: "This week")
-        Wait.value(app.macState(AX.Home.groupBy), equals: "week")
-        app.waitFor(AX.Home.groupByOption("day")).click()
         Wait.value(app.element(AX.Home.section(0)), equals: "Today")
+        Wait.value(app.element(AX.Home.section(1)), equals: "Yesterday")
+        Wait.value(app.waitFor(AX.Home.section(2)), equals: "Last week")
+        Wait.label(app.element(AX.Home.rowTitle(5)), equals: "Footy club committee")
+        XCTAssertFalse(app.element("home.groupBy").exists, "No Group by control")
     }
 
     /// Whose ▾ → Shared with me leaves only Sam's copy; the menu then names the choice.
