@@ -4,6 +4,6 @@ Automatic tags. When a recording's summary is made, Transcribe can add up to two
 
 Smoother scrolling. The recordings list is worked out once and only updated when something changes.
 
-Invite links. An invite to a recording you share now opens straight in Transcribe at Accept, on your Mac or iPhone. On iPhone you can also link a voice to a contact and invite people from Contacts.
+Contacts and invites on iPhone. On the iPhone app you can link a voice to a contact and invite people from Contacts; the invite link opens straight in Transcribe on iPhone.
 
 Update the iPhone app to 0.11.0 too.
