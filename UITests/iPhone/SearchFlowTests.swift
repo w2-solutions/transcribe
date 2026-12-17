@@ -134,10 +134,24 @@ final class SearchFlowTests: FlowTestCase {
         app.assertCount(2, of: AX.Search.result)
         Wait.label(app.waitFor(AX.Search.chip(0)), equals: "Person, Karan")
 
+        // Every kind stays in view on one row of its own, none past the screen's edge (the chips are on the row
+        // under it), and Person reads what is chosen.
+        let screen = app.frame
+        var rowY: CGFloat?
         for kind in ["person", "tag", "when", "whose"] {
-            XCTAssertTrue(app.element(AX.Search.kindButton(kind)).waitForExistence(timeout: 5),
+            let button = app.element(AX.Search.kindButton(kind))
+            XCTAssertTrue(button.waitForExistence(timeout: 5),
                           "The filter line still offers \(kind) after the first choice")
+            XCTAssertTrue(button.isHittable, "\(kind) is in view after the first choice")
+            XCTAssertTrue(screen.contains(button.frame), "\(kind) is not past the screen's edge")
+            if let y = rowY {
+                XCTAssertEqual(button.frame.midY, y, accuracy: 2, "\(kind) is on the kinds' row")
+            } else {
+                rowY = button.frame.midY
+            }
         }
+        XCTAssertLessThan(rowY ?? 0, app.element(AX.Search.chip(0)).frame.minY, "The chips sit under the kinds")
+        Wait.value(app.element(AX.Search.kindButton("person")), equals: "Karan")
         app.element(AX.Search.kindButton("tag")).press()
         // Menu items are found by their identifier where it reaches XCUITest, else by their label.
         var ideas = app.descendants(matching: .any).matching(NSPredicate(

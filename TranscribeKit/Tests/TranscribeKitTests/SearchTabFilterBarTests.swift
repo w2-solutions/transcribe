@@ -31,6 +31,7 @@ struct SearchTabFilterBarTests {
         #expect(all.map(\.id) == ["space", "person", "tag", "when", "whose"])
         #expect(all.allSatisfy { !$0.isActive && $0.chosenCount == 0 })
         #expect(all.allSatisfy { $0.accessibilityValue == "None" })
+        #expect(all.allSatisfy { $0.valueTitle == nil && $0.valueMore == 0 && $0.valueEmoji == nil })
     }
 
     @Test func theEntriesAreTheMacMenusAndTheSpacesInSwitcherOrder() {
@@ -92,6 +93,47 @@ struct SearchTabFilterBarTests {
         #expect(menu(.whose, all)?.chosenCount == 1)
         #expect(menu(.whose, all)?.accessibilityValue == "Mine")
         #expect(items(menu(.whose, all)).map(\.isSelected) == [false, true, false])
+    }
+
+    /// The kind buttons read what is chosen: one name, the first and how many more, When's parts joined, a tag's
+    /// emoji apart as the icon.
+    @Test func theButtonsReadWhatIsChosen() {
+        var q = SearchTabQuery()
+        q.toggle(.space(M.spaces[0].id))
+        q.toggle(.library(.person(M.people[2].person.id)))
+        q.toggle(.library(.tag(M.tags[0].id)))
+        q.toggle(.library(.date(.yesterday)))
+        q.toggle(.whose(.mine))
+        var all = menus(q)
+        #expect(menu(.space, all)?.valueTitle == "Work")
+        #expect(menu(.person, all)?.valueTitle == "Karan")
+        #expect(menu(.tag, all)?.valueTitle == "Clients")
+        #expect(menu(.tag, all)?.valueEmoji == "🤝")
+        #expect(menu(.when, all)?.valueTitle == "Yesterday")
+        #expect(menu(.whose, all)?.valueTitle == "Mine")
+        #expect(all.filter { $0.kind != .tag }.allSatisfy { $0.valueEmoji == nil })
+        #expect(all.allSatisfy { $0.valueMore == 0 })
+
+        q.toggle(.library(.person(M.people[4].person.id)))
+        q.toggle(.library(.timeOfDay(.morning)))
+        all = menus(q)
+        #expect(menu(.person, all)?.valueTitle == "Karan")
+        #expect(menu(.person, all)?.valueMore == 1)
+        #expect(menu(.when, all)?.valueMore == 0)
+        #expect(menu(.when, all)?.valueTitle == "Yesterday · Morning")
+
+        q.toggle(.library(.tag(M.tags[0].id)))
+        #expect(menu(.tag, menus(q))?.valueTitle == nil)
+        #expect(menu(.tag, menus(q))?.valueEmoji == nil)
+    }
+
+    @Test func aTagNamedOnlyByItsEmojiReadsOnlyItsEmoji() {
+        let onlyEmoji = SearchTag(id: UUID(), emoji: "🎸", title: "", recordingCount: 1)
+        let tags = M.tags + [onlyEmoji]
+        var q = SearchTabQuery()
+        q.toggle(.library(.tag(onlyEmoji.id)))
+        #expect(menu(.tag, menus(q, tags: tags))?.valueTitle == "")
+        #expect(menu(.tag, menus(q, tags: tags))?.valueEmoji == "🎸")
     }
 
     /// A menu entry is the same toggle as the pill or chip: choosing it twice takes it off; Whose → Everything clears.
