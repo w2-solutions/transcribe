@@ -4,8 +4,8 @@ import XCTest
 // always carry into the tree (confirmation dialogs and alert fields).
 
 extension XCUIApplication {
-    /// The state probe of an element whose value macOS does not publish (a role-less container: a home row, Group by,
-    /// the empty timeline): `<id>.state`, a 1 pt static text carrying the value (`macStateProbe`, Mac Debug only).
+    /// The state probe of an element whose value macOS does not publish (a role-less container: a home row, the
+    /// empty timeline): `<id>.state`, a 1 pt static text carrying the value (`macStateProbe`, Mac Debug only).
     @MainActor func macState(_ id: String) -> XCUIElement {
         element(id + ".state")
     }

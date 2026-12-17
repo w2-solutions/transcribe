@@ -6,7 +6,8 @@ import TranscribeCore
 @testable import TranscribeKit
 
 /// The iPhone Search tab's screen logic (`SearchTabScreen`, tranche 2.3): reopening with the switcher's space, when
-/// results show instead of the pills, the space counts, and the results as day sections with their indices, sources
+/// results show instead of the pills, the space counts, and the results under the home's relative date sections with
+/// their indices, sources
 /// and excerpts. The store part runs on the `library` seed (A Wed 18 Nov 14:29, B Wed 18 Nov 14:24, C Tue 17 Nov 09:02,
 /// the only one saying "supplier") with one space, "Supplier room", holding A.
 @Suite("Search tab: screen")
@@ -137,15 +138,20 @@ struct SearchTabScreenTests {
                                 locale: Locale(identifier: "en_AU"))
     }
 
-    @Test func resultsAreDaySectionsWithIndicesAcrossThem() throws {
+    @Test func resultsAreTimelineSectionsWithIndicesAcrossThem() throws {
         let lib = try seed()
         defer { withExtendedLifetime(lib) { try? FileManager.default.removeItem(at: lib.paths.root) } }
         var mine = SearchTabQuery()
         mine.toggle(.whose(.mine))
         let all = results(lib, mine, keyword: "")
         #expect(all.count == 3)
-        #expect(all.sections.count == 2)   // Wed 18 Nov (A, B), Tue 17 Nov (C)
+        // Seen from Tue 1 Dec: A, B (Wed 18 Nov) and C (Tue 17 Nov) are all under "November".
+        #expect(all.sections.map(\.heading) == ["November"])
         #expect(all.sections.flatMap(\.results).map(\.index) == [0, 1, 2])
+        // With Sam's copy (Mon 30 Nov) under "Yesterday", the indices run on across the sections.
+        let everything = results(lib, SearchTabQuery(), keyword: "")
+        #expect(everything.sections.map(\.heading) == ["Yesterday", "November"])
+        #expect(everything.sections.flatMap(\.results).map(\.index) == [0, 1, 2, 3])
         #expect(all.sections.flatMap(\.results).compactMap { $0.recording?.id }
                 == [ID.recordingA, ID.recordingB, ID.recordingC])
         // The gutter names A's space.

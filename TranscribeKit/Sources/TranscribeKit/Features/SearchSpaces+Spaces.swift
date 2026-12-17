@@ -254,7 +254,7 @@ public struct SearchTabQuery: Equatable, Sendable {
         }
     }
 
-    /// The results as timeline items, newest first, for `TimelineModel.sections(_:grouping: .day, scope: .all, …)`:
+    /// The results as timeline items, newest first, for `TimelineModel.sections(_:scope: .all, …)`:
     /// `own` are `ownResults` as the timeline reads them, `shared` are `sharedResults`. Applies Whose once more, so a
     /// caller that passes unfiltered lists still gets none of what Whose leaves out.
     public func items(own: [TimelineRecording], shared: [SearchSharedCopy]) -> [TimelineItem] {

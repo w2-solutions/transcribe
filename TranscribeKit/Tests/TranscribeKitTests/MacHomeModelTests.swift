@@ -35,12 +35,12 @@ struct MacHomeModelTests {
     static let quote = shared(date(16, 11, 5), "Quote for the deck")
 
     static func sections(own: [TimelineRecording], shared: [SearchSharedCopy], query: SearchTabQuery = SearchTabQuery(),
-                         space: UUID? = nil, grouping: TimelineGrouping = .day) -> [TimelineSection] {
+                         space: UUID? = nil) -> [TimelineSection] {
         let q = MacHomeModel.query(query, selectedSpace: space)
         // As the view does: the query's own filter on the stored recordings, here by space only.
         let mine = q.admitsOwn ? own.filter { SearchSpaces.matches(spaceID: $0.spaceID, isShared: false, selected: q.spaceIDs) } : []
         return MacHomeModel.sections(own: mine, shared: q.sharedResults(shared), query: q, selectedSpace: space,
-                                     grouping: grouping, spaceNames: names, now: now, calendar: cal(), locale: au)
+                                     spaceNames: names, now: now, calendar: cal(), locale: au)
     }
 
     @Test func theSwitchersSpaceIsTheQuerysOneSpace() {
@@ -78,11 +78,15 @@ struct MacHomeModelTests {
         #expect(theirs.flatMap(\.rows).map(\.title) == ["Quote for the deck"])
     }
 
-    @Test func groupingIsTheUsersChoice() {
-        let s = Self.sections(own: [Self.physio, Self.handover], shared: [Self.quote], grouping: .week)
-        #expect(s.map(\.heading) == ["This week"])
-        #expect(s[0].count == 3)
-        #expect(s[0].rows[0].time == "Wed 2:24 pm")
+    /// The headings are always relative (Group by went on 2026-12-17): a recording of Thursday last week is under
+    /// "Last week" with its weekday in the gutter.
+    @Test func olderRecordingsFallUnderRelativeHeadings() {
+        let committee = Self.own(Self.date(10, 19, 30), "Footy club committee")
+        let s = Self.sections(own: [Self.physio, Self.handover, committee], shared: [Self.quote])
+        #expect(s.map(\.heading) == ["Today", "Yesterday", "Last week"])
+        #expect(s.map(\.count) == [2, 1, 1])
+        #expect(s[0].rows[0].time == "2:24 pm")
+        #expect(s[2].rows[0].time == "Thu 7:30 pm")
     }
 
     @Test func emptyStatesNameTheScope() {

@@ -12,8 +12,6 @@ extension AX.Home {
         static let alwaysOn = "home.more.alwaysOn"
         static let manageSpaces = "home.more.manageSpaces"
         static let manageTags = "home.more.manageTags"
-        /// Group By ▸ `day`, `week`, `month`, `year`.
-        static func groupBy(_ raw: String) -> String { "home.more.groupBy.\(raw)" }
         /// Show ▸ `everything`, `mine`, `shared` (`WhoseFilter.slug`).
         static func whose(_ slug: String) -> String { "home.more.whose.\(slug)" }
     }

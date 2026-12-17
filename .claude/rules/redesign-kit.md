@@ -26,8 +26,8 @@ ids live in the app's `AX+<Feature>.swift`). Built 2026-12-16 without a compiler
 - Sizes follow the boards on the iPhone and scale with Dynamic Type (`scaledFont(size:relativeTo:)`, `@ScaledMetric`);
   the Mac uses the A2-Mac / S-Mac sizes, fixed. Each component switches with `#if os(macOS)`, so a screen uses the same
   call on both apps.
-- iPhone touch targets are 44 pt (Mac 32) even where the drawing is smaller (the switcher's "+", the Group by
-  segments), through `contentShape` outsets that do not move the layout.
+- iPhone touch targets are 44 pt (Mac 32) even where the drawing is smaller (the switcher's "+", a
+  `.compact` segment), through `contentShape` outsets that do not move the layout.
 - Colour roles stay as in `ui-redesign.md`: accent only for selected, playing, links, the unseen dot and the ask's
   "Yes"; record red only on the red Now card, the recording dot and the live caret; amber (`warningText`) only for a
   problem state; unnamed voices dashed in their own slot colour.
@@ -53,7 +53,7 @@ ink: white on the dark accent is only 3.5:1). `DS.Radius.timelineRow` (20, Mac 1
 | `PersonDisc` | a person's initial in their colour; `initial` nil → dashed "?"; `slot` nil → neutral grey | sizes 22, 24, 32, 40 on the boards |
 | `InlineAskBar` | the row's "Is this Priya?" with No / Yes | 44 high pills (Mac 24); ids `id`, `noID`, `yesID` |
 | `SectionHeading` | a heading with a count or a control at its right | `.timeline` 20 pt bold (Mac 15), `.list` 13 pt semibold secondary; header trait, value the title |
-| `CompactSegmentedControl` | the grey-track segmented control | `.compact` (Group by, 28 high) and `.regular` (They get, the Mac's Sections); `fillsWidth`; ids per segment, `valueText` for the control's value |
+| `CompactSegmentedControl` | the grey-track segmented control | `.compact` (28 high; Group by, its use, went 2026-12-17) and `.regular` (They get, the Mac's Sections); `fillsWidth`; ids per segment, `valueText` for the control's value |
 | `LevelSegmentedControl` | "They get": Summary / Transcript / Audio and its line | `explanations` (one per option), `optionIDs`, `accessibilityValues`, `explanationID` |
 | `SettingsStateRow` | a Settings row with its state; `.row` or `.step(isLast:)` | state in amber when `isProblem`; one VoiceOver element, value the state; `id` |
 | `ListCard`, `ListFootnote` | the redesign's grouped list (radius 20, rows inset 16 / 14, full dividers) and its footnote | `SettingsCard` stays for the old screens |

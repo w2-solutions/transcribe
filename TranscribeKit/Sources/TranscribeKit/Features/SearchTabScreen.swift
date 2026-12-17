@@ -4,7 +4,8 @@ import TranscribeCore
 
 // The iPhone Search tab's screen logic (redesign of 2026-12-16, `home-timeline.md` "Search"; board A2-iPhone-Search;
 // tranche 2.3): when Search takes the switcher's space again, when it shows results instead of the sections of pills,
-// and the results themselves as timeline rows grouped by day, each with what opening it and marking its match need.
+// and the results themselves as timeline rows under the home's date headings, each with what opening it and marking
+// its match need.
 // The query and the pills are `SearchTabQuery` and `SearchTabModel` (tranche 1.5); this only puts them together for the
 // screen. Nothing is stored: the search lives in the screen's state, per device, and is gone at the next launch.
 
@@ -57,7 +58,7 @@ public struct SearchTabResult: Identifiable {
 
 /// One day of results.
 public struct SearchTabResultSection: Identifiable {
-    /// "Today", "Yesterday", "Thu 10 Dec".
+    /// "Today", "Yesterday", "Monday", "Last week", "November" (`TimelineDateSections`).
     public var heading: String
     public var start: Date
     public var results: [SearchTabResult]
@@ -70,7 +71,7 @@ public struct SearchTabResultSection: Identifiable {
     }
 }
 
-/// The results, grouped by day, newest first.
+/// The results under the home's relative date headings, newest first.
 public struct SearchTabResults {
     public var sections: [SearchTabResultSection]
 
@@ -111,8 +112,8 @@ public enum SearchTabScreen {
 
     /// The results for the query and the keyword (the field's applied words): the user's own recordings
     /// (`SearchTabQuery.ownResults`, the keyword also finding a space by name) and, as `admitsShared` allows, the shared
-    /// copies (`sharedResults`), as timeline rows grouped by day, newest first (`TimelineModel.sections(… grouping:
-    /// .day, scope: .all …)`: the gutter names an own recording's space; a copy names its sender).
+    /// copies (`sharedResults`), as timeline rows under the home's relative date headings, newest first
+    /// (`TimelineModel.sections(… scope: .all …)`: the gutter names an own recording's space; a copy names its sender).
     ///
     /// - Parameters:
     ///   - folders: every tag and space (`Folder`); tags of kind tag filter, spaces name.
@@ -141,7 +142,7 @@ public enum SearchTabScreen {
 
         let items = q.items(own: timeline, shared: copies)
         let calendar = TimelineModel.calendar(timeZone: environment.calendar.timeZone, locale: locale)
-        let sections = TimelineModel.sections(items, grouping: .day, scope: .all, spaceNames: spaceNames,
+        let sections = TimelineModel.sections(items, scope: .all, spaceNames: spaceNames,
                                               now: environment.now, calendar: calendar, locale: locale,
                                               senderSlots: senderSlots)
         var next = 0

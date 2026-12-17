@@ -3,26 +3,12 @@ import TranscribeCore
 
 // The home timeline (redesign of 2026-12-16, `home-timeline.md` "The timeline"; boards Main and A2-Mac): one list from
 // the library and, under All only, the copies others share with this account (a read-only union; nothing is copied),
-// newest first, grouped by Day, Week, Month or Year (decision 7: grouping, never a filter).
+// newest first, under relative date headings (Today, Yesterday, this week's days, Last week, Earlier this month, then
+// months; `TimelineDateSections`). Group by Day, Week, Month or Year was removed on 2026-12-17 at Liam's request.
 //
 // Built in tranche 1.1 (`TimelineModelTests`). Everything here is pure: the clock, calendar and locale come in, so the
 // headings are deterministic in tests. The row's wording (time, duration, people line, sender) is in
 // `TimelineRow` and `TimelinePeople`; the view only lays it out.
-
-/// How the timeline is grouped (decision 7). Remembered per device (`AppSettings.timelineGrouping`), never synced.
-public enum TimelineGrouping: String, Sendable, CaseIterable, Codable {
-    case day, week, month, year
-
-    /// The segmented control's title: "Day", "Week", "Month", "Year".
-    public var title: String {
-        switch self {
-        case .day: "Day"
-        case .week: "Week"
-        case .month: "Month"
-        case .year: "Year"
-        }
-    }
-}
 
 /// Whose recordings the list shows (the ⋯ menu's "Show: Everything / Mine / Shared with me" under All, and Search's
 /// Whose): everything, the user's own, or the copies others share with this account. Default `.all`.
@@ -165,7 +151,8 @@ public struct TimelineSender: Equatable, Sendable {
 /// A row as drawn: the item, its gutter and the card's text (`home-timeline.md` "A row").
 public struct TimelineRow: Equatable, Sendable, Identifiable {
     public var item: TimelineItem
-    /// The gutter's time: "2:24 pm" (Day), "Wed 2:24 pm" (Week), "16 Dec" (Month and Year).
+    /// The gutter's time: "2:24 pm" (a section of one day), "Wed 2:24 pm" (Last week), "16 Dec" (Earlier this month
+    /// and the months).
     public var time: String
     /// The space's name under the time, only under All and only for the user's own recordings in a space.
     public var spaceName: String?
@@ -269,15 +256,16 @@ public struct TimelineRow: Equatable, Sendable, Identifiable {
     }
 }
 
-/// A section of the timeline: its heading ("Today", "Yesterday", "Thu 10 Dec", "This week", "December", "2026") and rows.
+/// A section of the timeline: its heading ("Today", "Yesterday", "Monday", "Last week", "Earlier this month",
+/// "November", "December 2025"; `TimelineDateSections`) and rows.
 public struct TimelineSection: Equatable, Sendable, Identifiable {
-    /// The start of the section's day, week, month or year.
+    /// The first moment of the section's span.
     public var start: Date
     public var heading: String
     public var rows: [TimelineRow]
 
     public var id: Date { start }
-    /// The count shown at the right of every heading but the first (the first shows the Group by control).
+    /// The count shown at the right of every heading.
     public var count: Int { rows.count }
 
     public init(start: Date, heading: String, rows: [TimelineRow]) {
@@ -425,41 +413,42 @@ public enum TimelineModel {
         sections.flatMap { section in section.items.map { TimelineItem.shared($0, senderName: section.name) } }
     }
 
-    /// The items in sections by `grouping`, headings in the given calendar and locale relative to `now`.
+    /// The items in sections under relative date headings (`TimelineDateSections`: Today, Yesterday, this week's
+    /// other days by name, Last week, Earlier this month, then one per month), in the given calendar and locale
+    /// relative to `now`. A section shows only when an item falls in it.
     ///
-    /// One pass over the items (sorted newest first here if they are not already): each item's day, week, month or year
-    /// is worked out only when it leaves the current section's interval. The week starts on `calendar.firstWeekday`
-    /// (a Gregorian calendar with the user's locale gives the locale's; `calendar(timeZone:locale:)`). Days and years
-    /// are the calendar's, in its time zone.
+    /// One pass over the items (sorted newest first here if they are not already): an item's section is worked out
+    /// only when it leaves the current section's span. The week starts on `calendar.firstWeekday` (a Gregorian calendar
+    /// with the user's locale gives the locale's; `calendar(timeZone:locale:)`). Days are the calendar's, in its time
+    /// zone.
     ///
     /// - Parameters:
     ///   - spaceNames: the existing spaces' names by id, for the gutter under `.all`; a space not in it shows no name.
     ///   - senderSlots: a shared copy's sender colour by owner key (`SharedItem.ownerKey`), when the sender is linked
     ///     to a voice; others use `TimelineSender.defaultSlot`.
-    public static func sections(_ items: [TimelineItem], grouping: TimelineGrouping, scope: TimelineScope,
-                                spaceNames: [UUID: String], now: Date, calendar: Calendar,
-                                locale: Locale, senderSlots: [String: Int] = [:]) -> [TimelineSection] {
+    public static func sections(_ items: [TimelineItem], scope: TimelineScope, spaceNames: [UUID: String], now: Date,
+                                calendar: Calendar, locale: Locale,
+                                senderSlots: [String: Int] = [:]) -> [TimelineSection] {
         guard !items.isEmpty else { return [] }
         let sorted = isNewestFirst(items) ? items : sortedNewestFirst(items)
         let formats = Formats(calendar: calendar, locale: locale)
-        let headings = Headings(grouping: grouping, now: now, calendar: calendar, formats: formats)
+        let dates = TimelineDateSections(now: now, calendar: calendar, locale: locale)
 
         var sections: [TimelineSection] = []
-        var current: DateInterval?
+        var current: TimelineDateBucket?
         var rows: [TimelineRow] = []
         func close() {
-            guard let interval = current, !rows.isEmpty else { return }
-            sections.append(TimelineSection(start: interval.start, heading: headings.heading(for: interval),
-                                            rows: rows))
+            guard let bucket = current, !rows.isEmpty else { return }
+            sections.append(TimelineSection(start: bucket.interval.start, heading: bucket.heading, rows: rows))
             rows = []
         }
         for item in sorted {
             let date = item.createdAt
-            if current.map({ !($0.start <= date && date < $0.end) }) ?? true {
+            if current.map({ !$0.contains(date) }) ?? true {
                 close()
-                current = headings.interval(for: date)
+                current = dates.bucket(for: date)
             }
-            rows.append(row(item, grouping: grouping, scope: scope, spaceNames: spaceNames,
+            rows.append(row(item, gutter: current?.gutter ?? .time, scope: scope, spaceNames: spaceNames,
                             senderSlots: senderSlots, formats: formats))
         }
         close()
@@ -507,9 +496,9 @@ public enum TimelineModel {
 
     // MARK: Rows
 
-    private static func row(_ item: TimelineItem, grouping: TimelineGrouping, scope: TimelineScope,
+    private static func row(_ item: TimelineItem, gutter: TimelineGutterStyle, scope: TimelineScope,
                             spaceNames: [UUID: String], senderSlots: [String: Int], formats: Formats) -> TimelineRow {
-        let time = formats.gutter(item.createdAt, grouping: grouping)
+        let time = formats.gutter(item.createdAt, style: gutter)
         switch item {
         case .own(let r):
             let name = scope == .all ? r.spaceID.flatMap { spaceNames[$0] } : nil
@@ -545,8 +534,9 @@ public enum TimelineModel {
 
 // MARK: - Dates
 
-/// The formatters one `sections` call uses, made once. Fixed patterns in the app's style (`DisplayFormat`: "Thu 10 Dec",
-/// "2:24 pm" with a lower-case am/pm), the names in `locale`.
+/// The formatters one `sections` call uses for the gutter, made once. Fixed patterns in the app's style
+/// (`DisplayFormat`: "16 Dec", "2:24 pm" with a lower-case am/pm), the names in `locale`. The headings are
+/// `TimelineDateSections`'.
 private struct Formats {
     let calendar: Calendar
     let locale: Locale
@@ -554,11 +544,6 @@ private struct Formats {
     private let time: DateFormatter
     private let weekdayTime: DateFormatter
     private let dayMonth: DateFormatter
-    private let weekdayDayMonth: DateFormatter
-    private let weekdayDayMonthYear: DateFormatter
-    private let monthName: DateFormatter
-    private let monthNameYear: DateFormatter
-    private let shortMonth: DateFormatter
 
     init(calendar: Calendar, locale: Locale) {
         self.calendar = calendar
@@ -575,117 +560,19 @@ private struct Formats {
         time = make("h:mm a")
         weekdayTime = make("EEE h:mm a")
         dayMonth = make("d MMM")
-        weekdayDayMonth = make("EEE d MMM")
-        weekdayDayMonthYear = make("EEE d MMM yyyy")
-        monthName = make("LLLL")
-        monthNameYear = make("LLLL yyyy")
-        shortMonth = make("MMM")
     }
 
-    /// The gutter's time: "2:24 pm" (Day), "Wed 2:24 pm" (Week), "16 Dec" (Month, Year).
-    func gutter(_ date: Date, grouping: TimelineGrouping) -> String {
-        switch grouping {
-        case .day: Self.lowerAmPm(time.string(from: date))
-        case .week: Self.lowerAmPm(weekdayTime.string(from: date))
-        case .month, .year: dayMonth.string(from: date)
+    /// The gutter's time: "2:24 pm" (a section of one day), "Wed 2:24 pm" (Last week), "16 Dec" (Earlier this month,
+    /// the months).
+    func gutter(_ date: Date, style: TimelineGutterStyle) -> String {
+        switch style {
+        case .time: Self.lowerAmPm(time.string(from: date))
+        case .weekdayTime: Self.lowerAmPm(weekdayTime.string(from: date))
+        case .dayMonth: dayMonth.string(from: date)
         }
-    }
-
-    /// "Thu 10 Dec", or "Thu 4 Dec 2025" with the year.
-    func day(_ date: Date, withYear: Bool) -> String {
-        (withYear ? weekdayDayMonthYear : weekdayDayMonth).string(from: date)
-    }
-
-    /// "December", or "December 2025" with the year.
-    func month(_ date: Date, withYear: Bool) -> String {
-        (withYear ? monthNameYear : monthName).string(from: date)
-    }
-
-    /// "7–13 Dec", "30 Nov – 6 Dec", "22–28 Dec 2025", "29 Dec 2025 – 4 Jan 2026" (as Search's date range chips,
-    /// `DateRangeFilter.label`): the year once when both days are in one year that is not `thisYear`, on both sides
-    /// when they are in two years.
-    func range(from first: Date, to last: Date, thisYear: Int) -> String {
-        let a = calendar.dateComponents([.year, .month, .day], from: first)
-        let b = calendar.dateComponents([.year, .month, .day], from: last)
-        let (ay, am, ad) = (a.year ?? 0, a.month ?? 0, a.day ?? 0)
-        let (by, bm, bd) = (b.year ?? 0, b.month ?? 0, b.day ?? 0)
-        let firstMonth = shortMonth.string(from: first)
-        let lastMonth = shortMonth.string(from: last)
-        if ay != by { return "\(ad) \(firstMonth) \(ay) – \(bd) \(lastMonth) \(by)" }
-        let suffix = by == thisYear ? "" : " \(by)"
-        if am == bm { return "\(ad)–\(bd) \(lastMonth)\(suffix)" }
-        return "\(ad) \(firstMonth) – \(bd) \(lastMonth)\(suffix)"
     }
 
     static func lowerAmPm(_ s: String) -> String {
         s.replacingOccurrences(of: "AM", with: "am").replacingOccurrences(of: "PM", with: "pm")
-    }
-}
-
-/// The section intervals and headings of one grouping, relative to `now`.
-private struct Headings {
-    let grouping: TimelineGrouping
-    let calendar: Calendar
-    let formats: Formats
-    let thisYear: Int
-    /// The start of the interval holding `now` ("Today", "This week").
-    let currentStart: Date?
-    /// The start of the interval before it ("Yesterday", "Last week"); Day and Week only.
-    let previousStart: Date?
-
-    init(grouping: TimelineGrouping, now: Date, calendar: Calendar, formats: Formats) {
-        self.grouping = grouping
-        self.calendar = calendar
-        self.formats = formats
-        thisYear = calendar.component(.year, from: now)
-        let component = Self.component(grouping)
-        currentStart = calendar.dateInterval(of: component, for: now)?.start
-        // One unit back from now (not from the start), so a day that starts at 1:00 (a daylight-saving change at
-        // midnight) still finds yesterday.
-        switch grouping {
-        case .day:
-            previousStart = calendar.date(byAdding: .day, value: -1, to: now)
-                .flatMap { calendar.dateInterval(of: .day, for: $0)?.start }
-        case .week:
-            previousStart = calendar.date(byAdding: .weekOfYear, value: -1, to: now)
-                .flatMap { calendar.dateInterval(of: .weekOfYear, for: $0)?.start }
-        case .month, .year:
-            previousStart = nil
-        }
-    }
-
-    private static func component(_ grouping: TimelineGrouping) -> Calendar.Component {
-        switch grouping {
-        case .day: .day
-        case .week: .weekOfYear
-        case .month: .month
-        case .year: .year
-        }
-    }
-
-    /// The day, week, month or year holding `date`.
-    func interval(for date: Date) -> DateInterval {
-        calendar.dateInterval(of: Self.component(grouping), for: date)
-            ?? DateInterval(start: date, duration: 1)
-    }
-
-    func heading(for interval: DateInterval) -> String {
-        let start = interval.start
-        // The interval's last moment names its last day (a week's Sunday, or Saturday where weeks start on Sunday).
-        let last = interval.end.addingTimeInterval(-1)
-        switch grouping {
-        case .day:
-            if start == currentStart { return "Today" }
-            if start == previousStart { return "Yesterday" }
-            return formats.day(start, withYear: calendar.component(.year, from: start) != thisYear)
-        case .week:
-            if start == currentStart { return "This week" }
-            if start == previousStart { return "Last week" }
-            return formats.range(from: start, to: last, thisYear: thisYear)
-        case .month:
-            return formats.month(start, withYear: calendar.component(.year, from: start) != thisYear)
-        case .year:
-            return String(calendar.component(.year, from: start))
-        }
     }
 }

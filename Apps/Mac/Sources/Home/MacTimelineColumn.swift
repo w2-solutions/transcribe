@@ -10,11 +10,11 @@ import UniformTypeIdentifiers
 /// footer.
 ///
 /// The timeline is the user's recordings and, under All, the copies shared with them (read where they are in
-/// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), grouped
-/// by Day, Week, Month or Year. A click on a row selects it and the pane on the right shows it. It keeps the old list's
-/// keys: ↑ and ↓ move the selection (a recording still being captured is passed over), ⌫ asks to delete it, and audio
-/// files dropped on the column are imported. A row dropped on a space's name in the switcher is filed in that space by
-/// hand.
+/// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), under
+/// relative date headings (`TimelineDateSections`). A click on a row selects it and the pane on the right shows it. It
+/// keeps the old list's keys: ↑ and ↓ move the selection (a recording still being captured is passed over), ⌫ asks to
+/// delete it, and audio files dropped on the column are imported. A row dropped on a space's name in the switcher is
+/// filed in that space by hand.
 struct MacTimelineColumn: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -218,7 +218,7 @@ struct MacTimelineColumn: View {
                                          environment: environment)
         let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         let sections = MacHomeModel.sections(own: own, shared: shared, query: query, selectedSpace: selectedSpace,
-                                             grouping: env.settings.timelineGrouping, spaceNames: spaceNames,
+                                             spaceNames: spaceNames,
                                              now: env.clock.now, calendar: TimelineModel.calendar(), locale: .current,
                                              senderSlots: senderSlots)
         let rowCount = sections.reduce(0) { $0 + $1.count }
@@ -256,7 +256,6 @@ struct MacTimelineColumn: View {
     // MARK: Sections and rows
 
     @ViewBuilder private func sectionsView(_ content: Content) -> some View {
-        @Bindable var settings = env.settings
         let keyword = home.query.library.searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let firstIndex = Self.firstIndexes(content.sections)
         // Who each own recording is shared with, for its row's VoiceOver summary (`sharing-ui.md` "Markers"): the
@@ -283,7 +282,7 @@ struct MacTimelineColumn: View {
                             .id(row.id)
                     }
                 } header: {
-                    heading(section, index: i, grouping: $settings.timelineGrouping)
+                    heading(section, index: i)
                 }
             }
         }
@@ -292,26 +291,14 @@ struct MacTimelineColumn: View {
         .accessibilityIdentifier(AX.Home.timeline)
     }
 
-    /// "Today" with Group by at its right (the first heading only), else "Yesterday" · "3". Sticky, on the ground.
-    @ViewBuilder private func heading(_ section: TimelineSection, index i: Int,
-                                      grouping: Binding<TimelineGrouping>) -> some View {
-        Group {
-            if i == 0 {
-                SectionHeading(section.heading, id: AX.Home.section(i)) {
-                    CompactSegmentedControl("Group by", options: TimelineGrouping.allCases, selection: grouping,
-                                            title: \.title, id: AX.Home.groupBy,
-                                            optionID: { AX.Home.groupByOption($0.rawValue) }, valueText: { $0.rawValue })
-                    .macStateProbe(AX.Home.groupBy + ".state", value: grouping.wrappedValue.rawValue)
-                }
-            } else {
-                SectionHeading(section.heading, trailing: "\(section.count)", id: AX.Home.section(i))
-            }
-        }
-        .padding(.horizontal, 8)
-        .padding(.top, i == 0 ? 4 : 14)
-        .padding(.bottom, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DS.Colour.ground)
+    /// "Today" · "1", "Yesterday" · "3": every heading with its count. Sticky, on the ground.
+    private func heading(_ section: TimelineSection, index i: Int) -> some View {
+        SectionHeading(section.heading, trailing: "\(section.count)", id: AX.Home.section(i))
+            .padding(.horizontal, 8)
+            .padding(.top, i == 0 ? 4 : 14)
+            .padding(.bottom, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.Colour.ground)
     }
 
     private func emptyView(_ empty: MacHomeEmpty) -> some View {

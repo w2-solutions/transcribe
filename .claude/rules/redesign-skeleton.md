@@ -62,7 +62,7 @@ Kit logic (TranscribeKit, tranche 1; each has a minimal test file of the same na
 
 | Stub | Owner |
 |---|---|
-| `Features/Timeline.swift`: `TimelineGrouping`, `WhoseFilter`, `TimelineScope`, `TimelineRecording`, `TimelineItem`, `TimelineRow`, `TimelineSection`, `TimelineModel.items(own:shared:scope:whose:)`, `.sections(_:grouping:scope:spaceNames:now:calendar:locale:)` | 1.1 |
+| `Features/Timeline.swift`: `WhoseFilter`, `TimelineScope`, `TimelineRecording`, `TimelineItem`, `TimelineRow`, `TimelineSection`, `TimelineModel.items(own:shared:scope:whose:)`, `.sections(_:scope:spaceNames:now:calendar:locale:)` (relative headings since 2026-12-17, `TimelineDateSections`; `TimelineGrouping` is gone) | 1.1 |
 | `Features/NowCard.swift`: `NowCardState`, `NowCardNotice`, `NowCard`, `NowCard.Input`, `NowCard.resolve(_:)`, `NowCardState.resolve(_:)` | 1.2 |
 | `Features/Spaces.swift` (`SpaceItem`, `SpaceCounts`, `Spaces`), `Store/LibraryStore+Spaces.swift`, the Spaces requirements of `LibraryStoring` (`createSpace`, `renameSpace`, `reorderSpaces`, `deleteSpace`, `setSpace(_:for:byHand:)`, `setPeople(_:inSpace:)`, `setRules(_:forSpace:)`, `spaces()`, `spaceCounts()`, `noSpaceCount()`; `moveRecording(_:toSpace:)` is an extension helper) | 1.3 |
 | `Features/SpaceFiling.swift`: `SpaceFiling.decide(_:)`, `.space(for:)` | 1.4 |

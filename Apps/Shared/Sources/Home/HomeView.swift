@@ -6,8 +6,9 @@ import TranscribeKit
 import UniformTypeIdentifiers
 
 /// Recordings, the new home (redesign of 2026-12-16; board Main and A2-Mac; `home-timeline.md`): the space switcher
-/// with the ⋯ menu, the Now card, and one timeline of the user's recordings and those shared with them, grouped by
-/// day, week, month or year. The iPhone shows it in `TabShell`'s first tab, the Mac in `MacHomeView`.
+/// with the ⋯ menu, the Now card, and one timeline of the user's recordings and those shared with them, under relative
+/// date headings (Today, Yesterday, this week's days, Last week, Earlier this month, then months;
+/// `TimelineDateSections`). The iPhone shows it in `TabShell`'s first tab, the Mac in `MacHomeView`.
 ///
 /// The rows come from `TimelineModel` over the library (`@Query`) and, under All only, the copies in `Sharing.store`
 /// (`SharedWithMeCoordinator.sections()`; read only, nothing is copied). The place (All or a space) is
@@ -144,17 +145,6 @@ struct HomeView: View {
         case .manageTags:
             Button(item.title, systemImage: "face.smiling") { tagPicker = HomeTagPicker(mode: .manage) }
                 .accessibilityIdentifier(AX.Home.More.manageTags)
-        case .groupBy:
-            Picker(selection: groupingBinding) {
-                ForEach(TimelineGrouping.allCases, id: \.self) { grouping in
-                    Text(grouping.title)
-                        .tag(grouping)
-                        .accessibilityIdentifier(AX.Home.More.groupBy(grouping.rawValue))
-                }
-            } label: {
-                Label(item.title, systemImage: "calendar")
-            }
-            .pickerStyle(.menu)
         case .whose:
             Picker(selection: $whose) {
                 ForEach(WhoseFilter.menuChoices, id: \.self) { choice in
@@ -167,10 +157,6 @@ struct HomeView: View {
             }
             .pickerStyle(.menu)
         }
-    }
-
-    private var groupingBinding: Binding<TimelineGrouping> {
-        Binding(get: { env.settings.timelineGrouping }, set: { env.settings.timelineGrouping = $0 })
     }
 
     // MARK: The list
@@ -236,27 +222,15 @@ struct HomeView: View {
         .accessibilityIdentifier(AX.Home.timeline)
     }
 
-    /// The first heading carries Group by; the others their count.
-    @ViewBuilder private func heading(_ section: TimelineSection, index: Int) -> some View {
-        Group {
-            if index == 0 {
-                SectionHeading(section.heading, style: .timeline, id: AX.Home.section(index)) {
-                    CompactSegmentedControl("Group by", options: TimelineGrouping.allCases, selection: groupingBinding,
-                                            title: { $0.title }, id: AX.Home.groupBy,
-                                            optionID: { AX.Home.groupByOption($0.rawValue) },
-                                            valueText: { $0.rawValue })
-                }
-            } else {
-                SectionHeading(section.heading, trailing: "\(section.count)", style: .timeline,
-                               id: AX.Home.section(index))
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 10)
-        .padding(.bottom, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(DS.Colour.ground)
-        .listRowInsets(EdgeInsets())
+    /// "Today" · "1", "Yesterday" · "3": every heading with its count.
+    private func heading(_ section: TimelineSection, index: Int) -> some View {
+        SectionHeading(section.heading, trailing: "\(section.count)", style: .timeline, id: AX.Home.section(index))
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(DS.Colour.ground)
+            .listRowInsets(EdgeInsets())
     }
 
     @ViewBuilder
@@ -347,7 +321,7 @@ struct HomeView: View {
         let spaceNames = Dictionary(spaces.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         // A copy's sender in their linked voice's colour (as the Mac's timeline), else slot 1.
         let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
-        return TimelineModel.sections(items, grouping: env.settings.timelineGrouping, scope: place.scope,
+        return TimelineModel.sections(items, scope: place.scope,
                                       spaceNames: spaceNames, now: env.clock.now,
                                       calendar: TimelineModel.calendar(), locale: .current,
                                       senderSlots: senderSlots)

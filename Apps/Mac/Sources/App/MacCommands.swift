@@ -27,7 +27,7 @@ extension FocusedValues {
 /// Copy, Export and Find go through `TranscriptCommands`, the path the transcript's own Copy control uses, so the text,
 /// the glyph, the toast and what VoiceOver hears are the same however the user asked.
 /// - View: Hide Filler Words, Show Chat / Hide Chat ⌘J (while the transcript on screen offers chat), Sync Now ⌘R;
-///   `MacHomeCommands` adds Recordings, People, Group by, Manage Spaces… and Manage Tags….
+///   `MacHomeCommands` adds Recordings, People, Manage Spaces… and Manage Tags….
 /// - Playback: Play / Pause.
 ///
 /// Every start goes through `MacRecordingStarter`. Space plays and pauses from the transcript itself (`onKeyPress` in

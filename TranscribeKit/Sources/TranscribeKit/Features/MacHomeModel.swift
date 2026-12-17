@@ -77,11 +77,11 @@ public enum MacHomeModel {
     ///   - query: the query in step with the switcher (`query(_:selectedSpace:)`).
     ///   - spaceNames: the existing spaces' names, for the gutter under All.
     public static func sections(own: [TimelineRecording], shared: [SearchSharedCopy], query: SearchTabQuery,
-                                selectedSpace: UUID?, grouping: TimelineGrouping, spaceNames: [UUID: String],
+                                selectedSpace: UUID?, spaceNames: [UUID: String],
                                 now: Date, calendar: Calendar, locale: Locale,
                                 senderSlots: [String: Int] = [:]) -> [TimelineSection] {
         let items = query.items(own: own, shared: shared)
-        return TimelineModel.sections(items, grouping: grouping, scope: scope(selectedSpace: selectedSpace),
+        return TimelineModel.sections(items, scope: scope(selectedSpace: selectedSpace),
                                       spaceNames: spaceNames, now: now, calendar: calendar, locale: locale,
                                       senderSlots: senderSlots)
     }
