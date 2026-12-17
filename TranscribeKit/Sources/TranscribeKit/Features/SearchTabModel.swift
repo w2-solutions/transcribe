@@ -112,7 +112,8 @@ public struct SearchTabSection: Identifiable, Equatable, Sendable {
 
 /// The Mac header's four menus (A2-Mac; ids `mac.home.menu.person|tag|when|whose`).
 public struct SearchTabMacMenus: Equatable, Sendable {
-    /// Every saved person, in People's order (the user last). Empty: show "No people yet".
+    /// Every saved person, in People's order (the user last), then the people who share recordings with this account
+    /// ("Shared by Sam", by name; the first after a divider when voices come before). Empty: show "No people yet".
     public var person: [SearchMenuItem]
     /// Every tag of kind tag, in display order; the view adds a divider and "Manage Tags…" after them. Empty: show
     /// "No tags yet".
@@ -164,14 +165,16 @@ public enum SearchTabModel {
         return out
     }
 
-    /// The Mac header's menus from the same lists.
+    /// The Mac header's menus from the same lists. `senders` (Shared with me's, by name) follow the voices in Person.
     public static func macMenus(query: SearchTabQuery, people: [SearchTabPerson], tags: [SearchTag],
-                                months: [DateRangeFilter], environment: SearchEnvironment = .current) -> SearchTabMacMenus {
-        let person = orderedPeople(people).map { p -> SearchMenuItem in
+                                months: [DateRangeFilter], senders: [SearchSender] = [],
+                                environment: SearchEnvironment = .current) -> SearchTabMacMenus {
+        var person = orderedPeople(people).map { p -> SearchMenuItem in
             let f = SearchTabFilter.library(.person(p.person.id))
             return SearchMenuItem(id: f.id, title: p.person.name, filter: f, isSelected: query.contains(f),
                                   accessibilityLabel: p.person.name, slot: p.person.slot)
         }
+        person += senderItems(senders, query: query, afterVoices: !person.isEmpty)
         let tag = tags.map { t -> SearchMenuItem in
             let f = SearchTabFilter.library(.tag(t.id))
             return SearchMenuItem(id: f.id, title: t.title.isEmpty ? t.emoji : t.title, filter: f,
@@ -203,6 +206,18 @@ public enum SearchTabModel {
             case .orderedDescending: return false
             case .orderedSame: return a.person.id.uuidString < b.person.id.uuidString
             }
+        }
+    }
+
+    /// The senders as Person menu entries: "Shared by Sam", each a toggle of `.sender(ownerKey)`, the first after a
+    /// divider when voices come before.
+    static func senderItems(_ senders: [SearchSender], query: SearchTabQuery, afterVoices: Bool) -> [SearchMenuItem] {
+        senders.enumerated().map { entry -> SearchMenuItem in
+            let i = entry.offset, s = entry.element
+            let f = SearchTabFilter.sender(s.ownerKey)
+            let title = SearchTabCopy.sharedBy(s.shownName)
+            return SearchMenuItem(id: f.id, title: title, filter: f, isSelected: query.contains(f),
+                                  accessibilityLabel: title, slot: s.slot, startsGroup: i == 0 && afterVoices)
         }
     }
 

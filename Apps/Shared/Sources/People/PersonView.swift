@@ -33,7 +33,6 @@ struct PersonView: View {
     @State private var confirmForget = false
     @State private var pendingRemoval: UUID?
     @State private var labelEditor: GroupLabelEditor?
-    @State private var showAllAppearances = false
     /// iPhone: the expanded sample groups (`PersonSamples.items`; empty means the first only).
     @State private var expandedGroups: Set<String> = []
     @State private var newSpaceShown = false
@@ -734,7 +733,7 @@ struct PersonView: View {
 
     private func appearsInBlock(_ appearances: [Recording]) -> some View {
         let limit = PersonScreen.appearsInLimit(platform: platform)
-        let shown = showAllAppearances ? appearances : Array(appearances.prefix(limit))
+        let shown = Array(appearances.prefix(limit))
         return VStack(alignment: .leading, spacing: 6) {
             SectionHeading("Appears in", trailing: PersonScreen.recordingsText(appearances.count), style: .list)
             ListCard {
@@ -770,8 +769,10 @@ struct PersonView: View {
                     .accessibilityLabel("\(rec.displayTitle), \(DisplayFormat.spokenDuration(rec.duration))")
                     .accessibilityIdentifier(AX.Person.appearsIn(i))
                 }
-                if appearances.count > limit && !showAllAppearances {
-                    Button { showAllAppearances = true } label: {
+                // Every recording they are in: Search with this person alone (`Router.showRecordings(person:)`; the
+                // Mac's home with the person in its search).
+                if appearances.count > limit {
+                    Button { router.showRecordings(person: profileID) } label: {
                         Text(PersonScreen.showAllText(appearances.count))
                             .font(DS.Typo.listBody.weight(.medium))
                             .foregroundStyle(DS.Colour.accentText)

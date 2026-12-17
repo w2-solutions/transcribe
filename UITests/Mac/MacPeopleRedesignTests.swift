@@ -117,4 +117,20 @@ final class MacPeopleRedesignTests: FlowTestCase {
         app.waitFor(AX.Spaces.switcherAll).click()
         Wait.value(app.waitFor(AX.People.unnamed), equals: "Unnamed voices · 3")
     }
+
+    /// A name under Shared With You shows that sender's copies alone (2026-12-17, Liam; `search-tab.md` "Shared by one
+    /// sender"): Recordings at All with Sam in the header's search (Person ▾ reads "Sam") and only Sam's copy "Quote
+    /// for the deck", none of the user's own recordings.
+    @MainActor func testASenderShowsOnlyTheirCopiesOnRecordings() {
+        let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
+                                   extraEnvironment: ["TRANSCRIBE_SHARING": "canvas"])
+        app.waitFor(AX.MacHome.screen, timeout: 30)
+        app.waitFor(AX.MacHome.people).click()
+        app.waitFor(AX.People.macScreen, timeout: 20)
+        app.scrollTo(AX.People.sharedWithYou(0)).click()
+
+        Wait.value(app.waitFor(AX.MacHome.menu("person"), timeout: 10), equals: "Sam")
+        Wait.label(app.waitFor(AX.Home.rowTitle(0), timeout: 10), equals: "Quote for the deck")
+        XCTAssertFalse(app.element(AX.Home.row(1)).waitForExistence(timeout: 2), "Only Sam's copy shows")
+    }
 }

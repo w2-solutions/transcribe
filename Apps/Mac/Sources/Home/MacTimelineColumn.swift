@@ -224,7 +224,9 @@ struct MacTimelineColumn: View {
         let rowCount = sections.reduce(0) { $0 + $1.count }
         let people = SearchTabModel.people(profiles, environment: environment).map(\.person)
         let chips = query.chips(spaces: spaces, people: people,
-                                tags: SearchTabModel.tags(folders, recordings: recordings), environment: environment)
+                                tags: SearchTabModel.tags(folders, recordings: recordings),
+                                senders: SearchSender.make(env.sharedWithMe?.sections() ?? []),
+                                environment: environment)
         let empty = MacHomeModel.empty(rowCount: rowCount, query: query, selectedSpace: selectedSpace,
                                        spaceName: selectedSpace.flatMap { spaceNames[$0] }, chips: chips)
         let byID = Dictionary(ownMatched.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

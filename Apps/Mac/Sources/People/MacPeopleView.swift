@@ -17,7 +17,7 @@ import TranscribeKit
 ///
 /// The selected saved voice is `MacSelection.voice`, so a `.person(id)` push turned into that selection by
 /// `MacRootView.absorb` (a transcript's speaker, the Name sheet) shows here. A "Shared With You" row shows that
-/// sender's copies on Recordings under All with Whose → Shared with me (`MacRootView.showShared`).
+/// sender's copies alone on Recordings under All, with the sender in the search (`Router.showRecordings(sharedBy:)`).
 struct MacPeopleView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
@@ -357,10 +357,10 @@ struct MacPeopleView: View {
         router.showTranscript(voice.recordingID)
     }
 
-    /// That sender's copies: Recordings under All with Whose → Shared with me (`MacRootView.showShared`, as an
-    /// accepted share), the sender's copies as the selection's sender.
+    /// That sender's copies alone: Recordings under All with the sender in the header's search (2026-12-17, Liam;
+    /// `Router.showRecordings(sharedBy:)`, which `MacRootView.showOnly` applies), the sender as the selection's sender.
     private func openSender(_ sender: PeopleListModel.Sender) {
-        MacRootView.showShared(copyKey: nil, ownerKey: sender.ownerKey, selection: macSelection, env: env)
+        router.showRecordings(sharedBy: sender.ownerKey)
     }
 
     /// Discards one voice (keeps "Speaker N", learns nothing, never asked about again) and offers Undo. The selection
