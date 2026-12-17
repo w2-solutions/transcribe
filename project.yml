@@ -75,7 +75,7 @@ targets:
         # Contacts on a person (contact-sharing.md "What ships when"; in Release builds from 2026-12-17): a voice linked
         # to a contact shows its details, read live; nothing is stored or synced. Say nothing about invites until
         # release 2 turns them on (ContactInvitesRelease); then add them back (contact-sharing-contacts.md).
-        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, and can name a voice from a contact. Contact details are read from Contacts each time and are never synced."
+        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share. Contact details are read from Contacts each time and are never synced."
         # remote-notification: CKSyncEngine fetches when iCloud pushes a change (only while sync is on).
         UIBackgroundModes: [audio, processing, remote-notification]
         # Sharing (schema V9): the system hands an accepted CloudKit share to the app (sharing.md).
