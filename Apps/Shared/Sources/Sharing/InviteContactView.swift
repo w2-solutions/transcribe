@@ -409,23 +409,29 @@ extension View {
     }
 }
 
-// MARK: - Release switch and test hooks
+// MARK: - Release switches and test hooks
 
-/// Release 2's contact invites (decision 6: iPhone only). Off in every Release build until the lead turns release 2
-/// on; in Debug builds on with `TRANSCRIBE_CONTACT_INVITES=1` (the invite UI test), so release 1's tests keep seeing
-/// no "In this recording" and no "Add from Contacts…".
+/// Contacts on a person (`ContactsRelease.contactsOnPerson`): on in every iPhone build, Release included, from the next
+/// release (decided 2026-12-17); never on the Mac (decision 6). `Composition.contactsAccess` reads it: with it off,
+/// `AppEnvironment.contacts` is nil and every contact control is hidden.
+enum ContactsOnPersonRelease {
+    static var isOn: Bool { ContactsRelease.contactsOnPerson(platform: DevicePlatform.current) }
+}
+
+/// Release 2's contact invites (decision 6: iPhone only; `ContactsRelease.invites`): Invite…, the share sheet's "In
+/// this recording" and "Add from Contacts…", and the person page's invite through Messages or Mail. Off in every
+/// Release build, even though Contacts on a person ships (2026-12-17): every invite place checks this switch itself, so
+/// having Contacts never turns an invite on. Debug builds have it, except UI-test runs without
+/// `TRANSCRIBE_CONTACT_INVITES=1`, which see what a Release build shows.
 enum ContactInvitesRelease {
-    /// Release 2 is off in Release builds until it ships. Debug builds have it, except UI-test runs that ask for neither
-    /// invites (`TRANSCRIBE_CONTACT_INVITES=1`) nor a fake address book (`TRANSCRIBE_CONTACTS`), so release 1's tests
-    /// see release 1.
     static var isOn: Bool {
-        #if os(iOS) && DEBUG
-        let environment = ProcessInfo.processInfo.environment
-        if environment["TRANSCRIBE_CONTACT_INVITES"] == "1" { return true }
-        if let contacts = environment["TRANSCRIBE_CONTACTS"], !contacts.isEmpty { return true }
-        return !ProcessInfo.processInfo.arguments.contains("-uiTesting")
+        #if DEBUG
+        let debugBuild = true
         #else
-        return false
+        let debugBuild = false
         #endif
+        return ContactsRelease.invites(platform: DevicePlatform.current, debugBuild: debugBuild,
+                                       arguments: ProcessInfo.processInfo.arguments,
+                                       environment: ProcessInfo.processInfo.environment)
     }
 }

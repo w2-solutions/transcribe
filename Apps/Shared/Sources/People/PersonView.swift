@@ -882,7 +882,9 @@ struct PersonView: View {
     /// "Send Invite Again…" / "Invite Karan…": the person's page in Settings, which opens the invitation at once.
     private func sharingAction(_ section: PersonSharingSection) {
         guard section.action != nil else { return }
-        // Release 2: a voice linked to a readable contact invites through Messages or Mail (tranche 4.3).
+        // Release 2: a voice linked to a readable contact invites through Messages or Mail (tranche 4.3). Invites only:
+        // the Contact card ships without them (`ContactsOnPersonRelease`), so this checks `ContactInvitesRelease` itself
+        // and, with invites off, opens Settings' person page as before.
         if ContactInvitesRelease.isOn, let profile = matches.first, let card = env.contacts?.card(for: profile) {
             let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
                 + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }

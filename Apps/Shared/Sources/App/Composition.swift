@@ -343,21 +343,24 @@ import TranscribeFakes
         return CloudKitShareTransport(codec: CKShareCodec(outgoingDirectory: paths.shareOutgoingDirectory))
     }
 
-    /// Apple Contacts (release 2, `contact-sharing.md`; iPhone only, decision 6): `SystemContacts` over `CNContactStore`,
-    /// which asks iOS for nothing until the user first picks a contact. In a DEBUG UI-test or fake-engine run, the fake
-    /// address book `TRANSCRIBE_CONTACTS` names (`FakeContactsScenario`), or no contacts at all when it is unset, so the
-    /// simulator's Contacts are never read. None on the Mac.
+    /// Apple Contacts (Contacts on a person, `contact-sharing.md` "What ships when"; iPhone only, decision 6):
+    /// `SystemContacts` over `CNContactStore`, which asks iOS for nothing until the user first picks a contact. On in
+    /// Release builds from the next release (decided 2026-12-17, `ContactsOnPersonRelease`); invites stay off there
+    /// (`ContactInvitesRelease`, checked by every invite place itself). In a DEBUG UI-test or fake-engine run, the fake
+    /// address book `TRANSCRIBE_CONTACTS` names (`FakeContactsScenario`), or no contacts at all when it is unset; a
+    /// Release build has no fakes, so a test run there gets none. A test run never reads the device's Contacts. None on
+    /// the Mac.
     static func contactsAccess(config: LaunchConfig) -> (any ContactsAccess)? {
         #if os(iOS)
-        #if DEBUG
+        guard ContactsOnPersonRelease.isOn else { return nil }
         if config.uiTesting || config.useFakeEngine {
+            #if DEBUG
             return fakeContactsScenario(config: config)?.makeContacts()
+            #else
+            return nil
+            #endif
         }
         return SystemContacts()
-        #else
-        // Release 2 (Contacts) is off in Release builds until it ships (`contact-sharing.md`).
-        return nil
-        #endif
         #else
         return nil
         #endif
