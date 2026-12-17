@@ -88,6 +88,34 @@ Both apps Debug, simulator, canvas seed (5 recordings, 5 voices), the same simul
   ones from the accessibility tree and keeps scroll positions; G3's duplicate ids came from `hidden()` and opacity, not
   from `TabView`). Not done in F1 (not in the brief); measure it the same way when it is.
 
+## F2: tabs kept alive (2026-12-17; branch `rd/f2-tabs`; written without a compiler, not yet built or run)
+
+`TabShell` now holds the four stacks in a system `TabView(selection:)`, each `NavigationStack` tagged with its slot,
+and draws its own bar and record key over it as before. The system bar is hidden with `toolbarVisibility(.hidden, for:
+.tabBar)` on each tab's root, on every `Route` destination and on the stack itself (so the pages Spaces pushes by
+itself, `navigationDestination(isPresented:)` and `item:`, should keep it hidden too). A tab is made the first time it
+is chosen and kept: a switch only shows it, scroll positions and each screen's state stay, and Search keeps its chips
+and words across leaving and coming back ("the same selection keeps the search" now holds; `onAppear` still runs
+`reopenIfNeeded` on each return). `UITabBarController` takes the tabs not shown out of the window, so they are not
+drawn and not in the accessibility tree (G3's duplicate ids came from a `ZStack` at opacity 0). Unchanged: `TabPaths`
+and `Router.path` (the shown stack follows it, the others keep theirs), `Router.tabRequest`, the bar hiding on a
+transcript and with the keyboard, every accessibility id. A tab not shown keeps the bar's full bottom room, so the
+shown tab's keyboard or pushed transcript does not lay the others out again.
+
+To check when it is built (simulator, then an iPhone 15):
+
+- No system tab bar anywhere: every tab's root, a pushed transcript, a person, Settings' pages, a space's People and
+  Devices pages (pushed by `SpaceDetailView` itself), Manage Spaces, and at launch (no flash).
+- The last rows clear the bar exactly once (no double room, which would mean `TabView` passes the bar's
+  `safeAreaInset` on to its stacks where a bare `NavigationStack` did not).
+- VoiceOver and XCUITest see only the shown tab (no id matched twice).
+- Measure as above: the second and later opens of each tab, and back to Recordings, should lose the ~80 to 110 ms of
+  screen building per switch; whether a tab not shown still evaluates its body on a library save (Time Profiler
+  during processing with Search open once and Recordings shown).
+- Behaviour now different: a transcript's tag chip adds its tag to the chips Search already holds (before, Search
+  always opened fresh); `Router.dropGone` prunes only the shown tab's path, so a tab not shown can keep a gone
+  transcript pushed (its `@Query` finds nothing; as before, it shows on return).
+
 ## Seen on the screenshots, not fixed
 
 - Search's filter line scrolls sideways: with one chip chosen only Space and Person show; Tag, When and Whose are off

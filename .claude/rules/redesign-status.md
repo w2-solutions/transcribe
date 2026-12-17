@@ -357,11 +357,9 @@ touched. One Mac run at a time; the iPhone classes ran after the Mac runs ended.
 Liam on 0.10.0 (iPhone): opening Settings, People and the other tabs lagged. Causes found and fixed:
 
 - **`TabShell` remade two tabs per switch and kept the rest drawing.** `HiddenUnless` put `hidden()` in the other
-  branch of an `if`, so each switch made the tab left again as a hidden copy (leaving Recordings rebuilt its whole
-  timeline and its `@Query` of every recording) besides the tab chosen; every opened tab stayed alive, hidden, and
-  redrew on every save, sync revision and setting. A hidden copy never kept its state either. Now only the chosen
-  tab's stack is made; paths stay in `TabPaths` (no change: scroll positions were never kept). A hidden tab is not in
-  the accessibility tree, as before.
+  branch of an `if`, so each switch made the tab left again as a hidden copy besides the tab chosen, and every hidden
+  copy redrew on every save. 4823c15 made only the chosen tab; F2 (`redesign-gate-f1.md` "F2") keeps each tab once
+  made, in a system `TabView` with its bar hidden.
 - **People worked out everything on every draw** (`PeopleData`): every finished recording's speakers (one store read
   per recording, faulted one at a time), each voice's samples and recording count (`VoiceProfile.recordingCount` walks
   the voice's speakers and their recordings), its bars, a contact read. Now `PeopleLibrary` holds the library part in a
@@ -387,7 +385,8 @@ through `@Query`, and how long each screen takes now (Instruments' SwiftUI templ
 
 Logo, relative date headings, Search's filter line and the tab speed changes built and ran on branch
 `claude/project-thread-7exiu1`: both apps compiled first time (one kit test needed a compile fix), 196 filtered logic tests and 88 of 88 iPhone UI tests
-(13 classes) passed, no Mac UI test ran. The lag check, its profile and what is left are in `redesign-gate-f1.md`.
+(13 classes) passed, no Mac UI test ran. The lag check, its profile and what is left are in `redesign-gate-f1.md`, with
+F2 (tabs kept alive in a `TabView`; written without a compiler, not yet built or run).
 
 ## Not yet verified (as of 2026-12-17)
 
