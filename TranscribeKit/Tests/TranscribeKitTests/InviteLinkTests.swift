@@ -113,16 +113,15 @@ struct InviteLinkTests {
     /// signed build that claims it fails provisioning. Release 2 adds `applinks:w2solutions.ai` back to both signed files
     /// (`contact-sharing-invite.md`) and turns this test round; the no-team files never claim it (macOS refuses to
     /// launch a locally signed app that claims a restricted entitlement, as with iCloud).
-    /// Release 2 (Liam, 2026-12-17): the signed iPhone app claims exactly `applinks:w2solutions.ai`. The Mac's signed
-    /// file does not yet: its Developer ID profile, made by cloud signing, lacks Associated Domains (0.11.0's first
-    /// release run failed on it), so the Mac claims the link once that profile is regenerated. The no-team files never
+    /// Release 2 (Liam, 2026-12-17): both signed apps claim exactly `applinks:w2solutions.ai`; the no-team files never
     /// do (a locally signed app that claims it does not launch).
-    @Test func theSignedIPhoneAppClaimsTheInviteDomain() throws {
+    @Test func bothSignedAppsClaimTheInviteDomain() throws {
         let key = "com.apple.developer.associated-domains"
-        let domains = try BackgroundInferenceConfigTests.entitlements("Apps/iPhone/Transcribe.entitlements")[key] as? [String]
-        #expect(domains == ["applinks:w2solutions.ai"])
-        for file in ["Apps/Mac/TranscribeMac.entitlements",
-                     "Apps/iPhone/Transcribe.local.entitlements", "Apps/Mac/TranscribeMac.local.entitlements"] {
+        for file in ["Apps/iPhone/Transcribe.entitlements", "Apps/Mac/TranscribeMac.entitlements"] {
+            let domains = try BackgroundInferenceConfigTests.entitlements(file)[key] as? [String]
+            #expect(domains == ["applinks:w2solutions.ai"], "\(file)")
+        }
+        for file in ["Apps/iPhone/Transcribe.local.entitlements", "Apps/Mac/TranscribeMac.local.entitlements"] {
             #expect(try BackgroundInferenceConfigTests.entitlements(file)[key] == nil, "\(file)")
         }
     }
