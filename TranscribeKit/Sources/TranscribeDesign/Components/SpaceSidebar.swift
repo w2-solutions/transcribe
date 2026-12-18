@@ -59,11 +59,10 @@ public struct SpaceSidebar: View {
                         row(noSpace.title, key: "none", count: noSpaceCount, isSelected: noSpace.isSelected,
                             id: noSpace.id, action: noSpace.onSelect)
                     }
-                    command("New Space", systemImage: "plus", colour: DS.Colour.accent, id: newID, action: onNew)
+                    command("New Space", colour: DS.Colour.accent, id: newID, action: onNew)
                         .padding(.top, 6)
                     if let edit {
-                        command("Edit Spaces", systemImage: "slider.horizontal.3", colour: DS.Colour.secondary,
-                                id: edit.id, action: edit.action)
+                        command("Edit Spaces", colour: DS.Colour.secondary, id: edit.id, action: edit.action)
                     }
                 }
             }
@@ -139,10 +138,10 @@ public struct SpaceSidebar: View {
         .modifier(OptionalAccessibilityID(id: id))
     }
 
-    private func command(_ title: String, systemImage: String, colour: Color, id: String?,
+    private func command(_ title: String, colour: Color, id: String?,
                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
+            Text(title)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(colour)
                 .padding(.horizontal, 10)
