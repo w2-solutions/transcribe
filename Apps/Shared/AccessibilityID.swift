@@ -168,6 +168,7 @@ enum AX {
             static func model(_ i: Int) -> String { "transcript.summary.model.\(i)" }
             /// "Check important details in the transcript." (with the summary shown whole).
             static let checkDetails = "transcript.summary.checkDetails"
+            static let collapseAll = "transcript.summary.collapseAll"
             static let partial = "transcript.summary.partial"
             static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
             /// Detail `j` under key point `i` (shown once the point is opened).
@@ -184,6 +185,17 @@ enum AX {
             static func copy(_ i: Int) -> String { "transcript.turn.\(i).menu.copy" }
             static func copyText(_ i: Int) -> String { "transcript.turn.\(i).menu.copyText" }
             static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).menu.changeSpeaker" }
+            static func startSection(_ i: Int) -> String { "transcript.turn.\(i).menu.startSection" }
+        }
+        /// V13 (`tag-sections.md`): a section's divider above its first turn, and its menu.
+        enum Section {
+            static func divider(_ i: Int) -> String { "transcript.section.\(i)" }
+            static func menu(_ i: Int) -> String { "transcript.section.\(i).menu" }
+            static func rename(_ i: Int) -> String { "transcript.section.\(i).rename" }
+            static func remove(_ i: Int) -> String { "transcript.section.\(i).remove" }
+            static let jump = "transcript.sections.jump"
+            static let find = "transcript.sections.find"
+            static let renameField = "transcript.section.renameField"
         }
         enum Menu {
             static let rename = "transcript.menu.rename"
@@ -451,8 +463,20 @@ enum AX {
         }
     }
 
+    /// Settings → Models (2026-12-18): the page and pane, the providers card and one row per provider
+    /// (`apple`, `anthropic`, `servers`; Anthropic's row is `Summaries.claudeKey`). The list, the wait and the model
+    /// for tags and spaces keep their `Summaries` ids.
+    enum Models {
+        static let section = "settings.models.section"
+        static let providers = "settings.models.providers"
+        static func provider(_ kind: String) -> String { "settings.models.provider.\(kind)" }
+    }
+
     /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).
     enum Summaries {
+        /// "Uses" / the model summaries use now, opening Models.
+        static let uses = "settings.summaries.uses"
+        static let usesOpen = "settings.summaries.usesOpen"
         static let section = "settings.summaries.section"
         /// "Summarise recordings automatically".
         static let auto = "settings.summaries.auto"
@@ -602,6 +626,9 @@ enum AX {
         static let addCode = "settings.claude.addCode"
         static let addDesktop = "settings.claude.addDesktop"
         static let copyDesktopConfig = "settings.claude.copyDesktopConfig"
+        /// Copy MCP Config for Another App (2026-12-18) and the note on where to paste it.
+        static let copyMCPConfig = "settings.claude.copyMCPConfig"
+        static let mcpConfigHelp = "settings.claude.mcpConfigHelp"
         static let copiedToast = "settings.claude.copiedToast"
         static let desktopHelp = "settings.claude.desktopHelp"
         static let problem = "settings.claude.problem"
@@ -824,6 +851,22 @@ enum AX {
         static func emojiOption(_ i: Int) -> String { "tags.emojiPicker.option.\(i)" }
         /// The sheet (iPhone) or popover (Mac) the emoji picker comes in, and its Done.
         static let emojiDone = "tags.emojiPicker.done"
+        // Manage Tags (2026-12-18, `ManageTagsView`): the options and the chosen tag's detail.
+        static let options = "tags.options"
+        static let suggestTags = "tags.options.suggestTags"
+        static let tagIcons = "tags.options.tagIcons"
+        static let detail = "tags.detail"
+        static let detailIcon = "tags.detail.icon"
+        static let detailName = "tags.detail.name"
+        static let detailUsage = "tags.detail.usage"
+        static let detailShare = "tags.detail.share"
+        static let detailMerge = "tags.detail.merge"
+        static let detailDelete = "tags.detail.delete"
+        static let detailDescription = "tags.detail.description"
+        static let detailDescriptionBy = "tags.detail.description.by"
+        static let detailDescriptionWrite = "tags.detail.description.write"
+        static let describeTags = "tags.options.describeTags"
+        static let findSections = "tags.options.findSections"
     }
 
     /// `SpeakerColourPicker` (round 2, D4): one swatch per palette slot (0 to 11; label = the colour's name).

@@ -1,8 +1,13 @@
 // The Mac home's further test ids (tranche 2.12, `home-timeline.md` "Mac home as built"), beside `AX.MacHome` in
 // `AX+Home.swift`. Compiled into both apps and both UI test targets.
 extension AX.MacHome {
-    /// The Recordings | People control in the header; value `recordings` or `people`.
+    /// The chosen space's header above its lists, and its Space Settings button.
+    static let spaceHeader = "mac.home.space"
+    static let spaceSettings = "mac.home.space.settings"
+    /// Recordings and People in the sidebar.
     static let sections = "mac.home.sections"
+    /// The divider between the list and the pane (adjustable; its value is the list's width).
+    static let listDivider = "mac.home.listDivider"
     /// The search field's clear button (shown while words or a filter are on).
     static let searchClear = "mac.home.search.clear"
     /// The suggestions under the search field, and one of them.
@@ -15,13 +20,6 @@ extension AX.MacHome {
     static func senderMenuItem(_ i: Int) -> String { menuItem("person", "sender.\(i)") }
     /// The left column (switcher, Now card, timeline, record control).
     static let column = "mac.home.column"
-    /// The ⋯ menu beside the switcher, and its items.
-    static let more = "mac.home.more"
-    static let moreNewSpace = "mac.home.more.newSpace"
-    static let moreManageSpaces = "mac.home.more.manageSpaces"
-    static let moreManageTags = "mac.home.more.manageTags"
-    static let moreImport = "mac.home.more.import"
-    static let moreAlwaysOn = "mac.home.more.alwaysOn"
     /// The record control's "New Recording" button (beside the key).
     static let newRecording = "mac.home.newRecording"
     /// The right pane (the transcript, or "Select a recording").

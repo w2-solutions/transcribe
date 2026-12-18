@@ -8,13 +8,13 @@ import TranscribeCore
 
 /// A row of Settings with a state.
 public enum SettingsArea: String, Sendable, CaseIterable {
-    case device, icloud, sharing, claude, alwaysOn, recording, summaries, general, about, speechModels
+    case device, icloud, sharing, claude, alwaysOn, recording, models, summaries, general, about, speechModels
 
     /// The steps of "Where your recordings are" (the card at the top); every other area is a row under it.
     public var isWhere: Bool {
         switch self {
         case .device, .icloud, .sharing, .claude: true
-        case .alwaysOn, .recording, .summaries, .general, .about, .speechModels: false
+        case .alwaysOn, .recording, .models, .summaries, .general, .about, .speechModels: false
         }
     }
 
@@ -26,6 +26,7 @@ public enum SettingsArea: String, Sendable, CaseIterable {
         case .sharing: .sharing
         case .claude: .claude
         case .alwaysOn: .alwaysOn
+        case .models: .models
         case .summaries: .summaries
         case .general: .general
         case .about: .about
@@ -157,14 +158,16 @@ public enum SettingsOverview {
     public static let updateBadge = "Update"
 
     public static let on = "On"
+    /// The Mac's MCP access (Settings → AI apps, 2026-12-18 at Liam's request: any MCP app, not only Claude).
+    public static let aiAppsTitle = "AI apps"
     public static let off = "Off"
 
     // MARK: Rows
 
     /// The rows for `input`, in display order. Pure.
     ///
-    /// iPhone: This iPhone, iCloud, Sharing (the card), then Always-on listening, Recording, Summaries, General and
-    /// About. Mac: This Mac, iCloud, Sharing, Claude (the card), then Speech models, Always-on listening and Version
+    /// iPhone: This iPhone, iCloud, Sharing (the card), then Always-on listening, Recording, Models, Summaries, General
+    /// and About. Mac: This Mac, iCloud, Sharing, AI apps (the card), then Speech models, Always-on listening and Version
     /// (Overview's second card; About carries the sidebar's "Update").
     public static func rows(_ input: Input) -> [SettingsOverviewRow] {
         var rows = [device(input), icloud(input), sharing(input)]
@@ -176,6 +179,7 @@ public enum SettingsOverview {
         } else {
             rows.append(alwaysOn(input))
             rows.append(SettingsOverviewRow(area: .recording, title: "Recording", state: recordingState))
+            rows.append(models(input))
             rows.append(summaries(input))
             rows.append(SettingsOverviewRow(area: .general, title: "General", state: generalState))
             rows.append(about(input))
@@ -269,7 +273,7 @@ public enum SettingsOverview {
     /// reads transcripts on this Mac, never audio". The sidebar says "On" or "Off".
     static func claude(_ input: Input) -> SettingsOverviewRow {
         func row(_ state: String, problem: Bool = false) -> SettingsOverviewRow {
-            SettingsOverviewRow(area: .claude, title: "Claude", state: state,
+            SettingsOverviewRow(area: .claude, title: SettingsOverview.aiAppsTitle, state: state,
                                 shortState: state == off ? off : on, isProblem: problem)
         }
         switch input.claude {
@@ -324,18 +328,21 @@ public enum SettingsOverview {
         }
     }
 
-    /// "Off" (automatic summaries off); "No model ready"; the first ready row of the model list ("Apple’s model on
-    /// this iPhone", "qwen3:14b on MacBook Pro").
-    static func summaries(_ input: Input) -> SettingsOverviewRow {
+    /// Models (2026-12-18, `model-providers-ui.md` "Models and Summaries"): the first ready row of the model list
+    /// ("Apple’s model on this iPhone", "Claude Opus 5.5 on this iPhone"), else "No model ready".
+    static func models(_ input: Input) -> SettingsOverviewRow {
         let state: String
-        if !input.autoSummaries {
-            state = off
-        } else if let model = input.firstReadyModel, !model.isEmpty {
+        if let model = input.firstReadyModel, !model.isEmpty {
             state = model
         } else {
             state = SummaryCopy.noModelReady
         }
-        return SettingsOverviewRow(area: .summaries, title: SummaryCopy.settingsTitle, state: state)
+        return SettingsOverviewRow(area: .models, title: SummaryCopy.modelsTitle, state: state)
+    }
+
+    /// "On" or "Off" (automatic summaries); the model they use is the Models row's state.
+    static func summaries(_ input: Input) -> SettingsOverviewRow {
+        SettingsOverviewRow(area: .summaries, title: SummaryCopy.settingsTitle, state: input.autoSummaries ? on : off)
     }
 
     /// iPhone: "About" / "Version 0.8.0". Mac: "Version" / "0.8.0 (412)", with "Update" in the sidebar while an

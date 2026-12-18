@@ -238,12 +238,12 @@ import TranscribeCore
             #expect(paragraphs == [
                 "This Mac's built-in microphone stays on while Transcribe is open, even with AirPods or a headset connected. The orange dot in the menu bar shows the whole time.",
                 "Only the last hour of sound is kept, on this Mac. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it.",
-                "Nothing is turned into text, synced, used to learn voices or shared with Claude until you save it. Saving, and Keep going, make a normal recording.",
+                "Nothing is turned into text, synced, used to learn voices or shared with AI apps until you save it. Saving, and Keep going, make a normal recording.",
                 "It pauses while the Mac sleeps or another user is using it, and while you record or dictate. It starts again when Transcribe opens. Mac audio is never recorded by always-on.",
                 Self.law,
             ])
             let text = paragraphs.joined(separator: " ")
-            #expect(text.contains("Claude"))
+            #expect(text.contains("AI apps"))
             #expect(text.contains("Mac audio"))
             #expect(!text.contains("notification"))
             #expect(!text.contains("Music"))

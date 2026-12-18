@@ -20,18 +20,19 @@ import XCTest
 
 /// The Settings panes' raw values and titles (`MacSettingsPane`; the UI-test target does not link TranscribeKit).
 enum PortBPane: String {
-    case overview, icloud, sharing, claude, recording, alwaysOn, shortcuts, dictation, summaries, general, about
+    case overview, icloud, sharing, claude, recording, alwaysOn, shortcuts, dictation, models, summaries, general, about
 
     var title: String {
         switch self {
         case .overview: "Overview"
         case .icloud: "iCloud"
         case .sharing: "Sharing"
-        case .claude: "Claude"
+        case .claude: "AI apps"
         case .recording: "Recording"
         case .alwaysOn: "Always-on"
         case .shortcuts: "Shortcuts"
         case .dictation: "Dictation"
+        case .models: "Models"
         case .summaries: "Summaries"
         case .general: "General"
         case .about: "About"

@@ -4,57 +4,30 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac home's header row (board A2-Mac; `home-timeline.md` "Mac home as built"): the Sections control
-/// "Recordings | People" (⌘1, ⌘2 through `MacHomeCommands`), the search field with "Person ▾", "Tag ▾", "When ▾" and
-/// "Whose ▾" inside it, and the Settings gear. The search narrows the timeline itself (`MacHomeState.query`); while
-/// People shows, a plain "Search People" field takes its place (board P-Mac-People; no menus), whose words narrow the
+/// The search at the top of the Mac home's list (2026-12-18, Liam: across the window it left its right side empty):
+/// the field, and under it "Person ▾", "Tag ▾", "When ▾" and "Whose ▾". It narrows the timeline itself
+/// (`MacHomeState.query`); in People a plain "Search People" field takes its place (no menus), whose words narrow the
 /// People list (`MacHomeState.peopleSearchText`).
 ///
 /// Keys in the field, as the old Mac search: ↓ and ↑ move a highlight through the suggestions, Return takes the
 /// highlighted one (else keeps the words), Esc clears the words and then leaves the field, Delete in an empty field
 /// removes the last choice. ⌘F (Find) focuses it while no transcript has the keyboard focus.
 struct MacHomeHeader: View {
-    @Environment(\.openSettings) private var openSettings
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var home = MacHomeState.shared
 
     var body: some View {
-        @Bindable var home = home
-        HStack(spacing: 16) {
-            CompactSegmentedControl("Sections", options: MacHomePane.allCases, selection: $home.pane,
-                                    title: \.title, size: .regular, id: AX.MacHome.sections,
-                                    optionID: { $0 == .recordings ? AX.MacHome.recordings : AX.MacHome.people },
-                                    valueText: { $0.rawValue })
-                .help("Recordings (⌘1) or People (⌘2)")
-            Spacer(minLength: 8)
+        Group {
             switch home.pane {
-            case .recordings:
-                MacHomeSearchField()
-                    .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
-                    .zIndex(1)
-            case .people:
-                MacPeopleSearchField()
-                    .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
+            case .recordings: MacHomeSearchField()
+            case .people: MacPeopleSearchField()
             }
-            Spacer(minLength: 8)
-            Button {
-                openSettings()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Settings (⌘,)")
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier(AX.MacHome.settings)
         }
-        .padding(.horizontal, 16)
-        .frame(height: MacHomeMetrics.headerHeight)
+        .padding(.leading, 12)
+        .padding(.trailing, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        // The suggestions float over the list below.
         .zIndex(1)
-        .animation(reduceMotion ? nil : .snappy, value: home.pane)
     }
 }
 
@@ -64,6 +37,7 @@ struct MacHomeHeader: View {
 private struct MacHomeSearchField: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tagIconStyle) private var tagIconStyle
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query private var folders: [Folder]
     @Query private var profiles: [VoiceProfile]
@@ -86,20 +60,24 @@ private struct MacHomeSearchField: View {
         let menus = SearchTabModel.macMenus(query: home.query, people: people, tags: tags,
                                             months: SearchMenus.months(recordings, environment: environment),
                                             senders: senders, environment: environment)
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             MacHomeSearchText(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
-            HStack(spacing: 2) {
-                personMenu(menus.person, chips: chips)
-                tagMenu(menus.tag, chips: chips)
-                whenMenu(menus.when, chips: chips)
-                whoseMenu(menus.whose, chips: chips)
+                .padding(.leading, 12)
+                .padding(.trailing, 10)
+                .frame(height: MacHomeMetrics.searchHeight)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
+                .zIndex(1)
+            // Scrolls when long names are chosen in several menus.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    personMenu(menus.person, chips: chips)
+                    tagMenu(menus.tag, chips: chips)
+                    whenMenu(menus.when, chips: chips)
+                    whoseMenu(menus.whose, chips: chips)
+                }
             }
-            .layoutPriority(1)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: MacHomeMetrics.searchHeight)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
         // People or tags deleted here or by sync leave the search.
         .onChange(of: profiles.map(\.id)) { _, ids in
             home.query = home.query.pruned(spaceIDs: [], personIDs: Set(ids), tagIDs: Set(folders.map(\.id)))
@@ -152,7 +130,7 @@ private struct MacHomeSearchField: View {
                 Text(SearchTabCopy.noTags)
             }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                toggle(item, label: item.emoji.map { "\($0)  \(item.title)" } ?? item.title)
+                tagToggle(item)
                     .accessibilityIdentifier(AX.MacHome.menuItem("tag", "\(i)"))
             }
             Divider()
@@ -203,19 +181,39 @@ private struct MacHomeSearchField: View {
             .accessibilityLabel(item.accessibilityLabel)
     }
 
+    /// A tag in Tag ▾, in the look chosen in Tag icons: "💼  Work", or the symbol as the item's image.
+    private func tagToggle(_ item: SearchMenuItem) -> some View {
+        Toggle(isOn: Binding(get: { item.isSelected }, set: { _ in toggleFilter(item.filter) })) {
+            if let emoji = item.emoji {
+                TagMenuLabel(emoji: emoji, title: item.title, emojiLine: "\(emoji)  \(item.title)")
+            } else {
+                Text(item.title)
+            }
+        }
+        .accessibilityLabel(item.accessibilityLabel)
+    }
+
     private func toggleFilter(_ filter: SearchTabFilter) {
         withAnimation(reduceMotion ? nil : .snappy) { home.query.toggle(filter) }
     }
 
-    /// A menu inside the field: its name while nothing in it is chosen ("Person ▾"), else what is chosen, in ink.
+    /// A menu under the field: its name while nothing in it is chosen ("Person ▾"), else what is chosen, in ink.
     private func headerMenu<Content: View>(_ kind: SearchTabFilter.Kind, slug: String, chips: [SearchTabChip],
                                            @ViewBuilder content: () -> Content) -> some View {
-        let title = MacHomeModel.menuTitle(kind, chips: chips)
         let chosen = chips.contains { $0.kind == kind }
+        // A chosen tag reads "💼 Clients" as text; with Tag icons set to Symbols its symbol leads instead, so the
+        // emoji and the symbol never show together.
+        let symbolEmoji = kind == .tag ? chips.first { $0.kind == .tag }?.emoji
+            .flatMap { TagSymbol.drawn($0, style: tagIconStyle) != nil ? $0 : nil } : nil
+        let titleChips = symbolEmoji == nil ? chips : chips.map { MacTagText.withoutEmoji($0, $0.emoji) }
+        let title = MacHomeModel.menuTitle(kind, chips: titleChips)
         return Menu {
             content()
         } label: {
             HStack(spacing: 3) {
+                if let symbolEmoji {
+                    TagGlyph(symbolEmoji).font(.system(size: 11, weight: .semibold))
+                }
                 Text(title)
                     .font(.system(size: 12, weight: chosen ? .semibold : .medium))
                     .lineLimit(1)
@@ -405,7 +403,7 @@ private struct MacHomeSearchText: View {
                 Button { choose(s) } label: {
                     HStack(spacing: 10) {
                         suggestionIcon(s).frame(width: 20)
-                        Text(s.title)
+                        Text(Self.suggestionTitle(s))
                             .font(DS.Typo.listBody)
                             .foregroundStyle(DS.Colour.ink)
                             .lineLimit(1)
@@ -441,6 +439,14 @@ private struct MacHomeSearchText: View {
         .accessibilityIdentifier(AX.MacHome.suggestions)
     }
 
+    /// A tag's title without its leading emoji, since the icon already draws it (as the iPhone's suggestions do):
+    /// "💼 Clients" showed the emoji twice, or a symbol and the emoji with Tag icons set to Symbols.
+    static func suggestionTitle(_ s: SearchTabSuggestion) -> String {
+        guard s.kind == .tag, let emoji = s.emoji else { return s.title }
+        let plain = SearchCopy.tagChipTitle(s.title, emoji: emoji)
+        return plain.isEmpty ? s.title : plain
+    }
+
     @ViewBuilder private func suggestionIcon(_ s: SearchTabSuggestion) -> some View {
         switch s.kind {
         case .person: PersonDisc(initial: TimelinePeople.initial(s.title), slot: s.slot, diameter: 18)
@@ -449,5 +455,17 @@ private struct MacHomeSearchText: View {
         case .when: Image(systemName: "calendar").foregroundStyle(DS.Colour.secondary)
         case .whose: Image(systemName: "person.2").foregroundStyle(DS.Colour.secondary)
         }
+    }
+}
+
+/// Tag words in the search field's menus.
+enum MacTagText {
+    /// A tag chip with its label's leading emoji taken off (the symbol draws it).
+    static func withoutEmoji(_ chip: SearchTabChip, _ emoji: String?) -> SearchTabChip {
+        guard chip.kind == .tag, let emoji else { return chip }
+        var plain = chip
+        let label = SearchCopy.tagChipTitle(chip.label, emoji: emoji)
+        if !label.isEmpty { plain.label = label }
+        return plain
     }
 }

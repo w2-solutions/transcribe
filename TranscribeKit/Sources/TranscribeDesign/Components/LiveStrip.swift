@@ -50,6 +50,13 @@ public struct LiveStrip: View {
 
     // MARK: iPhone dock
 
+    /// The Mac's sits in the home's sidebar beside its stop button, so it is narrower there.
+    #if os(macOS)
+    private static let dockMinWidth: CGFloat = 150
+    #else
+    private static let dockMinWidth: CGFloat = 196
+    #endif
+
     private var dock: some View {
         Button(action: onShow) {
             HStack(spacing: 6) {
@@ -64,7 +71,7 @@ public struct LiveStrip: View {
             .padding(.leading, 8)
             .padding(.trailing, 20)
             // 196 wide; a long "Paused 1:02:05" widens it rather than clipping the time.
-            .frame(minWidth: 196, minHeight: 56, maxHeight: 56)
+            .frame(minWidth: Self.dockMinWidth, minHeight: 56, maxHeight: 56)
             .fixedSize(horizontal: true, vertical: false)
             .background { Capsule(style: .continuous).fill(fill) }
             .contentShape(Capsule())

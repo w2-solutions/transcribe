@@ -46,6 +46,27 @@ public struct ClientSetup: Sendable, Equatable {
         """
     }
 
+    /// The helper's arguments for any other MCP app (Settings → AI apps → Copy MCP Config, 2026-12-18): the ticket
+    /// only, so the pairing is named from the app's own `clientInfo` ("Cursor", "Visual Studio Code").
+    var genericArguments: [String] {
+        ticket.map { ["--ticket", $0] } ?? []
+    }
+
+    /// A whole config in the common `mcpServers` shape (Cursor, Windsurf, Claude Desktop and others) for any app that
+    /// runs a local MCP command: the helper by absolute path, no environment.
+    public var genericConfig: String {
+        """
+        {
+          "mcpServers": {
+            "\(Self.serverName)": {
+              "command": \(Self.json(helperPath)),
+              "args": [\(genericArguments.map(Self.json).joined(separator: ", "))]
+            }
+          }
+        }
+        """
+    }
+
     /// The `.mcpb` manifest (manifest_version 0.3): the helper by absolute path, no `env` and no `user_config`.
     public var mcpbManifest: JSONValue {
         [

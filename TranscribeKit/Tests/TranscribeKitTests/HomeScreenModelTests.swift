@@ -47,16 +47,14 @@ struct HomeScreenModelTests {
 
     @Test func theMenuInOrder() {
         #expect(HomeScreen.moreItems(scope: .all, alwaysOn: .askConsent)
-                == [.importAudio, .alwaysOn, .manageSpaces, .manageTags, .whose])
-        #expect(HomeScreen.moreItems(scope: .space(UUID()), alwaysOn: nil)
-                == [.importAudio, .manageSpaces, .manageTags])
+                == [.importAudio, .alwaysOn, .whose])
+        #expect(HomeScreen.moreItems(scope: .space(UUID()), alwaysOn: nil) == [.importAudio])
+        #expect(HomeScreen.moreItems(scope: .noSpace, alwaysOn: .openPanel) == [.importAudio, .alwaysOn])
     }
 
     @Test func theMenuTitlesAreTheRuleFiles() {
         #expect(HomeScreen.MoreItem.importAudio.title == "Import Audio File…")
         #expect(HomeScreen.MoreItem.alwaysOn.title == "Always-On Listening…")
-        #expect(HomeScreen.MoreItem.manageSpaces.title == "Manage Spaces…")
-        #expect(HomeScreen.MoreItem.manageTags.title == "Manage Tags…")
     }
 
     @Test func alwaysOnOpensThePanelWhenOnElseConsentOrTurnsOn() {

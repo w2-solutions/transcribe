@@ -3,47 +3,86 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries → Claude (`claude-summaries.md`), on both apps: the user's Claude API key (add, change,
-/// remove; kept in the iCloud Keychain), the model for tags and spaces on this device, and what Claude rows send. The
-/// Claude models themselves are added from Add Model and live in the model list. The parent observes
+/// Settings → Models → Providers (2026-12-18, `model-providers-ui.md` "Models and Summaries"), on both apps: one row
+/// per place models come from, each with its state (`ModelListPresentation.providers`). Anthropic's row is a menu with
+/// the user's Claude API key (add, change, remove; kept in the iCloud Keychain, `claude-summaries.md`); the models
+/// themselves are added from Add Model and live in the list below. The parent observes
 /// `LanguageProviders.availabilityRevision`, which moves with every change of the key, so this view is redrawn then.
-struct ClaudeSettingsBlock: View {
-    let hosted: any HostedModelSource
+struct ProvidersCard: View {
+    let hosted: (any HostedModelSource)?
     let model: ModelListPresentation
     @Binding var editingKey: Bool
 
-    @Environment(AppEnvironment.self) private var env
     @State private var confirmingRemove = false
 
     var body: some View {
-        let key = model.claudeKey
-        let hasKey = key?.hasKey == true
+        VStack(alignment: .leading, spacing: 8) {
+            ListCard {
+                ForEach(model.providers) { provider in
+                    if provider.kind == .anthropic {
+                        keyMenu(provider)
+                    } else {
+                        SettingsListRow(provider.title, value: provider.status)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityIdentifier(AX.Models.provider(provider.id))
+                            .accessibilityValue(provider.status)
+                    }
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Models.providers)
+            ListFootnote(SummaryCopy.providersFootnote)
+            if let note = model.claudeNote {
+                ListFootnote(note, id: AX.Summaries.claudeNote)
+            }
+        }
+        .confirmationDialog(SummaryCopy.claudeRemoveKey, isPresented: $confirmingRemove) {
+            Button(SummaryCopy.claudeRemoveKey, role: .destructive) { hosted?.removeKey() }
+        } message: {
+            Text(SummaryCopy.claudeRemoveKeyMessage)
+        }
+        .task { hosted?.refresh() }
+    }
+
+    /// Anthropic (Claude): Add Your Claude API Key… or Change Key… and Remove Key.
+    private func keyMenu(_ provider: ModelListPresentation.Provider) -> some View {
+        let hasKey = model.claudeKey?.hasKey == true
+        return Menu {
+            Button(hasKey ? SummaryCopy.claudeChangeKey : SummaryCopy.claudeAddKey) { editingKey = true }
+                .accessibilityIdentifier(AX.Summaries.claudeKeyChange)
+            if hasKey {
+                Button(SummaryCopy.claudeRemoveKey, role: .destructive) { confirmingRemove = true }
+                    .accessibilityIdentifier(AX.Summaries.claudeKeyRemove)
+            }
+        } label: {
+            SettingsListRow(provider.title, value: provider.status, accessory: .menu,
+                            valueColour: provider.isProblem ? DS.Colour.warningText : DS.Colour.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(AX.Summaries.claudeKey)
+        .accessibilityValue(provider.status)
+    }
+}
+
+/// Settings → Models → "Model for tags and spaces" (per device, never synced; `claude-summaries.md`): Automatic, Same
+/// as summaries, or one of the Claude models the key can use.
+struct SmallJobsCard: View {
+    let hosted: any HostedModelSource
+    let model: ModelListPresentation
+
+    @Environment(AppEnvironment.self) private var env
+
+    var body: some View {
+        let hasKey = model.claudeKey?.hasKey == true
         VStack(alignment: .leading, spacing: 8) {
             ListCard {
                 Menu {
-                    Button(hasKey ? SummaryCopy.claudeChangeKey : SummaryCopy.claudeAddKey) { editingKey = true }
-                        .accessibilityIdentifier(AX.Summaries.claudeKeyChange)
-                    if hasKey {
-                        Button(SummaryCopy.claudeRemoveKey, role: .destructive) { confirmingRemove = true }
-                            .accessibilityIdentifier(AX.Summaries.claudeKeyRemove)
-                    }
-                } label: {
-                    SettingsListRow(SummaryCopy.claudeKeyTitle, value: key?.status ?? SummaryCopy.claudeKeyNone,
-                                    accessory: .menu,
-                                    valueColour: key?.state == .rejected || key?.state == .outOfCredit
-                                        ? DS.Colour.warningText : DS.Colour.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(AX.Summaries.claudeKey)
-                .accessibilityValue(key?.status ?? SummaryCopy.claudeKeyNone)
-
-                Menu {
-                    smallJobsOption(AppSettings.smallJobsAuto, title: SummaryCopy.smallJobsAuto)
-                    smallJobsOption(AppSettings.smallJobsSame, title: SummaryCopy.smallJobsSame)
+                    option(AppSettings.smallJobsAuto, title: SummaryCopy.smallJobsAuto)
+                    option(AppSettings.smallJobsSame, title: SummaryCopy.smallJobsSame)
                     if hasKey {
                         Divider()
-                        ForEach(hosted.offered) { option in
-                            smallJobsOption(option.model, title: option.displayName)
+                        ForEach(hosted.offered) { offered in
+                            option(offered.model, title: offered.displayName)
                         }
                     }
                 } label: {
@@ -55,19 +94,10 @@ struct ClaudeSettingsBlock: View {
                 .accessibilityIdentifier(AX.Summaries.smallJobsModel)
             }
             ListFootnote(SummaryCopy.smallJobsFootnote)
-            if let note = model.claudeNote {
-                ListFootnote(note, id: AX.Summaries.claudeNote)
-            }
         }
-        .confirmationDialog(SummaryCopy.claudeRemoveKey, isPresented: $confirmingRemove) {
-            Button(SummaryCopy.claudeRemoveKey, role: .destructive) { hosted.removeKey() }
-        } message: {
-            Text(SummaryCopy.claudeRemoveKeyMessage)
-        }
-        .task { hosted.refresh() }
     }
 
-    private func smallJobsOption(_ value: String, title: String) -> some View {
+    private func option(_ value: String, title: String) -> some View {
         Button {
             env.settings.smallJobsModel = value
         } label: {

@@ -30,8 +30,12 @@ struct WaitCard: View {
     var onResult: (ModelRanking.EditResult) -> Void = { _ in }
     /// The field got or lost the keyboard (the iPhone page scrolls the whole row above the keyboard's Done).
     var onFocus: (Bool) -> Void = { _ in }
-    /// The iPhone page's list look, with this row in the card; nil: the Mac's card.
+    /// The Summary instructions row in the same card (list look only); nil: none.
     var instructions: InstructionsRow? = nil
+    /// The iPhone's list look (its Models page); `instructions` implies it. False: the Mac's card.
+    var listLook = false
+
+    private var isList: Bool { listLook || instructions != nil }
 
     @State private var text = ""
     @State private var invalid = false
@@ -47,8 +51,8 @@ struct WaitCard: View {
     private var choice: WaitChoice { customChosen ? .custom : WaitChoice(minutes: stored) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: instructions == nil ? 0 : SettingsListMetrics.pageSpacing) {
-            if let instructions {
+        VStack(alignment: .leading, spacing: isList ? SettingsListMetrics.pageSpacing : 0) {
+            if isList {
                 ListCard {
                     choiceMenu
                         .disabled(!ranking.editable)
@@ -56,11 +60,14 @@ struct WaitCard: View {
                         customRow
                             .disabled(!ranking.editable)
                     }
-                    Button(action: instructions.open) {
-                        SettingsListRow(SummaryCopy.instructionsHeader, value: instructions.value, accessory: .chevron)
+                    if let instructions {
+                        Button(action: instructions.open) {
+                            SettingsListRow(SummaryCopy.instructionsHeader, value: instructions.value,
+                                            accessory: .chevron)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(AX.Summaries.instructionsRow)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(AX.Summaries.instructionsRow)
                 }
             } else {
                 SettingsCard {
@@ -72,10 +79,10 @@ struct WaitCard: View {
                 .disabled(!ranking.editable)
             }
             if invalid && choice == .custom {
-                AmberNote(text: SummaryCopy.waitHint, inset: instructions == nil ? 16 : 4)
+                AmberNote(text: SummaryCopy.waitHint, inset: isList ? 4 : 16)
                     .accessibilityIdentifier(AX.Summaries.waitHint)
             }
-            if instructions == nil {
+            if !isList {
                 SettingsFootnote(WaitChoice.footnote(minutes: stored))
                     .accessibilityIdentifier(AX.Summaries.waitFootnote)
             } else if stored > 0 {
@@ -133,7 +140,7 @@ struct WaitCard: View {
             .pickerStyle(.inline)
             .labelsHidden()
         } label: {
-            if instructions == nil {
+            if !isList {
                 ValueRow(systemImage: "hourglass", tint: .neutral, title: SummaryCopy.waitRow, value: choice.value,
                          accessory: .menu)
                     .multilineTextAlignment(.leading)
@@ -211,8 +218,8 @@ struct WaitCard: View {
             Spacer(minLength: 0)
         }
         // In the list look the card insets its rows itself.
-        .padding(.leading, instructions == nil ? Self.textLeading : 0)
-        .padding(.trailing, instructions == nil ? ModelListCard.inset : 0)
+        .padding(.leading, isList ? 0 : Self.textLeading)
+        .padding(.trailing, isList ? 0 : ModelListCard.inset)
         .frame(minHeight: Self.rowHeight)
     }
 

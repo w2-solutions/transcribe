@@ -129,6 +129,25 @@ enum TranscriptCommands {
     static func takePendingFind(_ recordingID: UUID) -> String? {
         pendingFind.removeValue(forKey: recordingID)
     }
+
+    /// Asks the open transcript of the recording (`object`) to scroll to the section starting at `userInfo["start"]`
+    /// (V13, `tag-sections.md`).
+    static let sectionRequest = Notification.Name("ai.w2solutions.transcribe.transcriptSectionRequest")
+    private static var pendingSection: [UUID: Double] = [:]
+
+    /// A result found by a section's tag (Liam, 2026-12-18): its transcript opens at that section. Posted at once when
+    /// the transcript is on screen; otherwise kept until it appears (`takePendingSection`).
+    static func openAtSection(recordingID: UUID, start: Double) {
+        if isShown(recordingID) {
+            NotificationCenter.default.post(name: sectionRequest, object: recordingID, userInfo: ["start": start])
+        } else {
+            pendingSection[recordingID] = start
+        }
+    }
+
+    static func takePendingSection(_ recordingID: UUID) -> Double? {
+        pendingSection.removeValue(forKey: recordingID)
+    }
 }
 
 extension View {

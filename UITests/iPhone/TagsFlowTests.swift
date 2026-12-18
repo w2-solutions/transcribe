@@ -292,7 +292,7 @@ final class TagsFlowTests: FlowTestCase {
         searchByTag(app, "Personal", expect: 0)
     }
 
-    /// Manage tags (home's ⋯ menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
+    /// Manage tags (Search's Tag menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
     /// merge, and Merge leaves one tag carrying the recordings of both. Rename… edits the title only: the emoji stays.
     @MainActor func testRenameWithMerge() {
         let app = launchLibrary()
@@ -326,10 +326,36 @@ final class TagsFlowTests: FlowTestCase {
         Wait.value(option(app, "Personal"), equals: "1 recording")
         Wait.value(option(app, "Clients"), equals: "2 recordings")
         done(app)
+        app.portBOpenRecordings()
 
         expectRowTags(app, row: 1, ["Clients", "Personal"])    // B keeps both, renamed
         XCTAssertEqual(searchTagNames(app), ["Clients", "Personal"])
         searchByTag(app, "Personal", expect: 1)
+    }
+
+    /// A description typed in a tag's detail is saved by Back and by Return (V13, `tag-sections.md`).
+    @MainActor func testATypedDescriptionIsKept() {
+        let app = launchLibrary()
+        app.portBManageTags()
+        func reopen(_ name: String) {
+            app.navigationBars.buttons.firstMatch.press()
+            app.waitForGone(AX.Tags.detail)
+            option(app, name).press()
+            app.waitFor(AX.Tags.detail)
+        }
+        option(app, "Work").press()
+        app.waitFor(AX.Tags.detailDescription).press()
+        app.element(AX.Tags.detailDescription).typeText("Client calls")
+        reopen("Work")
+        Wait.value(app.waitFor(AX.Tags.detailDescription), equals: "Client calls")
+        Wait.label(app.waitFor(AX.Tags.detailDescriptionBy), equals: "Written by you")
+
+        reopen("Ideas")
+        app.waitFor(AX.Tags.detailDescription).press()
+        app.element(AX.Tags.detailDescription).typeText("Things to try\n")
+        Wait.label(app.waitFor(AX.Tags.detailDescriptionBy), equals: "Written by you")
+        reopen("Ideas")
+        Wait.value(app.waitFor(AX.Tags.detailDescription), equals: "Things to try")
     }
 
     /// Deleting a tag asks first, takes it off its recordings and keeps the recordings. A Search filtered by the tag
@@ -338,7 +364,6 @@ final class TagsFlowTests: FlowTestCase {
         let app = launchLibrary()
         searchByTag(app, "Work", expect: 2)
 
-        app.portBOpenRecordings()
         app.portBManageTags()
         let work = option(app, "Work")
         let i = Int(work.identifier.replacingOccurrences(of: "tags.option.", with: "")) ?? 0
@@ -351,6 +376,7 @@ final class TagsFlowTests: FlowTestCase {
             self.optionNames(app) == ["Ideas", "Personal"]
         }
         done(app)
+        app.portBOpenRecordings()
 
         // Every recording still here; A has no tag now, B only Ideas.
         app.assertCount(3, of: AX.Home.rowStatus)

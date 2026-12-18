@@ -31,6 +31,9 @@ final class MacHomeState {
     /// A space's page (a switcher name's Open Space).
     var spaceDetail: UUID?
 
+    /// The list's width while its divider is dragged (`MacListDivider`); `AppSettings.macListWidth` otherwise.
+    var draggedListWidth: CGFloat?
+
     /// Clears the search: every choice and the words.
     func clearSearch() {
         query.clearAll()

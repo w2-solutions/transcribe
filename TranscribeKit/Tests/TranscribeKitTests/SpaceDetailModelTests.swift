@@ -111,7 +111,7 @@ struct SpaceDetailModelTests {
     @Test func wordsThatNameTheSpace() {
         #expect(SpacesCopy.whatPutsARecordingIn("Work") == "What puts a recording in Work")
         #expect(SpacesCopy.rulesFor("Work") == "Rules for Work")
-        #expect(SpacesCopy.letClaudeRead("Work") == "Let Claude read Work")
+        #expect(SpacesCopy.letClaudeRead("Work") == "Let AI apps read Work")
         #expect(SpacesCopy.shareAllOf("Work") == "Share all of Work with")
         #expect(SpacesCopy.dragToReorder("Footy club") == "Drag to reorder Footy club")
         #expect(SpacesCopy.manageOrderNote(.mac) == "Drag to change the order. Recordings shows your spaces in this order.")

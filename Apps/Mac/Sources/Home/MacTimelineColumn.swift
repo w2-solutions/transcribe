@@ -6,16 +6,16 @@ import TranscribeDesign
 import TranscribeKit
 import UniformTypeIdentifiers
 
-/// The Mac home's left column (board A2-Mac; `home-timeline.md` "Mac home as built"), 384 wide: the space switcher
-/// with the ⋯ menu, the Now card, the timeline, and at the bottom over a fade the record control and the privacy
-/// footer.
+/// The Mac home's left column (board A2-Mac; `home-timeline.md` "Mac home as built"), 384 wide, beside
+/// the spaces (`MacSpacesSidebar`): the Now card and the timeline. The record control, Settings and the privacy footer are in the
+/// sidebar.
 ///
 /// The timeline is the user's recordings and, under All, the copies shared with them (read where they are in
 /// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), under
 /// relative date headings (`TimelineDateSections`). A click on a row selects it and the pane on the right shows it. It
 /// keeps the old list's keys: ↑ and ↓ move the selection (a recording still being captured is passed over), ⌫ asks to
-/// delete it, and audio files dropped on the column are imported. A row dropped on a space's name in the switcher is
-/// filed in that space by hand.
+/// delete it, and audio files dropped on the column are imported. A row dropped on a space in the sidebar is
+/// filed there by hand (`MacSpacesSidebar`).
 ///
 /// What it draws is made only when something it is made from changes (`ContentKey`: a library save, the day, the
 /// search and the space, the shared copies), not on every draw (smooth scrolling, 2026-12-17; `home-scroll.md`).
@@ -48,7 +48,8 @@ struct MacTimelineColumn: View {
     var body: some View {
         let content = timeline()
         VStack(spacing: 0) {
-            switcherRow
+            MacHomeHeader()
+            MacSpaceHeader()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -68,9 +69,8 @@ struct MacTimelineColumn: View {
                             sectionsView(content)
                         }
                     }
-                    .padding(.bottom, 132)
+                    .padding(.bottom, 16)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
                 .focusable()
                 .focused($listFocused)
                 .focusEffectDisabled()
@@ -78,7 +78,6 @@ struct MacTimelineColumn: View {
                 .onDeleteCommand { askDelete() }
             }
         }
-        .overlay(alignment: .bottom) { MacHomeRecordArea() }
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -101,6 +100,12 @@ struct MacTimelineColumn: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.column)
+        // The list, not the search field, has the keyboard when the window opens (the field is the first text field in it).
+        // `defaultFocus` does not win over AppKit's choice of first responder, so it is taken back just after.
+        .task {
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { listFocused = true }
+        }
         .onChange(of: selection.listFocusRequest) { listFocused = true }
         // Every save of the library (here, by processing or by sync) makes the content again, and a recording deleted
         // here or by sync leaves the selection. The next turn of the main queue, so the `@Query` arrays hold the save.
@@ -142,69 +147,6 @@ struct MacTimelineColumn: View {
         }
     }
 
-    // MARK: The switcher row
-
-    /// The switcher (hidden with no spaces: `spaces.md`) and the ⋯ menu.
-    private var switcherRow: some View {
-        let hasSpaces = folders.contains { $0.isSpace }
-        return HStack(spacing: 8) {
-            if hasSpaces {
-                SpaceSwitcherView(showsNewButton: true, onNew: { home.newSpaceRequested = true },
-                                  itemDrop: SpaceSwitcher.ItemDrop(for: RecordingDragItem.self) { space, dropped in
-                                      file(dropped.map(\.id), into: space.id)
-                                  })
-            } else {
-                Spacer(minLength: 0)
-            }
-            moreMenu
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-    }
-
-    /// Rows dropped on a space's name in the switcher are filed there by hand (`setSpace(_:for:byHand: true)`, as Move
-    /// to Space ▸), each once; ids no longer in the library are passed over.
-    private func file(_ ids: [UUID], into spaceID: UUID) -> Bool {
-        let known = Set(recordings.map(\.id))
-        let filed = MacHomeModel.dropped(ids, known: known)
-        for id in filed { actions.move(id, to: spaceID, env: env) }
-        return !filed.isEmpty
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Button("Import Audio File…", systemImage: "square.and.arrow.down") { selection.importRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreImport)
-            if AlwaysOnMenuItem.isOffered(env) {
-                Button(AlwaysOnMenuItem.title, systemImage: "ear") { AlwaysOnMenuItem.choose(env: env, selection: selection) }
-                    .accessibilityIdentifier(AX.MacHome.moreAlwaysOn)
-            }
-            Divider()
-            Button("New Space…", systemImage: "plus") { home.newSpaceRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreNewSpace)
-            Button("Manage Spaces…", systemImage: "square.stack") { home.manageSpacesRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreManageSpaces)
-            Button(SearchTabCopy.manageTagsMenu, systemImage: "face.smiling") { home.manageTagsRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreManageTags)
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .tint(DS.Colour.ink)
-        .help("More")
-        .accessibilityLabel("More")
-        .accessibilityIdentifier(AX.MacHome.more)
-    }
-
     // MARK: Building the timeline
 
     /// What the column draws, built in one pass from the store, `Sharing.store`, the search and the switcher.
@@ -233,7 +175,7 @@ struct MacTimelineColumn: View {
         var locale: String
         var query: SearchTabQuery
         /// The switcher's space as chosen (`Spaces.validSelection` checks it against the spaces when it is made).
-        var selectedSpaceID: UUID?
+        var selection: SpaceSelection
         var sharedRevision: Int
         var searchableShared: Int
     }
@@ -244,7 +186,7 @@ struct MacTimelineColumn: View {
         let key = ContentKey(saves: librarySaves, recordings: recordings.count, folders: folders.count,
                              profiles: profiles.count, day: TimelineModel.calendar().startOfDay(for: now),
                              locale: Locale.current.identifier, query: home.query,
-                             selectedSpaceID: env.settings.selectedSpaceID,
+                             selection: env.settings.spaceSelection,
                              sharedRevision: env.sharedWithMe?.revision ?? -1,
                              searchableShared: searchableSharedBuilds)
         return contentCache.value(for: key) { makeTimeline(now: now) }
@@ -253,7 +195,9 @@ struct MacTimelineColumn: View {
     private func makeTimeline(now: Date) -> Content {
         let environment = SearchEnvironment(now: now)
         let spaces = Spaces.items(folders)
-        let selectedSpace = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
+        let selection = Spaces.validSelection(env.settings.spaceSelection, in: spaces)
+        let selectedSpace = selection.spaceID
+        let noSpace = selection == .noSpace
         let query = MacHomeModel.query(home.query, selectedSpace: selectedSpace)
         let spaceNames = Dictionary(spaces.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let tags = folders.filter { !$0.isSpace }
@@ -261,14 +205,16 @@ struct MacTimelineColumn: View {
         let profileNames = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
 
         let matched = recordings.filter { !GoneModels.isGone($0) }
-        let ownMatched = query.ownResults(matched, tags: tags, profiles: profiles, spaceNames: spaceNames,
+        var ownMatched = query.ownResults(matched, tags: tags, profiles: profiles, spaceNames: spaceNames,
                                           environment: environment)
+        // No space: the recordings in none (a space that is not here counts as none), and no shared copy.
+        if noSpace { ownMatched = ownMatched.filter { $0.spaceID.map { spaceNames[$0] == nil } ?? true } }
         let own = ownMatched.map { MacHomeModel.recording($0, tagsByID: tagsByID, profileNames: profileNames) }
-        let shared = query.sharedResults(sharedCopies(searching: !query.library.normalisedSearch.isEmpty),
-                                         environment: environment)
+        let shared = noSpace ? [] : query.sharedResults(sharedCopies(searching: !query.library.normalisedSearch.isEmpty),
+                                                        environment: environment)
         let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         let sections = MacHomeModel.sections(own: own, shared: shared, query: query, selectedSpace: selectedSpace,
-                                             spaceNames: spaceNames,
+                                             noSpace: noSpace, spaceNames: spaceNames,
                                              now: now, calendar: TimelineModel.calendar(), locale: .current,
                                              senderSlots: senderSlots)
         let rowCount = sections.reduce(0) { $0 + $1.count }
@@ -278,7 +224,7 @@ struct MacTimelineColumn: View {
                                 senders: SearchSender.make(env.sharedWithMe?.sections() ?? []),
                                 environment: environment)
         let empty = MacHomeModel.empty(rowCount: rowCount, query: query, selectedSpace: selectedSpace,
-                                       spaceName: selectedSpace.flatMap { spaceNames[$0] }, chips: chips)
+                                       noSpace: noSpace, spaceName: selectedSpace.flatMap { spaceNames[$0] }, chips: chips)
         let byID = Dictionary(ownMatched.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let capturing = Set(ownMatched.filter { $0.stage == .capturing }.map { MacHomeSelectable.recording($0.id) })
         let searching = !query.library.normalisedSearch.isEmpty
@@ -448,6 +394,7 @@ struct MacTimelineColumn: View {
                 return
             }
             openWithFindIfSearching(id)
+            openAtSectionIfFiltered(id)
             selection.showLibraryRecording(id)
         case .shared(let key, let owner):
             selection.sidebar = .sharedFrom(owner)
@@ -463,6 +410,13 @@ struct MacTimelineColumn: View {
               KeywordExcerptCache.shared.findWillMatch(r, keyword: keyword, hideFillers: env.settings.removeFillers)
         else { return }
         TranscriptCommands.openWithFind(recordingID: id, text: keyword)
+    }
+
+    /// V13 (`tag-sections.md`): a recording found by a section's tag opens at that section.
+    private func openAtSectionIfFiltered(_ id: UUID) {
+        guard selection.recording != id, let r = env.libraryRecording(id),
+              let start = r.openingSectionStart(forTags: home.query.library.selectedTagIDs) else { return }
+        TranscriptCommands.openAtSection(recordingID: id, start: start)
     }
 
     /// ⌫: the selected recording's delete question (never a shared copy's, nor one being captured).
@@ -487,154 +441,5 @@ struct MacTimelineColumn: View {
     private static func isAudio(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .audio) || type.conforms(to: .movie)
-    }
-}
-
-// MARK: - The record control and footer
-
-/// The bottom of the column (boards A2-Mac and P-Mac-People): over a fade, the record key (58 pt) beside "New
-/// Recording" and the source ("Microphone and Mac audio ▾", the record menu: the sources, Import Audio…, Always-On
-/// Listening…; `mac-audio.md`) in one glass capsule; while recording the live strip and stop button
-/// (`MacLiveStripDock`) take its place. Under it the privacy footer, a button to Settings → iCloud (`SyncCopy.footer`).
-/// The home's only record control since the swap (2026-12-16; the old `MacHomeRecordDock` and `MacRecordCapsule` went
-/// with the old root). People puts it at the foot of its list with `drawsFade: false` (People draws the fade).
-struct MacHomeRecordArea: View {
-    /// Draws its own fade and room above and below (Recordings' column); People's foot draws its own.
-    var drawsFade = true
-
-    @Environment(AppEnvironment.self) private var env
-    @Environment(MacSelection.self) private var selection
-    @Environment(MacRecordingStarter.self) private var starter
-    @Environment(MacSettingsNavigator.self) private var navigator
-    @Environment(\.openSettings) private var openSettings
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ZStack {
-                if env.recorder.isActive {
-                    MacLiveStripDock().transition(.blurReplace)
-                } else {
-                    control.transition(.blurReplace)
-                }
-            }
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: env.recorder.isActive)
-            footer
-        }
-        .padding(.top, drawsFade ? 28 : 0)
-        .padding(.bottom, drawsFade ? 10 : 0)
-        .frame(maxWidth: .infinity)
-        .background {
-            if drawsFade {
-                LinearGradient(stops: [.init(color: DS.Colour.ground.opacity(0), location: 0),
-                                       .init(color: DS.Colour.ground, location: 0.35)],
-                               startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    private var control: some View {
-        let source = env.recordingSource
-        let blocked = starter.isBlockedByDictation
-        let mode: RecordKey.Mode = starter.isStarting ? .starting : (blocked ? .disabled : .idle)
-        return GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 10) {
-                RecordKey(mode: mode, size: .window, levels: nil, label: "Start recording",
-                          action: { starter.start(origin: .recordControl) })
-                    .longPressMenu { menuContent }
-                    .help(blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source))
-                    // The source it records from, as the capsule's words say it (`MacCallPromptRedesignTests`).
-                    .accessibilityValue(RecordingSourceCopy.title(source))
-                    .accessibilityIdentifier(AX.MacHome.recordControl)
-                VStack(alignment: .leading, spacing: 1) {
-                    Button { starter.start(origin: .recordControl) } label: {
-                        Text("New Recording")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DS.Colour.ink)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(blocked)
-                    .accessibilityIdentifier(AX.MacHome.newRecording)
-                    if env.macAudioAvailable {
-                        // The record menu, as the key's right-click: the sources, Import Audio…, Always-On.
-                        Menu { menuContent } label: {
-                            HStack(spacing: 3) {
-                                Text(RecordingSourceCopy.title(source))
-                                    .font(.system(size: 12))
-                                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                            }
-                            .foregroundStyle(DS.Colour.secondary)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .tint(DS.Colour.ink)
-                        .disabled(blocked)
-                        .help(RecordingSourceCopy.recordFromTitle)
-                        .accessibilityLabel(RecordingSourceCopy.recordFromTitle)
-                        .accessibilityValue(RecordingSourceCopy.title(source))
-                        .accessibilityIdentifier(AX.MacHome.source)
-                    }
-                }
-                .padding(.trailing, 14)
-            }
-            .padding(4)
-            .glassEffect(.regular, in: .capsule)
-        }
-    }
-
-    /// The sources, each choosing this Mac's setting and recording with it (as File → Record From).
-    @ViewBuilder private var sourceItems: some View {
-        let current = env.settings.recordingSource
-        Section(RecordingSourceCopy.recordFromTitle) {
-            ForEach(RecordSourceOrder.all, id: \.self) { option in
-                Toggle(isOn: Binding(get: { current == option },
-                                     // Any choice records, the current (checked) source too: a toggle's set
-                                     // gets false for the checked one, which recorded nothing (G4).
-                                     set: { _ in starter.record(from: option, origin: .recordControl) })) {
-                    Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
-                }
-                .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))
-            }
-        }
-        .disabled(env.recorder.isActive)
-    }
-
-    /// The record menu (the key's right-click and the source words): the sources, Import, Always-On (as the old
-    /// record control's).
-    @ViewBuilder private var menuContent: some View {
-        if env.macAudioAvailable {
-            sourceItems
-            Divider()
-        }
-        Button("Import Audio…") { selection.importRequested = true }
-        if AlwaysOnMenuItem.isOffered(env) {
-            Button(AlwaysOnMenuItem.title) { AlwaysOnMenuItem.choose(env: env, selection: selection) }
-        }
-    }
-
-    private var footer: some View {
-        let status = env.sync.map { env.settings.syncEnabled ? $0.status : .off } ?? .off
-        let copy = env.copy
-        let text = SyncCopy.footer(status, copy: DeviceCopy(platform: .mac, syncOn: copy.syncOn,
-                                                            cloudCopyKept: copy.cloudCopyKept, claudeOn: copy.claudeOn))
-        return Button {
-            navigator.tab = .icloud
-            openSettings()
-        } label: {
-            Text(text)
-                .font(DS.Typo.caption)
-                .foregroundStyle(status.isPaused ? DS.Colour.warningText : DS.Colour.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 22)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("iCloud settings")
-        .accessibilityHint("Opens Settings, iCloud")
-        .accessibilityIdentifier(AX.MacHome.footer)
     }
 }

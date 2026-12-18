@@ -9,6 +9,7 @@ paths:
   - "**/AddServerSheet.swift"
   - "**/ModelListPresentation.swift"
   - "**/ListReorderDrag.swift"
+  - "**/ClaudeSettings.swift"
   - "UITests/Mac/MacModelListTests.swift"
   - "UITests/iPhone/ModelListFlowTests.swift"
 ---
@@ -16,6 +17,17 @@ paths:
 # Model providers: Settings → Summaries (the model list, the wait, the instructions)
 
 The Settings UI of the model list (`model-providers.md` §8, moved here on 2026-12-11 when that file neared the size limit). The decisions about the list itself, the choice and the wait's meaning (D10) stay in `.claude/rules/model-providers.md`; tests, hooks and what is unverified are in `.claude/rules/model-providers-status.md`. Built on `local-models` in M5 (2026-12-11); reordering and the wait control were redone the same day after Liam's UI review ("intuitive, award-quality design, in plain words a first-time user understands"), compiled and never run.
+
+## Models and Summaries (2026-12-18, Liam: "the summaries should be different to the model selection")
+
+Built on the branch `claude/project-thread-e968os` from the plan Liam approved that day (option "Claude now, others later"); no data, sync or schema change. Since then the sections below about "Settings → Summaries" describe the Models page, except the switches and the instructions.
+
+- **Models** is its own page (iPhone: a root row between Recording and Summaries, state = the first ready row or "No model ready", `SettingsArea.models`, page `SettingsPage.models`, `ModelsPhonePage`) and pane (Mac: `MacSettingsPane.models`, "Models" just above Summaries under "App", `ModelsSettingsSection`). Top to bottom: "Providers" (`ProvidersCard`), "Order" with "All your devices" (the list and its notes), "When a model isn't ready" (the wait; the iPhone draws `WaitCard(listLook: true)` without the instructions row), "Tags and spaces" with "Model for tags and spaces" (`SmallJobsCard`, only where the build has Claude), and the key sheet.
+- **Providers** come from `ModelListPresentation.providers` (pure, tested): "Apple Intelligence" (this device's Apple row's status, "Not available on this iPhone", or "Not in your list"); "Anthropic (Claude)" only where `LanguageProviders.hosted` exists (the key's status, plus "· N models in your list" once a key is added; amber for a refused key or no credit), a menu with Add Your Claude API Key… or Change Key… and Remove Key (ids kept: `settings.summaries.claudeKey…`); on the Mac "Model servers on this Mac" ("N models in your list", else "None found yet"). Footnote: Apple and model servers run on your devices, Claude at Anthropic with your own key. Other hosted providers (OpenAI, Gemini, OpenAI-compatible) are a later change: each adds a provider row and changes the privacy rule.
+- **Summaries** keeps only what Transcribe does with a model: the three switches and their note, then (Mac: under "Summary instructions") "Uses" with the first ready model (iPhone: a chevron row opening Models; Mac: a "Models…" button, `settings.summaries.usesOpen`) and the instructions row, then the footnote ("…made by the first ready model in Settings → Models."). Its root state is "On" or "Off".
+- Chat's "Open Settings" on the Mac opens Models; the chat and key messages say "Settings → Models".
+- Ids: `settings.models.section`, `settings.models.providers`, `settings.models.provider.<apple|servers>`, `settings.summaries.uses`. The list, wait and small-jobs ids keep their `settings.summaries.` names, so the UI tests moved pages, not ids.
+- Tests: `ModelListPresentationTests` (providers), `SettingsOverviewTests`, `SettingsPanesTests`, `SettingsPagesModelTests`, `SummaryCopyTests`; UI tests moved to `settings:models` (`MacModelListTests`, `MacSettingsTests.testModelsPane`, `ModelListFlowTests`, `SettingsFlowTests`).
 
 ## The views hold no list rules
 

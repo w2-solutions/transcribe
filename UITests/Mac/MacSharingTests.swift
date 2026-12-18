@@ -94,8 +94,7 @@ final class MacSharingTests: FlowTestCase {
     /// goes (A stays through its own rule), and Stop Sharing applies it.
     @MainActor func testManageTagsShareAndItsMarker() {
         let app = launchOwner()
-        app.chooseFromPlainMenu(AX.MacHome.more, item: "Manage Tags…", id: AX.MacHome.moreManageTags)
-        app.waitFor(AX.Tags.sheet)
+        app.openManageTags()
         let work = tagOption(app, named: "Work")
         Wait.check(work, "💼 Work's row says it is shared") { ($0.value as? String ?? "").hasSuffix(", shared") }
         let ideas = tagOption(app, named: "Ideas")

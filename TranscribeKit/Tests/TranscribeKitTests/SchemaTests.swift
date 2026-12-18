@@ -8,15 +8,15 @@ import TranscribeCore
 @Suite("WP3: schema")
 @MainActor
 struct SchemaTests {
-    @Test func migrationPlanListsV1ToV12() {
+    @Test func migrationPlanListsV1ToV13() {
         let schemas = TranscribeMigrationPlan.schemas
-        #expect(schemas.count == 12)
+        #expect(schemas.count == 13)
         #expect(schemas[0] == TranscribeSchemaV1.self && schemas[1] == TranscribeSchemaV2.self && schemas[2] == TranscribeSchemaV3.self
                 && schemas[3] == TranscribeSchemaV4.self && schemas[4] == TranscribeSchemaV5.self && schemas[5] == TranscribeSchemaV6.self
                 && schemas[6] == TranscribeSchemaV7.self && schemas[7] == TranscribeSchemaV8.self && schemas[8] == TranscribeSchemaV9.self
                 && schemas[9] == TranscribeSchemaV10.self && schemas[10] == TranscribeSchemaV11.self
-                && schemas[11] == TranscribeSchemaV12.self)
-        #expect(TranscribeMigrationPlan.stages.count == 11)
+                && schemas[11] == TranscribeSchemaV12.self && schemas[12] == TranscribeSchemaV13.self)
+        #expect(TranscribeMigrationPlan.stages.count == 12)
         #expect(TranscribeSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
         #expect(TranscribeSchemaV1.models.count == 5)
         #expect(TranscribeSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
@@ -65,16 +65,21 @@ struct SchemaTests {
         #expect(TranscribeSchemaV12.models.count == 14)
         #expect(Set(TranscribeSchemaV12.models.map { String(describing: $0) })
                 == Set(TranscribeSchemaV11.models.map { String(describing: $0) }))
+        // V13 adds a recording's sections and a tag's description (`tag-sections.md`), no entity.
+        #expect(TranscribeSchemaV13.versionIdentifier == Schema.Version(13, 0, 0))
+        #expect(TranscribeSchemaV13.models.count == 14)
+        #expect(Set(TranscribeSchemaV13.models.map { String(describing: $0) })
+                == Set(TranscribeSchemaV12.models.map { String(describing: $0) }))
         // The aliases name the current schema.
-        #expect(Recording.self == TranscribeSchemaV12.Recording.self && VoiceNegative.self == TranscribeSchemaV12.VoiceNegative.self)
-        #expect(SyncRecordState.self == TranscribeSchemaV12.SyncRecordState.self)
-        #expect(SyncAccountState.self == TranscribeSchemaV12.SyncAccountState.self)
-        #expect(RecordingSpeaker.self == TranscribeSchemaV12.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV12.VoiceSample.self)
-        #expect(VoiceProfile.self == TranscribeSchemaV12.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV12.VoiceGroupLabel.self)
-        #expect(Folder.self == TranscribeSchemaV12.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV12.Folder.self)
-        #expect(DictationWord.self == TranscribeSchemaV12.DictationWord.self && LibraryDevice.self == TranscribeSchemaV12.LibraryDevice.self)
-        #expect(SharePerson.self == TranscribeSchemaV12.SharePerson.self && ShareRule.self == TranscribeSchemaV12.ShareRule.self)
-        #expect(ReceivedSummary.self == TranscribeSchemaV12.ReceivedSummary.self)
+        #expect(Recording.self == TranscribeSchemaV13.Recording.self && VoiceNegative.self == TranscribeSchemaV13.VoiceNegative.self)
+        #expect(SyncRecordState.self == TranscribeSchemaV13.SyncRecordState.self)
+        #expect(SyncAccountState.self == TranscribeSchemaV13.SyncAccountState.self)
+        #expect(RecordingSpeaker.self == TranscribeSchemaV13.RecordingSpeaker.self && VoiceSample.self == TranscribeSchemaV13.VoiceSample.self)
+        #expect(VoiceProfile.self == TranscribeSchemaV13.VoiceProfile.self && VoiceGroupLabel.self == TranscribeSchemaV13.VoiceGroupLabel.self)
+        #expect(Folder.self == TranscribeSchemaV13.Folder.self && TranscribeKit.Tag.self == TranscribeSchemaV13.Folder.self)
+        #expect(DictationWord.self == TranscribeSchemaV13.DictationWord.self && LibraryDevice.self == TranscribeSchemaV13.LibraryDevice.self)
+        #expect(SharePerson.self == TranscribeSchemaV13.SharePerson.self && ShareRule.self == TranscribeSchemaV13.ShareRule.self)
+        #expect(ReceivedSummary.self == TranscribeSchemaV13.ReceivedSummary.self)
     }
 
     /// V8's `summary` is a group of its own made only of an added field, so every recording without a summary (all of
@@ -83,8 +88,8 @@ struct SchemaTests {
     @Test func aRecordingWithoutASummaryHashesAsBefore() throws {
         typealias G = SyncSchema.Group
         #expect(SyncSchema.groups(.recording)[G.summary] == ["summary"])
-        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary", "spaceID", "spaceSetByHand"])   // V11: the space
-        #expect(SyncSchema.groupNames(.recording) == ["fav", "folder", "meta", "result", "space", "summary", "tags", "title"])
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary", "spaceID", "spaceSetByHand", "sections"])   // V11, V13
+        #expect(SyncSchema.groupNames(.recording) == ["fav", "folder", "meta", "result", "sections", "space", "summary", "tags", "title"])
 
         let v7: [String: SyncValue] = ["title": .string("Standup"), "isFavourite": .int(0), "folderID": .null,
                                        "tagIDs": .strings(["none"]), "sv": .int(1)]

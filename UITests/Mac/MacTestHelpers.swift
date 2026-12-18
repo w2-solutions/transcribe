@@ -44,9 +44,9 @@ extension XCUIApplication {
         waitFor(AX.Settings.sidebarWindow, file: file, line: line)
         waitFor(AX.Settings.pane(pane), file: file, line: line).click()
         waitFor(AX.Settings.screen, file: file, line: line)
-        let titles = ["overview": "Overview", "icloud": "iCloud", "sharing": "Sharing", "claude": "Claude",
+        let titles = ["overview": "Overview", "icloud": "iCloud", "sharing": "Sharing", "claude": "AI apps",
                       "recording": "Recording", "alwaysOn": "Always-on", "shortcuts": "Shortcuts",
-                      "dictation": "Dictation", "summaries": "Summaries", "general": "General", "about": "About"]
+                      "dictation": "Dictation", "models": "Models", "summaries": "Summaries", "general": "General", "about": "About"]
         if let title = titles[pane] {
             Wait.value(element(AX.MacSettings.paneTitle), equals: title, file: file, line: line)
         }
@@ -351,10 +351,10 @@ extension XCUIApplication {
         chooseMenuItem(title, id: itemID, file: file, line: line)
     }
 
-    /// Opens Manage Tags (the ⋯ menu beside the switcher → Manage Tags…) and waits for its sheet (`tags.sheet`).
+    /// Opens Manage Tags (the header's Tag menu → Manage Tags…; the ⋯ menu held it until 2026-12-18) and waits for its
+    /// sheet (`tags.sheet`).
     @MainActor func openManageTags(file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(AX.MacHome.more, file: file, line: line).click()
-        chooseMenuItem("Manage Tags…", id: AX.MacHome.moreManageTags, file: file, line: line)
+        chooseFromHeaderMenu("tag", item: "Manage Tags…", id: AX.MacHome.menuItem("tag", "manage"), file: file, line: line)
         waitFor(AX.Tags.sheet, file: file, line: line)
     }
 }

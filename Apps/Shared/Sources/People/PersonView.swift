@@ -173,8 +173,12 @@ struct PersonView: View {
             .padding(.horizontal, DS.Space.screenInset)
             .padding(.top, 8)
             .padding(.bottom, 32)
-            // The Mac's detail pane can be wide: keep the page to a readable column.
+            // The Mac's page fills its pane, whose width the user sets with the divider, as the transcript does.
+            #if os(macOS)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            #else
             .frame(maxWidth: 680, alignment: .leading)
+            #endif
             .frame(maxWidth: .infinity)
         }
     }

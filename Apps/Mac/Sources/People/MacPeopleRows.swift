@@ -9,7 +9,6 @@ import TranscribeKit
 
 /// The board's sizes for the left column.
 enum MacPeopleMetrics {
-    static let columnWidth: CGFloat = 384
     static let disc: CGFloat = 34
     static let rowRadius: CGFloat = 10
     static let cardRadius: CGFloat = 14

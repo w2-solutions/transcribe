@@ -7,6 +7,7 @@ paths:
   - "TranscribeKit/Sources/TranscribeClaudeAPI/**"
   - "TranscribeKit/Sources/TranscribeKit/Summaries/**"
   - "Apps/Shared/Sources/Settings/Sections/SummariesSettingsSection.swift"
+  - "Apps/Shared/Sources/Settings/Sections/ClaudeSettings.swift"
   - "Apps/Shared/Sources/Settings/Sections/ModelListCard.swift"
   - "Apps/iPhone/Sources/Settings/SummariesPhonePage.swift"
   - "Apps/Shared/Sources/App/Composition.swift"
@@ -34,7 +35,7 @@ Built 2026-12-18 on the branch `claude/project-thread-qeqrtq` at Liam's request,
 - Chat: the conversation is held in the session and sent whole; it only grows, each turn kept exactly as Claude sent it (thinking blocks and signatures included), because current models check earlier turns come back unchanged. Up to 3 tool rounds, at most 4 calls a round; the last round lists the tools with `tool_choice` none (forced `any`/`tool` returns 400). A failed or stopped answer leaves nothing.
 - Out of credit: rows show "Out of API credit" and are tried again an hour later (`ClaudeAccount.creditRecheck`). A refused key: "Key refused", until a new key is saved.
 - The list: Add Model → Claude adds an explicit row `hosted|anthropic|<model>` for every device the list counts (`ModelRanking.addClaude`); `chooseHosted` sets `hosted.chosen` from this device's explicit Claude rows. No schema change, no CloudKit deploy. Older builds show the rows as not choosable.
-- Settings → Summaries (both apps): "Suggest a space", then a "Claude" heading with `ClaudeSettingsBlock` (API key row: Add/Change/Remove; Model for tags and spaces; footnotes) and `ClaudeKeySheet` (SecureField, checked against `GET /v1/models` before saving).
+- Settings (both apps): "Suggest a space" is on Summaries; since 2026-12-18 the key is the "Anthropic (Claude)" row of Settings → Models → Providers (`ProvidersCard`: Add/Change/Remove) and "Model for tags and spaces" is `SmallJobsCard` on Models (`model-providers-ui.md` "Models and Summaries"); `ClaudeKeySheet` (SecureField, checked against `GET /v1/models` before saving) is unchanged.
 - Fakes: `FakeHostedModelSource` (no network; `TRANSCRIBE_CLAUDE_KEY` gives a key in DEBUG fake/UI-test runs; a key ending "bad" is refused, "offline" cannot be checked). `ScriptedTextGenerator` answers a space request like a tag request.
 
 ## Tests

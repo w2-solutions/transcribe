@@ -10,8 +10,6 @@ extension AX.Home {
     enum More {
         static let importAudio = "home.more.import"
         static let alwaysOn = "home.more.alwaysOn"
-        static let manageSpaces = "home.more.manageSpaces"
-        static let manageTags = "home.more.manageTags"
         /// Show ▸ `everything`, `mine`, `shared` (`WhoseFilter.slug`).
         static func whose(_ slug: String) -> String { "home.more.whose.\(slug)" }
     }

@@ -27,17 +27,22 @@ public struct TagSymbol: Sendable, Equatable {
         self.name = name; self.tint = tint
     }
 
-    /// The symbol `emoji` draws as, or nil for an emoji the table does not list (it then draws as itself). Variation
+    /// The symbol `emoji` draws as, or nil for an emoji the table does not list (Symbols then draws `fallback`). Variation
     /// selectors are ignored, so "❤" and "❤️" both find the heart.
     public static func symbol(for emoji: String) -> TagSymbol? {
         index[key(emoji)]
     }
 
-    /// What a tag drawn with `emoji` shows under `style`: its symbol, or nil when it draws the emoji (the emoji
-    /// style, or an emoji the table does not list).
+    /// What a tag drawn with `emoji` shows under `style`: its symbol, or nil when it draws the emoji (the emoji style,
+    /// or no emoji at all). In Symbols an emoji the table does not list draws `fallback`, so a tag never shows as a
+    /// colour emoji beside grey symbols (Liam, 2026-12-18: "only show the tag look they want").
     public static func drawn(_ emoji: String, style: TagIconStyle) -> TagSymbol? {
-        style == .symbols ? symbol(for: emoji) : nil
+        guard style == .symbols, !emoji.isEmpty else { return nil }
+        return symbol(for: emoji) ?? fallback
     }
+
+    /// What Symbols draws for an emoji the table does not list: a plain tag.
+    public static let fallback = TagSymbol("tag")
 
     /// Every emoji with its symbol: the emoji picker's 88 suggestions in its own order (`TagName.suggestions`), then
     /// the 7 automatic fallbacks it does not list (`TagName.fallbacks`). The mapping Liam saw on 2026-12-11; where a

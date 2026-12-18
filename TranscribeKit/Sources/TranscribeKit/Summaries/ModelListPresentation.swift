@@ -97,7 +97,29 @@ public struct ModelListPresentation: Sendable, Equatable {
     /// What a Claude row sends and who pays, while a Claude row is listed.
     public var claudeNote: String?
 
-    /// Settings → Summaries → Claude API key.
+    /// Settings → Models → Providers (2026-12-18): one row per place models come from, top to bottom Apple
+    /// Intelligence, Anthropic (Claude) where this build has it, and on the Mac the model servers on this Mac.
+    public var providers: [Provider] = []
+
+    public enum ProviderKind: String, Sendable, Equatable {
+        case apple, anthropic, servers
+    }
+
+    public struct Provider: Sendable, Equatable, Identifiable {
+        public var kind: ProviderKind
+        public var title: String
+        /// "Ready", "Added · …7Qx · 2 models in your list", "Key not accepted", "3 models in your list".
+        public var status: String
+        /// Drawn amber: a refused key, or no credit left.
+        public var isProblem: Bool
+        public var id: String { kind.rawValue }
+
+        public init(kind: ProviderKind, title: String, status: String, isProblem: Bool = false) {
+            self.kind = kind; self.title = title; self.status = status; self.isProblem = isProblem
+        }
+    }
+
+    /// Settings → Models → Claude API key.
     public struct ClaudeKeyRow: Sendable, Equatable {
         public var state: HostedKeyState
         /// "Added · …a1B2", "Not added", "Key not accepted".
@@ -274,6 +296,45 @@ public struct ModelListPresentation: Sendable, Equatable {
                                           hasKey: state != .none)
         }
         if visible.contains(where: { ClaudeModels.isClaude($0.ref.key) }) { made.claudeNote = SummaryCopy.claudeNote }
+        made.providers = makeProviders(i, rows: rows, keyRow: made.claudeKey)
+        return made
+    }
+
+    /// The providers card (`model-providers-ui.md` "Models and Summaries"). Apple: this device's Apple row's status,
+    /// "Not available on this iPhone" where Apple's model can't run, else "Not in your list". Anthropic (only where
+    /// this build has Claude): the key's status, with how many Claude models the list holds once a key is added.
+    /// Servers (Mac only): how many of this Mac's server models the list holds, else "None found yet".
+    static func makeProviders(_ i: Inputs, rows: [Row], keyRow: ClaudeKeyRow?) -> [Provider] {
+        var made: [Provider] = []
+        let apple: String
+        if let row = rows.first(where: { $0.ref.key == .apple && $0.isThisDevice }) {
+            apple = row.status
+        } else if i.appleIneligible {
+            apple = SummaryCopy.providerAppleUnavailable(i.platform.noun)
+        } else {
+            apple = SummaryCopy.providerNotListed
+        }
+        made.append(Provider(kind: .apple, title: SummaryCopy.providerApple, status: apple))
+        if let keyRow {
+            let claudeModels = Set(rows.compactMap { row -> String? in
+                guard ClaudeModels.isClaude(row.ref.key), case .hosted(_, let model) = row.ref.key else { return nil }
+                return model
+            })
+            var status = keyRow.status
+            if keyRow.hasKey, !claudeModels.isEmpty {
+                status += " · " + SummaryCopy.providerInList(claudeModels.count)
+            }
+            made.append(Provider(kind: .anthropic, title: SummaryCopy.providerAnthropic, status: status,
+                                 isProblem: keyRow.state == .rejected || keyRow.state == .outOfCredit))
+        }
+        if i.platform == .mac {
+            let own = rows.filter { row in
+                guard row.isThisDevice, case .local = row.ref.key else { return false }
+                return true
+            }.count
+            made.append(Provider(kind: .servers, title: SummaryCopy.providerServers,
+                                 status: own > 0 ? SummaryCopy.providerInList(own) : SummaryCopy.providerServersNone))
+        }
         return made
     }
 

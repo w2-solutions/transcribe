@@ -32,8 +32,8 @@ struct MacPeopleView: View {
 
     /// The header's search text ("Search People"); empty shows everything.
     private let searchText: String
-    /// What the home puts at the foot of the left column (the record control and the privacy footer).
-    private let bottom: AnyView?
+    /// The room the list and the pane share (`MacListDivider`).
+    private let available: CGFloat
 
     @State private var selected: MacPeopleItem?
     @State private var showAllUnnamed = false
@@ -42,16 +42,9 @@ struct MacPeopleView: View {
     @State private var errorText: String?
     @FocusState private var listFocused: Bool
 
-    /// The People section alone (no search text, nothing at the foot of the list).
-    init(searchText: String = "") {
+    init(searchText: String = "", available: CGFloat = 1048) {
         self.searchText = searchText
-        self.bottom = nil
-    }
-
-    /// The People section with the header's search text and the home's record control under the list.
-    init<Bottom: View>(searchText: String = "", @ViewBuilder bottom: () -> Bottom) {
-        self.searchText = searchText
-        self.bottom = AnyView(bottom())
+        self.available = available
     }
 
     /// The toast after a discard and what its Undo puts back.
@@ -91,7 +84,8 @@ struct MacPeopleView: View {
 
         HStack(spacing: 0) {
             leftColumn(content, inputs: inputs, rows: rows)
-                .frame(width: MacPeopleMetrics.columnWidth)
+                .frame(width: MacListDivider.width(env: env, available: available))
+            MacListDivider(available: available)
             detailPane(inputs: inputs)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
@@ -147,11 +141,8 @@ struct MacPeopleView: View {
 
     private func leftColumn(_ content: PeopleListModel.Content, inputs: Inputs, rows: [MacPeopleItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            SpaceSwitcherView()
-                .padding(.leading, 16)
-                .padding(.trailing, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 8)
+            MacHomeHeader()
+            MacSpaceHeader()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
@@ -178,28 +169,15 @@ struct MacPeopleView: View {
         }
     }
 
-    /// The Discard toast over the home's record control, on a fade into the ground (the board's foot).
+    /// The Discard toast at the foot of the list.
     @ViewBuilder private var foot: some View {
-        if toast != nil || bottom != nil {
-            VStack(spacing: 8) {
-                if let toast {
-                    MacDiscardToast(text: toast.text) { undo() }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                if let bottom { bottom }
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 16)
-            .padding(.top, bottom == nil ? 8 : 40)
-            .padding(.bottom, 10)
-            .background {
-                if bottom != nil {
-                    LinearGradient(stops: [.init(color: DS.Colour.ground.opacity(0), location: 0),
-                                           .init(color: DS.Colour.ground, location: 0.34)],
-                                   startPoint: .top, endPoint: .bottom)
-                        .allowsHitTesting(false)
-                }
-            }
+        if let toast {
+            MacDiscardToast(text: toast.text) { undo() }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
         }
     }
 

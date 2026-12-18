@@ -155,6 +155,11 @@ extension LibraryStore {
             if r.spaceID != space { r.spaceID = space }
             let byHand = v["spaceSetByHand"]?.boolValue
             if r.spaceSetByHand != byHand { r.spaceSetByHand = byHand }
+        case (.recording(let r), G.sections):
+            // V13 (`tag-sections.md`). Missing is unknown, never a clear (a record a build before V13 wrote has none);
+            // the bytes are stored as received, so they project back to the server's hash.
+            guard let data = v["sections"]?.bytesValue else { break }
+            if r.sectionsData != data { r.sectionsData = data }
         case (.recording(let r), G.result):
             r.duration = v["duration"]?.doubleValue ?? 0
             r.noSpeech = v["noSpeech"]?.boolValue ?? false
@@ -325,6 +330,10 @@ extension LibraryStore {
         case (.folder(let f), G.spaceRules):
             guard let rules = v["spaceRules"]?.bytesValue else { break }
             if f.spaceRulesData != rules { f.spaceRulesData = rules }
+        case (.folder(let f), G.description):
+            // V13 (`tag-sections.md`). As the space groups: missing is unknown, a value is stored as it came.
+            guard let data = v["description"]?.bytesValue else { break }
+            if f.descriptionData != data { f.descriptionData = data }
 
         default:
             break   // a group this build does not know (never sent by a build with the same `sv`)

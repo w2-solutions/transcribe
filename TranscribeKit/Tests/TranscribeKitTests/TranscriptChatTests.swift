@@ -912,7 +912,7 @@ import TranscribeCore
         }
         #expect(chat.row == nil && !chat.rowRemoved)
         #expect(SummaryCopy(platform: .iPhone).chatUnavailable(reason, onlyApple: ranking.ownRowsAreOnlyApple)
-                == "Chat needs a model that’s ready on this iPhone. Check Settings → Summaries.")
+                == "Chat needs a model that’s ready on this iPhone. Check Settings → Models.")
     }
 
     /// An empty chat picks again (D18) when its row stops being ready while another is, or is removed; with nothing

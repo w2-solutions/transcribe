@@ -24,6 +24,15 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let willUpdate = "Will update"
     public static let keyPoints = "Key points"
     public static let decisions = "Decisions"
+    /// The heading over tasks no one owns, after the people's.
+    public static let unassigned = "Unassigned"
+    #if os(macOS)
+    public static let collapseAll = "Collapse All"
+    public static let expandAll = "Expand All"
+    #else
+    public static let collapseAll = "Collapse all"
+    public static let expandAll = "Expand all"
+    #endif
     public static let actionItems = "Action items"
     /// After an action item's text, in secondary: " — Karan".
     public static func owner(_ name: String) -> String { " — \(name)" }
@@ -159,6 +168,11 @@ public struct SummaryCopy: Sendable, Equatable {
     /// The Mac toolbar item and its help.
     public static let chatToolbar = "Chat"
     public static let chatToolbarHelp = "Chat about this recording (⌘J)"
+    /// The pane header's Chat while the side panel is open.
+    public static let chatToolbarHideHelp = "Hide chat (⌘J)"
+    /// The Mac side panel's × (2026-12-18).
+    public static let closeChat = "Close Chat"
+    public static let closeChatHelp = "Close chat (Esc)"
     /// The Mac's View menu.
     public static let showChat = "Show Chat"
     public static let hideChat = "Hide Chat"
@@ -179,7 +193,7 @@ public struct SummaryCopy: Sendable, Equatable {
 
     // MARK: Claude (`claude-summaries.md`)
 
-    public static let claudeKeyRejected = "Anthropic didn’t accept your Claude API key. Change it in Settings → Summaries."
+    public static let claudeKeyRejected = "Anthropic didn’t accept your Claude API key. Change it in Settings → Models."
     public static let claudeOutOfCredit =
         "Your Claude API credit has run out. Summaries with Claude start again when it comes back."
     /// A Claude row's status.
@@ -270,7 +284,7 @@ public struct SummaryCopy: Sendable, Equatable {
 
     /// Chat with no model ready here, while this device's list holds a model other than Apple's (`model-providers.md`
     /// §8 "Wording elsewhere").
-    public var chatNeedsModel: String { "Chat needs a model that’s ready on this \(noun). Check Settings → Summaries." }
+    public var chatNeedsModel: String { "Chat needs a model that’s ready on this \(noun). Check Settings → Models." }
 
     /// Why chat cannot run here (the panel shows it instead of the input bar). `onlyApple`: this device's rows in the
     /// list are Apple’s model alone, so Apple Intelligence's own reasons are the ones to give; otherwise any reason
@@ -308,6 +322,29 @@ public struct SummaryCopy: Sendable, Equatable {
         + "that fit it, if it has no tags yet. It sees only the summary and your tag names."
     /// The iPhone root's row that opens the model list, and the Mac's header above it.
     public static let modelsRow = "Models"
+
+    // MARK: Settings → Models (2026-12-18, Liam: model selection apart from summaries; `model-providers-ui.md`)
+
+    /// The page (iPhone) and pane (Mac) that hold the providers, the order, the wait and the model for tags and spaces.
+    public static let modelsTitle = "Models"
+    public static let providersHeader = "Providers"
+    /// The ranked list's heading on Models ("All your devices" at its right).
+    public static let orderHeader = "Order"
+    public static let providerApple = "Apple Intelligence"
+    public static let providerAnthropic = "Anthropic (Claude)"
+    public static let providerServers = "Model servers on this Mac"
+    public static let providerNotListed = "Not in your list"
+    public static func providerAppleUnavailable(_ noun: String) -> String { "Not available on this \(noun)" }
+    /// A provider's count of rows in the list: "1 model in your list", "3 models in your list".
+    public static func providerInList(_ n: Int) -> String { n == 1 ? "1 model in your list" : "\(n) models in your list" }
+    public static let providerServersNone = "None found yet"
+    /// Under the providers: who runs what (the one hosted provider is Anthropic; `claude-summaries.md`).
+    public static let providersFootnote = "Apple’s model and model servers run on your own devices. Claude models run "
+        + "at Anthropic with your own API key."
+    /// Settings → Models: the heading over "Model for tags and spaces".
+    public static let smallJobsHeader = "Tags and spaces"
+    /// Settings → Summaries: the row that names the model summaries use now and opens Models.
+    public static let summariesUses = "Uses"
     /// The iPhone root's Models row with no row ready anywhere.
     public static let noModelReady = "No model ready"
     public static let localReady = "Ready"
@@ -482,7 +519,7 @@ public struct SummaryCopy: Sendable, Equatable {
     }
 
     /// The footnote while the list holds any model other than Apple's.
-    public static let listFootnote = "Summaries and titles are made on your own devices by the models in this list. A model server on your Mac gets the transcript text there. With Sync with iCloud on, summaries sync to your other devices. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript."
+    public static let listFootnote = "Summaries and titles are made by the first ready model in Settings → Models. A model server on your Mac gets the transcript text there. With Sync with iCloud on, summaries sync to your other devices. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript."
 
     // MARK: Copy summary
 

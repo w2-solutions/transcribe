@@ -30,7 +30,7 @@ public enum SettingsPagesModel {
         case .general: "General"
         case .about: "About"
         case .troubleshooting: "Troubleshooting"
-        case .models: SummaryCopy.modelsRow
+        case .models: SummaryCopy.modelsTitle
         case .summaryInstructions: SummaryCopy.instructionsTitle
         case .shortcuts, .claude, .updates: nil
         }
@@ -51,6 +51,7 @@ public enum SettingsPagesModel {
         case .claude: "sparkle"
         case .alwaysOn: "ear"
         case .recording: "mic"
+        case .models: "cpu"
         case .summaries: "text.alignleft"
         case .general: "slider.horizontal.3"
         case .about: "info.circle"

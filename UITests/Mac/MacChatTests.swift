@@ -79,6 +79,28 @@ final class MacChatTests: FlowTestCase {
         app.waitFor(AX.Chat.send)
     }
 
+    /// The panel closes from itself (2026-12-18): its × closes it; opened again, the field has the focus, so typing
+    /// goes straight in; Esc with text in the field leaves the panel open, and Esc with the field empty closes it.
+    @MainActor func testThePanelClosesFromItsOwnCloseButtonAndEsc() {
+        let app = launch(route: "transcript:2")
+        app.waitFor(AX.Transcript.chatToggle).click()
+        app.waitFor(AX.Chat.panel)
+        app.waitFor(AX.Chat.close).click()
+        app.waitForGone(AX.Chat.panel)
+
+        app.shortcut("j")
+        let field = app.waitFor(AX.Chat.field, timeout: 15)
+        Wait.until(field, "hasKeyboardFocus == true")
+        app.typeText("Who")
+        Wait.value(field, equals: "Who")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(app.element(AX.Chat.panel).exists, "Esc with a question typed keeps the panel")
+        field.typeKey("a", modifierFlags: .command)
+        field.typeKey(.delete, modifierFlags: [])
+        app.typeKey(.escape, modifierFlags: [])
+        app.waitForGone(AX.Chat.panel)
+    }
+
     /// The inspector stays open when another recording is chosen (a click on its timeline row), and that recording's
     /// chat starts empty.
     @MainActor func testTheInspectorStaysOpenAcrossRecordingsWithANewChat() {
@@ -112,7 +134,7 @@ final class MacChatTests: FlowTestCase {
                          extraEnvironment: ["TRANSCRIBE_LOCAL_SERVERS": "ollama:qwen3:14b=notRunning"])
         app.waitFor(AX.Transcript.chatToggle).click()
         Wait.label(app.waitFor(AX.Chat.unavailable),
-                   equals: "Chat needs a model that’s ready on this Mac. Check Settings → Summaries.")
+                   equals: "Chat needs a model that’s ready on this Mac. Check Settings → Models.")
         XCTAssertFalse(app.element(AX.Chat.field).exists, "No input bar")
         app.waitFor(AX.Chat.openSettings).click()
         app.waitFor(AX.Summaries.models)

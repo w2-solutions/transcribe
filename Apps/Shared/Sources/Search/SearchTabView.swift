@@ -122,7 +122,7 @@ struct SearchTabView: View {
                 query.add(.library(.date(.custom(from: from, to: to))))
             }
         }
-        .sheet(isPresented: $isShowingManageTags) { TagPicker(mode: .manage) }
+        .sheet(isPresented: $isShowingManageTags) { ManageTagsView() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Search.tab)
     }
@@ -197,6 +197,10 @@ struct SearchTabView: View {
                KeywordExcerptCache.shared.findWillMatch(recording, keyword: keyword,
                                                         hideFillers: env.settings.removeFillers) {
                 TranscriptCommands.openWithFind(recordingID: recording.id, text: keyword)
+            }
+            // V13: found by a section's tag: open at that section.
+            if let start = recording.openingSectionStart(forTags: query.library.selectedTagIDs) {
+                TranscriptCommands.openAtSection(recordingID: recording.id, start: start)
             }
             router.showTranscript(recording.id)
         } else if let copy = result.shared {

@@ -5,21 +5,22 @@ import TranscribeDesign
 import TranscribeKit
 
 /// Manage Spaces (redesign of 2026-12-16; board Spaces-Manage; `spaces.md` "Manage spaces"): the spaces in order (drag
-/// a row's handle onto another row, or Move Up / Move Down from the row's menu or VoiceOver's actions), New Space…, and
-/// "No space" with its count. Reached through `Route.manageSpaces` on the iPhone (pushed); on the Mac it is shown in
+/// a row's handle onto another row, or Move Up / Move Down from the row's menu or VoiceOver's actions), New Space…,
+/// "No space" with its count (it selects No space in Recordings' switcher), and Sort Into Spaces…. Reached through `Route.manageSpaces` on the iPhone (pushed); on the Mac it is shown in
 /// `ManageSpacesSheet` (480 wide, with Done). The rows, counts and new orders come from `ManageSpacesModel`.
 struct ManageSpacesView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @Environment(\.spacesInSheetStack) private var inSheet
+    @Environment(\.closeSpacesSheet) private var closeSheet
     @Query private var folders: [Folder]
     @Query private var recordings: [Recording]
     @Query private var profiles: [VoiceProfile]
 
     /// A space's page opened inside the Mac sheet's own stack (the iPhone pushes `Route.space` instead).
     @State private var openSpace: UUID?
-    @State private var showsNoSpace = false
     @State private var showsNew = false
+    @State private var showsSort = false
     /// The row a dragged handle is over (drawn with the accent fill).
     @State private var dropTarget: UUID?
     @State private var errorMessage: String?
@@ -56,7 +57,14 @@ struct ManageSpacesView: View {
             ListCard {
                 SpacesValueRow(title: SpacesCopy.noSpace, value: ManageSpacesModel.noSpaceLine(counts.noSpace),
                                id: AX.Spaces.manageNoSpace) {
-                    showsNoSpace = true
+                    showNoSpace()
+                }
+                // Sort Into Spaces (2026-12-18): files what is in no space, once the spaces are as the user wants.
+                if !rows.isEmpty, counts.noSpace > 0 || hasPeopleInNoSpace {
+                    SpacesActionRow(title: SpaceSortCopy.manageButton, systemImage: "wand.and.stars",
+                                    id: AX.Spaces.manageSort) {
+                        showsSort = true
+                    }
                 }
             }
             ListFootnote(SpacesCopy.manageNote)
@@ -66,11 +74,11 @@ struct ManageSpacesView: View {
         .navigationDestination(item: $openSpace) { id in
             SpaceDetailView(spaceID: id)
         }
-        .navigationDestination(isPresented: $showsNoSpace) {
-            NoSpaceView()
-        }
         .sheet(isPresented: $showsNew) {
             NewSpaceSheet { _ in showsNew = false }
+        }
+        .sheet(isPresented: $showsSort) {
+            SortIntoSpacesView()
         }
         .alert(SpacesCopy.couldntSave, isPresented: Binding(get: { errorMessage != nil },
                                                             set: { if !$0 { errorMessage = nil } })) {
@@ -166,6 +174,23 @@ struct ManageSpacesView: View {
     }
 
     // MARK: Actions
+
+    /// Saved people (not "You") in no space: Sort Into Spaces can suggest spaces for them.
+    private var hasPeopleInNoSpace: Bool {
+        let ids = Set(spaces.map(\.id))
+        return profiles.contains { p in !p.isMe && p.tagIDSet.isDisjoint(with: ids) }
+    }
+
+    /// "No space": Recordings shows the recordings in no space (the switcher's No space), where they can be dragged or
+    /// moved into a space. The Mac sheet closes; the iPhone goes back to Recordings.
+    private func showNoSpace() {
+        env.settings.spaceSelection = .noSpace
+        if inSheet, let closeSheet {
+            closeSheet()
+        } else {
+            router.path = []
+        }
+    }
 
     private func open(_ id: UUID) {
         if inSheet {

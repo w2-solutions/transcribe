@@ -23,7 +23,7 @@ struct TranscriptView: View {
     /// The Mac's chat inspector, open across recordings (`MacSelection.chatOpen`); nil on the iPhone, whose sheet is
     /// this view's own (`showsChat`).
     @Environment(\.transcriptChatPresented) private var macChatPresented
-    /// The Mac's "Open Settings" under a chat whose model is not set up: Settings at its Summaries tab.
+    /// The Mac's "Open Settings" under a chat whose model is not set up: Settings at its Models pane.
     @Environment(\.transcriptOpenSummariesSettings) private var openSummariesSettings
     @Query private var matches: [Recording]
     @Query private var profiles: [VoiceProfile]
@@ -65,6 +65,10 @@ struct TranscriptView: View {
     @State private var scroll = ScrollBookkeeping()
     @State private var flashTurn: Int?
     @State private var flashCount = 0
+    /// V13: the section being named (after Start Section Here, or Rename…), and a section to scroll to once the turns
+    /// are on screen (a result found by a section's tag).
+    @State private var renamingSection: SectionRename?
+    @State private var sectionJump: Double?
     @State private var slotPulse = 0
     // Chat (`summaries-ui.md` "Decisions: chat UI"): made when the panel first opens, kept while this view lives (the
     // iPhone's sheet can close and open again), never saved.
@@ -108,6 +112,7 @@ struct TranscriptView: View {
         .onAppear {
             TranscriptCommands.transcriptAppeared(recordingID)
             // Opened from a Library search with a keyword on: Find shows it at its first match (round 3).
+            if let start = TranscriptCommands.takePendingSection(recordingID) { sectionJump = start }
             if let text = TranscriptCommands.takePendingFind(recordingID) {
                 Task { @MainActor in
                     await Task.yield()
@@ -137,6 +142,18 @@ struct TranscriptView: View {
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.exportRequest)) { note in
             guard (note.object as? UUID) == recordingID, let recording = matches.first else { return }
             startExport(recording)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.sectionRequest)) { note in
+            guard note.object as? UUID == recordingID, let start = note.userInfo?["start"] as? Double else { return }
+            sectionJump = start
+        }
+        .alert(SectionCopy.renameTitle, isPresented: Binding(get: { renamingSection != nil },
+                                                             set: { if !$0 { renamingSection = nil } })) {
+            TextField(SectionCopy.nameField, text: Binding(get: { renamingSection?.text ?? "" },
+                                                          set: { renamingSection?.text = $0 }))
+                .accessibilityIdentifier(AX.Transcript.Section.renameField)
+            Button("Cancel", role: .cancel) { renamingSection = nil }
+            Button("Save") { commitSectionRename() }
         }
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.findRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
@@ -212,7 +229,9 @@ struct TranscriptView: View {
         }
         #if os(macOS)
         // The Mac pane's header row (new home): Chat, Share ▾, Copy and ⋯, in place of the window toolbar's items.
-        .safeAreaBar(edge: .top) {
+        // In a stack, not a safe-area bar: with a transcript too short to scroll the bar was placed in the window's title
+        // bar, above the pane, where nothing of it showed.
+        .macTopRow {
             macPaneHeader(recording, state, audio: audio, processing: isProcessingLayout)
         }
         #endif
@@ -314,9 +333,11 @@ struct TranscriptView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
-                    // The title block is in the content (the bar no longer shows it).
+                    // The title block is in the content (the bar no longer shows it); the Mac pins it above.
+                    #if os(iOS)
                     headline(recording)
                     tagsLine(recording)
+                    #endif
                     HStack {
                         StatusPill("Speakers pending")
                             .accessibilityIdentifier(AX.Transcript.speakersPendingPill)
@@ -372,6 +393,12 @@ struct TranscriptView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        #if os(macOS)
+        .pinnedTranscriptHeader {
+            headline(recording)
+            tagsLine(recording)
+        }
+        #endif
         .screenBackground()
     }
 
@@ -422,9 +449,12 @@ struct TranscriptView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header(recording, state, hasAudio: audio.canPlay)
                 if !state.turns.isEmpty {
+                    let sections = recording.sections
                     TranscriptTurnList(state: state, removeFillers: removeFillers, audioURL: url, canPlay: canPlay,
                                        hits: hits, currentHit: current, playingTurn: playingTurn,
                                        flashTurn: flashTurn, actions: turnActions(recording, state, audio: audio),
+                                       sections: sections, sectionActions: sectionActions(state),
+                                       sectionTags: sectionTagOptions,
                                        onPlayingTurnHeight: { scroll.playingTurnHeight = $0 })
                         .padding(.top, 18)
                 }
@@ -450,7 +480,10 @@ struct TranscriptView: View {
         .onScrollGeometryChange(for: Bool.self) {
             $0.contentOffset.y + $0.contentInsets.top < 60
         } action: { _, onScreen in
+            #if os(iOS)
+            // On the Mac the header never scrolls away.
             scroll.headerOnScreen = onScreen
+            #endif
             // iPhone (new home): the bar shows the title once the in-content title has scrolled under it.
             if headlineHidden == onScreen { headlineHidden = !onScreen }
         }
@@ -463,6 +496,14 @@ struct TranscriptView: View {
             stepPlayFilter(turn, state)
         }
         .onChange(of: playsHere) { _, playing in apply(playing ? .playbackStarted : .playbackPaused, state) }
+        .onChange(of: sectionJump, initial: true) { _, start in
+            guard let start, !state.turns.isEmpty else { return }
+            sectionJump = nil
+            Task { @MainActor in
+                await Task.yield()
+                jumpToSection(start, state)
+            }
+        }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in apply(.voiceOver(on), state) }
         .onChange(of: current) { _, hit in
             guard let hit, state.turns.indices.contains(hit.turnIndex) else { return }
@@ -494,6 +535,9 @@ struct TranscriptView: View {
                                     focusOnAppear: findTakesFocus)
             }
         }
+        #if os(macOS)
+        .pinnedTranscriptHeader { pinnedLines(recording, state) }
+        #endif
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 8) {
                 // Play Karan's turns (new home's chip menu): what is playing, and × to play everyone again.
@@ -548,7 +592,7 @@ struct TranscriptView: View {
     #if os(macOS)
     /// The Mac pane's header row in the new home (`transcript-redesign.md` "Mac transcript pane"): at the right "Chat"
     /// (a toggle, pressed while the panel is open; ⌘J still works), "Share ▾" (Share With…, Share…, Export…), Copy and
-    /// ⋯. The title and subtitle are the content's own `TranscriptHeadline`, which scrolls; this row stays.
+    /// ⋯. The title and subtitle are the content's own `TranscriptHeadline`, pinned under this row.
     private func macPaneHeader(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                                processing: Bool) -> some View {
         let share = shareExport(recording, processing: processing)
@@ -557,14 +601,21 @@ struct TranscriptView: View {
         return HStack(spacing: 8) {
             Spacer(minLength: 0)
             if offersChat(state, processing: processing) {
-                Button {
+                // An on/off toggle for the side panel, like Mail's and Xcode's: filled in the accent while the panel
+                // is open, plain while it is closed, with the panel's own symbol (2026-12-18).
+                let toggle = Button {
                     toggleChat(recording, state)
                 } label: {
-                    Label(SummaryCopy.chatToolbar, systemImage: "bubble.left.and.text.bubble.right")
+                    Label(SummaryCopy.chatToolbar, systemImage: "sidebar.trailing")
                 }
-                .buttonStyle(.bordered)
-                .tint(chatOpen ? DS.Colour.accent : DS.Colour.ink)
-                .help(SummaryCopy.chatToolbarHelp)
+                Group {
+                    if chatOpen {
+                        toggle.buttonStyle(.borderedProminent).tint(DS.Colour.accent)
+                    } else {
+                        toggle.buttonStyle(.bordered).tint(DS.Colour.ink)
+                    }
+                }
+                .help(chatOpen ? SummaryCopy.chatToolbarHideHelp : SummaryCopy.chatToolbarHelp)
                 .accessibilityLabel(SummaryCopy.chatToolbar)
                 .accessibilityValue(chatOpen ? "On" : "Off")
                 .accessibilityAddTraits(chatOpen ? .isSelected : [])
@@ -665,19 +716,51 @@ struct TranscriptView: View {
     /// "Yesterday · 4:10 pm · 42 min · Work" (the space opens the space control), the people chips with their menus,
     /// the tags line, then the ask row, "Shared with", the summary, the failed and no-speech cards. The classic header
     /// (the speakers line) went with the old roots at the swap (2026-12-16).
+    ///
+    /// On the Mac the title, people and tags (`pinnedLines`) stay above the scrolling part; the rest scrolls
+    /// (2026-12-18, Liam: "keep the heading and meta data frozen (not the summary)").
     @ViewBuilder
     private func header(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            headline(recording)
-            let chips = TranscriptChips.chips(speakers: state.speakers, turnKeys: state.turns.map(\.effectiveSpeakerKey))
-            if state.phase == .ready, !chips.isEmpty {
-                TranscriptPeopleChips(chips: chips) { chip, action in
-                    chipAction(chip, action, recording: recording, state: state)
-                }
-                .equatable()
-            }
-            tagsLine(recording)
+            #if os(iOS)
+            pinnedLines(recording, state)
+            #endif
             headerTail(recording, state, hasAudio: hasAudio)
+        }
+    }
+
+    /// The title block, the people chips and the tags line.
+    @ViewBuilder
+    private func pinnedLines(_ recording: Recording, _ state: TranscriptViewState) -> some View {
+        headline(recording)
+        let chips = TranscriptChips.chips(speakers: state.speakers, turnKeys: state.turns.map(\.effectiveSpeakerKey))
+        if state.phase == .ready, !chips.isEmpty {
+            TranscriptPeopleChips(chips: chips) { chip, action in
+                chipAction(chip, action, recording: recording, state: state)
+            }
+            .equatable()
+        }
+        // Find Sections and the jump list are with the tags (2026-12-18, Liam), so they stay in reach while reading.
+        #if os(macOS)
+        HStack(alignment: .center, spacing: 12) {
+            tagsLine(recording)
+            sectionsMenu(recording, state)
+            Spacer(minLength: 0)
+        }
+        #else
+        tagsLine(recording)
+        sectionsMenu(recording, state)
+        #endif
+    }
+
+    @ViewBuilder
+    private func sectionsMenu(_ recording: Recording, _ state: TranscriptViewState) -> some View {
+        let sections = recording.sections
+        let finds = env.summaries != nil && recording.duration >= RecordingSections.minAIRecordingSeconds
+        if !state.turns.isEmpty, finds || !sections.sections.isEmpty {
+            SectionsJumpMenu(sections: sections, jump: { jumpToSection($0.start, state) },
+                             findSections: finds ? { findSections() } : nil,
+                             finding: env.summaries?.findingSections == recordingID)
         }
     }
 
@@ -963,7 +1046,67 @@ struct TranscriptView: View {
             copyText: { i in
                 Pasteboard.copy(state.displayText(i, removeFillers: env.settings.removeFillers))
                 showToast("Copied", announce: true)
+            },
+            startSection: { i in
+                guard state.turns.indices.contains(i) else { return }
+                let start = (state.turns[i].range.start * 10).rounded(.down) / 10
+                do {
+                    let id = try env.store.addSection(recordingID: recordingID, start: start, title: "")
+                    renamingSection = SectionRename(id: id, text: "")
+                } catch {
+                    errorMessage = SectionCopy.failed
+                }
             })
+    }
+
+    // MARK: Sections (V13, `tag-sections.md`)
+
+    /// Ordinary tags for a section's Tags menu, in display order.
+    private var sectionTagOptions: [TagOption] {
+        allTags.filter { !$0.isSpace }.map { TagOption($0, count: 0, isApplied: false) }.sorted(by: TagOption.displayOrder)
+    }
+
+    private func sectionActions(_ state: TranscriptViewState) -> SectionActions {
+        SectionActions(
+            tags: sectionTagOptions,
+            rename: { s in renamingSection = SectionRename(id: s.id, text: s.title) },
+            toggleTag: { s, tag in
+                var ids = s.tagIDs
+                if let i = ids.firstIndex(of: tag) { ids.remove(at: i) } else { ids.append(tag) }
+                guard ids.count <= RecordingSections.maxTags else { showToast(SectionCopy.tagLimit, announce: true); return }
+                do { try env.store.updateSection(recordingID: recordingID, sectionID: s.id, title: nil, tagIDs: ids) } catch {
+                    errorMessage = SectionCopy.failed
+                }
+            },
+            remove: { s in
+                do { try env.store.removeSection(recordingID: recordingID, sectionID: s.id) } catch {
+                    errorMessage = SectionCopy.failed
+                }
+            },
+            jump: { s in jumpToSection(s.start, state) })
+    }
+
+    private func jumpToSection(_ start: Double, _ state: TranscriptViewState) {
+        guard let i = SpeakerTimeline.turnIndex(at: start + TranscriptSections.tolerance, in: state.turns) else { return }
+        scrollToTurn(i, state)
+    }
+
+    private func commitSectionRename() {
+        guard let r = renamingSection else { return }
+        renamingSection = nil
+        do { try env.store.updateSection(recordingID: recordingID, sectionID: r.id, title: r.text, tagIDs: nil) } catch {
+            errorMessage = SectionCopy.failed
+        }
+    }
+
+    /// Find Sections: the AI splits the transcript (`SummaryJobs.findSectionsNow`).
+    private func findSections() {
+        guard let jobs = env.summaries else { return }
+        let id = recordingID
+        Task { @MainActor in
+            let outcome = await jobs.findSectionsNow(id)
+            if let text = SectionCopy.outcome(outcome) { showToast(text, announce: true) }
+        }
     }
 
     /// Tap a turn: play from its start, or pause when it is the turn playing now. Without the audio here the bottom
@@ -1331,12 +1474,40 @@ struct TranscriptView: View {
 
 
 extension View {
-    /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.
+    /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred. On the Mac it fills the pane,
+    /// whose width the user sets with the divider (2026-12-18, Liam: "we dont want waste of space").
     func readingColumn() -> some View {
-        frame(maxWidth: 680, alignment: .leading)
+        #if os(macOS)
+        let most = CGFloat.infinity
+        #else
+        let most: CGFloat = 680
+        #endif
+        return frame(maxWidth: most, alignment: .leading)
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
     }
+
+    #if os(macOS)
+    /// Lines that stay above a transcript while it scrolls, on the pane's own ground with a hairline under them.
+    func pinnedTranscriptHeader<Lines: View>(@ViewBuilder _ lines: () -> Lines) -> some View {
+        macTopRow {
+            VStack(alignment: .leading, spacing: 12) { lines() }
+                .readingColumn()
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .overlay(alignment: .bottom) { Rectangle().fill(DS.Colour.divider).frame(height: 1) }
+        }
+    }
+
+    /// `row` fixed above this view, on the transcript's ground.
+    func macTopRow<Row: View>(@ViewBuilder _ row: () -> Row) -> some View {
+        VStack(spacing: 0) {
+            row()
+            self
+        }
+        .background(DS.Colour.ground)
+    }
+    #endif
 }
 
 /// Scroll state the follow logic reads but no view draws, kept out of `@State` values so a scroll never re-renders the
@@ -1397,7 +1568,7 @@ extension FocusedValues {
 }
 
 /// Where the chat panel shows (`summaries-ui.md` "Decisions: chat UI"): on the iPhone a sheet with medium and large
-/// detents that leaves the transcript usable up to medium; on the Mac a trailing inspector, open while
+/// detents that leaves the transcript usable up to medium; on the Mac a trailing column (`MacChatColumn`), open while
 /// `MacSelection.chatOpen` is and the transcript is ready (a recording still processing shows none). Both show on the
 /// ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when the user opens it, and
 /// on the Mac, arriving at a recording with the inspector open already, only once the selection has rested there a
@@ -1417,6 +1588,11 @@ struct ChatPresentation: ViewModifier {
     /// clears the chat.
     var newChat: (() -> Void)? = nil
 
+    /// Mac: counts the times the panel was opened while this transcript showed; the panel's field takes the focus on
+    /// each (none when the panel was already open on arrival).
+    @State private var focusRequest = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
     static let restDelay: Duration = .milliseconds(400)
 
@@ -1425,20 +1601,33 @@ struct ChatPresentation: ViewModifier {
         // A root that hands no `transcriptChatPresented` binding (the new home's, until it does) keeps the panel's
         // state here, per transcript.
         let shown = ready && (macPresented?.wrappedValue ?? showsChat)
-        content
-            .inspector(isPresented: Binding(get: { shown }, set: { value in
-                if let macPresented { macPresented.wrappedValue = value } else { showsChat = value }
-            })) {
-                Group {
+        let close = {
+            if let macPresented { macPresented.wrappedValue = false } else { showsChat = false }
+        }
+        // A plain column, not `.inspector`: that is an AppKit split view, which laid a transcript too short to scroll out
+        // under the window's title bar, hiding its Chat / Share / Copy row (2026-12-18).
+        HStack(spacing: 0) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if shown {
+                MacChatColumn {
                     if let chat {
                         ChatPanel(chat: chat, onOpenSettings: onOpenSettings, onNewChat: newChat,
-                                  answerText: citations.answerText, onPlayAt: citations.playAt)
+                                  answerText: citations.answerText, onPlayAt: citations.playAt,
+                                  onClose: close, focusRequest: focusRequest)
                     }
                 }
-                .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+                .transition(.move(edge: .trailing))
             }
-            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once.
-            .onChange(of: shown) { _, shown in if shown { ensureChat() } }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: shown)
+            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once, with the field focused.
+            .onChange(of: shown) { _, shown in
+                if shown {
+                    ensureChat()
+                    focusRequest += 1
+                }
+            }
             // Shown on arrival (the inspector stays open across recordings): after the selection rests. Choosing
             // another recording ends this view, which cancels the wait.
             .task {
@@ -1465,6 +1654,39 @@ struct ChatPresentation: ViewModifier {
     }
 }
 
+#if os(macOS)
+/// The chat's column at the right of a transcript, 280 to 420 wide; its leading edge drags, and the width is kept.
+private struct MacChatColumn<Panel: View>: View {
+    @ViewBuilder var panel: Panel
+    @AppStorage("mac.chatColumnWidth") private var width = 320.0
+    @State private var start: Double?
+
+    var body: some View {
+        ZStack { panel }
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
+            .background(DS.Colour.ground)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(DS.Colour.divider)
+                    .frame(width: 1)
+                    .frame(width: 10)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let from = start ?? width
+                            start = from
+                            width = min(max(from - value.translation.width, 280), 420)
+                        }
+                        .onEnded { _ in start = nil })
+                    .offset(x: -5)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+#endif
+
 /// What the chat panel needs for times in answers that play (O2): the recording's length (a time past it stays text),
 /// whether its audio can play here now, its audio file (the iPhone header's play/pause) and what a chosen time does.
 struct ChatCitationContext {
@@ -1485,6 +1707,8 @@ struct TurnActions {
     var changeSpeaker: ((Int) -> Void)?
     var copyTurn: (Int) -> Void
     var copyText: (Int) -> Void
+    /// V13: Start Section Here; nil where sections cannot be made (a shared transcript).
+    var startSection: ((Int) -> Void)?
 }
 
 /// One stable reference the rows call through, refreshed with the latest callbacks on every list render,
@@ -1512,6 +1736,10 @@ struct TranscriptTurnList: View {
     let actions: TurnActions
     /// False on a shared transcript: speaker names are plain text and there is no Change speaker.
     var speakerActions: Bool = true
+    /// V13 (`tag-sections.md`): the recording's sections, drawn above their first turns, and what their dividers can do.
+    var sections = RecordingSections()
+    var sectionActions: SectionActions?
+    var sectionTags: [TagOption] = []
     let onPlayingTurnHeight: (CGFloat) -> Void
     @State private var nowPlaying: TranscriptViewState.TextSpan?
     @State private var box = TurnActionsBox()
@@ -1520,11 +1748,19 @@ struct TranscriptTurnList: View {
         let _ = box.update(actions)
         let marked = state.markedTurnIndices
         let hitsByTurn = Dictionary(grouping: hits, by: \.turnIndex)
+        let sectionStarts = TranscriptSections.starts(sections, turnStarts: state.turns.map(\.range.start))
+        let sectionIndex = Dictionary(uniqueKeysWithValues: sections.sections.enumerated().map { ($1.id, $0) })
         LazyVStack(alignment: .leading, spacing: 24) {
             ForEach(Array(state.turns.enumerated()), id: \.element.id) { i, turn in
+                if let section = sectionStarts[i] {
+                    SectionDivider(section: section, index: sectionIndex[section.id] ?? 0, tags: sectionTags,
+                                   actions: sectionActions)
+                        .id(section.id)
+                }
                 let speaker = state.speaker(forTurn: i)
                 let showsSpeaker = speaker != nil
-                    && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey)
+                    && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey
+                        || sectionStarts[i] != nil)
                 TurnRow(content: TurnRowContent(
                             index: i,
                             speaker: speaker,
@@ -1638,4 +1874,10 @@ private final class ExportCache {
         }
         return value
     }
+}
+
+/// The section being named in the rename alert.
+struct SectionRename: Equatable {
+    var id: UUID
+    var text: String
 }

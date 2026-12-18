@@ -64,7 +64,7 @@ final class SettingsFlowTests: FlowTestCase {
         Wait.value(alwaysOn, equals: "Off")
         XCTAssertLessThan(icloud.frame.midY, alwaysOn.frame.midY, "The card comes before the rows")
         var above = alwaysOn
-        for (name, title) in [("recording", "Recording"), ("summaries", "Summaries"), ("general", "General"),
+        for (name, title) in [("recording", "Recording"), ("models", "Models"), ("summaries", "Summaries"), ("general", "General"),
                               ("about", "About")] {
             let row = app.scrollTo(AX.Settings.row(name))
             Wait.label(row, contains: title)
@@ -161,22 +161,24 @@ final class SettingsFlowTests: FlowTestCase {
 
     // MARK: Summaries
 
-    /// The root's Summaries row names the first ready model (this iPhone's Apple model); its page has the switch, on by
-    /// default, which switches (and the row then reads Off), the inline list with that model as its one row, Summary instructions
-    /// reading Default, and, while the list holds only Apple’s model, the footnote saying nothing is sent anywhere.
+    /// The root's Models row names the first ready model (this iPhone's Apple model) and the Summaries row reads On.
+    /// Summaries has the switch, on by default, which switches (and the row then reads Off), "Uses" naming that model
+    /// and opening Models (with the providers card and that model as the list's one row), Summary instructions reading
+    /// Default, and, while the list holds only Apple’s model, the footnote saying nothing is sent anywhere.
     @MainActor func testSummariesSwitchAndFootnote() {
         let app = launchSettings()
+        let models = app.scrollTo(AX.Settings.row("models"))
+        Wait.label(models, contains: "Models")
+        Wait.until(models, "value CONTAINS %@ AND value CONTAINS %@", "model", "on this iPhone")
         let row = app.scrollTo(AX.Settings.row("summaries"))
         Wait.label(row, contains: "Summaries")
-        Wait.until(row, "value CONTAINS %@ AND value CONTAINS %@", "model", "on this iPhone")
+        Wait.value(row, equals: "On")
         app.portBOpenSettingsRow("summaries")
         let auto = app.waitFor(AX.Summaries.auto)
         Wait.label(auto, contains: "Summarise recordings automatically")
         Wait.switchState(auto, on: true)
         XCTAssertTrue(auto.toggleControl.isEnabled)
-        // The list is inline on the page (board S-iPhone-Summaries): this iPhone's Apple model is its one row.
-        Wait.label(app.scrollTo(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
-        Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on this iPhone")
+        XCTAssertFalse(app.element(AX.Summaries.modelRow(0)).exists, "The list is on Models")
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
         Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "nothing is sent anywhere to make them")
         let again = app.scrollTo(AX.Summaries.auto, up: false)
@@ -188,6 +190,11 @@ final class SettingsFlowTests: FlowTestCase {
         let on = app.waitFor(AX.Summaries.auto)
         on.flipSwitch()
         Wait.switchState(on, on: true)
+        // "Uses" opens Models: the providers, then the list with this iPhone's Apple model as its one row.
+        app.scrollTo(AX.Summaries.uses).press()
+        app.waitFor(AX.Models.providers)
+        Wait.label(app.scrollTo(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
+        Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on this iPhone")
     }
 
     /// The switch is what drives automatic summaries (M14 review): turned off here, a recording without a summary says
@@ -215,17 +222,18 @@ final class SettingsFlowTests: FlowTestCase {
                    equals: "Liam and Karan checked whether the app remembers who is speaking.")
     }
 
-    /// An iPhone that can't run Apple’s model: the root's row says no model is ready; on the page the switch is
-    /// disabled, no model is ready (the list has no row of this iPhone) and the footnote says summaries come by sync.
+    /// An iPhone that can't run Apple’s model: the root's Models row says no model is ready; on Summaries the switch
+    /// is disabled and the footnote says summaries come by sync; on Models the list has no row of this iPhone.
     @MainActor func testSwitchDisabledOnAnIneligiblePhone() {
         let app = launchSettings(extraEnvironment: ["TRANSCRIBE_LLM": "ineligible"])
-        Wait.value(app.scrollTo(AX.Settings.row("summaries")), equals: "No model ready")
+        Wait.value(app.scrollTo(AX.Settings.row("models")), equals: "No model ready")
         app.portBOpenSettingsRow("summaries")
         let auto = app.waitFor(AX.Summaries.auto)
         Wait.check(auto, "the switch is disabled") { !$0.toggleControl.isEnabled }
+        Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can’t run Apple’s on-device model.")
+        app.scrollTo(AX.Summaries.uses).press()
         app.scrollTo(AX.Summaries.emptyList)
         XCTAssertFalse(app.element(AX.Summaries.modelRow(0)).exists, "No row of this iPhone")
-        Wait.label(app.scrollTo(AX.Summaries.footnote), contains: "This iPhone can’t run Apple’s on-device model.")
     }
 
     /// The privacy text (About, cut after its first sentence; a tap shows the rest) says how summaries, automatic
