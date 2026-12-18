@@ -46,6 +46,6 @@ Asked by Liam 2026-12-18: "allow the ability to re-run the full summary and auto
 
 ## Not yet verified
 
-- 644daf3 compiled on Liam's Mac 2026-12-18 (package, Mac Debug app, iPhone simulator app) and 202 affected logic tests passed (RedoPassTests 10). The follow-up commit (queued wording, descriptions note) was not compiled there.
+- 644daf3 compiled on Liam's Mac 2026-12-18 (package, Mac Debug app, iPhone simulator app) and 202 affected logic tests passed (RedoPassTests 10). The follow-up 7412ee3 (queued wording, descriptions note) compiled there too (both apps), with RedoPassTests, AutoTagsTests and SummaryJobsTests green (96 tests).
 - Never run with a real model, on a real device, or in the Mac or iPhone UI.
 - Known edge: a plain Summarise Again or an automatic remake while a Redo waits in line ends the Redo's pass early.
