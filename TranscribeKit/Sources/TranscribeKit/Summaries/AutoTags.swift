@@ -6,8 +6,19 @@ import TranscribeCore
 public struct AutoTagChoice: Sendable, Equatable {
     public var id: UUID
     public var title: String
+    /// The tag's description (V13, `tag-sections.md`), given to the model under its title; nil = none.
+    public var description: String?
 
-    public init(id: UUID, title: String) { self.id = id; self.title = title }
+    public init(id: UUID, title: String, description: String? = nil) {
+        self.id = id; self.title = title; self.description = description
+    }
+
+    /// Descriptions by title, for `TagSuggester.suggest(descriptions:)`.
+    public static func descriptions(_ choices: [AutoTagChoice]) -> [String: String] {
+        var out: [String: String] = [:]
+        for c in choices { if let d = c.description, out[c.title] == nil { out[c.title] = d } }
+        return out
+    }
 }
 
 /// When a summary just written gets tags suggested (`auto-tags.md`). Pure.
@@ -74,6 +85,8 @@ extension SummaryJobs {
         }
         await suggestTags(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
         await suggestSpace(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
+        // V13 (`tag-sections.md`): with the tags and space now set, refresh their descriptions.
+        await describeTags(after: job, generator: small, token: token, firstReady: firstReady)
     }
 
     /// After a job wrote a recording's first ready summary (`execute`): asks the model for up to two of the
@@ -100,6 +113,7 @@ extension SummaryJobs {
         do {
             try await gate(token: token, byHand: job.how == .asked)
             names = try await TagSuggester.suggest(summary: summary, tagNames: choices.map(\.title),
+                                                   descriptions: AutoTagChoice.descriptions(choices),
                                                    generator: generator())
         } catch {
             log.notice("summary \(id, privacy: .public): no tags (\(LanguageError(error).logName, privacy: .public))")
@@ -135,8 +149,11 @@ extension SummaryJobs {
         let name: String?
         do {
             try await gate(token: token, byHand: job.how == .asked)
+            let about = (try? store.tagDescriptions(Set(spaces.map(\.id)))) ?? [:]
+            var byName: [String: String] = [:]
+            for s in spaces { if let d = about[s.id] { byName[s.name] = d } }
             name = try await SpaceSuggester.suggest(summary: summary, spaceNames: spaces.map(\.name),
-                                                    generator: generator())
+                                                    descriptions: byName, generator: generator())
         } catch {
             log.notice("summary \(id, privacy: .public): no space (\(LanguageError(error).logName, privacy: .public))")
             return

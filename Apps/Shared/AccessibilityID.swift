@@ -835,6 +835,11 @@ enum AX {
         static let detailShare = "tags.detail.share"
         static let detailMerge = "tags.detail.merge"
         static let detailDelete = "tags.detail.delete"
+        static let detailDescription = "tags.detail.description"
+        static let detailDescriptionBy = "tags.detail.description.by"
+        static let detailDescriptionWrite = "tags.detail.description.write"
+        static let describeTags = "tags.options.describeTags"
+        static let findSections = "tags.options.findSections"
     }
 
     /// `SpeakerColourPicker` (round 2, D4): one swatch per palette slot (0 to 11; label = the colour's name).

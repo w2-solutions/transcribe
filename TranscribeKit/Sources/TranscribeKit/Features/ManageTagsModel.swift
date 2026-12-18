@@ -34,9 +34,9 @@ public enum ManageTagsMacSize {
     /// The title bar (44), the search field (40) and the list's own padding (12).
     static let listChrome: Double = 96
     /// The options bar under both columns.
-    static let optionsHeight: Double = 112
-    public static let minHeight: Double = 400
-    public static let maxHeight: Double = 640
+    static let optionsHeight: Double = 200
+    public static let minHeight: Double = 480
+    public static let maxHeight: Double = 700
 
     public static func height(rows: Int) -> Double {
         let natural = listChrome + Double(max(rows, 0)) * rowHeight + optionsHeight
@@ -54,6 +54,35 @@ public extension TagCopy {
     static let chooseATag = "Choose a tag to see its details."
     static let suggestTagsNote = "When a recording’s first summary is made, the same model adds up to 2 of your tags that fit it."
     static let tagIconsNote = "How this device draws tags. Each tag keeps its emoji either way."
+
+    // V13 (`tag-sections.md`): descriptions and sections.
+    static let descriptionLabel = "Description"
+    static let descriptionPlaceholder = "What goes under this tag? The AI reads this when it files recordings."
+    static let writtenByYou = "Written by you"
+    static let writeWithAI = "Write with AI"
+    static let rewriteWithAI = "Rewrite with AI"
+    static let writingWithAI = "Writing…"
+    static let describeNoSummaries = "No recording with this tag has a summary yet."
+    static let describeNoModel = "No model is ready on this device. Add one in Settings → Summaries."
+    static let describeFailed = "Couldn’t write a description. Try again later."
+    static let describeTagsSwitch = "Write tag descriptions with AI"
+    static let describeTagsNote = "Keeps each tag’s description up to date from its recordings’ summaries, so tags and sections are picked better. Never changes one you wrote."
+    static let findSectionsSwitch = "Find sections automatically"
+    static let findSectionsNote = "Splits recordings of 10 minutes or more into sections with their own tags, when a model can read the whole transcript."
+
+    /// "Written by AI · 18 Dec", the date in the user's format.
+    static func writtenByAI(_ date: Date) -> String {
+        "Written by AI · " + date.formatted(.dateTime.day().month(.abbreviated))
+    }
+
+    static func describeOutcome(_ outcome: TagDescribeOutcome) -> String? {
+        switch outcome {
+        case .written, .busy: nil
+        case .noSummaries: describeNoSummaries
+        case .noModel: describeNoModel
+        case .failed: describeFailed
+        }
+    }
 
     /// What a tag is used on: "3 recordings · 1 voice", "1 recording", "Not used yet".
     static func usage(recordings: Int, voices: Int) -> String {

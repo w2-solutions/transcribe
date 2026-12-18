@@ -133,6 +133,9 @@ public final class SummaryJobs {
     /// The recording whose job has written its first summary and is asking for tags (`suggestTags`, `auto-tags.md`):
     /// its status reads the written summary, not one still being made.
     @ObservationIgnored var tagging: UUID?
+    /// The tag whose description the user asked to write again (Manage Tags' Write with AI), while it runs (V13,
+    /// `tag-sections.md`). Observed, so the button shows progress.
+    public internal(set) var describing: UUID?
     /// Summarise Again / Summarise / Try Again, oldest first.
     @ObservationIgnored var asked: [UUID] = []
     /// The row a request in `asked` must run on ("Summarise again with"): that row of this device only, never another

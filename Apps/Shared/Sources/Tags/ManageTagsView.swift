@@ -277,29 +277,30 @@ struct ManageTagsView: View {
                 .font(DS.Typo.listMeta.weight(.semibold))
                 .foregroundStyle(DS.Colour.secondary)
                 .accessibilityAddTraits(.isHeader)
-            HStack(alignment: .firstTextBaseline, spacing: 24) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Toggle(SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags)
-                        .accessibilityIdentifier(AX.Tags.suggestTags)
-                    Text(TagCopy.suggestTagsNote)
-                        .font(DS.Typo.listMeta)
-                        .foregroundStyle(DS.Colour.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .topLeading, horizontalSpacing: 24, verticalSpacing: 10) {
+                GridRow {
+                    optionToggle(SummaryCopy.suggestTagsSwitch, note: TagCopy.suggestTagsNote,
+                                 isOn: $settings.suggestTags, id: AX.Tags.suggestTags)
+                    optionToggle(TagCopy.describeTagsSwitch, note: TagCopy.describeTagsNote,
+                                 isOn: $settings.describeTags, id: AX.Tags.describeTags)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .leading, spacing: 2) {
-                    Picker("Tag icons", selection: $settings.tagIconStyle) {
-                        ForEach(TagIconStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                GridRow {
+                    optionToggle(TagCopy.findSectionsSwitch, note: TagCopy.findSectionsNote,
+                                 isOn: $settings.findSections, id: AX.Tags.findSections)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Picker("Tag icons", selection: $settings.tagIconStyle) {
+                            ForEach(TagIconStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        .accessibilityIdentifier(AX.Tags.tagIcons)
+                        Text(TagCopy.tagIconsNote)
+                            .font(DS.Typo.listMeta)
+                            .foregroundStyle(DS.Colour.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    .pickerStyle(.segmented)
-                    .fixedSize()
-                    .accessibilityIdentifier(AX.Tags.tagIcons)
-                    Text(TagCopy.tagIconsNote)
-                        .font(DS.Typo.listMeta)
-                        .foregroundStyle(DS.Colour.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .padding(.horizontal, 16)
@@ -307,6 +308,19 @@ struct ManageTagsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Tags.options)
+    }
+
+    /// One option of the Mac's bar: a switch with its note under it.
+    private func optionToggle(_ title: String, note: String, isOn: Binding<Bool>, id: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Toggle(title, isOn: isOn)
+                .accessibilityIdentifier(id)
+            Text(note)
+                .font(DS.Typo.listMeta)
+                .foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     #else
@@ -375,6 +389,12 @@ struct ManageTagsView: View {
                     Toggle(SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags)
                         .tint(DS.Colour.accent)
                         .accessibilityIdentifier(AX.Tags.suggestTags)
+                    Toggle(TagCopy.describeTagsSwitch, isOn: $settings.describeTags)
+                        .tint(DS.Colour.accent)
+                        .accessibilityIdentifier(AX.Tags.describeTags)
+                    Toggle(TagCopy.findSectionsSwitch, isOn: $settings.findSections)
+                        .tint(DS.Colour.accent)
+                        .accessibilityIdentifier(AX.Tags.findSections)
                     Picker("Tag icons", selection: $settings.tagIconStyle) {
                         ForEach(TagIconStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
@@ -382,7 +402,8 @@ struct ManageTagsView: View {
                 } header: {
                     Text(TagCopy.options)
                 } footer: {
-                    Text(TagCopy.suggestTagsNote + " " + TagCopy.tagIconsNote)
+                    Text([TagCopy.suggestTagsNote, TagCopy.describeTagsNote, TagCopy.findSectionsNote,
+                          TagCopy.tagIconsNote].joined(separator: " "))
                 }
                 .accessibilityIdentifier(AX.Tags.options)
             }
@@ -430,6 +451,7 @@ struct ManageTagsView: View {
 
     private func detail(_ option: TagOption) -> some View {
         ManageTagDetail(option: option,
+                        tag: allTags.first { $0.id == option.id },
                         usage: TagCopy.usage(recordings: recordingCounts[option.id] ?? 0,
                                              voices: voiceCounts[option.id] ?? 0),
                         mergeTargets: ManageTagsModel.mergeTargets(for: option.id,
@@ -607,6 +629,7 @@ struct ManageTagsView: View {
 /// One tag's detail: icon and name, what it is used on, and its actions.
 private struct ManageTagDetail: View {
     let option: TagOption
+    let tag: Tag?
     let usage: String
     let mergeTargets: [TagOption]
     let offersShare: Bool
@@ -656,6 +679,7 @@ private struct ManageTagDetail: View {
                         .accessibilityIdentifier(AX.Tags.detailUsage)
                 }
             }
+            if let tag { TagDescriptionEditor(tag: tag) }
             VStack(alignment: .leading, spacing: 10) {
                 if offersShare {
                     Button(TagCopy.share, systemImage: "person.2", action: onShare)

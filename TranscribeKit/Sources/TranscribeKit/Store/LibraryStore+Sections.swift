@@ -114,3 +114,50 @@ public extension LibraryStore {
         }
     }
 }
+
+/// What the description writer reads for one tag (`TagDescriber`).
+public struct TagDescribeInput: Sendable, Equatable {
+    public var tagID: UUID
+    public var title: String
+    /// The summaries' text (`TagSuggester.summaryText`), newest first, at most `TagDescriber.maxSummaries`.
+    public var summaries: [String]
+    /// How many of the library's recordings carry the tag and have a ready summary.
+    public var summarised: Int
+    public var current: TagDescription?
+}
+
+public extension LibraryStore {
+    /// Descriptions by tag id, for the ids given that have one (cleared ones left out).
+    func tagDescriptions(_ ids: Set<UUID>) throws -> [UUID: String] {
+        var out: [UUID: String] = [:]
+        for (id, tag) in try tagIndex() where ids.contains(id) {
+            if let d = tag.tagDescription { out[id] = d }
+        }
+        return out
+    }
+
+    /// The writer's input for a tag (a space included): its title and the summaries of the library's recordings that
+    /// carry it, newest first (shared copies are in another store and never read). nil when the tag is gone.
+    func describeInput(tagID: UUID) throws -> TagDescribeInput? {
+        guard let tag = try tagIndex()[tagID] else { return nil }
+        let recordings = try context.fetch(FetchDescriptor<Recording>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))
+        var texts: [String] = []
+        var count = 0
+        for r in recordings where tag.isSpace ? r.spaceID == tagID : r.hasTag(tagID) {
+            guard case .ready(let s) = r.storedSummary else { continue }
+            count += 1
+            if texts.count < TagDescriber.maxSummaries { texts.append(TagSuggester.summaryText(s)) }
+        }
+        return TagDescribeInput(tagID: tagID, title: tag.isSpace ? tag.name : tag.title, summaries: texts,
+                                summarised: count, current: tag.storedDescription)
+    }
+
+    /// The recording's tags and space: the ones whose description the writer looks at after its summary.
+    func describableTags(ofRecording recordingID: UUID) throws -> [UUID] {
+        let r = try recording(recordingID)
+        let index = try tagIndex()
+        var ids = r.effectiveTagIDs.filter { index[$0] != nil }
+        if let space = r.spaceID, index[space]?.isSpace == true { ids.append(space) }
+        return ids
+    }
+}
