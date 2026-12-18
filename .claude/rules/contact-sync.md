@@ -26,7 +26,7 @@ Built 2026-12-18 on the branch `claude/project-thread-u9raxw` (on top of 0.12.0)
 
 ## CloudKit
 
-- `VoiceProfile.contactKeys` (`LIST<ENCRYPTED STRING>`) is in `cloudkit/schema.ckdb`; not yet imported to Development or deployed to Production. Before the release: `scripts/cloudkit-schema.sh import-dev --yes`, `pull-dev`, `diff-production` (must show only this field), console deploy, `diff-production` again (`sync.md`).
+- `VoiceProfile.contactKeys` (`LIST<ENCRYPTED STRING>`) is in `cloudkit/schema.ckdb`; added to Development with `import-dev` and deployed to Production on 2026-12-18 (the console's diff was that one field; `diff-production` after it: no differences).
 
 ## Tests
 
@@ -35,4 +35,4 @@ Built 2026-12-18 on the branch `claude/project-thread-u9raxw` (on top of 0.12.0)
 
 ## Not yet verified
 
-- Never run on a real Mac with real Contacts (the access prompt, the sandbox entitlement, `addressbook://`), never against real CloudKit, never across a real iPhone and Mac. The Mac app is compiled only: no Mac UI test covers Contacts there, and the Mac UI tests have not run on V12. A full `swift test` has not run on V12 (do it before merging).
+- Never run on a real Mac with real Contacts (the access prompt, the sandbox entitlement, `addressbook://`), never against real CloudKit, never across a real iPhone and Mac. The Mac app is compiled only: no Mac UI test covers Contacts there, and the Mac UI tests have not run on V12.

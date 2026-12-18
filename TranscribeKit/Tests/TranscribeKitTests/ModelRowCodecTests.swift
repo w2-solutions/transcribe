@@ -28,7 +28,9 @@ struct ModelRowCodecTests {
             #expect(ModelKey(raw).raw == raw)
         }
         #expect(ModelKey.apple.isChoosable && ModelKey("local|llamacpp|m").isChoosable)
-        #expect(!ModelKey("hosted|anthropic|claude").isChoosable && !ModelKey("wasm|x|y").isChoosable)
+        // Claude with the user's own key is built (`claude-summaries.md`); another company's hosted model is not.
+        #expect(ModelKey("hosted|anthropic|claude").isChoosable)
+        #expect(!ModelKey("hosted|openai|gpt").isChoosable && !ModelKey("wasm|x|y").isChoosable)
     }
 
     @Test func aBareOllamaNameGetsLatest() {
