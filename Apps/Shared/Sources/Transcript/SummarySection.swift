@@ -79,6 +79,7 @@ struct SummarySection: View {
         let layout = model.summary.map { _ in bodyLayout(model) }
         return VStack(alignment: .leading, spacing: 12) {
             header(model, menu: menu, layout: layout)
+            AIPassView(recordingID: recording.id)
             if let summary = model.summary, let layout {
                 summaryBody(summary, model: model, menu: menu, layout: layout)
             } else if let status = model.status {

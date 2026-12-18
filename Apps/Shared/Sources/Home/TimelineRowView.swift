@@ -96,6 +96,8 @@ struct TimelineRowView: View {
         if !row.preview.isEmpty { previewLine }
         if let status, status != .ready(isNew: false), status != .ready(isNew: true) {
             statusLine(status)
+        } else if let pass = livePass {
+            passLine(pass)
         } else if !row.people.isEmpty || chip != nil {
             peopleLine
         }
@@ -233,6 +235,27 @@ struct TimelineRowView: View {
             Spacer(minLength: 0)
         }
         .accessibilityHidden(true)
+    }
+
+    /// The AI pass running on a ready recording ("Picking tags…", `redo-pass.md`), in the processing line's place.
+    private func passLine(_ pass: AIPass) -> some View {
+        HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+                .tint(DS.Colour.accent)
+            metaText(pass.current.map(AIPassCopy.running) ?? AIPassCopy.queued)
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(pass.current.map(AIPassCopy.running) ?? AIPassCopy.queued)
+        .accessibilityIdentifier(AX.Home.rowPass(index))
+    }
+
+    /// The AI pass on this own recording while it shows, nil otherwise.
+    private var livePass: AIPass? {
+        guard let recording, let pass = env.summaries?.passes[recording.id], pass.isShown,
+              !pass.isFinished else { return nil }
+        return pass
     }
 
     private func metaText(_ text: String) -> some View {

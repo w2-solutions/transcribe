@@ -9,8 +9,8 @@ import TranscribeKit
 ///
 /// Top to bottom: Cancel, "Share" over the target, ⋯ (Manage People…); "They get" (one Summary / Transcript / Audio
 /// control and its line); "People" (a row per person you share with, ticked or not, with its state line; Add Person…
-/// at the foot); release 2 on the iPhone only, "In this recording" and "Add from Contacts…" (hidden: `contactInvites`
-/// is false); then the note and the one button. Everything it shows and does comes from `ShareSheetModel` (built once
+/// at the foot); release 2 (the iPhone, and the Mac since 2026-12-18), "In this recording" and "Add from Contacts…"
+/// (hidden when `contactInvites` is false); then the note and the one button. Everything it shows and does comes from `ShareSheetModel` (built once
 /// from the sharing index, then edited in place); nothing changes until the button is pressed, which asks first when
 /// someone loses something, writes `ShareSheetPlan.writes` through `ShareOwnerCoordinator.setShare`, invites the
 /// people never invited one at a time (`prepareInvite` and the system invitation), then closes with its toast.
@@ -42,7 +42,7 @@ struct ShareSheetView: View {
     @State private var asking: ShareLevelPrompt?
     @State private var errorText: String?
     @State private var detent: PresentationDetent = .large
-    /// Release 2 (iPhone): a contact pick for a speaker's Invite… or Add from Contacts… (`ContactPickRequest`).
+    /// Release 2: a contact pick for a speaker's Invite… or Add from Contacts… (`ContactPickRequest`).
     @State private var contactRequest: ContactPickRequest?
     /// The speaker whose Invite… started the pick (its voice gets the contact); nil for Add from Contacts….
     @State private var pickingFor: ShareSheetModel.Speaker?
@@ -136,7 +136,6 @@ struct ShareSheetView: View {
                     }
                     .disabled(!model.canEdit || isWorking)
                 }
-                #if os(iOS)
                 if model.contactInvites {
                     ListCard {
                         ShareSheetActionRow(title: SharingCopy.sheetAddFromContacts,
@@ -145,7 +144,6 @@ struct ShareSheetView: View {
                     }
                     .disabled(!model.canEdit || isWorking)
                 }
-                #endif
             } else if syncOn {
                 ProgressView()
                     .frame(maxWidth: .infinity)
@@ -359,7 +357,7 @@ struct ShareSheetView: View {
         router.path.append(.settingsPage(.sharing))
     }
 
-    // MARK: Contacts (release 2, iPhone)
+    // MARK: Contacts (release 2, iPhone and Mac)
 
     /// Opens Invite (tranche 4.3) over the sheet for a contact, sharing this sheet's target at its level: from a
     /// speaker's Invite… (with the voice) or Add from Contacts… (no voice unless the contact is already linked to one).
@@ -380,15 +378,11 @@ struct ShareSheetView: View {
                                         level: model?.level)
     }
 
-    /// "In this recording" and "Add from Contacts…": the iPhone with Contacts (`AppEnvironment.contacts`; nil on the
-    /// Mac, decision 6, and in test runs that seed no contacts) and with invites on (`ContactInvitesRelease`, off in
-    /// Release builds): Contacts on a person ships without invites, so having Contacts alone shows neither.
+    /// "In this recording" and "Add from Contacts…", on the iPhone and the Mac (2026-12-18): with Contacts
+    /// (`AppEnvironment.contacts`; nil in test runs that seed no contacts, or when Contacts is off) and with invites on
+    /// (`ContactInvitesRelease`): having Contacts alone shows neither.
     private static func contactInvites(_ env: AppEnvironment) -> Bool {
-        #if os(iOS)
         env.contacts != nil && ContactInvitesRelease.isOn
-        #else
-        false
-        #endif
     }
 
     /// Invite… on a speaker: a voice whose contact reads goes straight to Invite; otherwise the picker opens with the

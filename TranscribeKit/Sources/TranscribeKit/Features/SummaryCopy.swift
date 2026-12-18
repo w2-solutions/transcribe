@@ -391,6 +391,8 @@ public struct SummaryCopy: Sendable, Equatable {
     public static func rowTitle(_ place: Int, model: String) -> String { "\(place). \(model)" }
     /// A row's subtitle: "on this Mac · Ready", "on MacBook Pro · Ready · seen 2 minutes ago".
     public static func rowSubtitle(device: String, status: String) -> String { "on \(device) · \(status)" }
+    /// Where a Claude model's one row runs (`ModelList.groupKey`): "on all your devices · Ready".
+    public static let allYourDevices = "all your devices"
     /// The removed or found model an Add Model item brings back: "qwen3:14b on this Mac".
     public static func modelOnDevice(_ model: String, device: String) -> String { "\(model) on \(device)" }
 

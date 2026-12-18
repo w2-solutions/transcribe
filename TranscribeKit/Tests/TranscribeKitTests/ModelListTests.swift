@@ -267,6 +267,49 @@ struct ModelListTests {
         #expect(order(after).last == Self.ref(Self.mac, Self.gemma))
     }
 
+    /// A Claude model is one place for all devices (Liam, 2026-12-18; `ModelList.groupKey`): its rows, even apart in a
+    /// list an older build wrote, are one place where the first one is; every move takes them together, Remove takes
+    /// them all, and a device's new row of it joins the group.
+    @Test func aClaudeModelsRowsAreOnePlaceForEveryEdit() throws {
+        let opus = ClaudeModels.key("claude-opus-5-5")
+        let order = [Self.ref(Self.mac, .apple), Self.ref(Self.mac, opus), Self.ref(Self.phone, .apple),
+                     Self.ref(Self.phone, opus), Self.ref(Self.mac, Self.qwen)]
+        let devices = [Self.device(Self.mac, .mac, rows: [Self.row(.apple), Self.row(Self.qwen)],
+                                   choices: .init(list: Self.list(Self.mac, rev: 2, order))),
+                       Self.device(Self.phone, .iPhone, rows: [Self.row(.apple)]),
+                       Self.device(Self.mac2, .mac, rows: [])]
+        let l = Self.effective(devices)
+        #expect(ModelList.places(l.rows.map(\.ref)) == [[Self.ref(Self.mac, .apple)],
+                                                         [Self.ref(Self.mac, opus), Self.ref(Self.phone, opus)],
+                                                         [Self.ref(Self.phone, .apple)], [Self.ref(Self.mac, Self.qwen)]])
+        func rows(_ op: ModelList.Edit) throws -> [String]? {
+            try ModelList.edit(l, op, selfID: Self.mac, now: Self.now).get().list?.rows
+        }
+        #expect(try rows(.moveToTop(Self.ref(Self.phone, opus))) == [
+            Self.s(Self.mac, opus), Self.s(Self.phone, opus), Self.s(Self.mac, .apple), Self.s(Self.phone, .apple),
+            Self.s(Self.mac, Self.qwen)])
+        #expect(try rows(.moveDown(Self.ref(Self.mac, opus))) == [
+            Self.s(Self.mac, .apple), Self.s(Self.phone, .apple), Self.s(Self.mac, opus), Self.s(Self.phone, opus),
+            Self.s(Self.mac, Self.qwen)])
+        // The drag's place counts the group once.
+        #expect(try rows(.move(Self.ref(Self.mac, .apple), to: 1)) == [
+            Self.s(Self.mac, opus), Self.s(Self.phone, opus), Self.s(Self.mac, .apple), Self.s(Self.phone, .apple),
+            Self.s(Self.mac, Self.qwen)])
+        // Moving another row past the group keeps it together.
+        #expect(try rows(.moveUp(Self.ref(Self.phone, .apple))) == [
+            Self.s(Self.mac, .apple), Self.s(Self.phone, .apple), Self.s(Self.mac, opus), Self.s(Self.phone, opus),
+            Self.s(Self.mac, Self.qwen)])
+        let removed = try ModelList.edit(l, .remove(Self.ref(Self.mac, opus)), selfID: Self.mac, now: Self.now).get()
+        #expect(removed.list?.rows == [Self.s(Self.mac, .apple), Self.s(Self.phone, .apple), Self.s(Self.mac, Self.qwen)])
+        #expect(removed.marks[Self.s(Self.mac, opus)]?.gone == true && removed.marks[Self.s(Self.phone, opus)]?.gone == true)
+        #expect(try rows(.add(Self.ref(Self.mac2, opus))) == [
+            Self.s(Self.mac, .apple), Self.s(Self.mac, opus), Self.s(Self.phone, .apple), Self.s(Self.phone, opus),
+            Self.s(Self.mac2, opus), Self.s(Self.mac, Self.qwen)])
+        // A model with no row yet still goes to the bottom.
+        let sonnet = ClaudeModels.key("claude-sonnet-5-5")
+        #expect(try rows(.add(Self.ref(Self.mac, sonnet)))?.last == Self.s(Self.mac, sonnet))
+    }
+
     /// A winning prompt over this build's limits (a later build's longer instructions) is received as it is and used
     /// cleaned, but it never blocks an edit of the list: it is left out of this device's copy (never cut, never
     /// restamped), and every edit is saved.

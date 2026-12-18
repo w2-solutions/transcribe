@@ -105,7 +105,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe
         # TestFlight needs a build number higher than the last upload for this version.
-        MARKETING_VERSION: "0.14.0"
+        MARKETING_VERSION: "0.15.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
         TARGETED_DEVICE_FAMILY: "1"
@@ -166,7 +166,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.w2solutions.transcribe.AssetDownloader
-        MARKETING_VERSION: "0.14.0"
+        MARKETING_VERSION: "0.15.0"
         CURRENT_PROJECT_VERSION: "1"
         TARGETED_DEVICE_FAMILY: "1"
         GENERATE_INFOPLIST_FILE: NO
@@ -264,8 +264,8 @@ targets:
         # release-mac.sh checks it is there.
         NSAudioCaptureUsageDescription: "Transcribe records your Mac's audio, such as calls, with your recordings. It records sound only, never your screen."
         # Contacts on a person on the Mac (V12, contact-sync.md; with the sandbox's addressbook entitlement): asked
-        # only at the first Link a Contact… or From Contacts…. No invites on the Mac.
-        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, and can name a voice from a contact. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
+        # only at the first Link a Contact… or From Contacts…. Invites on the Mac too since 2026-12-18.
+        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
         # A recording row dragged inside the app (onto a sidebar tag or Favourites; RecordingDragItem, redesign §3.10).
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.w2solutions.transcribe.recording
@@ -302,7 +302,7 @@ targets:
         # target alone (overriding PRODUCT_BUNDLE_IDENTIFIER there would rename the helper too).
         PRODUCT_BUNDLE_IDENTIFIER: $(TRANSCRIBE_MAC_BUNDLE_ID)
         TRANSCRIBE_MAC_BUNDLE_ID: ai.w2solutions.transcribe.mac
-        MARKETING_VERSION: "0.14.0"
+        MARKETING_VERSION: "0.15.0"
         # Debug builds stay "1"; release-mac.sh sets the real build number (major*10000 + minor*100 + patch).
         CURRENT_PROJECT_VERSION: "1"
         TRANSCRIBE_FEED_URL: https://w2solutions.ai/transcribe/appcast.xml

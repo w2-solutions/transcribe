@@ -44,15 +44,24 @@ extension SummaryJobs {
 
     /// After a recording's first ready summary on this device (`afterFirstSummary`): finds its sections when "Find
     /// sections automatically" is on, it is 10 minutes or more, it is the user's own, and the AI never looked at it.
-    func findSections(after job: Job, token: Int, firstReady: Bool) async {
-        guard settings.findSections, firstReady, job.shared == nil,
+    ///
+    /// In a Redo (`redo`, `redo-pass.md`): whatever the switch or an earlier look, replacing the AI's sections (those
+    /// made by hand are kept), still only from 10 minutes.
+    func findSections(after job: Job, token: Int, firstReady: Bool, redo: Bool = false) async {
+        guard redo || (settings.findSections && firstReady), job.shared == nil,
               let r = try? store.recording(job.id), r.duration >= RecordingSections.minAIRecordingSeconds,
-              !r.sections.aiDone else { return }
+              redo || !r.sections.aiDone else {
+            mark(job.id, .sections, .skipped)
+            return
+        }
+        mark(job.id, .sections, .running)
         do {
             let count = try await runFinder(job.id, gateToken: token, byHand: job.how == .asked)
             log.notice("summary \(job.id, privacy: .public): \(count.map(String.init) ?? "no model for", privacy: .public) sections")
+            mark(job.id, .sections, count == nil ? .skipped : .done(changed: (count ?? 0) > 0))
         } catch {
             log.notice("summary \(job.id, privacy: .public): no sections (\(LanguageError(error).logName, privacy: .public))")
+            mark(job.id, .sections, .failed)
         }
     }
 

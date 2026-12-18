@@ -138,6 +138,19 @@ public final class SummaryJobs {
     public internal(set) var describing: UUID?
     /// The recording whose sections the user asked for (the transcript's Find Sections), while it runs.
     public internal(set) var findingSections: UUID?
+    /// The AI pass under way for each recording (`AIPass`, `redo-pass.md`): a Redo from its request until its last
+    /// step, and the automatic pass after a first summary while its tags, space and sections are picked. Observed, so
+    /// the Summary card and the row show each step.
+    public internal(set) var passes: [UUID: AIPass] = [:]
+    /// A finished Redo's result, shown on the Summary card with Undo until the user dismisses it (in memory only).
+    public internal(set) var redoResults: [UUID: RedoResult] = [:]
+    /// The Redo requests waiting for or running their summary job: the recording and the request's stamp
+    /// (`askedStamp`), so a later Summarise Again without Redo is not taken for one.
+    @ObservationIgnored var redoAsked: [UUID: Int] = [:]
+    /// What Undo of the Redo in flight will put back, filled as its steps write.
+    @ObservationIgnored var redoUndo: [UUID: RedoUndo] = [:]
+    /// The tag titles and space name the Redo in flight set, for its result line.
+    @ObservationIgnored var redoSet: [UUID: (tags: [String]?, space: String?)] = [:]
     /// Summarise Again / Summarise / Try Again, oldest first.
     @ObservationIgnored var asked: [UUID] = []
     /// The row a request in `asked` must run on ("Summarise again with"): that row of this device only, never another
