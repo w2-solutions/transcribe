@@ -4,7 +4,72 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac home's spaces, down the window's left side, for Recordings and People alike (2026-12-18; `spaces.md` "Space
+/// The Mac home's sidebar (2026-12-18, Liam: move the other buttons there too), the window's full height: the record
+/// control, Recordings and People (⌘1, ⌘2), the spaces, and at the foot Settings and the privacy footer.
+struct MacHomeSidebar: View {
+    @Environment(\.openSettings) private var openSettings
+    @State private var home = MacHomeState.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            MacHomeRecordControl()
+                .padding(.bottom, 14)
+            VStack(spacing: 2) {
+                pane(.recordings, systemImage: "waveform", id: AX.MacHome.recordings, help: "Recordings (⌘1)")
+                pane(.people, systemImage: "person.2", id: AX.MacHome.people, help: "People (⌘2)")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.MacHome.sections)
+            MacSpacesSidebar()
+                .padding(.top, 14)
+                .frame(maxHeight: .infinity, alignment: .top)
+            row("Settings", systemImage: "gearshape", isSelected: false) { openSettings() }
+                .help("Settings (⌘,)")
+                .accessibilityIdentifier(AX.MacHome.settings)
+            MacHomeFooter()
+                .padding(.top, 2)
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+    }
+
+    private func pane(_ pane: MacHomePane, systemImage: String, id: String, help: String) -> some View {
+        row(pane.title, systemImage: systemImage, isSelected: home.pane == pane) { home.show(pane) }
+            .help(help)
+            .accessibilityIdentifier(id)
+    }
+
+    private func row(_ title: String, systemImage: String, isSelected: Bool,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .frame(width: 20)
+                Text(title)
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(DS.Colour.ink)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background {
+                if isSelected {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DS.Colour.neutralFill)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// The sidebar's spaces, for Recordings and People alike (2026-12-18; `spaces.md` "Space
 /// options"). `SpaceSwitcherView` keeps the choice and the space options; this counts each row's recordings and files a
 /// recording dropped on a space there by hand. On People the rows show no counts and there is no "No space" (People
 /// reads it as All).
@@ -25,10 +90,6 @@ struct MacSpacesSidebar: View {
                               file(dropped.map(\.id), into: space.id)
                           },
                           sidebarCounts: counts(known: known))
-            .padding(.leading, 10)
-            .padding(.trailing, 6)
-            .padding(.top, 4)
-            .frame(maxHeight: .infinity, alignment: .top)
             .alert(SpacesCopy.couldntSave, isPresented: Binding(get: { errorText != nil },
                                                                 set: { if !$0 { errorText = nil } })) {
                 Button("OK", role: .cancel) {}

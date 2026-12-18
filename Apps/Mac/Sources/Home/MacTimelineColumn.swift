@@ -7,8 +7,8 @@ import TranscribeKit
 import UniformTypeIdentifiers
 
 /// The Mac home's left column (board A2-Mac; `home-timeline.md` "Mac home as built"), 384 wide, beside
-/// the spaces (`MacSpacesSidebar`): the Now card, the timeline, and at the bottom over a fade the record control and the privacy
-/// footer.
+/// the spaces (`MacSpacesSidebar`): the Now card and the timeline. The record control, Settings and the privacy footer are in the
+/// sidebar.
 ///
 /// The timeline is the user's recordings and, under All, the copies shared with them (read where they are in
 /// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), under
@@ -67,9 +67,8 @@ struct MacTimelineColumn: View {
                             sectionsView(content)
                         }
                     }
-                    .padding(.bottom, 132)
+                    .padding(.bottom, 16)
                 }
-                .scrollEdgeEffectStyle(.soft, for: .bottom)
                 .focusable()
                 .focused($listFocused)
                 .focusEffectDisabled()
@@ -77,7 +76,6 @@ struct MacTimelineColumn: View {
                 .onDeleteCommand { askDelete() }
             }
         }
-        .overlay(alignment: .bottom) { MacHomeRecordArea() }
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -100,6 +98,12 @@ struct MacTimelineColumn: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.MacHome.column)
+        // The list, not the search field, has the keyboard when the window opens (the field is the first text field in it).
+        // `defaultFocus` does not win over AppKit's choice of first responder, so it is taken back just after.
+        .task {
+            try? await Task.sleep(for: .milliseconds(100))
+            if !Task.isCancelled { listFocused = true }
+        }
         .onChange(of: selection.listFocusRequest) { listFocused = true }
         // Every save of the library (here, by processing or by sync) makes the content again, and a recording deleted
         // here or by sync leaves the selection. The next turn of the main queue, so the `@Query` arrays hold the save.
@@ -435,154 +439,5 @@ struct MacTimelineColumn: View {
     private static func isAudio(_ url: URL) -> Bool {
         guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
         return type.conforms(to: .audio) || type.conforms(to: .movie)
-    }
-}
-
-// MARK: - The record control and footer
-
-/// The bottom of the column (boards A2-Mac and P-Mac-People): over a fade, the record key (58 pt) beside "New
-/// Recording" and the source ("Microphone and Mac audio ▾", the record menu: the sources, Import Audio…, Always-On
-/// Listening…; `mac-audio.md`) in one glass capsule; while recording the live strip and stop button
-/// (`MacLiveStripDock`) take its place. Under it the privacy footer, a button to Settings → iCloud (`SyncCopy.footer`).
-/// The home's only record control since the swap (2026-12-16; the old `MacHomeRecordDock` and `MacRecordCapsule` went
-/// with the old root). People puts it at the foot of its list with `drawsFade: false` (People draws the fade).
-struct MacHomeRecordArea: View {
-    /// Draws its own fade and room above and below (Recordings' column); People's foot draws its own.
-    var drawsFade = true
-
-    @Environment(AppEnvironment.self) private var env
-    @Environment(MacSelection.self) private var selection
-    @Environment(MacRecordingStarter.self) private var starter
-    @Environment(MacSettingsNavigator.self) private var navigator
-    @Environment(\.openSettings) private var openSettings
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        VStack(spacing: 8) {
-            ZStack {
-                if env.recorder.isActive {
-                    MacLiveStripDock().transition(.blurReplace)
-                } else {
-                    control.transition(.blurReplace)
-                }
-            }
-            .animation(reduceMotion ? .easeInOut(duration: 0.2) : .smooth(duration: 0.3), value: env.recorder.isActive)
-            footer
-        }
-        .padding(.top, drawsFade ? 28 : 0)
-        .padding(.bottom, drawsFade ? 10 : 0)
-        .frame(maxWidth: .infinity)
-        .background {
-            if drawsFade {
-                LinearGradient(stops: [.init(color: DS.Colour.ground.opacity(0), location: 0),
-                                       .init(color: DS.Colour.ground, location: 0.35)],
-                               startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    private var control: some View {
-        let source = env.recordingSource
-        let blocked = starter.isBlockedByDictation
-        let mode: RecordKey.Mode = starter.isStarting ? .starting : (blocked ? .disabled : .idle)
-        return GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 10) {
-                RecordKey(mode: mode, size: .window, levels: nil, label: "Start recording",
-                          action: { starter.start(origin: .recordControl) })
-                    .longPressMenu { menuContent }
-                    .help(blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source))
-                    // The source it records from, as the capsule's words say it (`MacCallPromptRedesignTests`).
-                    .accessibilityValue(RecordingSourceCopy.title(source))
-                    .accessibilityIdentifier(AX.MacHome.recordControl)
-                VStack(alignment: .leading, spacing: 1) {
-                    Button { starter.start(origin: .recordControl) } label: {
-                        Text("New Recording")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(DS.Colour.ink)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(blocked)
-                    .accessibilityIdentifier(AX.MacHome.newRecording)
-                    if env.macAudioAvailable {
-                        // The record menu, as the key's right-click: the sources, Import Audio…, Always-On.
-                        Menu { menuContent } label: {
-                            HStack(spacing: 3) {
-                                Text(RecordingSourceCopy.title(source))
-                                    .font(.system(size: 12))
-                                Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
-                            }
-                            .foregroundStyle(DS.Colour.secondary)
-                        }
-                        .menuStyle(.button)
-                        .buttonStyle(.plain)
-                        .menuIndicator(.hidden)
-                        .fixedSize()
-                        .tint(DS.Colour.ink)
-                        .disabled(blocked)
-                        .help(RecordingSourceCopy.recordFromTitle)
-                        .accessibilityLabel(RecordingSourceCopy.recordFromTitle)
-                        .accessibilityValue(RecordingSourceCopy.title(source))
-                        .accessibilityIdentifier(AX.MacHome.source)
-                    }
-                }
-                .padding(.trailing, 14)
-            }
-            .padding(4)
-            .glassEffect(.regular, in: .capsule)
-        }
-    }
-
-    /// The sources, each choosing this Mac's setting and recording with it (as File → Record From).
-    @ViewBuilder private var sourceItems: some View {
-        let current = env.settings.recordingSource
-        Section(RecordingSourceCopy.recordFromTitle) {
-            ForEach(RecordSourceOrder.all, id: \.self) { option in
-                Toggle(isOn: Binding(get: { current == option },
-                                     // Any choice records, the current (checked) source too: a toggle's set
-                                     // gets false for the checked one, which recorded nothing (G4).
-                                     set: { _ in starter.record(from: option, origin: .recordControl) })) {
-                    Label(RecordingSourceCopy.title(option), systemImage: RecordingSourceCopy.symbol(option))
-                }
-                .accessibilityIdentifier(AX.Mac.toolbarRecordSource(option.rawValue))
-            }
-        }
-        .disabled(env.recorder.isActive)
-    }
-
-    /// The record menu (the key's right-click and the source words): the sources, Import, Always-On (as the old
-    /// record control's).
-    @ViewBuilder private var menuContent: some View {
-        if env.macAudioAvailable {
-            sourceItems
-            Divider()
-        }
-        Button("Import Audio…") { selection.importRequested = true }
-        if AlwaysOnMenuItem.isOffered(env) {
-            Button(AlwaysOnMenuItem.title) { AlwaysOnMenuItem.choose(env: env, selection: selection) }
-        }
-    }
-
-    private var footer: some View {
-        let status = env.sync.map { env.settings.syncEnabled ? $0.status : .off } ?? .off
-        let copy = env.copy
-        let text = SyncCopy.footer(status, copy: DeviceCopy(platform: .mac, syncOn: copy.syncOn,
-                                                            cloudCopyKept: copy.cloudCopyKept, claudeOn: copy.claudeOn))
-        return Button {
-            navigator.tab = .icloud
-            openSettings()
-        } label: {
-            Text(text)
-                .font(DS.Typo.caption)
-                .foregroundStyle(status.isPaused ? DS.Colour.warningText : DS.Colour.secondary)
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .frame(minHeight: 22)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help("iCloud settings")
-        .accessibilityHint("Opens Settings, iCloud")
-        .accessibilityIdentifier(AX.MacHome.footer)
     }
 }

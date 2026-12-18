@@ -4,9 +4,9 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac home's header row (board A2-Mac; `home-timeline.md` "Mac home as built"): the Sections control
-/// "Recordings | People" (⌘1, ⌘2 through `MacHomeCommands`), the search field with "Person ▾", "Tag ▾", "When ▾" and
-/// "Whose ▾" inside it, and the Settings gear. The search narrows the timeline itself (`MacHomeState.query`); while
+/// The Mac home's header row (board A2-Mac; `home-timeline.md` "Mac home as built"): the search field with "Person ▾", "Tag ▾", "When ▾" and
+/// "Whose ▾" inside it, over the
+/// timeline and the pane (Recordings, People and Settings are in `MacHomeSidebar` since 2026-12-18). The search narrows the timeline itself (`MacHomeState.query`); while
 /// People shows, a plain "Search People" field takes its place (board P-Mac-People; no menus), whose words narrow the
 /// People list (`MacHomeState.peopleSearchText`).
 ///
@@ -14,19 +14,11 @@ import TranscribeKit
 /// highlighted one (else keeps the words), Esc clears the words and then leaves the field, Delete in an empty field
 /// removes the last choice. ⌘F (Find) focuses it while no transcript has the keyboard focus.
 struct MacHomeHeader: View {
-    @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var home = MacHomeState.shared
 
     var body: some View {
-        @Bindable var home = home
         HStack(spacing: 16) {
-            CompactSegmentedControl("Sections", options: MacHomePane.allCases, selection: $home.pane,
-                                    title: \.title, size: .regular, id: AX.MacHome.sections,
-                                    optionID: { $0 == .recordings ? AX.MacHome.recordings : AX.MacHome.people },
-                                    valueText: { $0.rawValue })
-                .help("Recordings (⌘1) or People (⌘2)")
-            Spacer(minLength: 8)
             switch home.pane {
             case .recordings:
                 MacHomeSearchField()
@@ -36,20 +28,7 @@ struct MacHomeHeader: View {
                 MacPeopleSearchField()
                     .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
             }
-            Spacer(minLength: 8)
-            Button {
-                openSettings()
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(DS.Colour.secondary)
-                    .frame(width: 32, height: 32)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help("Settings (⌘,)")
-            .accessibilityLabel("Settings")
-            .accessibilityIdentifier(AX.MacHome.settings)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
         .frame(height: MacHomeMetrics.headerHeight)
