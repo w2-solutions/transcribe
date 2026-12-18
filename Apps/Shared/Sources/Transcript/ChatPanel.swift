@@ -435,7 +435,11 @@ struct ChatPanel: View {
                 Text(text)
                     .font(ChatStyle.status)
                     .foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                    // No `fixedSize(vertical:)`: while the Mac inspector slides in its width starts near zero, and a
+                    // text fixed to its ideal height then measured a word a line, about 1,200 pt, which pushed the
+                    // window's header, toolbar and this panel out of view (2026-12-18,
+                    // `MacChatTests.testNoReadyModelOpensTheSummariesSettings`). The panel's own height bounds it.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier(AX.Chat.unavailable)
             }
             if let settings {
