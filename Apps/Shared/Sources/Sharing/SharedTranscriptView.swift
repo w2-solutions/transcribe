@@ -245,6 +245,9 @@ struct SharedTranscriptView: View {
                                     focusRequest: searchFocusRequest)
             }
         }
+        #if os(macOS)
+        .pinnedTranscriptHeader { pinnedLines(copy, state, sender: sender, hasTranscript: hasTranscript) }
+        #endif
         .safeAreaBar(edge: .bottom) {
             if copy.level == .audio {
                 TranscriptPlayer(audioURL: url, peaks: Self.flatPeaks, duration: copy.duration, turns: state.turns,
@@ -263,22 +266,6 @@ struct SharedTranscriptView: View {
     private func header(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
                         hasTranscript: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            #if os(macOS)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(Self.title(copy))
-                    .font(DS.Typo.panelTitle)
-                    .foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier(AX.SharedTranscript.title)
-                    .staticTextOnMac()
-                Text(Self.fromLine(copy, sender: sender))
-                    .font(DS.Typo.meta)
-                    .foregroundStyle(DS.Colour.secondary)
-                    .accessibilityIdentifier(AX.SharedTranscript.from)
-                    .staticTextOnMac()
-            }
-            #endif
             if copy.newerFormat {
                 Text(SharingCopy.newerFormat)
                     .font(DS.Typo.meta)
@@ -287,11 +274,9 @@ struct SharedTranscriptView: View {
                     .accessibilityIdentifier(AX.SharedTranscript.newerFormat)
                     .staticTextOnMac()
             }
-            let speakers = SharedTranscriptModel.shownSpeakers(state)
-            if hasTranscript, !speakers.isEmpty {
-                // Read-only: plain chips, no naming, no colour menu.
-                TranscriptSpeakersLine(speakers: speakers, onTap: nil)
-            }
+            #if os(iOS)
+            speakersLine(state, hasTranscript: hasTranscript)
+            #endif
             if copy.level?.includesTranscript != true {
                 Text(SharingCopy.summaryOnlyNote(sender))
                     .font(DS.Typo.subheadline)
@@ -304,6 +289,38 @@ struct SharedTranscriptView: View {
                                  onChat: sectionChat(copy, state))
         }
     }
+
+    /// Read-only: plain chips, no naming, no colour menu.
+    @ViewBuilder
+    private func speakersLine(_ state: TranscriptViewState, hasTranscript: Bool) -> some View {
+        let speakers = SharedTranscriptModel.shownSpeakers(state)
+        if hasTranscript, !speakers.isEmpty {
+            TranscriptSpeakersLine(speakers: speakers, onTap: nil)
+        }
+    }
+
+    #if os(macOS)
+    /// The title, "From Sam · …" and the speakers: they stay while the transcript scrolls, as on the user's own.
+    @ViewBuilder
+    private func pinnedLines(_ copy: SharedCopy, _ state: TranscriptViewState, sender: String,
+                             hasTranscript: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(Self.title(copy))
+                .font(DS.Typo.panelTitle)
+                .foregroundStyle(DS.Colour.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier(AX.SharedTranscript.title)
+                .staticTextOnMac()
+            Text(Self.fromLine(copy, sender: sender))
+                .font(DS.Typo.meta)
+                .foregroundStyle(DS.Colour.secondary)
+                .accessibilityIdentifier(AX.SharedTranscript.from)
+                .staticTextOnMac()
+        }
+        speakersLine(state, hasTranscript: hasTranscript)
+    }
+    #endif
 
     // MARK: Toolbar
 

@@ -331,9 +331,11 @@ struct TranscriptView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 10) {
-                    // The title block is in the content (the bar no longer shows it).
+                    // The title block is in the content (the bar no longer shows it); the Mac pins it above.
+                    #if os(iOS)
                     headline(recording)
                     tagsLine(recording)
+                    #endif
                     HStack {
                         StatusPill("Speakers pending")
                             .accessibilityIdentifier(AX.Transcript.speakersPendingPill)
@@ -389,6 +391,12 @@ struct TranscriptView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        #if os(macOS)
+        .pinnedTranscriptHeader {
+            headline(recording)
+            tagsLine(recording)
+        }
+        #endif
         .screenBackground()
     }
 
@@ -476,7 +484,10 @@ struct TranscriptView: View {
         .onScrollGeometryChange(for: Bool.self) {
             $0.contentOffset.y + $0.contentInsets.top < 60
         } action: { _, onScreen in
+            #if os(iOS)
+            // On the Mac the header never scrolls away.
             scroll.headerOnScreen = onScreen
+            #endif
             // iPhone (new home): the bar shows the title once the in-content title has scrolled under it.
             if headlineHidden == onScreen { headlineHidden = !onScreen }
         }
@@ -528,6 +539,9 @@ struct TranscriptView: View {
                                     focusOnAppear: findTakesFocus)
             }
         }
+        #if os(macOS)
+        .pinnedTranscriptHeader { pinnedLines(recording, state) }
+        #endif
         .safeAreaBar(edge: .bottom) {
             VStack(spacing: 8) {
                 // Play Karan's turns (new home's chip menu): what is playing, and × to play everyone again.
@@ -582,7 +596,7 @@ struct TranscriptView: View {
     #if os(macOS)
     /// The Mac pane's header row in the new home (`transcript-redesign.md` "Mac transcript pane"): at the right "Chat"
     /// (a toggle, pressed while the panel is open; ⌘J still works), "Share ▾" (Share With…, Share…, Export…), Copy and
-    /// ⋯. The title and subtitle are the content's own `TranscriptHeadline`, which scrolls; this row stays.
+    /// ⋯. The title and subtitle are the content's own `TranscriptHeadline`, pinned under this row.
     private func macPaneHeader(_ recording: Recording, _ state: TranscriptViewState, audio: RecordingAudioState,
                                processing: Bool) -> some View {
         let share = shareExport(recording, processing: processing)
@@ -706,20 +720,31 @@ struct TranscriptView: View {
     /// "Yesterday · 4:10 pm · 42 min · Work" (the space opens the space control), the people chips with their menus,
     /// the tags line, then the ask row, "Shared with", the summary, the failed and no-speech cards. The classic header
     /// (the speakers line) went with the old roots at the swap (2026-12-16).
+    ///
+    /// On the Mac the title, people and tags (`pinnedLines`) stay above the scrolling part; the rest scrolls
+    /// (2026-12-18, Liam: "keep the heading and meta data frozen (not the summary)").
     @ViewBuilder
     private func header(_ recording: Recording, _ state: TranscriptViewState, hasAudio: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            headline(recording)
-            let chips = TranscriptChips.chips(speakers: state.speakers, turnKeys: state.turns.map(\.effectiveSpeakerKey))
-            if state.phase == .ready, !chips.isEmpty {
-                TranscriptPeopleChips(chips: chips) { chip, action in
-                    chipAction(chip, action, recording: recording, state: state)
-                }
-                .equatable()
-            }
-            tagsLine(recording)
+            #if os(iOS)
+            pinnedLines(recording, state)
+            #endif
             headerTail(recording, state, hasAudio: hasAudio)
         }
+    }
+
+    /// The title block, the people chips and the tags line.
+    @ViewBuilder
+    private func pinnedLines(_ recording: Recording, _ state: TranscriptViewState) -> some View {
+        headline(recording)
+        let chips = TranscriptChips.chips(speakers: state.speakers, turnKeys: state.turns.map(\.effectiveSpeakerKey))
+        if state.phase == .ready, !chips.isEmpty {
+            TranscriptPeopleChips(chips: chips) { chip, action in
+                chipAction(chip, action, recording: recording, state: state)
+            }
+            .equatable()
+        }
+        tagsLine(recording)
     }
 
     /// The title block, with the space control (a popover from it on the Mac; a sheet on the iPhone, from
@@ -1444,6 +1469,21 @@ extension View {
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
     }
+
+    #if os(macOS)
+    /// Lines that stay above a transcript while it scrolls, on the pane's own ground with a hairline under them.
+    func pinnedTranscriptHeader<Lines: View>(@ViewBuilder _ lines: () -> Lines) -> some View {
+        let content = VStack(alignment: .leading, spacing: 12) { lines() }
+        return safeAreaInset(edge: .top, spacing: 0) {
+            content
+                .readingColumn()
+                .padding(.top, 4)
+                .padding(.bottom, 12)
+                .background(DS.Colour.ground)
+                .overlay(alignment: .bottom) { Rectangle().fill(DS.Colour.divider).frame(height: 1) }
+        }
+    }
+    #endif
 }
 
 /// Scroll state the follow logic reads but no view draws, kept out of `@State` values so a scroll never re-renders the

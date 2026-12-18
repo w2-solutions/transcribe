@@ -44,6 +44,7 @@ Back (label "Recordings", a chevron only), then at the right "Copy with speakers
 
 ### Turns
 
+- **Mac: the heading stays while the transcript scrolls** (2026-12-18, Liam: "keep the heading and meta data frozen (not the summary)"): title, subtitle, people chips and tags (`pinnedLines`, `pinnedTranscriptHeader`) sit under the Chat / Share / Copy row over a hairline; the ask row, "Shared with", the summary and the turns scroll. The shared transcript and the processing layout do the same. The iPhone keeps its scrolling header: its bar shows the title once it has gone.
 - Each turn is one button (tap plays from its start; the transcript follows playback, `ui-redesign.md`): a time column 42 wide, right-aligned, 12 pt tabular ("0:04"), then a 3 pt bar in the speaker's colour and, 10 pt in, the speaker's name (13 pt semibold in the colour's dark shade) and the text (16/23).
 - The name shows only when the speaker changes (CLAUDE.md "Design tokens"; the board alternates speakers so every turn shows it). Unnamed: "Speaker 2" in its slot colour, no dash.
 - The playing turn: an 8 % accent background (radius 12), its time accent and semibold; the phrase under the playhead marked with a 20 % accent highlight (radius 4) when word timings exist.
