@@ -11,8 +11,8 @@ import TranscribeKit
 /// another device) falls back to All.
 ///
 /// The row owns the space options (space options of 2026-12-18, Liam): "+" opens New Space and selects the space it
-/// makes, Edit opens Manage Spaces, and touch and hold (iPhone) or right-click (Mac) a space for Open Space, Rename…,
-/// Manage Spaces… and Delete Space…. Like a browser's tabs: the + at the end of the row, a tab's own options on the tab.
+/// makes and stays in view at the end of the row, Edit opens Manage Spaces, and the chosen space's chevron (or touch and
+/// hold, or right-click, on any space) has Space Settings…, Rename…, Manage Spaces… and Delete Space….
 /// On the Mac the switcher is the kit's `.compact` size; with no spaces it shows only where it has "+" (Recordings).
 struct SpaceSwitcherView: View {
     @Environment(AppEnvironment.self) private var env
@@ -121,12 +121,12 @@ struct SpaceSwitcherView: View {
             .accessibilityIdentifier(AX.Spaces.switcher)
     }
 
-    /// Touch and hold or right-click a space: Open Space, Rename…, Manage Spaces…, Delete Space….
+    /// The chosen space's chevron, or touch and hold or right-click any space: Space Settings…, Rename…, Manage Spaces…, Delete Space….
     private func menu(for item: SpaceSwitcher.Item, spaces: [SpaceItem]) -> [SpaceSwitcher.MenuItem] {
         let id = item.id
         let space = spaces.first { $0.id == id } ?? SpaceItem(id: id, name: item.name)
         return [
-            SpaceSwitcher.MenuItem(SpaceSwitcherCopy.openSpace, systemImage: "square.stack") {
+            SpaceSwitcher.MenuItem(SpaceSwitcherCopy.settings, systemImage: "gearshape") {
                 router.path.append(.space(id))
             },
             SpaceSwitcher.MenuItem(SpacesCopy.renameButton, systemImage: "pencil") {
@@ -170,6 +170,6 @@ struct SpaceSwitcherView: View {
 
 /// The switcher's menu wording (`spaces.md` "Space switcher").
 enum SpaceSwitcherCopy {
-    static let openSpace = "Open Space"
+    static let settings = "Space Settings…"
     static let manageSpaces = "Manage Spaces…"
 }
