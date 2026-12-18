@@ -22,6 +22,7 @@ struct ModelChooserTests {
     static let pApple = RowRef(device: p, key: .apple)
     static let mFuture = RowRef(device: m, key: ModelKey("cloud|future|model-x"))
     static let appleCore = ModelChooser.Identity(provider: "apple", model: "apple.core3")
+    static let opus = ClaudeModels.key("claude-opus-5-5")
 
     static func identity(_ key: ModelKey) -> ModelChooser.Identity? {
         switch key {
@@ -162,6 +163,22 @@ struct ModelChooserTests {
                       other: Other(activeAt: 22), backoff: [mQwen: 100], expect: .elsewhere(pApple, 24)))
         c.append(Case(name: "30d seen from M: runs at 24 at the earliest", rows: mutual, now: 24,
                       other: Other(activeAt: 23), backoff: [mQwen: 100], expect: .run(mApple, [mApple])))
+        // A Claude model is one row for all devices (Liam, 2026-12-18): it runs at Anthropic, so a device that can run
+        // it never hands it to another device's row of the same model.
+        let pOpus = Row(RowRef(device: p, key: opus), .ready, readySince: -600)
+        let mOpus = RowRef(device: m, key: opus)
+        c.append(Case(name: "31 another device's Claude row is not waited for when this device can run it",
+                      rows: [pOpus, Row(mOpus), Row(mApple)], other: Other(activeAt: 0),
+                      expect: .run(mOpus, [mOpus, mApple])))
+        c.append(Case(name: "31b it is waited for when this device's row of it can't run",
+                      rows: [pOpus, Row(mOpus, .unavailable), Row(mApple)], other: Other(activeAt: 0),
+                      expect: .elsewhere(pOpus.ref, 20)))
+        c.append(Case(name: "31c the plan does not stop at another device's row of the same Claude model",
+                      rows: [Row(mQwen), pOpus, Row(mOpus)], other: Other(activeAt: 0),
+                      expect: .run(mQwen, [mQwen, mOpus])))
+        c.append(Case(name: "31d with automatic summaries off here the other device's row is not skipped",
+                      rows: [pOpus, Row(mOpus)], other: Other(activeAt: 0), selfAuto: false,
+                      expect: .elsewhere(pOpus.ref, 20)))
         // Beyond the table: a job report on another recording holds nothing.
         c.append(Case(name: "a job on another recording holds nothing", rows: [Row(mApple)],
                       other: Other(activeAt: -2, job: (otherRecording, -5)), expect: .run(mApple, [mApple])))

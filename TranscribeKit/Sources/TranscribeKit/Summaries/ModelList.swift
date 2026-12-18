@@ -90,7 +90,7 @@ public enum ModelList {
     /// One edit of the list.
     public enum Edit: Sendable, Equatable {
         case moveToTop(RowRef), moveUp(RowRef), moveDown(RowRef)
-        /// The iPhone's drag in Edit: the row's new 0-based place among the visible rows (clamped to the list).
+        /// The iPhone's drag in Edit: the row's new 0-based place among the visible places (`places`, clamped to the list).
         case move(RowRef, to: Int)
         /// D6: a stamped `gone` mark; detection never writes one.
         case remove(RowRef)
@@ -236,14 +236,38 @@ public enum ModelList {
         return rows.map(canonical).filter { seen.insert($0).inserted }
     }
 
+    // MARK: Groups
+
+    /// The key a row groups under, nil for a row that stands alone. A Claude model runs at Anthropic, not on the device,
+    /// so its rows (one per device, `ModelRanking.addClaude`) are one place in the list: Settings shows them as one row
+    /// "on all your devices", and every move or removal takes them together (Liam, 2026-12-18).
+    public static func groupKey(_ key: ModelKey) -> ModelKey? { ClaudeModels.isClaude(key) ? key : nil }
+
+    /// `refs` as places in the list, top first: a row that stands alone is a place of its own; the rows of one group are
+    /// one place, where its first row is, in the order they come.
+    public static func places(_ refs: [RowRef]) -> [[RowRef]] {
+        var out: [[RowRef]] = []
+        var at: [ModelKey: Int] = [:]
+        for ref in refs {
+            if let g = groupKey(ref.key) {
+                if let i = at[g] { out[i].append(ref); continue }
+                at[g] = out.count
+            }
+            out.append([ref])
+        }
+        return out
+    }
+
     // MARK: Edits
 
     /// The copy of the choices this device writes for `op` (D2): the winners, with the part `op` changes stamped
     /// `(maxRev + 1, selfID)`. Within D28's limits, trimming only the marks D28 allows; otherwise `ListFull`.
     ///
     /// Moves reorder the visible rows among the places they hold in the stored order, so with sync off (only this
-    /// device's rows visible) the other devices' rows keep their places (D7). Remove takes the row out of `list.rows`
-    /// and marks it gone; Add marks it back and puts it at the bottom. A list write leaves out rows whose winning mark
+    /// device's rows visible) the other devices' rows keep their places (D7). A group (`groupKey`) is one place: a move
+    /// takes all its rows together, so they end up next to each other. Remove takes the row (a group's rows: all of
+    /// them) out of `list.rows` and marks it gone; Add marks it back and puts it at the bottom, or a group's row after
+    /// the group's last row. A list write leaves out rows whose winning mark
     /// is gone (the mark keeps them hidden).
     public static func edit(_ list: EffectiveList, _ op: Edit, selfID: UUID, now: Date) -> Result<SharedChoices, ListFull> {
         // A winning prompt this build can't write (a newer build's longer instructions) is left out, so it never
@@ -262,13 +286,21 @@ public enum ModelList {
             var next = order.makeIterator()
             return full.map { visibleSet.contains($0) ? (next.next() ?? $0) : $0 }
         }
+        /// Moves the place that holds `ref` (a group moves whole, and its rows come together), among the visible
+        /// places.
         func move(_ ref: RowRef, to target: (Int) -> Int) -> [String] {
-            var order = visible
-            guard let i = order.firstIndex(of: ref.string) else { return full }
+            var order = places(list.rows.map(\.ref)).map { $0.map(\.string) }
+            guard let i = order.firstIndex(where: { $0.contains(ref.string) }) else { return full }
             let j = min(max(target(i), 0), order.count - 1)
             let s = order.remove(at: i)
             order.insert(s, at: j)
-            return reordered(order)
+            return reordered(order.flatMap { $0 })
+        }
+        /// The row and, for a group, every row of it in the list or visible.
+        func members(_ ref: RowRef) -> [String] {
+            guard let g = groupKey(ref.key) else { return [ref.string] }
+            var seen = Set<String>()
+            return ([ref.string] + full + visible).filter { RowRef($0)?.key == g && seen.insert($0).inserted }
         }
 
         switch op {
@@ -277,11 +309,21 @@ public enum ModelList {
         case .moveDown(let r): c.list = .init(rev: rev, by: selfID, rows: move(r) { $0 + 1 }, waitMin: wait)
         case .move(let r, let place): c.list = .init(rev: rev, by: selfID, rows: move(r) { _ in place }, waitMin: wait)
         case .remove(let r):
-            c.marks[r.string] = .init(rev: rev, by: selfID, gone: true)
-            c.list = .init(rev: rev, by: selfID, rows: full.filter { $0 != r.string }, waitMin: wait)
+            let all = Set(members(r))
+            for s in all { c.marks[s] = .init(rev: rev, by: selfID, gone: true) }
+            c.list = .init(rev: rev, by: selfID, rows: full.filter { !all.contains($0) }, waitMin: wait)
         case .add(let r):
             c.marks[r.string] = .init(rev: rev, by: selfID, gone: false)
-            c.list = .init(rev: rev, by: selfID, rows: full.contains(r.string) ? full : full + [r.string], waitMin: wait)
+            var rows = full
+            if !rows.contains(r.string) {
+                // A group's new row joins it, after its last row; anything else goes to the bottom.
+                if let g = groupKey(r.key), let last = rows.lastIndex(where: { RowRef($0)?.key == g }) {
+                    rows.insert(r.string, at: last + 1)
+                } else {
+                    rows.append(r.string)
+                }
+            }
+            c.list = .init(rev: rev, by: selfID, rows: rows, waitMin: wait)
         case .setWait(let minutes):
             c.list = .init(rev: rev, by: selfID, rows: full, waitMin: min(max(minutes, 0), ModelRowCodec.maxWaitMinutes))
         case .setPrompt(let text):

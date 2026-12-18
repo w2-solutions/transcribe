@@ -61,6 +61,56 @@ struct ClaudeSummaryJobsTests {
                 "a model in the list is not offered again")
     }
 
+    /// A Claude model is one row for all devices (Liam, 2026-12-18): a device that joins after another device added
+    /// it gets its own row of it, in the group's place, by itself once the list can be edited; Settings shows one row
+    /// "on all your devices"; removing it removes every device's row, and it is not added back by itself.
+    @Test func aDeviceThatJoinsLaterGetsTheClaudeRowInItsPlace() async throws {
+        let onDevice = FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
+        let hosted = FakeHostedModelSource(key: Self.key)
+        let s = try SummaryApp(provider: onDevice, hostedModelSource: hosted)
+        defer { s.cleanUp() }
+        await s.launch()
+        s.app.settings.autoSummaries = false
+        let selfID = try #require(s.store.deviceRecordID)
+
+        // Another Mac, already in the account's zone, whose list puts Claude Opus 5.5 first.
+        let otherID = UUID()
+        let other = LibraryDevice(id: otherID, kind: CaptureChannel.mac, appVersion: "0.15.0", summarizerRaw: "ready",
+                                  now: s.clock.date)
+        let secs = Int64(s.clock.date.timeIntervalSince1970)
+        other.modelsData = ModelRowCodec.encode(DeviceReport(auto: true, name: "MacBook Pro", rows: [
+            .init(k: Self.opus.raw, s: RowStatus.ready.rawValue, f: secs, p: "remoteAPI", m: "claude-opus-5-5"),
+            .init(k: ModelKey.apple.raw, s: RowStatus.ready.rawValue, f: secs, p: "apple", m: "apple.core3"),
+        ]))
+        let order = [RowRef(device: otherID, key: Self.opus), RowRef(device: otherID, key: .apple),
+                     RowRef(device: selfID, key: .apple)]
+        other.choicesData = ModelRowCodec.encode(SharedChoices(list: .init(rev: 5, by: otherID,
+                                                                           rows: order.map(\.string), waitMin: 0)))
+        other.choicesAccount = "account"
+        s.context.insert(other)
+        let state = SyncRecordState(recordName: SyncRecordID(type: .device, entityID: otherID).recordName, type: .device,
+                                    entityID: otherID, now: s.clock.date)
+        state.systemFields = Data([1])
+        s.context.insert(state)
+        try s.context.save()
+        s.app.heartbeat.sync = { HeartbeatSyncState(syncOn: true, account: "account", listReady: true) }
+        s.ranking.refresh()
+
+        let mine = RowRef(device: selfID, key: Self.opus)
+        #expect(s.ranking.effective.rows.map(\.ref).prefix(2) == [RowRef(device: otherID, key: Self.opus), mine])
+        #expect(hosted.chosen == [Self.opus])
+        let p = s.ranking.presentation(opener: nil)
+        #expect(p.rows.filter { $0.model == "Claude Opus 5.5" }.count == 1)
+        #expect(p.rows.first?.subtitle.hasPrefix("on all your devices") == true, "\(p.rows.map(\.subtitle))")
+        #expect(p.rows.first?.ref == mine)
+
+        // Removed from here: gone on both devices, and not joined again.
+        #expect(s.ranking.remove(mine) == .saved)
+        s.ranking.refresh()
+        #expect(!s.ranking.effective.rows.contains { $0.ref.key == Self.opus })
+        #expect(hosted.chosen.isEmpty)
+    }
+
     // MARK: Summaries
 
     @Test func theTopClaudeRowMakesTheSummaryAndSaysSo() async throws {
