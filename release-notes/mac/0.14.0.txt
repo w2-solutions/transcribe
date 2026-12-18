@@ -1,0 +1,11 @@
+A new layout. New Recording, Recordings, People, your spaces and Settings now sit in one list down the left side. Choose a space to see its name, its people and Space Settings above its recordings. Search is at the top of the list. Drag the divider to make the list wider or narrower: the transcript fills the rest, and its title, people and tags stay in view while you scroll.
+
+A clearer summary. Everything is open from the start, with action items grouped by person. Close one item, one section or everything at once.
+
+Sections and tags. Split a recording into sections, by hand or with Find Sections, and give each its own tags. Tags can have descriptions, written by AI or by you, and Manage Tags is now one screen.
+
+Sort Into Spaces. File the recordings and people that aren't in a space yet, and check the list before anything moves. It's under Edit, next to Spaces.
+
+Settings. Choosing models now has its own page, apart from Summaries. Claude is now AI apps, and works with other apps that support MCP.
+
+Update the iPhone app to 0.14.0 too. Versions before 0.14.0 can't open this version's library.
