@@ -60,7 +60,8 @@ extension SyncSuites {
             let h = try await make()
             defer { h.t.cleanup() }
             try h.bookA.link(FakeContacts.ID.karanMehta, toProfile: h.t.karan)
-            #expect(h.t.a.pending > 0, "the fingerprints sync")
+            _ = try h.t.a.sync.detector.flush()   // a save is marked for sending only when the detector reads it
+            #expect(h.t.a.pending == 1, "the voice, for its fingerprints")
             await h.t.settleBoth()
 
             #expect(profile(h.t.a, h.t.karan)?.contactIdentifier == FakeContacts.ID.karanMehta)

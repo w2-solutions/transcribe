@@ -371,7 +371,7 @@ struct CKRecordCodecTests {
     @Test func aVoicesTagIDsRoundTripAndANullIsNeverSentAsAClear() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         #expect(CKRecordCodec.kinds(.profile)["tagIDs"] == .strings)
-        #expect(SyncSchema.addedFields(.profile) == ["tagIDs"])
+        #expect(SyncSchema.addedFields(.profile) == ["tagIDs", "contactKeys"])
         let id = SyncRecordID(type: .profile, entityID: UUID())
         let tags = [UUID(), UUID()].map(\.uuidString).sorted()
         let saved = try codec.encode(SyncRecord(id: id, fields: ["name": .string("Karan"), "tagIDs": .strings(tags),

@@ -397,7 +397,8 @@ extension SyncSuites {
             await t.b.sync.start()
             #expect(await t.b.transport.refetchCount == 1)
             expectVoiceTags(t, t.karan, Set(ids))
-            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // As a set: "profiles.v12" was done already, so "profiles.v11" is written after it here.
+            #expect(Set(t.b.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
             expectConverged(t.devices)

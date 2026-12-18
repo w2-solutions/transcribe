@@ -6,6 +6,7 @@ import Testing
 /// A contact's fingerprints (schema V12, `contact-sync.md`): what makes the same person on two devices match, what
 /// never does, and how a synced list is read.
 @Suite("ContactKeys")
+@MainActor
 struct ContactKeysTests {
     private func card(_ id: String = "c", given: String = "", family: String = "", org: String = "",
                       phones: [String] = [], emails: [String] = []) -> ContactCard {
