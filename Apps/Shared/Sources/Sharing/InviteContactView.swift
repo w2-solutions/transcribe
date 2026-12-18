@@ -418,10 +418,9 @@ enum ContactsOnPersonRelease {
     static var isOn: Bool { ContactsRelease.contactsOnPerson(platform: DevicePlatform.current) }
 }
 
-/// Release 2's contact invites (decision 6: iPhone only; `ContactsRelease.invites`): Invite…, the share sheet's "In
-/// this recording" and "Add from Contacts…", and the person page's invite through Messages or Mail. Off in every
-/// Release build, even though Contacts on a person ships (2026-12-17): every invite place checks this switch itself, so
-/// having Contacts never turns an invite on. Debug builds have it, except UI-test runs without
+/// Release 2's contact invites (`ContactsRelease.invites`; the iPhone from 2026-12-17, the Mac from 2026-12-18):
+/// Invite…, the share sheet's "In this recording" and "Add from Contacts…", and the person page's invite through
+/// Messages or Mail. Every invite place checks this switch itself, so having Contacts never turns an invite on. Debug builds have it, except UI-test runs without
 /// `TRANSCRIBE_CONTACT_INVITES=1`, which see what a Release build shows.
 enum ContactInvitesRelease {
     static var isOn: Bool {

@@ -96,7 +96,7 @@ A rare race remains: the lookup finds the address, then the invite finds no acco
   - iPhone: `MFMessageComposeViewController` or `MFMailComposeViewController`, falling back to `UIActivityViewController` with the same text.
   - Mac: `NSSharingService(.composeMessage / .composeEmail)` with recipients and subject.
   - When neither works, the message is copied to the clipboard and the toast says so. Nothing is sent unless the user sends it.
-- **The gate:** `ContactInvitesRelease.isOn` (`ContactsRelease.invites`): on in iPhone Release builds (release 2 ships whole, Liam 2026-12-17: `contact-sharing.md` "What ships when") and never on the Mac; on in DEBUG iPhone runs, except UI-test runs without `TRANSCRIBE_CONTACT_INVITES=1` (a fake address book alone no longer turns it on, so those runs show the Release shape). Release 1's share sheet (and `ShareSheetRedesignTests`, which expects no `share.addFromContacts`) is unchanged. Turned on 2026-12-17 with the usage string's invite clause ("…and helps you invite people to recordings you share.").
+- **The gate:** `ContactInvitesRelease.isOn` (`ContactsRelease.invites`): on in iPhone Release builds (release 2 ships whole, Liam 2026-12-17: `contact-sharing.md` "What ships when") and, since 2026-12-18 (Liam), Mac Release builds; on in DEBUG runs, except UI-test runs without `TRANSCRIBE_CONTACT_INVITES=1` (a fake address book alone no longer turns it on, so those runs show the Release shape). Release 1's share sheet (and `ShareSheetRedesignTests`, which expects no `share.addFromContacts`) is unchanged. Turned on 2026-12-17 with the usage string's invite clause ("…and helps you invite people to recordings you share.").
 
 ## Test hooks and ids
 
@@ -139,5 +139,5 @@ A rare race remains: the lookup finds the address, then the invite finds no acco
   - What `hasiCloudAccount` reports for an address with no account.
   - Whether a pending participant removed and replaced in one save gets Apple's invitation, which Transcribe never sends itself.
 - On devices: the composers' delegates, `NSSharingService` with recipients on the Mac, and the fallback when Mail is not set up.
-- The Mac has no invite entry yet. The view is shared, but only the iPhone's share sheet presents it.
+- The Mac's invite (2026-12-18: the share sheet's In this recording and Add from Contacts…, the person page's invite) has never run on a real Mac: Transcribe's own contact list over the open share sheet, Invite pushed over it, and `NSSharingService` (`composeMessage`, `composeEmail`) with recipients.
 - Open: whether a not-found address should stay selected. As built it stays selected and marked, so the user picks another. Copy Invite Link is a secondary button for people who want to send the link another way.
