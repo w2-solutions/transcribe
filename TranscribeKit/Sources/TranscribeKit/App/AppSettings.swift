@@ -57,6 +57,7 @@ public final class AppSettings {
         // The redesign of 2026-12-16 (`redesign-skeleton.md`): per device, never synced. (`debug.useNewHome`, the Debug
         // "Use new home" switch, went at the swap, 2026-12-16; a value left in defaults is never read.)
         static let selectedSpaceID = "home.selectedSpaceID"
+        static let selectsNoSpace = "home.selectsNoSpace"
         // "home.timelineGrouping" held Group by (Day, Week, Month, Year) until 2026-12-17; no longer read.
         static let spaceExplainerSeen = "spaces.explainerSeen"
         static let discardHintSeen = "people.discardHintSeen"
@@ -193,8 +194,34 @@ public final class AppSettings {
 
     /// The space chosen in the space switcher, shared by Recordings, People and Search; nil = All (`spaces.md`). A
     /// space deleted here or on another device reads as All where it is used.
+    ///
+    /// Setting it (All or a space) leaves No space; `spaceSelection` is the whole choice.
     public var selectedSpaceID: UUID? {
-        didSet { defaults.set(selectedSpaceID?.uuidString, forKey: Key.selectedSpaceID) }
+        didSet {
+            defaults.set(selectedSpaceID?.uuidString, forKey: Key.selectedSpaceID)
+            if selectsNoSpace { selectsNoSpace = false }
+        }
+    }
+    /// Recordings shows the recordings in no space (`SpaceSelection.noSpace`); `selectedSpaceID` is nil then, so People
+    /// and Search read All. Set through `spaceSelection`.
+    public private(set) var selectsNoSpace: Bool {
+        didSet { defaults.set(selectsNoSpace, forKey: Key.selectsNoSpace) }
+    }
+    /// The space switcher's whole choice: All, a space, or No space (`SpaceSelection`, space options of 2026-12-18).
+    public var spaceSelection: SpaceSelection {
+        get {
+            if let id = selectedSpaceID { return .space(id) }
+            return selectsNoSpace ? .noSpace : .all
+        }
+        set {
+            switch newValue {
+            case .all: selectedSpaceID = nil
+            case .space(let id): selectedSpaceID = id
+            case .noSpace:
+                selectedSpaceID = nil
+                selectsNoSpace = true
+            }
+        }
     }
     /// A space's page has been opened once, so its explainer paragraph no longer shows (`spaces.md`). Default false.
     public var spaceExplainerSeen: Bool { didSet { defaults.set(spaceExplainerSeen, forKey: Key.spaceExplainerSeen) } }
@@ -324,6 +351,7 @@ public final class AppSettings {
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]
         serverApps = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverApps) as? [String: String] ?? [:]
         selectedSpaceID = defaults.string(forKey: Key.selectedSpaceID).flatMap(UUID.init(uuidString:))
+        selectsNoSpace = defaults.object(forKey: Key.selectsNoSpace) as? Bool ?? false
         spaceExplainerSeen = defaults.object(forKey: Key.spaceExplainerSeen) as? Bool ?? false
         discardHintSeen = defaults.object(forKey: Key.discardHintSeen) as? Bool ?? false
         claudeReadsNoSpace = defaults.object(forKey: fakeKeyPrefix + Key.claudeReadsNoSpace) as? Bool

@@ -18,11 +18,6 @@ extension AX.Spaces {
     static let renameSave = "spaces.rename.save"
     static let renameCancel = "spaces.rename.cancel"
     static let renameMessage = "spaces.rename.message"
-
-    /// The "No space" page (recordings in no space).
-    static let noSpacePage = "spaces.noSpace.page"
-    static let noSpaceEmpty = "spaces.noSpace.empty"
-    static func noSpaceRow(_ i: Int) -> String { "spaces.noSpace.row.\(i)" }
 }
 
 extension AX.Space {

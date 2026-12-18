@@ -51,7 +51,7 @@ Tranche 3.1 made this home the only root in every build (the flag is gone: `rede
 
 Top to bottom (board Main, 390 wide):
 
-1. **Header row:** the space switcher (`spaces.md`) filling the width, then a 44 pt round glass "More" button (⋯, id `home.more`). The ⋯ menu: "Import Audio File…", "Always-On Listening…" (opens the always-on panel, or the consent sheet the first time), "Manage Spaces…", "Manage Tags…", and under All only "Show: Everything / Mine / Shared with me" (the Whose choice; default Everything). No large title: the switcher is the title.
+1. **Header row:** the space switcher (`spaces.md`) filling the width, then a 44 pt round glass "More" button (⋯, id `home.more`). The ⋯ menu: "Import Audio File…", "Always-On Listening…" (opens the always-on panel, or the consent sheet the first time), and under All only "Show: Everything / Mine / Shared with me" (the Whose choice; default Everything). No large title: the switcher is the title. (Manage Spaces… and Manage Tags… left the ⋯ menu on 2026-12-18 at Liam's request: the switcher's Edit and a space name's menu hold the space options, and Manage Tags is in Search's Tag menu; `spaces.md` "Space options".)
 2. **The Now card** (below), when there is something live or waiting. When there is nothing, it is absent and the list starts at the first heading.
 3. **The timeline.**
 

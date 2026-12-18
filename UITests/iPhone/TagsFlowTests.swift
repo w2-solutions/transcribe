@@ -338,7 +338,6 @@ final class TagsFlowTests: FlowTestCase {
         let app = launchLibrary()
         searchByTag(app, "Work", expect: 2)
 
-        app.portBOpenRecordings()
         app.portBManageTags()
         let work = option(app, "Work")
         let i = Int(work.identifier.replacingOccurrences(of: "tags.option.", with: "")) ?? 0
@@ -351,6 +350,7 @@ final class TagsFlowTests: FlowTestCase {
             self.optionNames(app) == ["Ideas", "Personal"]
         }
         done(app)
+        app.portBOpenRecordings()
 
         // Every recording still here; A has no tag now, B only Ideas.
         app.assertCount(3, of: AX.Home.rowStatus)

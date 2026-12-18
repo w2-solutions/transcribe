@@ -249,7 +249,6 @@ public enum SpacesCopy {
     public static func recordingsIn(_ name: String) -> String { "Recordings in \(name)" }
     public static let noRecordingsYet = "No recordings yet."
     public static func showAll(_ n: Int) -> String { "Show all \(n) in Recordings" }
-    public static let noSpaceEmpty = "Every recording is in a space."
 
     // Values
     public static let noOneYet = "No one yet"

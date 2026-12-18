@@ -56,27 +56,24 @@ public enum HomeScreen {
 
     /// The ⋯ menu's entries.
     public enum MoreItem: String, CaseIterable, Sendable {
-        case importAudio, alwaysOn, manageSpaces, manageTags, whose
+        case importAudio, alwaysOn, whose
 
-        /// The rule file's titles: "Import Audio File…", "Always-On Listening…", "Manage Spaces…", "Manage Tags…",
-        /// "Show".
+        /// The rule file's titles: "Import Audio File…", "Always-On Listening…", "Show".
         public var title: String {
             switch self {
             case .importAudio: "Import Audio File…"
             case .alwaysOn: "Always-On Listening…"
-            case .manageSpaces: "Manage Spaces…"
-            case .manageTags: "Manage Tags…"
             case .whose: "Show"
             }
         }
     }
 
-    /// The ⋯ menu in order: Import, Always-on (when it has an action), Manage Spaces, Manage Tags, and under All only
-    /// Show (Everything, Mine, Shared with me). (Group By left it on 2026-12-17: the headings are always relative.)
+    /// The ⋯ menu in order: Import, Always-on (when it has an action), and under All only Show (Everything, Mine,
+    /// Shared with me). (Group By left it on 2026-12-17: the headings are always relative. Manage Spaces and Manage
+    /// Tags left it on 2026-12-18 at Liam's request: the space row's Edit and Search's tags hold them.)
     public static func moreItems(scope: TimelineScope, alwaysOn: AlwaysOnAction?) -> [MoreItem] {
         var items: [MoreItem] = [.importAudio]
         if alwaysOn != nil { items.append(.alwaysOn) }
-        items += [.manageSpaces, .manageTags]
         if offersWhose(scope) { items.append(.whose) }
         return items
     }

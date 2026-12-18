@@ -144,18 +144,18 @@ struct MacTimelineColumn: View {
 
     // MARK: The switcher row
 
-    /// The switcher (hidden with no spaces: `spaces.md`) and the ⋯ menu.
+    /// The switcher and the ⋯ menu. With no spaces the switcher shows All and "+" (it was hidden until 2026-12-18, so
+    /// spaces could only be found in the ⋯ menu); it holds the space options (Edit, a name's menu).
     private var switcherRow: some View {
-        let hasSpaces = folders.contains { $0.isSpace }
+        let known = Set(folders.lazy.filter { $0.isSpace }.map(\.id))
         return HStack(spacing: 8) {
-            if hasSpaces {
-                SpaceSwitcherView(showsNewButton: true, onNew: { home.newSpaceRequested = true },
-                                  itemDrop: SpaceSwitcher.ItemDrop(for: RecordingDragItem.self) { space, dropped in
-                                      file(dropped.map(\.id), into: space.id)
-                                  })
-            } else {
-                Spacer(minLength: 0)
-            }
+            SpaceSwitcherView(showsNewButton: true, onNew: { home.newSpaceRequested = true },
+                              onEdit: { home.manageSpacesRequested = true },
+                              hasRecordingInNoSpace: Spaces.anyInNoSpace(recordings.lazy.map(\.spaceID), known: known),
+                              itemDrop: SpaceSwitcher.ItemDrop(for: RecordingDragItem.self) { space, dropped in
+                                  file(dropped.map(\.id), into: space.id)
+                              })
+            Spacer(minLength: 0)
             moreMenu
         }
         .padding(.leading, 16)
@@ -181,13 +181,6 @@ struct MacTimelineColumn: View {
                 Button(AlwaysOnMenuItem.title, systemImage: "ear") { AlwaysOnMenuItem.choose(env: env, selection: selection) }
                     .accessibilityIdentifier(AX.MacHome.moreAlwaysOn)
             }
-            Divider()
-            Button("New Space…", systemImage: "plus") { home.newSpaceRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreNewSpace)
-            Button("Manage Spaces…", systemImage: "square.stack") { home.manageSpacesRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreManageSpaces)
-            Button(SearchTabCopy.manageTagsMenu, systemImage: "face.smiling") { home.manageTagsRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreManageTags)
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .semibold))
@@ -233,7 +226,7 @@ struct MacTimelineColumn: View {
         var locale: String
         var query: SearchTabQuery
         /// The switcher's space as chosen (`Spaces.validSelection` checks it against the spaces when it is made).
-        var selectedSpaceID: UUID?
+        var selection: SpaceSelection
         var sharedRevision: Int
         var searchableShared: Int
     }
@@ -244,7 +237,7 @@ struct MacTimelineColumn: View {
         let key = ContentKey(saves: librarySaves, recordings: recordings.count, folders: folders.count,
                              profiles: profiles.count, day: TimelineModel.calendar().startOfDay(for: now),
                              locale: Locale.current.identifier, query: home.query,
-                             selectedSpaceID: env.settings.selectedSpaceID,
+                             selection: env.settings.spaceSelection,
                              sharedRevision: env.sharedWithMe?.revision ?? -1,
                              searchableShared: searchableSharedBuilds)
         return contentCache.value(for: key) { makeTimeline(now: now) }
@@ -253,7 +246,9 @@ struct MacTimelineColumn: View {
     private func makeTimeline(now: Date) -> Content {
         let environment = SearchEnvironment(now: now)
         let spaces = Spaces.items(folders)
-        let selectedSpace = Spaces.validSelection(env.settings.selectedSpaceID, in: spaces)
+        let selection = Spaces.validSelection(env.settings.spaceSelection, in: spaces)
+        let selectedSpace = selection.spaceID
+        let noSpace = selection == .noSpace
         let query = MacHomeModel.query(home.query, selectedSpace: selectedSpace)
         let spaceNames = Dictionary(spaces.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         let tags = folders.filter { !$0.isSpace }
@@ -261,14 +256,16 @@ struct MacTimelineColumn: View {
         let profileNames = Dictionary(profiles.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
 
         let matched = recordings.filter { !GoneModels.isGone($0) }
-        let ownMatched = query.ownResults(matched, tags: tags, profiles: profiles, spaceNames: spaceNames,
+        var ownMatched = query.ownResults(matched, tags: tags, profiles: profiles, spaceNames: spaceNames,
                                           environment: environment)
+        // No space: the recordings in none (a space that is not here counts as none), and no shared copy.
+        if noSpace { ownMatched = ownMatched.filter { $0.spaceID.map { spaceNames[$0] == nil } ?? true } }
         let own = ownMatched.map { MacHomeModel.recording($0, tagsByID: tagsByID, profileNames: profileNames) }
-        let shared = query.sharedResults(sharedCopies(searching: !query.library.normalisedSearch.isEmpty),
-                                         environment: environment)
+        let shared = noSpace ? [] : query.sharedResults(sharedCopies(searching: !query.library.normalisedSearch.isEmpty),
+                                                        environment: environment)
         let senderSlots = shared.isEmpty ? [:] : TimelineSenderColours.slots(env: env, profiles: profiles)
         let sections = MacHomeModel.sections(own: own, shared: shared, query: query, selectedSpace: selectedSpace,
-                                             spaceNames: spaceNames,
+                                             noSpace: noSpace, spaceNames: spaceNames,
                                              now: now, calendar: TimelineModel.calendar(), locale: .current,
                                              senderSlots: senderSlots)
         let rowCount = sections.reduce(0) { $0 + $1.count }
@@ -278,7 +275,7 @@ struct MacTimelineColumn: View {
                                 senders: SearchSender.make(env.sharedWithMe?.sections() ?? []),
                                 environment: environment)
         let empty = MacHomeModel.empty(rowCount: rowCount, query: query, selectedSpace: selectedSpace,
-                                       spaceName: selectedSpace.flatMap { spaceNames[$0] }, chips: chips)
+                                       noSpace: noSpace, spaceName: selectedSpace.flatMap { spaceNames[$0] }, chips: chips)
         let byID = Dictionary(ownMatched.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let capturing = Set(ownMatched.filter { $0.stage == .capturing }.map { MacHomeSelectable.recording($0.id) })
         let searching = !query.library.normalisedSearch.isEmpty
