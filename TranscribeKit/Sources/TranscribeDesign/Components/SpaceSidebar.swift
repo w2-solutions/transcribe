@@ -2,8 +2,8 @@
 import SwiftUI
 
 /// The Mac's spaces, as a list down the window's left side (2026-12-18, Liam: "relocate spaces to a better location";
-/// `spaces.md` "Space options"): the heading "Spaces", All, every space with its full name, "No space", then "New Space"
-/// and "Edit Spaces" in words. It replaces the sideways `SpaceSwitcher` on the Mac, where names ran past the edge.
+/// `spaces.md` "Space options"): the heading "Spaces", All, every space with its full name, and "No space",
+/// with "Edit" and "New" small on the heading's line. It replaces the sideways `SpaceSwitcher` on the Mac, where names ran past the edge.
 ///
 /// A row chooses its space. The chosen row, and any row under the pointer, shows a ⋯ menu (`itemMenu`) in place of its
 /// recording count; right-click opens the same menu. A space's row accepts `itemDrop`.
@@ -44,12 +44,18 @@ public struct SpaceSidebar: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Spaces")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(DS.Colour.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 4) {
+                Text("Spaces")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(DS.Colour.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if let edit { command("Edit", label: "Edit Spaces", id: edit.id, action: edit.action) }
+                command("New", label: "New Space", id: newID, action: onNew)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .padding(.vertical, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     row("All", key: "all", count: nil, isSelected: selection == nil && !noSpaceSelected,
@@ -58,11 +64,6 @@ public struct SpaceSidebar: View {
                     if let noSpace {
                         row(noSpace.title, key: "none", count: noSpaceCount, isSelected: noSpace.isSelected,
                             id: noSpace.id, action: noSpace.onSelect)
-                    }
-                    command("New Space", colour: DS.Colour.accent, id: newID, action: onNew)
-                        .padding(.top, 6)
-                    if let edit {
-                        command("Edit Spaces", colour: DS.Colour.secondary, id: edit.id, action: edit.action)
                     }
                 }
             }
@@ -138,18 +139,19 @@ public struct SpaceSidebar: View {
         .modifier(OptionalAccessibilityID(id: id))
     }
 
-    private func command(_ title: String, colour: Color, id: String?,
-                         action: @escaping () -> Void) -> some View {
+    /// A small button on the heading's line, so it never reads as one of the spaces below.
+    private func command(_ title: String, label: String, id: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(colour)
-                .padding(.horizontal, 10)
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DS.Colour.accent)
+                .padding(.horizontal, 6)
+                .frame(height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .help(label)
+        .accessibilityLabel(label)
         .modifier(OptionalAccessibilityID(id: id))
     }
 
