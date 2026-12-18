@@ -3,6 +3,8 @@
 extension AX.Chat {
     /// The explainer over the empty chat, on the first chat this device opens (`ChatExplainerStore`).
     static let explainer = "chat.explainer"
+    /// The Mac side panel's × (2026-12-18): closes the panel, keeping the chat.
+    static let close = "chat.close"
 }
 
 extension AX.Transcript.Summary {

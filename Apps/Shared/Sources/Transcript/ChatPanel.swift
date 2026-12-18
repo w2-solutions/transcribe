@@ -39,6 +39,12 @@ struct ChatPanel: View {
     /// iPhone (O2): the recording's audio, for the header's play/pause while it plays. Nil on the Mac, whose player bar
     /// stays in view beside the inspector.
     var playbackURL: URL? = nil
+    /// Mac: closes the side panel (the header's ×, and Esc while the field is empty and nothing is being answered; the
+    /// chat is kept). Nil on the iPhone, whose sheet has Done.
+    var onClose: (() -> Void)? = nil
+    /// Mac: goes up each time the person opens the panel (the pane header's Chat, ⌘J, ⋯); the field then takes the
+    /// focus. Arriving at another recording with the panel already open leaves the focus where it is (0).
+    var focusRequest = 0
 
     @Environment(AppEnvironment.self) private var env
     #if os(iOS)
@@ -103,10 +109,22 @@ struct ChatPanel: View {
         }
         #if os(macOS)
         .onKeyPress(.escape) {
-            // Esc stops an answer; otherwise it is left to Find's close button and the window.
-            guard chat.isResponding else { return .ignored }
-            chat.stop()
+            // Esc stops an answer; with nothing being answered and the field empty it closes the panel; otherwise it
+            // is left to Find's close button and the window.
+            if chat.isResponding {
+                chat.stop()
+                return .handled
+            }
+            guard let onClose, draft.isEmpty else { return .ignored }
+            onClose()
             return .handled
+        }
+        // Opened by the person: the field takes the focus once the inspector has slid in, so they can type at once.
+        .task(id: focusRequest) {
+            guard focusRequest > 0 else { return }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            fieldFocused = true
         }
         #endif
     }
@@ -144,23 +162,47 @@ struct ChatPanel: View {
         .padding(.top, 6)
         .padding(.bottom, 2)
         #else
-        // T-Mac-Transcript: "Chat" in 15 pt bold, New Chat at the right.
-        HStack(spacing: 8) {
+        // "Chat" in 15 pt bold, centred, with New Chat at the left and Close (×) at the right: the iPhone's layout, so
+        // the panel closes from itself as well as from the pane header's Chat (2026-12-18, Liam: opening and closing
+        // the side chat should be more intuitive).
+        ZStack {
             Text(SummaryCopy.chatTitle)
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(DS.Colour.ink)
                 .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            if let playbackURL {
-                ChatPlayPause(url: playbackURL)
+            HStack(spacing: 4) {
+                newChatButton
+                if let playbackURL {
+                    ChatPlayPause(url: playbackURL)
+                }
+                Spacer(minLength: 8)
+                if let onClose {
+                    closeButton(onClose)
+                }
             }
-            newChatButton
         }
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         #endif
     }
+
+    #if os(macOS)
+    /// The Mac panel's ×: closes the side panel, keeping the chat (⌘J or the pane header's Chat brings it back).
+    private func closeButton(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(SummaryCopy.closeChat, systemImage: "xmark")
+                .labelStyle(.iconOnly)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(DS.Colour.secondary)
+                .frame(minWidth: 30, minHeight: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(SummaryCopy.closeChatHelp)
+        .accessibilityLabel(SummaryCopy.closeChat)
+        .accessibilityIdentifier(AX.Chat.close)
+    }
+    #endif
 
     /// New Chat (D18): a new chat with the model the list picks now; also while the chat can't run (its model
     /// unavailable or its row removed), to pick another model.
@@ -393,7 +435,11 @@ struct ChatPanel: View {
                 Text(text)
                     .font(ChatStyle.status)
                     .foregroundStyle(DS.Colour.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                    // No `fixedSize(vertical:)`: while the Mac inspector slides in its width starts near zero, and a
+                    // text fixed to its ideal height then measured a word a line, about 1,200 pt, which pushed the
+                    // window's header, toolbar and this panel out of view (2026-12-18,
+                    // `MacChatTests.testNoReadyModelOpensTheSummariesSettings`). The panel's own height bounds it.
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier(AX.Chat.unavailable)
             }
             if let settings {
