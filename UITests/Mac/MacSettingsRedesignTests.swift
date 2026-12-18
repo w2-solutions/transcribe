@@ -1,13 +1,13 @@
 import XCTest
 
 /// The redesign's Mac Settings (tranche 2.11, boards S-Mac-*): ⌘, opens the sidebar window
-/// (`MacSettingsSidebarWindow`): eleven panes in four groups, the Overview's "where" card and state rows, a click or
+/// (`MacSettingsSidebarWindow`): twelve panes in four groups, the Overview's "where" card and state rows, a click or
 /// ⌘[ ⌘] to move between panes, and the pane kept while the window closes and opens again. Since the swap it is the
 /// only Settings window. Written without a compiler in tranche 2.11.
 final class MacSettingsRedesignTests: FlowTestCase {
     /// Every pane in sidebar order (`SettingsPanes.all`).
     private static let panes = ["overview", "icloud", "sharing", "claude", "recording", "alwaysOn", "shortcuts",
-                                "dictation", "summaries", "general", "about"]
+                                "dictation", "models", "summaries", "general", "about"]
 
     @MainActor private func launch(_ extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         let app = UITestApp.launch(seed: "canvas", now: "2026-12-16T15:30:00+11:00",
@@ -55,10 +55,13 @@ final class MacSettingsRedesignTests: FlowTestCase {
         app.waitFor(AX.Settings.appearanceRow)
 
         app.waitFor(AX.Settings.pane("claude")).click()
-        assertPane(app, "Claude")
+        assertPane(app, "AI apps")
         app.waitFor(AX.Claude.master)
         XCTAssertFalse(app.element(AX.Settings.appearanceRow).exists, "One pane at a time")
 
+        app.waitFor(AX.Settings.pane("models")).click()
+        assertPane(app, "Models")
+        app.waitFor(AX.Models.providers)
         app.waitFor(AX.Settings.pane("summaries")).click()
         assertPane(app, "Summaries")
         app.waitFor(AX.Summaries.auto)
@@ -92,7 +95,7 @@ final class MacSettingsRedesignTests: FlowTestCase {
         let app = launch()
         openSettings(app)
         app.scrollTo(AX.Settings.whereStep("claude")).click()
-        assertPane(app, "Claude")
+        assertPane(app, "AI apps")
         XCTAssertTrue(app.waitFor(AX.Settings.pane("claude")).isSelected, "The sidebar follows the Overview")
     }
 
@@ -119,7 +122,7 @@ final class MacSettingsRedesignTests: FlowTestCase {
         let app = launch(["TRANSCRIBE_MCP_TEST_PORT": String(port)])
         openSettings(app)
         app.waitFor(AX.Settings.pane("claude")).click()
-        assertPane(app, "Claude")
+        assertPane(app, "AI apps")
 
         let master = app.waitFor(AX.Claude.master)
         XCTAssertFalse(app.element(AX.MacSettings.Claude.noSpace).exists, "Nothing about spaces while off")

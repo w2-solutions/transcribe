@@ -48,11 +48,11 @@ struct SettingsPagesModelTests {
     @Test func theRootHidesICloudAndSharingWhereThisBuildHasNone() {
         let rows = SettingsOverview.rows(SettingsOverview.Input(platform: .iPhone, appVersion: "0.8.0"))
         let all = SettingsPagesModel.shownRows(rows, hasSync: true, hasSharing: true).map(\.area)
-        #expect(all == [.device, .icloud, .sharing, .alwaysOn, .recording, .summaries, .general, .about])
+        #expect(all == [.device, .icloud, .sharing, .alwaysOn, .recording, .models, .summaries, .general, .about])
         let noSync = SettingsPagesModel.shownRows(rows, hasSync: false, hasSharing: true).map(\.area)
-        #expect(noSync == [.device, .sharing, .alwaysOn, .recording, .summaries, .general, .about])
+        #expect(noSync == [.device, .sharing, .alwaysOn, .recording, .models, .summaries, .general, .about])
         let neither = SettingsPagesModel.shownRows(rows, hasSync: false, hasSharing: false).map(\.area)
-        #expect(neither == [.device, .alwaysOn, .recording, .summaries, .general, .about])
+        #expect(neither == [.device, .alwaysOn, .recording, .models, .summaries, .general, .about])
     }
 
     @Test func speechModelStatesAsTheBoardWritesThem() {
@@ -117,7 +117,7 @@ struct SettingsPagesModelTests {
 
     @Test func theSummariesFootnoteKeepsItsFirstSentence() {
         let split = SettingsPagesModel.summariesFootnote(SummaryCopy.listFootnote)
-        #expect(split.text == "Summaries and titles are made on your own devices by the models in this list.")
+        #expect(split.text == "Summaries and titles are made by the first ready model in Settings → Models.")
         #expect(split.more?.hasPrefix("A model server on your Mac") == true)
     }
 

@@ -77,7 +77,7 @@ struct ChatPanel: View {
                 unavailable(SummaryCopy.chatRowRemoved, settings: nil)
             case .unavailable(let reason):
                 // Apple Intelligence's own reasons while this device lists only Apple's model; otherwise the list is
-                // where to look ("Chat needs a model that's ready on this Mac. Check Settings → Summaries.").
+                // where to look ("Chat needs a model that's ready on this Mac. Check Settings → Models.").
                 let onlyApple = env.ranking?.ownRowsAreOnlyApple ?? true
                 unavailable(copy.chatUnavailable(reason, onlyApple: onlyApple),
                             settings: ChatPanelRules.offersOpenSettings(reason, onlyApple: onlyApple)

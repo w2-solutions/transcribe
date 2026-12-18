@@ -38,28 +38,29 @@ struct SettingsOverviewTests {
     @Test func aRowsIDIsItsArea() {
         let row = SettingsOverviewRow(area: .icloud, title: "iCloud", state: "On · Up to date", shortState: "On")
         #expect(row.id == .icloud && !row.isProblem)
-        #expect(SettingsArea.allCases.count == 10)
+        #expect(SettingsArea.allCases.count == 11)
     }
 
     // MARK: Order and titles
 
     @Test func theIPhoneBoard() {
         let rows = SettingsOverview.rows(Self.boardInput(Self.iPhone()))
-        #expect(rows.map(\.area) == [.device, .icloud, .sharing, .alwaysOn, .recording, .summaries, .general, .about])
+        #expect(rows.map(\.area) == [.device, .icloud, .sharing, .alwaysOn, .recording, .models, .summaries, .general,
+                                     .about])
         #expect(rows.map(\.title) == ["This iPhone", "iCloud", "Sharing", "Always-on listening", "Recording",
-                                      "Summaries", "General", "About"])
+                                      "Models", "Summaries", "General", "About"])
         #expect(rows.map(\.state) == ["All audio is processed on this device.", "On · Up to date",
                                       "2 people · Receiving from Sam", "Listening", "Language and speakers",
-                                      "Apple’s model on this iPhone", "Appearance and copying", "Version 0.8.0"])
+                                      "Apple’s model on this iPhone", "On", "Appearance and copying", "Version 0.8.0"])
         #expect(rows.allSatisfy { !$0.isProblem })
         #expect(SettingsOverview.whereRows(rows).map(\.area) == [.device, .icloud, .sharing])
-        #expect(SettingsOverview.listRows(rows).map(\.area) == [.alwaysOn, .recording, .summaries, .general, .about])
+        #expect(SettingsOverview.listRows(rows).map(\.area) == [.alwaysOn, .recording, .models, .summaries, .general, .about])
     }
 
     @Test func theMacBoard() {
         let rows = SettingsOverview.rows(Self.boardInput(Self.mac()))
         #expect(rows.map(\.area) == [.device, .icloud, .sharing, .claude, .speechModels, .alwaysOn, .about])
-        #expect(rows.map(\.title) == ["This Mac", "iCloud", "Sharing", "Claude", "Speech models",
+        #expect(rows.map(\.title) == ["This Mac", "iCloud", "Sharing", "AI apps", "Speech models",
                                       "Always-on listening", "Version"])
         #expect(rows.map(\.state) == ["All audio is processed on this device.", "On · Up to date",
                                       "2 people · Receiving from Sam", "On · reads transcripts on this Mac, never audio",
@@ -96,6 +97,7 @@ struct SettingsOverviewTests {
         #expect(SettingsArea.alwaysOn.page == .alwaysOn)
         #expect(SettingsArea.recording.page == .recording)
         #expect(SettingsArea.summaries.page == .summaries)
+        #expect(SettingsArea.models.page == .models)
         #expect(SettingsArea.general.page == .general)
         #expect(SettingsArea.about.page == .about)
     }
@@ -259,21 +261,27 @@ struct SettingsOverviewTests {
 
     // MARK: Summaries
 
-    @Test func summariesStates() {
-        func summaries(auto: Bool = true, first: String?) -> SettingsOverviewRow? {
+    /// Models names the first ready row of the list, else "No model ready" (never a problem); Summaries is On or Off.
+    /// Neither is on the Mac Overview.
+    @Test func modelsAndSummariesStates() {
+        func row(_ area: SettingsArea, auto: Bool = true, first: String?) -> SettingsOverviewRow? {
             var input = Self.iPhone()
             input.autoSummaries = auto
             input.firstReadyModel = first
-            return Self.row(.summaries, input)
+            return Self.row(area, input)
         }
-        #expect(summaries(first: "Apple’s model on this iPhone")?.state == "Apple’s model on this iPhone")
-        #expect(summaries(first: "qwen3:14b on MacBook Pro")?.state == "qwen3:14b on MacBook Pro")
-        #expect(summaries(first: nil)?.state == "No model ready")
-        #expect(summaries(first: "")?.state == "No model ready")
-        #expect(summaries(first: SummaryCopy.noModelReady)?.state == "No model ready")
-        #expect(summaries(auto: false, first: "qwen3:14b on MacBook Pro")?.state == "Off")
-        #expect(summaries(first: nil)?.isProblem == false && summaries(first: nil)?.shortState == nil)
+        #expect(row(.models, first: "Apple’s model on this iPhone")?.state == "Apple’s model on this iPhone")
+        #expect(row(.models, first: "qwen3:14b on MacBook Pro")?.state == "qwen3:14b on MacBook Pro")
+        #expect(row(.models, first: nil)?.state == "No model ready")
+        #expect(row(.models, first: "")?.state == "No model ready")
+        #expect(row(.models, first: SummaryCopy.noModelReady)?.state == "No model ready")
+        #expect(row(.models, auto: false, first: "qwen3:14b on MacBook Pro")?.state == "qwen3:14b on MacBook Pro",
+                "the models stay listed while automatic summaries are off")
+        #expect(row(.models, first: nil)?.isProblem == false && row(.models, first: nil)?.shortState == nil)
+        #expect(row(.summaries, first: "qwen3:14b on MacBook Pro")?.state == "On")
+        #expect(row(.summaries, auto: false, first: "qwen3:14b on MacBook Pro")?.state == "Off")
         #expect(Self.row(.summaries, Self.mac()) == nil, "the Mac Overview has no Summaries row")
+        #expect(Self.row(.models, Self.mac()) == nil, "the Mac Overview has no Models row")
     }
 
     /// The model list's own first ready row is what Settings shows (`ModelListPresentation.firstReady`).
@@ -337,6 +345,7 @@ struct SettingsOverviewTests {
         #expect(fresh.first { $0.area == .icloud }?.state == "Off")
         #expect(fresh.first { $0.area == .sharing }?.state == "Needs iCloud")
         #expect(fresh.first { $0.area == .alwaysOn }?.state == "Off")
-        #expect(fresh.first { $0.area == .summaries }?.state == "No model ready")
+        #expect(fresh.first { $0.area == .models }?.state == "No model ready")
+        #expect(fresh.first { $0.area == .summaries }?.state == "On")
     }
 }

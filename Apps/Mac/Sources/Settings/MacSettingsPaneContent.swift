@@ -11,7 +11,7 @@ struct MacSettingsPaneContent: View {
     let pane: MacSettingsPane
     /// Opens another pane (the Overview's steps and rows).
     let open: (MacSettingsPane) -> Void
-    /// Settings → Summaries → Add Model… → "Add a Server Address…".
+    /// Settings → Models → Add Model… → "Add a Server Address…".
     let onAddServer: () -> Void
     /// Shows a toast on the window: text, SF Symbol, id.
     let showToast: (String, String, String) -> Void
@@ -42,9 +42,12 @@ struct MacSettingsPaneContent: View {
             ShortcutsSettingsSection(inPane: true)
         case .dictation:
             dictation
+        case .models:
+            // The providers, the model list, the wait and the model for tags and spaces (`model-providers-ui.md`).
+            ModelsSettingsSection(onAddServer: onAddServer)
         case .summaries:
-            // The model list, the wait and the summary instructions (`model-providers.md` §8).
-            SummariesSettingsSection(onAddServer: onAddServer).settingsSectionHeaderHidden()
+            // The switches, the model summaries use (opening Models) and the summary instructions.
+            SummariesSettingsSection(onOpenModels: { open(.models) }).settingsSectionHeaderHidden()
         case .general:
             general
         case .about:

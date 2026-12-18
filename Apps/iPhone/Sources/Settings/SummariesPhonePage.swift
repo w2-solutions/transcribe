@@ -3,22 +3,101 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// Settings → Summaries on the iPhone (board S-iPhone-Summaries; `model-providers-ui.md` "iPhone"), the model list
-/// inline. Top to bottom: "Summarise recordings automatically" and "Suggest tags" with its note (`auto-tags.md`); the
-/// heading "Models" with "All your devices" (or "This
-/// iPhone" with sync off) at its right; one card with the list's rows (rank badge, model, "on MacBook Pro · Ready · seen
-/// 2 minutes ago", the ⋯ menu, the drag handle) and "Add Model" last; the list's notes; one card with "If a preferred
-/// model isn't ready" (the wait, `WaitCard`) and "Summary instructions" (Default or Custom, opening its page); the
-/// footnote cut after its first sentence, with More.
+/// Settings → Summaries on the iPhone (board S-iPhone-Summaries; since 2026-12-18 apart from the models,
+/// `model-providers-ui.md` "Models and Summaries"). Top to bottom: "Summarise recordings automatically", "Suggest tags"
+/// and "Suggest a space" with their note (`auto-tags.md`); one card with "Uses" (the first ready model, opening Models)
+/// and "Summary instructions" (Default or Custom, opening its page); the footnote cut after its first sentence, with
+/// More. Turning the switch off never deletes a summary; the switch is disabled on an iPhone that cannot run Apple's
+/// model.
+struct SummariesPhonePage: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(Router.self) private var router
+
+    var body: some View {
+        if let providers = env.providers, let ranking = env.ranking {
+            page(providers, ranking)
+                .followsModelList(ranking)
+        }
+    }
+
+    private func page(_ providers: LanguageProviders, _ ranking: ModelRanking) -> some View {
+        @Bindable var settings = env.settings
+        // Observed, so "Uses" follows a model or Apple Intelligence becoming ready and the list changing.
+        _ = providers.availabilityRevision
+        _ = env.summaries?.revision
+        let ineligible = providers.onDevice.availability() == .unavailable(.deviceNotEligible)
+        let model = ranking.presentation(opener: nil)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
+                ListCard {
+                    SettingsListToggle(title: SummaryCopy.autoSwitch, isOn: $settings.autoSummaries,
+                                       isEnabled: !ineligible)
+                        .accessibilityIdentifier(AX.Summaries.auto)
+                    SettingsListToggle(title: SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags)
+                        .accessibilityIdentifier(AX.Summaries.suggestTags)
+                    SettingsListToggle(title: SummaryCopy.suggestSpace, isOn: $settings.suggestSpace)
+                        .accessibilityIdentifier(AX.Summaries.suggestSpace)
+                }
+                SettingsListFootnote(SummaryCopy.suggestTagsNote, id: AX.Summaries.suggestTagsNote)
+                ListCard {
+                    Button {
+                        router.path.append(.settingsPage(.models))
+                    } label: {
+                        SettingsListRow(SummaryCopy.summariesUses, value: model.firstReady, accessory: .chevron)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.Summaries.uses)
+                    Button {
+                        router.path.append(.settingsPage(.summaryInstructions))
+                    } label: {
+                        SettingsListRow(SummaryCopy.instructionsHeader, value: instructionsValue(ranking),
+                                        accessory: .chevron)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AX.Summaries.instructionsRow)
+                }
+                SettingsListFootnote(SettingsPagesModel.summariesFootnote(footnote(model, ineligible: ineligible)),
+                                     id: AX.Summaries.footnote)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AX.Summaries.section)
+            .padding(.horizontal, DS.Space.screenInset)
+            .padding(.top, 10)
+            .padding(.bottom, 24)
+        }
+        // As every Settings page (`SettingsListPage`).
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AX.Settings.screen)
+        .navigationTitle(SummaryCopy.settingsTitle)
+        .inlineNavigationTitle()
+        .screenBackground()
+    }
+
+    private func instructionsValue(_ ranking: ModelRanking) -> String {
+        ranking.promptIsCustom ? SummaryCopy.instructionsCustom : SummaryCopy.instructionsDefault
+    }
+
+    /// While the visible list holds only Apple's model the footnote is Apple's ("nothing is sent anywhere"); otherwise
+    /// the list's.
+    private func footnote(_ model: ModelListPresentation, ineligible: Bool) -> String {
+        let copy = SummaryCopy()
+        guard model.appleOnly else { return SummaryCopy.listFootnote }
+        return ineligible ? copy.ineligibleFootnote : copy.footnote
+    }
+}
+
+/// Settings → Models on the iPhone (2026-12-18, `model-providers-ui.md` "Models and Summaries"), the model list
+/// inline. Top to bottom: "Providers" (`ProvidersCard`); the heading "Order" with "All your devices" (or "This iPhone"
+/// with sync off) at its right; one card with the list's rows (rank badge, model, "on MacBook Pro · Ready · seen 2
+/// minutes ago", the ⋯ menu, the drag handle) and "Add Model" last; the list's notes; "If a preferred model isn't
+/// ready" (the wait, `WaitCard`); "Model for tags and spaces" (`SmallJobsCard`, where this build has Claude).
 ///
 /// A row's handle drags it onto another row, which it takes the place of (`ModelListPresentation.dropTarget`); the ⋯
 /// menu, the long-press menu and VoiceOver's actions move it too. Everything shown comes from
 /// `ModelRanking.presentation`; this page only lays it out and hands each choice to the ranking. While the list loads
-/// from iCloud (D3a) nothing can be moved, removed or added, and the notes say so. Turning the switch off never deletes
-/// a summary; the switch is disabled on an iPhone that cannot run Apple's model.
-struct SummariesPhonePage: View {
+/// from iCloud (D3a) nothing can be moved, removed or added, and the notes say so.
+struct ModelsPhonePage: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(Router.self) private var router
     @State private var listFull = false
     @State private var editingKey = false
 
@@ -30,37 +109,23 @@ struct SummariesPhonePage: View {
     }
 
     private func page(_ providers: LanguageProviders, _ ranking: ModelRanking) -> some View {
-        @Bindable var settings = env.settings
-        // Observed, so the rows follow a model or Apple Intelligence becoming ready and the list changing.
+        // Observed, so the rows follow a model or Apple Intelligence becoming ready, the list and the key changing.
         _ = providers.availabilityRevision
         _ = env.summaries?.revision
-        let ineligible = providers.onDevice.availability() == .unavailable(.deviceNotEligible)
         return ScrollViewReader { scroll in
             ScrollView {
                 TimelineView(.periodic(from: .now, by: 60)) { _ in
                     // Each minute, so "seen 2 minutes ago" keeps up.
                     let model = ranking.presentation(opener: nil)
                     VStack(alignment: .leading, spacing: SettingsListMetrics.pageSpacing) {
-                        ListCard {
-                            SettingsListToggle(title: SummaryCopy.autoSwitch, isOn: $settings.autoSummaries,
-                                               isEnabled: !ineligible)
-                                .accessibilityIdentifier(AX.Summaries.auto)
-                            SettingsListToggle(title: SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags)
-                                .accessibilityIdentifier(AX.Summaries.suggestTags)
-                            SettingsListToggle(title: SummaryCopy.suggestSpace, isOn: $settings.suggestSpace)
-                                .accessibilityIdentifier(AX.Summaries.suggestSpace)
-                        }
-                        SettingsListFootnote(SummaryCopy.suggestTagsNote, id: AX.Summaries.suggestTagsNote)
-                        SectionHeading(SummaryCopy.modelsRow,
+                        SectionHeading(SummaryCopy.providersHeader, style: .list)
+                        ProvidersCard(hosted: providers.hosted, model: model, editingKey: $editingKey)
+                        SectionHeading(SummaryCopy.orderHeader,
                                        trailing: SettingsPagesModel.modelsScope(syncOn: ranking.listsOtherDevices,
                                                                                 platform: .current),
                                        style: .list)
                         PhoneModelListCard(model: model, actions: actions(ranking))
                         PhoneModelListNotes(model: model, listFull: listFull)
-                        if let hosted = providers.hosted {
-                            SectionHeading(SummaryCopy.claudeSection, style: .list)
-                            ClaudeSettingsBlock(hosted: hosted, model: model, editingKey: $editingKey)
-                        }
                         WaitCard(ranking: ranking, onResult: { note($0) }, onFocus: { focused in
                             // Once the keyboard is up, bring the whole card (its notes too) into view, so the field
                             // sits clear above the keyboard's Done.
@@ -69,15 +134,15 @@ struct SummariesPhonePage: View {
                                 try? await Task.sleep(for: .milliseconds(450))
                                 withAnimation { scroll.scrollTo(Self.waitID, anchor: .bottom) }
                             }
-                        }, instructions: WaitCard.InstructionsRow(value: instructionsValue(ranking)) {
-                            router.path.append(.settingsPage(.summaryInstructions))
-                        })
+                        }, listLook: true)
                         .id(Self.waitID)
-                        SettingsListFootnote(SettingsPagesModel.summariesFootnote(footnote(model, ineligible: ineligible)),
-                                             id: AX.Summaries.footnote)
+                        if let hosted = providers.hosted {
+                            SectionHeading(SummaryCopy.smallJobsHeader, style: .list)
+                            SmallJobsCard(hosted: hosted, model: model)
+                        }
                     }
                     .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier(AX.Summaries.section)
+                    .accessibilityIdentifier(AX.Models.section)
                 }
                 .padding(.horizontal, DS.Space.screenInset)
                 .padding(.top, 10)
@@ -93,24 +158,12 @@ struct SummariesPhonePage: View {
                 ClaudeKeySheet(hosted: hosted) { editingKey = false }
             }
         }
-        .navigationTitle(SummaryCopy.settingsTitle)
+        .navigationTitle(SummaryCopy.modelsTitle)
         .inlineNavigationTitle()
         .screenBackground()
     }
 
     private static let waitID = "wait"
-
-    private func instructionsValue(_ ranking: ModelRanking) -> String {
-        ranking.promptIsCustom ? SummaryCopy.instructionsCustom : SummaryCopy.instructionsDefault
-    }
-
-    /// While the visible list holds only Apple's model the footnote is Apple's ("nothing is sent anywhere"); otherwise
-    /// the list's.
-    private func footnote(_ model: ModelListPresentation, ineligible: Bool) -> String {
-        let copy = SummaryCopy()
-        guard model.appleOnly else { return SummaryCopy.listFootnote }
-        return ineligible ? copy.ineligibleFootnote : copy.footnote
-    }
 
     private func actions(_ ranking: ModelRanking) -> ModelListCard.Actions {
         .make(ranking: ranking, summaries: env.summaries, addServer: nil,

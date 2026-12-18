@@ -189,11 +189,11 @@ public struct DeviceCopy: Sendable, Equatable {
 
     /// The Mac sidebar's footer.
     public var sidebarFooter: String {
-        if syncOn { return claudeOn ? "On-device · synced with iCloud · Claude can read" : "Transcribed on-device · synced with iCloud" }
+        if syncOn { return claudeOn ? "On-device · synced with iCloud · AI apps can read" : "Transcribed on-device · synced with iCloud" }
         if cloudCopyKept {
-            return claudeOn ? "Not syncing · a copy remains in iCloud · Claude can read" : "Not syncing. A copy remains in your iCloud."
+            return claudeOn ? "Not syncing · a copy remains in iCloud · AI apps can read" : "Not syncing. A copy remains in your iCloud."
         }
-        return claudeOn ? "On-device. Claude can read transcripts and summaries." : "On-device. Nothing is uploaded."
+        return claudeOn ? "On-device. AI apps can read transcripts and summaries." : "On-device. Nothing is uploaded."
     }
 
     /// Asking about a voice that was named on another device.
@@ -453,7 +453,7 @@ public struct DeviceCopy: Sendable, Equatable {
     private var receivingLine: String {
         guard receivesShares else { return "" }
         let line = " Recordings others share with you are kept apart from your own; they download through iCloud."
-        return claudeOn ? line + " Claude can read them too." : line
+        return claudeOn ? line + " AI apps can read them too." : line
     }
 
     /// The first statement of the privacy explanation while nothing syncs and no iCloud copy was kept.
@@ -461,7 +461,7 @@ public struct DeviceCopy: Sendable, Equatable {
 
     /// Settings → Privacy explanation.
     public var privacyDetail: String {
-        let claudeLine = " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic."
+        let claudeLine = " AI apps on this Mac can read your transcripts, summaries, tags and speaker names, and what they read is sent to the companies behind them."
         if syncOn {
             let base = (audioSyncOn
                 ? "Audio, transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. Speech is processed on each device."
@@ -472,7 +472,7 @@ public struct DeviceCopy: Sendable, Equatable {
                 return base + updateLine + (sharingPeople > 0 ? " Nothing else is shared." : " Nothing is shared with anyone else.")
             }
             // The iPhone cannot see the Mac's switch, and synced transcripts can be read there.
-            return base + " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."
+            return base + " If you let AI apps read transcripts on your Mac, synced transcripts and summaries can be read there too."
         }
         if cloudCopyKept {
             return "Sync is off. Transcripts, summaries, speaker labels, tags, voice profiles and any audio synced earlier remain in your private iCloud and on your other devices until you remove them."

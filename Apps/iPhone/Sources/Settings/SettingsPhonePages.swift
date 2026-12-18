@@ -7,15 +7,17 @@ import TranscribeKit
 /// built (tranche 2.10)"), pushed by `Route.settingsPage` (`SettingsPageView` sends it here). Each page is a
 /// `SettingsListPage` (inline title, "Settings" as the back title, `AX.Settings.screen`); the shared sections inside
 /// draw their redesigned layout (the only one since tranche 3c) with the same controls and ids:
-/// Recording, General, iCloud, Sharing, Always-on, About, and Troubleshooting (kept for the old route). Summaries is its
-/// own page with the model list inline (`SummariesPhonePage`, board S-iPhone-Summaries); the old Models route opens it
-/// too. Summary instructions stays its page (`InstructionsPage`).
+/// Recording, General, iCloud, Sharing, Always-on, About, and Troubleshooting (kept for the old route). Models is its
+/// own page with the model list inline (`ModelsPhonePage`, 2026-12-18), Summaries its own (`SummariesPhonePage`).
+/// Summary instructions stays its page (`InstructionsPage`).
 struct SettingsRedesignPageView: View {
     let page: SettingsPage
     @State private var toast = SettingsToast()
 
     var body: some View {
-        if page == .summaries || page == .models {
+        if page == .models {
+            ModelsPhonePage()
+        } else if page == .summaries {
             SummariesPhonePage()
         } else if page == .summaryInstructions {
             InstructionsPage()

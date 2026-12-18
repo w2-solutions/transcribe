@@ -462,8 +462,20 @@ enum AX {
         }
     }
 
+    /// Settings → Models (2026-12-18): the page and pane, the providers card and one row per provider
+    /// (`apple`, `anthropic`, `servers`; Anthropic's row is `Summaries.claudeKey`). The list, the wait and the model
+    /// for tags and spaces keep their `Summaries` ids.
+    enum Models {
+        static let section = "settings.models.section"
+        static let providers = "settings.models.providers"
+        static func provider(_ kind: String) -> String { "settings.models.provider.\(kind)" }
+    }
+
     /// Settings → Summaries (the iPhone root's section, the Mac's tab; `summaries-ui.md`).
     enum Summaries {
+        /// "Uses" / the model summaries use now, opening Models.
+        static let uses = "settings.summaries.uses"
+        static let usesOpen = "settings.summaries.usesOpen"
         static let section = "settings.summaries.section"
         /// "Summarise recordings automatically".
         static let auto = "settings.summaries.auto"
@@ -613,6 +625,9 @@ enum AX {
         static let addCode = "settings.claude.addCode"
         static let addDesktop = "settings.claude.addDesktop"
         static let copyDesktopConfig = "settings.claude.copyDesktopConfig"
+        /// Copy MCP Config for Another App (2026-12-18) and the note on where to paste it.
+        static let copyMCPConfig = "settings.claude.copyMCPConfig"
+        static let mcpConfigHelp = "settings.claude.mcpConfigHelp"
         static let copiedToast = "settings.claude.copiedToast"
         static let desktopHelp = "settings.claude.desktopHelp"
         static let problem = "settings.claude.problem"

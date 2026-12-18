@@ -15,7 +15,7 @@ enum MacSettingsTab: String, CaseIterable, Hashable {
         case .icloud: "iCloud"
         case .sharing: SharingCopy.settingsTitle
         case .shortcuts: "Shortcuts"
-        case .claude: "Claude"
+        case .claude: SettingsOverview.aiAppsTitle
         case .updates: "Updates"
         case .about: "About"
         }
@@ -121,7 +121,7 @@ extension MacSettingsTab {
         case .claude: self = .claude
         case .recording, .alwaysOn: self = .recording
         case .shortcuts, .dictation: self = .shortcuts
-        case .summaries: self = .summaries
+        case .models, .summaries: self = .summaries
         case .about: self = .about
         }
     }

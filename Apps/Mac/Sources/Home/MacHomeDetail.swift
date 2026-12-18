@@ -96,7 +96,7 @@ struct MacHomeDetail: View {
             .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
                                                            set: { selection.chatOpen = $0 }))
             .environment(\.transcriptOpenSummariesSettings, {
-                navigator.tab = .summaries
+                navigator.show(MacSettingsPane.models)
                 openSettings()
             })
             .focusedSceneValue(\.macTranscriptID, id)
@@ -117,7 +117,7 @@ struct MacHomeDetail: View {
             .environment(\.transcriptChatPresented, Binding(get: { selection.chatOpen },
                                                            set: { selection.chatOpen = $0 }))
             .environment(\.transcriptOpenSummariesSettings, {
-                navigator.tab = .summaries
+                navigator.show(MacSettingsPane.models)
                 openSettings()
             })
             .focusedSceneValue(\.macSharedCopyKey, key)

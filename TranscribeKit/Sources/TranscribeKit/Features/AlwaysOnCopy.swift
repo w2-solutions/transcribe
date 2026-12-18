@@ -95,7 +95,7 @@ public enum AlwaysOnCopy {
 
     /// The consent sheet's paragraphs, shown once per device before the first enable. The iPhone's says it notifies
     /// when an interruption pauses it, and, until music was checked to keep playing (`musicVerified`), that music may
-    /// pause. The Mac's names Claude and Mac audio and promises no notification.
+    /// pause. The Mac's names AI apps and Mac audio and promises no notification.
     public static func consentParagraphs(platform: DevicePlatform, musicVerified: Bool) -> [String] {
         let noun = platform.noun
         let law = "Recording people without their agreement is against the law in many places, including most of Australia. Tell people when Transcribe is listening."
@@ -103,7 +103,7 @@ public enum AlwaysOnCopy {
             return [
                 "This Mac's built-in microphone stays on while Transcribe is open, even with AirPods or a headset connected. The orange dot in the menu bar shows the whole time.",
                 "Only the last hour of sound is kept, on this Mac. Older sound is deleted while Transcribe runs, or the next time it opens, unless you save it or Keep going keeps it.",
-                "Nothing is turned into text, synced, used to learn voices or shared with Claude until you save it. Saving, and Keep going, make a normal recording.",
+                "Nothing is turned into text, synced, used to learn voices or shared with AI apps until you save it. Saving, and Keep going, make a normal recording.",
                 "It pauses while the Mac sleeps or another user is using it, and while you record or dictate. It starts again when Transcribe opens. Mac audio is never recorded by always-on.",
                 law,
             ]

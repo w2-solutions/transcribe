@@ -91,6 +91,7 @@ struct MacSettingsOverviewPane: View {
         case .claude: "sparkle"
         case .alwaysOn: "ear"
         case .recording: "mic"
+        case .models: "cpu"
         case .summaries: "text.alignleft"
         case .general: "gearshape"
         case .about: "info.circle"

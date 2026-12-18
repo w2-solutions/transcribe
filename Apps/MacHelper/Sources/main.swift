@@ -24,9 +24,9 @@ if mode == .help || mode == .invalid {
         usage: transcribe-mcp [--client <id>] [--ticket <setup ticket>]
                transcribe-mcp pair --client <id> --ticket <setup ticket>
                transcribe-mcp --version | --help
-        The MCP server for the Transcribe app, spoken over stdio. Set it up from Transcribe: Settings → Claude,
-        which writes these arguments. `pair` allows a Claude app with a one-time setup ticket, then exits.
-        Claude's config needs no environment. For tests only: TRANSCRIBE_MCP_PORT (one port instead of the
+        The MCP server for the Transcribe app, spoken over stdio. Set it up from Transcribe: Settings → AI apps,
+        which writes these arguments. `pair` allows an app with a one-time setup ticket, then exits.
+        The app's config needs no environment. For tests only: TRANSCRIBE_MCP_PORT (one port instead of the
         well-known ones) and TRANSCRIBE_MCP_STATE_DIR (another folder for the pairing keys).
 
         """

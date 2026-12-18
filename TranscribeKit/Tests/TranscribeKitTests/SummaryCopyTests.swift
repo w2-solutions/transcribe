@@ -145,7 +145,7 @@ import TranscribeCore
         #expect(Self.phone.ineligibleFootnote
                 == "This iPhone can’t run Apple’s on-device model. With Sync with iCloud on, summaries made on your Mac or another iPhone sync here.")
         #expect(SummaryCopy.listFootnote
-                == "Summaries and titles are made on your own devices by the models in this list. A model server on your Mac gets the transcript text there. With Sync with iCloud on, summaries sync to your other devices. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript.")
+                == "Summaries and titles are made by the first ready model in Settings → Models. A model server on your Mac gets the transcript text there. With Sync with iCloud on, summaries sync to your other devices. Turning this off keeps the summaries you have; a recording can still be summarised from its transcript.")
     }
 
     /// The model list card's wording (`model-providers.md` §8), exactly as specified.
@@ -212,9 +212,9 @@ import TranscribeCore
         #expect(Self.phone.chatUnavailable(.appleIntelligenceOff, onlyApple: true)
                 == "Turn on Apple Intelligence to chat about this transcript.")
         #expect(Self.mac.chatUnavailable(.serverNotRunning, onlyApple: false)
-                == "Chat needs a model that’s ready on this Mac. Check Settings → Summaries.")
+                == "Chat needs a model that’s ready on this Mac. Check Settings → Models.")
         #expect(Self.phone.chatUnavailable(.notSetUp, onlyApple: false)
-                == "Chat needs a model that’s ready on this iPhone. Check Settings → Summaries.")
+                == "Chat needs a model that’s ready on this iPhone. Check Settings → Models.")
         #expect(Self.mac.chatUnavailable(.unsupportedLanguage, onlyApple: false)
                 == "Chat isn’t available in this recording’s language.")
     }
