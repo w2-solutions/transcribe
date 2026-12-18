@@ -9,8 +9,8 @@ import TranscribeKit
 ///
 /// Top to bottom: Cancel, "Share" over the target, ⋯ (Manage People…); "They get" (one Summary / Transcript / Audio
 /// control and its line); "People" (a row per person you share with, ticked or not, with its state line; Add Person…
-/// at the foot); release 2 on the iPhone only, "In this recording" and "Add from Contacts…" (hidden: `contactInvites`
-/// is false); then the note and the one button. Everything it shows and does comes from `ShareSheetModel` (built once
+/// at the foot); release 2 (the iPhone, and the Mac since 2026-12-18), "In this recording" and "Add from Contacts…"
+/// (hidden when `contactInvites` is false); then the note and the one button. Everything it shows and does comes from `ShareSheetModel` (built once
 /// from the sharing index, then edited in place); nothing changes until the button is pressed, which asks first when
 /// someone loses something, writes `ShareSheetPlan.writes` through `ShareOwnerCoordinator.setShare`, invites the
 /// people never invited one at a time (`prepareInvite` and the system invitation), then closes with its toast.
