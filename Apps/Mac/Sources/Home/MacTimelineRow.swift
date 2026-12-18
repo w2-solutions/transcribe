@@ -161,7 +161,9 @@ struct MacTimelineRow: View {
                 .accessibilityIdentifier(AX.Home.rowPreview(index))
                 .staticTextOnMac()
         }
-        if !row.people.isEmpty || row.primaryTagID != nil {
+        if let pass = livePass {
+            passLine(pass)
+        } else if !row.people.isEmpty || row.primaryTagID != nil {
             peopleLine
         }
         if let ask = row.ask {
@@ -171,6 +173,29 @@ struct MacTimelineRow: View {
                          onYes: { actions.answer(ask, .yes, env: env) })
         }
         statusProbe
+    }
+
+    /// The AI pass running on this recording ("Picking tags…", `redo-pass.md`), in the people line's place.
+    private var livePass: AIPass? {
+        guard let recording, let pass = env.summaries?.passes[recording.id], pass.isShown else { return nil }
+        return pass
+    }
+
+    private func passLine(_ pass: AIPass) -> some View {
+        let text = pass.current.map(AIPassCopy.running) ?? AIPassCopy.queued
+        return HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+            Text(text)
+                .font(.system(size: 12))
+                .foregroundStyle(DS.Colour.secondary)
+                .lineLimit(1)
+                .staticTextOnMac()
+            Spacer(minLength: 4)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text)
+        .accessibilityIdentifier(AX.Home.rowPass(index))
     }
 
     private var peopleLine: some View {

@@ -217,6 +217,20 @@ enum AX {
             static func summariseWith(_ i: Int) -> String { "transcript.menu.summariseWith.\(i)" }
             /// ⋯ Chat about this recording (the ready layout with turns).
             static let chat = "transcript.menu.chat"
+            /// ⋯ Redo Summary, Tags and Space (`redo-pass.md`); with two ready models or more, the submenu "Redo with"
+            /// and its models in list order.
+            static let redo = "transcript.menu.redo"
+            static let redoWith = "transcript.menu.redoWith"
+            static func redoWithModel(_ i: Int) -> String { "transcript.menu.redoWith.\(i)" }
+        }
+        /// The AI pass on the Summary card (`AIPass`): its steps, a step's state as its value, and a finished Redo's line
+        /// with Undo and Done.
+        enum Pass {
+            static let steps = "transcript.pass"
+            static func step(_ name: String) -> String { "transcript.pass.\(name)" }
+            static let result = "transcript.pass.result"
+            static let undo = "transcript.pass.undo"
+            static let dismiss = "transcript.pass.dismiss"
         }
         /// The Mac's toolbar item "Chat" (before Share): shows or hides the chat inspector.
         static let toolbarChat = "transcript.toolbar.chat"

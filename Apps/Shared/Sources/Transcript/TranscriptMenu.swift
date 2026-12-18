@@ -58,8 +58,9 @@ struct TranscriptMoreMenu: View {
                     .accessibilityIdentifier(AX.Transcript.Menu.hideFillers)
                 }
                 if let recording = summaryRecording, let jobs = env.summaries {
-                    summariseAgain(recording, jobs: jobs,
-                                   menu: jobs.modelMenu(status: jobs.viewStatus(of: recording)))
+                    let menu = jobs.modelMenu(status: jobs.viewStatus(of: recording))
+                    summariseAgain(recording, jobs: jobs, menu: menu)
+                    if jobs.offersRedo(recording) { redo(recording, jobs: jobs, menu: menu) }
                 }
                 if let onChat {
                     Button(SummaryCopy().chatAboutThisRecording, systemImage: "bubble.left.and.text.bubble.right",
@@ -123,6 +124,43 @@ struct TranscriptMoreMenu: View {
                 Label(copy.summariseAgainWith, systemImage: "arrow.clockwise")
             }
             .accessibilityIdentifier(AX.Transcript.Menu.summariseAgainWith)
+        }
+    }
+
+    /// ⋯ Redo Summary, Tags and Space (`redo-pass.md`): the summary again, then tags, space and sections picked again,
+    /// shown step by step on the Summary card. One plain item with one ready model here; "Redo with" its models with
+    /// two or more, as Summarise again.
+    @ViewBuilder
+    private func redo(_ recording: Recording, jobs: SummaryJobs, menu: SummaryModelMenu) -> some View {
+        switch menu.moreMenu {
+        case .none:
+            EmptyView()
+        case .single:
+            Button(title(AIPassCopy.redoPhone, mac: AIPassCopy.redo), systemImage: "wand.and.sparkles") {
+                jobs.redoAll(recording.id)
+            }
+            .help(AIPassCopy.redoHint)
+            .accessibilityHint(AIPassCopy.redoHint)
+            .accessibilityIdentifier(AX.Transcript.Menu.redo)
+        case .submenu:
+            Menu {
+                ForEach(Array(menu.items.enumerated()), id: \.element.id) { i, item in
+                    Button {
+                        jobs.redoAll(recording.id, with: item.row)
+                    } label: {
+                        if item.isCurrent {
+                            Label(item.title, systemImage: "checkmark")
+                        } else {
+                            Text(item.title)
+                        }
+                    }
+                    .accessibilityIdentifier(AX.Transcript.Menu.redoWithModel(i))
+                }
+            } label: {
+                Label(title(AIPassCopy.redoPhone, mac: AIPassCopy.redo), systemImage: "wand.and.sparkles")
+            }
+            .accessibilityHint(AIPassCopy.redoHint)
+            .accessibilityIdentifier(AX.Transcript.Menu.redoWith)
         }
     }
 }

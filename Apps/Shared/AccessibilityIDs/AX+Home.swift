@@ -26,6 +26,8 @@ extension AX {
         static func rowTitle(_ i: Int) -> String { "home.row.\(i).title" }
         static func rowPreview(_ i: Int) -> String { "home.row.\(i).preview" }
         static func rowPeople(_ i: Int) -> String { "home.row.\(i).people" }
+        /// The row's line while an AI pass runs on its recording ("Picking tags…", `AIPass`).
+        static func rowPass(_ i: Int) -> String { "home.row.\(i).pass" }
         static func rowTags(_ i: Int) -> String { "home.row.\(i).tags" }
         static func rowSpace(_ i: Int) -> String { "home.row.\(i).space" }
         static func rowUnseen(_ i: Int) -> String { "home.row.\(i).unseen" }

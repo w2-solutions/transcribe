@@ -108,6 +108,8 @@ extension SummaryJobs {
             asked.remove(at: index)
             pinned[id] = nil
             askedStamp[id] = nil
+            // A Redo whose summary job can't run (its model not ready, the recording changed) ends here.
+            redoRequestEnded(id)
         }
         // The recipient's own summaries of shared copies, by hand only (`sharing.md` "Own summary").
         while let key = askedShared.first {
@@ -279,6 +281,9 @@ extension SummaryJobs {
             if job.shared == nil {
                 pinned[job.id] = nil
                 askedStamp[job.id] = nil
+                // A Redo whose job ended without a ready summary (failed, declined, lost to iCloud): its pass ends.
+                // One that wrote its summary has already ended in `afterFirstSummary`.
+                redoRequestEnded(job.id)
             }
             if let shared = job.shared { askedShared.removeAll { $0 == shared.copyKey } }
         }
@@ -323,6 +328,8 @@ extension SummaryJobs {
         // one, before this job.
         var firstReady = true
         if case .ready = r.storedSummary { firstReady = false }
+        // Redo Summary, Tags and Space (`redo-pass.md`): every step runs after this summary, whatever came before.
+        let redo = isRedo(job)
         // D25: the user's summary instructions as they are when the job starts, for every row of its plan; an edit
         // meanwhile is used from the next job. Logged only as custom or not, never the text.
         let guidance = SummaryPrompts.customGuidance(ranking.promptText)
@@ -379,7 +386,7 @@ extension SummaryJobs {
                                   source: source)
                 if savedReady {
                     await afterFirstSummary(summary, job: job, generator: generator, token: token,
-                                            firstReady: firstReady)
+                                            firstReady: firstReady, redo: redo)
                 }
                 return
             }

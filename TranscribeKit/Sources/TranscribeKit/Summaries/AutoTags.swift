@@ -71,11 +71,13 @@ extension SummaryJobs {
         return generator
     }
 
-    /// After a job wrote a recording's first ready summary: tags (`suggestTags`), then a space (`suggestSpace`), with
-    /// the model for tags and spaces. That model is made only when one of them asks, once for both: with nothing to
-    /// ask, no Claude provider is made and nothing is sent.
+    /// After a job wrote a recording's ready summary: tags (`suggestTags`), then a space (`suggestSpace`), then the tags'
+    /// descriptions and sections, with the model for tags and spaces. Automatically only after the first ready summary
+    /// (each step by its own switch); after a Redo's summary every step runs (`redo-pass.md`). That model is made only
+    /// when a step asks, once for all: with nothing to ask, no Claude provider is made and nothing is sent. Each step
+    /// shows on the recording's pass (`AIPass`) while it runs.
     func afterFirstSummary(_ summary: RecordingSummary, job: Job, generator: any TextGenerating, token: Int,
-                           firstReady: Bool) async {
+                           firstReady: Bool, redo: Bool = false) async {
         var made: (any TextGenerating)?
         let small: @MainActor () -> any TextGenerating = { [unowned self] in
             if let made { return made }
@@ -83,29 +85,50 @@ extension SummaryJobs {
             made = g
             return g
         }
-        await suggestTags(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
-        await suggestSpace(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
+        let id = job.id
+        if redo {
+            mark(id, .summary, .done(changed: true))
+        } else if firstReady, job.shared == nil {
+            passes[id] = AIPass(byHand: false)
+            revision += 1
+        }
+        await suggestTags(after: summary, job: job, generator: small, token: token, firstReady: firstReady, redo: redo)
+        await suggestSpace(after: summary, job: job, generator: small, token: token, firstReady: firstReady, redo: redo)
         // V13 (`tag-sections.md`): with the tags and space now set, refresh their descriptions.
-        await describeTags(after: job, generator: small, token: token, firstReady: firstReady)
-        await findSections(after: job, token: token, firstReady: firstReady)
+        await describeTags(after: job, generator: small, token: token, firstReady: firstReady, redo: redo)
+        await findSections(after: job, token: token, firstReady: firstReady, redo: redo)
+        if passes[id] != nil { endPass(id, summaryMade: true) }
     }
+
+    /// The step's end state from a call that threw: a cancel is a failure of the pass too (nothing was written).
+    private func failedStep(_ id: UUID, _ step: AIPass.Step) { mark(id, step, .failed) }
 
     /// After a job wrote a recording's first ready summary (`execute`): asks the model for up to two of the
     /// user's existing tags and adds them, when `AutoTagRule.asks` allows it (`auto-tags.md`). One short call through
     /// the job's gate, so it waits and is cancelled as any of the job's calls; any failure, refusal or cancel just leaves
     /// the recording untagged (it is never tried again: the summary is no longer the first). The model gets the summary's
     /// text and the tag titles only. Logs say how many tags were added, never which.
+    ///
+    /// In a Redo (`redo`): asked whatever the switch, the summary or the tags it has, and the picks replace its tags
+    /// (Undo puts them back); an answer naming no listed tag leaves them as they are.
     func suggestTags(after summary: RecordingSummary, job: Job, generator: @MainActor () -> any TextGenerating,
-                     token: Int, firstReady: Bool) async {
+                     token: Int, firstReady: Bool, redo: Bool = false) async {
         let id = job.id
-        let hasTags = (try? store.recordingHasTags(id)) ?? true
-        let choices = hasTags ? [] : ((try? store.autoTagChoices()) ?? [])
-        let facts = AutoTagRule.Facts(switchOn: settings.suggestTags, firstReadySummary: firstReady,
-                                      sharedCopy: job.shared != nil, recordingHasTags: hasTags, choices: choices.count)
-        guard AutoTagRule.asks(facts) else { return }
+        let choices: [AutoTagChoice]
+        if redo {
+            choices = job.shared == nil ? ((try? store.autoTagChoices()) ?? []) : []
+            guard !choices.isEmpty else { mark(id, .tags, .skipped); return }
+        } else {
+            let hasTags = (try? store.recordingHasTags(id)) ?? true
+            choices = hasTags ? [] : ((try? store.autoTagChoices()) ?? [])
+            let facts = AutoTagRule.Facts(switchOn: settings.suggestTags, firstReadySummary: firstReady,
+                                          sharedCopy: job.shared != nil, recordingHasTags: hasTags,
+                                          choices: choices.count)
+            guard AutoTagRule.asks(facts) else { mark(id, .tags, .skipped); return }
+        }
         // The summary is written: the section shows it as ready, not as still being made, while this call runs.
         tagging = id
-        revision += 1
+        mark(id, .tags, .running)
         defer {
             tagging = nil
             revision += 1
@@ -118,16 +141,32 @@ extension SummaryJobs {
                                                    generator: generator())
         } catch {
             log.notice("summary \(id, privacy: .public): no tags (\(LanguageError(error).logName, privacy: .public))")
+            failedStep(id, .tags)
             return
         }
-        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled, settings.suggestTags else {
+        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled, redo || settings.suggestTags else {
+            failedStep(id, .tags)
             return
         }
+        let picked = AutoTagRule.ids(of: names, in: choices)
         do {
-            let added = try store.applyAutoTags(AutoTagRule.ids(of: names, in: choices), toRecording: id)
-            log.notice("summary \(id, privacy: .public): \(added.count, privacy: .public) tags added")
+            if redo {
+                if let change = try store.replaceTagsByRedo(picked, recordingID: id) {
+                    let titles = picked.filter(change.after.contains).compactMap { p in choices.first { $0.id == p }?.title }
+                    noteRedoTags(id, before: change.before, after: change.after, titles: titles)
+                    mark(id, .tags, .done(changed: true))
+                    log.notice("redo \(id, privacy: .public): \(change.after.count, privacy: .public) tags set")
+                } else {
+                    mark(id, .tags, .done(changed: false))
+                }
+            } else {
+                let added = try store.applyAutoTags(picked, toRecording: id)
+                mark(id, .tags, .done(changed: !added.isEmpty))
+                log.notice("summary \(id, privacy: .public): \(added.count, privacy: .public) tags added")
+            }
         } catch {
             log.error("summary \(id, privacy: .public): adding tags failed")
+            failedStep(id, .tags)
         }
     }
 
@@ -135,14 +174,22 @@ extension SummaryJobs {
     /// asks the model for one of the user's spaces (`claude-summaries.md` "Tags and spaces"). Same gate and failure
     /// rules as tags; the model gets the summary's text and the space names only. Logs say whether a space was set,
     /// never which.
+    ///
+    /// In a Redo (`redo`): any library recording, whatever its space or the switch. The person rule comes first (as
+    /// Sort Into Spaces uses it), else the model; the pick moves it even from a space set by hand (Undo puts it back),
+    /// and no pick leaves it where it is.
     func suggestSpace(after summary: RecordingSummary, job: Job, generator: @MainActor () -> any TextGenerating,
-                      token: Int, firstReady: Bool) async {
+                      token: Int, firstReady: Bool, redo: Bool = false) async {
         let id = job.id
-        guard settings.suggestSpace, firstReady, job.shared == nil else { return }
+        if redo {
+            await redoSpace(after: summary, job: job, generator: generator, token: token)
+            return
+        }
+        guard settings.suggestSpace, firstReady, job.shared == nil else { mark(id, .space, .skipped); return }
         let spaces = (try? store.spaceSuggestionChoices(recordingID: id)) ?? []
-        guard !spaces.isEmpty else { return }
+        guard !spaces.isEmpty else { mark(id, .space, .skipped); return }
         tagging = id
-        revision += 1
+        mark(id, .space, .running)
         defer {
             tagging = nil
             revision += 1
@@ -150,22 +197,85 @@ extension SummaryJobs {
         let name: String?
         do {
             try await gate(token: token, byHand: job.how == .asked)
-            let about = (try? store.tagDescriptions(Set(spaces.map(\.id)))) ?? [:]
-            var byName: [String: String] = [:]
-            for s in spaces { if let d = about[s.id] { byName[s.name] = d } }
-            name = try await SpaceSuggester.suggest(summary: summary, spaceNames: spaces.map(\.name),
-                                                    descriptions: byName, generator: generator())
+            name = try await askSpace(summary: summary, spaces: spaces, generator: generator())
         } catch {
             log.notice("summary \(id, privacy: .public): no space (\(LanguageError(error).logName, privacy: .public))")
+            failedStep(id, .space)
             return
         }
-        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled, settings.suggestSpace,
-              let name, let space = spaces.first(where: { $0.name == name }) else { return }
+        guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled, settings.suggestSpace else {
+            failedStep(id, .space)
+            return
+        }
+        guard let name, let space = spaces.first(where: { $0.name == name }) else {
+            mark(id, .space, .done(changed: false))
+            return
+        }
         do {
             let set = try store.applySuggestedSpace(space.id, toRecording: id)
+            mark(id, .space, .done(changed: set))
             log.notice("summary \(id, privacy: .public): space \(set ? "set" : "unchanged", privacy: .public)")
         } catch {
             log.error("summary \(id, privacy: .public): setting a space failed")
+            failedStep(id, .space)
+        }
+    }
+
+    /// The model's pick of one of `spaces` for the summary, with the spaces' descriptions.
+    private func askSpace(summary: RecordingSummary, spaces: [SpaceItem],
+                          generator: any TextGenerating) async throws -> String? {
+        let about = (try? store.tagDescriptions(Set(spaces.map(\.id)))) ?? [:]
+        var byName: [String: String] = [:]
+        for s in spaces { if let d = about[s.id] { byName[s.name] = d } }
+        return try await SpaceSuggester.suggest(summary: summary, spaceNames: spaces.map(\.name),
+                                                descriptions: byName, generator: generator)
+    }
+
+    /// A Redo's space step.
+    private func redoSpace(after summary: RecordingSummary, job: Job, generator: @MainActor () -> any TextGenerating,
+                           token: Int) async {
+        let id = job.id
+        guard job.shared == nil, let input = try? store.redoSpaceInput(id), !input.spaces.isEmpty else {
+            mark(id, .space, .skipped)
+            return
+        }
+        tagging = id
+        mark(id, .space, .running)
+        defer {
+            tagging = nil
+            revision += 1
+        }
+        var picked = SpaceSort.byPeople(input.recording, spaces: input.spaces, people: [])?.space
+        if picked == nil {
+            do {
+                try await gate(token: token, byHand: true)
+                let name = try await askSpace(summary: summary, spaces: input.spaces, generator: generator())
+                picked = name.flatMap { n in input.spaces.first { $0.name == n }?.id }
+            } catch {
+                log.notice("redo \(id, privacy: .public): no space (\(LanguageError(error).logName, privacy: .public))")
+                failedStep(id, .space)
+                return
+            }
+            guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else {
+                failedStep(id, .space)
+                return
+            }
+        }
+        guard let picked, let space = input.spaces.first(where: { $0.id == picked }) else {
+            mark(id, .space, .done(changed: false))
+            return
+        }
+        do {
+            if let before = try store.moveByRedo(to: space.id, recordingID: id) {
+                noteRedoSpace(id, before: before, after: space.id, name: space.name)
+                mark(id, .space, .done(changed: true))
+                log.notice("redo \(id, privacy: .public): space moved")
+            } else {
+                mark(id, .space, .done(changed: false))
+            }
+        } catch {
+            log.error("redo \(id, privacy: .public): moving to a space failed")
+            failedStep(id, .space)
         }
     }
 }
