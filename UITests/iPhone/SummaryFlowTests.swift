@@ -69,6 +69,8 @@ final class SummaryFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on your Mac.")
         XCTAssertFalse(app.element(AX.Transcript.Summary.partial).exists, "A whole summary has no partial note")
 
+        // The open lists reach under the player and the ask field, which would take the tap: scroll Show less clear of them.
+        app.swipeUp(velocity: .slow)
         app.scrollTo(AX.Transcript.Summary.toggle, up: false).press()
         Wait.value(toggle, equals: "Collapsed")
         app.waitForGone(AX.Transcript.Summary.point(0))
