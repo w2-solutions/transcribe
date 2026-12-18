@@ -23,7 +23,7 @@ final class ModelListFlowTests: FlowTestCase {
         -> XCUIApplication {
         let app = UITestApp.launch(seed: seed, sync: sync)
         app.portAWaitForHome()
-        app.portAOpenSettingsPage("summaries")
+        app.portAOpenSettingsPage("models")
         return app
     }
 
@@ -81,7 +81,7 @@ final class ModelListFlowTests: FlowTestCase {
         Wait.label(app.element(AX.Summaries.modelRow(0)), contains: "on MacBook Pro")
         Wait.label(app.waitFor(AX.Summaries.modelRow(1)), contains: "2. qwen3:14b")
         app.portBBackToSettingsRoot()
-        Wait.until(app.scrollTo(AX.Settings.row("summaries")), "value CONTAINS %@", "Apple’s model on MacBook Pro")
+        Wait.until(app.scrollTo(AX.Settings.row("models")), "value CONTAINS %@", "Apple’s model on MacBook Pro")
     }
 
     /// The row's ⋯ menu removes it and the notes say how to bring it back; Add Model, the card's last row, lists it
@@ -143,6 +143,9 @@ final class ModelListFlowTests: FlowTestCase {
     /// Reset to default fills in the default, Save stores it and goes back, and the row reads Default.
     @MainActor func testInstructionsResetAndSave() {
         let app = launchSettings()
+        // The instructions are on Summaries since 2026-12-18 (the list is on Models).
+        app.portBBackToSettingsRoot()
+        app.portBOpenSettingsRow("summaries")
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Custom")
         app.element(AX.Summaries.instructionsRow).press()
         app.waitFor(AX.Summaries.instructionsPage)

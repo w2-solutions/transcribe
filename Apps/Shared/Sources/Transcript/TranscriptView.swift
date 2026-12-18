@@ -23,7 +23,7 @@ struct TranscriptView: View {
     /// The Mac's chat inspector, open across recordings (`MacSelection.chatOpen`); nil on the iPhone, whose sheet is
     /// this view's own (`showsChat`).
     @Environment(\.transcriptChatPresented) private var macChatPresented
-    /// The Mac's "Open Settings" under a chat whose model is not set up: Settings at its Summaries tab.
+    /// The Mac's "Open Settings" under a chat whose model is not set up: Settings at its Models pane.
     @Environment(\.transcriptOpenSummariesSettings) private var openSummariesSettings
     @Query private var matches: [Recording]
     @Query private var profiles: [VoiceProfile]

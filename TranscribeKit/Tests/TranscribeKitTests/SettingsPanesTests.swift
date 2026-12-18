@@ -9,7 +9,7 @@ import TranscribeCore
 struct SettingsPanesTests {
     @Test func everyPaneOnceInSidebarOrder() {
         #expect(SettingsPanes.all == [.overview, .iCloud, .sharing, .claude, .recording, .alwaysOn, .shortcuts,
-                                      .dictation, .summaries, .general, .about])
+                                      .dictation, .models, .summaries, .general, .about])
         #expect(Set(SettingsPanes.all) == Set(MacSettingsPane.allCases))
         #expect(SettingsPanes.all.count == MacSettingsPane.allCases.count)
         #expect(MacSettingsPane.iCloud.rawValue == "icloud")
@@ -19,16 +19,16 @@ struct SettingsPanesTests {
         #expect(SettingsPanes.groups.map(\.heading) == [nil, "Your data", "Recording", "App"])
         #expect(SettingsPanes.groups.map { $0.panes.map(\.title) } == [
             ["Overview"],
-            ["iCloud", "Sharing", "Claude"],
+            ["iCloud", "Sharing", "AI apps"],
             ["Recording", "Always-on", "Shortcuts", "Dictation"],
-            ["Summaries", "General", "About"],
+            ["Models", "Summaries", "General", "About"],
         ])
     }
 
     /// The `settings.pane.<raw>` ids of `AX+Settings.swift`.
     @Test func rawValuesAreTheIDSuffixes() {
         #expect(SettingsPanes.all.map(\.rawValue) == ["overview", "icloud", "sharing", "claude", "recording", "alwaysOn",
-                                                      "shortcuts", "dictation", "summaries", "general", "about"])
+                                                      "shortcuts", "dictation", "models", "summaries", "general", "about"])
         #expect(Set(MacSettingsPane.allCases.map(\.systemImage)).count == MacSettingsPane.allCases.count)
     }
 
@@ -89,7 +89,7 @@ struct SettingsPanesTests {
     @Test func thePaneAnOverviewRowOpens() {
         let expected: [SettingsArea: MacSettingsPane] = [
             .device: .recording, .icloud: .iCloud, .sharing: .sharing, .claude: .claude, .alwaysOn: .alwaysOn,
-            .recording: .recording, .summaries: .summaries, .general: .general, .about: .about,
+            .recording: .recording, .models: .models, .summaries: .summaries, .general: .general, .about: .about,
             .speechModels: .recording,
         ]
         for area in SettingsArea.allCases { #expect(SettingsPanes.pane(for: area) == expected[area], "\(area)") }
@@ -99,7 +99,7 @@ struct SettingsPanesTests {
         let expected: [SettingsPage: MacSettingsPane] = [
             .icloud: .iCloud, .alwaysOn: .alwaysOn, .troubleshooting: .about, .general: .general,
             .recording: .recording, .shortcuts: .shortcuts, .claude: .claude, .updates: .about, .about: .about,
-            .summaries: .summaries, .sharing: .sharing, .models: .summaries, .summaryInstructions: .summaries,
+            .summaries: .summaries, .sharing: .sharing, .models: .models, .summaryInstructions: .summaries,
         ]
         for page in SettingsPage.allCases { #expect(MacSettingsPane(page) == expected[page], "\(page)") }
     }

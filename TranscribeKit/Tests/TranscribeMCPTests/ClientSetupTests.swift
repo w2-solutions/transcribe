@@ -78,6 +78,24 @@ struct ClientSetupTests {
         #expect(Set(server.keys) == ["command", "args"])
     }
 
+    /// Copy MCP Config (any MCP app): a whole `mcpServers` config that parses, the helper by path, only the ticket as an
+    /// argument (the app's own name names the pairing), and the same arguments parse back in the helper.
+    @Test func genericConfigParsesAndCarriesOnlyTheTicket() throws {
+        let parsed = try #require(try JSONSerialization.jsonObject(with: Data(Self.ticketed.genericConfig.utf8))
+            as? [String: [String: [String: Any]]])
+        let server = try #require(parsed["mcpServers"]?["transcribe"])
+        #expect(server["command"] as? String == Self.helper)
+        #expect(server["args"] as? [String] == ["--ticket", Self.ticket])
+        #expect(Set(server.keys) == ["command", "args"])
+        #expect(HelperArguments.parse(Self.ticketed.genericArguments) == .serve(client: nil, ticket: Self.ticket))
+        let plain = try #require(try JSONSerialization.jsonObject(with: Data(Self.setup.genericConfig.utf8))
+            as? [String: [String: [String: Any]]])
+        #expect(plain["mcpServers"]?["transcribe"]?["args"] as? [String] == [])
+        for banned in ["--env", "\"env\"", "TRANSCRIBE_MCP", "41873", "44729", "47461"] {
+            #expect(!Self.ticketed.genericConfig.contains(banned), "\(banned)")
+        }
+    }
+
     @Test func manifestFields() {
         let m = Self.setup.mcpbManifest
         #expect(m["manifest_version"] == "0.3")

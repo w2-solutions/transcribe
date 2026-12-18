@@ -11,18 +11,19 @@ import TranscribeCore
 public enum MacSettingsPane: String, Sendable, CaseIterable, Hashable {
     case overview
     case iCloud = "icloud"
-    case sharing, claude, recording, alwaysOn, shortcuts, dictation, summaries, general, about
+    case sharing, claude, recording, alwaysOn, shortcuts, dictation, models, summaries, general, about
 
     public var title: String {
         switch self {
         case .overview: "Overview"
         case .iCloud: "iCloud"
         case .sharing: "Sharing"
-        case .claude: "Claude"
+        case .claude: SettingsOverview.aiAppsTitle
         case .recording: "Recording"
         case .alwaysOn: "Always-on"
         case .shortcuts: "Shortcuts"
         case .dictation: "Dictation"
+        case .models: "Models"
         case .summaries: "Summaries"
         case .general: "General"
         case .about: "About"
@@ -30,7 +31,7 @@ public enum MacSettingsPane: String, Sendable, CaseIterable, Hashable {
     }
 
     /// The pane a `settings:<page>` launch route or `Route.settingsPage` lands on: the old Recording page's always-on
-    /// goes to Always-on, Troubleshooting and Updates to About, the model list and the instructions to Summaries.
+    /// goes to Always-on, Troubleshooting and Updates to About, the model list to Models, the instructions to Summaries.
     public init(_ page: SettingsPage) {
         switch page {
         case .icloud: self = .iCloud
@@ -40,7 +41,8 @@ public enum MacSettingsPane: String, Sendable, CaseIterable, Hashable {
         case .general: self = .general
         case .shortcuts: self = .shortcuts
         case .claude: self = .claude
-        case .summaries, .models, .summaryInstructions: self = .summaries
+        case .models: self = .models
+        case .summaries, .summaryInstructions: self = .summaries
         case .sharing: self = .sharing
         }
     }
@@ -55,6 +57,7 @@ public enum MacSettingsPane: String, Sendable, CaseIterable, Hashable {
         case .alwaysOn: "ear"
         case .shortcuts: "command"
         case .dictation: "text.bubble"
+        case .models: "cpu"
         case .summaries: "text.alignleft"
         case .general: "gearshape"
         case .about: "info.circle"
@@ -78,7 +81,7 @@ public enum SettingsPanes {
         PaneGroup(heading: nil, panes: [.overview]),
         PaneGroup(heading: "Your data", panes: [.iCloud, .sharing, .claude]),
         PaneGroup(heading: "Recording", panes: [.recording, .alwaysOn, .shortcuts, .dictation]),
-        PaneGroup(heading: "App", panes: [.summaries, .general, .about]),
+        PaneGroup(heading: "App", panes: [.models, .summaries, .general, .about]),
     ]
 
     /// Every pane in sidebar order.
@@ -98,7 +101,7 @@ public extension SettingsPanes {
         }
     }
 
-    /// The area whose state a pane's sidebar row shows: iCloud, Sharing, Claude, Always-on and About; nil for the
+    /// The area whose state a pane's sidebar row shows: iCloud, Sharing, AI apps, Always-on and About; nil for the
     /// rest, which show no suffix.
     static func area(of pane: MacSettingsPane) -> SettingsArea? {
         switch pane {
@@ -107,7 +110,7 @@ public extension SettingsPanes {
         case .claude: .claude
         case .alwaysOn: .alwaysOn
         case .about: .about
-        case .overview, .recording, .shortcuts, .dictation, .summaries, .general: nil
+        case .overview, .recording, .shortcuts, .dictation, .models, .summaries, .general: nil
         }
     }
 
@@ -126,6 +129,7 @@ public extension SettingsPanes {
         case .sharing: .sharing
         case .claude: .claude
         case .alwaysOn: .alwaysOn
+        case .models: .models
         case .summaries: .summaries
         case .general: .general
         case .about: .about

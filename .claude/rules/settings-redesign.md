@@ -28,6 +28,8 @@ Settings opens on "Where your recordings are": one card that says where the user
 
 ## Decisions
 
+- **2026-12-18 (Liam):** Models is its own row/pane (iPhone root between Recording and Summaries; Mac "App": Models, Summaries, General, About), Summaries' state is On/Off, and the Mac's "Claude" pane and Overview step are "AI apps" (`model-providers-ui.md` "Models and Summaries", `claude-access.md`). The tables below predate this.
+
 - **Panes keep their controls; only the shell changes.** Existing sections (`SyncSettingsSection`, `SharingSettingsSection`, `AlwaysOnSettingsSection`, `ClaudeSettingsSection`, `UpdatesSettingsSection`, the Shortcuts and Dictation sections, Settings → Summaries) are moved into the new panes with their wording; a pane's wording changes only where a board shows a different string (listed below). Existing control ids stay.
 - **State text comes from one pure type** (`Features/SettingsOverview.swift`): every row's state string on both apps, so the iPhone list, the Mac sidebar and the Overview card never disagree. The Mac pane list and order is `Features/SettingsPanes.swift`.
 - **Spaces are not in Settings.** They are managed from home (`spaces.md`).

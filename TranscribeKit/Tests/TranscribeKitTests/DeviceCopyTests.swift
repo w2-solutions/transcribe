@@ -134,15 +134,15 @@ extension DeviceCopyTests {
 
 /// "Let Claude read transcripts" (Mac, D20, §2.2): with the switch on, no privacy line may say that nothing is shared.
 @Suite struct DeviceCopyClaudeTests {
-    static let claudeLine = " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic."
+    static let claudeLine = " AI apps on this Mac can read your transcripts, summaries, tags and speaker names, and what they read is sent to the companies behind them."
 
     @Test func claudeOnSidebarFooterAllRows() {
         let rows: [(sync: Bool, kept: Bool, claude: Bool, text: String)] = [
-            (true, false, true, "On-device · synced with iCloud · Claude can read"),
+            (true, false, true, "On-device · synced with iCloud · AI apps can read"),
             (true, false, false, "Transcribed on-device · synced with iCloud"),
-            (false, true, true, "Not syncing · a copy remains in iCloud · Claude can read"),
+            (false, true, true, "Not syncing · a copy remains in iCloud · AI apps can read"),
             (false, true, false, "Not syncing. A copy remains in your iCloud."),
-            (false, false, true, "On-device. Claude can read transcripts and summaries."),
+            (false, false, true, "On-device. AI apps can read transcripts and summaries."),
             (false, false, false, "On-device. Nothing is uploaded."),
         ]
         for row in rows {
@@ -151,7 +151,7 @@ extension DeviceCopyTests {
         }
         // The kept flag means nothing while sync is on, with or without Claude.
         #expect(DeviceCopy(platform: .mac, syncOn: true, cloudCopyKept: true, claudeOn: true).sidebarFooter
-                == "On-device · synced with iCloud · Claude can read")
+                == "On-device · synced with iCloud · AI apps can read")
     }
 
     @Test func claudeOnPrivacyValue() {
@@ -212,7 +212,7 @@ extension DeviceCopyTests {
 
     @Test func iPhoneSyncOnMentionsClaudeOnMacAndNotNothingShared() {
         let c = DeviceCopy(platform: .iPhone, syncOn: true)
-        #expect(c.privacyDetail.hasSuffix(" If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."))
+        #expect(c.privacyDetail.hasSuffix(" If you let AI apps read transcripts on your Mac, synced transcripts and summaries can be read there too."))
         #expect(!c.privacyDetail.lowercased().contains("nothing is shared"))
     }
 
@@ -364,7 +364,7 @@ extension DeviceCopyTests {
     static func audioOffBase(_ noun: String) -> String {
         "Transcripts, summaries, speaker labels, tags and voice profiles sync through your private iCloud. With Sync audio off, new audio stays on this \(noun); any audio synced earlier stays in your private iCloud until you remove it. Speech is processed on each device."
     }
-    static let iPhoneClaude = " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too."
+    static let iPhoneClaude = " If you let AI apps read transcripts on your Mac, synced transcripts and summaries can be read there too."
 
     /// Every string `DeviceCopy` can show, with sample arguments, including every audio banner.
     static func allStrings(_ c: DeviceCopy) -> [String] {
@@ -536,7 +536,7 @@ extension DeviceCopyTests {
 
     /// The closing statements of the privacy branches: the always-on sentence must come before each.
     static let closings = [" Transcribe shares nothing else.", " Nothing is shared with anyone else.",
-                           " If you let Claude read transcripts on your Mac, synced transcripts and summaries can be read there too.",
+                           " If you let AI apps read transcripts on your Mac, synced transcripts and summaries can be read there too.",
                            SummaryPrivacyText.line,
                            " Audio and voice samples are never shared.", " Voice profiles are never synced or shared.",
                            DeviceCopyClaudeTests.claudeLine, DeviceCopyUpdatesTests.updateLine]
@@ -680,9 +680,9 @@ extension DeviceCopyTests {
     }
 
     @Test func claudeFooterNamesSummaries() {
-        #expect(DeviceCopy(platform: .mac, claudeOn: true).sidebarFooter == "On-device. Claude can read transcripts and summaries.")
+        #expect(DeviceCopy(platform: .mac, claudeOn: true).sidebarFooter == "On-device. AI apps can read transcripts and summaries.")
         #expect(DeviceCopyClaudeTests.claudeLine
-                == " Claude on this Mac can read your transcripts, summaries, tags and speaker names, and what it reads is sent to Anthropic.")
+                == " AI apps on this Mac can read your transcripts, summaries, tags and speaker names, and what they read is sent to the companies behind them.")
     }
 
     static func info(_ platform: DevicePlatform, ago: TimeInterval = 0, label: String?) -> DeviceInfo {
@@ -819,8 +819,8 @@ extension DeviceCopyTests {
             #expect(c.privacyDetail.contains(receives), "\(c)")
         }
         #expect(DeviceCopy(platform: .mac, claudeOn: true, receivesShares: true).privacyDetail
-            .contains(receives + " Claude can read them too."))
-        #expect(!DeviceCopy(platform: .mac, receivesShares: true).privacyDetail.contains("Claude can read them too."))
+            .contains(receives + " AI apps can read them too."))
+        #expect(!DeviceCopy(platform: .mac, receivesShares: true).privacyDetail.contains("AI apps can read them too."))
         #expect(!DeviceCopy(platform: .iPhone).privacyDetail.contains("others share with you"))
         for c in [one(.iPhone), one(.mac), kept] {
             #expect(!c.privacyDetail.lowercased().contains("end-to-end"))

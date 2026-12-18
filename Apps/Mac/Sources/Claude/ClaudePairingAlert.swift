@@ -3,7 +3,7 @@ import TranscribeMCP
 import TranscribeMCPHost
 
 /// The Allow prompt on the main window: the oldest waiting request from a Claude app, named as the app claims and with
-/// the code Claude shows. The same requests are listed in Settings → Claude; answering either removes both.
+/// the code Claude shows. The same requests are listed in Settings → AI apps; answering either removes both.
 ///
 /// Return and Esc both mean Don't Allow; Allow takes a click. Any local process can make this prompt appear, so a
 /// Return pressed while typing in Transcribe, or out of habit, must never grant access. A SwiftUI alert cannot do this
@@ -25,7 +25,7 @@ struct ClaudePairingAlert: ViewModifier {
     }
 
     static func message(_ request: PendingRequest) -> String {
-        "Claude should be showing the code \(request.code). Only allow this if you just asked Claude to read from Transcribe."
+        "The app should be showing the code \(request.code). Only allow this if you just asked an AI app to read from Transcribe."
     }
 
     private struct Prompt: View {

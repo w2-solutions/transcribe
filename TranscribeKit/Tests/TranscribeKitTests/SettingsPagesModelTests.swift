@@ -117,7 +117,7 @@ struct SettingsPagesModelTests {
 
     @Test func theSummariesFootnoteKeepsItsFirstSentence() {
         let split = SettingsPagesModel.summariesFootnote(SummaryCopy.listFootnote)
-        #expect(split.text == "Summaries and titles are made on your own devices by the models in this list.")
+        #expect(split.text == "Summaries and titles are made by the first ready model in Settings → Models.")
         #expect(split.more?.hasPrefix("A model server on your Mac") == true)
     }
 

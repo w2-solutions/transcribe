@@ -30,9 +30,14 @@ final class MacSettingsTests: FlowTestCase {
         app.waitFor(AX.AlwaysOn.settingsToggle)
         XCTAssertFalse(app.element(AX.Settings.identifySpeakers).exists, "Speakers are on the Recording pane")
 
+        app.openSettings(tab: "models")
+        app.waitFor(AX.Models.providers)
+        app.waitFor(AX.Summaries.models)
+        XCTAssertFalse(app.element(AX.Summaries.auto).exists, "The summary switches are on Summaries")
+
         app.openSettings(tab: "summaries")
         app.waitFor(AX.Summaries.auto)
-        app.waitFor(AX.Summaries.models)
+        XCTAssertFalse(app.element(AX.Summaries.models).exists, "The model list is on Models")
         XCTAssertFalse(app.element(AX.AlwaysOn.settingsToggle).exists, "Always-on is on its own pane")
 
         app.openSettings(tab: "icloud")
@@ -111,9 +116,32 @@ final class MacSettingsTests: FlowTestCase {
     }
     // MARK: Summaries (M14: written and compiled, not run; the model list since M5, compiled, not run)
 
-    /// Settings → Summaries: the switch (on), the model list with this Mac's Apple model as its one row (no drag clause
-    /// in its note), "When a model isn’t ready" (Use the next one, no minutes field), the Summary instructions row
-    /// ("Default"), and Apple's footnote while the list holds only Apple’s model.
+    /// Settings → Models (2026-12-18): the providers card (Apple Intelligence, model servers on this Mac), the model list
+    /// with this Mac's Apple model as its one row (no drag clause in its note), "When a model isn’t ready" (Use the next
+    /// one, no minutes field). `settings:models` opens the pane.
+    @MainActor func testModelsPane() {
+        let app = UITestApp.launch(seed: "library", route: "settings:models")
+        app.waitFor(AX.Settings.sidebarWindow, timeout: 20)
+        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Models")
+        app.waitFor(AX.Models.providers, timeout: 20)
+        app.waitFor(AX.Models.provider("apple"))
+        app.waitFor(AX.Models.provider("servers"))
+        app.waitFor(AX.Summaries.models)
+        // The row's label is its title and subtitle (its value is the status).
+        MacModelListTests.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
+        Wait.value(app.waitFor(AX.Summaries.order), equals: "apple on this Mac")
+        app.scrollTo(AX.Summaries.waitChoice)
+        Wait.label(app.waitFor(AX.Summaries.waitFootnote), equals: MacModelListTests.waitNow)
+        XCTAssertFalse(app.element(AX.Summaries.waitMinutes).exists, "No minutes field until Custom")
+        // One row: nothing to drag, so the list note leaves out "Drag to change the order" (the grip, hidden from
+        // VoiceOver, can't be seen by XCUITest).
+        Wait.label(app.scrollTo(AX.Summaries.listNote), contains: "on this Mac. New models are added at the bottom.")
+        XCTAssertFalse(app.element(AX.Summaries.modelRow(1)).exists, "One row: this Mac's Apple model")
+        XCTAssertFalse(app.element(AX.Summaries.auto).exists, "The summary switches are on Summaries")
+    }
+
+    /// Settings → Summaries: the switch (on), "Uses" naming this Mac's Apple model with Models… opening that pane, the
+    /// Summary instructions row ("Default"), and Apple's footnote while the list holds only Apple’s model.
     /// `settings:summaries` opens the pane.
     @MainActor func testSummariesTab() {
         let app = UITestApp.launch(seed: "library", route: "settings:summaries")
@@ -121,30 +149,22 @@ final class MacSettingsTests: FlowTestCase {
         Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Summaries")
         let auto = app.waitFor(AX.Summaries.auto, timeout: 20)
         Wait.switchState(auto, on: true)
-        app.waitFor(AX.Summaries.models)
-        // The row's label is its title and subtitle (its value is the status).
-        MacModelListTests.title(app.waitFor(AX.Summaries.modelRow(0)), contains: "1. Apple’s model")
-        Wait.value(app.waitFor(AX.Summaries.order), equals: "apple on this Mac")
+        XCTAssertFalse(app.element(AX.Summaries.models).exists, "The model list is on Models")
         Wait.label(app.waitFor(AX.Summaries.footnote), contains: "made on this Mac by Apple’s on-device model")
-        app.scrollTo(AX.Summaries.waitChoice)
-        Wait.label(app.waitFor(AX.Summaries.waitFootnote), equals: MacModelListTests.waitNow)
-        XCTAssertFalse(app.element(AX.Summaries.waitMinutes).exists, "No minutes field until Custom")
-        // One row: nothing to drag, so the list note leaves out "Drag to change the order" (the grip, hidden from
-        // VoiceOver, can't be seen by XCUITest).
-        Wait.label(app.scrollTo(AX.Summaries.listNote), contains: "on this Mac. New models are added at the bottom.")
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Default")
-        XCTAssertFalse(app.element(AX.Summaries.modelRow(1)).exists, "One row: this Mac's Apple model")
         auto.flipSwitch()
         Wait.switchState(auto, on: false)
         auto.flipSwitch()
         Wait.switchState(auto, on: true)
+        app.scrollTo(AX.Summaries.usesOpen).click()
+        Wait.value(app.waitFor(AX.MacSettings.paneTitle), equals: "Models")
     }
 
     /// Add Model → Add a Server Address…: an address off this Mac is refused with the error under the field, and the
     /// sheet stays; one on this Mac is added and closes it. (This replaces milestone 1's hidden provider picker, whose
     /// stub fields are gone.)
     @MainActor func testAddAServerAddressTakesOnlyThisMac() {
-        let app = UITestApp.launch(seed: "library", route: "settings:summaries")
+        let app = UITestApp.launch(seed: "library", route: "settings:models")
         app.waitFor(AX.Summaries.addModel, timeout: 20).click()
         app.chooseMenuItem("Add a Server Address…", id: AX.Summaries.addServer)
         app.waitFor(AX.Summaries.addServerSheet)

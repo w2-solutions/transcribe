@@ -6,7 +6,8 @@ import TranscribeKit
 import TranscribeMCP
 import TranscribeMCPHost
 
-/// Settings → Claude (Mac only, §2.1; board S-Mac-Claude): "Let Claude read transcripts" (off by default) with its
+/// Settings → AI apps (Mac only, §2.1; board S-Mac-Claude; named "Claude" until 2026-12-18, when Liam asked for it to
+/// cover any MCP app): "Let AI apps read transcripts" (off by default) with its
 /// status under the title ("On"), the explanation (what Claude reads goes to Anthropic), "Waiting for you" (any Claude
 /// app waiting for permission, with its code, Don't Allow and Allow), "Add Transcribe to Claude" (Claude Code and
 /// Claude Desktop: each hands over a one-time setup ticket, so the Claude app added with it is allowed without a
@@ -23,6 +24,8 @@ struct ClaudeSettingsSection: View {
     /// Shows a toast on the Settings screen's own overlay (text, SF Symbol).
     let showToast: (String, String) -> Void
     @State private var showDesktopHelp = false
+    /// Copy MCP Config was used: show where it goes.
+    @State private var showMCPHelp = false
     /// "How allowing works" is open.
     @State private var showAllowNote = false
     @State private var removing: AllowedClient?
@@ -64,6 +67,9 @@ struct ClaudeSettingsSection: View {
                 }
                 allowedApps
                 howAllowing
+                if showMCPHelp {
+                    note(Self.mcpConfigHelp, id: AX.Claude.mcpConfigHelp)
+                }
                 if showDesktopHelp {
                     note("In Claude, open Settings → Developer → Edit Config. Inside the braces after \"mcpServers\", paste the copied text (add a comma if another server is listed there), save, then quit and reopen Claude.",
                          id: AX.Claude.desktopHelp)
@@ -75,7 +81,7 @@ struct ClaudeSettingsSection: View {
                     note(text, id: AX.Claude.moveWarning)
                 }
             } else if claude.wasSetUp {
-                note("Claude may still list Transcribe, but it can’t read anything. To remove it: in Claude Desktop, open Settings → Extensions and uninstall Transcribe; in Claude Code, run claude mcp remove --scope user transcribe",
+                note("Your AI apps may still list Transcribe, but they can’t read anything. To remove it: in Claude Desktop, open Settings → Extensions and uninstall Transcribe; in Claude Code, run claude mcp remove --scope user transcribe; in another app, remove “transcribe” from its MCP settings.",
                      id: AX.Claude.removeHelp)
             }
         }
@@ -106,12 +112,14 @@ struct ClaudeSettingsSection: View {
 
     // MARK: Board S-Mac-Claude
 
-    static let masterTitle = "Let Claude read transcripts"
+    static let masterTitle = "Let AI apps read transcripts"
     static let waitingHeading = "Waiting for you"
-    static let addHeading = "Add Transcribe to Claude"
+    static let addHeading = "Add Transcribe to an app"
     static let allowedHeading = "Allowed apps"
     static let howAllowingTitle = "How allowing works"
-    static let allowNoteText = "Adding Claude with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. A Claude app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one Claude shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in Claude’s settings, but other apps on this Mac that can read your files could use an allowed app’s permission, so turn this off when you stop using it."
+    static let copyMCPConfigTitle = "Copy MCP Config for Another App"
+    static let mcpConfigHelp = "Paste it into the app’s MCP settings or config file, merging it with any servers already listed. Use it within 10 minutes and the app is allowed straight away; after that, Transcribe asks you first."
+    static let allowNoteText = "Adding an app with a button above also allows it to read: the setup carries a one-time code that works for 10 minutes. An app set up any other way, or later than that, asks first: Transcribe shows the request, with a code to check against the one the app shows. Allowed apps are listed above; remove one to stop it reading. No lasting key is stored in the app’s settings, but other apps on this Mac that can read your files could use an allowed app’s permission, so turn this off when you stop using it."
 
     /// The switch, with Claude access's status under its title while on ("On", "Starting…", "Ports in use"; a problem
     /// in amber). There is no separate Status row.
@@ -169,8 +177,8 @@ struct ClaudeSettingsSection: View {
 
     // MARK: Spaces
 
-    static let noSpaceTitle = "Let Claude read recordings in no space"
-    static let unreadLead = "Claude doesn’t read:"
+    static let noSpaceTitle = "Let AI apps read recordings in no space"
+    static let unreadLead = "AI apps don’t read:"
 
     /// The spaces Claude can't read, in space order; empty when it reads every space.
     private var unreadableSpaces: [UnreadSpace] {
@@ -230,9 +238,9 @@ struct ClaudeSettingsSection: View {
                 .accessibilityIdentifier(AX.Claude.requestDeny(request.id))
             Button("Allow") {
                 if claude.allow(request) {
-                    showToast("Allowed. Ask Claude again.", "checkmark")
+                    showToast("Allowed. Ask the app again.", "checkmark")
                 } else {
-                    showToast("That request has expired. Ask Claude again.", "exclamationmark.triangle")
+                    showToast("That request has expired. Ask the app again.", "exclamationmark.triangle")
                 }
             }
             .buttonStyle(ClaudePrimaryPillStyle())
@@ -281,6 +289,9 @@ struct ClaudeSettingsSection: View {
                  id: AX.Claude.copyDesktopConfig) {
             copyDesktopConfig()
         }
+        setupRow(Self.copyMCPConfigTitle, button: "Copy", disabled: setupDisabled, id: AX.Claude.copyMCPConfig) {
+            copyMCPConfig()
+        }
     }
 
     private func setupRow(_ title: String, button: String, disabled: Bool, id: String,
@@ -298,7 +309,7 @@ struct ClaudeSettingsSection: View {
     }
 
     private var explanation: String {
-        let base = "Claude Code and Claude Desktop on this Mac can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can’t change anything or play audio. What Claude reads is sent to Anthropic, and Claude keeps it in its own chats and logs; deleting a recording here doesn’t remove those copies."
+        let base = "Apps that use MCP on this Mac, such as Claude Code, Claude Desktop, Cursor or VS Code, can list your recordings, and those others share with you, and read their transcripts and summaries, with times and speaker names. They can’t change anything or play audio. What an app reads is sent to the company behind it (Anthropic, for Claude), and the app may keep it in its own chats and logs; deleting a recording here doesn’t remove those copies."
         let syncOn = env.sync != nil && env.settings.syncEnabled
         return syncOn ? base + " This includes recordings synced from your other devices." : base
     }
@@ -340,6 +351,15 @@ struct ClaudeSettingsSection: View {
         }
     }
 
+    /// Copy MCP Config (any other app that runs a local MCP command, such as Cursor or VS Code): a whole `mcpServers`
+    /// config carrying a one-time setup ticket; the app is named by what it calls itself.
+    private func copyMCPConfig() {
+        guard let setup else { return }
+        Pasteboard.copyPrivate(setup.genericConfig)
+        showMCPHelp = true
+        showToast("Config copied", "checkmark")
+    }
+
     private func copyDesktopConfig() {
         guard let setup else { return }
         Pasteboard.copyPrivate(setup.desktopConfigEntry)
@@ -378,11 +398,11 @@ struct ClaudeSettingsSection: View {
     static func problemText(_ status: ClaudeAccess.Status) -> String? {
         switch status {
         case .otherCopy:
-            "Another copy of Transcribe on this Mac is already sharing with Claude. Quit it to share from this one."
+            "Another copy of Transcribe on this Mac is already sharing with AI apps. Quit it to share from this one."
         case .portsInUse(let ports):
-            "Other apps are using the ports Transcribe needs for Claude (\(Self.list(ports))). Quit them, then turn this off and on."
+            "Other apps are using the ports Transcribe needs for AI apps (\(Self.list(ports))). Quit them, then turn this off and on."
         case .failed(let name):
-            "Transcribe couldn’t start the connection for Claude (\(name))."
+            "Transcribe couldn’t start the connection for AI apps (\(name))."
         case .off, .starting, .ready:
             nil
         }
@@ -407,10 +427,10 @@ struct ClaudeSettingsSection: View {
     static func locationText(_ problem: HelperProblem?) -> String? {
         if problem == .missing { return "This copy of Transcribe has no Claude helper. Reinstall Transcribe." }
         #if DEBUG
-        return "Debug build: Claude can read this copy only while it’s open, and the setup stops working if the build moves."
+        return "Debug build: AI apps can read this copy only while it’s open, and the setup stops working if the build moves."
         #else
         return problem == .notInApplications
-            ? "Move Transcribe to your Applications folder and open it from there, then add it to Claude." : nil
+            ? "Move Transcribe to your Applications folder and open it from there, then add it to your AI apps." : nil
         #endif
     }
 }

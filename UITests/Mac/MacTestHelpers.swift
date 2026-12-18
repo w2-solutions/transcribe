@@ -44,9 +44,9 @@ extension XCUIApplication {
         waitFor(AX.Settings.sidebarWindow, file: file, line: line)
         waitFor(AX.Settings.pane(pane), file: file, line: line).click()
         waitFor(AX.Settings.screen, file: file, line: line)
-        let titles = ["overview": "Overview", "icloud": "iCloud", "sharing": "Sharing", "claude": "Claude",
+        let titles = ["overview": "Overview", "icloud": "iCloud", "sharing": "Sharing", "claude": "AI apps",
                       "recording": "Recording", "alwaysOn": "Always-on", "shortcuts": "Shortcuts",
-                      "dictation": "Dictation", "summaries": "Summaries", "general": "General", "about": "About"]
+                      "dictation": "Dictation", "models": "Models", "summaries": "Summaries", "general": "General", "about": "About"]
         if let title = titles[pane] {
             Wait.value(element(AX.MacSettings.paneTitle), equals: title, file: file, line: line)
         }

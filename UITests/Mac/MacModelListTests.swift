@@ -26,7 +26,7 @@ final class MacModelListTests: FlowTestCase {
         + "person who will do each one."
 
     @MainActor private func launch() -> XCUIApplication {
-        let app = UITestApp.launch(seed: "library", route: "settings:summaries", sync: "modelsAcrossDevices")
+        let app = UITestApp.launch(seed: "library", route: "settings:models", sync: "modelsAcrossDevices")
         app.waitFor(AX.Summaries.models, timeout: 20)
         // Edits wait until the account's list is known (D3a): Add Model is enabled once it is.
         Wait.enabled(app.waitFor(AX.Summaries.addModel), true, timeout: 20)
@@ -138,6 +138,8 @@ final class MacModelListTests: FlowTestCase {
     /// Save stores it ("Default"); a change is saved as "Custom". Save is disabled while nothing changed.
     @MainActor func testInstructionsResetAndSave() {
         let app = launch()
+        // The instructions are on Summaries since 2026-12-18 (the list is on Models).
+        app.waitFor(AX.Settings.pane("summaries")).click()
         Wait.label(app.scrollTo(AX.Summaries.instructionsRow), contains: "Custom")
         app.waitFor(AX.Summaries.instructionsEdit).click()
         app.waitFor(AX.Summaries.instructionsSheet)

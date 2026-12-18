@@ -73,6 +73,44 @@ struct ModelListPresentationTests {
         #expect(!p.appleOnly)
     }
 
+    // MARK: Providers (Settings → Models, 2026-12-18)
+
+    /// Apple Intelligence takes this device's Apple row's status; Anthropic shows only where the build has Claude, with
+    /// the key's state and how many Claude models are listed; the Mac adds its model servers.
+    @Test func providersFollowTheListAndTheKey() {
+        let opus = ModelKey.hosted(company: ClaudeModels.company, model: "claude-opus-5-5")
+        var i = Self.inputs([Self.device(Self.mac, .mac, [Self.row(.apple), Self.row(Self.qwen), Self.row(opus)])])
+        var p = ModelListPresentation.make(i)
+        #expect(p.providers.map(\.kind) == [.apple, .servers], "no Anthropic row without Claude in the build")
+        #expect(p.providers.map(\.title) == ["Apple Intelligence", "Model servers on this Mac"])
+        #expect(p.providers[0].status == "Ready")
+        #expect(p.providers[1].status == "1 model in your list")
+
+        i.claudeKey = .valid
+        i.claudeKeyHint = "…7Qx"
+        p = ModelListPresentation.make(i)
+        #expect(p.providers.map(\.kind) == [.apple, .anthropic, .servers])
+        #expect(p.providers[1].title == "Anthropic (Claude)")
+        #expect(p.providers[1].status == "Added · …7Qx · 1 model in your list")
+        #expect(!p.providers[1].isProblem)
+
+        i.claudeKey = .rejected
+        p = ModelListPresentation.make(i)
+        #expect(p.providers[1].status == "Key not accepted · 1 model in your list" && p.providers[1].isProblem)
+        i.claudeKey = HostedKeyState.none
+        p = ModelListPresentation.make(i)
+        #expect(p.providers[1].status == "Not added" && !p.providers[1].isProblem)
+    }
+
+    /// The iPhone has no servers row; its Apple row says why when Apple's model can't run or isn't listed.
+    @Test func theIPhonesProvidersSayWhyAppleIsMissing() {
+        var i = Self.inputs([Self.device(Self.mac, .iPhone, [])], platform: .iPhone)
+        i.appleIneligible = true
+        #expect(ModelListPresentation.make(i).providers.map(\.status) == ["Not available on this iPhone"])
+        i.appleIneligible = false
+        #expect(ModelListPresentation.make(i).providers.map(\.status) == ["Not in your list"])
+    }
+
     /// Every line of the "Row statuses" table.
     @Test func everyRowStatusReads() {
         func status(_ row: ListedRow, device: String = "MacBook Pro", reason: LanguageUnavailableReason? = nil) -> String {

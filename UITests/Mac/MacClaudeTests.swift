@@ -2,13 +2,13 @@ import AppKit
 import CryptoKit
 import XCTest
 
-/// Settings → Claude (Mac only): the switch, the status under it, How allowing works, the Claude Code command on the clipboard (no key, no port; a
+/// Settings → AI apps (Mac only): the switch, the status under it, How allowing works, the Claude Code command on the clipboard (no key, no port; a
 /// one-time setup ticket that allows a Claude app without a request, once), a pairing request shown in Settings and
 /// as an alert on the main window, Allow, Remove and Don’t Allow, and the
 /// privacy footer following the switch. The app runs in a temporary root on a throwaway port
 /// (`TRANSCRIBE_MCP_TEST_PORT`), so nothing touches the real ports or `ClaudeAccess.json`; the test itself sends the
 /// pairing requests a Claude app's helper would. Never clicks Add to Claude Desktop… (it opens a save panel and the
-/// real Claude). Ported to the redesign of 2026-12-16 (tranche 3.3b): Settings → Claude is the sidebar window's Claude
+/// real Claude). Ported to the redesign of 2026-12-16 (tranche 3.3b): Settings → AI apps is the sidebar window's Claude
 /// pane, and the privacy footer is the home column's (`mac.home.footer`).
 final class MacClaudeTests: FlowTestCase {
     @MainActor func testTurnOnPairAllowRemoveDenyAndOff() async throws {
@@ -20,7 +20,7 @@ final class MacClaudeTests: FlowTestCase {
 
         let master = app.scrollTo(AX.Claude.master)
         XCTAssertFalse(master.isOn, "Claude access is off until the user turns it on")
-        Wait.label(app.scrollTo(AX.Claude.explanation), contains: "sent to Anthropic")
+        Wait.label(app.scrollTo(AX.Claude.explanation), contains: "sent to the company behind it")
         XCTAssertFalse(app.element(AX.Claude.status).exists, "No status while off")
         app.scrollTo(AX.Claude.master).flipSwitch()
         Wait.switchState(master, on: true)
@@ -45,7 +45,7 @@ final class MacClaudeTests: FlowTestCase {
         XCTAssertFalse(command.contains("--env") || command.contains("TRANSCRIBE_MCP"), command)
         let ticket = try XCTUnwrap(Self.ticket(in: command), command)
         XCTAssertEqual(command.components(separatedBy: ticket).count, 2, "The ticket is in the pair step only")
-        Wait.label(app.element(AX.MacHome.footer), contains: "Claude can read")
+        Wait.label(app.element(AX.MacHome.footer), contains: "AI apps can read")
 
         // The ticket allows the Claude app that holds it at once: listed under Allowed apps, with no request and no
         // alert. It works once. Then that app is removed again.
