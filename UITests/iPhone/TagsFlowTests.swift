@@ -292,7 +292,7 @@ final class TagsFlowTests: FlowTestCase {
         searchByTag(app, "Personal", expect: 0)
     }
 
-    /// Manage tags (home's ⋯ menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
+    /// Manage tags (Search's Tag menu): a plain rename keeps the recordings; renaming into a taken name (any case) asks to
     /// merge, and Merge leaves one tag carrying the recordings of both. Rename… edits the title only: the emoji stays.
     @MainActor func testRenameWithMerge() {
         let app = launchLibrary()
@@ -326,6 +326,7 @@ final class TagsFlowTests: FlowTestCase {
         Wait.value(option(app, "Personal"), equals: "1 recording")
         Wait.value(option(app, "Clients"), equals: "2 recordings")
         done(app)
+        app.portBOpenRecordings()
 
         expectRowTags(app, row: 1, ["Clients", "Personal"])    // B keeps both, renamed
         XCTAssertEqual(searchTagNames(app), ["Clients", "Personal"])

@@ -10,7 +10,7 @@ paths:
 
 # Sort Into Spaces
 
-Liam, 2026-12-18: "have an option to auto assign voice profiles and transcripts to a space retroactively. make sure the user has made the spaces options they want first. use the model selected for summaries in the same priority order." He chose the plan in https://claude.ai/artifact/2qg5b3unaSwXQf9zEDDLyi ("Build the full plan"), with its defaults. Built 2026-12-18 on the branch `claude/project-thread-5h1mae`, in the cloud with no Swift: not compiled or run when written. The space switcher's options built with it are in `spaces.md` "Space options".
+Liam, 2026-12-18: "have an option to auto assign voice profiles and transcripts to a space retroactively. make sure the user has made the spaces options they want first. use the model selected for summaries in the same priority order." He chose the plan in https://claude.ai/artifact/2qg5b3unaSwXQf9zEDDLyi ("Build the full plan"), with its defaults. Built 2026-12-18 on the branch `claude/project-thread-5h1mae`, in the cloud with no Swift; first compiled and tested the same day (below). The space switcher's options built with it are in `spaces.md` "Space options".
 
 Like a mail room: label the pigeonholes first, then sort the pile, and check it before it goes out.
 
@@ -26,10 +26,10 @@ Like a mail room: label the pigeonholes first, then sort the pile, and check it 
 - **Undo** (in the sheet after Apply; `undoSpaceSort`): recordings still in the space the sort gave and not placed by hand since go back to no space (`spaceSetByHand` stays false: a cleared field never syncs); people lose the spaces the sort added. One save.
 - No schema or CloudKit change: only fields that already sync are written.
 
-## Tests (`SpaceSortTests`, written, never run)
+## Tests (`SpaceSortTests`, passed 2026-12-18)
 
 The selection and its setting, the Mac no-space scope; people by share, minimum and exclusions; recordings by the person rule incl. suggested people, by-hand and filed ones skipped; the model text cut; the review groups and wording; Apply and Undo in the store; the model fallback down the list; no model; a refused text stays and the model goes on.
 
 ## Not yet verified
 
-Everything: compile, `SpaceSortTests`, the sheet on both apps, a real model (Apple's, a server, Claude), a large library (the job reads one recording at a time on the main actor between awaits), and how the review reads with hundreds of recordings.
+Both apps build and `SpaceOptionsTests` passed on the iPhone simulator (2026-12-18): No space at home, and the sheet from its spaces step to the review (over a space named Office: the seed has a tag Work). Not yet: Apply and Undo in the sheet, the sheet on the Mac (no Mac UI test was run), a real model (Apple's, a server, Claude), a large library (the job reads one recording at a time on the main actor between awaits), and how the review reads with hundreds of recordings.

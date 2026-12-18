@@ -142,7 +142,7 @@ Space options live on the row of spaces, like a browser's tabs: "+" at the end, 
 - **Edit** (slider glyph, label "Edit Spaces", id `spaces.switcher.edit`) after "+", while a space exists: Manage Spaces (iPhone pushes `Route.manageSpaces`; Mac `home.manageSpacesRequested`, the sheet).
 - **A space name's menu**: Open Space, Rename Space… (`RenameSpaceSheet`), Manage Spaces…, Delete Space… (asks as the space's page does; confirm id `spaces.switcher.deleteConfirm`).
 - **The ⋯ menus** keep only Import Audio File…, Always-On and (iPhone, under All) Show (`HomeScreen.MoreItem`). Manage Tags… is in Search's Tag menu (iPhone filter line, Mac header Tag menu) and the Mac's View menu; Manage Spaces… stays in the Mac's View menu.
-- Tests: `SpaceSortTests` (the selection, the setting, the Mac scope; with Sort Into Spaces), `HomeScreenModelTests.theMenuInOrder`. UI test helpers open Manage Tags through Search (`portBManageTags`) and the Mac header (`openManageTags`). Not yet verified: nothing of this has compiled or run (written in the cloud with no Swift).
+- Tests: `SpaceSortTests` (the selection, the setting, the Mac scope; with Sort Into Spaces), `HomeScreenModelTests.theMenuInOrder`. UI test helpers open Manage Tags through Search (`portBManageTags`) and the Mac header (`openManageTags`). Both apps build, and those and the iPhone UI tests of this passed (2026-12-18). Not yet verified: the Mac's row and sheets (no Mac UI test was run), and the space menu's Rename… and Delete Space….
 
 ## Moving a recording (the transcript's space control)
 
