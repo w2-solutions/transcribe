@@ -69,10 +69,10 @@ struct HomeView: View {
 
     var body: some View {
         let spaces = Spaces.items(folders)
-        let place = HomeScreen.place(selected: env.settings.selectedSpaceID, spaces: spaces)
+        let place = HomeScreen.place(selection: env.settings.spaceSelection, spaces: spaces)
         let list = timeline(place: place, spaces: spaces)
         content(list, place: place, spaces: spaces)
-            .safeAreaInset(edge: .top, spacing: 0) { header(place: place) }
+            .safeAreaInset(edge: .top, spacing: 0) { header(place: place, spaces: spaces) }
             .modifier(HomeSheets(env: env, router: router, recordings: recordings, tagPicker: $tagPicker,
                                  shareRequest: $shareRequest, pendingDelete: $pendingDelete, moving: $moving,
                                  leaving: $leaving, alert: $alert,
@@ -118,9 +118,11 @@ struct HomeView: View {
     // MARK: Header
 
     /// The switcher filling the width, then the round ⋯ button (`home-timeline.md` "Recordings tab", 1).
-    private func header(place: HomePlace) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            SpaceSwitcherView(showsNewButton: true)
+    private func header(place: HomePlace, spaces: [SpaceItem]) -> some View {
+        let known = Set(spaces.map(\.id))
+        return HStack(alignment: .center, spacing: 8) {
+            SpaceSwitcherView(showsNewButton: true,
+                              hasRecordingInNoSpace: Spaces.anyInNoSpace(recordings.lazy.map(\.spaceID), known: known))
                 .frame(maxWidth: .infinity, alignment: .leading)
             moreMenu(place: place)
         }
@@ -159,12 +161,6 @@ struct HomeView: View {
         case .alwaysOn:
             Button(item.title, systemImage: "ear") { runAlwaysOn(alwaysOn) }
                 .accessibilityIdentifier(AX.Home.More.alwaysOn)
-        case .manageSpaces:
-            Button(item.title, systemImage: "square.stack") { router.path.append(.manageSpaces) }
-                .accessibilityIdentifier(AX.Home.More.manageSpaces)
-        case .manageTags:
-            Button(item.title, systemImage: "face.smiling") { tagPicker = HomeTagPicker(mode: .manage) }
-                .accessibilityIdentifier(AX.Home.More.manageTags)
         case .whose:
             Picker(selection: $whose) {
                 ForEach(WhoseFilter.menuChoices, id: \.self) { choice in

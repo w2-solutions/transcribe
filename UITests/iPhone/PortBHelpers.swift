@@ -132,10 +132,14 @@ extension XCUIApplication {
         (byID.waitForExistence(timeout: 3) ? byID : buttons["Delete"].firstMatch).press()
     }
 
-    /// The tag picker in manage mode, from home's ⋯ menu (Manage Tags…). Waits for `tags.sheet`.
+    /// The tag picker in manage mode, from the Search tab's Tag menu → "Manage tags…" (home's ⋯ menu held it until
+    /// 2026-12-18; the menu is on the filter line whether or not a search is running). Waits for `tags.sheet`; the
+    /// Search tab stays behind it, so a test that goes on at home opens Recordings again.
     @MainActor func portBManageTags(file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(AX.Home.more, timeout: 20, file: file, line: line).press()
-        waitFor(AX.Home.More.manageTags, file: file, line: line).press()
+        portBTab(AX.Tabs.search, file: file, line: line)
+        waitFor(AX.Search.kindButton("tag"), timeout: 10, file: file, line: line).press()
+        let byID = element(AX.Search.filterMenuItem("tag", "manage"))
+        (byID.waitForExistence(timeout: 3) ? byID : buttons["Manage tags…"].firstMatch).press()
         waitFor(AX.Tags.sheet, file: file, line: line)
     }
 

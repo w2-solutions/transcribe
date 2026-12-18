@@ -351,10 +351,10 @@ extension XCUIApplication {
         chooseMenuItem(title, id: itemID, file: file, line: line)
     }
 
-    /// Opens Manage Tags (the ⋯ menu beside the switcher → Manage Tags…) and waits for its sheet (`tags.sheet`).
+    /// Opens Manage Tags (the header's Tag menu → Manage Tags…; the ⋯ menu held it until 2026-12-18) and waits for its
+    /// sheet (`tags.sheet`).
     @MainActor func openManageTags(file: StaticString = #filePath, line: UInt = #line) {
-        waitFor(AX.MacHome.more, file: file, line: line).click()
-        chooseMenuItem("Manage Tags…", id: AX.MacHome.moreManageTags, file: file, line: line)
+        chooseFromHeaderMenu("tag", item: "Manage Tags…", id: AX.MacHome.menuItem("tag", "manage"), file: file, line: line)
         waitFor(AX.Tags.sheet, file: file, line: line)
     }
 }

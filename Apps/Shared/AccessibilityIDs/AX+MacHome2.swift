@@ -17,9 +17,6 @@ extension AX.MacHome {
     static let column = "mac.home.column"
     /// The ⋯ menu beside the switcher, and its items.
     static let more = "mac.home.more"
-    static let moreNewSpace = "mac.home.more.newSpace"
-    static let moreManageSpaces = "mac.home.more.manageSpaces"
-    static let moreManageTags = "mac.home.more.manageTags"
     static let moreImport = "mac.home.more.import"
     static let moreAlwaysOn = "mac.home.more.alwaysOn"
     /// The record control's "New Recording" button (beside the key).

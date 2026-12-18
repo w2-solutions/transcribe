@@ -255,6 +255,18 @@ public final class ModelRanking {
         }?.ref
     }
 
+    /// This device's rows that are ready and have a provider, in list order, with the name the list shows for each
+    /// model: what Sort Into Spaces tries, the first one first and the next when one fails (`spaces.md` "Sort into
+    /// spaces", Liam 2026-12-18: "the model selected for summaries in the same priority order"). A model not in the
+    /// list is never used.
+    public func readyOwnInOrder() -> [(ref: RowRef, provider: any LanguageProviding, name: String)] {
+        effective.rows.compactMap { row in
+            guard row.isThisDevice, row.ref.key.isChoosable, row.status == .ready,
+                  let provider = providers.provider(for: row.ref.key) else { return nil }
+            return (row.ref, provider, row.displayModel)
+        }
+    }
+
     /// This device's Apple row is in the list (not removed): shared copies, which only ever use Apple's model, may
     /// be summarised and chatted about here (§4 "Shared copies").
     public var hasOwnAppleRow: Bool {

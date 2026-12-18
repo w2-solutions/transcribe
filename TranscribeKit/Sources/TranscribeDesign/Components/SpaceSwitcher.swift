@@ -51,6 +51,26 @@ public struct SpaceSwitcher: View {
         }
     }
 
+    /// "No space" after the spaces (Recordings only; space options of 2026-12-18): the recordings in no space.
+    public struct NoSpace {
+        public var title: String
+        public var isSelected: Bool
+        public var id: String?
+        public var onSelect: () -> Void
+        public init(title: String = "No space", isSelected: Bool, id: String? = nil, onSelect: @escaping () -> Void) {
+            self.title = title; self.isSelected = isSelected; self.id = id; self.onSelect = onSelect
+        }
+    }
+
+    /// The trailing Edit button (slider glyph, label "Edit Spaces"), after "+": opens Manage Spaces.
+    public struct Edit {
+        public var id: String?
+        public var action: () -> Void
+        public init(id: String? = nil, action: @escaping () -> Void) {
+            self.id = id; self.action = action
+        }
+    }
+
     public typealias Size = SpaceSwitcherSize
 
     let items: [Item]
@@ -66,6 +86,8 @@ public struct SpaceSwitcher: View {
     let newID: String?
     let itemMenu: ((Item) -> [MenuItem])?
     let itemDrop: ItemDrop?
+    let noSpace: NoSpace?
+    let edit: Edit?
 
     @State private var fadesTrailingEdge = false
     /// The space a drag is over, highlighted.
@@ -80,24 +102,32 @@ public struct SpaceSwitcher: View {
     ///   - allID, itemID, newID: accessibility ids for All, each space and "+".
     ///   - itemMenu: the actions of a space's context menu; nil for none.
     ///   - itemDrop: what a space's name accepts when dropped on; nil for nothing.
+    ///   - noSpace: "No space" after the spaces; nil hides it. While it is selected, All is not.
+    ///   - edit: the Edit button at the end; nil hides it.
     public init(items: [Item], selection: UUID?, showsNewButton: Bool = false, onSelect: @escaping (UUID?) -> Void,
                 onNew: @escaping () -> Void = {}, allTitle: String = "All", size: Size = .title,
                 isFloating: Bool = false, allID: String? = nil, itemID: ((Item) -> String)? = nil,
-                newID: String? = nil, itemMenu: ((Item) -> [MenuItem])? = nil, itemDrop: ItemDrop? = nil) {
+                newID: String? = nil, itemMenu: ((Item) -> [MenuItem])? = nil, itemDrop: ItemDrop? = nil,
+                noSpace: NoSpace? = nil, edit: Edit? = nil) {
         self.items = items; self.selection = selection; self.showsNewButton = showsNewButton
         self.onSelect = onSelect; self.onNew = onNew; self.allTitle = allTitle; self.size = size
         self.isFloating = isFloating; self.allID = allID; self.itemID = itemID; self.newID = newID
-        self.itemMenu = itemMenu; self.itemDrop = itemDrop
+        self.itemMenu = itemMenu; self.itemDrop = itemDrop; self.noSpace = noSpace; self.edit = edit
     }
 
     /// The scroll target of a selection: "all" for All, else the space's id.
     static func scrollKey(_ selection: UUID?) -> String { selection?.uuidString ?? "all" }
+    /// The scroll target of "No space".
+    static let noSpaceKey = "none"
+
+    private var noSpaceSelected: Bool { noSpace?.isSelected ?? false }
+    private var scrollTarget: String { noSpaceSelected ? Self.noSpaceKey : Self.scrollKey(selection) }
 
     public var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .center, spacing: size.spacing) {
-                    name(allTitle, isSelected: selection == nil, id: allID) { onSelect(nil) }
+                    name(allTitle, isSelected: selection == nil && !noSpaceSelected, id: allID) { onSelect(nil) }
                         .id(Self.scrollKey(nil))
                     ForEach(items) { item in
                         droppable(item, name(item.name, isSelected: selection == item.id, id: itemID?(item)) {
@@ -106,8 +136,15 @@ public struct SpaceSwitcher: View {
                         .modifier(SpaceMenu(entries: itemMenu?(item) ?? []))
                         .id(Self.scrollKey(item.id))
                     }
+                    if let noSpace {
+                        name(noSpace.title, isSelected: noSpace.isSelected, id: noSpace.id, action: noSpace.onSelect)
+                            .id(Self.noSpaceKey)
+                    }
                     if showsNewButton {
                         newButton
+                    }
+                    if let edit {
+                        editButton(edit)
                     }
                 }
                 .padding(.horizontal, isFloating ? 14 : 0)
@@ -123,9 +160,9 @@ public struct SpaceSwitcher: View {
                                        .init(color: fadesTrailingEdge ? .clear : .black, location: 1)],
                                startPoint: .leading, endPoint: .trailing)
             }
-            .onAppear { proxy.scrollTo(Self.scrollKey(selection), anchor: .center) }
-            .onChange(of: selection) { _, new in
-                withAnimation(a11y.reduceMotion ? nil : .snappy) { proxy.scrollTo(Self.scrollKey(new), anchor: .center) }
+            .onAppear { proxy.scrollTo(scrollTarget, anchor: .center) }
+            .onChange(of: scrollTarget) { _, new in
+                withAnimation(a11y.reduceMotion ? nil : .snappy) { proxy.scrollTo(new, anchor: .center) }
             }
         }
         .padding(.vertical, isFloating ? 4 : 0)
@@ -185,6 +222,25 @@ public struct SpaceSwitcher: View {
         .buttonStyle(.plain)
         .accessibilityLabel("New Space")
         .modifier(OptionalAccessibilityID(id: newID))
+    }
+}
+
+extension SpaceSwitcher {
+    /// Edit: the slider glyph, plain (no fill) beside "+", so it reads as "options for these" rather than "add".
+    fileprivate func editButton(_ edit: Edit) -> some View {
+        Button(action: edit.action) {
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: size.plusGlyph, weight: .semibold))
+                .foregroundStyle(DS.Colour.chevron)
+                .frame(width: size.plusDiameter, height: size.plusDiameter)
+                .contentShape(Rectangle().inset(by: -max(0, (DS.Space.hit - size.plusDiameter) / 2)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Edit Spaces")
+        #if os(macOS)
+        .help("Edit Spaces")
+        #endif
+        .modifier(OptionalAccessibilityID(id: edit.id))
     }
 }
 

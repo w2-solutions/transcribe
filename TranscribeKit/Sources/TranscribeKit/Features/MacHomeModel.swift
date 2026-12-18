@@ -55,6 +55,11 @@ public enum MacHomeModel {
         selectedSpace.map { .space($0) } ?? .all
     }
 
+    /// The scope with the switcher's "No space" (space options of 2026-12-18): `.noSpace` wins over a space.
+    public static func scope(selectedSpace: UUID?, noSpace: Bool) -> TimelineScope {
+        noSpace ? .noSpace : scope(selectedSpace: selectedSpace)
+    }
+
     /// The header's query kept in step with the switcher: the selected space is its one space, All none. Every other
     /// part (keyword, people, tags, When, Whose) is kept.
     public static func query(_ query: SearchTabQuery, selectedSpace: UUID?) -> SearchTabQuery {
@@ -77,12 +82,13 @@ public enum MacHomeModel {
     ///   - shared: the shared copies that pass (`SearchTabQuery.sharedResults`; none in a space or under Mine).
     ///   - query: the query in step with the switcher (`query(_:selectedSpace:)`).
     ///   - spaceNames: the existing spaces' names, for the gutter under All.
+    ///   - noSpace: the switcher's "No space" (the caller passes only recordings in no space and no shared copy).
     public static func sections(own: [TimelineRecording], shared: [SearchSharedCopy], query: SearchTabQuery,
-                                selectedSpace: UUID?, spaceNames: [UUID: String],
+                                selectedSpace: UUID?, noSpace: Bool = false, spaceNames: [UUID: String],
                                 now: Date, calendar: Calendar, locale: Locale,
                                 senderSlots: [String: Int] = [:]) -> [TimelineSection] {
         let items = query.items(own: own, shared: shared)
-        return TimelineModel.sections(items, scope: scope(selectedSpace: selectedSpace),
+        return TimelineModel.sections(items, scope: scope(selectedSpace: selectedSpace, noSpace: noSpace),
                                       spaceNames: spaceNames, now: now, calendar: calendar, locale: locale,
                                       senderSlots: senderSlots)
     }
@@ -92,16 +98,17 @@ public enum MacHomeModel {
     /// Searching (a keyword, a person, a tag, When, or Mine), it names what was searched ("Nothing found for “budget” ·
     /// Work."), except that Shared with me alone says "Nothing shared with you yet". Otherwise the timeline's own empty
     /// state for the switcher's choice, in the Mac's words ("Click the record button to start…").
-    public static func empty(rowCount: Int, query: SearchTabQuery, selectedSpace: UUID?, spaceName: String?,
-                             chips: [SearchTabChip], platform: DevicePlatform = .mac) -> MacHomeEmpty? {
+    public static func empty(rowCount: Int, query: SearchTabQuery, selectedSpace: UUID?, noSpace: Bool = false,
+                             spaceName: String?, chips: [SearchTabChip], platform: DevicePlatform = .mac) -> MacHomeEmpty? {
         guard rowCount == 0 else { return nil }
         guard isSearching(query) else {
-            return .timeline(TimelineModel.emptyState(scope: scope(selectedSpace: selectedSpace), whose: .all,
+            return .timeline(TimelineModel.emptyState(scope: scope(selectedSpace: selectedSpace, noSpace: noSpace),
+                                                      whose: .all,
                                                       spaceName: spaceName, platform: platform))
         }
         let onlyShared = query.whose == .sharedWithMe && !query.library.hasFilterChips
             && query.library.normalisedSearch.isEmpty && query.senderKeys.isEmpty
-        if onlyShared, selectedSpace == nil {
+        if onlyShared, selectedSpace == nil, !noSpace {
             return .timeline(TimelineModel.emptyState(scope: .all, whose: .sharedWithMe, platform: platform))
         }
         return .noResults(SearchTabCopy.noResults(keyword: query.searchText, chips: chips))

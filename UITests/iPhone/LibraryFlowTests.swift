@@ -57,7 +57,8 @@ final class LibraryFlowTests: FlowTestCase {
         app.waitFor(AX.Home.recordKey)
     }
 
-    /// The ⋯ menu holds the rare actions: Import Audio File… and Manage Tags…, which opens the tag picker.
+    /// The ⋯ menu holds the rare actions: Import Audio File…, and no longer Manage Spaces… or Manage Tags… (the space
+    /// row's Edit and Search hold them since 2026-12-18).
     @MainActor func testMoreMenuHoldsTheRareActions() {
         let app = UITestApp.launch(seed: "library")
         app.waitFor(AX.Home.row(2), timeout: 20)
@@ -69,10 +70,10 @@ final class LibraryFlowTests: FlowTestCase {
         }
         app.waitFor(AX.Home.more).press()
         _ = item(AX.Home.More.importAudio, "Import Audio File…")
-        app.portATapWhenSteady(item(AX.Home.More.manageTags, "Manage Tags…"))
-        app.waitFor(AX.Tags.sheet)
-        app.waitFor(AX.Tags.done).press()
-        app.waitForGone(AX.Tags.sheet)
+        XCTAssertFalse(app.buttons["Manage Tags…"].exists, "Manage Tags… is in Search now")
+        XCTAssertFalse(app.buttons["Manage Spaces…"].exists, "Manage Spaces… is the space row's Edit now")
+        // Close the menu with a tap outside it (top of the screen, beside the switcher).
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.02)).tap()
         app.assertCount(3, of: AX.Home.row)
     }
 

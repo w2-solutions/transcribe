@@ -50,14 +50,15 @@ struct MacHomeView: View {
                 if let id { env.settings.selectedSpaceID = id }
             }
         }
+        // The sheet wrappers, not the bare views: they give Manage Spaces its own navigation stack (a space's page, its
+        // pickers and "No space" open inside the sheet), Done and Esc. The bare view had no stack, so "No space" and
+        // every row did nothing (Liam, 2026-12-18).
         .sheet(isPresented: $home.manageSpacesRequested) {
-            ManageSpacesView()
-                .sheetSizing(minWidth: 480, minHeight: 520)
+            ManageSpacesSheet()
         }
         .sheet(item: Binding(get: { home.spaceDetail.map(SpaceSheetID.init) },
                              set: { home.spaceDetail = $0?.id })) { item in
-            SpaceDetailView(spaceID: item.id)
-                .sheetSizing(minWidth: 480, minHeight: 560)
+            SpaceDetailSheet(spaceID: item.id)
         }
         .sheet(isPresented: $home.manageTagsRequested) {
             TagPicker(mode: .manage)
