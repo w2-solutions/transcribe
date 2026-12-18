@@ -6,6 +6,8 @@ extension AX.MacHome {
     static let spaceSettings = "mac.home.space.settings"
     /// Recordings and People in the sidebar.
     static let sections = "mac.home.sections"
+    /// The divider between the list and the pane (adjustable; its value is the list's width).
+    static let listDivider = "mac.home.listDivider"
     /// The search field's clear button (shown while words or a filter are on).
     static let searchClear = "mac.home.search.clear"
     /// The suggestions under the search field, and one of them.

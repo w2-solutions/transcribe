@@ -13,6 +13,8 @@ import TranscribeKit
 struct MacHomeView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var home = MacHomeState.shared
+    /// The room right of the sidebar, which the list and the pane share.
+    @State private var contentWidth: CGFloat = 1048
 
     var body: some View {
         @Bindable var home = home
@@ -24,16 +26,18 @@ struct MacHomeView: View {
                 case .recordings:
                     HStack(spacing: 0) {
                         MacTimelineColumn()
-                            .frame(width: MacHomeMetrics.columnWidth)
+                            .frame(width: MacListDivider.width(env: env, available: contentWidth))
+                        MacListDivider(available: contentWidth)
                         MacHomeDetail()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 case .people:
                     // The words of "Search People", at the top of its list.
-                    MacPeopleView(searchText: home.peopleSearchText)
+                    MacPeopleView(searchText: home.peopleSearchText, available: contentWidth)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
         }
         .screenBackground()
         .accessibilityElement(children: .contain)
@@ -68,8 +72,9 @@ struct MacHomeView: View {
 enum MacHomeMetrics {
     /// The sidebar, left of the timeline or of People.
     static let sidebarWidth: CGFloat = 232
-    /// The timeline column.
-    static let columnWidth: CGFloat = 352
+    /// The least the list (the timeline or People) and the pane beside it can be; the divider sets the list's width.
+    static let listMinWidth: CGFloat = 280
+    static let paneMinWidth: CGFloat = 420
     /// The search field's height.
     static let searchHeight: CGFloat = 34
     /// The transcript pane: white, radius 18, inset 12 from the window's edges and the column.

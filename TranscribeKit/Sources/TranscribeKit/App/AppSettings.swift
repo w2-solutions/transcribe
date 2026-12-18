@@ -26,6 +26,7 @@ public final class AppSettings {
         static let removeFillers = "settings.removeFillers"
         static let appearance = "settings.appearance"
         static let tagIcons = "settings.tagIcons"
+        static let macListWidth = "settings.macListWidth"
         static let autoCopy = "settings.autoCopy"
         static let syncEnabled = "settings.syncEnabled"
         static let recordingSource = "settings.recordingSource"   // CaptureSources raw value (Mac only)
@@ -90,6 +91,9 @@ public final class AppSettings {
     public var language: LanguageHint { didSet { defaults.set(Self.encode(language), forKey: Key.language) } }           // default .automatic
     public var removeFillers: Bool { didSet { defaults.set(removeFillers, forKey: Key.removeFillers) } }               // default false
     public var appearance: AppearanceSetting { didSet { defaults.set(appearance.rawValue, forKey: Key.appearance) } }  // default .system
+    /// The width of the Mac home's list, set by dragging its divider (`MacListDivider`). Per Mac, never synced.
+    public var macListWidth: CGFloat { didSet { defaults.set(Double(macListWidth), forKey: Key.macListWidth) } }
+    public static let macListWidthDefault: CGFloat = 352
     /// "Tag icons" (Settings → General): tags drawn with their emoji, or with SF Symbols (`TagSymbol`). Per device,
     /// never synced; drawing only, so the emoji stays in the tag's name. Default `.emoji`.
     public var tagIconStyle: TagIconStyle { didSet { defaults.set(tagIconStyle.rawValue, forKey: Key.tagIcons) } }
@@ -343,6 +347,7 @@ public final class AppSettings {
         language = Self.decode(defaults.string(forKey: Key.language))
         removeFillers = defaults.object(forKey: Key.removeFillers) as? Bool ?? false
         appearance = defaults.string(forKey: Key.appearance).flatMap(AppearanceSetting.init(rawValue:)) ?? .system
+        macListWidth = (defaults.object(forKey: Key.macListWidth) as? Double).map { CGFloat($0) } ?? Self.macListWidthDefault
         tagIconStyle = defaults.string(forKey: Key.tagIcons).flatMap(TagIconStyle.init(rawValue:)) ?? .emoji
         autoCopy = defaults.string(forKey: Key.autoCopy).flatMap(CopyFormat.init(rawValue:)) ?? Self.defaultAutoCopy
         syncEnabled = defaults.object(forKey: Key.syncEnabled) as? Bool ?? false

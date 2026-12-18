@@ -1432,9 +1432,15 @@ struct TranscriptView: View {
 
 
 extension View {
-    /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred.
+    /// The transcript's reading column: 20 pt margins, at most 680 pt wide, centred. On the Mac it fills the pane,
+    /// whose width the user sets with the divider (2026-12-18, Liam: "we dont want waste of space").
     func readingColumn() -> some View {
-        frame(maxWidth: 680, alignment: .leading)
+        #if os(macOS)
+        let most = CGFloat.infinity
+        #else
+        let most: CGFloat = 680
+        #endif
+        return frame(maxWidth: most, alignment: .leading)
             .padding(.horizontal, 20)
             .frame(maxWidth: .infinity)
     }
