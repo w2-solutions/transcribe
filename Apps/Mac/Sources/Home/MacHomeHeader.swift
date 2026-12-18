@@ -4,36 +4,30 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The Mac home's header row (board A2-Mac; `home-timeline.md` "Mac home as built"): the search field with "Person ▾", "Tag ▾", "When ▾" and
-/// "Whose ▾" inside it, over the
-/// timeline and the pane (Recordings, People and Settings are in `MacHomeSidebar` since 2026-12-18). The search narrows the timeline itself (`MacHomeState.query`); while
-/// People shows, a plain "Search People" field takes its place (board P-Mac-People; no menus), whose words narrow the
+/// The search at the top of the Mac home's list (2026-12-18, Liam: across the window it left its right side empty):
+/// the field, and under it "Person ▾", "Tag ▾", "When ▾" and "Whose ▾". It narrows the timeline itself
+/// (`MacHomeState.query`); in People a plain "Search People" field takes its place (no menus), whose words narrow the
 /// People list (`MacHomeState.peopleSearchText`).
 ///
 /// Keys in the field, as the old Mac search: ↓ and ↑ move a highlight through the suggestions, Return takes the
 /// highlighted one (else keeps the words), Esc clears the words and then leaves the field, Delete in an empty field
 /// removes the last choice. ⌘F (Find) focuses it while no transcript has the keyboard focus.
 struct MacHomeHeader: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var home = MacHomeState.shared
 
     var body: some View {
-        HStack(spacing: 16) {
+        Group {
             switch home.pane {
-            case .recordings:
-                MacHomeSearchField()
-                    .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
-                    .zIndex(1)
-            case .people:
-                MacPeopleSearchField()
-                    .frame(maxWidth: MacHomeMetrics.searchMaxWidth)
+            case .recordings: MacHomeSearchField()
+            case .people: MacPeopleSearchField()
             }
-            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 16)
-        .frame(height: MacHomeMetrics.headerHeight)
+        .padding(.leading, 12)
+        .padding(.trailing, 12)
+        .padding(.top, 12)
+        .padding(.bottom, 10)
+        // The suggestions float over the list below.
         .zIndex(1)
-        .animation(reduceMotion ? nil : .snappy, value: home.pane)
     }
 }
 
@@ -66,20 +60,24 @@ private struct MacHomeSearchField: View {
         let menus = SearchTabModel.macMenus(query: home.query, people: people, tags: tags,
                                             months: SearchMenus.months(recordings, environment: environment),
                                             senders: senders, environment: environment)
-        HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 4) {
             MacHomeSearchText(spaces: spaces, people: people.map(\.person), tags: tags, environment: environment)
-            HStack(spacing: 2) {
-                personMenu(menus.person, chips: chips)
-                tagMenu(menus.tag, chips: chips)
-                whenMenu(menus.when, chips: chips)
-                whoseMenu(menus.whose, chips: chips)
+                .padding(.leading, 12)
+                .padding(.trailing, 10)
+                .frame(height: MacHomeMetrics.searchHeight)
+                .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
+                .zIndex(1)
+            // Scrolls when long names are chosen in several menus.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    personMenu(menus.person, chips: chips)
+                    tagMenu(menus.tag, chips: chips)
+                    whenMenu(menus.when, chips: chips)
+                    whoseMenu(menus.whose, chips: chips)
+                }
             }
-            .layoutPriority(1)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .frame(height: MacHomeMetrics.searchHeight)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colour.neutralFill))
         // People or tags deleted here or by sync leave the search.
         .onChange(of: profiles.map(\.id)) { _, ids in
             home.query = home.query.pruned(spaceIDs: [], personIDs: Set(ids), tagIDs: Set(folders.map(\.id)))
@@ -199,7 +197,7 @@ private struct MacHomeSearchField: View {
         withAnimation(reduceMotion ? nil : .snappy) { home.query.toggle(filter) }
     }
 
-    /// A menu inside the field: its name while nothing in it is chosen ("Person ▾"), else what is chosen, in ink.
+    /// A menu under the field: its name while nothing in it is chosen ("Person ▾"), else what is chosen, in ink.
     private func headerMenu<Content: View>(_ kind: SearchTabFilter.Kind, slug: String, chips: [SearchTabChip],
                                            @ViewBuilder content: () -> Content) -> some View {
         let chosen = chips.contains { $0.kind == kind }
