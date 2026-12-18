@@ -177,7 +177,7 @@ struct ClaudeKeySheet: View {
         saving = true
         let typed = key
         Task { @MainActor in
-            do {
+            do throws(HostedKeyError) {
                 try await hosted.saveKey(typed)
                 saving = false
                 onClose()

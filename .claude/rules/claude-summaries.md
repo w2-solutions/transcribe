@@ -44,6 +44,6 @@ Built 2026-12-18 on the branch `claude/project-thread-qeqrtq` at Liam's request,
 
 ## Not yet verified
 
-- Nothing compiled or run at first; then the affected logic tests on the Mac (see the PR).
+- Compiled on the Mac on 2026-12-18: `swift build --build-tests`, `make build-mac` and the iPhone simulator build (build-for-testing) succeed; `TranscribeClaudeAPITests` (35) and the affected TranscribeKit filters (185 tests in 20 suites) pass. UI tests not run.
 - Never run against the real API, a real key, a real iCloud Keychain, or the provisioning profiles with `keychain-access-groups` (the Mac's Developer ID profile once lacked Associated Domains; check the group is allowed before a release).
 - UI tests for the Claude settings: none yet.

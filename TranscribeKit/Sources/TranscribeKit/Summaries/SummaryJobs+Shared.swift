@@ -63,7 +63,8 @@ extension SummaryJobs {
         for row in ranking.effective.rows where row.isThisDevice && row.status == .ready {
             guard row.ref.key == .apple || ClaudeModels.isClaude(row.ref.key),
                   let provider = providers.provider(for: row.ref.key) else { continue }
-            if row.ref.key != .apple, provider.availability() != .available { continue }
+            // The provider's own answer, Apple's too: a row's status can lag behind it (the model not ready yet).
+            if provider.availability() != .available { continue }
             return (row.ref, provider)
         }
         return nil

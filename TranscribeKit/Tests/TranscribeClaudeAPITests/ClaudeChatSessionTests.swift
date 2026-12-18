@@ -110,7 +110,9 @@ struct ClaudeChatSessionTests {
         let transport = ScriptedClaudeTransport([.stream(ClaudeSSE.start + calls + ClaudeSSE.end("tool_use")),
                                                  .stream(ClaudeSSE.answer(["Done."]))])
         let toolbox = ScriptedToolbox()
-        _ = try await Self.collect(Self.session(transport, toolbox: toolbox).respond(to: "q", maxResponseTokens: nil))
+        // Held for the whole answer: the stream holds the session weakly, as `LocalChatSession`'s does.
+        let session = Self.session(transport, toolbox: toolbox)
+        _ = try await Self.collect(session.respond(to: "q", maxResponseTokens: nil))
         #expect(toolbox.log.count == ClaudeChatSession.callsPerRound)
         let results = try #require(transport.body(1)?["messages"]?.array?.last?["content"]?.array)
         #expect(results.count == ClaudeChatSession.callsPerRound + 1)

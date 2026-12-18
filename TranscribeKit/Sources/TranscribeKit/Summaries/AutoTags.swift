@@ -61,10 +61,17 @@ extension SummaryJobs {
     }
 
     /// After a job wrote a recording's first ready summary: tags (`suggestTags`), then a space (`suggestSpace`), with
-    /// the model for tags and spaces.
+    /// the model for tags and spaces. That model is made only when one of them asks, once for both: with nothing to
+    /// ask, no Claude provider is made and nothing is sent.
     func afterFirstSummary(_ summary: RecordingSummary, job: Job, generator: any TextGenerating, token: Int,
                            firstReady: Bool) async {
-        let small = smallJobsGenerator(summaryGenerator: generator)
+        var made: (any TextGenerating)?
+        let small: @MainActor () -> any TextGenerating = { [unowned self] in
+            if let made { return made }
+            let g = smallJobsGenerator(summaryGenerator: generator)
+            made = g
+            return g
+        }
         await suggestTags(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
         await suggestSpace(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
     }
@@ -74,8 +81,8 @@ extension SummaryJobs {
     /// the job's gate, so it waits and is cancelled as any of the job's calls; any failure, refusal or cancel just leaves
     /// the recording untagged (it is never tried again: the summary is no longer the first). The model gets the summary's
     /// text and the tag titles only. Logs say how many tags were added, never which.
-    func suggestTags(after summary: RecordingSummary, job: Job, generator: any TextGenerating, token: Int,
-                     firstReady: Bool) async {
+    func suggestTags(after summary: RecordingSummary, job: Job, generator: @MainActor () -> any TextGenerating,
+                     token: Int, firstReady: Bool) async {
         let id = job.id
         let hasTags = (try? store.recordingHasTags(id)) ?? true
         let choices = hasTags ? [] : ((try? store.autoTagChoices()) ?? [])
@@ -93,7 +100,7 @@ extension SummaryJobs {
         do {
             try await gate(token: token, byHand: job.how == .asked)
             names = try await TagSuggester.suggest(summary: summary, tagNames: choices.map(\.title),
-                                                   generator: generator)
+                                                   generator: generator())
         } catch {
             log.notice("summary \(id, privacy: .public): no tags (\(LanguageError(error).logName, privacy: .public))")
             return
@@ -113,8 +120,8 @@ extension SummaryJobs {
     /// asks the model for one of the user's spaces (`claude-summaries.md` "Tags and spaces"). Same gate and failure
     /// rules as tags; the model gets the summary's text and the space names only. Logs say whether a space was set,
     /// never which.
-    func suggestSpace(after summary: RecordingSummary, job: Job, generator: any TextGenerating, token: Int,
-                      firstReady: Bool) async {
+    func suggestSpace(after summary: RecordingSummary, job: Job, generator: @MainActor () -> any TextGenerating,
+                      token: Int, firstReady: Bool) async {
         let id = job.id
         guard settings.suggestSpace, firstReady, job.shared == nil else { return }
         let spaces = (try? store.spaceSuggestionChoices(recordingID: id)) ?? []
@@ -129,7 +136,7 @@ extension SummaryJobs {
         do {
             try await gate(token: token, byHand: job.how == .asked)
             name = try await SpaceSuggester.suggest(summary: summary, spaceNames: spaces.map(\.name),
-                                                    generator: generator)
+                                                    generator: generator())
         } catch {
             log.notice("summary \(id, privacy: .public): no space (\(LanguageError(error).logName, privacy: .public))")
             return
