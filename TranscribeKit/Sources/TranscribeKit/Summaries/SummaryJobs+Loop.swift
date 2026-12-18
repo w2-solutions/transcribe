@@ -330,6 +330,7 @@ extension SummaryJobs {
         if case .ready = r.storedSummary { firstReady = false }
         // Redo Summary, Tags and Space (`redo-pass.md`): every step runs after this summary, whatever came before.
         let redo = isRedo(job)
+        if redo { mark(job.id, .summary, .running) }
         // D25: the user's summary instructions as they are when the job starts, for every row of its plan; an edit
         // meanwhile is used from the next job. Logged only as custom or not, never the text.
         let guidance = SummaryPrompts.customGuidance(ranking.promptText)

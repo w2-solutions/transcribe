@@ -28,16 +28,14 @@ struct AIPassView: View {
 
     private func steps(_ pass: AIPass) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let current = pass.current {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(DS.Colour.accent)
-                    Text(AIPassCopy.running(current))
-                        .font(DS.Typo.meta.weight(.semibold))
-                        .foregroundStyle(DS.Colour.ink)
-                        .lineLimit(1)
-                }
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(DS.Colour.accent)
+                Text(pass.current.map(AIPassCopy.running) ?? AIPassCopy.queued)
+                    .font(DS.Typo.meta.weight(.semibold))
+                    .foregroundStyle(DS.Colour.ink)
+                    .lineLimit(1)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 12) { stepItems(pass) }
@@ -48,7 +46,7 @@ struct AIPassView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(DS.Colour.accentFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(pass.current.map(AIPassCopy.running) ?? AIPassCopy.redo)
+        .accessibilityLabel(pass.current.map(AIPassCopy.running) ?? AIPassCopy.queued)
         .accessibilityIdentifier(AX.Transcript.Pass.steps)
     }
 

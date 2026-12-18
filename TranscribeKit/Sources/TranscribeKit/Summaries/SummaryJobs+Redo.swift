@@ -18,9 +18,8 @@ extension SummaryJobs {
         redoResults[id] = nil
         redoUndo[id] = RedoUndo(recordingID: id)
         redoSet[id] = (nil, nil)
-        var pass = AIPass(byHand: true)
-        pass.set(.summary, .running)
-        passes[id] = pass
+        // The summary step waits ("Waiting to redo the summary…") until its job starts (`execute` marks it running).
+        passes[id] = AIPass(byHand: true)
         // The stamp `summariseNow` is about to give this request, recorded first so a job the line starts at once is
         // already known as the Redo's.
         redoAsked[id] = nextAskedStamp + 1

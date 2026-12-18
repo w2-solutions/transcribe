@@ -23,7 +23,7 @@ Asked by Liam 2026-12-18: "allow the ability to re-run the full summary and auto
 ## What it does
 
 - Transcript ⋯ → "Redo Summary, Tags and Space" (iPhone "Redo summary, tags and space"), offered where Summarise Again is (`SummaryJobs.offersRedo`) and not while a pass runs on the recording. With two or more ready models it is a "Redo With" submenu, like Summarise Again With.
-- `SummaryJobs.redoAll(id, with:)` asks for the summary by hand (`summariseNow`) and records the request's stamp in `redoAsked`; `execute` knows the job as the Redo's (`isRedo`) and `afterFirstSummary(..., redo: true)` then runs every step, whatever the switches (Suggest tags, Suggest a space, Write tag descriptions with AI, Find sections automatically) say:
+- `SummaryJobs.redoAll(id, with:)` asks for the summary by hand (`summariseNow`) and records the request's stamp in `redoAsked`; the pass shows "Waiting to redo the summary…" until `execute` starts the job, knows it as the Redo's (`isRedo`) and marks the summary step running. `afterFirstSummary(..., redo: true)` then runs the steps whatever Suggest tags, Suggest a space and Find sections automatically say. "Write tag descriptions with AI" stays in charge (the plan listed only those three switches; checked 2026-12-18): with it off the descriptions step is skipped.
   1. Summary and automatic title (the job itself).
   2. Tags: every tag that is not a space is offered; the picks replace the recording's tags (`LibraryStore.replaceTagsByRedo`, spaces in the old tag list kept). An answer naming no listed tag leaves the tags as they are.
   3. Space: the person rule first (`SpaceSort.byPeople`, as Sort Into Spaces), else the model for tags and spaces; the pick moves the recording as filing does (not by hand; `moveByRedo`). No pick: it stays where it is.
@@ -46,6 +46,6 @@ Asked by Liam 2026-12-18: "allow the ability to re-run the full summary and auto
 
 ## Not yet verified
 
-- Never compiled in the cloud: compiled and the affected tests run on Liam's Mac before the PR (see the thread).
+- 644daf3 compiled on Liam's Mac 2026-12-18 (package, Mac Debug app, iPhone simulator app) and 202 affected logic tests passed (RedoPassTests 10). The follow-up commit (queued wording, descriptions note) was not compiled there.
 - Never run with a real model, on a real device, or in the Mac or iPhone UI.
 - Known edge: a plain Summarise Again or an automatic remake while a Redo waits in line ends the Redo's pass early.
