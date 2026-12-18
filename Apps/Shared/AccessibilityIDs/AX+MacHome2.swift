@@ -16,9 +16,6 @@ extension AX.MacHome {
     /// The left column (switcher, Now card, timeline, record control).
     static let column = "mac.home.column"
     /// The ⋯ menu beside the switcher, and its items.
-    static let more = "mac.home.more"
-    static let moreImport = "mac.home.more.import"
-    static let moreAlwaysOn = "mac.home.more.alwaysOn"
     /// The record control's "New Recording" button (beside the key).
     static let newRecording = "mac.home.newRecording"
     /// The right pane (the transcript, or "Select a recording").

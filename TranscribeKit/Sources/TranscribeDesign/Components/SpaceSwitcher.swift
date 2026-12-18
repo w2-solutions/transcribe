@@ -2,18 +2,19 @@ import CoreTransferable
 import SwiftUI
 
 /// The space switcher (redesign of 2026-12-16, `spaces.md` "The space switcher"; boards Main, A2-Mac, P-iPhone-People,
-/// P-Mac-People): one row of names scrolling sideways, "All" first, then the spaces in order, then on Recordings a "+"
-/// (label "New Space"). It is the screen's title: no large title sits above it.
+/// P-Mac-People): one row of names scrolling sideways, "All" first, then the spaces in order. It is the screen's title:
+/// no large title sits above it. On Recordings a "+" (label "New Space") is pinned after the names, outside the
+/// scrolling, so it stays in view however many spaces there are; with no spaces yet it reads "+ New Space".
 ///
 /// - `.title` (default): iPhone 28 pt bold, tracking -0.3, 16 apart; Mac 19 pt bold, 14 apart. The selected name is ink
 ///   with a 3 pt ink underline 2 below it; the rest `chevron` grey (#5E6875, 5:1 on the ground). The "+" is a 34 pt
-///   (Mac 25) `neutralFill` circle. When names run past the edge, the last fifth fades out (the row scrolls).
+///   (Mac 25) accent glyph on an `accentFill` circle. When names run past the edge, the last fifth fades out (the row scrolls).
 /// - `.compact`: 17 pt (Mac 14) semibold, for a bar that floats over content (`isFloating`, Liquid Glass: the one
 ///   floating use). Content screens keep the plain `.title` row.
 ///
-/// Each name is a button with the Selected trait on the chosen one, at least 44 pt high on the iPhone. Touch and hold
-/// (iPhone) or right-click (Mac) a space for `itemMenu`'s actions (Open Space, Rename…, Manage Spaces…, Delete
-/// Space…). The app's `SpaceSwitcherView` feeds it, keeps the choice and passes the accessibility ids
+/// Each name is a button with the Selected trait on the chosen one, at least 44 pt high on the iPhone. The chosen space
+/// carries a small chevron and, pressed again, opens `itemMenu`'s actions (Space Settings…, Rename…, Manage Spaces…,
+/// Delete Space…); touch and hold (iPhone) or right-click (Mac) opens them on any space. The app's `SpaceSwitcherView` feeds it, keeps the choice and passes the accessibility ids
 /// (`AX.Spaces.switcherAll`, `switcherItem(slug)`, `switcherNew`).
 public struct SpaceSwitcher: View {
     public struct Item: Identifiable, Equatable, Sendable {
@@ -62,7 +63,8 @@ public struct SpaceSwitcher: View {
         }
     }
 
-    /// The trailing Edit button (slider glyph, label "Edit Spaces"), after "+": opens Manage Spaces.
+    /// The Edit button (slider glyph, label "Edit Spaces"): opens Manage Spaces. On the Mac pinned before "+"; on the
+    /// iPhone, where the row is narrower, the last thing in the scrolling row.
     public struct Edit {
         public var id: String?
         public var action: () -> Void
@@ -124,28 +126,36 @@ public struct SpaceSwitcher: View {
     private var scrollTarget: String { noSpaceSelected ? Self.noSpaceKey : Self.scrollKey(selection) }
 
     public var body: some View {
+        HStack(spacing: 8) {
+            names
+            #if os(macOS)
+            if let edit { editButton(edit) }
+            #endif
+            if showsNewButton { newButton }
+        }
+        .padding(.vertical, isFloating ? 4 : 0)
+        .modifier(FloatingGlass(isFloating: isFloating))
+    }
+
+    private var names: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .center, spacing: size.spacing) {
                     name(allTitle, isSelected: selection == nil && !noSpaceSelected, id: allID) { onSelect(nil) }
                         .id(Self.scrollKey(nil))
                     ForEach(items) { item in
-                        droppable(item, name(item.name, isSelected: selection == item.id, id: itemID?(item)) {
-                            onSelect(item.id)
-                        })
-                        .modifier(SpaceMenu(entries: itemMenu?(item) ?? []))
+                        let entries = itemMenu?(item) ?? []
+                        droppable(item, spaceName(item, entries: entries))
+                        .modifier(SpaceMenu(entries: entries))
                         .id(Self.scrollKey(item.id))
                     }
                     if let noSpace {
                         name(noSpace.title, isSelected: noSpace.isSelected, id: noSpace.id, action: noSpace.onSelect)
                             .id(Self.noSpaceKey)
                     }
-                    if showsNewButton {
-                        newButton
-                    }
-                    if let edit {
-                        editButton(edit)
-                    }
+                    #if os(iOS)
+                    if let edit { editButton(edit) }
+                    #endif
                 }
                 .padding(.horizontal, isFloating ? 14 : 0)
             }
@@ -165,30 +175,64 @@ public struct SpaceSwitcher: View {
                 withAnimation(a11y.reduceMotion ? nil : .snappy) { proxy.scrollTo(new, anchor: .center) }
             }
         }
-        .padding(.vertical, isFloating ? 4 : 0)
-        .modifier(FloatingGlass(isFloating: isFloating))
+    }
+
+    /// A space's name: a button that chooses it, or, once chosen, a menu of its actions with a chevron after the name.
+    @ViewBuilder private func spaceName(_ item: Item, entries: [MenuItem]) -> some View {
+        if selection == item.id, !entries.isEmpty {
+            Menu {
+                SpaceMenuItems(entries: entries)
+            } label: {
+                nameLabel(item.name, isSelected: true, showsChevron: true)
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .tint(DS.Colour.ink)
+            #if os(macOS)
+            .help("Options for \(item.name)")
+            #endif
+            .accessibilityLabel(item.name)
+            .accessibilityHint("Shows this space’s options")
+            .accessibilityAddTraits(.isSelected)
+            .modifier(OptionalAccessibilityID(id: itemID?(item)))
+        } else {
+            name(item.name, isSelected: selection == item.id, id: itemID?(item)) { onSelect(item.id) }
+        }
     }
 
     private func name(_ title: String, isSelected: Bool, id: String?, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 2) {
+            nameLabel(title, isSelected: isSelected)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .modifier(OptionalAccessibilityID(id: id))
+    }
+
+    private func nameLabel(_ title: String, isSelected: Bool, showsChevron: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
                 Text(title)
                     .modifier(SwitcherFont(size: size))
                     .tracking(size == .title ? -0.3 : 0)
                     .foregroundStyle(isSelected ? DS.Colour.ink : DS.Colour.chevron)
                     .lineLimit(1)
                     .fixedSize()
-                Rectangle()
-                    .fill(isSelected ? DS.Colour.ink : Color.clear)
-                    .frame(height: size.underline)
+                if showsChevron {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: size.menuGlyph, weight: .bold))
+                        .foregroundStyle(DS.Colour.secondary)
+                }
             }
-            .frame(minHeight: DS.Space.hit)
-            .contentShape(Rectangle())
+            Rectangle()
+                .fill(isSelected ? DS.Colour.ink : Color.clear)
+                .frame(height: size.underline)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .modifier(OptionalAccessibilityID(id: id))
+        .frame(minHeight: DS.Space.hit)
+        .contentShape(Rectangle())
     }
 
     /// A space's name with `itemDrop` on it, in a 12 % accent fill while a drag is over it.
@@ -212,14 +256,25 @@ public struct SpaceSwitcher: View {
 
     private var newButton: some View {
         Button(action: onNew) {
-            Image(systemName: "plus")
-                .font(.system(size: size.plusGlyph, weight: .semibold))
-                .foregroundStyle(DS.Colour.ink)
-                .frame(width: size.plusDiameter, height: size.plusDiameter)
-                .background { Circle().fill(DS.Colour.neutralFill) }
-                .contentShape(Circle().inset(by: -max(0, (DS.Space.hit - size.plusDiameter) / 2)))
+            HStack(spacing: 5) {
+                Image(systemName: "plus")
+                    .font(.system(size: size.plusGlyph, weight: .bold))
+                if items.isEmpty {
+                    Text("New Space")
+                        .font(.system(size: size.plusGlyph, weight: .semibold))
+                        .fixedSize()
+                }
+            }
+            .foregroundStyle(DS.Colour.accent)
+            .padding(.horizontal, items.isEmpty ? 10 : 0)
+            .frame(minWidth: size.plusDiameter, minHeight: size.plusDiameter)
+            .background { Capsule().fill(DS.Colour.accentFill) }
+            .contentShape(Capsule().inset(by: -max(0, (DS.Space.hit - size.plusDiameter) / 2)))
         }
         .buttonStyle(.plain)
+        #if os(macOS)
+        .help("New Space")
+        #endif
         .accessibilityLabel("New Space")
         .modifier(OptionalAccessibilityID(id: newID))
     }
@@ -262,6 +317,7 @@ public enum SpaceSwitcherSize: Sendable, Equatable {
     var plusDiameter: CGFloat { self == .title ? 34 : 28 }
     var plusGlyph: CGFloat { self == .title ? 18 : 14 }
     #endif
+    var menuGlyph: CGFloat { fontSize * 0.5 }
     var underline: CGFloat { self == .title ? 3 : 2 }
     var weight: Font.Weight { self == .title ? .bold : .semibold }
 }
@@ -286,14 +342,23 @@ private struct SpaceMenu: ViewModifier {
             content
         } else {
             content.contextMenu {
-                ForEach(entries) { entry in
-                    Button(role: entry.isDestructive ? .destructive : nil, action: entry.action) {
-                        if let image = entry.systemImage {
-                            Label(entry.title, systemImage: image)
-                        } else {
-                            Text(entry.title)
-                        }
-                    }
+                SpaceMenuItems(entries: entries)
+            }
+        }
+    }
+}
+
+/// A space's actions, the same in its chevron menu and its context menu.
+private struct SpaceMenuItems: View {
+    let entries: [SpaceSwitcher.MenuItem]
+
+    var body: some View {
+        ForEach(entries) { entry in
+            Button(role: entry.isDestructive ? .destructive : nil, action: entry.action) {
+                if let image = entry.systemImage {
+                    Label(entry.title, systemImage: image)
+                } else {
+                    Text(entry.title)
                 }
             }
         }
@@ -317,7 +382,7 @@ private struct FloatingGlass: ViewModifier {
     VStack(alignment: .leading, spacing: 24) {
         HStack(spacing: 8) {
             SpaceSwitcher(items: items, selection: selection, showsNewButton: true, onSelect: { selection = $0 },
-                          itemMenu: { _ in [.init("Open Space") {}, .init("Delete Space…", isDestructive: true) {}] })
+                          itemMenu: { _ in [.init("Space Settings…") {}, .init("Delete Space…", isDestructive: true) {}] })
             GlassCircleButton(systemImage: "ellipsis", accessibilityLabel: "More") {}
         }
         SpaceSwitcher(items: items, selection: items.first?.id, onSelect: { _ in }, size: .compact, isFloating: true)

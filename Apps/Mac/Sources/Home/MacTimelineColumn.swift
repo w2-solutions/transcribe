@@ -144,8 +144,8 @@ struct MacTimelineColumn: View {
 
     // MARK: The switcher row
 
-    /// The switcher and the ⋯ menu. With no spaces the switcher shows All and "+" (it was hidden until 2026-12-18, so
-    /// spaces could only be found in the ⋯ menu); it holds the space options (Edit, a name's menu).
+    /// The switcher, with the space options (Edit, "+", the chosen space's menu). The ⋯ menu beside it went on
+    /// 2026-12-18 (Liam): Import Audio… and Always-On are in the record control's menu, and Import in File (⌘O).
     private var switcherRow: some View {
         let known = Set(folders.lazy.filter { $0.isSpace }.map(\.id))
         return HStack(spacing: 8) {
@@ -156,7 +156,6 @@ struct MacTimelineColumn: View {
                                   file(dropped.map(\.id), into: space.id)
                               })
             Spacer(minLength: 0)
-            moreMenu
         }
         .padding(.leading, 16)
         .padding(.trailing, 12)
@@ -171,31 +170,6 @@ struct MacTimelineColumn: View {
         let filed = MacHomeModel.dropped(ids, known: known)
         for id in filed { actions.move(id, to: spaceID, env: env) }
         return !filed.isEmpty
-    }
-
-    private var moreMenu: some View {
-        Menu {
-            Button("Import Audio File…", systemImage: "square.and.arrow.down") { selection.importRequested = true }
-                .accessibilityIdentifier(AX.MacHome.moreImport)
-            if AlwaysOnMenuItem.isOffered(env) {
-                Button(AlwaysOnMenuItem.title, systemImage: "ear") { AlwaysOnMenuItem.choose(env: env, selection: selection) }
-                    .accessibilityIdentifier(AX.MacHome.moreAlwaysOn)
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(DS.Colour.secondary)
-                .frame(width: 28, height: 28)
-                .contentShape(Circle())
-        }
-        .menuStyle(.button)
-        .buttonStyle(.plain)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .tint(DS.Colour.ink)
-        .help("More")
-        .accessibilityLabel("More")
-        .accessibilityIdentifier(AX.MacHome.more)
     }
 
     // MARK: Building the timeline
