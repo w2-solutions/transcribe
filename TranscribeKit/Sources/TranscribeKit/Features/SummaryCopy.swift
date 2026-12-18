@@ -159,6 +159,11 @@ public struct SummaryCopy: Sendable, Equatable {
     /// The Mac toolbar item and its help.
     public static let chatToolbar = "Chat"
     public static let chatToolbarHelp = "Chat about this recording (⌘J)"
+    /// The pane header's Chat while the side panel is open.
+    public static let chatToolbarHideHelp = "Hide chat (⌘J)"
+    /// The Mac side panel's × (2026-12-18).
+    public static let closeChat = "Close Chat"
+    public static let closeChatHelp = "Close chat (Esc)"
     /// The Mac's View menu.
     public static let showChat = "Show Chat"
     public static let hideChat = "Hide Chat"

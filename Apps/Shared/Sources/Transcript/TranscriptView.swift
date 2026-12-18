@@ -557,14 +557,21 @@ struct TranscriptView: View {
         return HStack(spacing: 8) {
             Spacer(minLength: 0)
             if offersChat(state, processing: processing) {
-                Button {
+                // An on/off toggle for the side panel, like Mail's and Xcode's: filled in the accent while the panel
+                // is open, plain while it is closed, with the panel's own symbol (2026-12-18).
+                let toggle = Button {
                     toggleChat(recording, state)
                 } label: {
-                    Label(SummaryCopy.chatToolbar, systemImage: "bubble.left.and.text.bubble.right")
+                    Label(SummaryCopy.chatToolbar, systemImage: "sidebar.trailing")
                 }
-                .buttonStyle(.bordered)
-                .tint(chatOpen ? DS.Colour.accent : DS.Colour.ink)
-                .help(SummaryCopy.chatToolbarHelp)
+                Group {
+                    if chatOpen {
+                        toggle.buttonStyle(.borderedProminent).tint(DS.Colour.accent)
+                    } else {
+                        toggle.buttonStyle(.bordered).tint(DS.Colour.ink)
+                    }
+                }
+                .help(chatOpen ? SummaryCopy.chatToolbarHideHelp : SummaryCopy.chatToolbarHelp)
                 .accessibilityLabel(SummaryCopy.chatToolbar)
                 .accessibilityValue(chatOpen ? "On" : "Off")
                 .accessibilityAddTraits(chatOpen ? .isSelected : [])
@@ -1417,6 +1424,10 @@ struct ChatPresentation: ViewModifier {
     /// clears the chat.
     var newChat: (() -> Void)? = nil
 
+    /// Mac: counts the times the panel was opened while this transcript showed; the panel's field takes the focus on
+    /// each (none when the panel was already open on arrival).
+    @State private var focusRequest = 0
+
     /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
     static let restDelay: Duration = .milliseconds(400)
 
@@ -1425,6 +1436,9 @@ struct ChatPresentation: ViewModifier {
         // A root that hands no `transcriptChatPresented` binding (the new home's, until it does) keeps the panel's
         // state here, per transcript.
         let shown = ready && (macPresented?.wrappedValue ?? showsChat)
+        let close = {
+            if let macPresented { macPresented.wrappedValue = false } else { showsChat = false }
+        }
         content
             .inspector(isPresented: Binding(get: { shown }, set: { value in
                 if let macPresented { macPresented.wrappedValue = value } else { showsChat = value }
@@ -1432,13 +1446,19 @@ struct ChatPresentation: ViewModifier {
                 Group {
                     if let chat {
                         ChatPanel(chat: chat, onOpenSettings: onOpenSettings, onNewChat: newChat,
-                                  answerText: citations.answerText, onPlayAt: citations.playAt)
+                                  answerText: citations.answerText, onPlayAt: citations.playAt,
+                                  onClose: close, focusRequest: focusRequest)
                     }
                 }
                 .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
             }
-            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once.
-            .onChange(of: shown) { _, shown in if shown { ensureChat() } }
+            // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once, with the field focused.
+            .onChange(of: shown) { _, shown in
+                if shown {
+                    ensureChat()
+                    focusRequest += 1
+                }
+            }
             // Shown on arrival (the inspector stays open across recordings): after the selection rests. Choosing
             // another recording ends this view, which cancels the wait.
             .task {
