@@ -106,7 +106,8 @@ struct SummarySection: View {
                 if model.summary != nil { provenance(model, menu: menu) }
                 #endif
                 if let summary = model.summary, let layout, layout.isExpanded, SummaryLists.hasLists(summary) {
-                    SummaryCollapseAll(summary: summary, closed: $closed)
+                    SummaryCollapseAll(keys: SummaryLists.allKeys(summary), closed: $closed)
+                        .accessibilityIdentifier(AX.Transcript.Summary.collapseAll)
                 }
                 if let layout, layout.expandable {
                     headerChevron(expanded: layout.isExpanded, hint: model.hiddenPartsSpoken)
@@ -669,7 +670,8 @@ struct SummaryPillButton: View {
 /// A summary's labelled lists, as both transcripts draw them: Key points (each with its details under it), Decisions
 /// and Action items, each only when it has an item. **Everything starts open** (2026-12-18, Liam: "i get annoyed at
 /// expanding action items individually"). Each list, each person's or topic's tasks and each key point with details
-/// closes and opens from its own heading, and `SummaryCollapseAll` does every list at once.
+/// closes and opens from its own heading, and `SummaryCollapseAll` does one list's
+/// groups, or everything, at once.
 ///
 /// Action items are grouped by who does them: a person's disc and name, then their tasks, with tasks no one owns last
 /// under "Unassigned". A summary that grouped its tasks by topic keeps its topics, each task led by its owner's name.
@@ -748,6 +750,20 @@ struct SummaryLists: View {
     }
 
     static func hasLists(_ summary: RecordingSummary) -> Bool { !listKeys(summary).isEmpty }
+
+    /// What opens and closes inside the key points (those with details) and inside the action items (each heading).
+    static func pointKeys(_ points: [RecordingSummary.KeyPointGroup]) -> Set<String> {
+        Set(points.indices.filter { !points[$0].details.isEmpty }.map { "p\($0)" })
+    }
+
+    static func blockKeys(_ blocks: [ActionBlock]) -> Set<String> {
+        Set(blocks.indices.filter { blocks[$0].heading != .none }.map { "a\($0)" })
+    }
+
+    /// Everything that closes: the lists and all that is inside them.
+    static func allKeys(_ summary: RecordingSummary) -> Set<String> {
+        Set(listKeys(summary)).union(pointKeys(shownGroups(summary))).union(blockKeys(actionBlocks(summary)))
+    }
 
     static func shown(_ items: [String]) -> [String] {
         items.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -829,7 +845,7 @@ struct SummaryLists: View {
     @ViewBuilder
     private func pointsGroup(_ points: [RecordingSummary.KeyPointGroup]) -> some View {
         if !points.isEmpty {
-            group(SummaryCopy.keyPoints, key: "points", count: points.count) {
+            group(SummaryCopy.keyPoints, key: "points", count: points.count, inner: Self.pointKeys(points)) {
                 ForEach(Array(points.enumerated()), id: \.offset) { i, point in
                     VStack(alignment: .leading, spacing: 5) {
                         if point.details.isEmpty {
@@ -839,7 +855,7 @@ struct SummaryLists: View {
                                 .accessibilityLabel(Text(point.point))
                                 .optionalAccessibilityIdentifier(ids.point(i))
                         } else {
-                            toggle("p\(i)", label: point.point, id: ids.point(i)) {
+                            toggle("p\(i)", label: point.point, id: ids.point(i), count: point.details.count) {
                                 row(Text(point.point).fontWeight(.medium), selectable: false)
                             }
                         }
@@ -852,6 +868,9 @@ struct SummaryLists: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
                                 .padding(.leading, 14)
+                                // Combined first, as the rows are: a label put straight on selectable text made SwiftUI
+                                // resolve it for ever, and crash, when the text came back under an accessibility client.
+                                .accessibilityElement(children: .combine)
                                 .accessibilityLabel(Text(detail))
                                 .optionalAccessibilityIdentifier(ids.pointDetail(i, j))
                         }
@@ -878,7 +897,8 @@ struct SummaryLists: View {
     @ViewBuilder
     private func actionsGroup(_ blocks: [ActionBlock]) -> some View {
         if !blocks.isEmpty {
-            group(SummaryCopy.actionItems, key: "actions", count: blocks.reduce(0) { $0 + $1.tasks.count }, spacing: 14) {
+            group(SummaryCopy.actionItems, key: "actions", count: blocks.reduce(0) { $0 + $1.tasks.count },
+                  inner: Self.blockKeys(blocks), spacing: 14) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { b, block in
                     VStack(alignment: .leading, spacing: 7) {
                         if let title = block.heading.title {
@@ -983,13 +1003,21 @@ struct SummaryLists: View {
 
     /// A list under its heading: on a white card on the Mac, in the section's own card on the iPhone.
     @ViewBuilder
-    private func group<Rows: View>(_ title: String, key: String, count: Int, spacing: CGFloat = 8,
+    private func group<Rows: View>(_ title: String, key: String, count: Int, inner: Set<String> = [],
+                                   spacing: CGFloat = 8,
                                    @ViewBuilder rows: () -> Rows) -> some View {
         let content = VStack(alignment: .leading, spacing: 10) {
-            toggle(key, label: title, id: nil, count: count) {
-                Text(title)
-                    .font(SummaryStyle.heading)
-                    .foregroundStyle(DS.Colour.secondary)
+            HStack(spacing: 8) {
+                toggle(key, label: title, id: nil, count: count) {
+                    Text(title)
+                        .font(SummaryStyle.heading)
+                        .foregroundStyle(DS.Colour.secondary)
+                }
+                // This list's own: its headlines stay, what is under them opens or closes. One group has its chevron.
+                if isOpen(key), inner.count > 1 {
+                    SummaryCollapseAll(keys: inner, closed: $closed, section: title)
+                        .accessibilityIdentifier(AX.Transcript.Summary.collapseAll + "." + key)
+                }
             }
             if isOpen(key) {
                 VStack(alignment: .leading, spacing: spacing) { rows() }
@@ -1026,17 +1054,21 @@ struct SummaryLists: View {
     }
 }
 
-/// "Collapse All" while every list and group is open, else "Expand All". Collapsing closes the lists, so opening one
-/// again shows all of it; expanding opens everything.
+/// "Collapse All" while everything in `keys` is open, else "Expand All": the whole summary's beside its heading
+/// (`SummaryLists.allKeys`), and one list's at the right of that list's heading.
 struct SummaryCollapseAll: View {
-    let summary: RecordingSummary
+    let keys: Set<String>
     @Binding var closed: Set<String>
+    /// The list it works on, for VoiceOver ("Collapse All, Key points"); nil for the whole summary.
+    var section: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        Button(closed.isEmpty ? SummaryCopy.collapseAll : SummaryCopy.expandAll) {
+        let allOpen = closed.isDisjoint(with: keys)
+        let title = allOpen ? SummaryCopy.collapseAll : SummaryCopy.expandAll
+        Button(title) {
             withAnimation(reduceMotion ? nil : .snappy) {
-                closed = closed.isEmpty ? Set(SummaryLists.listKeys(summary)) : []
+                if allOpen { closed.formUnion(keys) } else { closed.subtract(keys) }
             }
         }
         .buttonStyle(.plain)
@@ -1045,7 +1077,7 @@ struct SummaryCollapseAll: View {
         .padding(.horizontal, 4)
         .phoneHitHeight(drawn: 20)
         .fixedSize()
-        .accessibilityIdentifier(AX.Transcript.Summary.collapseAll)
+        .accessibilityLabel(section.map { "\(title), \($0)" } ?? title)
     }
 }
 

@@ -272,7 +272,7 @@ struct SharedSummaryBody: View {
             }
             SummaryLists(summary: summary, closed: $closed)
             if SummaryLists.hasLists(summary) {
-                SummaryCollapseAll(summary: summary, closed: $closed)
+                SummaryCollapseAll(keys: SummaryLists.allKeys(summary), closed: $closed)
             }
             if let provenance {
                 SummaryProvenanceLabel(text: provenance.line, isMenu: false)
