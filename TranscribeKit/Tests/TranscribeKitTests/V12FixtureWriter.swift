@@ -46,6 +46,18 @@ struct V12FixtureWriter {
 
     static var expectedKeys: [String: [String]] { [ID.karan.uuidString: karanKeys] }
 
+    /// What `MigrationV11Tests.manifest` reads from the V12 fixture: the V11 manifest, with the one sync row the writer
+    /// changed (Karan's, whose base hashes gained the `contact` group's hash).
+    static func expectedV10(_ manifest: Manifest) throws -> V10FixtureWriter.Manifest {
+        var expected = manifest.v11.v10
+        let name = SyncRecordID(type: .profile, entityID: ID.karan).recordName
+        let i = try #require(expected.v9.base.syncRecords.firstIndex { $0.recordName == name })
+        var base = try JSONDecoder().decode([String: String].self, from: Data(expected.v9.base.syncRecords[i].baseHashesJSON.utf8))
+        base[SyncSchema.Group.contact] = SyncSchema.hashes(["contactKeys": .strings(karanKeys)], type: .profile)[SyncSchema.Group.contact]
+        expected.v9.base.syncRecords[i].baseHashesJSON = String(decoding: SyncSchema.sortedJSON(base), as: UTF8.self)
+        return expected
+    }
+
     /// The frozen V12 schema's entity hashes.
     static func v12VersionHashes() throws -> [String: Data] { try MigrationV12Tests.v12VersionHashes() }
 

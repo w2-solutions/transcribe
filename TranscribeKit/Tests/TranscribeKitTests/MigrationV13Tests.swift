@@ -43,12 +43,13 @@ struct MigrationV13Tests {
     @Test func v12ToV13KeepsEveryRow() throws {
         let (root, storeURL, expected) = try copyV12Fixture()
         defer { try? FileManager.default.removeItem(at: root) }
+        let expectedRows = try V12FixtureWriter.expectedV10(expected)
         #expect(try MigrationTests.versionHashes(at: storeURL) == (try V12FixtureWriter.v12VersionHashes()))
 
         do {
             let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
             let context = container.mainContext
-            #expect(try MigrationV11Tests.manifest(context) == expected.v11.v10)
+            #expect(try MigrationV11Tests.manifest(context) == expectedRows)
             let profiles = try context.fetch(FetchDescriptor<VoiceProfile>())
             var keys: [String: [String]] = [:]
             for p in profiles { if let k = p.contactKeys { keys[p.id.uuidString] = k } }
@@ -62,7 +63,7 @@ struct MigrationV13Tests {
 
         #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v13VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-        #expect(try MigrationV11Tests.manifest(reopened.mainContext) == expected.v11.v10)
+        #expect(try MigrationV11Tests.manifest(reopened.mainContext) == expectedRows)
     }
 
     /// Both new fields are nil after the upgrade and added fields, so every record's projected hashes still equal the

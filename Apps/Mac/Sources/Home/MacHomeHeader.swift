@@ -228,8 +228,8 @@ private struct MacHomeSearchField: View {
         // emoji and the symbol never show together.
         let symbolEmoji = kind == .tag ? chips.first { $0.kind == .tag }?.emoji
             .flatMap { TagSymbol.drawn($0, style: tagIconStyle) != nil ? $0 : nil } : nil
-        let title = symbolEmoji.map { MacHomeModel.menuTitle(kind, chips: chips.map { MacTagText.withoutEmoji($0, $0.emoji) }) }
-            ?? MacHomeModel.menuTitle(kind, chips: chips)
+        let titleChips = symbolEmoji == nil ? chips : chips.map { MacTagText.withoutEmoji($0, $0.emoji) }
+        let title = MacHomeModel.menuTitle(kind, chips: titleChips)
         return Menu {
             content()
         } label: {
