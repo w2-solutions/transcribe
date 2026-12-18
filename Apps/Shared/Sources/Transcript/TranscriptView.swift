@@ -229,7 +229,9 @@ struct TranscriptView: View {
         }
         #if os(macOS)
         // The Mac pane's header row (new home): Chat, Share ▾, Copy and ⋯, in place of the window toolbar's items.
-        .safeAreaBar(edge: .top) {
+        // In a stack, not a safe-area bar: with a transcript too short to scroll the bar was placed in the window's title
+        // bar, above the pane, where nothing of it showed.
+        .macTopRow {
             macPaneHeader(recording, state, audio: audio, processing: isProcessingLayout)
         }
         #endif
@@ -448,12 +450,6 @@ struct TranscriptView: View {
                 header(recording, state, hasAudio: audio.canPlay)
                 if !state.turns.isEmpty {
                     let sections = recording.sections
-                    SectionsJumpMenu(sections: sections, jump: { jumpToSection($0.start, state) },
-                                     findSections: env.summaries != nil
-                                        && recording.duration >= RecordingSections.minAIRecordingSeconds
-                                        ? { findSections() } : nil,
-                                     finding: env.summaries?.findingSections == recordingID)
-                        .padding(.top, 14)
                     TranscriptTurnList(state: state, removeFillers: removeFillers, audioURL: url, canPlay: canPlay,
                                        hits: hits, currentHit: current, playingTurn: playingTurn,
                                        flashTurn: flashTurn, actions: turnActions(recording, state, audio: audio),
@@ -744,7 +740,28 @@ struct TranscriptView: View {
             }
             .equatable()
         }
+        // Find Sections and the jump list are with the tags (2026-12-18, Liam), so they stay in reach while reading.
+        #if os(macOS)
+        HStack(alignment: .center, spacing: 12) {
+            tagsLine(recording)
+            sectionsMenu(recording, state)
+            Spacer(minLength: 0)
+        }
+        #else
         tagsLine(recording)
+        sectionsMenu(recording, state)
+        #endif
+    }
+
+    @ViewBuilder
+    private func sectionsMenu(_ recording: Recording, _ state: TranscriptViewState) -> some View {
+        let sections = recording.sections
+        let finds = env.summaries != nil && recording.duration >= RecordingSections.minAIRecordingSeconds
+        if !state.turns.isEmpty, finds || !sections.sections.isEmpty {
+            SectionsJumpMenu(sections: sections, jump: { jumpToSection($0.start, state) },
+                             findSections: finds ? { findSections() } : nil,
+                             finding: env.summaries?.findingSections == recordingID)
+        }
     }
 
     /// The title block, with the space control (a popover from it on the Mac; a sheet on the iPhone, from
@@ -1473,15 +1490,22 @@ extension View {
     #if os(macOS)
     /// Lines that stay above a transcript while it scrolls, on the pane's own ground with a hairline under them.
     func pinnedTranscriptHeader<Lines: View>(@ViewBuilder _ lines: () -> Lines) -> some View {
-        let content = VStack(alignment: .leading, spacing: 12) { lines() }
-        return safeAreaInset(edge: .top, spacing: 0) {
-            content
+        macTopRow {
+            VStack(alignment: .leading, spacing: 12) { lines() }
                 .readingColumn()
                 .padding(.top, 4)
                 .padding(.bottom, 12)
-                .background(DS.Colour.ground)
                 .overlay(alignment: .bottom) { Rectangle().fill(DS.Colour.divider).frame(height: 1) }
         }
+    }
+
+    /// `row` fixed above this view, on the transcript's ground.
+    func macTopRow<Row: View>(@ViewBuilder _ row: () -> Row) -> some View {
+        VStack(spacing: 0) {
+            row()
+            self
+        }
+        .background(DS.Colour.ground)
     }
     #endif
 }
@@ -1544,7 +1568,7 @@ extension FocusedValues {
 }
 
 /// Where the chat panel shows (`summaries-ui.md` "Decisions: chat UI"): on the iPhone a sheet with medium and large
-/// detents that leaves the transcript usable up to medium; on the Mac a trailing inspector, open while
+/// detents that leaves the transcript usable up to medium; on the Mac a trailing column (`MacChatColumn`), open while
 /// `MacSelection.chatOpen` is and the transcript is ready (a recording still processing shows none). Both show on the
 /// ready layout only. The chat is made when the panel first shows (`ensureChat`): at once when the user opens it, and
 /// on the Mac, arriving at a recording with the inspector open already, only once the selection has rested there a
@@ -1567,6 +1591,7 @@ struct ChatPresentation: ViewModifier {
     /// Mac: counts the times the panel was opened while this transcript showed; the panel's field takes the focus on
     /// each (none when the panel was already open on arrival).
     @State private var focusRequest = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Mac: how long the selection rests on a recording before its open inspector makes the chat.
     static let restDelay: Duration = .milliseconds(400)
@@ -1579,19 +1604,23 @@ struct ChatPresentation: ViewModifier {
         let close = {
             if let macPresented { macPresented.wrappedValue = false } else { showsChat = false }
         }
-        content
-            .inspector(isPresented: Binding(get: { shown }, set: { value in
-                if let macPresented { macPresented.wrappedValue = value } else { showsChat = value }
-            })) {
-                Group {
+        // A plain column, not `.inspector`: that is an AppKit split view, which laid a transcript too short to scroll out
+        // under the window's title bar, hiding its Chat / Share / Copy row (2026-12-18).
+        HStack(spacing: 0) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if shown {
+                MacChatColumn {
                     if let chat {
                         ChatPanel(chat: chat, onOpenSettings: onOpenSettings, onNewChat: newChat,
                                   answerText: citations.answerText, onPlayAt: citations.playAt,
                                   onClose: close, focusRequest: focusRequest)
                     }
                 }
-                .inspectorColumnWidth(min: 280, ideal: 320, max: 420)
+                .transition(.move(edge: .trailing))
             }
+        }
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: shown)
             // Opened (⌘J, the toolbar, ⋯), or ready again after processing: at once, with the field focused.
             .onChange(of: shown) { _, shown in
                 if shown {
@@ -1624,6 +1653,39 @@ struct ChatPresentation: ViewModifier {
         #endif
     }
 }
+
+#if os(macOS)
+/// The chat's column at the right of a transcript, 280 to 420 wide; its leading edge drags, and the width is kept.
+private struct MacChatColumn<Panel: View>: View {
+    @ViewBuilder var panel: Panel
+    @AppStorage("mac.chatColumnWidth") private var width = 320.0
+    @State private var start: Double?
+
+    var body: some View {
+        ZStack { panel }
+            .frame(width: width)
+            .frame(maxHeight: .infinity)
+            .background(DS.Colour.ground)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(DS.Colour.divider)
+                    .frame(width: 1)
+                    .frame(width: 10)
+                    .contentShape(Rectangle())
+                    .pointerStyle(.columnResize)
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { value in
+                            let from = start ?? width
+                            start = from
+                            width = min(max(from - value.translation.width, 280), 420)
+                        }
+                        .onEnded { _ in start = nil })
+                    .offset(x: -5)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+#endif
 
 /// What the chat panel needs for times in answers that play (O2): the recording's length (a time past it stays text),
 /// whether its audio can play here now, its audio file (the iPhone header's play/pause) and what a chosen time does.

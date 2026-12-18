@@ -75,7 +75,7 @@ struct SummarySection: View {
     private func content(_ model: SummarySectionModel, menu: SummaryModelMenu) -> some View {
         let layout = model.summary.map { _ in bodyLayout(model) }
         return VStack(alignment: .leading, spacing: 12) {
-            header(model, layout: layout)
+            header(model, menu: menu, layout: layout)
             if let summary = model.summary, let layout {
                 summaryBody(summary, model: model, menu: menu, layout: layout)
             } else if let status = model.status {
@@ -91,13 +91,17 @@ struct SummarySection: View {
     /// The heading row: "Summary", its status ("Updating…"), and while the card can open a chevron that turns when it
     /// is open. A tap anywhere on the row opens or closes the card; the chevron is the row's accessible button.
     @ViewBuilder
-    private func header(_ model: SummarySectionModel, layout: BodyLayout?) -> some View {
+    private func header(_ model: SummarySectionModel, menu: SummaryModelMenu, layout: BodyLayout?) -> some View {
         let canToggle = layout?.expandable ?? false
         let row = SummaryCardHeader(title: SummaryCopy.sectionTitle) {
             HStack(spacing: 6) {
                 if let status = model.status, status.inHeader {
                     headerStatus(status)
                 }
+                #if os(macOS)
+                // What made it, and "Summarise again with", at the top rather than in a footer.
+                if model.summary != nil { provenance(model, menu: menu) }
+                #endif
                 if let layout, layout.expandable {
                     headerChevron(expanded: layout.isExpanded, hint: model.hiddenPartsSpoken)
                 }
@@ -173,9 +177,12 @@ struct SummarySection: View {
         if layout.whole {
             SummaryLists(summary: summary, ids: .transcript, ownerSlots: ownerSlots)
         }
-        if layout.expandable {
-            disclosure(model, expanded: layout.isExpanded)
-        }
+        #if os(macOS)
+        // Open, the heading's chevron closes it; a second control at the end only added clutter (2026-12-18).
+        if layout.expandable, !layout.isExpanded { disclosure(model, expanded: false) }
+        #else
+        if layout.expandable { disclosure(model, expanded: layout.isExpanded) }
+        #endif
         footer(model, menu: menu, whole: layout.whole)
     }
 
@@ -235,11 +242,15 @@ struct SummarySection: View {
     /// Chat on the iPhone.
     private func footer(_ model: SummarySectionModel, menu: SummaryModelMenu, whole: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
+            #if os(iOS)
             SummaryFooterDivider()
+            #endif
             if let status = model.status, !status.inHeader {
                 statusBlock(status, retryRow: model.retryRow)
             }
+            #if os(iOS)
             provenance(model, menu: menu)
+            #endif
             if model.showsPartialNote {
                 SummaryMetaLine(text: SummaryCopy.partialNote, id: AX.Transcript.Summary.partial)
             }
@@ -359,12 +370,11 @@ extension View {
     }
 
     /// The Summary card's boundary (redesign of 2026-12-16): on the iPhone the plain white card (`surfaceCard`,
-    /// radius 20, the boards' soft shadow); on the Mac a soft grey card (radius 14) on the transcript pane. Never glass.
+    /// radius 20, the boards' soft shadow); on the Mac none (2026-12-18, Liam found the grey card "old and clunky"): the
+    /// overview is plain text on the pane and the lists sit on cards of their own (`SummaryLists`). Never glass.
     func summaryCard() -> some View {
         #if os(macOS)
         frame(maxWidth: .infinity, alignment: .leading)
-            .padding(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(SummaryStyle.macCardFill))
         #else
         frame(maxWidth: .infinity, alignment: .leading)
             .padding(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))
@@ -377,23 +387,26 @@ extension View {
 /// text scales with Dynamic Type; the Mac's is fixed, as its other panes are.
 enum SummaryStyle {
     #if os(macOS)
-    /// The overview and list items (14/21).
+    /// The overview, the first thing read.
+    static let overview = Font.system(size: 15)
+    /// The list items.
     static let body = Font.system(size: 14)
-    static let lineSpacing: CGFloat = 4
+    static let lineSpacing: CGFloat = 5
     /// A key point's details.
     static let detail = Font.system(size: 13)
-    /// "Summary" and the list headings (12 semibold, secondary).
-    static let heading = Font.system(size: 12, weight: .semibold)
+    /// "Summary" and the list headings.
+    static let heading = Font.system(size: 13, weight: .semibold)
+    static let headingColour = DS.Colour.ink
     #else
     /// The overview and list items (15/21).
+    static let overview = DS.Typo.subheadline
     static let body = DS.Typo.subheadline
     static let lineSpacing: CGFloat = 3
     static var detail: Font { DS.Typo.callout14 }
     /// "Summary" and the list headings (13 semibold, secondary).
     static let heading = DS.Typo.meta.weight(.semibold)
+    static let headingColour = DS.Colour.secondary
     #endif
-    /// The Mac card: #F4F6F9 on the white pane; a lifted grey in dark mode.
-    static let macCardFill = Color.adaptive(light: Color(hex: 0xF4F6F9), dark: Color.white.opacity(0.06))
 }
 
 /// The card's header: a small symbol, the title, and on the trailing side what `trailing` gives (the status).
@@ -411,7 +424,7 @@ struct SummaryCardHeader<Trailing: View>: View {
                     .accessibilityHidden(true)
                 Text(title)
                     .font(SummaryStyle.heading)
-                    .foregroundStyle(DS.Colour.secondary)
+                    .foregroundStyle(SummaryStyle.headingColour)
                     .accessibilityAddTraits(.isHeader)
                     .staticTextOnMac()
             }
@@ -432,7 +445,7 @@ struct SummaryOverviewText: View {
 
     var body: some View {
         Text(text)
-            .font(SummaryStyle.body)
+            .font(SummaryStyle.overview)
             .lineSpacing(SummaryStyle.lineSpacing)
             .foregroundStyle(DS.Colour.ink)
             .lineLimit(lineLimit)
@@ -647,12 +660,15 @@ struct SummaryPillButton: View {
     }
 }
 
-/// A summary's labelled lists, as both transcripts draw them: Key points (bullets), Decisions (checkmarks) and Action
-/// items (open circles, read as tasks, the owner as a quiet chip), each with a small symbol, each only when it has an
-/// item; hanging glyphs so wrapped lines align with the text. A key point with details under it (grouped summaries,
-/// 2026-12-11) is a headline that opens and closes them: a chevron and the number of details after it, closed each
-/// time the summary is shown. Action items grouped by topic open and close the same way, each task keeping its circle
-/// and owner chip.
+/// A summary's labelled lists, as both transcripts draw them: Key points (each with its details under it), Decisions
+/// and Action items, each only when it has an item. **Everything is open** (2026-12-18, Liam: "i get annoyed at
+/// expanding action items individually"); the section's own heading opens and closes the lot.
+///
+/// Action items are grouped by who does them: a person's disc and name, then their tasks, with tasks no one owns last
+/// under "Unassigned". A summary that grouped its tasks by topic keeps its topics, each task led by its owner's name.
+///
+/// On the Mac the lists sit on white cards, key points and decisions beside the action items when there is room
+/// (`columnsWidth`); on the iPhone they follow each other in the section's card.
 struct SummaryLists: View {
     /// Which identifiers the rows carry: the transcript's (`AX.Transcript.Summary.point(i)`, …) or none.
     enum IDs {
@@ -667,72 +683,53 @@ struct SummaryLists: View {
         func actionItem(_ i: Int) -> String? { self == .transcript ? AX.Transcript.Summary.actionItem(i) : nil }
     }
 
+    /// The width from which the Mac puts the action items beside the rest.
+    static let columnsWidth: CGFloat = 680
+
     let summary: RecordingSummary
     var ids: IDs = .none
-    /// An owner's colour slot by folded name (`SummaryOwnerColours.table`); an owner not in it is a neutral chip.
+    /// An owner's colour slot by folded name (`SummaryOwnerColours.table`); an owner not in it is drawn neutral.
     var ownerSlots: [String: Int] = [:]
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The groups that are open: "p<i>" for key point i, "a<i>" for action topic i.
-    @State private var openGroups: Set<String> = []
+    @State private var width: CGFloat = 0
 
     var body: some View {
         let points = Self.shownGroups(summary)
         let decisions = Self.shown(summary.decisions)
-        let actionGroups = Self.shownActionGroups(summary)
-        VStack(alignment: .leading, spacing: 16) {
-            if !points.isEmpty {
-                group(SummaryCopy.keyPoints, systemImage: "list.bullet") {
-                    ForEach(Array(points.enumerated()), id: \.offset) { i, group in
-                        if group.details.isEmpty {
-                            row(glyph: bullet, text: Text(group.point))
-                                .accessibilityElement(children: .combine)
-                                // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
-                                .accessibilityLabel(Text(group.point))
-                                .optionalAccessibilityIdentifier(ids.point(i))
-                        } else {
-                            expandable(key: "p\(i)", title: group.point, count: group.details.count, id: ids.point(i),
-                                       glyph: bullet) {
-                                details(group.details, point: i)
-                            }
-                        }
+        let actions = Self.actionBlocks(summary)
+        let hasNotes = !points.isEmpty || !decisions.isEmpty
+        Group {
+            if width >= Self.columnsWidth, hasNotes, !actions.isEmpty, Self.drawsCards {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        pointsGroup(points)
+                        decisionsGroup(decisions)
                     }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    actionsGroup(actions)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
-            }
-            if !decisions.isEmpty {
-                group(SummaryCopy.decisions, systemImage: "checkmark.seal") {
-                    ForEach(Array(decisions.enumerated()), id: \.offset) { i, decision in
-                        row(glyph: Text(Image(systemName: "checkmark")).font(DS.Typo.meta.weight(.bold)),
-                            text: Text(decision))
-                            .accessibilityElement(children: .combine)
-                            .accessibilityLabel(Text(decision))
-                            .optionalAccessibilityIdentifier(ids.decision(i))
-                    }
-                }
-            }
-            if !actionGroups.isEmpty {
-                group(SummaryCopy.actionItems, systemImage: "checklist") {
-                    ForEach(Array(actionGroups.enumerated()), id: \.offset) { g, group in
-                        if let title = group.group.title {
-                            expandable(key: "a\(g)", title: title, count: group.group.items.count,
-                                       id: ids.actionTopic(g), glyph: bullet) {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    ForEach(Array(group.group.items.enumerated()), id: \.offset) { j, item in
-                                        task(item, index: group.first + j, under: title)
-                                    }
-                                }
-                            }
-                        } else {
-                            ForEach(Array(group.group.items.enumerated()), id: \.offset) { j, item in
-                                task(item, index: group.first + j)
-                            }
-                        }
-                    }
+            } else {
+                VStack(alignment: .leading, spacing: Self.drawsCards ? 12 : 18) {
+                    pointsGroup(points)
+                    decisionsGroup(decisions)
+                    actionsGroup(actions)
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .padding(.top, 2)
     }
+
+    private static var drawsCards: Bool {
+        #if os(macOS)
+        true
+        #else
+        false
+        #endif
+    }
+
+    // MARK: What shows
 
     static func shown(_ items: [String]) -> [String] {
         items.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -746,198 +743,200 @@ struct SummaryLists: View {
         }
     }
 
-    private var bullet: Text { Text(verbatim: "•").font(SummaryStyle.body.weight(.bold)) }
-
-    /// The action topics that have a task that is not blank, each with those tasks and the index of its first task in
-    /// the whole list (so a task's id is the same grouped or not).
-    static func shownActionGroups(_ summary: RecordingSummary)
-        -> [(group: RecordingSummary.ActionItemGroup, first: Int)] {
-        var first = 0
-        return summary.actionItemGroups.compactMap { g in
-            let items = g.items.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            defer { first += items.count }
-            guard !items.isEmpty else { return nil }
-            let title = g.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-            return (RecordingSummary.ActionItemGroup(title: title?.isEmpty == true ? nil : title, items: items), first)
-        }
+    /// Tasks under one heading. `index` is a task's place in the whole list, so its id is the same however it is
+    /// grouped.
+    struct ActionBlock {
+        enum Heading: Equatable { case none, topic(String, Int), person(String), unassigned }
+        var heading: Heading
+        var tasks: [(index: Int, item: RecordingSummary.ActionItem)]
     }
 
-    /// One action item: its circle, text and owner chip, read as "Try a longer recording — Karan". Under a topic that
-    /// is its owner's name (tasks grouped by person) the chip is left out: the headline already says who.
-    private func task(_ item: RecordingSummary.ActionItem, index: Int, under topic: String? = nil) -> some View {
-        var shown = item
-        if let topic, item.owner == topic { shown.owner = nil }
-        return actionRow(shown)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(Text(Self.spoken(item)))
-            .optionalAccessibilityIdentifier(ids.actionItem(index))
-    }
-
-    /// A group that opens and closes: the headline as a button (glyph, text, then the count and a chevron that turns
-    /// when open), and while open its content under it, indented to the headline's text.
-    @ViewBuilder
-    private func expandable<Content: View>(key: String, title: String, count: Int, id: String?, glyph: Text,
-                                           @ViewBuilder content: () -> Content) -> some View {
-        let open = openGroups.contains(key)
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                withAnimation(reduceMotion ? nil : .snappy) {
-                    if open { openGroups.remove(key) } else { openGroups.insert(key) }
-                }
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    glyph
-                        .foregroundStyle(DS.Colour.secondary)
-                        .frame(width: 14, alignment: .center)
-                    Text(title)
-                        .font(SummaryStyle.body.weight(.medium))
-                        .lineSpacing(2)
-                        .foregroundStyle(DS.Colour.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 3) {
-                        Text(verbatim: "\(count)")
-                            .font(DS.Typo.caption.weight(.semibold).monospacedDigit())
-                        Image(systemName: "chevron.right")
-                            .font(DS.Typo.caption.weight(.bold))
-                            .rotationEffect(.degrees(open ? 90 : 0))
-                    }
-                    .foregroundStyle(DS.Colour.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Capsule(style: .continuous).fill(DS.Colour.neutralFill))
-                    .fixedSize()
-                }
-                .contentShape(Rectangle())
-                .phoneHitHeight(drawn: 23)
-            }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(title))
-            .accessibilityValue(open ? SummaryCopy.expanded : SummaryCopy.collapsed)
-            .accessibilityHint(open ? "" : SummaryCopy.groupHint(count, actions: key.hasPrefix("a")))
-            .accessibilityAddTraits(.isButton)
-            .optionalAccessibilityIdentifier(id)
-            if open {
-                content()
-                    .padding(.leading, 22)
-                    .padding(.bottom, 4)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+    /// A topic's tasks stay together under it; tasks with no topic are gathered by owner, in the order the owners first
+    /// appear, then those with none. With no owner at all there is no heading.
+    static func actionBlocks(_ summary: RecordingSummary) -> [ActionBlock] {
+        var blocks: [ActionBlock] = []
+        var flat: [(index: Int, item: RecordingSummary.ActionItem)] = []
+        var index = 0
+        for (g, group) in summary.actionItemGroups.enumerated() {
+            let items = group.items.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            let tasks = items.enumerated().map { (index: index + $0.offset, item: $0.element) }
+            index += items.count
+            guard !tasks.isEmpty else { continue }
+            if let title = group.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                blocks.append(ActionBlock(heading: .topic(title, g), tasks: tasks))
+            } else {
+                flat += tasks
             }
         }
+        var owners: [String] = []
+        for task in flat {
+            if let owner = owner(task.item), !owners.contains(owner) { owners.append(owner) }
+        }
+        for name in owners {
+            blocks.append(ActionBlock(heading: .person(name), tasks: flat.filter { owner($0.item) == name }))
+        }
+        let rest = flat.filter { owner($0.item) == nil }
+        if !rest.isEmpty {
+            blocks.append(ActionBlock(heading: blocks.isEmpty ? .none : .unassigned, tasks: rest))
+        }
+        return blocks
     }
 
-    /// A key point's details: a quieter dash and slightly smaller text, selectable.
-    private func details(_ details: [String], point i: Int) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            ForEach(Array(details.enumerated()), id: \.offset) { j, detail in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(verbatim: "–")
-                        .font(SummaryStyle.detail)
-                        .foregroundStyle(DS.Colour.tertiary)
-                        .frame(width: 10, alignment: .leading)
-                        .accessibilityHidden(true)
-                    Text(detail)
-                        .font(SummaryStyle.detail)
-                        .lineSpacing(2)
-                        .foregroundStyle(DS.Colour.ink.opacity(0.85))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(Text(detail))
-                .optionalAccessibilityIdentifier(ids.pointDetail(i, j))
-            }
-        }
+    private static func owner(_ item: RecordingSummary.ActionItem) -> String? {
+        let name = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? nil : name
     }
 
     /// "Try a longer recording — Karan" (VoiceOver, and the UI tests), as Copy summary writes it.
     static func spoken(_ item: RecordingSummary.ActionItem) -> String {
-        let owner = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return owner.isEmpty ? item.text : item.text + SummaryCopy.owner(owner)
+        owner(item).map { item.text + SummaryCopy.owner($0) } ?? item.text
     }
 
-    private func group<Rows: View>(_ title: String, systemImage: String, @ViewBuilder rows: () -> Rows) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Sentence case since the redesign of 2026-12-16 (the boards' "Key points"), no longer uppercase.
-            Label {
-                Text(title)
-            } icon: {
-                Image(systemName: systemImage)
-            }
-            .labelStyle(SummaryGroupLabelStyle())
-            .font(SummaryStyle.heading)
-            .foregroundStyle(DS.Colour.secondary)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(title)
-            .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: 6) {
-                rows()
+    // MARK: The lists
+
+    @ViewBuilder
+    private func pointsGroup(_ points: [RecordingSummary.KeyPointGroup]) -> some View {
+        if !points.isEmpty {
+            group(SummaryCopy.keyPoints) {
+                ForEach(Array(points.enumerated()), id: \.offset) { i, point in
+                    VStack(alignment: .leading, spacing: 5) {
+                        row(Text(point.point).fontWeight(point.details.isEmpty ? .regular : .medium))
+                            .accessibilityElement(children: .combine)
+                            // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
+                            .accessibilityLabel(Text(point.point))
+                            .optionalAccessibilityIdentifier(ids.point(i))
+                        ForEach(Array(point.details.enumerated()), id: \.offset) { j, detail in
+                            Text(detail)
+                                .font(SummaryStyle.detail)
+                                .lineSpacing(2)
+                                .foregroundStyle(DS.Colour.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .textSelection(.enabled)
+                                .padding(.leading, 14)
+                                .accessibilityLabel(Text(detail))
+                                .optionalAccessibilityIdentifier(ids.pointDetail(i, j))
+                        }
+                    }
+                }
             }
         }
     }
 
-    /// A hanging glyph in a fixed column, then the text, which wraps under itself.
-    private func row(glyph: Text, text: Text) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            glyph
+    @ViewBuilder
+    private func decisionsGroup(_ decisions: [String]) -> some View {
+        if !decisions.isEmpty {
+            group(SummaryCopy.decisions) {
+                ForEach(Array(decisions.enumerated()), id: \.offset) { i, decision in
+                    row(Text(decision))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(Text(decision))
+                        .optionalAccessibilityIdentifier(ids.decision(i))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actionsGroup(_ blocks: [ActionBlock]) -> some View {
+        if !blocks.isEmpty {
+            group(SummaryCopy.actionItems, spacing: 14) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                    VStack(alignment: .leading, spacing: 7) {
+                        blockHeading(block.heading)
+                        ForEach(block.tasks, id: \.index) { task in
+                            row(taskText(task.item, under: block.heading))
+                                .padding(.leading, isPerson(block.heading) ? 26 : 0)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityLabel(Text(Self.spoken(task.item)))
+                                .optionalAccessibilityIdentifier(ids.actionItem(task.index))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func isPerson(_ heading: ActionBlock.Heading) -> Bool {
+        if case .person = heading { true } else { false }
+    }
+
+    @ViewBuilder
+    private func blockHeading(_ heading: ActionBlock.Heading) -> some View {
+        switch heading {
+        case .none:
+            EmptyView()
+        case .person(let name):
+            HStack(spacing: 8) {
+                PersonDisc(initial: TimelinePeople.initial(name), slot: slot(name), diameter: 18)
+                    .accessibilityHidden(true)
+                headingText(name)
+            }
+        case .topic(let title, let g):
+            headingText(title)
+                .optionalAccessibilityIdentifier(ids.actionTopic(g))
+        case .unassigned:
+            headingText(SummaryCopy.unassigned)
+        }
+    }
+
+    private func headingText(_ text: String) -> some View {
+        Text(text)
+            .font(SummaryStyle.body.weight(.semibold))
+            .foregroundStyle(DS.Colour.ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    /// Under a topic a task starts with its owner's name in their colour ("Karan  Chase the surveyor"), unless the
+    /// topic is that name; under a person it is only the task.
+    private func taskText(_ item: RecordingSummary.ActionItem, under heading: ActionBlock.Heading) -> Text {
+        guard case .topic(let title, _) = heading, let owner = Self.owner(item), owner != title else {
+            return Text(item.text)
+        }
+        let colour = slot(owner).map { SpeakerPalette.colour(slot: $0).text } ?? DS.Colour.secondary
+        let name = Text(owner).fontWeight(.semibold).foregroundStyle(colour)
+        return Text("\(name)  \(item.text)")
+    }
+
+    private func slot(_ owner: String) -> Int? { SummaryOwnerColours.slot(owner: owner, in: ownerSlots) }
+
+    /// A list under its heading: on a white card on the Mac, in the section's own card on the iPhone.
+    @ViewBuilder
+    private func group<Rows: View>(_ title: String, spacing: CGFloat = 8,
+                                   @ViewBuilder rows: () -> Rows) -> some View {
+        let content = VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(SummaryStyle.heading)
                 .foregroundStyle(DS.Colour.secondary)
-                .frame(width: 14, alignment: .center)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: spacing) { rows() }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if Self.drawsCards {
+            content
+                .padding(EdgeInsets(top: 12, leading: 16, bottom: 14, trailing: 16))
+                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DS.Colour.surface))
+        } else {
+            content
+        }
+    }
+
+    /// A small dot in a fixed column, then the text, which wraps under itself.
+    private func row(_ text: Text) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Circle()
+                .fill(DS.Colour.tertiary)
+                .frame(width: 5, height: 5)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.5 }
                 .accessibilityHidden(true)
             text
                 .font(SummaryStyle.body)
-                .lineSpacing(2)
+                .lineSpacing(3)
                 .foregroundStyle(DS.Colour.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
-        }
-    }
-
-    /// A task: an open circle, the text, and the owner as a quiet chip (under the text at accessibility sizes).
-    @ViewBuilder
-    private func actionRow(_ item: RecordingSummary.ActionItem) -> some View {
-        let owner = item.owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let glyph = Text(Image(systemName: "circle")).font(DS.Typo.meta.weight(.semibold))
-        if owner.isEmpty {
-            row(glyph: glyph, text: Text(item.text))
-        } else if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                row(glyph: glyph, text: Text(item.text))
-                ownerChip(owner)
-                    .padding(.leading, 22)
-            }
-        } else {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                row(glyph: glyph, text: Text(item.text))
-                ownerChip(owner)
-            }
-        }
-    }
-
-    /// The owner as a chip: in their person's tint and its text shade when they are a named speaker of the recording
-    /// (the Mac board's owner chip), else quiet and neutral.
-    private func ownerChip(_ owner: String) -> some View {
-        let colour = SummaryOwnerColours.slot(owner: owner, in: ownerSlots).map { SpeakerPalette.colour(slot: $0) }
-        return Text(owner)
-            .font(DS.Typo.caption.weight(.semibold))
-            .foregroundStyle(colour?.text ?? DS.Colour.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Capsule(style: .continuous).fill(colour?.fill ?? DS.Colour.neutralFill))
-            .fixedSize()
-    }
-}
-
-/// A list's heading: the symbol in a fixed column over the items' glyphs, then the label.
-private struct SummaryGroupLabelStyle: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            configuration.icon
-                .frame(width: 14, alignment: .center)
-            configuration.title
         }
     }
 }

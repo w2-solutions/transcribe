@@ -102,7 +102,8 @@ struct SectionDivider: View {
     }
 }
 
-/// The jump list above the turns when a recording has sections: "Sections ▾", each section by title and time.
+/// With the transcript's tags: "Sections ▾" when it has any (each by title and time, to jump to), and Find Sections.
+/// Quiet, as "Add tag" beside it.
 struct SectionsJumpMenu: View {
     let sections: RecordingSections
     let jump: (RecordingSection) -> Void
@@ -117,28 +118,33 @@ struct SectionsJumpMenu: View {
                         Button("\(TranscriptSections.title(s))  ·  \(DisplayFormat.duration(s.start))") { jump(s) }
                     }
                 } label: {
-                    Label(SectionCopy.sections, systemImage: "list.bullet.indent")
-                        .font(DS.Typo.listMeta)
+                    label(SectionCopy.sections, systemImage: "list.bullet.indent")
                 }
                 .menuStyle(.button)
-        .buttonStyle(.plain)
-                .fixedSize()
+                .buttonStyle(.plain)
                 .accessibilityIdentifier(AX.Transcript.Section.jump)
             }
             if let findSections {
-                Button(finding ? SectionCopy.findingSections : SectionCopy.findSections, systemImage: "sparkles",
-                       action: findSections)
-                    .disabled(finding)
-                    #if os(macOS)
-                    .buttonStyle(.link)
-                    #else
-                    .buttonStyle(.borderless)
-                    #endif
-                    .font(DS.Typo.listMeta)
-                    .accessibilityIdentifier(AX.Transcript.Section.find)
+                Button(action: findSections) {
+                    label(finding ? SectionCopy.findingSections : SectionCopy.findSections, systemImage: "sparkles")
+                }
+                .buttonStyle(.plain)
+                .disabled(finding)
+                .accessibilityIdentifier(AX.Transcript.Section.find)
             }
-            Spacer(minLength: 0)
         }
+        .fixedSize()
         .tint(DS.Colour.ink)
+    }
+
+    private func label(_ title: String, systemImage: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: systemImage).font(.caption2.weight(.semibold))
+            Text(title)
+        }
+        .font(DS.Typo.meta)
+        .foregroundStyle(DS.Colour.secondary)
+        .phoneHitHeight(drawn: 24)
+        .contentShape(Rectangle())
     }
 }

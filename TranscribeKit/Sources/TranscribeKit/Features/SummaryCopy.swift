@@ -24,6 +24,8 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let willUpdate = "Will update"
     public static let keyPoints = "Key points"
     public static let decisions = "Decisions"
+    /// The heading over tasks no one owns, after the people's.
+    public static let unassigned = "Unassigned"
     public static let actionItems = "Action items"
     /// After an action item's text, in secondary: " — Karan".
     public static func owner(_ name: String) -> String { " — \(name)" }

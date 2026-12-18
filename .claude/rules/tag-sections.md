@@ -73,7 +73,7 @@ request is in `manage-tags.md`.
 - By hand: a turn's menu has Start Section Here (both apps; never on a shared transcript); it opens the rename alert.
   A divider sits above the section's first turn (`TranscriptSections.starts`): title or "Section at 12:30", time,
   a sparkle when the AI found it, its tag chips, and a menu (Rename…, Tags with at most 2, Remove Section). Changing an
-  AI section makes it a hand section. A Sections menu above the turns jumps to each.
+  AI section makes it a hand section. A Sections menu above the turns jumps to each. The menu and Find Sections sit with the tags in the transcript's heading (2026-12-18).
 - By AI (`SectionFinder`, `SummaryJobs.findSections` / `findSectionsNow`): recordings of 10 minutes or more; after the
   first summary on this device when "Find sections automatically" is on (`AppSettings.findSections`) and the AI never
   looked; or Find Sections on the transcript. The model is the first ready row of this device, in list order, whose

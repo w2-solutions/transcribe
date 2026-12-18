@@ -39,40 +39,32 @@ final class MacSummaryTests: FlowTestCase {
         let app = launch(card: 2)
         let section = app.waitFor(AX.Transcript.Summary.section, timeout: 15)
         Wait.value(app.waitFor(AX.Transcript.Summary.state), equals: "ready")
-        let toggle = app.waitFor(AX.Transcript.Summary.toggle)
+        // The heading's chevron opens and closes the summary; Show More shows only while it is closed.
+        let header = app.waitFor(AX.Transcript.Summary.header)
         Wait.label(app.waitFor(AX.Transcript.Summary.madeOn), equals: "Made by Apple’s model on your other Mac.")
 
-        if section.frame.width >= 600 {
-            // Wide: open from the start.
-            Wait.value(toggle, equals: "Expanded")
-            Wait.label(toggle, equals: "Show Less")
-            app.waitFor(AX.Transcript.Summary.point(2))
-            Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(0)), contains: "Try a longer recording — Karan")
-            app.scrollTo(AX.Transcript.Summary.checkDetails)
-            app.scrollTo(AX.Transcript.Summary.toggle, up: false).click()
-            Wait.value(toggle, equals: "Collapsed")
+        if section.frame.width < 600 {
+            // Narrow: collapsed until Show More.
+            Wait.value(header, equals: "Collapsed")
+            XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
+            let toggle = app.waitFor(AX.Transcript.Summary.toggle)
             Wait.label(toggle, equals: "Show More")
-            app.waitForGone(AX.Transcript.Summary.point(0))
-            XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder")
-            app.scrollTo(AX.Transcript.Summary.toggle, up: true).click()
-            Wait.value(toggle, equals: "Expanded")
-            app.waitFor(AX.Transcript.Summary.point(2))
-            return
+            toggle.click()
         }
-
-        // Narrow: collapsed until Show More.
-        Wait.value(toggle, equals: "Collapsed")
-        Wait.label(toggle, equals: "Show More")
-        XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder yet")
-        toggle.click()
-        Wait.value(toggle, equals: "Expanded")
-        Wait.label(toggle, equals: "Show Less")
+        Wait.value(header, equals: "Expanded")
+        app.waitForGone(AX.Transcript.Summary.toggle)
         app.waitFor(AX.Transcript.Summary.point(2))
+        // Everything is open: a point's details and the tasks need no click of their own.
+        app.waitFor(AX.Transcript.Summary.pointDetail(0, 0))
         Wait.label(app.waitFor(AX.Transcript.Summary.actionItem(0)), contains: "Try a longer recording — Karan")
         app.scrollTo(AX.Transcript.Summary.checkDetails)
-        app.scrollTo(AX.Transcript.Summary.toggle, up: false).click()
-        Wait.value(toggle, equals: "Collapsed")
+        app.scrollTo(AX.Transcript.Summary.header, up: true).click()
+        Wait.value(header, equals: "Collapsed")
         app.waitForGone(AX.Transcript.Summary.point(0))
+        XCTAssertFalse(app.element(AX.Transcript.Summary.checkDetails).exists, "Collapsed: no reminder")
+        app.waitFor(AX.Transcript.Summary.toggle).click()
+        Wait.value(header, equals: "Expanded")
+        app.waitFor(AX.Transcript.Summary.point(2))
     }
 
     /// The provenance line is the "Summarise Again With" menu: this Mac's ready model (the fake's Apple row);
