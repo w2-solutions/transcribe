@@ -1,0 +1,7 @@
+Redo a recording's summary, tags and space. Choose Redo Summary, Tags and Space from a recording's ⋯ menu: the summary is made again, then the tags, space and sections are picked again. You can see each step as it runs, on the summary and in the list, and Undo puts the old tags and space back.
+
+Share with a contact on the Mac. In the share sheet, Add from Contacts… finds the person, and people in the recording are suggested first.
+
+Claude models show as one row. A Claude model you add works on all your devices, so it now shows once in the model list instead of once per device.
+
+Update the iPhone app to 0.15.0 too.
