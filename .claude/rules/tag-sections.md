@@ -52,9 +52,43 @@ request is in `manage-tags.md`.
   in `sync.md` before a V13 release.
 - Never shared: the share projection has no sections or descriptions.
 
+## AI tag descriptions
+
+- `TagDescriber` (TranscribeCore): one call with the model for tags and spaces (`smallJobsGenerator`), from the title
+  and up to 10 newest ready summaries of recordings carrying the tag (a space: recordings in it), each cut to 700
+  characters; answer cleaned to one line, at most 300 characters.
+- `TagDescriptionPolicy`: by itself only when "Write tag descriptions with AI" is on (`AppSettings.describeTags`, per
+  device, on by default): first after 3 summarised recordings, again after 5 more and at least a day; never over a
+  description typed (or cleared) by hand. Runs after a recording's first summary on this device, after tags and space
+  (`SummaryJobs.describeTags`), at most 3 tags per summary, through the job's gate.
+- Manage Tags' detail (`TagDescriptionEditor`): the text, editable (saved on Return or leaving the field; empty clears
+  it by hand), "Written by you" / "Written by AI · 18 Dec", and Write with AI / Rewrite with AI
+  (`SummaryJobs.describeTagNow`, replaces one typed by hand because the user asked; model: Claude as for tags while a
+  key works, else the first ready model here).
+- Descriptions are read by tag and space suggestions and the section finder: an indented `About:` line under each name
+  (`TagSuggester.list`).
+
+## Sections
+
+- By hand: a turn's menu has Start Section Here (both apps; never on a shared transcript); it opens the rename alert.
+  A divider sits above the section's first turn (`TranscriptSections.starts`): title or "Section at 12:30", time,
+  a sparkle when the AI found it, its tag chips, and a menu (Rename…, Tags with at most 2, Remove Section). Changing an
+  AI section makes it a hand section. A Sections menu above the turns jumps to each.
+- By AI (`SectionFinder`, `SummaryJobs.findSections` / `findSectionsNow`): recordings of 10 minutes or more; after the
+  first summary on this device when "Find sections automatically" is on (`AppSettings.findSections`) and the AI never
+  looked; or Find Sections on the transcript. The model is the first ready row of this device, in list order, whose
+  context holds the whole request, counted by its own generator (Liam: any provider, only if it fits). The model reads
+  numbered turns with times and speakers and the tags with descriptions; answer lines "N | title | tags". Kept: turns
+  increasing, sections at least 2 minutes apart, at most 12, titles at most 6 words, at most 2 existing tags; fewer
+  than 2 sections reads as none. Hand sections are kept; AI sections within 2 minutes of one are dropped.
+- Filtering by a tag (Search's tag filter, the Mac's timeline) matches a section's tags too
+  (`Recording.tagIDSetWithSections`); a recording found only by a section's tag opens at that section
+  (`TranscriptCommands.openAtSection`).
+
 ## Tests
 
-- `SectionsTests` (TranscribeCoreTests), `SyncSectionsTests`, `MigrationV13Tests`, `V12FixtureWriter` (the
+- `SectionsTests`, `TagDescriberTests`, `SectionFinderTests` (TranscribeCoreTests), `TranscriptSectionsTests`,
+  `SyncSectionsTests`, `MigrationV13Tests`, `V12FixtureWriter` (the
   `Fixtures/V12Library` fixture is written on the Mac:
   `TRANSCRIBE_WRITE_V12_FIXTURE=$PWD/Tests/TranscribeKitTests/Fixtures/V12Library swift test --filter V12FixtureWriter`),
   `SchemaTests`, the codec tests' added-field lists.
@@ -62,4 +96,5 @@ request is in `manage-tags.md`.
 ## Not yet verified
 
 - Nothing has compiled or run as of the first commit (no Swift in the cloud container); the CloudKit fields are in no
-  environment.
+  environment. No UI tests for sections or descriptions yet. Never run with a real model: the section answer format
+  and the description prompt are untested against Claude, Apple's model or a local server.

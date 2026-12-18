@@ -118,3 +118,23 @@ public extension TranscribeSchemaV13.Folder {
         return d.text
     }
 }
+
+public extension TranscribeSchemaV13.Recording {
+    /// The recording's own tags and every section's (V13): what a tag filter matches.
+    var tagIDSetWithSections: Set<UUID> {
+        guard sectionsData != nil else { return tagIDSet }
+        return tagIDSet.union(sections.allTagIDs)
+    }
+
+    /// Whether the recording or one of its sections carries `id`.
+    func hasTagHereOrInASection(_ id: UUID) -> Bool {
+        hasTag(id) || (sectionsData != nil && sections.allTagIDs.contains(id))
+    }
+
+    /// Where to open the recording for a tag filter: the first section carrying one of `tagIDs` when the recording itself
+    /// carries none of them; nil = from the top.
+    func openingSectionStart(forTags tagIDs: Set<UUID>) -> Double? {
+        guard !tagIDs.isEmpty, tagIDs.isDisjoint(with: tagIDSet), sectionsData != nil else { return nil }
+        return sections.sections.first { !Set($0.tagIDs).isDisjoint(with: tagIDs) }?.start
+    }
+}

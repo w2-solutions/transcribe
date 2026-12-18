@@ -161,3 +161,19 @@ public extension LibraryStore {
         return ids
     }
 }
+
+public extension LibraryStore {
+    /// The transcript as the section finder reads it: one line per turn with text, its start, its speaker's printed
+    /// name (as the summary's inputs name them) and its text with filler words removed.
+    func sectionLines(recordingID: UUID) throws -> [SectionFinder.Line] {
+        let r = try recording(recordingID)
+        let names = SummaryInputs.names(r)
+        return (r.transcript?.turns ?? []).compactMap { turn in
+            let text = FillerWordFilter.filter(turn.text)
+                .split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+            guard !text.isEmpty else { return nil }
+            let speaker = turn.effectiveSpeakerKey.flatMap { names[$0] } ?? SummaryInputs.unknownSpeakerName
+            return SectionFinder.Line(start: turn.range.start, speaker: speaker, text: text)
+        }
+    }
+}

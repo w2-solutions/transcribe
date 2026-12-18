@@ -184,6 +184,17 @@ enum AX {
             static func copy(_ i: Int) -> String { "transcript.turn.\(i).menu.copy" }
             static func copyText(_ i: Int) -> String { "transcript.turn.\(i).menu.copyText" }
             static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).menu.changeSpeaker" }
+            static func startSection(_ i: Int) -> String { "transcript.turn.\(i).menu.startSection" }
+        }
+        /// V13 (`tag-sections.md`): a section's divider above its first turn, and its menu.
+        enum Section {
+            static func divider(_ i: Int) -> String { "transcript.section.\(i)" }
+            static func menu(_ i: Int) -> String { "transcript.section.\(i).menu" }
+            static func rename(_ i: Int) -> String { "transcript.section.\(i).rename" }
+            static func remove(_ i: Int) -> String { "transcript.section.\(i).remove" }
+            static let jump = "transcript.sections.jump"
+            static let find = "transcript.sections.find"
+            static let renameField = "transcript.section.renameField"
         }
         enum Menu {
             static let rename = "transcript.menu.rename"

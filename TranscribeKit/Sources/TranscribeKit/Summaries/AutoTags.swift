@@ -87,6 +87,7 @@ extension SummaryJobs {
         await suggestSpace(after: summary, job: job, generator: small, token: token, firstReady: firstReady)
         // V13 (`tag-sections.md`): with the tags and space now set, refresh their descriptions.
         await describeTags(after: job, generator: small, token: token, firstReady: firstReady)
+        await findSections(after: job, token: token, firstReady: firstReady)
     }
 
     /// After a job wrote a recording's first ready summary (`execute`): asks the model for up to two of the

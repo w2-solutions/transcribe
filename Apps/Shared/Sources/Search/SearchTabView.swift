@@ -198,6 +198,10 @@ struct SearchTabView: View {
                                                         hideFillers: env.settings.removeFillers) {
                 TranscriptCommands.openWithFind(recordingID: recording.id, text: keyword)
             }
+            // V13: found by a section's tag: open at that section.
+            if let start = recording.openingSectionStart(forTags: query.library.selectedTagIDs) {
+                TranscriptCommands.openAtSection(recordingID: recording.id, start: start)
+            }
             router.showTranscript(recording.id)
         } else if let copy = result.shared {
             env.sharedWithMe?.markSeen(key: copy.item.key)

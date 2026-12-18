@@ -49,6 +49,7 @@ struct TurnRow: View, Equatable {
     private func onChangeSpeaker() { actions.current?.changeSpeaker?(index) }
     private func onCopyTurn() { actions.current?.copyTurn(index) }
     private func onCopyText() { actions.current?.copyText(index) }
+    private func onStartSection() { actions.current?.startSection?(index) }
 
     var body: some View {
         rowBody
@@ -87,6 +88,13 @@ struct TurnRow: View, Equatable {
                     onChangeSpeaker()
                 }
                 .accessibilityIdentifier(AX.Transcript.TurnMenu.changeSpeaker(index))
+            }
+            // V13 (`tag-sections.md`): sections by hand, never on a shared transcript.
+            if actions.current?.startSection != nil {
+                Divider()
+                Button(CopyControl.title(SectionCopy.startHere, mac: SectionCopy.startHereMac),
+                       systemImage: "text.line.first.and.arrowtriangle.forward") { onStartSection() }
+                    .accessibilityIdentifier(AX.Transcript.TurnMenu.startSection(index))
             }
         }
         .tint(DS.Colour.ink)   // menu glyphs in ink: accent means only "playing now"

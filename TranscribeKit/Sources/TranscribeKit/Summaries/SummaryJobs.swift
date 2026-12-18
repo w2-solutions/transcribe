@@ -136,6 +136,8 @@ public final class SummaryJobs {
     /// The tag whose description the user asked to write again (Manage Tags' Write with AI), while it runs (V13,
     /// `tag-sections.md`). Observed, so the button shows progress.
     public internal(set) var describing: UUID?
+    /// The recording whose sections the user asked for (the transcript's Find Sections), while it runs.
+    public internal(set) var findingSections: UUID?
     /// Summarise Again / Summarise / Try Again, oldest first.
     @ObservationIgnored var asked: [UUID] = []
     /// The row a request in `asked` must run on ("Summarise again with"): that row of this device only, never another
