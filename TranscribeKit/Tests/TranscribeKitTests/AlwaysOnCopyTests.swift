@@ -243,7 +243,7 @@ import TranscribeCore
                 Self.law,
             ])
             let text = paragraphs.joined(separator: " ")
-            #expect(text.contains("Claude"))
+            #expect(text.contains("AI apps"))
             #expect(text.contains("Mac audio"))
             #expect(!text.contains("notification"))
             #expect(!text.contains("Music"))

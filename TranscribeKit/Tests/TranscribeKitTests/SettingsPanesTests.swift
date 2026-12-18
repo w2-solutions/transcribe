@@ -48,12 +48,12 @@ struct SettingsPanesTests {
         return SettingsOverview.rows(input)
     }
 
-    /// The board's sidebar: iCloud "On", Sharing "2 people", Claude "On", Always-on "On", About "Update" in accent
+    /// The board's sidebar: iCloud "On", Sharing "2 people", AI apps "On", Always-on "On", About "Update" in accent
     /// blue, nothing on the rest.
     @Test func theBoardsSuffixes() {
         let rows = Self.boardRows()
         let suffixes = SettingsPanes.all.map { SettingsPanes.suffix(for: $0, rows: rows)?.text }
-        #expect(suffixes == [nil, "On", "2 people", "On", nil, "On", nil, nil, nil, nil, "Update"])
+        #expect(suffixes == [nil, "On", "2 people", "On", nil, "On", nil, nil, nil, nil, nil, "Update"])
         #expect(SettingsPanes.suffix(for: .about, rows: rows) == SettingsPanes.Suffix(text: "Update", isBadge: true))
         #expect(SettingsPanes.suffix(for: .iCloud, rows: rows)?.isBadge == false)
         #expect(SettingsPanes.suffix(for: .about, rows: Self.boardRows(update: nil)) == nil)
