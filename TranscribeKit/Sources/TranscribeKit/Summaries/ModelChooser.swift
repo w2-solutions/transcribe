@@ -13,7 +13,8 @@ import TranscribeCore
 ///    rows with the identity of the model that declined (D15);
 /// 3. runs the first of this device's rows that is runnable, with a plan of the later runnable rows of this device,
 ///    stopping before the first row of another device that would be waited for (D16);
-/// 4. waits for an available row on another device until its hand-over deadline (D9, `.elsewhere`), for a row whose
+/// 4. waits for an available row on another device until its hand-over deadline (D9, `.elsewhere`; never for another
+///    device's Claude row while this device can run the same model, `ModelList.groupKey`), for a row whose
 ///    server app is being opened (D23), or, with a custom wait, for any row above that is not ready (D10);
 /// 5. otherwise ends with the earliest backoff of this device's rows, or `.noModel`.
 ///
@@ -163,6 +164,13 @@ public enum ModelChooser {
             return min(deadline, clamp(r.device.activeAt) + freshFor)
         }
 
+        /// Another device's row of a group (a Claude model, `ModelList.groupKey`) whose model this device can run now:
+        /// the model runs at Anthropic whichever device asks, so this device runs it itself rather than hand it over.
+        func ownTwin(_ r: ListedRow) -> Bool {
+            guard !isOwn(r), i.selfAuto, let g = ModelList.groupKey(r.ref.key) else { return false }
+            return rows.contains { isOwn($0) && $0.ref.key == g && runnable($0) }
+        }
+
         var earliestBackoff: Date?
         var wantsServer: RowRef?
         for (index, r) in rows.enumerated() where !passedOver(r) {
@@ -174,7 +182,7 @@ public enum ModelChooser {
                     for later in rows[(index + 1)...] where !passedOver(later) {
                         if isOwn(later) {
                             if runnable(later) { plan.append(later.ref) }
-                        } else if elsewhereUntil(later) != nil {
+                        } else if !ownTwin(later), elsewhereUntil(later) != nil {
                             break
                         }
                     }
@@ -193,7 +201,9 @@ public enum ModelChooser {
                 if waiting { return Result(choice: .waitForHigher(r.ref, until: waitEnd), wantsServer: wantsServer) }
                 continue
             }
-            // 5. A row on another device: waited for until its deadline, then passed over.
+            // 5. A row on another device: waited for until its deadline, then passed over. A group's row this device
+            // can run too is not waited for: this device's row of it comes next and runs.
+            if ownTwin(r) { continue }
             if let until = elsewhereUntil(r) {
                 return Result(choice: .elsewhere(r.ref, until: until), wantsServer: wantsServer)
             }

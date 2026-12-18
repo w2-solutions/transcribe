@@ -102,6 +102,43 @@ struct ModelListPresentationTests {
         #expect(p.providers[1].status == "Not added" && !p.providers[1].isProblem)
     }
 
+    /// A Claude model is one row "on all your devices" (Liam, 2026-12-18), however many devices list it, in the place
+    /// of its first row and with this device's status; its menus act on this device's row. A removed Claude model is
+    /// offered again from the Claude section, not as a removed row per device, and a model listed on any device is
+    /// not offered.
+    @Test func aClaudeModelIsOneRowForAllDevices() {
+        let opus = ClaudeModels.key("claude-opus-5-5")
+        let sonnet = ClaudeModels.key("claude-sonnet-5-5")
+        let order = [RowRef(device: Self.mac, key: .apple), RowRef(device: Self.phone, key: opus),
+                     RowRef(device: Self.mac, key: opus), RowRef(device: Self.phone, key: .apple)]
+        let copy = SharedChoices(list: .init(rev: 2, by: Self.mac, rows: order.map(\.string), waitMin: 0),
+                                 marks: [RowRef(device: Self.phone, key: sonnet).string: .init(rev: 2, by: Self.mac, gone: true)])
+        var i = Self.inputs([
+            Self.device(Self.mac, .mac, [Self.row(.apple), Self.row(opus, .unavailable)], choices: copy),
+            Self.device(Self.phone, .iPhone, [Self.row(.apple), Self.row(opus), Self.row(sonnet)]),
+        ])
+        i.ownReasons[opus] = .keyRejected
+        i.claudeKey = .rejected
+        i.claudeOffered = [HostedModelOption(model: "claude-opus-5-5"), HostedModelOption(model: "claude-sonnet-5-5")]
+        let p = ModelListPresentation.make(i)
+        #expect(p.rows.map(\.title) == ["1. Apple’s model", "2. Claude Opus 5.5", "3. Apple’s model"])
+        #expect(p.rows[1].subtitle == "on all your devices · \(SummaryCopy.claudeKeyRejectedShort)")
+        #expect(p.rows[1].ref == RowRef(device: Self.mac, key: opus) && p.rows[1].isThisDevice)
+        #expect(p.rows[1].members == [RowRef(device: Self.phone, key: opus), RowRef(device: Self.mac, key: opus)])
+        #expect(p.rows.map(\.canMoveDown) == [true, true, false])
+        #expect(p.order.contains("hosted|anthropic|claude-opus-5-5 on all your devices"))
+        #expect(p.removed.isEmpty, "\(p.removed)")
+        #expect(p.claude.map(\.id) == ["claude|claude-sonnet-5-5"])
+        #expect(p.providers.first { $0.kind == .anthropic }?.status.hasSuffix("1 model in your list") == true)
+
+        // With sync off only this device's row shows, named for this Mac.
+        let off = ModelListPresentation.make(Self.inputs([
+            Self.device(Self.mac, .mac, [Self.row(.apple), Self.row(opus)], choices: copy),
+            Self.device(Self.phone, .iPhone, [Self.row(.apple), Self.row(opus)]),
+        ], syncOn: false))
+        #expect(off.rows.map(\.subtitle) == ["on this Mac · Ready", "on this Mac · Ready"])
+    }
+
     /// The iPhone has no servers row; its Apple row says why when Apple's model can't run or isn't listed.
     @Test func theIPhonesProvidersSayWhyAppleIsMissing() {
         var i = Self.inputs([Self.device(Self.mac, .iPhone, [])], platform: .iPhone)

@@ -8,8 +8,12 @@ import TranscribeCore
 public struct ModelListPresentation: Sendable, Equatable {
     /// One row of the list card.
     public struct Row: Sendable, Equatable, Identifiable {
+        /// The row the menus act on: this device's row of a group when it has one, else the group's first.
         public var ref: RowRef
         public var id: String { ref.string }
+        /// The list's rows this row stands for: itself, or a Claude model's row on each device (`ModelList.groupKey`),
+        /// shown once "on all your devices". Every edit of `ref` acts on all of them.
+        public var members: [RowRef]
         /// 0-based place in the list (the accessibility ids use it).
         public var index: Int
         /// 1-based place in the list: the row's badge (the first one drawn strongest).
@@ -215,29 +219,40 @@ public struct ModelListPresentation: Sendable, Equatable {
             return nil
         }
 
+        // A Claude model's rows, one per device, are one place and one row "on all your devices", with this device's
+        // status when it has a row of it (`ModelList.groupKey`, Liam 2026-12-18).
+        let byRef = Dictionary(visible.map { ($0.ref, $0) }, uniquingKeysWith: { a, _ in a })
+        let places = ModelList.places(visible.map(\.ref))
         var rows: [Row] = []
-        for (n, row) in visible.enumerated() {
-            let device = label(row.ref.device)
-            let status = Self.status(of: row, device: device, now: i.now, ownReason: i.ownReasons[row.ref.key],
-                                     locale: i.locale)
+        for (n, members) in places.enumerated() {
+            let own = members.first { $0.device == i.selfID }
+            guard let row = byRef[own ?? members[0]] else { continue }
+            let grouped = ModelList.groupKey(row.ref.key) != nil && i.syncOn
+            let device = grouped ? SummaryCopy.allYourDevices : label(row.ref.device)
+            let status = Self.status(of: row, device: label(row.ref.device), now: i.now,
+                                     ownReason: i.ownReasons[row.ref.key], locale: i.locale)
             var openApp: ServerApp?, whenNeeded: ServerApp?
             if row.isThisDevice, case .local = row.ref.key, let k = kind(of: row.ref.key),
                i.installedApps.contains(k), let a = app(k) {
                 whenNeeded = a
                 if row.status == .notRunning, !i.runningApps.contains(k) { openApp = a }
             }
-            rows.append(Row(ref: row.ref, index: n, rank: n + 1, model: row.displayModel,
+            rows.append(Row(ref: row.ref, members: members, index: n, rank: n + 1, model: row.displayModel,
                             title: SummaryCopy.rowTitle(n + 1, model: row.displayModel),
                             device: device, status: status,
                             subtitle: SummaryCopy.rowSubtitle(device: device, status: status),
                             isThisDevice: row.isThisDevice,
                             canMoveToTop: i.canEdit && n > 0, canMoveUp: i.canEdit && n > 0,
-                            canMoveDown: i.canEdit && n < visible.count - 1, canRemove: i.canEdit,
+                            canMoveDown: i.canEdit && n < places.count - 1, canRemove: i.canEdit,
                             openApp: openApp, openWhenNeeded: whenNeeded))
         }
 
-        let removed: [AddOption] = i.list.hidden.map { ref in
-            .removed(ref, title: SummaryCopy.modelOnDevice(ModelList.displayModel(ref.key), device: label(ref.device)))
+        // A removed Claude model comes back from Add Model's Claude section, on every device (`addClaude`), not as one
+        // removed row per device; without a hosted source it stays here.
+        let removed: [AddOption] = i.list.hidden.compactMap { ref in
+            if i.claudeKey != nil, ModelList.groupKey(ref.key) != nil { return nil }
+            return .removed(ref, title: SummaryCopy.modelOnDevice(ModelList.displayModel(ref.key),
+                                                                  device: label(ref.device)))
         }
         let listed = Set(visible.map(\.ref))
         let hidden = Set(i.list.hidden)
@@ -261,8 +276,7 @@ public struct ModelListPresentation: Sendable, Equatable {
                 claude = [.claudeKey(title: SummaryCopy.claudeAddKey)]
             } else {
                 claude = i.claudeOffered.compactMap { option in
-                    let ref = RowRef(device: i.selfID, key: option.key)
-                    guard !listed.contains(ref), !hidden.contains(ref) else { return nil }
+                    guard !visible.contains(where: { $0.ref.key == option.key }) else { return nil }
                     return .claude(model: option.model, title: option.displayName)
                 }
             }
@@ -273,17 +287,19 @@ public struct ModelListPresentation: Sendable, Equatable {
             guard row.ref.key.isChoosable, row.status == .ready else { return false }
             return row.isThisDevice || ModelChooser.isAvailable(row, createdAt: i.now, now: i.now)
         }.map {
-            SummaryCopy.modelOnDevice($0.displayModel, device: label($0.ref.device))
+            let device = ModelList.groupKey($0.ref.key) != nil && i.syncOn ? SummaryCopy.allYourDevices
+                : label($0.ref.device)
+            return SummaryCopy.modelOnDevice($0.displayModel, device: device)
         } ?? SummaryCopy.noModelReady
 
         var made = ModelListPresentation(
             rows: rows, removed: removed, found: found, apps: apps, addServer: addServer, foundTitle: copy.foundHere,
             addNothing: nothing ? SummaryCopy.addedByThemselves : nil, canEdit: i.canEdit,
-            canReorder: i.canEdit && visible.count >= 2,
+            canReorder: i.canEdit && places.count >= 2,
             loadingNote: !i.canEdit && i.syncOn ? SummaryCopy.listLoading : nil,
             emptyText: visible.isEmpty ? copy.emptyList : nil,
             removedNote: i.list.hidden.isEmpty ? nil : SummaryCopy.removedNote,
-            listNote: copy.listNote(reorderable: visible.count >= 2),
+            listNote: copy.listNote(reorderable: places.count >= 2),
             syncOffNote: i.syncOn ? nil : copy.syncOffNote,
             serverNote: i.platform == .mac ? SummaryCopy.serverNote : nil,
             appleOnly: visible.isEmpty ? i.appleIneligible : visible.allSatisfy { $0.ref.key == .apple },

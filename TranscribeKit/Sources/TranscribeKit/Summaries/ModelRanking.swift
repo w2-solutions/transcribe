@@ -87,6 +87,33 @@ public final class ModelRanking {
         if editable != canEdit { editable = canEdit }
         if listsOtherDevices != state.syncOn { listsOtherDevices = state.syncOn }
         pinFirstWhenFound()
+        joinGroups()
+    }
+
+    /// Set while `joinGroups` writes, so the refreshes its edit makes don't start another.
+    @ObservationIgnored private var joining = false
+
+    /// A Claude model in the list is one row for all the user's devices (`ModelList.groupKey`), so a device that joins
+    /// later (signed in after Claude was added, or with sync turned on since) gets its own row of it, in the group's
+    /// place: the key syncs through the iCloud Keychain, so it can run it too. Only for a model the list holds on another
+    /// device that this device has no row of and never removed (a gone mark of its own is left alone), only where this
+    /// build has Claude, and only once the list can be edited (D3a). The user's pin (`pinFirstWhenFound`) is kept.
+    private func joinGroups() {
+        guard !joining, providers.hosted != nil, canEdit else { return }
+        let selfID = selfID
+        let own = Set(effective.rows.filter(\.isThisDevice).map(\.ref.key))
+        var keys: [ModelKey] = []
+        for row in effective.rows where !row.isThisDevice && row.explicit {
+            guard let g = ModelList.groupKey(row.ref.key), !own.contains(g), !keys.contains(g),
+                  effective.marks[RowRef(device: selfID, key: g).string]?.gone != true else { continue }
+            keys.append(g)
+        }
+        guard !keys.isEmpty else { return }
+        joining = true
+        defer { joining = false }
+        for key in keys {
+            guard apply(.add(RowRef(device: selfID, key: key))) == .saved else { return }
+        }
     }
 
     /// D21: the offered models (`mlx_lm.server`) this device's list holds, because the user added them, are rows of the
@@ -426,13 +453,16 @@ public final class ModelRanking {
     @discardableResult public func moveToTop(_ row: RowRef) -> EditResult { userEdit(.moveToTop(row)) }
     @discardableResult public func moveUp(_ row: RowRef) -> EditResult { userEdit(.moveUp(row)) }
     @discardableResult public func moveDown(_ row: RowRef) -> EditResult { userEdit(.moveDown(row)) }
-    /// The iPhone's drag in Edit (`.onMove`): the row to its new 0-based place among the visible rows, in one write.
+    /// The iPhone's drag in Edit (`.onMove`): the row to its new 0-based place among the visible places (a Claude
+    /// model's rows are one place, `ModelList.places`), in one write. Every move takes a group's rows together.
     @discardableResult public func move(_ row: RowRef, to place: Int) -> EditResult { userEdit(.move(row, to: place)) }
-    /// D6: the row is hidden on every device and never comes back by itself.
+    /// D6: the row is hidden on every device and never comes back by itself. A Claude model's row goes from every
+    /// device at once.
     @discardableResult public func remove(_ row: RowRef) -> EditResult { userEdit(.remove(row)) }
     /// Add Model: brings a removed (or offered) row back, at the bottom.
     @discardableResult public func add(_ row: RowRef) -> EditResult { userEdit(.add(row)) }
-    /// Add Model → Claude: the model as a row of every device the list counts, this one first, at the bottom
+    /// Add Model → Claude: the model as a row of every device the list counts, this one first, at the bottom, shown as
+    /// one row "on all your devices" (`ModelList.groupKey`; a device that joins later is added by `joinGroups`)
     /// (`claude-summaries.md`: the key syncs through the iCloud Keychain, so each device can run it). A device without
     /// the key yet shows its row as waiting for it. Stops at the first edit that is not saved.
     @discardableResult public func addClaude(model: String) -> EditResult {
