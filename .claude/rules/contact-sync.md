@@ -26,7 +26,7 @@ Built 2026-12-18 on the branch `claude/project-thread-u9raxw` (on top of 0.12.0)
 
 ## CloudKit
 
-- `VoiceProfile.contactKeys` (`LIST<ENCRYPTED STRING>`) is in `cloudkit/schema.ckdb`; added to Development with `import-dev` and deployed to Production on 2026-12-18 (the console's diff was that one field; `diff-production` after it: no differences).
+- `VoiceProfile.contactKeys` (`LIST<ENCRYPTED STRING>`) is in `cloudkit/schema.ckdb`. 2026-12-18 (Liam: "ship it. add icloud field"): `import-dev --yes` into Development (`diff-dev` before showed only this field), `pull-dev` left the file unchanged, `diff-production` showed only this field; deployed to Production by Claude in Chrome (the console's diff: "Modify 1 field on VoiceProfile", `contactKeys` encryptedStringListType, 0 indexes, 0 security roles; "Changes Deployed"); `diff-production` after it: no differences.
 
 ## Tests
 

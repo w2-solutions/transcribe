@@ -1,0 +1,5 @@
+Link a voice to a contact on the Mac. Open People, choose a person, then Edit → Link a Contact… to pick them from your Contacts. Their company, phone numbers and email addresses then show on their page, read from Contacts each time. Edit in Contacts opens the Contacts app at that person.
+
+Contact links now sync. Link someone once, on your iPhone or your Mac, and your other devices find the same person in their own Contacts. Only a scrambled fingerprint of the contact syncs, never their details.
+
+Update the iPhone app to 0.13.0 too.
