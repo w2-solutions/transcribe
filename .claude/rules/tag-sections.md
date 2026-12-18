@@ -48,8 +48,9 @@ request is in `manage-tags.md`.
   builds hash as before and a record without the field never clears it. Default merge per group.
 - Catch-up `"tags.v13"` refetches every `Folder` (descriptions). Recordings are not refetched: sections that reached a
   device while it ran a build before V13 come back when the recording next changes (a known gap, like V6's before its
-  backfill). The CloudKit fields are in `cloudkit/schema.ckdb`; they go to Development and Production through the steps
-  in `sync.md` before a V13 release.
+  backfill). The CloudKit fields are in `cloudkit/schema.ckdb`; added to Development and deployed to
+  Production on 2026-12-18 (Liam said yes; the console's diff: 1 field each on `Folder` and `Recording`, both
+  encryptedBytesType, 0 indexes, 0 security roles; "Changes Deployed"); `diff-production` after it: no differences.
 - Never shared: the share projection has no sections or descriptions.
 
 ## AI tag descriptions
@@ -103,6 +104,6 @@ request is in `manage-tags.md`.
 
 ## Not yet verified
 
-- The Mac UI tests are compiled only. No UI test for sections yet. The CloudKit fields are in no environment. Never run
+- The Mac UI tests are compiled only. No UI test for sections yet.  Never run
   with a real model: the section answer format and the description prompt are untested against Claude, Apple's model or a
   local server.
