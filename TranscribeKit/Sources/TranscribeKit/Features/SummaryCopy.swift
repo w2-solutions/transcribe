@@ -26,6 +26,13 @@ public struct SummaryCopy: Sendable, Equatable {
     public static let decisions = "Decisions"
     /// The heading over tasks no one owns, after the people's.
     public static let unassigned = "Unassigned"
+    #if os(macOS)
+    public static let collapseAll = "Collapse All"
+    public static let expandAll = "Expand All"
+    #else
+    public static let collapseAll = "Collapse all"
+    public static let expandAll = "Expand all"
+    #endif
     public static let actionItems = "Action items"
     /// After an action item's text, in secondary: " — Karan".
     public static func owner(_ name: String) -> String { " — \(name)" }

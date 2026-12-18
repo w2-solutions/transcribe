@@ -22,7 +22,7 @@ Liam reviewed the Summary section on 2026-12-11 and asked for four things: every
 ## Decisions as built
 
 - **Redesign of 2026-12-18** (Liam: "i get annoyed at expanding action items individually", "old and clunky"); it replaces what the lines below say about the same things:
-  - Everything inside an open summary is open: a key point's details show under it, and no topic or point has its own chevron. Only the section's heading opens and closes it all.
+  - Everything inside an open summary starts open. Each list, each person's or topic's tasks and each key point with details closes from its own heading (a chevron, and the count while closed), and "Collapse All" / "Expand All" beside the section's chevron does it at once (Liam, the same day: "open and close individual collapsed items at once, or all at once"). Collapse All closes the three lists, not what is inside them. Nothing is remembered.
   - Action items are grouped by who does them (`SummaryLists.actionBlocks`): the person's disc and name, then their tasks; tasks no one owns last under "Unassigned". A summary whose tasks have topics keeps them, each task led by its owner's name in their colour. Item ids keep their place in the whole list.
   - Mac: no grey card. The overview (15 pt) is plain text on the pane; Key points, Decisions and Action items are white cards, the action items beside the others from 680 wide (`SummaryLists.columnsWidth`). The provenance menu is at the right of the heading, and Show Less is gone (Show More shows while closed).
   - iPhone: its white card, Show more / Show less and footer stay.

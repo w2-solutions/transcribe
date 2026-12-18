@@ -258,6 +258,7 @@ struct SharedSummaryBody: View {
     let id: String
     var provenance: (line: String, spoken: String)?
     var provenanceID: String?
+    @State private var closed: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -269,7 +270,10 @@ struct SharedSummaryBody: View {
                     .accessibilityIdentifier(id)
                     .staticTextOnMac()
             }
-            SummaryLists(summary: summary)
+            SummaryLists(summary: summary, closed: $closed)
+            if SummaryLists.hasLists(summary) {
+                SummaryCollapseAll(summary: summary, closed: $closed)
+            }
             if let provenance {
                 SummaryProvenanceLabel(text: provenance.line, isMenu: false)
                     .accessibilityElement(children: .ignore)

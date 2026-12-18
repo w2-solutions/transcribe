@@ -37,6 +37,9 @@ struct SummarySection: View {
     @State private var wholeHeight: CGFloat?
     @State private var cutHeight: CGFloat?
 
+    /// The cards and groups the user closed inside the open summary (`SummaryLists`). Not remembered.
+    @State private var closed: Set<String> = []
+
     private let copy = SummaryCopy()
 
     var body: some View {
@@ -102,6 +105,9 @@ struct SummarySection: View {
                 // What made it, and "Summarise again with", at the top rather than in a footer.
                 if model.summary != nil { provenance(model, menu: menu) }
                 #endif
+                if let summary = model.summary, let layout, layout.isExpanded, SummaryLists.hasLists(summary) {
+                    SummaryCollapseAll(summary: summary, closed: $closed)
+                }
                 if let layout, layout.expandable {
                     headerChevron(expanded: layout.isExpanded, hint: model.hiddenPartsSpoken)
                 }
@@ -175,7 +181,7 @@ struct SummarySection: View {
                          tapExpands: layout.limited && layout.expandable)
         }
         if layout.whole {
-            SummaryLists(summary: summary, ids: .transcript, ownerSlots: ownerSlots)
+            SummaryLists(summary: summary, ids: .transcript, ownerSlots: ownerSlots, closed: $closed)
         }
         #if os(macOS)
         // Open, the heading's chevron closes it; a second control at the end only added clutter (2026-12-18).
@@ -661,8 +667,9 @@ struct SummaryPillButton: View {
 }
 
 /// A summary's labelled lists, as both transcripts draw them: Key points (each with its details under it), Decisions
-/// and Action items, each only when it has an item. **Everything is open** (2026-12-18, Liam: "i get annoyed at
-/// expanding action items individually"); the section's own heading opens and closes the lot.
+/// and Action items, each only when it has an item. **Everything starts open** (2026-12-18, Liam: "i get annoyed at
+/// expanding action items individually"). Each list, each person's or topic's tasks and each key point with details
+/// closes and opens from its own heading, and `SummaryCollapseAll` does every list at once.
 ///
 /// Action items are grouped by who does them: a person's disc and name, then their tasks, with tasks no one owns last
 /// under "Unassigned". A summary that grouped its tasks by topic keeps its topics, each task led by its owner's name.
@@ -690,6 +697,9 @@ struct SummaryLists: View {
     var ids: IDs = .none
     /// An owner's colour slot by folded name (`SummaryOwnerColours.table`); an owner not in it is drawn neutral.
     var ownerSlots: [String: Int] = [:]
+    /// What is closed: "points", "decisions", "actions", "p<i>" (key point i's details), "a<b>" (action block b).
+    @Binding var closed: Set<String>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var width: CGFloat = 0
 
     var body: some View {
@@ -731,6 +741,14 @@ struct SummaryLists: View {
 
     // MARK: What shows
 
+    /// The lists that have an item, by their keys in `closed`.
+    static func listKeys(_ summary: RecordingSummary) -> [String] {
+        (shownGroups(summary).isEmpty ? [] : ["points"]) + (shown(summary.decisions).isEmpty ? [] : ["decisions"])
+            + (actionBlocks(summary).isEmpty ? [] : ["actions"])
+    }
+
+    static func hasLists(_ summary: RecordingSummary) -> Bool { !listKeys(summary).isEmpty }
+
     static func shown(_ items: [String]) -> [String] {
         items.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
@@ -746,7 +764,21 @@ struct SummaryLists: View {
     /// Tasks under one heading. `index` is a task's place in the whole list, so its id is the same however it is
     /// grouped.
     struct ActionBlock {
-        enum Heading: Equatable { case none, topic(String, Int), person(String), unassigned }
+        enum Heading: Equatable {
+            case none, topic(String, Int), person(String), unassigned
+
+            var title: String? {
+                switch self {
+                case .none: nil
+                case .topic(let title, _): title
+                case .person(let name): name
+                case .unassigned: SummaryCopy.unassigned
+                }
+            }
+
+            /// The topic's place among the summary's groups, for its id.
+            var topic: Int? { if case .topic(_, let g) = self { g } else { nil } }
+        }
         var heading: Heading
         var tasks: [(index: Int, item: RecordingSummary.ActionItem)]
     }
@@ -797,15 +829,21 @@ struct SummaryLists: View {
     @ViewBuilder
     private func pointsGroup(_ points: [RecordingSummary.KeyPointGroup]) -> some View {
         if !points.isEmpty {
-            group(SummaryCopy.keyPoints) {
+            group(SummaryCopy.keyPoints, key: "points", count: points.count) {
                 ForEach(Array(points.enumerated()), id: \.offset) { i, point in
                     VStack(alignment: .leading, spacing: 5) {
-                        row(Text(point.point).fontWeight(point.details.isEmpty ? .regular : .medium))
-                            .accessibilityElement(children: .combine)
-                            // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
-                            .accessibilityLabel(Text(point.point))
-                            .optionalAccessibilityIdentifier(ids.point(i))
-                        ForEach(Array(point.details.enumerated()), id: \.offset) { j, detail in
+                        if point.details.isEmpty {
+                            row(Text(point.point))
+                                .accessibilityElement(children: .combine)
+                                // Said outright: on the Mac a combined row of selectable text had an empty label (F2).
+                                .accessibilityLabel(Text(point.point))
+                                .optionalAccessibilityIdentifier(ids.point(i))
+                        } else {
+                            toggle("p\(i)", label: point.point, id: ids.point(i)) {
+                                row(Text(point.point).fontWeight(.medium), selectable: false)
+                            }
+                        }
+                        ForEach(Array((isOpen("p\(i)") ? point.details : []).enumerated()), id: \.offset) { j, detail in
                             Text(detail)
                                 .font(SummaryStyle.detail)
                                 .lineSpacing(2)
@@ -826,7 +864,7 @@ struct SummaryLists: View {
     @ViewBuilder
     private func decisionsGroup(_ decisions: [String]) -> some View {
         if !decisions.isEmpty {
-            group(SummaryCopy.decisions) {
+            group(SummaryCopy.decisions, key: "decisions", count: decisions.count) {
                 ForEach(Array(decisions.enumerated()), id: \.offset) { i, decision in
                     row(Text(decision))
                         .accessibilityElement(children: .combine)
@@ -840,11 +878,16 @@ struct SummaryLists: View {
     @ViewBuilder
     private func actionsGroup(_ blocks: [ActionBlock]) -> some View {
         if !blocks.isEmpty {
-            group(SummaryCopy.actionItems, spacing: 14) {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            group(SummaryCopy.actionItems, key: "actions", count: blocks.reduce(0) { $0 + $1.tasks.count }, spacing: 14) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { b, block in
                     VStack(alignment: .leading, spacing: 7) {
-                        blockHeading(block.heading)
-                        ForEach(block.tasks, id: \.index) { task in
+                        if let title = block.heading.title {
+                            toggle("a\(b)", label: title, id: block.heading.topic.flatMap { ids.actionTopic($0) },
+                                   count: block.tasks.count) {
+                                blockHeading(block.heading)
+                            }
+                        }
+                        ForEach(isOpen("a\(b)") ? block.tasks : [], id: \.index) { task in
                             row(taskText(task.item, under: block.heading))
                                 .padding(.leading, isPerson(block.heading) ? 26 : 0)
                                 .accessibilityElement(children: .combine)
@@ -872,9 +915,8 @@ struct SummaryLists: View {
                     .accessibilityHidden(true)
                 headingText(name)
             }
-        case .topic(let title, let g):
+        case .topic(let title, _):
             headingText(title)
-                .optionalAccessibilityIdentifier(ids.actionTopic(g))
         case .unassigned:
             headingText(SummaryCopy.unassigned)
         }
@@ -884,8 +926,46 @@ struct SummaryLists: View {
         Text(text)
             .font(SummaryStyle.body.weight(.semibold))
             .foregroundStyle(DS.Colour.ink)
+            .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityAddTraits(.isHeader)
+    }
+
+    // MARK: Opening and closing
+
+    private func isOpen(_ key: String) -> Bool { !closed.contains(key) }
+
+    /// A heading that opens and closes what is under it: the whole line, with a small chevron at its end and, while
+    /// closed, how many items it hides.
+    private func toggle<Label: View>(_ key: String, label: String, id: String?, count: Int? = nil,
+                                     @ViewBuilder _ content: () -> Label) -> some View {
+        let open = isOpen(key)
+        return Button {
+            withAnimation(reduceMotion ? nil : .snappy) {
+                if open { closed.insert(key) } else { closed.remove(key) }
+            }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                content()
+                if !open, let count {
+                    Text("\(count)")
+                        .font(DS.Typo.caption.monospacedDigit())
+                        .foregroundStyle(DS.Colour.secondary)
+                }
+                Image(systemName: "chevron.down")
+                    .font(DS.Typo.caption.weight(.semibold))
+                    .foregroundStyle(DS.Colour.tertiary)
+                    .rotationEffect(.degrees(open ? 0 : -90))
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .phoneHitHeight(drawn: 22)
+        }
+        .buttonStyle(.plain)
+        // No `accessibilityElement(children: .ignore)`: it dropped the button's own press for VoiceOver.
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(open ? SummaryCopy.expanded : SummaryCopy.collapsed)
+        .accessibilityAddTraits(.isHeader)
+        .optionalAccessibilityIdentifier(id)
     }
 
     /// Under a topic a task starts with its owner's name in their colour ("Karan  Chase the surveyor"), unless the
@@ -903,14 +983,17 @@ struct SummaryLists: View {
 
     /// A list under its heading: on a white card on the Mac, in the section's own card on the iPhone.
     @ViewBuilder
-    private func group<Rows: View>(_ title: String, spacing: CGFloat = 8,
+    private func group<Rows: View>(_ title: String, key: String, count: Int, spacing: CGFloat = 8,
                                    @ViewBuilder rows: () -> Rows) -> some View {
         let content = VStack(alignment: .leading, spacing: 10) {
-            Text(title)
-                .font(SummaryStyle.heading)
-                .foregroundStyle(DS.Colour.secondary)
-                .accessibilityAddTraits(.isHeader)
-            VStack(alignment: .leading, spacing: spacing) { rows() }
+            toggle(key, label: title, id: nil, count: count) {
+                Text(title)
+                    .font(SummaryStyle.heading)
+                    .foregroundStyle(DS.Colour.secondary)
+            }
+            if isOpen(key) {
+                VStack(alignment: .leading, spacing: spacing) { rows() }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         if Self.drawsCards {
@@ -923,8 +1006,9 @@ struct SummaryLists: View {
     }
 
     /// A small dot in a fixed column, then the text, which wraps under itself.
-    private func row(_ text: Text) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+    @ViewBuilder
+    private func row(_ text: Text, selectable: Bool = true) -> some View {
+        let line = HStack(alignment: .firstTextBaseline, spacing: 8) {
             Circle()
                 .fill(DS.Colour.tertiary)
                 .frame(width: 5, height: 5)
@@ -934,10 +1018,34 @@ struct SummaryLists: View {
                 .font(SummaryStyle.body)
                 .lineSpacing(3)
                 .foregroundStyle(DS.Colour.ink)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .textSelection(.enabled)
+                .frame(maxWidth: selectable ? .infinity : nil, alignment: .leading)
         }
+        if selectable { line.textSelection(.enabled) } else { line }
+    }
+}
+
+/// "Collapse All" while every list and group is open, else "Expand All". Collapsing closes the lists, so opening one
+/// again shows all of it; expanding opens everything.
+struct SummaryCollapseAll: View {
+    let summary: RecordingSummary
+    @Binding var closed: Set<String>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(closed.isEmpty ? SummaryCopy.collapseAll : SummaryCopy.expandAll) {
+            withAnimation(reduceMotion ? nil : .snappy) {
+                closed = closed.isEmpty ? Set(SummaryLists.listKeys(summary)) : []
+            }
+        }
+        .buttonStyle(.plain)
+        .font(DS.Typo.meta)
+        .foregroundStyle(DS.Colour.accentText)
+        .padding(.horizontal, 4)
+        .phoneHitHeight(drawn: 20)
+        .fixedSize()
+        .accessibilityIdentifier(AX.Transcript.Summary.collapseAll)
     }
 }
 

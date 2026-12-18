@@ -168,6 +168,7 @@ enum AX {
             static func model(_ i: Int) -> String { "transcript.summary.model.\(i)" }
             /// "Check important details in the transcript." (with the summary shown whole).
             static let checkDetails = "transcript.summary.checkDetails"
+            static let collapseAll = "transcript.summary.collapseAll"
             static let partial = "transcript.summary.partial"
             static func point(_ i: Int) -> String { "transcript.summary.point.\(i)" }
             /// Detail `j` under key point `i` (shown once the point is opened).
