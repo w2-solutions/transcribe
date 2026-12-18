@@ -6,16 +6,16 @@ import TranscribeDesign
 import TranscribeKit
 import UniformTypeIdentifiers
 
-/// The Mac home's left column (board A2-Mac; `home-timeline.md` "Mac home as built"), 384 wide: the space switcher
-/// with the ⋯ menu, the Now card, the timeline, and at the bottom over a fade the record control and the privacy
+/// The Mac home's left column (board A2-Mac; `home-timeline.md` "Mac home as built"), 384 wide, beside
+/// the spaces (`MacSpacesSidebar`): the Now card, the timeline, and at the bottom over a fade the record control and the privacy
 /// footer.
 ///
 /// The timeline is the user's recordings and, under All, the copies shared with them (read where they are in
 /// `Sharing.store`, never copied), narrowed by the header's search and the switcher's space (`MacHomeModel`), under
 /// relative date headings (`TimelineDateSections`). A click on a row selects it and the pane on the right shows it. It
 /// keeps the old list's keys: ↑ and ↓ move the selection (a recording still being captured is passed over), ⌫ asks to
-/// delete it, and audio files dropped on the column are imported. A row dropped on a space's name in the switcher is
-/// filed in that space by hand.
+/// delete it, and audio files dropped on the column are imported. A row dropped on a space in the sidebar is
+/// filed there by hand (`MacSpacesSidebar`).
 ///
 /// What it draws is made only when something it is made from changes (`ContentKey`: a library save, the day, the
 /// search and the space, the shared copies), not on every draw (smooth scrolling, 2026-12-17; `home-scroll.md`).
@@ -48,7 +48,6 @@ struct MacTimelineColumn: View {
     var body: some View {
         let content = timeline()
         VStack(spacing: 0) {
-            switcherRow
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
@@ -140,36 +139,6 @@ struct MacTimelineColumn: View {
             home.query.add(.library(.tag(id)))
             home.show(.recordings)
         }
-    }
-
-    // MARK: The switcher row
-
-    /// The switcher, with the space options (Edit, "+", the chosen space's menu). The ⋯ menu beside it went on
-    /// 2026-12-18 (Liam): Import Audio… and Always-On are in the record control's menu, and Import in File (⌘O).
-    private var switcherRow: some View {
-        let known = Set(folders.lazy.filter { $0.isSpace }.map(\.id))
-        return HStack(spacing: 8) {
-            SpaceSwitcherView(showsNewButton: true, onNew: { home.newSpaceRequested = true },
-                              onEdit: { home.manageSpacesRequested = true },
-                              hasRecordingInNoSpace: Spaces.anyInNoSpace(recordings.lazy.map(\.spaceID), known: known),
-                              itemDrop: SpaceSwitcher.ItemDrop(for: RecordingDragItem.self) { space, dropped in
-                                  file(dropped.map(\.id), into: space.id)
-                              })
-            Spacer(minLength: 0)
-        }
-        .padding(.leading, 16)
-        .padding(.trailing, 12)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
-    }
-
-    /// Rows dropped on a space's name in the switcher are filed there by hand (`setSpace(_:for:byHand: true)`, as Move
-    /// to Space ▸), each once; ids no longer in the library are passed over.
-    private func file(_ ids: [UUID], into spaceID: UUID) -> Bool {
-        let known = Set(recordings.map(\.id))
-        let filed = MacHomeModel.dropped(ids, known: known)
-        for id in filed { actions.move(id, to: spaceID, env: env) }
-        return !filed.isEmpty
     }
 
     // MARK: Building the timeline

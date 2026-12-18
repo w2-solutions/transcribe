@@ -29,6 +29,13 @@ struct SpaceSwitcherView: View {
     private let onEdit: (() -> Void)?
     private let hasRecordingInNoSpace: Bool
     private let itemDrop: SpaceSwitcher.ItemDrop?
+    private let sidebarCounts: SidebarCounts?
+
+    /// The recordings in each space and in none, for the Mac's sidebar; empty shows no numbers.
+    struct SidebarCounts {
+        var bySpace: [UUID: Int] = [:]
+        var none: Int?
+    }
 
     /// - Parameters:
     ///   - showsNewButton: Recordings' row: "+", Edit, and "No space" when `hasRecordingInNoSpace`.
@@ -36,13 +43,16 @@ struct SpaceSwitcherView: View {
     ///   - onEdit: what Edit does; nil (the default) pushes Manage Spaces (`Route.manageSpaces`).
     ///   - hasRecordingInNoSpace: some recording is in no space (`Spaces.anyInNoSpace`), so "No space" shows.
     ///   - itemDrop: what a space's name accepts when dropped on (the Mac home: a recording row, filed there by hand).
+    ///   - sidebarCounts: draws the Mac's list down the side (`SpaceSidebar`) instead of the row; nil for the row.
     init(showsNewButton: Bool = false, onNew: (() -> Void)? = nil, onEdit: (() -> Void)? = nil,
-         hasRecordingInNoSpace: Bool = false, itemDrop: SpaceSwitcher.ItemDrop? = nil) {
+         hasRecordingInNoSpace: Bool = false, itemDrop: SpaceSwitcher.ItemDrop? = nil,
+         sidebarCounts: SidebarCounts? = nil) {
         self.showsNewButton = showsNewButton
         self.onNew = onNew
         self.onEdit = onEdit
         self.hasRecordingInNoSpace = hasRecordingInNoSpace
         self.itemDrop = itemDrop
+        self.sidebarCounts = sidebarCounts
     }
 
     var body: some View {
@@ -103,7 +113,20 @@ struct SpaceSwitcherView: View {
         if showsNewButton, !spaces.isEmpty {
             edit = SpaceSwitcher.Edit(id: AX.Spaces.switcherEdit, action: { self.edit() })
         }
-        return SpaceSwitcher(items: spaces.map { SpaceSwitcher.Item(id: $0.id, name: $0.name) },
+        #if os(macOS)
+        if let counts = sidebarCounts {
+            return AnyView(
+                SpaceSidebar(items: spaces.map { SpaceSwitcher.Item(id: $0.id, name: $0.name) },
+                             selection: selection.spaceID, counts: counts.bySpace,
+                             onSelect: { env.settings.selectedSpaceID = $0 }, onNew: { newSpace() },
+                             allID: AX.Spaces.switcherAll, itemID: { AX.Spaces.switcherItem(AX.slug($0.name)) },
+                             newID: AX.Spaces.switcherNew, itemMenu: { menu(for: $0, spaces: spaces) },
+                             itemDrop: itemDrop, noSpace: noSpace, noSpaceCount: counts.none, edit: edit)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier(AX.Spaces.switcher))
+        }
+        #endif
+        return AnyView(SpaceSwitcher(items: spaces.map { SpaceSwitcher.Item(id: $0.id, name: $0.name) },
                              // People and Search read No space as All.
                              selection: selection.spaceID,
                              showsNewButton: showsNewButton,
@@ -118,7 +141,7 @@ struct SpaceSwitcherView: View {
                              noSpace: noSpace,
                              edit: edit)
             .accessibilityElement(children: .contain)
-            .accessibilityIdentifier(AX.Spaces.switcher)
+            .accessibilityIdentifier(AX.Spaces.switcher))
     }
 
     /// The chosen space's chevron, or touch and hold or right-click any space: Space Settings…, Rename…, Manage Spaces…, Delete Space….

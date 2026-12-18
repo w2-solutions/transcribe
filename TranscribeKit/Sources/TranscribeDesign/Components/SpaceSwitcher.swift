@@ -349,7 +349,7 @@ private struct SpaceMenu: ViewModifier {
 }
 
 /// A space's actions, the same in its chevron menu and its context menu.
-private struct SpaceMenuItems: View {
+struct SpaceMenuItems: View {
     let entries: [SpaceSwitcher.MenuItem]
 
     var body: some View {

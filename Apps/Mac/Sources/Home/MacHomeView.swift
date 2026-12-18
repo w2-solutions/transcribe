@@ -4,8 +4,8 @@ import TranscribeDesign
 import TranscribeKit
 
 /// The Mac's new home (redesign of 2026-12-16; board A2-Mac; `home-timeline.md` "Mac home as built"): one header row
-/// (Recordings | People, the search with its four menus, Settings), then for Recordings the timeline column (the
-/// switcher, the Now card, the timeline, the record control and the privacy footer) beside the transcript pane, and for
+/// (Recordings | People, the search with its four menus, Settings), then the spaces down the left
+/// (`MacSpacesSidebar`), and beside them for Recordings the timeline column (the Now card, the timeline, the record control and the privacy footer) beside the transcript pane, and for
 /// People `MacPeopleView`. The main window's only content since the swap (2026-12-16, tranche 3.1, which removed the
 /// three columns); the window's sheets, alerts, importer and toasts stay `MacRootView`'s, and the menus are
 /// `MacCommands` plus `MacHomeCommands`.
@@ -20,22 +20,26 @@ struct MacHomeView: View {
         @Bindable var home = home
         VStack(spacing: 0) {
             MacHomeHeader()
-            Group {
-                switch home.pane {
-                case .recordings:
-                    HStack(spacing: 0) {
-                        MacTimelineColumn()
-                            .frame(width: MacHomeMetrics.columnWidth)
-                        MacHomeDetail()
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                MacSpacesSidebar()
+                    .frame(width: MacHomeMetrics.spacesWidth)
+                Group {
+                    switch home.pane {
+                    case .recordings:
+                        HStack(spacing: 0) {
+                            MacTimelineColumn()
+                                .frame(width: MacHomeMetrics.columnWidth)
+                            MacHomeDetail()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    case .people:
+                        // The header's "Search People" words, and the same record control and footer as Recordings at the
+                        // foot of the list (board P-Mac-People).
+                        MacPeopleView(searchText: home.peopleSearchText) {
+                            MacHomeRecordArea(drawsFade: false)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                case .people:
-                    // The header's "Search People" words, and the same record control and footer as Recordings at the
-                    // foot of the list (board P-Mac-People).
-                    MacPeopleView(searchText: home.peopleSearchText) {
-                        MacHomeRecordArea(drawsFade: false)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -71,6 +75,8 @@ struct MacHomeView: View {
 
 /// The Mac home's fixed sizes (board A2-Mac).
 enum MacHomeMetrics {
+    /// The spaces, left of the timeline or of People.
+    static let spacesWidth: CGFloat = 172
     /// The timeline column.
     static let columnWidth: CGFloat = 384
     /// The header row's height and the search field's.
