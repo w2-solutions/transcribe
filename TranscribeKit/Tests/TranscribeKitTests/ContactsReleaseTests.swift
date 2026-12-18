@@ -3,18 +3,19 @@ import Testing
 @testable import TranscribeKit
 
 /// What ships when (`ContactsRelease`, `contact-sharing.md` "What ships when"; decided 2026-12-17): Contacts on a
-/// person is on in every iPhone build, Release included; contact invites are on in iPhone Release builds too (Liam,
-/// 2026-12-17: release 2 ships whole) and never on the Mac. The source checks pin that the apps read the two switches
+/// person is on in every build, Release included, on the iPhone and, from V12, the Mac (`contact-sync.md`, Liam
+/// 2026-12-18); contact invites are on in iPhone Release builds too (Liam, 2026-12-17: release 2 ships whole) and never
+/// on the Mac. The source checks pin that the apps read the two switches
 /// where they should (`InviteLinkTests.bothSignedAppsClaimTheInviteDomain` pins the universal link).
 @Suite("ContactsRelease")
 struct ContactsReleaseTests {
     private static let invitesOn = [ContactsRelease.envInvites: "1"]
     private static let fakeBook = ["TRANSCRIBE_CONTACTS": "canvas"]
 
-    @Test func contactsOnAPersonAreOnTheIPhoneOnly() {
+    @Test func contactsOnAPersonAreOnEveryPlatform() {
         #expect(ContactsRelease.contactsOnPerson(platform: .iPhone))
         #expect(ContactsRelease.contactsOnPerson(platform: .iPad))
-        #expect(!ContactsRelease.contactsOnPerson(platform: .mac), "decision 6: the Mac has no Contacts")
+        #expect(ContactsRelease.contactsOnPerson(platform: .mac), "V12: the Mac links voices to contacts too")
     }
 
     @Test func invitesAreOnInEveryIPhoneReleaseBuild() {
@@ -100,15 +101,28 @@ struct ContactsReleaseTests {
         #expect(!settings.contains("InviteLink.url(forShare: url) ?? url"))
     }
 
-    /// The iPhone asks for Contacts in every configuration and says it helps invite people (release 2 ships whole), and
-    /// the Mac never asks.
-    @Test func theContactsUsageStringIsTheIPhonesAndMentionsInvites() throws {
+    /// Both apps ask for Contacts in every configuration, and both say that only a fingerprint syncs (V12); the iPhone's
+    /// says it helps invite people (release 2 ships whole), the Mac's does not (no invites on the Mac).
+    @Test func theContactsUsageStringsSayWhatSyncsAndOnlyTheIPhoneMentionsInvites() throws {
         let yml = try BackgroundInferenceConfigTests.projectYML()
         let lines = yml.split(separator: "\n").filter { $0.contains("NSContactsUsageDescription:") }
-        #expect(lines.count == 1, "the iPhone target's info properties only, which cover every configuration")
-        let line = try #require(lines.first)
-        #expect(line.contains("contacts you link to voices"))
-        #expect(line.contains("never synced"))
-        #expect(line.contains("helps you invite people to recordings you share"), "invites ship with release 2")
+        #expect(lines.count == 2, "the iPhone's and the Mac's info properties, which cover every configuration")
+        for line in lines {
+            #expect(line.contains("contacts you link to voices"))
+            #expect(line.contains("never stored"))
+            #expect(line.contains("Only a scrambled fingerprint of each linked contact syncs"))
+            #expect(!line.contains("never synced"), "V12: the fingerprint syncs")
+        }
+        let iPhone = try #require(lines.first), mac = try #require(lines.last)
+        #expect(iPhone.contains("helps you invite people to recordings you share"), "invites ship with release 2")
+        #expect(!mac.contains("invite"), "the Mac has no invites")
+    }
+
+    /// The Mac reads Contacts through the sandbox's address book entitlement, in the signed and the local builds alike.
+    @Test func bothMacEntitlementsHaveTheAddressBook() throws {
+        for file in ["Apps/Mac/TranscribeMac.entitlements", "Apps/Mac/TranscribeMac.local.entitlements"] {
+            let plist = try BackgroundInferenceConfigTests.entitlements(file)
+            #expect(plist["com.apple.security.personal-information.addressbook"] as? Bool == true, "\(file)")
+        }
     }
 }

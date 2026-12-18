@@ -94,6 +94,7 @@ final class RemoteApplier {
         case .recording: return g == G.space
         case .speaker: return g == G.discard
         case .sharePerson: return g == G.voice
+        case .profile: return g == G.contact   // V12
         default: return false
         }
     }

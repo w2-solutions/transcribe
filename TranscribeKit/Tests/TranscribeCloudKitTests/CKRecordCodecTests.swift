@@ -161,6 +161,10 @@ struct CKRecordCodecTests {
             if record.id.type == .recording || record.id.type == .profile, expected["tagIDs"] == .null {
                 expected["tagIDs"] = .strings([])
             }
+            // The same for a voice's contact fingerprints never written here (V12 `contactKeys` nil).
+            if record.id.type == .profile, expected["contactKeys"] == .null {
+                expected["contactKeys"] = .strings([])
+            }
             #expect(back.fields == expected, "\(record.id.recordName)")
             #expect(SyncSchema.hashes(back) == SyncSchema.hashes(record))
             #expect(back.systemFields != nil)
@@ -367,7 +371,7 @@ struct CKRecordCodecTests {
     @Test func aVoicesTagIDsRoundTripAndANullIsNeverSentAsAClear() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         #expect(CKRecordCodec.kinds(.profile)["tagIDs"] == .strings)
-        #expect(SyncSchema.addedFields(.profile) == ["tagIDs"])
+        #expect(SyncSchema.addedFields(.profile) == ["tagIDs", "contactKeys"])
         let id = SyncRecordID(type: .profile, entityID: UUID())
         let tags = [UUID(), UUID()].map(\.uuidString).sorted()
         let saved = try codec.encode(SyncRecord(id: id, fields: ["name": .string("Karan"), "tagIDs": .strings(tags),

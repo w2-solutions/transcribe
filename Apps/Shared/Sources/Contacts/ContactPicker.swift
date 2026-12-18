@@ -6,6 +6,8 @@ import TranscribeKit
 import Contacts
 import ContactsUI
 import UIKit
+#else
+import AppKit
 #endif
 
 // Picking a contact (release 2, tranche 4.1; `contact-sharing.md` "Release 2: Contacts", board SH-iPhone-Contacts). One
@@ -17,9 +19,10 @@ import UIKit
 //   Contacts…" (Apple's contact access picker), or Apple's contact access picker straight away when none match;
 // - full access: Apple's contact picker (one contact);
 // - denied: "Contacts access is off. You can turn it on in Settings." with Open Settings;
-// - the fake (`FakeContacts`, UI tests): always Transcribe's own list, its search prefilled.
-//
-// iPhone only: `AppEnvironment.contacts` is nil on the Mac, where every pick does nothing.
+// - the fake (`FakeContacts`, UI tests): always Transcribe's own list, its search prefilled;
+// - the Mac (V12, `contact-sync.md`): no limited access and no system picker (`SystemContacts.usesSystemPicker` is
+//   false there), so never asked → macOS asks; allowed → Transcribe's own list as a sheet; denied → the alert, whose
+//   Open Settings goes to Privacy & Security → Contacts.
 
 /// A request to pick one contact, its search prefilled with `query` (a speaker's name from Invite…, else "").
 struct ContactPickRequest: Identifiable, Equatable {
@@ -86,7 +89,7 @@ private struct ContactPickerModifier: ViewModifier {
                                  onCancel: { list = nil })
             }
             .alert(ContactCopy.deniedTitle, isPresented: $deniedShown) {
-                Button(ContactCopy.openSettings) { openURL(Platform.micSettingsURL) }
+                Button(ContactCopy.openSettings) { openURL(Platform.contactsSettingsURL) }
                     .accessibilityIdentifier(AX.Contacts.deniedOpenSettings)
                 Button(ContactCopy.notNow, role: .cancel) {}
                     .accessibilityIdentifier(AX.Contacts.deniedNotNow)
@@ -226,6 +229,9 @@ private struct ContactListSheet: View {
             }
             .accessibilityIdentifier(AX.Contacts.picker)
         }
+        #if os(macOS)
+        .frame(minWidth: 420, idealWidth: 460, minHeight: 460, idealHeight: 540)
+        #endif
         .presentationDetents([.medium, .large])
     }
 
@@ -296,6 +302,9 @@ private struct ContactListSheet: View {
         })
         top.present(nav, animated: true)
     }
+
+    /// Whether "Edit in Contacts…" can open the contact: real Contacts only.
+    static func canShow(_ access: (any ContactsAccess)?) -> Bool { access is SystemContacts }
 }
 
 /// `CNContactPickerDelegate` for `ContactPresenter.pick`. The picker calls it on the main thread.
@@ -324,5 +333,19 @@ extension SystemContacts {
         try? store.unifiedContact(withIdentifier: identifier,
                                   keysToFetch: [CNContactViewController.descriptorForRequiredKeys()])
     }
+}
+#else
+/// The Mac (V12, `contact-sync.md`): "Edit in Contacts…" opens the Contacts app at the linked person, through its
+/// `addressbook://` link (not yet checked by hand on macOS 27). The person page reads the contact again when Contacts
+/// says it changed.
+@MainActor enum ContactPresenter {
+    static func show(identifier: String, contacts: SystemContacts) {
+        guard contacts.contact(identifier: identifier) != nil,
+              let url = URL(string: "addressbook://\(identifier)") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Whether "Edit in Contacts…" can open the contact: real Contacts only.
+    static func canShow(_ access: (any ContactsAccess)?) -> Bool { access is SystemContacts }
 }
 #endif

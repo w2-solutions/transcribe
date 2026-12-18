@@ -337,6 +337,7 @@ DEFINE SCHEMA
         "___recordID"     REFERENCE,
         autoLabel         ENCRYPTED INT64,
         colourSlot        ENCRYPTED INT64,
+        contactKeys       LIST<ENCRYPTED STRING>,
         createdAt         ENCRYPTED INT64,
         embeddingModelKey ENCRYPTED STRING,
         isMe              ENCRYPTED INT64,

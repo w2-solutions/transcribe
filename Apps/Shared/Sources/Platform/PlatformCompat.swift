@@ -175,6 +175,16 @@ enum Platform {
         #endif
     }
 
+    /// Where Contacts access is changed: the app's page in Settings on iOS, Privacy & Security → Contacts on the Mac
+    /// (V12, `contact-sync.md`; the Mac pane is not yet checked by hand on macOS 27).
+    static var contactsSettingsURL: URL {
+        #if os(iOS)
+        URL(string: UIApplication.openSettingsURLString)!
+        #else
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Contacts")!
+        #endif
+    }
+
     /// Mac only: where "Screen & System Audio Recording" is allowed (the Mac audio silent note's button). Not yet
     /// checked by hand on macOS 27: if it opens the wrong pane, Privacy & Security is one level up.
     static var macAudioSettingsURL: URL {
