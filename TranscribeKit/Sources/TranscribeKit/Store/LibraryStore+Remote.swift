@@ -220,6 +220,13 @@ extension LibraryStore {
             let ids = Self.sortedIDs(list.compactMap(UUID.init(uuidString:)))
             if p.tagIDs != ids { p.tagIDs = ids }
             noteMissingTags(of: p, unresolved: &unresolved)
+        case (.profile(let p), G.contact):
+            // V12 (`contact-sync.md`). Missing is unknown, never a clear (a record an older build created has none);
+            // the marker reads as an unlink (`[]`). The local link (`contactIdentifier`) is not touched here: the
+            // app's `ContactBook.reconcile()` finds the contact these fingerprints name in this device's Contacts.
+            guard let list = v["contactKeys"]?.stringsValue else { break }
+            let keys = ContactKeys.normalised(list)
+            if p.contactKeys != keys { p.contactKeys = keys }
 
         case (.sample(let s), G.body):
             s.profile = resolve("profileID", v, &unresolved) { id in try? self.profile(id) }

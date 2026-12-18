@@ -57,6 +57,9 @@ public final class SyncCoordinator {
     @ObservationIgnored public var onPollTick: (@MainActor () -> Void)?
     /// Called when the user asks for Sync Now, before its round (the shared-with-me fetch).
     @ObservationIgnored public var onSyncNow: (@MainActor () -> Void)?
+    /// Called after a fetch finished and was saved (V12: `ContactBook.reconcile()` finds the contacts that links made
+    /// on other devices name).
+    @ObservationIgnored public var onFetchFinished: (@MainActor () -> Void)?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     /// The app is in front (`setForeground`). Decides whether the iPhone's check runs, and whether a check round pumps
     /// audio.
@@ -757,9 +760,10 @@ public final class SyncCoordinator {
     /// again, whose tags a build before V11 dropped from the records it fetched (`voice-tags.md`). `"spaces.v11"`:
     /// every `Folder`, `Speaker` and `SharePerson` record again, and the space of recordings whose space is unknown here
     /// (`SpaceFieldsBackfill`), for the V11 fields a build before V11 dropped (`schema-v11.md`). It runs before
-    /// `"profiles.v11"`, so that one stays last.
+    /// `"profiles.v11"`. `"profiles.v12"`: every saved voice once more, whose contact fingerprints (`contactKeys`) a
+    /// build before V12 dropped from the records it fetched (`contact-sync.md`); last.
     static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing, CatchUp.devicesV10,
-                           CatchUp.spacesV11, CatchUp.profilesV11]
+                           CatchUp.spacesV11, CatchUp.profilesV11, CatchUp.profilesV12]
 
     public enum CatchUp {
         public static let devices = "devices"
@@ -768,6 +772,7 @@ public final class SyncCoordinator {
         public static let devicesV10 = "devices.v10"
         public static let profilesV11 = "profiles.v11"
         public static let spacesV11 = "spaces.v11"
+        public static let profilesV12 = "profiles.v12"
     }
 
     /// The record types the `"spaces.v11"` catch-up fetches again, in this order (the tags first, so the recordings'
@@ -813,7 +818,7 @@ public final class SyncCoordinator {
     private func runCatchUp(_ name: String, generation: Int) async throws {
         switch name {
         case CatchUp.devices, CatchUp.devicesV10: try await transport.refetchAll(.device)
-        case CatchUp.profilesV11: try await transport.refetchAll(.profile)
+        case CatchUp.profilesV11, CatchUp.profilesV12: try await transport.refetchAll(.profile)
         case CatchUp.spacesV11:
             for type in Self.spacesTypes {
                 try await transport.refetchAll(type)
@@ -1259,6 +1264,7 @@ public final class SyncCoordinator {
             try context.save()
             fetched = true
             log.notice("Fetch finished")
+            onFetchFinished?()
         } catch {
             log.error("Finishing a fetch failed: \(error.localizedDescription, privacy: .public)")
         }

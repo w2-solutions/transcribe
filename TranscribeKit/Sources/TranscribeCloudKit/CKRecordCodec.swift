@@ -71,7 +71,8 @@ public struct CKRecordCodec: Sendable {
         case .profile:
             k = ["name": .string, "namedAt": .dateMillis, "isMe": .int, "autoLabel": .int, "colourSlot": .int,
                  "createdAt": .dateMillis, "embeddingModelKey": .string,
-                 "tagIDs": .strings]   // V11 (2026-12-11): the voice's tag (Folder) ids
+                 "tagIDs": .strings,   // V11 (2026-12-11): the voice's tag (Folder) ids
+                 "contactKeys": .strings]   // V12 (2026-12-18): the linked contact's fingerprints (`ContactKeys`)
         case .sample:
             k = ["profileID": .string, "vector": .bytes, "embeddingModelKey": .string, "origin": .string,
                  "addedAt": .dateMillis, "speechSeconds": .double, "sourceRecordingID": .string,

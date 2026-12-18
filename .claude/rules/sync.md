@@ -69,6 +69,7 @@ The record sync design (`CKSyncEngine`), CloudKit environments, and Production s
   - Builds before V10 cannot open a V10 store, drop the two fields from the records they fetch and are never paused.
 
 - **Tags on voices** (schema V11, built 2026-12-11 on the branch `feat/voice-tags`, tested with fakes only, not released; the full rules are in `.claude/rules/voice-tags.md`): the profile record gains `tagIDs` (encrypted string list) in a new group `tags`, an added field, with the wire and merge rules of a recording's `tags` group (no primary); the catch-up `"profiles.v11"` (last in `SyncCoordinator.catchUps`) refetches every `VoiceProfile` once. `VoiceProfile.tagIDs` is not yet in Development or Production; `sv` stays 1.
+- **Contact links** (schema V12, built 2026-12-18 on the branch `claude/project-thread-u9raxw`, fakes only, not released; `.claude/rules/contact-sync.md`): the profile record gains `contactKeys` (encrypted string list, the contact's fingerprints) in a new group `contact`, an added field; `[]` (unlinked) goes as the marker `"none"`; a record without the field keeps what the device holds (`keptWhenServerLacks`); only Link and Unlink write it; the catch-up `"profiles.v12"` refetches every voice once. Not yet in Development or Production.
 
 ## CloudKit environments and schema deploys
 

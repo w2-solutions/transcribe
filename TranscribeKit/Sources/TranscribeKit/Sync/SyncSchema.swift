@@ -53,6 +53,8 @@ public enum SyncSchema {
         public static let kind = "kind", spaceOrder = "spaceOrder", spaceRules = "spaceRules"
         // V11. SharePerson: the saved voice the person is.
         public static let voice = "voice"
+        // V12 (`contact-sync.md`). VoiceProfile: fingerprints of the contact the voice is linked to.
+        public static let contact = "contact"
     }
 
     /// group → fields, per type.
@@ -90,7 +92,10 @@ public enum SyncSchema {
              Group.model: ["embeddingModelKey"],
              // V11 (2026-12-11, `voice-tags.md`): the voice's tags, a group of their own as a recording's are, so
              // tagging merges apart from everything an older build writes.
-             Group.tags: ["tagIDs"]]
+             Group.tags: ["tagIDs"],
+             // V12 (2026-12-18, `contact-sync.md`): the linked contact's fingerprints, a group of their own, so a link
+             // made on one device merges apart from naming and tagging on another.
+             Group.contact: ["contactKeys"]]
         case .sample:
             [Group.body: ["profileID", "vector", "embeddingModelKey", "origin", "addedAt", "speechSeconds",
                           "sourceRecordingID", "sourceSpeakerID", "clipStart", "clipEnd", "quote", "captureChannel",
@@ -156,7 +161,7 @@ public enum SyncSchema {
         case .recording: ["tagIDs", "summary", "spaceID", "spaceSetByHand"]   // V6 (2026-11-30), V8 (2026-12-03), V11
         case .speaker: ["captureSource", "discardedAt"]   // V5 (2026-11-26), V11
         case .device: ["models", "choices"]   // V10 (2026-12-10)
-        case .profile: ["tagIDs"]   // V11 (2026-12-11)
+        case .profile: ["tagIDs", "contactKeys"]   // V11 (2026-12-11), V12 (2026-12-18)
         case .folder: ["kind", "spaceOrder", "spaceRules"]   // V11 (2026-12-16)
         case .sharePerson: ["voiceProfileID"]   // V11 (2026-12-16)
         default: []

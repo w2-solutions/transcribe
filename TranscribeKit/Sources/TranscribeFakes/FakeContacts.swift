@@ -49,6 +49,15 @@ public final class FakeContacts: ContactsAccess {
         return found.sorted { $0.fullName.localizedCaseInsensitiveCompare($1.fullName) == .orderedAscending }
     }
 
+    /// Every contact Transcribe may read (V12 reconcile), counted in `everyContactReads`.
+    public func everyContact() -> [ContactCard] {
+        everyContactReads += 1
+        return readable
+    }
+
+    /// How many times `everyContact()` was read (a link that found no contact is not looked for again each sync).
+    public private(set) var everyContactReads = 0
+
     /// Changes a contact as if it were edited in Contacts, and says so.
     public func edit(_ identifier: String, _ change: (inout ContactCard) -> Void) {
         guard let i = people.firstIndex(where: { $0.identifier == identifier }) else { return }

@@ -144,7 +144,7 @@ struct PersonView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header(profile, contact: contact)
                 if let contact {
-                    PersonContactCard(section: contact, canEditInContacts: env.contacts?.access.usesSystemPicker ?? false,
+                    PersonContactCard(section: contact, canEditInContacts: ContactPresenter.canShow(env.contacts?.access),
                                       onEditInContacts: { editInContacts(profile) })
                 }
                 if isEditing, env.contacts != nil {
@@ -830,7 +830,8 @@ struct PersonView: View {
 
     // MARK: Contact and sharing (release 2)
 
-    /// "Link a Contact…": links the picked contact to this voice (on this device only; one voice per contact).
+    /// "Link a Contact…": links the picked contact to this voice (here, and through its fingerprints on the user's other
+    /// devices from V12; one voice per contact).
     private func linkContact(_ card: ContactCard) {
         guard let book = env.contacts else { return }
         do {
@@ -852,12 +853,10 @@ struct PersonView: View {
         }
     }
 
-    /// "Edit in Contacts…": Apple's contact view (iPhone, real Contacts only).
+    /// "Edit in Contacts…": Apple's contact view on the iPhone, the Contacts app on the Mac (real Contacts only).
     private func editInContacts(_ profile: VoiceProfile) {
-        #if os(iOS)
         guard let id = profile.contactIdentifier, let system = env.contacts?.access as? SystemContacts else { return }
         ContactPresenter.show(identifier: id, contacts: system)
-        #endif
     }
 
     /// "Sharing": the first person you share with who is linked to this voice, what they get and how far along the

@@ -8,7 +8,7 @@ import TranscribeCore
 // so a clear has to be a value to reach the other devices. Feature logic (filing, creating spaces, discarding) lives in
 // the feature's own store file; these only read and write one row.
 
-public extension TranscribeSchemaV11.Folder {
+public extension TranscribeSchemaV12.Folder {
     /// What the tag is: `kindRaw` read as `TagKind`; nil and values this build does not know read as `.tag`. Setting
     /// writes the raw value (never nil), and writes nothing when it is already that value.
     var kind: TagKind {
@@ -30,7 +30,7 @@ public extension TranscribeSchemaV11.Folder {
     }
 }
 
-public extension TranscribeSchemaV11.Recording {
+public extension TranscribeSchemaV12.Recording {
     /// The user chose this recording's space (or chose no space): filing never changes it.
     var isSpaceSetByHand: Bool { spaceSetByHand ?? false }
 
@@ -43,7 +43,7 @@ public extension TranscribeSchemaV11.Recording {
     }
 }
 
-public extension TranscribeSchemaV11.RecordingSpeaker {
+public extension TranscribeSchemaV12.RecordingSpeaker {
     /// `discardedAt` of a discard that was undone: a value at 1970, so the undo syncs (a nil is never sent).
     nonisolated static let discardUndone = Date(timeIntervalSince1970: 0)
 
@@ -68,7 +68,7 @@ public extension TranscribeSchemaV11.RecordingSpeaker {
     }
 }
 
-public extension TranscribeSchemaV11.SharePerson {
+public extension TranscribeSchemaV12.SharePerson {
     /// `voiceProfileID` of a person whose link to a voice was removed: all zeros (`SyncSchema.clearedID`), a value so
     /// the unlink syncs (a nil is never sent). Names no voice.
     nonisolated static let unlinkedVoice = SyncSchema.clearedID
