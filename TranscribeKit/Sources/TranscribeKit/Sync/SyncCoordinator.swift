@@ -761,9 +761,12 @@ public final class SyncCoordinator {
     /// every `Folder`, `Speaker` and `SharePerson` record again, and the space of recordings whose space is unknown here
     /// (`SpaceFieldsBackfill`), for the V11 fields a build before V11 dropped (`schema-v11.md`). It runs before
     /// `"profiles.v11"`. `"profiles.v12"`: every saved voice once more, whose contact fingerprints (`contactKeys`) a
-    /// build before V12 dropped from the records it fetched (`contact-sync.md`); last.
+    /// build before V12 dropped from the records it fetched (`contact-sync.md`). `"tags.v13"`: every `Folder` record
+    /// again, whose descriptions a build before V13 dropped (`tag-sections.md`); last. Recordings are not fetched again:
+    /// a recording's sections that reached this device while it ran a build before V13 come back when the recording
+    /// next changes (`tag-sections.md` "Not yet verified").
     static let catchUps = [CatchUp.devices, CatchUp.recordingFields, CatchUp.sharing, CatchUp.devicesV10,
-                           CatchUp.spacesV11, CatchUp.profilesV11, CatchUp.profilesV12]
+                           CatchUp.spacesV11, CatchUp.profilesV11, CatchUp.profilesV12, CatchUp.tagsV13]
 
     public enum CatchUp {
         public static let devices = "devices"
@@ -773,6 +776,7 @@ public final class SyncCoordinator {
         public static let profilesV11 = "profiles.v11"
         public static let spacesV11 = "spaces.v11"
         public static let profilesV12 = "profiles.v12"
+        public static let tagsV13 = "tags.v13"
     }
 
     /// The record types the `"spaces.v11"` catch-up fetches again, in this order (the tags first, so the recordings'
@@ -825,6 +829,7 @@ public final class SyncCoordinator {
                 guard isCurrent(generation) else { throw CancellationError() }
             }
             try await backfillSpaceFields(generation: generation)
+        case CatchUp.tagsV13: try await transport.refetchAll(.folder)
         case CatchUp.recordingFields: try await backfillRecordingFields(generation: generation)
         case CatchUp.sharing:
             for type in Self.sharingTypes {

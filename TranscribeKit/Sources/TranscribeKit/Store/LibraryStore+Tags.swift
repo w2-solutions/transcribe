@@ -277,6 +277,25 @@ extension LibraryStore {
             }
         }
         for p in try voices(withTag: id) { writeVoiceTags(p.tagIDSet.subtracting([id]), to: p) }
+        try swapSectionTag(id, for: nil)   // V13: sections lose it too
+    }
+
+    /// V13 (`tag-sections.md`): every recording's sections that carry tag `id` swap it for `replacement` (nil = drop
+    /// it), de-duplicated and kept to `RecordingSections.maxTags`. Writes only recordings whose sections change. Does
+    /// not save.
+    func swapSectionTag(_ id: UUID, for replacement: UUID?) throws {
+        for r in try context.fetch(FetchDescriptor<Recording>()) where r.sectionsData != nil {
+            var value = r.sections
+            guard value.allTagIDs.contains(id) else { continue }
+            value.sections = value.sections.map { s in
+                guard s.tagIDs.contains(id) else { return s }
+                var ids = s.tagIDs.filter { $0 != id }
+                if let replacement, !ids.contains(replacement) { ids.append(replacement) }
+                return RecordingSection(id: s.id, start: s.start, title: s.title,
+                                        tagIDs: Array(ids.prefix(RecordingSections.maxTags)), byHand: s.byHand)
+            }
+            r.sections = value
+        }
     }
 
     /// The older live tag of the same name as `tag`, if there is one: what a same-name merge on another device kept.
@@ -317,6 +336,12 @@ extension LibraryStore {
             next.remove(loserID)
             next.insert(survivor.id)
             writeVoiceTags(next, to: p)
+        }
+        // V13 (`tag-sections.md`): sections follow the merge, and the survivor keeps its own description, else takes
+        // the loser's.
+        try swapSectionTag(loserID, for: survivor.id)
+        if survivor.storedDescription == nil, let loser = try? folder(loserID), let d = loser.storedDescription {
+            survivor.storedDescription = d
         }
     }
 

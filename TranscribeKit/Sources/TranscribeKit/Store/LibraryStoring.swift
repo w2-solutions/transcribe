@@ -209,12 +209,50 @@ public protocol LibraryStoring: AnyObject, Sendable {
     /// Undoes a discard: clears it (`RecordingSpeaker.undoDiscard()`) and restores the suggestion it had.
     func undoDiscardSpeaker(_ discarded: DiscardedVoice) throws
 
+    // MARK: Sections and tag descriptions (V13, `tag-sections.md`; `LibraryStore+Sections.swift`)
+    /// Starts a section at `start` seconds, by hand, titled `title` (trimmed; empty is allowed and shows as the
+    /// section's time). A section already starting there is renamed instead. Returns its id.
+    @discardableResult func addSection(recordingID: UUID, start: Double, title: String) throws -> UUID
+    /// Changes a section's title and/or tags (ordinary tags only, at most `RecordingSections.maxTags`); it becomes a
+    /// section made by hand, so the AI never changes it.
+    func updateSection(recordingID: UUID, sectionID: UUID, title: String?, tagIDs: [UUID]?) throws
+    /// Removes one section; the turns join the section before it.
+    func removeSection(recordingID: UUID, sectionID: UUID) throws
+    /// Removes every section; the AI does not look again by itself.
+    func removeAllSections(recordingID: UUID) throws
+    /// Writes the sections the AI found, keeping every section made by hand (an AI section starting within
+    /// `RecordingSections.minAISectionSeconds` of one is dropped). Marks the recording looked at.
+    func applyFoundSections(recordingID: UUID, found: [RecordingSection], foundBy: String) throws
+    /// A tag's description typed by the user (trimmed, at most `TagDescription.maxLength`); empty clears it, and the AI
+    /// does not write one again until the user asks.
+    func setTagDescription(id: UUID, text: String) throws
+    /// A tag's description written by the AI from `basedOn` recordings. Writes nothing over one typed by the user
+    /// unless `replacingHand` (the user's Rewrite). Returns whether it wrote.
+    @discardableResult func writeTagDescriptionByAI(id: UUID, text: String, basedOn: Int, replacingHand: Bool) throws -> Bool
+
     // MARK: Diagnostics
     /// JSON of match scores and decisions for tuning: no names, titles, text or vectors.
     func matchingLog() throws -> String
 }
 
 public extension LibraryStoring {
+    // Test doubles keep no sections or descriptions.
+    @discardableResult func addSection(recordingID: UUID, start: Double, title: String) throws -> UUID {
+        throw StoreError.notImplemented("sections")
+    }
+    func updateSection(recordingID: UUID, sectionID: UUID, title: String?, tagIDs: [UUID]?) throws {
+        throw StoreError.notImplemented("sections")
+    }
+    func removeSection(recordingID: UUID, sectionID: UUID) throws { throw StoreError.notImplemented("sections") }
+    func removeAllSections(recordingID: UUID) throws { throw StoreError.notImplemented("sections") }
+    func applyFoundSections(recordingID: UUID, found: [RecordingSection], foundBy: String) throws {
+        throw StoreError.notImplemented("sections")
+    }
+    func setTagDescription(id: UUID, text: String) throws { throw StoreError.notImplemented("descriptions") }
+    @discardableResult func writeTagDescriptionByAI(id: UUID, text: String, basedOn: Int, replacingHand: Bool) throws -> Bool {
+        throw StoreError.notImplemented("descriptions")
+    }
+
     /// `createTag(name:emoji:)` with no emoji of its own beyond one typed in `name`.
     @discardableResult func createTag(name: String) throws -> UUID { try createTag(name: name, emoji: nil) }
 

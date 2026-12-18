@@ -8,7 +8,7 @@ import TranscribeCore
 // so a clear has to be a value to reach the other devices. Feature logic (filing, creating spaces, discarding) lives in
 // the feature's own store file; these only read and write one row.
 
-public extension TranscribeSchemaV12.Folder {
+public extension TranscribeSchemaV13.Folder {
     /// What the tag is: `kindRaw` read as `TagKind`; nil and values this build does not know read as `.tag`. Setting
     /// writes the raw value (never nil), and writes nothing when it is already that value.
     var kind: TagKind {
@@ -30,7 +30,7 @@ public extension TranscribeSchemaV12.Folder {
     }
 }
 
-public extension TranscribeSchemaV12.Recording {
+public extension TranscribeSchemaV13.Recording {
     /// The user chose this recording's space (or chose no space): filing never changes it.
     var isSpaceSetByHand: Bool { spaceSetByHand ?? false }
 
@@ -43,7 +43,7 @@ public extension TranscribeSchemaV12.Recording {
     }
 }
 
-public extension TranscribeSchemaV12.RecordingSpeaker {
+public extension TranscribeSchemaV13.RecordingSpeaker {
     /// `discardedAt` of a discard that was undone: a value at 1970, so the undo syncs (a nil is never sent).
     nonisolated static let discardUndone = Date(timeIntervalSince1970: 0)
 
@@ -68,7 +68,7 @@ public extension TranscribeSchemaV12.RecordingSpeaker {
     }
 }
 
-public extension TranscribeSchemaV12.SharePerson {
+public extension TranscribeSchemaV13.SharePerson {
     /// `voiceProfileID` of a person whose link to a voice was removed: all zeros (`SyncSchema.clearedID`), a value so
     /// the unlink syncs (a nil is never sent). Names no voice.
     nonisolated static let unlinkedVoice = SyncSchema.clearedID
@@ -84,5 +84,37 @@ public extension TranscribeSchemaV12.SharePerson {
             let stored: UUID? = newValue ?? (voiceProfileID == nil ? nil : Self.unlinkedVoice)
             if voiceProfileID != stored { voiceProfileID = stored }
         }
+    }
+}
+
+// MARK: - V13 (`tag-sections.md`): sections and tag descriptions
+
+public extension TranscribeSchemaV13.Recording {
+    /// The recording's sections: `sectionsData` decoded (none when nil or unreadable). Setting stores
+    /// `RecordingSections.encoded()` (always a value, so removing the last section syncs), and writes nothing when the
+    /// bytes are the same.
+    var sections: RecordingSections {
+        get { RecordingSections.decode(sectionsData) }
+        set {
+            let data = newValue.encoded()
+            if sectionsData != data { sectionsData = data }
+        }
+    }
+}
+
+public extension TranscribeSchemaV13.Folder {
+    /// The tag's description as stored, a cleared one (empty text) included; nil = never written.
+    var storedDescription: TagDescription? {
+        get { TagDescription.decode(descriptionData) }
+        set {
+            let data = newValue?.encoded()
+            if descriptionData != data, let data { descriptionData = data }
+        }
+    }
+
+    /// The description to show and to give the models: nil when none or cleared.
+    var tagDescription: String? {
+        guard let d = storedDescription, !d.isEmpty else { return nil }
+        return d.text
     }
 }

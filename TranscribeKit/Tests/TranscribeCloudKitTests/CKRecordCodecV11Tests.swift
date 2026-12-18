@@ -60,7 +60,7 @@ struct CKRecordCodecV11Tests {
             #expect(SyncSchema.addedFields(f.type).contains(f.name), "\(f.type).\(f.name)")
             #expect(SyncSchema.groups(f.type)[f.group]?.contains(f.name) == true, "\(f.type).\(f.name)")
         }
-        #expect(SyncSchema.addedFields(.folder) == ["kind", "spaceOrder", "spaceRules"])
+        #expect(SyncSchema.addedFields(.folder) == ["kind", "spaceOrder", "spaceRules", "description"])   // V13: description
         #expect(SyncSchema.addedFields(.speaker) == ["captureSource", "discardedAt"])
         #expect(SyncSchema.addedFields(.sharePerson) == ["voiceProfileID"])
         #expect(SyncSchema.groups(.recording)[SyncSchema.Group.space] == ["spaceID", "spaceSetByHand"])

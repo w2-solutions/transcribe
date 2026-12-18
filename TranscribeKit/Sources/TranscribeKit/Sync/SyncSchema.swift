@@ -55,6 +55,8 @@ public enum SyncSchema {
         public static let voice = "voice"
         // V12 (`contact-sync.md`). VoiceProfile: fingerprints of the contact the voice is linked to.
         public static let contact = "contact"
+        // V13 (`tag-sections.md`). Recording: its sections. Folder: the tag's description.
+        public static let sections = "sections", description = "description"
     }
 
     /// group → fields, per type.
@@ -73,6 +75,8 @@ public enum SyncSchema {
              // V11 (`schema-v11.md`): the recording's space and whether the user chose it, one merge unit (a space set
              // by hand and its flag never pair with another device's filing).
              Group.space: ["spaceID", "spaceSetByHand"],
+             // V13 (`tag-sections.md`): the sections as one value, a group of their own.
+             Group.sections: ["sections"],
              Group.result: ["duration", "noSpeech", "marks", "peaks", "asrModelID", "embeddingModelKey", "transcript"]]
         case .speaker:
             [Group.ident: ["recordingID", "key", "ordinal", "colourSlot", "cleanSeconds", "vector", "embeddingModelKey",
@@ -106,8 +110,9 @@ public enum SyncSchema {
         case .folder:
             // V11 (`schema-v11.md`): a space's kind, order and rules, each a group of its own, so reordering spaces on
             // one device and changing a space's rules on another never undo each other.
+            // V13 (`tag-sections.md`): the tag's description, a group of its own.
             [Group.name: ["name"], Group.meta: ["createdAt"], Group.kind: ["kind"], Group.spaceOrder: ["spaceOrder"],
-             Group.spaceRules: ["spaceRules"]]
+             Group.spaceRules: ["spaceRules"], Group.description: ["description"]]
         case .groupLabel:
             // One group: a Save writes the text, the date and the anchor together, so they never merge apart.
             [Group.body: ["profileID", "text", "createdAt", "editedAt", "embeddingModelKey", "captureChannel", "anchor",
@@ -158,11 +163,11 @@ public enum SyncSchema {
     /// Fields added to an existing group after its hashes were agreed (see the type's doc): omitted while null.
     public static func addedFields(_ type: SyncRecordType) -> Set<String> {
         switch type {
-        case .recording: ["tagIDs", "summary", "spaceID", "spaceSetByHand"]   // V6 (2026-11-30), V8 (2026-12-03), V11
+        case .recording: ["tagIDs", "summary", "spaceID", "spaceSetByHand", "sections"]   // V6, V8, V11, V13
         case .speaker: ["captureSource", "discardedAt"]   // V5 (2026-11-26), V11
         case .device: ["models", "choices"]   // V10 (2026-12-10)
         case .profile: ["tagIDs", "contactKeys"]   // V11 (2026-12-11), V12 (2026-12-18)
-        case .folder: ["kind", "spaceOrder", "spaceRules"]   // V11 (2026-12-16)
+        case .folder: ["kind", "spaceOrder", "spaceRules", "description"]   // V11 (2026-12-16), V13
         case .sharePerson: ["voiceProfileID"]   // V11 (2026-12-16)
         default: []
         }

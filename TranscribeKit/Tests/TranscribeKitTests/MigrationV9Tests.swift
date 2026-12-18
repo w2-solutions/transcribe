@@ -32,7 +32,7 @@ struct MigrationV9Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The frozen V9 schema's entity hashes (the current schema's are `MigrationV12Tests.v12VersionHashes()`).
+    /// The frozen V9 schema's entity hashes (the current schema's are `MigrationV13Tests.v13VersionHashes()`).
     static func v9VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV9.self))
     }
@@ -82,7 +82,7 @@ struct MigrationV9Tests {
         }
 
         // The store on disk is now a current (V11) store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV12Tests.v12VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV13Tests.v13VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -129,7 +129,7 @@ struct MigrationV9Tests {
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v8 = try V8FixtureWriter.v8VersionHashes()
-        #expect(hashes == (try MigrationV12Tests.v12VersionHashes()))
+        #expect(hashes == (try MigrationV13Tests.v13VersionHashes()))
         #expect(Set(hashes.keys) == Set(v8.keys).union(["SharePerson", "ShareRule", "ReceivedSummary"]))
         let v9 = try Self.v9VersionHashes()
         for (entity, hash) in v8 { #expect(v9[entity] == hash, "\(entity)") }
