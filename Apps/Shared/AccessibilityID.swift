@@ -184,6 +184,17 @@ enum AX {
             static func copy(_ i: Int) -> String { "transcript.turn.\(i).menu.copy" }
             static func copyText(_ i: Int) -> String { "transcript.turn.\(i).menu.copyText" }
             static func changeSpeaker(_ i: Int) -> String { "transcript.turn.\(i).menu.changeSpeaker" }
+            static func startSection(_ i: Int) -> String { "transcript.turn.\(i).menu.startSection" }
+        }
+        /// V13 (`tag-sections.md`): a section's divider above its first turn, and its menu.
+        enum Section {
+            static func divider(_ i: Int) -> String { "transcript.section.\(i)" }
+            static func menu(_ i: Int) -> String { "transcript.section.\(i).menu" }
+            static func rename(_ i: Int) -> String { "transcript.section.\(i).rename" }
+            static func remove(_ i: Int) -> String { "transcript.section.\(i).remove" }
+            static let jump = "transcript.sections.jump"
+            static let find = "transcript.sections.find"
+            static let renameField = "transcript.section.renameField"
         }
         enum Menu {
             static let rename = "transcript.menu.rename"
@@ -824,6 +835,22 @@ enum AX {
         static func emojiOption(_ i: Int) -> String { "tags.emojiPicker.option.\(i)" }
         /// The sheet (iPhone) or popover (Mac) the emoji picker comes in, and its Done.
         static let emojiDone = "tags.emojiPicker.done"
+        // Manage Tags (2026-12-18, `ManageTagsView`): the options and the chosen tag's detail.
+        static let options = "tags.options"
+        static let suggestTags = "tags.options.suggestTags"
+        static let tagIcons = "tags.options.tagIcons"
+        static let detail = "tags.detail"
+        static let detailIcon = "tags.detail.icon"
+        static let detailName = "tags.detail.name"
+        static let detailUsage = "tags.detail.usage"
+        static let detailShare = "tags.detail.share"
+        static let detailMerge = "tags.detail.merge"
+        static let detailDelete = "tags.detail.delete"
+        static let detailDescription = "tags.detail.description"
+        static let detailDescriptionBy = "tags.detail.description.by"
+        static let detailDescriptionWrite = "tags.detail.description.write"
+        static let describeTags = "tags.options.describeTags"
+        static let findSections = "tags.options.findSections"
     }
 
     /// `SpeakerColourPicker` (round 2, D4): one swatch per palette slot (0 to 11; label = the colour's name).

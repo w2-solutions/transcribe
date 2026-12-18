@@ -60,7 +60,8 @@ public struct CKRecordCodec: Sendable {
                  "embeddingModelKey": .string, "transcript": .asset,
                  "tagIDs": .strings,   // V6 (2026-11-30): the recording's tag (Folder) ids
                  "summary": .bytes,    // V8 (2026-12-03): the summary's JSON, a few KB, encrypted inline
-                 "spaceID": .string, "spaceSetByHand": .int]   // V11 (`schema-v11.md`): the recording's space
+                 "spaceID": .string, "spaceSetByHand": .int,   // V11 (`schema-v11.md`): the recording's space
+                 "sections": .bytes]   // V13 (`tag-sections.md`): the sections' JSON, encrypted inline
         case .speaker:
             k = ["recordingID": .string, "key": .string, "ordinal": .int, "colourSlot": .int, "cleanSeconds": .double,
                  "vector": .bytes, "embeddingModelKey": .string, "vectorCoherence": .double, "turnCount": .int,
@@ -84,7 +85,8 @@ public struct CKRecordCodec: Sendable {
                  "captureChannel": .string, "captureInput": .string]
         case .folder:
             k = ["name": .string, "createdAt": .dateMillis,
-                 "kind": .string, "spaceOrder": .int, "spaceRules": .bytes]   // V11: a space's kind, order and rules
+                 "kind": .string, "spaceOrder": .int, "spaceRules": .bytes,   // V11: a space's kind, order and rules
+                 "description": .bytes]   // V13: the tag's description JSON
         case .groupLabel:
             k = ["profileID": .string, "text": .string, "createdAt": .dateMillis, "editedAt": .dateMillis,
                  "embeddingModelKey": .string, "captureChannel": .string, "anchor": .bytes, "anchorDimension": .int]

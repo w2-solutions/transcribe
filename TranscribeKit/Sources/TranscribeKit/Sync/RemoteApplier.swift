@@ -90,8 +90,8 @@ final class RemoteApplier {
     static func keptWhenServerLacks(_ type: SyncRecordType, group g: String) -> Bool {
         typealias G = SyncSchema.Group
         switch type {
-        case .folder: return g == G.kind || g == G.spaceOrder || g == G.spaceRules
-        case .recording: return g == G.space
+        case .folder: return g == G.kind || g == G.spaceOrder || g == G.spaceRules || g == G.description   // V11, V13
+        case .recording: return g == G.space || g == G.sections   // V11, V13
         case .speaker: return g == G.discard
         case .sharePerson: return g == G.voice
         case .profile: return g == G.contact   // V12

@@ -296,7 +296,7 @@ struct CKRecordCodecTests {
     @Test func tagIDsRoundTrip() throws {
         defer { try? FileManager.default.removeItem(at: outgoing) }
         #expect(CKRecordCodec.kinds(.recording)["tagIDs"] == .strings)
-        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary", "spaceID", "spaceSetByHand"])   // V11 adds the space
+        #expect(SyncSchema.addedFields(.recording) == ["tagIDs", "summary", "spaceID", "spaceSetByHand", "sections"])   // V11 the space, V13 the sections
         let id = SyncRecordID(type: .recording, entityID: UUID())
         let tags = [UUID(), UUID()].map(\.uuidString).sorted()
         let saved = try codec.encode(SyncRecord(id: id, fields: ["title": .string("Standup"), "tagIDs": .strings(tags),

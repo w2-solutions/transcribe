@@ -10,7 +10,7 @@ import TranscribeCore
 /// under schema V12, which adds one field, `VoiceProfile.contactKeys` (the synced fingerprints of a voice's contact;
 /// `contact-sync.md`). Nothing may be lost, a voice's local contact link included, the sync state must come through byte
 /// for byte so the upgrade sends nothing (the new field is a `SyncSchema.addedFields` entry, nil after the upgrade), and
-/// the one-time pre-V12 backup is taken exactly once. Older libraries reach V12 through `MigrationTests` and
+/// the one-time backup is taken exactly once (`MigrationV13Tests`); every store then goes on to V13. Older libraries reach V12 through `MigrationTests` and
 /// `MigrationV3Tests` to `MigrationV11Tests`.
 @Suite("Store migration to V12")
 @MainActor
@@ -30,7 +30,7 @@ struct MigrationV12Tests {
         return (root, root.appendingPathComponent("Library.store"), try V11FixtureWriter.manifest())
     }
 
-    /// The current schema's entity hashes.
+    /// The frozen V12 schema's entity hashes (the current schema's are `MigrationV13Tests.v13VersionHashes()`).
     static func v12VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV12.self))
     }
@@ -70,7 +70,8 @@ struct MigrationV12Tests {
             #expect(try store.profileID(linkedTo: V11FixtureWriter.karanContact) == ID.karan)
         }
 
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try Self.v12VersionHashes()))
+        // The store on disk is now a current store.
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV13Tests.v13VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try MigrationV11Tests.manifest(reopened.mainContext) == expected.v10)
     }
@@ -119,60 +120,6 @@ struct MigrationV12Tests {
         let after = fields(Schema(versionedSchema: TranscribeSchemaV12.self))
         #expect(after.filter { before[$0.key] == nil } == ["contactKeys": true])
         #expect(after.filter { before[$0.key] != nil } == before)
-    }
-
-    // MARK: Backup and marker
-
-    @Test func backupOnceAndMarkerV12() throws {
-        let (root, storeURL, _) = try copyV11Fixture()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let fm = FileManager.default
-        let fixtureBytes = try Data(contentsOf: try V11FixtureWriter.fixtureDirectory.appendingPathComponent("Library.store"))
-        // A device that ran V2 to V11 has their markers and backups next to the store: all must stay untouched.
-        var leftAlone: [(String, Data)] = (2...11).flatMap { v in
-            [("Library.schema-v\(v)", Data("\(v).0.0\n".utf8)), ("Library.pre-v\(v)-backup.store", Data("old v\(v - 1) backup".utf8))]
-        }
-        leftAlone.append(("Library.pre-v11-backup.store-wal", Data("old v10 wal".utf8)))
-        for (name, bytes) in leftAlone { try bytes.write(to: root.appendingPathComponent(name)) }
-
-        let backup = ModelContainerFactory.backupURL(storeURL: storeURL)
-        let marker = ModelContainerFactory.markerURL(storeURL: storeURL)
-        #expect(backup.lastPathComponent == "Library.pre-v12-backup.store" && marker.lastPathComponent == "Library.schema-v12")
-        #expect(ModelContainerFactory.currentVersion == 12)
-        #expect(!fm.fileExists(atPath: backup.path) && !fm.fileExists(atPath: marker.path))
-
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
-        }
-        #expect(try Data(contentsOf: backup) == fixtureBytes)
-        #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-wal").path))
-        #expect(fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: storeURL, suffix: "-shm").path))
-        // The backup is the V11 store as it was, still openable by a V11 build (0.12.0).
-        #expect(try MigrationTests.versionHashes(at: backup) == (try MigrationV11Tests.v11VersionHashes()))
-        #expect(try String(contentsOf: marker, encoding: .utf8) == "12.0.0\n")
-        let backupAfterFirst = try Data(contentsOf: backup)
-
-        do {
-            let container = try ModelContainerFactory.make(inMemory: false, url: storeURL)
-            #expect(try container.mainContext.fetchCount(FetchDescriptor<Recording>()) == 3)
-        }
-        #expect(try Data(contentsOf: backup) == backupAfterFirst)
-        #expect(fm.fileExists(atPath: marker.path))
-        for (name, bytes) in leftAlone { #expect(try Data(contentsOf: root.appendingPathComponent(name)) == bytes, "\(name)") }
-    }
-
-    @Test func freshInstallTakesNoBackup() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("v12-fresh-\(UUID().uuidString)", isDirectory: true)
-        defer { try? fm.removeItem(at: root) }
-        let paths = AppPaths(root: root)
-        try paths.prepare()
-        do { _ = try ModelContainerFactory.make(inMemory: false, url: paths.storeURL) }
-        #expect(try String(contentsOf: ModelContainerFactory.markerURL(storeURL: paths.storeURL), encoding: .utf8) == "12.0.0\n")
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL).path))
-        #expect(!fm.fileExists(atPath: ModelContainerFactory.backupURL(storeURL: paths.storeURL, suffix: "-wal").path))
-        #expect(try MigrationTests.versionHashes(at: paths.storeURL) == (try Self.v12VersionHashes()))
     }
 
     // MARK: The new field

@@ -445,6 +445,7 @@ struct MacTimelineColumn: View {
                 return
             }
             openWithFindIfSearching(id)
+            openAtSectionIfFiltered(id)
             selection.showLibraryRecording(id)
         case .shared(let key, let owner):
             selection.sidebar = .sharedFrom(owner)
@@ -460,6 +461,13 @@ struct MacTimelineColumn: View {
               KeywordExcerptCache.shared.findWillMatch(r, keyword: keyword, hideFillers: env.settings.removeFillers)
         else { return }
         TranscriptCommands.openWithFind(recordingID: id, text: keyword)
+    }
+
+    /// V13 (`tag-sections.md`): a recording found by a section's tag opens at that section.
+    private func openAtSectionIfFiltered(_ id: UUID) {
+        guard selection.recording != id, let r = env.libraryRecording(id),
+              let start = r.openingSectionStart(forTags: home.query.library.selectedTagIDs) else { return }
+        TranscriptCommands.openAtSection(recordingID: id, start: start)
     }
 
     /// ⌫: the selected recording's delete question (never a shared copy's, nor one being captured).

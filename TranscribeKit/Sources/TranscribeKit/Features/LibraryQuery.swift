@@ -150,9 +150,12 @@ public struct LibraryQuery: Equatable, Sendable {
         func matches(_ recording: Recording) -> Bool {
             switch query.filter {
             case .all: break
-            case .tag(let id): guard recording.hasTag(id) else { return false }
+            case .tag(let id): guard recording.hasTagHereOrInASection(id) else { return false }
             }
-            if !query.selectedTagIDs.isEmpty, !query.selectedTagIDs.isSubset(of: recording.tagIDSet) { return false }
+            // V13 (`tag-sections.md`): a section's tags count too, so filtering by one finds the recording.
+            if !query.selectedTagIDs.isEmpty, !query.selectedTagIDs.isSubset(of: recording.tagIDSetWithSections) {
+                return false
+            }
             if let interval {
                 // With Night, a date means that day's night (22:00 to 5:00 the next morning): the hours before 5:00
                 // count for the day before. Intervals are whole days, so testing that day's start is enough.

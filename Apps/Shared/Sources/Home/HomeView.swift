@@ -516,7 +516,9 @@ private struct HomeSheets: ViewModifier {
     func body(content: Content) -> some View {
         @Bindable var presenter = NowCardPresenter.shared
         content
-            .sheet(item: $tagPicker) { TagPicker(mode: $0.mode) }
+            .sheet(item: $tagPicker) { picker in
+                if picker.mode == .manage { ManageTagsView() } else { TagPicker(mode: picker.mode) }
+            }
             .shareWithSheet($shareRequest)
             .confirmationDialog(env.copy.deleteRecordingTitle,
                                 isPresented: Binding(get: { pendingDelete != nil },

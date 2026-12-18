@@ -65,6 +65,10 @@ struct TranscriptView: View {
     @State private var scroll = ScrollBookkeeping()
     @State private var flashTurn: Int?
     @State private var flashCount = 0
+    /// V13: the section being named (after Start Section Here, or Rename…), and a section to scroll to once the turns
+    /// are on screen (a result found by a section's tag).
+    @State private var renamingSection: SectionRename?
+    @State private var sectionJump: Double?
     @State private var slotPulse = 0
     // Chat (`summaries-ui.md` "Decisions: chat UI"): made when the panel first opens, kept while this view lives (the
     // iPhone's sheet can close and open again), never saved.
@@ -108,6 +112,7 @@ struct TranscriptView: View {
         .onAppear {
             TranscriptCommands.transcriptAppeared(recordingID)
             // Opened from a Library search with a keyword on: Find shows it at its first match (round 3).
+            if let start = TranscriptCommands.takePendingSection(recordingID) { sectionJump = start }
             if let text = TranscriptCommands.takePendingFind(recordingID) {
                 Task { @MainActor in
                     await Task.yield()
@@ -137,6 +142,18 @@ struct TranscriptView: View {
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.exportRequest)) { note in
             guard (note.object as? UUID) == recordingID, let recording = matches.first else { return }
             startExport(recording)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.sectionRequest)) { note in
+            guard note.object as? UUID == recordingID, let start = note.userInfo?["start"] as? Double else { return }
+            sectionJump = start
+        }
+        .alert(SectionCopy.renameTitle, isPresented: Binding(get: { renamingSection != nil },
+                                                             set: { if !$0 { renamingSection = nil } })) {
+            TextField(SectionCopy.nameField, text: Binding(get: { renamingSection?.text ?? "" },
+                                                          set: { renamingSection?.text = $0 }))
+                .accessibilityIdentifier(AX.Transcript.Section.renameField)
+            Button("Cancel", role: .cancel) { renamingSection = nil }
+            Button("Save") { commitSectionRename() }
         }
         .onReceive(NotificationCenter.default.publisher(for: TranscriptCommands.findRequest)) { note in
             guard (note.object as? UUID) == recordingID else { return }
@@ -422,9 +439,18 @@ struct TranscriptView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header(recording, state, hasAudio: audio.canPlay)
                 if !state.turns.isEmpty {
+                    let sections = recording.sections
+                    SectionsJumpMenu(sections: sections, jump: { jumpToSection($0.start, state) },
+                                     findSections: env.summaries != nil
+                                        && recording.duration >= RecordingSections.minAIRecordingSeconds
+                                        ? { findSections() } : nil,
+                                     finding: env.summaries?.findingSections == recordingID)
+                        .padding(.top, 14)
                     TranscriptTurnList(state: state, removeFillers: removeFillers, audioURL: url, canPlay: canPlay,
                                        hits: hits, currentHit: current, playingTurn: playingTurn,
                                        flashTurn: flashTurn, actions: turnActions(recording, state, audio: audio),
+                                       sections: sections, sectionActions: sectionActions(state),
+                                       sectionTags: sectionTagOptions,
                                        onPlayingTurnHeight: { scroll.playingTurnHeight = $0 })
                         .padding(.top, 18)
                 }
@@ -463,6 +489,14 @@ struct TranscriptView: View {
             stepPlayFilter(turn, state)
         }
         .onChange(of: playsHere) { _, playing in apply(playing ? .playbackStarted : .playbackPaused, state) }
+        .onChange(of: sectionJump, initial: true) { _, start in
+            guard let start, !state.turns.isEmpty else { return }
+            sectionJump = nil
+            Task { @MainActor in
+                await Task.yield()
+                jumpToSection(start, state)
+            }
+        }
         .onChange(of: voiceOverEnabled, initial: true) { _, on in apply(.voiceOver(on), state) }
         .onChange(of: current) { _, hit in
             guard let hit, state.turns.indices.contains(hit.turnIndex) else { return }
@@ -970,7 +1004,67 @@ struct TranscriptView: View {
             copyText: { i in
                 Pasteboard.copy(state.displayText(i, removeFillers: env.settings.removeFillers))
                 showToast("Copied", announce: true)
+            },
+            startSection: { i in
+                guard state.turns.indices.contains(i) else { return }
+                let start = (state.turns[i].range.start * 10).rounded(.down) / 10
+                do {
+                    let id = try env.store.addSection(recordingID: recordingID, start: start, title: "")
+                    renamingSection = SectionRename(id: id, text: "")
+                } catch {
+                    errorMessage = SectionCopy.failed
+                }
             })
+    }
+
+    // MARK: Sections (V13, `tag-sections.md`)
+
+    /// Ordinary tags for a section's Tags menu, in display order.
+    private var sectionTagOptions: [TagOption] {
+        allTags.filter { !$0.isSpace }.map { TagOption($0, count: 0, isApplied: false) }.sorted(by: TagOption.displayOrder)
+    }
+
+    private func sectionActions(_ state: TranscriptViewState) -> SectionActions {
+        SectionActions(
+            tags: sectionTagOptions,
+            rename: { s in renamingSection = SectionRename(id: s.id, text: s.title) },
+            toggleTag: { s, tag in
+                var ids = s.tagIDs
+                if let i = ids.firstIndex(of: tag) { ids.remove(at: i) } else { ids.append(tag) }
+                guard ids.count <= RecordingSections.maxTags else { showToast(SectionCopy.tagLimit, announce: true); return }
+                do { try env.store.updateSection(recordingID: recordingID, sectionID: s.id, title: nil, tagIDs: ids) } catch {
+                    errorMessage = SectionCopy.failed
+                }
+            },
+            remove: { s in
+                do { try env.store.removeSection(recordingID: recordingID, sectionID: s.id) } catch {
+                    errorMessage = SectionCopy.failed
+                }
+            },
+            jump: { s in jumpToSection(s.start, state) })
+    }
+
+    private func jumpToSection(_ start: Double, _ state: TranscriptViewState) {
+        guard let i = SpeakerTimeline.turnIndex(at: start + TranscriptSections.tolerance, in: state.turns) else { return }
+        scrollToTurn(i, state)
+    }
+
+    private func commitSectionRename() {
+        guard let r = renamingSection else { return }
+        renamingSection = nil
+        do { try env.store.updateSection(recordingID: recordingID, sectionID: r.id, title: r.text, tagIDs: nil) } catch {
+            errorMessage = SectionCopy.failed
+        }
+    }
+
+    /// Find Sections: the AI splits the transcript (`SummaryJobs.findSectionsNow`).
+    private func findSections() {
+        guard let jobs = env.summaries else { return }
+        let id = recordingID
+        Task { @MainActor in
+            let outcome = await jobs.findSectionsNow(id)
+            if let text = SectionCopy.outcome(outcome) { showToast(text, announce: true) }
+        }
     }
 
     /// Tap a turn: play from its start, or pause when it is the turn playing now. Without the audio here the bottom
@@ -1505,6 +1599,8 @@ struct TurnActions {
     var changeSpeaker: ((Int) -> Void)?
     var copyTurn: (Int) -> Void
     var copyText: (Int) -> Void
+    /// V13: Start Section Here; nil where sections cannot be made (a shared transcript).
+    var startSection: ((Int) -> Void)?
 }
 
 /// One stable reference the rows call through, refreshed with the latest callbacks on every list render,
@@ -1532,6 +1628,10 @@ struct TranscriptTurnList: View {
     let actions: TurnActions
     /// False on a shared transcript: speaker names are plain text and there is no Change speaker.
     var speakerActions: Bool = true
+    /// V13 (`tag-sections.md`): the recording's sections, drawn above their first turns, and what their dividers can do.
+    var sections = RecordingSections()
+    var sectionActions: SectionActions?
+    var sectionTags: [TagOption] = []
     let onPlayingTurnHeight: (CGFloat) -> Void
     @State private var nowPlaying: TranscriptViewState.TextSpan?
     @State private var box = TurnActionsBox()
@@ -1540,11 +1640,19 @@ struct TranscriptTurnList: View {
         let _ = box.update(actions)
         let marked = state.markedTurnIndices
         let hitsByTurn = Dictionary(grouping: hits, by: \.turnIndex)
+        let sectionStarts = TranscriptSections.starts(sections, turnStarts: state.turns.map(\.range.start))
+        let sectionIndex = Dictionary(uniqueKeysWithValues: sections.sections.enumerated().map { ($1.id, $0) })
         LazyVStack(alignment: .leading, spacing: 24) {
             ForEach(Array(state.turns.enumerated()), id: \.element.id) { i, turn in
+                if let section = sectionStarts[i] {
+                    SectionDivider(section: section, index: sectionIndex[section.id] ?? 0, tags: sectionTags,
+                                   actions: sectionActions)
+                        .id(section.id)
+                }
                 let speaker = state.speaker(forTurn: i)
                 let showsSpeaker = speaker != nil
-                    && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey)
+                    && (i == 0 || state.turns[i - 1].effectiveSpeakerKey != turn.effectiveSpeakerKey
+                        || sectionStarts[i] != nil)
                 TurnRow(content: TurnRowContent(
                             index: i,
                             speaker: speaker,
@@ -1658,4 +1766,10 @@ private final class ExportCache {
         }
         return value
     }
+}
+
+/// The section being named in the rename alert.
+struct SectionRename: Equatable {
+    var id: UUID
+    var text: String
 }

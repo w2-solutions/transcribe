@@ -8,7 +8,7 @@ import TranscribeCore
 // so a clear has to be a value to reach the other devices. Feature logic (filing, creating spaces, discarding) lives in
 // the feature's own store file; these only read and write one row.
 
-public extension TranscribeSchemaV12.Folder {
+public extension TranscribeSchemaV13.Folder {
     /// What the tag is: `kindRaw` read as `TagKind`; nil and values this build does not know read as `.tag`. Setting
     /// writes the raw value (never nil), and writes nothing when it is already that value.
     var kind: TagKind {
@@ -30,7 +30,7 @@ public extension TranscribeSchemaV12.Folder {
     }
 }
 
-public extension TranscribeSchemaV12.Recording {
+public extension TranscribeSchemaV13.Recording {
     /// The user chose this recording's space (or chose no space): filing never changes it.
     var isSpaceSetByHand: Bool { spaceSetByHand ?? false }
 
@@ -43,7 +43,7 @@ public extension TranscribeSchemaV12.Recording {
     }
 }
 
-public extension TranscribeSchemaV12.RecordingSpeaker {
+public extension TranscribeSchemaV13.RecordingSpeaker {
     /// `discardedAt` of a discard that was undone: a value at 1970, so the undo syncs (a nil is never sent).
     nonisolated static let discardUndone = Date(timeIntervalSince1970: 0)
 
@@ -68,7 +68,7 @@ public extension TranscribeSchemaV12.RecordingSpeaker {
     }
 }
 
-public extension TranscribeSchemaV12.SharePerson {
+public extension TranscribeSchemaV13.SharePerson {
     /// `voiceProfileID` of a person whose link to a voice was removed: all zeros (`SyncSchema.clearedID`), a value so
     /// the unlink syncs (a nil is never sent). Names no voice.
     nonisolated static let unlinkedVoice = SyncSchema.clearedID
@@ -84,5 +84,57 @@ public extension TranscribeSchemaV12.SharePerson {
             let stored: UUID? = newValue ?? (voiceProfileID == nil ? nil : Self.unlinkedVoice)
             if voiceProfileID != stored { voiceProfileID = stored }
         }
+    }
+}
+
+// MARK: - V13 (`tag-sections.md`): sections and tag descriptions
+
+public extension TranscribeSchemaV13.Recording {
+    /// The recording's sections: `sectionsData` decoded (none when nil or unreadable). Setting stores
+    /// `RecordingSections.encoded()` (always a value, so removing the last section syncs), and writes nothing when the
+    /// bytes are the same.
+    var sections: RecordingSections {
+        get { RecordingSections.decode(sectionsData) }
+        set {
+            let data = newValue.encoded()
+            if sectionsData != data { sectionsData = data }
+        }
+    }
+}
+
+public extension TranscribeSchemaV13.Folder {
+    /// The tag's description as stored, a cleared one (empty text) included; nil = never written.
+    var storedDescription: TagDescription? {
+        get { TagDescription.decode(descriptionData) }
+        set {
+            let data = newValue?.encoded()
+            if descriptionData != data, let data { descriptionData = data }
+        }
+    }
+
+    /// The description to show and to give the models: nil when none or cleared.
+    var tagDescription: String? {
+        guard let d = storedDescription, !d.isEmpty else { return nil }
+        return d.text
+    }
+}
+
+public extension TranscribeSchemaV13.Recording {
+    /// The recording's own tags and every section's (V13): what a tag filter matches.
+    var tagIDSetWithSections: Set<UUID> {
+        guard sectionsData != nil else { return tagIDSet }
+        return tagIDSet.union(sections.allTagIDs)
+    }
+
+    /// Whether the recording or one of its sections carries `id`.
+    func hasTagHereOrInASection(_ id: UUID) -> Bool {
+        hasTag(id) || (sectionsData != nil && sections.allTagIDs.contains(id))
+    }
+
+    /// Where to open the recording for a tag filter: the first section carrying one of `tagIDs` when the recording itself
+    /// carries none of them; nil = from the top.
+    func openingSectionStart(forTags tagIDs: Set<UUID>) -> Double? {
+        guard !tagIDs.isEmpty, tagIDs.isDisjoint(with: tagIDSet), sectionsData != nil else { return nil }
+        return sections.sections.first { !Set($0.tagIDs).isDisjoint(with: tagIDs) }?.start
     }
 }

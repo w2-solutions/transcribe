@@ -45,6 +45,8 @@ public final class AppSettings {
         static let autoSummaries = "settings.autoSummaries"
         static let suggestTags = "settings.suggestTags"
         static let suggestSpace = "settings.suggestSpace"
+        static let describeTags = "settings.describeTags"
+        static let findSections = "settings.findSections"
         static let smallJobsModel = "settings.smallJobsModel"
         static let askToRecordCalls = "settings.askToRecordCalls"
         // The model list's per-Mac keys (`model-providers.md` §2.4): never synced, each behind `fakeKeyPrefix`.
@@ -141,6 +143,15 @@ public final class AppSettings {
     /// device makes the first summary of a recording it made, which no rule filed and nobody put in a space, the model
     /// for tags and spaces picks one of the user's spaces for it, or none. Per device, never synced; on by default.
     public var suggestSpace: Bool { didSet { defaults.set(suggestSpace, forKey: fakeKeyPrefix + Key.suggestSpace) } }
+    /// "Write tag descriptions with AI" on this device (Manage Tags → Options, `tag-sections.md`): after this device
+    /// makes a recording's first summary, the model for tags and spaces writes or refreshes the description of the
+    /// recording's tags and space (`TagDescriptionPolicy`). Per device, never synced; on by default. Never touches a
+    /// description typed by hand.
+    public var describeTags: Bool { didSet { defaults.set(describeTags, forKey: fakeKeyPrefix + Key.describeTags) } }
+    /// "Find sections automatically" on this device (Manage Tags → Options, `tag-sections.md`): after this device makes
+    /// the first summary of a recording of 10 minutes or more, a model whose context fits the whole transcript splits
+    /// it into sections. Per device, never synced; on by default.
+    public var findSections: Bool { didSet { defaults.set(findSections, forKey: fakeKeyPrefix + Key.findSections) } }
     /// The model for tags and spaces on this device (Liam, 2026-12-18): "" picks by itself (Claude Haiku 5.5 while a
     /// Claude key is here, else the summary's own model), `smallJobsSame` is always the summary's own model, and any
     /// other value is a Claude model id. Per device, never synced.
@@ -345,6 +356,8 @@ public final class AppSettings {
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
         suggestTags = defaults.object(forKey: fakeKeyPrefix + Key.suggestTags) as? Bool ?? true
         suggestSpace = defaults.object(forKey: fakeKeyPrefix + Key.suggestSpace) as? Bool ?? true
+        describeTags = defaults.object(forKey: fakeKeyPrefix + Key.describeTags) as? Bool ?? true
+        findSections = defaults.object(forKey: fakeKeyPrefix + Key.findSections) as? Bool ?? true
         smallJobsModel = defaults.string(forKey: fakeKeyPrefix + Key.smallJobsModel) ?? Self.smallJobsAuto
         askToRecordCalls = defaults.object(forKey: fakeKeyPrefix + Key.askToRecordCalls) as? Bool ?? Self.defaultAskToRecordCalls
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []

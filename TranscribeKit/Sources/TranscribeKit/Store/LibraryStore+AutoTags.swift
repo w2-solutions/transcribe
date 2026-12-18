@@ -15,7 +15,9 @@ public extension LibraryStore {
             .sorted(by: Folder.olderFirst)
         var byTitle: [String: Folder] = [:]
         for tag in tags where byTitle[Folder.titleKey(tag.name)] == nil { byTitle[Folder.titleKey(tag.name)] = tag }
-        return byTitle.values.sorted(by: Folder.displayOrder).map { AutoTagChoice(id: $0.id, title: $0.title) }
+        return byTitle.values.sorted(by: Folder.displayOrder).map {
+            AutoTagChoice(id: $0.id, title: $0.title, description: $0.tagDescription)
+        }
     }
 
     /// Whether the recording carries a tag: any id in its list (or its folder, written or derived, or a folder that has

@@ -271,6 +271,9 @@ struct RecordProjector {
                  // taking a recording out of its space reaches the other devices.
                  "spaceID": .uuid(r.spaceID ?? (r.spaceSetByHand != nil ? SyncSchema.clearedID : nil)),
                  "spaceSetByHand": r.spaceSetByHand.map { SyncValue.bool($0) } ?? .null,
+                 // V13 (`tag-sections.md`). The stored JSON as written or received; nil (never written) hashes as
+                 // missing and is never sent. Removing the last section stores a value (`RecordingSections.encoded()`).
+                 "sections": .bytes(r.sectionsData),
                  "duration": .double(r.duration), "noSpeech": .bool(r.noSpeech), "marks": .doubles(r.marks),
                  "peaks": .floats(r.peaks), "asrModelID": .string(r.asrModelID),
                  "embeddingModelKey": .string(r.embeddingModelKey),
@@ -316,7 +319,9 @@ struct RecordProjector {
             // written or received, so applying and projecting again gives the server's hash). nil hashes as missing and
             // is never sent, so every tag from before V11 hashes as before.
             f = ["name": .string(fd.name), "createdAt": .date(fd.createdAt), "kind": .string(fd.kindRaw),
-                 "spaceOrder": fd.spaceOrder.map { SyncValue.int($0) } ?? .null, "spaceRules": .bytes(fd.spaceRulesData)]
+                 "spaceOrder": fd.spaceOrder.map { SyncValue.int($0) } ?? .null, "spaceRules": .bytes(fd.spaceRulesData),
+                 // V13 (`tag-sections.md`): nil hashes as missing and is never sent; a clear is a value.
+                 "description": .bytes(fd.descriptionData)]
         case .groupLabel(let l):
             // The anchor travels as its stored bytes, never decoded and packed again: the resolver compares it with
             // the samples' vectors bit for bit, and a sample's `vector` travels as its stored bytes too.

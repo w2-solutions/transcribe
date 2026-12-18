@@ -32,7 +32,7 @@ struct MigrationV11Tests {
         return (root, root.appendingPathComponent("Library.store"), manifest)
     }
 
-    /// The frozen V11 schema's entity hashes (the current schema's are `MigrationV12Tests.v12VersionHashes()`).
+    /// The frozen V11 schema's entity hashes (the current schema's are `MigrationV13Tests.v13VersionHashes()`).
     static func v11VersionHashes() throws -> [String: Data] {
         try MigrationTests.versionHashes(of: Schema(versionedSchema: TranscribeSchemaV11.self))
     }
@@ -92,7 +92,7 @@ struct MigrationV11Tests {
         }
 
         // The store on disk is now a current store, and reopening it changes nothing.
-        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV12Tests.v12VersionHashes()))
+        #expect(try MigrationTests.versionHashes(at: storeURL) == (try MigrationV13Tests.v13VersionHashes()))
         let reopened = try ModelContainerFactory.make(inMemory: false, url: storeURL)
         #expect(try Self.manifest(reopened.mainContext) == expected)
     }
@@ -149,7 +149,7 @@ struct MigrationV11Tests {
         do { _ = try ModelContainerFactory.make(inMemory: false, url: storeURL) }
         let hashes = try MigrationTests.versionHashes(at: storeURL)
         let v10 = try V10FixtureWriter.v10VersionHashes()
-        #expect(hashes == (try MigrationV12Tests.v12VersionHashes()))
+        #expect(hashes == (try MigrationV13Tests.v13VersionHashes()))
         #expect(Set(hashes.keys) == Set(v10.keys))
         for (entity, hash) in v10 where !Self.changedEntities.contains(entity) { #expect(hashes[entity] == hash, "\(entity)") }
         for entity in Self.changedEntities { #expect(hashes[entity] != v10[entity], "\(entity)") }

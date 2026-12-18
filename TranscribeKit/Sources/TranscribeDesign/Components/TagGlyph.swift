@@ -9,7 +9,7 @@ public extension EnvironmentValues {
 /// A tag's emoji as drawn (`ui-redesign-rounds.md` "Tag icons"): the emoji itself, or while Tag icons is Symbols, its SF
 /// Symbol (`TagSymbol`). Sized by the font in the environment, as the `Text` it replaces; a symbol takes the colour of
 /// the text where it sits, except the five colour emoji, which keep their colour. An emoji the table does not list
-/// draws as itself. VoiceOver reads a symbol as it read the emoji.
+/// draws the plain tag symbol (`TagSymbol.fallback`). VoiceOver reads a symbol as it read the emoji.
 public struct TagGlyph: View {
     let emoji: String
     let symbolWidth: CGFloat?

@@ -9,7 +9,7 @@ import TranscribeCore
 //
 // These accessors extend the current schema's types: a later schema moves them with the other computed accessors.
 
-public extension TranscribeSchemaV12.Folder {
+public extension TranscribeSchemaV13.Folder {
     /// The longest tag title the store accepts, after trimming and without the emoji (every tag text field cuts input
     /// at this length).
     nonisolated static let maxNameLength = 40
@@ -63,7 +63,7 @@ public extension TranscribeSchemaV12.Folder {
     var displayEmoji: String { emoji ?? TagName.defaultEmoji(title: title, id: id) }
 }
 
-public extension TranscribeSchemaV12.Recording {
+public extension TranscribeSchemaV13.Recording {
     /// The recording's tag ids: `tagIDs` once written on this device, else the legacy folder's id (every recording a
     /// pre-V6 build wrote), else none. Ids of tags that have not arrived, or were deleted, are included; resolving
     /// them (`tags`, `tags(resolvingIn:)`) skips them.
@@ -103,7 +103,7 @@ public extension TranscribeSchemaV12.Recording {
     }
 }
 
-public extension TranscribeSchemaV12.VoiceProfile {
+public extension TranscribeSchemaV13.VoiceProfile {
     /// The voice's tag ids (V11, `voice-tags.md`): `tagIDs`, nil read as none. Ids of tags that have not arrived, or
     /// were deleted, are included; resolving them (`tags(resolvingIn:)`) skips them.
     var tagIDSet: Set<UUID> { Set(tagIDs ?? []) }
