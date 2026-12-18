@@ -56,6 +56,10 @@ public struct ModelListPresentation: Sendable, Equatable {
         case openApp(ServerKind, title: String)
         /// "Add a Server Address…" (the Mac only).
         case addServer(title: String)
+        /// One of Claude's models: Add puts it on every device (`ModelRanking.addClaude`). Title "Claude Opus 5.5".
+        case claude(model: String, title: String)
+        /// "Add Your Claude API Key…": opens the key sheet, with no key on this device.
+        case claudeKey(title: String)
 
         public var id: String {
             switch self {
@@ -63,12 +67,15 @@ public struct ModelListPresentation: Sendable, Equatable {
             case .found(let ref, _): "found|" + ref.string
             case .openApp(let kind, _): "app|" + kind.rawValue
             case .addServer: "server"
+            case .claude(let model, _): "claude|" + model
+            case .claudeKey: "claudeKey"
             }
         }
 
         public var title: String {
             switch self {
-            case .removed(_, let title), .found(_, let title), .openApp(_, let title), .addServer(let title): title
+            case .removed(_, let title), .found(_, let title), .openApp(_, let title), .addServer(let title),
+                 .claude(_, let title), .claudeKey(let title): title
             }
         }
     }
@@ -82,6 +89,22 @@ public struct ModelListPresentation: Sendable, Equatable {
     public var apps: [AddOption]
     /// "Add a Server Address…", on a Mac whose source takes typed addresses.
     public var addServer: AddOption?
+    /// Add Model's Claude section: the key's models not yet listed on this device, or the key item with no key. Empty
+    /// without a hosted source.
+    public var claude: [AddOption] = []
+    /// Settings' Claude API key row, nil without a hosted source.
+    public var claudeKey: ClaudeKeyRow?
+    /// What a Claude row sends and who pays, while a Claude row is listed.
+    public var claudeNote: String?
+
+    /// Settings → Summaries → Claude API key.
+    public struct ClaudeKeyRow: Sendable, Equatable {
+        public var state: HostedKeyState
+        /// "Added · …a1B2", "Not added", "Key not accepted".
+        public var status: String
+        public var hasKey: Bool
+    }
+
     /// The heading of `found` ("Found on this Mac").
     public var foundTitle: String
     /// The one disabled item when the menu has nothing else: "Models on your devices are added by themselves."
@@ -137,6 +160,10 @@ public struct ModelListPresentation: Sendable, Equatable {
         public var takesAddresses = false
         /// This device can't run Apple's model at all (`deviceNotEligible`), so it has no Apple row.
         public var appleIneligible = false
+        /// Claude on this device (`HostedModelSource`): nil without one.
+        public var claudeKey: HostedKeyState?
+        public var claudeKeyHint: String?
+        public var claudeOffered: [HostedModelOption] = []
         public var locale: Locale = .current
 
         public init(list: EffectiveList, selfID: UUID, platform: DevicePlatform, labels: [UUID: String], syncOn: Bool,
@@ -206,7 +233,19 @@ public struct ModelListPresentation: Sendable, Equatable {
         }
         let addServer: AddOption? = i.platform == .mac && i.takesAddresses
             ? .addServer(title: SummaryCopy.addServerAddress) : nil
-        let nothing = removed.isEmpty && found.isEmpty && apps.isEmpty && addServer == nil
+        var claude: [AddOption] = []
+        if let state = i.claudeKey {
+            if state == .none {
+                claude = [.claudeKey(title: SummaryCopy.claudeAddKey)]
+            } else {
+                claude = i.claudeOffered.compactMap { option in
+                    let ref = RowRef(device: i.selfID, key: option.key)
+                    guard !listed.contains(ref), !hidden.contains(ref) else { return nil }
+                    return .claude(model: option.model, title: option.displayName)
+                }
+            }
+        }
+        let nothing = removed.isEmpty && found.isEmpty && apps.isEmpty && addServer == nil && claude.isEmpty
 
         let firstReady = visible.first { row in
             guard row.ref.key.isChoosable, row.status == .ready else { return false }
@@ -215,7 +254,7 @@ public struct ModelListPresentation: Sendable, Equatable {
             SummaryCopy.modelOnDevice($0.displayModel, device: label($0.ref.device))
         } ?? SummaryCopy.noModelReady
 
-        return ModelListPresentation(
+        var made = ModelListPresentation(
             rows: rows, removed: removed, found: found, apps: apps, addServer: addServer, foundTitle: copy.foundHere,
             addNothing: nothing ? SummaryCopy.addedByThemselves : nil, canEdit: i.canEdit,
             canReorder: i.canEdit && visible.count >= 2,
@@ -228,6 +267,14 @@ public struct ModelListPresentation: Sendable, Equatable {
             appleOnly: visible.isEmpty ? i.appleIneligible : visible.allSatisfy { $0.ref.key == .apple },
             firstReady: firstReady,
             order: rows.map { "\($0.ref.key.raw) on \($0.device)" }.joined(separator: "; "))
+        made.claude = claude
+        if let state = i.claudeKey {
+            made.claudeKey = ClaudeKeyRow(state: state,
+                                          status: SummaryCopy.claudeKeyStatus(state, hint: i.claudeKeyHint),
+                                          hasKey: state != .none)
+        }
+        if visible.contains(where: { ClaudeModels.isClaude($0.ref.key) }) { made.claudeNote = SummaryCopy.claudeNote }
+        return made
     }
 
     /// The iPhone's drag on the Summaries page (board S-iPhone-Summaries): a row's handle, carrying the row's id, dropped
@@ -275,6 +322,9 @@ public struct ModelListPresentation: Sendable, Equatable {
             switch ownReason {
             case .notOnThisMac?: return SummaryCopy.cloudModel
             case .addressRefused?: return SummaryCopy.addressNotOnThisMac
+            case .keyRejected?: return SummaryCopy.claudeKeyRejectedShort
+            case .outOfCredit?: return SummaryCopy.claudeOutOfCreditShort
+            case .notSetUp? where ClaudeModels.isClaude(row.ref.key): return SummaryCopy.claudeNoKeyShort
             default: return SummaryCopy.notAvailableOn(device)
             }
         }

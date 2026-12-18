@@ -12,6 +12,7 @@ let package = Package(
         .library(name: "TranscribeFluid", targets: ["TranscribeFluid"]),
         .library(name: "TranscribeAppleModel", targets: ["TranscribeAppleModel"]),
         .library(name: "TranscribeLocalModel", targets: ["TranscribeLocalModel"]),
+        .library(name: "TranscribeClaudeAPI", targets: ["TranscribeClaudeAPI"]),
         .library(name: "TranscribeFakes", targets: ["TranscribeFakes"]),
         .library(name: "TranscribeCloudKit", targets: ["TranscribeCloudKit"]),
         .library(name: "TranscribeMCP", targets: ["TranscribeMCP"]),
@@ -36,6 +37,10 @@ let package = Package(
         // OpenAI-compatible API of Ollama, LM Studio, mlx_lm.server and llama.cpp, behind TranscribeCore's language
         // protocols. Foundation's URLSession only; the summariser, the chat and `Summaries/` stay free of network code.
         .target(name: "TranscribeLocalModel", dependencies: ["TranscribeCore"]),
+        // The only target that reaches api.anthropic.com (`claude-summaries.md`): Claude's models with the user's own
+        // API key, behind TranscribeCore's language protocols, and the key in the iCloud Keychain. URLSession and
+        // Security only; linked by both apps.
+        .target(name: "TranscribeClaudeAPI", dependencies: ["TranscribeCore"]),
         .target(name: "TranscribeFakes", dependencies: ["TranscribeCore", "TranscribeKit"]),
         // The only target that imports CloudKit (D23): CKSyncEngine behind `SyncTransport`, the record codec and the
         // account observer. Everything else in sync is tested over the fake in TranscribeKitTests.
@@ -64,6 +69,8 @@ let package = Package(
         .testTarget(name: "TranscribeLocalModelTests",
                     dependencies: ["TranscribeLocalModel", "TranscribeCore", "TranscribeKit"],
                     resources: [.copy("Fixtures")]),
+        // The wire format, the stream, errors, chat rounds and the hub, over a scripted transport: no network.
+        .testTarget(name: "TranscribeClaudeAPITests", dependencies: ["TranscribeClaudeAPI", "TranscribeCore"]),
         .testTarget(name: "TranscribeFluidTests", dependencies: ["TranscribeFluid"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v6]   // NO .defaultIsolation(MainActor.self): toolchain pitfall 2

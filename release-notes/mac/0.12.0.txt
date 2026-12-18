@@ -1,0 +1,5 @@
+Summaries with Claude. Add your own Anthropic API key in Settings → Summaries → Claude, then add Claude Opus 5.5, Sonnet 5.5, Fable 5.2 or Haiku 5.5 from Add Model. Claude can then make your summaries, titles and chat answers. The key is kept in your iCloud Keychain, so your other devices get it too. What Claude reads is sent to Anthropic.
+
+Tags and spaces by Haiku. With a key, Claude Haiku 5.5 picks tags (and now a space) after a recording's first summary. Choose another model under "Model for tags and spaces", or turn off Suggest a space.
+
+Update the iPhone app to 0.12.0 too.

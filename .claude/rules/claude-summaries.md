@@ -1,0 +1,49 @@
+---
+paths:
+  - "**/*Claude*"
+  - "**/*Hosted*"
+  - "**/SpaceSuggester*"
+  - "**/*AutoTag*"
+  - "TranscribeKit/Sources/TranscribeClaudeAPI/**"
+  - "TranscribeKit/Sources/TranscribeKit/Summaries/**"
+  - "Apps/Shared/Sources/Settings/Sections/SummariesSettingsSection.swift"
+  - "Apps/Shared/Sources/Settings/Sections/ModelListCard.swift"
+  - "Apps/iPhone/Sources/Settings/SummariesPhonePage.swift"
+  - "Apps/Shared/Sources/App/Composition.swift"
+---
+
+# Claude models with the user's own API key
+
+Built 2026-12-18 on the branch `claude/project-thread-qeqrtq` at Liam's request, not released. Not compiled or run when first written (the cloud container has no Swift); see "Not yet verified".
+
+## Decisions (Liam, 2026-12-17 and 2026-12-18)
+
+- The user's own Anthropic API key, not a claude.ai sign-in: Anthropic forbids apps from offering claude.ai login or routing requests through Pro, Max or Ultra plans. Ultra includes $200 a month of API credits (Max $100), claimed at claude.ai Settings → Billing → API credits → Link organization (one Console organisation; 7 days on the plan first; credits expire each billing cycle). A key of that organisation spends them; with no card and no auto-reload, requests stop and nothing is charged.
+- The key syncs through the iCloud Keychain (replaces "an API key never syncs"): a synchronizable generic password, service `ai.w2solutions.transcribe.claude-api-key`, account `anthropic`, in the access group `53FBF5CS9U.ai.w2solutions.transcribe.shared` shared by both apps (`keychain-access-groups` in both signed entitlement files). Where a build lacks the entitlement (local Debug, UI tests) it falls back to an item on this device only. Never through Transcribe's own CloudKit records, never logged.
+- Claude Opus 5.5 is the default summary model (the first model offered); the user may add Opus 5.5, Sonnet 5.5, Fable 5.2 and Haiku 5.5 (Anthropic's list read with the key; generation 5 or later, no dated ids, no Mythos).
+- Haiku 5.5 does the tags and the space ("Model for tags and spaces", per device, never synced: Automatic = Haiku 5.5 while a key works here, else the summary's model; Same as summaries; or a Claude model). This is the one exception to "a model not in the list is never used": a short job on the summary's own text, with a model the user picked for it.
+- "Suggest a space" (Settings → Summaries, per device, on by default): after a recording's first ready summary, only when it is in no space, was not put in one by hand, and was made on this device, the model for tags and spaces picks one of the user's spaces or none. Rules (`spaces.md`) still come first; a picked space is not "by hand", so a later rule may move it. The transcript's reason line reads like any automatic filing (no "Filed by Claude" field).
+- Claude may make the recipient's own summary of a copy shared with them (Q3, yes): the first ready Apple or Claude row of this device. Model servers still never get another person's transcript. Chat on a shared copy stays Apple-only (follow-up).
+- Automatic titles and summaries work as with any row.
+
+## How it is built
+
+- `TranscribeCore/Language/HostedModelSource.swift`: `ClaudeModels` (company `anthropic`, defaults, known ids, display names), `HostedKeyState`, `HostedModelOption`, `HostedKeyError`, `@MainActor protocol HostedModelSource`.
+- `TranscribeClaudeAPI` (both apps; the only target that reaches api.anthropic.com): `ClaudeWire` (request body, SSE events, `BlockBuilder`, model list, `offerable`), `ClaudeTransport` + `URLSessionClaudeTransport` (ephemeral, no cookies or cache), `ClaudeErrors` (401/403 key rejected; 400 "credit balance"/402 out of credit; 404 model gone; 413 context; 429/529 rate limited; 408/504 timeout; else 29,000 + status), `ClaudeTextGenerator`, `ClaudeChatSession`, `ClaudeAccount` + `ClaudeProvider`, `ClaudeKeyStore` (`KeychainClaudeKeyStore`, `MemoryClaudeKeyStore`), `ClaudeHub`.
+- Requests: streamed Messages API, `anthropic-version: 2023-06-01`. No `thinking`, `temperature` or `top_p` fields (Opus 5.5 refuses them); `output_config.effort` low for titles and tags, medium for notes, combine and chat; `max_tokens` = the response allowance + 4,000 for thinking, with the word limit (60% of the allowance) said in the system prompt. Labelled plain text, no guided generation. Context planned at 200,000 tokens; tokens estimated at 3 ASCII characters (2 others) a token.
+- Chat: the conversation is held in the session and sent whole; it only grows, each turn kept exactly as Claude sent it (thinking blocks and signatures included), because current models check earlier turns come back unchanged. Up to 3 tool rounds, at most 4 calls a round; the last round lists the tools with `tool_choice` none (forced `any`/`tool` returns 400). A failed or stopped answer leaves nothing.
+- Out of credit: rows show "Out of API credit" and are tried again an hour later (`ClaudeAccount.creditRecheck`). A refused key: "Key refused", until a new key is saved.
+- The list: Add Model → Claude adds an explicit row `hosted|anthropic|<model>` for every device the list counts (`ModelRanking.addClaude`); `chooseHosted` sets `hosted.chosen` from this device's explicit Claude rows. No schema change, no CloudKit deploy. Older builds show the rows as not choosable.
+- Settings → Summaries (both apps): "Suggest a space", then a "Claude" heading with `ClaudeSettingsBlock` (API key row: Add/Change/Remove; Model for tags and spaces; footnotes) and `ClaudeKeySheet` (SecureField, checked against `GET /v1/models` before saving).
+- Fakes: `FakeHostedModelSource` (no network; `TRANSCRIBE_CLAUDE_KEY` gives a key in DEBUG fake/UI-test runs; a key ending "bad" is refused, "offline" cannot be checked). `ScriptedTextGenerator` answers a space request like a tag request.
+
+## Tests
+
+- `TranscribeClaudeAPITests` (scripted transport, no network): `ClaudeWireTests`, `ClaudeGeneratorTests`, `ClaudeChatSessionTests`, `ClaudeHubTests`, `ClaudeAccountTests`.
+- `TranscribeKitTests/ClaudeSummaryJobsTests.swift`: rows and Add Model, the top Claude row makes the summary with its provenance, a refused key passes to the next row, Haiku does the tags, Same as summaries, no key, the space suggestion and its switch, settings defaults; `SpaceSuggesterTests`.
+
+## Not yet verified
+
+- Compiled on the Mac on 2026-12-18: `swift build --build-tests`, `make build-mac` and the iPhone simulator build (build-for-testing) succeed; `TranscribeClaudeAPITests` (35) and the affected TranscribeKit filters (185 tests in 20 suites) pass. UI tests not run.
+- Never run against the real API, a real key, a real iCloud Keychain, or the provisioning profiles with `keychain-access-groups` (the Mac's Developer ID profile once lacked Associated Domains; check the group is allowed before a release).
+- UI tests for the Claude settings: none yet.

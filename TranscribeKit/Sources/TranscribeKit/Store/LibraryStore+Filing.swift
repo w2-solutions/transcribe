@@ -103,3 +103,28 @@ extension LibraryStore {
         return "this \(platform.noun)"
     }
 }
+
+// A space picked by the model for tags and spaces (`claude-summaries.md` "Tags and spaces"): asked only after the rules
+// left a recording without a space, and written only while that is still so.
+public extension LibraryStore {
+    /// The spaces the model may pick from for the recording, in space order; empty when it must not be asked: no
+    /// spaces, the recording made on another device, already in a space, or set by hand.
+    func spaceSuggestionChoices(recordingID: UUID) throws -> [SpaceItem] {
+        let r = try recording(recordingID)
+        guard r.spaceID == nil, !r.isSpaceSetByHand, isOwnCapture(r) else { return [] }
+        return filingSpaces()
+    }
+
+    /// Puts the recording in the picked space (not by hand, so a later rule may move it), only while it is still in no
+    /// space and not set by hand, and the space exists. Returns whether it was written.
+    @discardableResult
+    func applySuggestedSpace(_ spaceID: UUID, toRecording recordingID: UUID) throws -> Bool {
+        let r = try recording(recordingID)
+        guard r.spaceID == nil, !r.isSpaceSetByHand, filingSpaces().contains(where: { $0.id == spaceID }) else {
+            return false
+        }
+        r.setSpace(spaceID, byHand: false)
+        try saveAutomatically()
+        return true
+    }
+}

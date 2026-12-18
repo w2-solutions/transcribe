@@ -81,6 +81,7 @@ public final class ModelRanking {
             let prompt = SummaryPrompts.promptID(next.promptText)
             if prompt != promptStamp { promptStamp = prompt }
             chooseOffered()
+            chooseHosted()
         }
         let state = syncState
         if editable != canEdit { editable = canEdit }
@@ -98,6 +99,16 @@ public final class ModelRanking {
             return server == .mlx
         }.map(\.ref.key))
         if local.chosenOffered != chosen { local.chosenOffered = chosen }
+    }
+
+    /// Claude's models this device's list holds (`claude-summaries.md`): the rows the user added with Add Model, one
+    /// per device, are rows of the hosted source on this device. A row removed again leaves the set.
+    private func chooseHosted() {
+        guard let hosted = providers.hosted else { return }
+        let chosen = Set(effective.rows.filter { row in
+            row.isThisDevice && row.explicit && ClaudeModels.isClaude(row.ref.key)
+        }.map(\.ref.key))
+        if hosted.chosen != chosen { hosted.chosen = chosen }
     }
 
     /// Milestone 1's chosen model (`settings.pinFirstWhenFound`, `ModelSettingsMigration`) goes to the top of the list
@@ -380,6 +391,11 @@ public final class ModelRanking {
             }
         }
         inputs.takesAddresses = (providers.local as? any LocalServerAddressBook) != nil
+        if let hosted = providers.hosted {
+            inputs.claudeKey = hosted.keyState
+            inputs.claudeKeyHint = hosted.keyHint
+            inputs.claudeOffered = hosted.offered
+        }
         return ModelListPresentation.make(inputs)
     }
 
@@ -404,6 +420,23 @@ public final class ModelRanking {
     @discardableResult public func remove(_ row: RowRef) -> EditResult { userEdit(.remove(row)) }
     /// Add Model: brings a removed (or offered) row back, at the bottom.
     @discardableResult public func add(_ row: RowRef) -> EditResult { userEdit(.add(row)) }
+    /// Add Model → Claude: the model as a row of every device the list counts, this one first, at the bottom
+    /// (`claude-summaries.md`: the key syncs through the iCloud Keychain, so each device can run it). A device without
+    /// the key yet shows its row as waiting for it. Stops at the first edit that is not saved.
+    @discardableResult public func addClaude(model: String) -> EditResult {
+        refresh()
+        let key = ClaudeModels.key(model)
+        let selfID = selfID
+        let others = effective.devices.map(\.id).filter { $0 != selfID }
+        var result = EditResult.notNow
+        for device in [selfID] + others {
+            let ref = RowRef(device: device, key: key)
+            if effective.rows.contains(where: { $0.ref == ref && $0.explicit }) { continue }
+            result = userEdit(.add(ref))
+            if result != .saved { return result }
+        }
+        return result == .notNow && effective.rows.contains { $0.ref.key == key } ? .saved : result
+    }
     /// D10: minutes to wait for a higher row, 0 to 1,440.
     @discardableResult public func setWait(_ minutes: Int) -> EditResult { userEdit(.setWait(minutes)) }
     /// D25: the custom prompt, cleaned (control characters removed, trimmed, within the limits); nil, an empty text or

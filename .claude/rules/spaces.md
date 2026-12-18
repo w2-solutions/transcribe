@@ -76,6 +76,8 @@ Built 2026-12-16 (workstream 1.8, branch `rd/t1-claude`), without a compiler; co
 - The space switch syncs (it is in the space's rules), so turning it off on the iPhone hides the space from Claude on every Mac. Settings → Claude on the Mac lists the spaces Claude cannot read ("Claude doesn't read: Personal") under its main switch: `ClaudeSpaceGate(folders:).unreadableSpaceNames` (space order).
 - Tests (`TranscribeMCPHostTests/LibraryReaderSpaceTests`): `aHiddenSpaceDisappearsFromEveryTool` (canvas seed, Personal off: list, count, search by transcript and title, speaker filter, tag, read by id equal to an unknown id's reply, no word of it in any reply, and back on), `aReadableSpaceIsFoundByNameAndSharedTagsStayNamed`, `noSpaceSettingOffHidesRecordingsInNoSpace`, `aSpaceThatIsNotHereReadsAsNoSpace`, `searchSpeakersAndSummariesNeverReachAHiddenRecording`, `aSpaceIsNeverListedAsATag`, `sharedCopiesAreUntouched`, `theGateReadsSpacesAndNoSpace`, `theGateIsBuiltFromSpacesOnly`.
 
+- **Suggest a space** (2026-12-18, `claude-summaries.md`): when the rules leave a recording made here in no space and nobody set one by hand, the model for tags and spaces may pick one after the first summary (not by hand, so a later rule may still move it).
+
 ## Space switcher (`TranscribeDesign/Components/SpaceSwitcher.swift`, tranche 1.10)
 
 - A single horizontal row of names, scrolling sideways, at the top of Recordings, People and Search (iPhone) and above the list on the Mac's Recordings and People. Order: "All", then every space by `spaceOrder`, then on Recordings only a "+" button (accessibility label "New Space") that opens New Space.

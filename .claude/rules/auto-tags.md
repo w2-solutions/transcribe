@@ -81,6 +81,10 @@ Swift toolchain, so neither `swift test` nor either app has compiled it. The sum
 - A by-hand first Summarise also tags; a declined summary followed by a ready one counts as the first ready one.
 - A recording whose only tag list is a written empty list counts as untagged.
 
+## The model for tags (2026-12-18)
+
+- Tags (and since 2026-12-18 a space) use the "Model for tags and spaces": Claude Haiku 5.5 by itself while a Claude key works here, else the summary's model (`claude-summaries.md`, `SummaryJobs.smallJobsGenerator`, `afterFirstSummary`).
+
 ## Not yet verified
 
 - Everything: compiling, every test above, both apps, any real model (whether Apple's model or a local server answers

@@ -36,6 +36,10 @@ struct ModelListCard: View {
         var setOpensWhenNeeded: (ServerKind, Bool) -> Void
         /// "Add a Server Address…" (the Mac's sheet); nil where it is not offered.
         var addServer: (() -> Void)?
+        /// Add Model → a Claude model: a row on every device (`ModelRanking.addClaude`).
+        var addClaude: ((String) -> Void)? = nil
+        /// "Add Your Claude API Key…": the key sheet.
+        var addClaudeKey: (() -> Void)? = nil
     }
 
     let model: ModelListPresentation
@@ -304,6 +308,22 @@ struct AddModelMenuItems: View {
         ForEach(Array(model.apps.enumerated()), id: \.element.id) { i, option in
             addButton(option, index: model.removed.count + model.found.count + i)
         }
+        if !model.claude.isEmpty {
+            Section(SummaryCopy.claudeSection) {
+                ForEach(model.claude) { option in
+                    switch option {
+                    case .claude(let id, let title):
+                        Button(title) { actions.addClaude?(id) }
+                            .accessibilityIdentifier(AX.Summaries.addClaude(id))
+                    case .claudeKey(let title):
+                        Button(title) { actions.addClaudeKey?() }
+                            .accessibilityIdentifier(AX.Summaries.addClaudeKey)
+                    default:
+                        EmptyView()
+                    }
+                }
+            }
+        }
         if let server = model.addServer, let addServer = actions.addServer {
             if !picks.isEmpty { Divider() }
             Button(server.title, action: addServer)
@@ -322,6 +342,8 @@ struct AddModelMenuItems: View {
             case .removed(let ref, _), .found(let ref, _): actions.add(ref)
             case .openApp(let kind, _): actions.openApp(kind)
             case .addServer: actions.addServer?()
+            case .claude(let id, _): actions.addClaude?(id)
+            case .claudeKey: actions.addClaudeKey?()
             }
         }
         .accessibilityIdentifier(AX.Summaries.addModelOption(index))

@@ -378,8 +378,8 @@ extension SummaryJobs {
                 savedReady = save(summary, outcome: outcome, job: job, expected: job.expected, hash: hash,
                                   source: source)
                 if savedReady {
-                    await suggestTags(after: summary, job: job, generator: generator, token: token,
-                                      firstReady: firstReady)
+                    await afterFirstSummary(summary, job: job, generator: generator, token: token,
+                                            firstReady: firstReady)
                 }
                 return
             }
@@ -476,8 +476,10 @@ extension SummaryJobs {
     /// server answers with, so "retry once by another model" (D15) compares one string on every device. Apple's row
     /// writes the provider's model id.
     nonisolated static func byModel(row: RowRef, generator: any TextGenerating) -> String {
-        if case .local(_, let model) = row.key { return model }
-        return generator.info.modelID
+        switch row.key {
+        case .local(_, let model), .hosted(_, let model): return model
+        case .apple, .unknown: return generator.info.modelID
+        }
     }
 
     /// Writes the result (`summaries-engine.md` "Saving" and "Failures"): a ready result by compare-and-set; a

@@ -124,6 +124,8 @@ public struct SummaryCopy: Sendable, Equatable {
         case .notOnThisMac: "This is a cloud model that doesn’t run on this Mac, so Transcribe doesn’t use it."
         case .addressRefused: "The model server’s address isn’t on this Mac, so Transcribe doesn’t use it."
         case .unsupportedLanguage: Self.declinedLanguage
+        case .keyRejected: Self.claudeKeyRejected
+        case .outOfCredit: Self.claudeOutOfCredit
         }
     }
 
@@ -174,6 +176,85 @@ public struct SummaryCopy: Sendable, Equatable {
     /// The two suggestions of an empty chat.
     public static let suggestions = ["What was decided?", "Who agreed to do what?"]
     public static let notSetUp = "This model isn’t set up yet."
+
+    // MARK: Claude (`claude-summaries.md`)
+
+    public static let claudeKeyRejected = "Anthropic didn’t accept your Claude API key. Change it in Settings → Summaries."
+    public static let claudeOutOfCredit =
+        "Your Claude API credit has run out. Summaries with Claude start again when it comes back."
+    /// A Claude row's status.
+    public static let claudeKeyRejectedShort = "Key not accepted"
+    public static let claudeOutOfCreditShort = "Out of credit"
+    public static let claudeNoKeyShort = "No API key on this device yet"
+    /// Add Model's section heading and its setup item.
+    public static let claudeSection = "Claude"
+    public static let claudeAddKey = "Add Your Claude API Key…"
+    /// What a Claude row sends, under the list (shown while any Claude row is listed).
+    public static let claudeNote = "Claude models run at Anthropic, not on your devices. Transcribe sends them the "
+        + "transcript text with speaker names and your summary instructions, never audio or voice data. They’re paid "
+        + "from the Console organisation your key belongs to."
+    /// Settings → Summaries → Claude API key.
+    public static let claudeKeyTitle = "Claude API key"
+    public static let claudeKeyNone = "Not added"
+    public static let claudeKeyChecking = "Checking…"
+    public static func claudeKeySaved(_ hint: String) -> String { "Added · \(hint)" }
+    public static let claudeChangeKey = "Change Key…"
+    public static let claudeRemoveKey = "Remove Key"
+    public static let claudeRemoveKeyMessage =
+        "The key is removed from this device and, through iCloud Keychain, from your other devices. Claude rows stay "
+        + "in your list and wait for a key."
+    /// The key sheet.
+    public static let claudeKeySheetTitle = "Claude API Key"
+    public static let claudeKeyField = "sk-ant-…"
+    public static let claudeKeyExplanation =
+        "Paste an API key from console.anthropic.com. If your Claude plan includes monthly API credit, link it to that "
+        + "key’s Console organisation in claude.ai Settings → Billing; summaries then use that credit first. The key is "
+        + "kept in your iCloud Keychain, so your other devices get it too."
+    public static let claudeKeySave = "Save"
+    public static let claudeKeyMalformed = "That doesn’t look like a Claude API key. It starts with sk-ant-."
+    public static let claudeKeyRefused = "Anthropic didn’t accept that key."
+    public static let claudeKeyOffline = "Couldn’t reach Anthropic. Check your connection and try again."
+    public static let claudeKeyNotKept = "The key couldn’t be saved in your Keychain."
+
+    public static func claudeKeyError(_ error: HostedKeyError) -> String {
+        switch error {
+        case .malformed: claudeKeyMalformed
+        case .rejected: claudeKeyRefused
+        case .offline: claudeKeyOffline
+        case .couldNotSave: claudeKeyNotKept
+        }
+    }
+
+    public static func claudeKeyStatus(_ state: HostedKeyState, hint: String?) -> String {
+        switch state {
+        case .none: claudeKeyNone
+        case .checking: claudeKeyChecking
+        case .valid: claudeKeySaved(hint ?? "")
+        case .rejected: claudeKeyRejectedShort
+        case .outOfCredit: claudeOutOfCreditShort
+        }
+    }
+
+    /// The model for tags and spaces (per device).
+    public static let smallJobsTitle = "Model for tags and spaces"
+    public static let smallJobsSame = "Same as summaries"
+    public static let smallJobsAuto = "Automatic"
+    /// The value the "Model for tags and spaces" row shows (`AppSettings.smallJobsModel`).
+    public static func smallJobsValue(_ choice: String, hasKey: Bool) -> String {
+        switch choice {
+        case "": hasKey ? "\(smallJobsAuto) (\(ClaudeModels.displayName(ClaudeModels.smallJobsDefault)))"
+            : smallJobsAuto
+        case "same": smallJobsSame
+        default: ClaudeModels.displayName(choice)
+        }
+    }
+    public static let smallJobsFootnote =
+        "Picking tags and a space is a short job, so a small model does it well. It reads the new summary, your tag "
+        + "names and your space names."
+    /// Settings → Summaries switch: file a new recording in a space from its summary.
+    public static let suggestSpace = "Suggest a space"
+    public static let suggestSpaceFootnote =
+        "When no rule files a new recording, the model picks one of your spaces from its summary, or leaves it."
     public static let openSettings = "Open Settings"
     public static let noText = "There’s nothing to chat about in this recording."
     /// D18: the chat's model was removed from the list.
@@ -212,6 +293,8 @@ public struct SummaryCopy: Sendable, Equatable {
         case .notOnThisMac: "This is a cloud model that doesn’t run on this Mac, so Transcribe doesn’t use it."
         case .addressRefused: "The model server’s address isn’t on this Mac, so Transcribe doesn’t use it."
         case .unsupportedLanguage: "Chat isn’t available in this recording’s language."
+        case .keyRejected: Self.claudeKeyRejected
+        case .outOfCredit: Self.claudeOutOfCredit
         }
     }
 

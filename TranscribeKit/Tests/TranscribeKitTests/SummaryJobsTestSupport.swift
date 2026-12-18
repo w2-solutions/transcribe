@@ -178,7 +178,7 @@ final class SummaryApp {
          syncTransport: (any SyncTransport)? = nil, phased: Bool = false, installID: String = "summary-app",
          beforePrepareStage: (@Sendable (PrepareStage) async -> Void)? = nil,
          localModelSource: FakeLocalModelSource? = nil, opener: (any ServerAppOpening)? = nil,
-         defaults: UserDefaults? = nil) throws {
+         defaults: UserDefaults? = nil, hostedModelSource: FakeHostedModelSource? = nil) throws {
         let config = LaunchConfig(arguments: [LaunchConfig.argUseFakeEngine, LaunchConfig.argUITesting] + arguments,
                                   environment: [:])
         let provider = provider ?? FakeLanguageProvider(generator: ScriptedTextGenerator(contextSize: 8192))
@@ -196,7 +196,8 @@ final class SummaryApp {
                                      alwaysOnInThisBuild: false, paths: paths,
                                      defaults: defaults ?? UserDefaults(suiteName: suite)!,
                                      platform: platform, languageProvider: provider,
-                                     localModelSource: localModelSource, serverAppOpener: opener,
+                                     localModelSource: localModelSource, hostedModelSource: hostedModelSource,
+                                     serverAppOpener: opener,
                                      summaryConditions: conditions,
                                      clock: clock.appClock)
         self.app = app

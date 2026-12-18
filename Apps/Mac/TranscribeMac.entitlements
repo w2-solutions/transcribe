@@ -35,5 +35,9 @@
 	<array>
 		<string>applinks:w2solutions.ai</string>
 	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)ai.w2solutions.transcribe.shared</string>
+	</array>
 </dict>
 </plist>

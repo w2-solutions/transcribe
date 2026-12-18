@@ -383,12 +383,13 @@ public struct DeviceCopy: Sendable, Equatable {
     }
 
     /// The model a summary's `by` names, as the model list names it: "Apple's model" for Apple's (or the fake engine's),
-    /// the model id for a model server's; nil for a provider this build does not know.
+    /// the model id for a model server's, "Claude Opus 5.5" for Claude's; nil for a provider this build does not know.
     public static func madeByModel(_ by: RecordingSummary.Provenance) -> String? {
         switch LanguageProviderKind(rawValue: by.provider) {
         case .apple?, .fake?: ModelList.displayModel(.apple)
         case .localServer?: by.model.isEmpty ? nil : by.model
-        case .remoteAPI?, nil: nil
+        case .remoteAPI?: by.model.isEmpty ? nil : ClaudeModels.displayName(by.model)
+        case nil: nil
         }
     }
 
