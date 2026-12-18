@@ -20,8 +20,9 @@
 # not "Re-run failed jobs", which reuses the old decision (the release job decides again and stops if it changed).
 # Later jobs read only the gate's outputs, never the inputs (on a push the inputs are empty).
 #
-# Approval: the release job uses the environment mac-release (branch main only, required reviewer: Liam), so it
-# waits for approval in the Actions tab before it starts. Dry runs use no environment and need no approval.
+# No approval (Liam, 2026-12-18): a merge to main that bumps the version releases straight away, as TestFlight does.
+# The release job still uses the environment mac-release, which holds the release secrets and admits branch main
+# only; it has no required reviewers. Dry runs use no environment.
 #
 # Secrets, environment mac-release:  SPARKLE_ED_PRIVATE_KEY (the update key, base64 seed), R2_ACCESS_KEY_ID,
 #                                    R2_SECRET_ACCESS_KEY (an R2 token, Object Read & Write on w2-downloads only)
@@ -46,7 +47,7 @@ on:
       publish:
         type: boolean
         default: false
-        description: "Publish (main only, needs approval). Off: a dry run with a throwaway key; uploads nothing."
+        description: "Publish (main only). Off: a dry run with a throwaway key; uploads nothing."
       notarize:
         type: boolean
         default: true
@@ -211,7 +212,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # "Re-run failed jobs" and a run approved late reuse the gate's old outputs: decide again before anything else.
+      # "Re-run failed jobs" reuses the gate's old outputs: decide again before anything else.
       - name: Still the gate's decision
         env:
           RUNNER_LABEL: ${{ vars.TESTFLIGHT_RUNNER }}

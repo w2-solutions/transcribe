@@ -406,6 +406,15 @@ if grep -q 'com.apple.developer.associated-domains' "$ENTITLEMENTS_SRC"; then
   ok "associated-domains applinks:w2solutions.ai"
 fi
 
+# The keychain group for the user's Anthropic API key in the iCloud Keychain (claude-summaries.md): exactly the
+# team's ai.w2solutions.transcribe.shared, once the entitlements file asks for it.
+if grep -q 'keychain-access-groups' "$ENTITLEMENTS_SRC"; then
+  [ "$(plist_value "$ENT" keychain-access-groups:0)" = "$TEAM.ai.w2solutions.transcribe.shared" ] &&
+    [ -z "$(plist_value "$ENT" keychain-access-groups:1)" ] ||
+    fail "entitlements: keychain-access-groups is not exactly $TEAM.ai.w2solutions.transcribe.shared"
+  ok "keychain-access-groups $TEAM.ai.w2solutions.transcribe.shared"
+fi
+
 # Every Mach-O file in the bundle (the models are not code, so their folder is skipped): exactly the app, the
 # Claude helper and Sparkle's four. Each is Developer ID, timestamped, hardened, and carries no entitlements except
 # the app's own and Autoupdate's application identifier.
@@ -449,7 +458,7 @@ fi
 ok "Claude helper: present, hardened runtime (checked above), no entitlements"
 
 # Entitlement allowlist: any new key must be added here on purpose.
-ALLOWED=" com.apple.security.app-sandbox com.apple.security.device.audio-input com.apple.security.device.microphone com.apple.security.files.user-selected.read-write com.apple.security.network.server com.apple.security.network.client com.apple.security.temporary-exception.mach-lookup.global-name com.apple.developer.icloud-container-identifiers com.apple.developer.icloud-services com.apple.developer.icloud-container-environment com.apple.developer.aps-environment com.apple.developer.associated-domains com.apple.application-identifier com.apple.developer.team-identifier "
+ALLOWED=" com.apple.security.app-sandbox com.apple.security.device.audio-input com.apple.security.device.microphone com.apple.security.files.user-selected.read-write com.apple.security.network.server com.apple.security.network.client com.apple.security.temporary-exception.mach-lookup.global-name com.apple.developer.icloud-container-identifiers com.apple.developer.icloud-services com.apple.developer.icloud-container-environment com.apple.developer.aps-environment com.apple.developer.associated-domains keychain-access-groups com.apple.application-identifier com.apple.developer.team-identifier "
 while IFS= read -r key; do
   [ -z "$key" ] && continue
   case "$ALLOWED" in *" $key "*) ;; *) fail "entitlements: unexpected key $key" ;; esac
