@@ -147,6 +147,7 @@ struct MacPeopleView: View {
 
     private func leftColumn(_ content: PeopleListModel.Content, inputs: Inputs, rows: [MacPeopleItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
+            MacSpaceHeader()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {

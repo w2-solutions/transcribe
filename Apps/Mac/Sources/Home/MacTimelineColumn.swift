@@ -48,6 +48,7 @@ struct MacTimelineColumn: View {
     var body: some View {
         let content = timeline()
         VStack(spacing: 0) {
+            MacSpaceHeader()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
