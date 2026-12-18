@@ -276,7 +276,8 @@ struct SearchTabKindMenu: View {
             if let slot = item.slot {
                 Label { Text(item.title) } icon: { MenuDot.image(slot: slot) }
             } else if let emoji = item.emoji, !emoji.isEmpty, item.title != emoji {
-                Text("\(emoji)  \(item.title)")
+                // In the look chosen in Tag icons: the emoji line, or the symbol as the item's image.
+                TagMenuLabel(emoji: emoji, title: item.title, emojiLine: "\(emoji)  \(item.title)")
             } else if let detail = item.detail {
                 Text(item.title)
                 Text(detail)

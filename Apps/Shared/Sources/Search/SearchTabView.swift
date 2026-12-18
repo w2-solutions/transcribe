@@ -122,7 +122,7 @@ struct SearchTabView: View {
                 query.add(.library(.date(.custom(from: from, to: to))))
             }
         }
-        .sheet(isPresented: $isShowingManageTags) { TagPicker(mode: .manage) }
+        .sheet(isPresented: $isShowingManageTags) { ManageTagsView() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Search.tab)
     }

@@ -824,6 +824,17 @@ enum AX {
         static func emojiOption(_ i: Int) -> String { "tags.emojiPicker.option.\(i)" }
         /// The sheet (iPhone) or popover (Mac) the emoji picker comes in, and its Done.
         static let emojiDone = "tags.emojiPicker.done"
+        // Manage Tags (2026-12-18, `ManageTagsView`): the options and the chosen tag's detail.
+        static let options = "tags.options"
+        static let suggestTags = "tags.options.suggestTags"
+        static let tagIcons = "tags.options.tagIcons"
+        static let detail = "tags.detail"
+        static let detailIcon = "tags.detail.icon"
+        static let detailName = "tags.detail.name"
+        static let detailUsage = "tags.detail.usage"
+        static let detailShare = "tags.detail.share"
+        static let detailMerge = "tags.detail.merge"
+        static let detailDelete = "tags.detail.delete"
     }
 
     /// `SpeakerColourPicker` (round 2, D4): one swatch per palette slot (0 to 11; label = the colour's name).

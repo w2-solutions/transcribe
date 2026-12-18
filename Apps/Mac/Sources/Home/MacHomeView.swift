@@ -60,8 +60,8 @@ struct MacHomeView: View {
                 .sheetSizing(minWidth: 480, minHeight: 560)
         }
         .sheet(isPresented: $home.manageTagsRequested) {
-            TagPicker(mode: .manage)
-                .sheetSizing(minWidth: 420, minHeight: 480)
+            // Sized by itself to what it holds (`ManageTagsMacSize`).
+            ManageTagsView()
         }
     }
 

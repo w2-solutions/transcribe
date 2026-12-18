@@ -64,6 +64,7 @@ struct MacHomeHeader: View {
 private struct MacHomeSearchField: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.tagIconStyle) private var tagIconStyle
     @Query(sort: \Recording.createdAt, order: .reverse) private var recordings: [Recording]
     @Query private var folders: [Folder]
     @Query private var profiles: [VoiceProfile]
@@ -152,7 +153,7 @@ private struct MacHomeSearchField: View {
                 Text(SearchTabCopy.noTags)
             }
             ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
-                toggle(item, label: item.emoji.map { "\($0)  \(item.title)" } ?? item.title)
+                tagToggle(item)
                     .accessibilityIdentifier(AX.MacHome.menuItem("tag", "\(i)"))
             }
             Divider()
@@ -203,6 +204,18 @@ private struct MacHomeSearchField: View {
             .accessibilityLabel(item.accessibilityLabel)
     }
 
+    /// A tag in Tag ▾, in the look chosen in Tag icons: "💼  Work", or the symbol as the item's image.
+    private func tagToggle(_ item: SearchMenuItem) -> some View {
+        Toggle(isOn: Binding(get: { item.isSelected }, set: { _ in toggleFilter(item.filter) })) {
+            if let emoji = item.emoji {
+                TagMenuLabel(emoji: emoji, title: item.title, emojiLine: "\(emoji)  \(item.title)")
+            } else {
+                Text(item.title)
+            }
+        }
+        .accessibilityLabel(item.accessibilityLabel)
+    }
+
     private func toggleFilter(_ filter: SearchTabFilter) {
         withAnimation(reduceMotion ? nil : .snappy) { home.query.toggle(filter) }
     }
@@ -210,12 +223,20 @@ private struct MacHomeSearchField: View {
     /// A menu inside the field: its name while nothing in it is chosen ("Person ▾"), else what is chosen, in ink.
     private func headerMenu<Content: View>(_ kind: SearchTabFilter.Kind, slug: String, chips: [SearchTabChip],
                                            @ViewBuilder content: () -> Content) -> some View {
-        let title = MacHomeModel.menuTitle(kind, chips: chips)
         let chosen = chips.contains { $0.kind == kind }
+        // A chosen tag reads "💼 Clients" as text; with Tag icons set to Symbols its symbol leads instead, so the
+        // emoji and the symbol never show together.
+        let symbolEmoji = kind == .tag ? chips.first { $0.kind == .tag }?.emoji
+            .flatMap { TagSymbol.drawn($0, style: tagIconStyle) != nil ? $0 : nil } : nil
+        let title = symbolEmoji.map { MacHomeModel.menuTitle(kind, chips: chips.map { MacTagText.withoutEmoji($0, $0.emoji) }) }
+            ?? MacHomeModel.menuTitle(kind, chips: chips)
         return Menu {
             content()
         } label: {
             HStack(spacing: 3) {
+                if let symbolEmoji {
+                    TagGlyph(symbolEmoji).font(.system(size: 11, weight: .semibold))
+                }
                 Text(title)
                     .font(.system(size: 12, weight: chosen ? .semibold : .medium))
                     .lineLimit(1)
@@ -405,7 +426,7 @@ private struct MacHomeSearchText: View {
                 Button { choose(s) } label: {
                     HStack(spacing: 10) {
                         suggestionIcon(s).frame(width: 20)
-                        Text(s.title)
+                        Text(Self.suggestionTitle(s))
                             .font(DS.Typo.listBody)
                             .foregroundStyle(DS.Colour.ink)
                             .lineLimit(1)
@@ -441,6 +462,14 @@ private struct MacHomeSearchText: View {
         .accessibilityIdentifier(AX.MacHome.suggestions)
     }
 
+    /// A tag's title without its leading emoji, since the icon already draws it (as the iPhone's suggestions do):
+    /// "💼 Clients" showed the emoji twice, or a symbol and the emoji with Tag icons set to Symbols.
+    static func suggestionTitle(_ s: SearchTabSuggestion) -> String {
+        guard s.kind == .tag, let emoji = s.emoji else { return s.title }
+        let plain = SearchCopy.tagChipTitle(s.title, emoji: emoji)
+        return plain.isEmpty ? s.title : plain
+    }
+
     @ViewBuilder private func suggestionIcon(_ s: SearchTabSuggestion) -> some View {
         switch s.kind {
         case .person: PersonDisc(initial: TimelinePeople.initial(s.title), slot: s.slot, diameter: 18)
@@ -449,5 +478,17 @@ private struct MacHomeSearchText: View {
         case .when: Image(systemName: "calendar").foregroundStyle(DS.Colour.secondary)
         case .whose: Image(systemName: "person.2").foregroundStyle(DS.Colour.secondary)
         }
+    }
+}
+
+/// Tag words in the search field's menus.
+enum MacTagText {
+    /// A tag chip with its label's leading emoji taken off (the symbol draws it).
+    static func withoutEmoji(_ chip: SearchTabChip, _ emoji: String?) -> SearchTabChip {
+        guard chip.kind == .tag, let emoji else { return chip }
+        var plain = chip
+        let label = SearchCopy.tagChipTitle(chip.label, emoji: emoji)
+        if !label.isEmpty { plain.label = label }
+        return plain
     }
 }

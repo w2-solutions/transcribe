@@ -41,10 +41,16 @@ import Testing
         #expect(tinted.map(\.symbol.tint) == [.orange, .blue, .purple, .green, .red])
     }
 
-    @Test(arguments: ["🏷️", "🦄", "1️⃣", "🇬🇧", "x", ""])
-    func anEmojiOutsideTheTableDrawsAsItself(_ emoji: String) {
+    @Test(arguments: ["🏷️", "🦄", "1️⃣", "🇬🇧", "x"])
+    func anEmojiOutsideTheTableDrawsThePlainTagInSymbols(_ emoji: String) {
         #expect(TagSymbol.symbol(for: emoji) == nil)
-        #expect(TagSymbol.drawn(emoji, style: .symbols) == nil)
+        #expect(TagSymbol.drawn(emoji, style: .symbols) == TagSymbol.fallback)
+        #expect(TagSymbol.drawn(emoji, style: .symbols)?.name == "tag")
+        #expect(TagSymbol.drawn(emoji, style: .emoji) == nil)
+    }
+
+    @Test func noEmojiDrawsNothing() {
+        #expect(TagSymbol.drawn("", style: .symbols) == nil)
     }
 
     @Test func variationSelectorsAreIgnored() {
