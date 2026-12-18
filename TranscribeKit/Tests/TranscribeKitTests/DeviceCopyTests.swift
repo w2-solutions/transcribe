@@ -762,8 +762,8 @@ extension DeviceCopyTests {
                 == "Made by Apple’s model on your Mac." + check)
     }
 
-    /// The model a summary names: Apple's (and the fake engine's) as the list names it, a model server's by its id, and
-    /// none for a provider this build does not know.
+    /// The model a summary names: Apple's (and the fake engine's) as the list names it, a model server's by its id,
+    /// Claude's by its display name, and none for a provider this build does not know.
     @Test func madeByModel() {
         func by(_ provider: String, _ model: String) -> RecordingSummary.Provenance {
             RecordingSummary.Provenance(device: UUID(), channel: "mac", provider: provider, model: model, inputs: "h",
@@ -772,7 +772,8 @@ extension DeviceCopyTests {
         #expect(DeviceCopy.madeByModel(by("apple", "apple.core3")) == "Apple’s model")
         #expect(DeviceCopy.madeByModel(by("fake", "fake.8192")) == "Apple’s model")
         #expect(DeviceCopy.madeByModel(by("localServer", "qwen3:14b")) == "qwen3:14b")
-        #expect(DeviceCopy.madeByModel(by("remoteAPI", "x")) == nil)
+        #expect(DeviceCopy.madeByModel(by("remoteAPI", "claude-opus-5-5")) == "Claude Opus 5.5")
+        #expect(DeviceCopy.madeByModel(by("remoteAPI", "")) == nil)
         #expect(DeviceCopy.madeByModel(by("future", "x")) == nil)
     }
 }
