@@ -220,7 +220,9 @@ public enum ModelList {
     public static func displayModel(_ key: ModelKey) -> String {
         switch key {
         case .apple: "Apple’s model"
-        case .local(_, let model), .hosted(_, let model): model
+        case .local(_, let model): model
+        case .hosted(let company, let model):
+            company == ClaudeModels.company ? ClaudeModels.displayName(model) : model
         case .unknown(let raw): raw
         }
     }

@@ -78,7 +78,9 @@ public struct SummaryModelMenu: Equatable, Sendable {
             return by.provider == LanguageProviderKind.apple.rawValue || by.provider == LanguageProviderKind.fake.rawValue
         case .local(_, let model):
             return by.provider == LanguageProviderKind.localServer.rawValue && by.model == model
-        case .hosted, .unknown:
+        case .hosted(_, let model):
+            return by.provider == LanguageProviderKind.remoteAPI.rawValue && by.model == model
+        case .unknown:
             return false
         }
     }

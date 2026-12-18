@@ -8,8 +8,9 @@ public enum OwnSummaryRefusal: Equatable, Sendable {
     case noCopy
     /// The copy has no transcript (summary level), or one this build cannot read.
     case noTranscript
-    /// Apple's model is not in this device's list (removed, or the device cannot run it while another model is listed):
-    /// another person's transcript is only ever given to the on-device model, never a model server or a hosted model.
+    /// Neither Apple's model nor a Claude model is in this device's list: another person's transcript is only ever
+    /// given to the on-device model or, since 2026-12-18 (Liam), to one of the user's Claude models; never a model
+    /// server.
     case notOnDevice
     /// The on-device model is not available here now.
     case unavailable(LanguageUnavailableReason)
@@ -56,15 +57,35 @@ extension SummaryJobs {
         return askedShared.contains(copyKey) || current?.job.shared?.copyKey == copyKey
     }
 
-    func ownSummaryRefusal(_ source: SharedSummarySource) -> OwnSummaryRefusal? {
-        let availability = providers.onDevice.availability()
-        // A device that cannot run Apple's model has no Apple row: it says why, as before the list.
-        if case .unavailable(.deviceNotEligible) = availability { return .unavailable(.deviceNotEligible) }
-        // Only while this device's Apple row is in the list (`model-providers.md` §4 "Shared copies").
-        guard ranking.hasOwnAppleRow else {
-            return .notOnDevice
+    /// The row and provider a shared copy's own summary uses: the first of this device's rows, in the list's order,
+    /// that is Apple's model or one of Claude's and is ready now (`claude-summaries.md` "Shared copies"). nil: none.
+    func sharedRow() -> (row: RowRef, provider: any LanguageProviding)? {
+        for row in ranking.effective.rows where row.isThisDevice && row.status == .ready {
+            guard row.ref.key == .apple || ClaudeModels.isClaude(row.ref.key),
+                  let provider = providers.provider(for: row.ref.key) else { continue }
+            if row.ref.key != .apple, provider.availability() != .available { continue }
+            return (row.ref, provider)
         }
-        if case .unavailable(let reason) = availability { return .unavailable(reason) }
+        return nil
+    }
+
+    /// A ready Apple or Claude row of this device's list can make a shared copy's own summary now.
+    public var sharedModelReady: Bool { sharedRow() != nil }
+
+    func ownSummaryRefusal(_ source: SharedSummarySource) -> OwnSummaryRefusal? {
+        if sharedRow() == nil {
+            let availability = providers.onDevice.availability()
+            let claudeListed = ranking.effective.rows.contains { $0.isThisDevice && ClaudeModels.isClaude($0.ref.key) }
+            // A device that cannot run Apple's model has no Apple row: it says why, as before the list.
+            if case .unavailable(.deviceNotEligible) = availability, !claudeListed {
+                return .unavailable(.deviceNotEligible)
+            }
+            // Only while this device's Apple row or a Claude row is in the list (`model-providers.md` §4 "Shared
+            // copies").
+            guard ranking.hasOwnAppleRow || claudeListed else { return .notOnDevice }
+            if ranking.hasOwnAppleRow, case .unavailable(let reason) = availability { return .unavailable(reason) }
+            if !ranking.hasOwnAppleRow { return .unavailable(.notSetUp) }
+        }
         guard source.level?.includesTranscript == true, source.transcriptData != nil else { return .noTranscript }
         if store.receivedSummaryDeletePending(ownerKey: source.ownerKey, recordingID: source.recordingID) {
             return .deletePending
@@ -102,14 +123,16 @@ extension SummaryJobs {
             noteJobFailure(id, .unavailable(.notSetUp))
             return
         }
-        // Only ever the on-device provider, whatever the list says above it (the refusal above already turned a list
-        // without Apple's row away).
-        let provider = providers.onDevice
+        // Apple's model or a Claude model of this device's list, never a model server (the refusal above already
+        // turned a list without either away).
+        let pick = sharedRow() ?? (row: RowRef(device: device, key: .apple), provider: providers.onDevice)
+        let row = RowRef(device: device, key: pick.row.key)
+        let provider = pick.provider
         let generator: any TextGenerating
         do {
             generator = try provider.generator()
         } catch {
-            noteFailure(id, row: RowRef(device: device, key: .apple), LanguageError(error))
+            noteFailure(id, row: row, LanguageError(error))
             return
         }
         progress[id] = .preparing
@@ -138,13 +161,13 @@ extension SummaryJobs {
                 log.notice("summary \(id, privacy: .public) (shared): stopped")
             } else {
                 log.error("summary \(id, privacy: .public) (shared): failed \(e.logName, privacy: .public)")
-                noteFailure(id, row: RowRef(device: device, key: .apple), e)
+                noteFailure(id, row: row, e)
             }
             return
         }
         guard current?.token == token, cancelReason(token) == nil, !Task.isCancelled else { return }
         let by = RecordingSummary.Provenance(device: device, channel: store.localChannel, provider: provider.kind.rawValue,
-                                             model: generator.info.modelID, inputs: hash,
+                                             model: Self.byModel(row: row, generator: generator), inputs: hash,
                                              promptVersion: SummaryPrompts.promptVersion,
                                              prompt: SummaryPrompts.promptID(guidance), madeAt: clock.now, how: .asked)
         saveShared(outcome.summary(by: by), outcome: outcome, job: job, source: source)

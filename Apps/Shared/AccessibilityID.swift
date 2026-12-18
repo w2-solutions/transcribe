@@ -459,6 +459,24 @@ enum AX {
         /// "Suggest tags" and its note (`auto-tags.md`).
         static let suggestTags = "settings.summaries.suggestTags"
         static let suggestTagsNote = "settings.summaries.suggestTagsNote"
+        /// "Suggest a space" (`claude-summaries.md`).
+        static let suggestSpace = "settings.summaries.suggestSpace"
+        /// Claude (`claude-summaries.md`): the key row (value = its status), its menu items, the model for tags and
+        /// spaces, and the key sheet.
+        static let claudeKey = "settings.summaries.claudeKey"
+        static let claudeKeyChange = "settings.summaries.claudeKeyChange"
+        static let claudeKeyRemove = "settings.summaries.claudeKeyRemove"
+        static let smallJobsModel = "settings.summaries.smallJobsModel"
+        static func smallJobsOption(_ id: String) -> String { "settings.summaries.smallJobsOption.\(id)" }
+        static let claudeNote = "settings.summaries.claudeNote"
+        static let claudeKeySheet = "settings.summaries.claudeKeySheet"
+        static let claudeKeyField = "settings.summaries.claudeKeyField"
+        static let claudeKeyError = "settings.summaries.claudeKeyError"
+        static let claudeKeySave = "settings.summaries.claudeKeySave"
+        static let claudeKeyCancel = "settings.summaries.claudeKeyCancel"
+        /// Add Model's Claude items, by model id, and "Add Your Claude API Key…".
+        static func addClaude(_ model: String) -> String { "settings.summaries.addClaude.\(model)" }
+        static let addClaudeKey = "settings.summaries.addClaudeKey"
         static let footnote = "settings.summaries.footnote"
         // The model list card (`model-providers.md` §8). `i` is the row's 0-based place in the list.
         static let models = "settings.summaries.models"

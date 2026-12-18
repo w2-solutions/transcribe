@@ -4,11 +4,12 @@ import TranscribeCore
 
 // The providers a device can make summaries and answer chats with (`summaries-engine.md` "Stub providers";
 // `model-providers.md`). Apple's on-device model is always there. Models on a model server the user runs on this Mac
-// are real, but live in their own module (`TranscribeLocalModel`), which the Mac app hands in as a `LocalModelSource`:
-// nothing in this folder can open a connection. A hosted model with an API key is still a stub.
+// are real, but live in their own module (`TranscribeLocalModel`), which the Mac app hands in as a `LocalModelSource`;
+// Claude's models, with the user's own API key, live in `TranscribeClaudeAPI`, which both apps hand in as a
+// `HostedModelSource` (`claude-summaries.md`): nothing in this folder can open a connection.
 
-/// A hosted model reached with an API key. A stub: never available, never generates, with no network code at all, and
-/// no row in the model list yet (hosted models come later).
+/// A hosted model of another company. A stub: never available, never generates, with no network code at all, and no
+/// row in the model list (only Claude's hosted models are built, through `HostedModelSource`).
 public final class RemoteAPIProvider: LanguageProviding {
     public let kind = LanguageProviderKind.remoteAPI
     public init() {}
@@ -38,6 +39,8 @@ public final class LanguageProviders {
     public let onDevice: any LanguageProviding
     /// The models on model servers on this Mac; nil on the iPhone and iPad, and until the detection milestone builds it.
     public let local: (any LocalModelSource)?
+    /// Claude's models with the user's API key (`claude-summaries.md`); nil when the app hands in none.
+    public let hosted: (any HostedModelSource)?
     public let platform: DevicePlatform
     /// Bumped whenever a provider's availability or the local source's rows may have changed.
     public private(set) var availabilityRevision = 0
@@ -47,14 +50,17 @@ public final class LanguageProviders {
     @ObservationIgnored private var onDeviceModel: (availability: LanguageAvailability, id: String?)?
 
     /// `local` counts on a Mac only: local servers are Mac only.
-    public init(onDevice: any LanguageProviding, local: (any LocalModelSource)? = nil, platform: DevicePlatform) {
+    public init(onDevice: any LanguageProviding, local: (any LocalModelSource)? = nil,
+                hosted: (any HostedModelSource)? = nil, platform: DevicePlatform) {
         self.onDevice = onDevice
         self.local = platform == .mac ? local : nil
+        self.hosted = hosted
         self.platform = platform
         onDevice.setOnAvailabilityChange { [weak self] in
             Task { @MainActor in self?.availabilityChanged() }
         }
         self.local?.setOnChange { [weak self] in self?.availabilityChanged() }
+        self.hosted?.setOnChange { [weak self] in self?.availabilityChanged() }
     }
 
     // MARK: Rows
@@ -81,16 +87,24 @@ public final class LanguageProviders {
                                              model: row.key.model, contextSize: row.contextSize,
                                              supportsTools: row.supportsTools))
         }
+        // Claude's rows write the model of their key, as a model server's do, with the kind `remoteAPI`.
+        for row in hosted?.rows ?? [] where ClaudeModels.isClaude(row.key) {
+            rows.append(ModelReporter.OwnRow(key: row.key, status: row.status,
+                                             provider: LanguageProviderKind.remoteAPI.rawValue,
+                                             model: row.key.model, contextSize: row.contextSize,
+                                             supportsTools: row.supportsTools))
+        }
         return rows
     }
 
     /// The provider of one of this device's rows: Apple's (or the fake) for `apple`, the local source's for a local
-    /// key; nil for any other key, or a local key the source does not have.
+    /// key, the hosted source's for a chosen Claude model; nil for any other key, or a key its source does not have.
     public func provider(for key: ModelKey) -> (any LanguageProviding)? {
         switch key {
         case .apple: onDevice
         case .local: local?.provider(for: key)
-        case .hosted, .unknown: nil
+        case .hosted: hosted?.provider(for: key)
+        case .unknown: nil
         }
     }
 

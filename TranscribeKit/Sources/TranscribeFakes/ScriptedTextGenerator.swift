@@ -231,10 +231,12 @@ public actor ScriptedTextGenerator: TextGenerating {
 
     /// The fake's tag choice (`auto-tags.md`), deterministic so UI tests can see automatic tags: the listed names
     /// (`TagSuggester.prompt`) that appear in the summary as whole words, any letter case, in the list's order, at most
-    /// `TagSuggester.maxTags`. None appear: none.
+    /// `TagSuggester.maxTags`. None appear: none. A space request (`SpaceSuggester.prompt`) is read the same way, and
+    /// the first space named wins.
     public static func tagsNamed(in prompt: String) -> [String] {
         let lines = prompt.components(separatedBy: "\n")
-        guard let tagsAt = lines.firstIndex(of: TagSuggester.tagsHeading),
+        guard let tagsAt = lines.firstIndex(of: TagSuggester.tagsHeading)
+                ?? lines.firstIndex(of: SpaceSuggester.spacesHeading),
               let summaryAt = lines.firstIndex(of: TagSuggester.summaryHeading), summaryAt > tagsAt else { return [] }
         let names = lines[(tagsAt + 1)..<summaryAt].compactMap { line -> String? in
             guard line.hasPrefix("- ") else { return nil }

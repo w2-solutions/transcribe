@@ -108,6 +108,7 @@ public final class AppEnvironment {
                 appVersion: String = "0", platform: DevicePlatform = .iPhone,
                 languageProvider: (any LanguageProviding)? = nil, localModelSource: (any LocalModelSource)? = nil,
                 localModelSourceFactory: (@MainActor (LocalSourceSetup) -> any LocalModelSource)? = nil,
+                hostedModelSource: (any HostedModelSource)? = nil,
                 serverAppOpener: (any ServerAppOpening)? = nil, deviceName: (@Sendable () -> String?)? = nil,
                 autoSummariesDefault: Bool = true,
                 summaryConditions: (any AlwaysOnConditions)? = nil, clock: AppClock? = nil,
@@ -252,7 +253,7 @@ public final class AppEnvironment {
             $0(LocalSourceSetup(settings: settings, known: store.ownReportedLocalKeys()))
         }
         self.providers = languageProvider.map {
-            LanguageProviders(onDevice: $0, local: localSource, platform: platform)
+            LanguageProviders(onDevice: $0, local: localSource, hosted: hostedModelSource, platform: platform)
         }
         // The summary jobs, with their own conditions instance and handler (never always-on's), the test-run conditions
         // in fake-engine and UI-test runs.

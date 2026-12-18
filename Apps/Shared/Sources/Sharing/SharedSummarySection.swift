@@ -129,11 +129,13 @@ struct SharedSummarySection: View {
         let jobs = env.summaries
         _ = jobs?.revision
         _ = env.providers?.availabilityRevision
-        let local = env.providers?.onDevice.availability() ?? .unavailable(.notSetUp)
-        // Only Apple's model on this device summarises another person's transcript, and only while this device's
-        // Apple row is in its list (`model-providers.md` §4 "Shared copies").
         _ = env.ranking?.effective
-        let onDevice = env.providers != nil && env.ranking?.hasOwnAppleRow == true
+        // Apple's model on this device, or one of the user's Claude models, summarises another person's transcript,
+        // only while its row is in this device's list (`claude-summaries.md` "Shared copies"); never a model server.
+        let ready = jobs?.sharedModelReady == true
+        let local: LanguageAvailability = ready ? .available
+            : (env.providers?.onDevice.availability() ?? .unavailable(.notSetUp))
+        let onDevice = ready || (env.providers != nil && env.ranking?.hasOwnAppleRow == true)
         return SharedSummaryPresentation.make(
             level: copy.level,
             sender: ShareCopyContent.readSentSummary(copy.summaryData),

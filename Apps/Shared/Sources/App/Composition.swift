@@ -4,6 +4,7 @@ import TranscribeCore
 import TranscribeKit
 import TranscribeFluid
 import TranscribeAppleModel
+import TranscribeClaudeAPI
 #if os(macOS)
 import TranscribeLocalModel
 #endif
@@ -75,6 +76,9 @@ import TranscribeFakes
                                       // UI-test run never gets the real detector or the real app opener.
                                       localModelSource: Self.fakeLocalModelSource(localPlan),
                                       localModelSourceFactory: Self.localModelSourceFactory(localPlan),
+                                      // Claude with the user's own API key (`claude-summaries.md`): the real one only
+                                      // outside fake-engine and UI-test runs, which never reach Anthropic.
+                                      hostedModelSource: Self.hostedModelSource(config: config),
                                       serverAppOpener: Self.serverAppOpener(localPlan, config: config),
                                       deviceName: Self.deviceName(config: config),
                                       autoSummariesDefault: Self.autoSummariesDefault(config: config),
@@ -237,6 +241,23 @@ import TranscribeFakes
         LocalSourcePlan.choose(config: config, platform: PlatformServices.platform, debugBuild: false)
         #endif
     }
+
+    /// Claude's models (`claude-summaries.md`): `ClaudeHub` with the key in the iCloud Keychain (shared by both apps
+    /// through one access group) in a real run; in a DEBUG fake-engine or UI-test run the scripted source, with a key
+    /// only when `TRANSCRIBE_CLAUDE_KEY` gives one; none in a Release fake run.
+    static func hostedModelSource(config: LaunchConfig) -> (any HostedModelSource)? {
+        if config.useFakeEngine || config.uiTesting {
+            #if DEBUG
+            return FakeHostedModelSource(key: ProcessInfo.processInfo.environment["TRANSCRIBE_CLAUDE_KEY"])
+            #else
+            return nil
+            #endif
+        }
+        return ClaudeHub(store: KeychainClaudeKeyStore(accessGroup: claudeKeychainGroup))
+    }
+
+    /// The keychain access group both apps list (`keychain-access-groups` in their entitlements).
+    static let claudeKeychainGroup = "53FBF5CS9U.ai.w2solutions.transcribe.shared"
 
     /// A fake run's model servers (`TRANSCRIBE_LOCAL_SERVERS`): scripted rows, with no network.
     static func fakeLocalModelSource(_ plan: LocalSourcePlan) -> (any LocalModelSource)? {

@@ -20,6 +20,7 @@ struct SummariesPhonePage: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(Router.self) private var router
     @State private var listFull = false
+    @State private var editingKey = false
 
     var body: some View {
         if let providers = env.providers, let ranking = env.ranking {
@@ -46,6 +47,8 @@ struct SummariesPhonePage: View {
                                 .accessibilityIdentifier(AX.Summaries.auto)
                             SettingsListToggle(title: SummaryCopy.suggestTagsSwitch, isOn: $settings.suggestTags)
                                 .accessibilityIdentifier(AX.Summaries.suggestTags)
+                            SettingsListToggle(title: SummaryCopy.suggestSpace, isOn: $settings.suggestSpace)
+                                .accessibilityIdentifier(AX.Summaries.suggestSpace)
                         }
                         SettingsListFootnote(SummaryCopy.suggestTagsNote, id: AX.Summaries.suggestTagsNote)
                         SectionHeading(SummaryCopy.modelsRow,
@@ -54,6 +57,10 @@ struct SummariesPhonePage: View {
                                        style: .list)
                         PhoneModelListCard(model: model, actions: actions(ranking))
                         PhoneModelListNotes(model: model, listFull: listFull)
+                        if let hosted = providers.hosted {
+                            SectionHeading(SummaryCopy.claudeSection, style: .list)
+                            ClaudeSettingsBlock(hosted: hosted, model: model, editingKey: $editingKey)
+                        }
                         WaitCard(ranking: ranking, onResult: { note($0) }, onFocus: { focused in
                             // Once the keyboard is up, bring the whole card (its notes too) into view, so the field
                             // sits clear above the keyboard's Done.
@@ -81,6 +88,11 @@ struct SummariesPhonePage: View {
         // As every Settings page (`SettingsListPage`).
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AX.Settings.screen)
+        .sheet(isPresented: $editingKey) {
+            if let hosted = providers.hosted {
+                ClaudeKeySheet(hosted: hosted) { editingKey = false }
+            }
+        }
         .navigationTitle(SummaryCopy.settingsTitle)
         .inlineNavigationTitle()
         .screenBackground()
@@ -101,7 +113,8 @@ struct SummariesPhonePage: View {
     }
 
     private func actions(_ ranking: ModelRanking) -> ModelListCard.Actions {
-        .make(ranking: ranking, summaries: env.summaries, addServer: nil) { note($0) }
+        .make(ranking: ranking, summaries: env.summaries, addServer: nil,
+              addClaudeKey: { editingKey = true }) { note($0) }
     }
 
     private func note(_ result: ModelRanking.EditResult) {

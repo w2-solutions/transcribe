@@ -44,6 +44,8 @@ public final class AppSettings {
         static let alwaysOnOffNoticeSent = "alwaysOn.offNoticeSent"
         static let autoSummaries = "settings.autoSummaries"
         static let suggestTags = "settings.suggestTags"
+        static let suggestSpace = "settings.suggestSpace"
+        static let smallJobsModel = "settings.smallJobsModel"
         static let askToRecordCalls = "settings.askToRecordCalls"
         // The model list's per-Mac keys (`model-providers.md` §2.4): never synced, each behind `fakeKeyPrefix`.
         static let localServerAddresses = "settings.localServerAddresses"
@@ -134,6 +136,18 @@ public final class AppSettings {
     /// device, never synced, like `autoSummaries`. On by default; the key is written only when the switch flips. Turning
     /// it off removes no tag.
     public var suggestTags: Bool { didSet { defaults.set(suggestTags, forKey: fakeKeyPrefix + Key.suggestTags) } }
+    /// "Suggest a space" on this device (Settings → Summaries, `claude-summaries.md` "Tags and spaces"): after this
+    /// device makes the first summary of a recording it made, which no rule filed and nobody put in a space, the model
+    /// for tags and spaces picks one of the user's spaces for it, or none. Per device, never synced; on by default.
+    public var suggestSpace: Bool { didSet { defaults.set(suggestSpace, forKey: fakeKeyPrefix + Key.suggestSpace) } }
+    /// The model for tags and spaces on this device (Liam, 2026-12-18): "" picks by itself (Claude Haiku 5.5 while a
+    /// Claude key is here, else the summary's own model), `smallJobsSame` is always the summary's own model, and any
+    /// other value is a Claude model id. Per device, never synced.
+    public var smallJobsModel: String {
+        didSet { defaults.set(smallJobsModel, forKey: fakeKeyPrefix + Key.smallJobsModel) }
+    }
+    public static let smallJobsAuto = ""
+    public static let smallJobsSame = "same"
     /// "Ask to record calls" on this Mac (Settings → Recording): when another app starts a call, a prompt asks whether
     /// to record it (`CallPromptRules`). Per Mac, never synced; the iPhone never reads it. Default
     /// `defaultAskToRecordCalls`; the key is written only when the switch flips.
@@ -303,6 +317,8 @@ public final class AppSettings {
         alwaysOn = defaults.object(forKey: fakeKeyPrefix + Key.alwaysOn) as? Bool ?? false
         autoSummaries = defaults.object(forKey: fakeKeyPrefix + Key.autoSummaries) as? Bool ?? autoSummariesDefault
         suggestTags = defaults.object(forKey: fakeKeyPrefix + Key.suggestTags) as? Bool ?? true
+        suggestSpace = defaults.object(forKey: fakeKeyPrefix + Key.suggestSpace) as? Bool ?? true
+        smallJobsModel = defaults.string(forKey: fakeKeyPrefix + Key.smallJobsModel) ?? Self.smallJobsAuto
         askToRecordCalls = defaults.object(forKey: fakeKeyPrefix + Key.askToRecordCalls) as? Bool ?? Self.defaultAskToRecordCalls
         localServerAddresses = defaults.stringArray(forKey: fakeKeyPrefix + Key.localServerAddresses) ?? []
         serverKinds = defaults.dictionary(forKey: fakeKeyPrefix + Key.serverKinds) as? [String: String] ?? [:]

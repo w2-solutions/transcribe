@@ -16,7 +16,8 @@ public enum ModelKey: Hashable, Sendable {
     case apple
     /// A model on a server on that Mac. A bare Ollama name gets `:latest` (`normalisedModel`).
     case local(server: ServerKind, model: String)
-    /// Reserved for hosted models reached with an API key: parsed, never chosen or produced yet.
+    /// A hosted model reached with the user's own API key. Only Anthropic's (`ClaudeModels.company`) are produced and
+    /// chosen; any other company is parsed and kept in place, never chosen (`claude-summaries.md`).
     case hosted(company: String, model: String)
     /// A key of a newer build: kept in its place, reads "Needs a newer version of Transcribe", never chosen.
     case unknown(String)
@@ -61,11 +62,13 @@ public enum ModelKey: Hashable, Sendable {
         }
     }
 
-    /// Only Apple's model and local models can be chosen (hosted models are not built; an unknown kind never is).
+    /// Apple's model, local models and Claude's models can be chosen; another company's hosted model is not built, and
+    /// an unknown kind never is.
     public var isChoosable: Bool {
         switch self {
         case .apple, .local: true
-        case .hosted, .unknown: false
+        case .hosted(let company, _): company == ClaudeModels.company
+        case .unknown: false
         }
     }
 

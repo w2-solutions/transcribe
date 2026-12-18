@@ -12,7 +12,7 @@ public enum LanguageProviderKind: String, Sendable, Codable, CaseIterable {
     case apple
     /// A model server the user runs on this Mac (`TranscribeLocalModel`; `model-providers.md`).
     case localServer
-    /// A hosted model with an API key (stub only: never available, never generates).
+    /// A hosted model with the user's API key: Claude (`TranscribeClaudeAPI`, `claude-summaries.md`).
     case remoteAPI
     /// The scripted fake (tests, fake-engine and UI-test runs).
     case fake
@@ -40,6 +40,10 @@ public enum LanguageUnavailableReason: String, Sendable, Codable, CaseIterable {
     case addressRefused
     /// The model does not support the input's language.
     case unsupportedLanguage
+    /// Anthropic refused the Claude API key (`claude-summaries.md`).
+    case keyRejected
+    /// The Claude API key's organization has no credit left; requests start again when the credit comes back.
+    case outOfCredit
 }
 
 public enum LanguageAvailability: Sendable, Equatable {

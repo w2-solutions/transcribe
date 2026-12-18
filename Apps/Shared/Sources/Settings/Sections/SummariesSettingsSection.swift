@@ -19,6 +19,7 @@ struct SummariesSettingsSection: View {
     @Environment(AppEnvironment.self) private var env
     @State private var listFull = false
     @State private var editingInstructions = false
+    @State private var editingKey = false
 
     private let copy = SummaryCopy()
 
@@ -48,12 +49,19 @@ struct SummariesSettingsSection: View {
                     ToggleRow(systemImage: "tag", tint: .neutral, title: SummaryCopy.suggestTagsSwitch,
                               isOn: $settings.suggestTags)
                         .accessibilityIdentifier(AX.Summaries.suggestTags)
+                    ToggleRow(systemImage: "square.stack", tint: .neutral, title: SummaryCopy.suggestSpace,
+                              isOn: $settings.suggestSpace)
+                        .accessibilityIdentifier(AX.Summaries.suggestSpace)
                 }
                 SettingsFootnote(SummaryCopy.suggestTagsNote)
                     .padding(.top, 6)
                     .accessibilityIdentifier(AX.Summaries.suggestTagsNote)
                 #if os(macOS)
                 models(model, ranking)
+                if let hosted = providers.hosted {
+                    header(SummaryCopy.claudeSection)
+                    ClaudeSettingsBlock(hosted: hosted, model: model, editingKey: $editingKey)
+                }
                 waiting(ranking)
                 instructions(ranking)
                 #endif
@@ -67,6 +75,11 @@ struct SummariesSettingsSection: View {
         #if os(macOS)
         .sheet(isPresented: $editingInstructions) {
             SummaryInstructionsSheet(ranking: ranking) { editingInstructions = false }
+        }
+        .sheet(isPresented: $editingKey) {
+            if let hosted = providers.hosted {
+                ClaudeKeySheet(hosted: hosted) { editingKey = false }
+            }
         }
         #endif
     }
@@ -123,7 +136,8 @@ struct SummariesSettingsSection: View {
     }
 
     private func actions(_ ranking: ModelRanking) -> ModelListCard.Actions {
-        .make(ranking: ranking, summaries: env.summaries, addServer: onAddServer) { note($0) }
+        .make(ranking: ranking, summaries: env.summaries, addServer: onAddServer,
+              addClaudeKey: { editingKey = true }) { note($0) }
     }
 
     private func note(_ result: ModelRanking.EditResult) {
@@ -136,6 +150,7 @@ extension ModelListCard.Actions {
     /// answered goes to `onResult`.
     @MainActor
     static func make(ranking: ModelRanking, summaries: SummaryJobs?, addServer: (() -> Void)?,
+                     addClaudeKey: (() -> Void)? = nil,
                      onResult: @escaping (ModelRanking.EditResult) -> Void) -> ModelListCard.Actions {
         ModelListCard.Actions(
             moveToTop: { onResult(ranking.moveToTop($0)) },
@@ -146,7 +161,9 @@ extension ModelListCard.Actions {
             add: { onResult(ranking.add($0)) },
             openApp: { summaries?.openServerApp($0) },
             setOpensWhenNeeded: { summaries?.setOpensWhenNeeded($0, $1) },
-            addServer: addServer)
+            addServer: addServer,
+            addClaude: { onResult(ranking.addClaude(model: $0)) },
+            addClaudeKey: addClaudeKey)
     }
 
     /// "Your model list is full. Remove a model first." shows after a refused edit, until the next one is saved.
