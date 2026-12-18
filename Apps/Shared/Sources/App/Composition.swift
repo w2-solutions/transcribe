@@ -366,7 +366,7 @@ import TranscribeFakes
 
     /// Apple Contacts (Contacts on a person, `contact-sharing.md` "What ships when"; the Mac too from V12,
     /// `contact-sync.md`): `SystemContacts` over `CNContactStore`, which asks the system for nothing until the user first
-    /// picks a contact. Invites stay iPhone only (`ContactInvitesRelease`, checked by every invite place itself). In a
+    /// picks a contact. Invites have their own switch (`ContactInvitesRelease`, checked by every invite place itself). In a
     /// DEBUG UI-test or fake-engine run, the fake address book `TRANSCRIBE_CONTACTS` names (`FakeContactsScenario`), or
     /// no contacts at all when it is unset; a Release build has no fakes, so a test run there gets none. A test run never
     /// reads the device's Contacts.

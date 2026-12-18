@@ -265,7 +265,7 @@ targets:
         NSAudioCaptureUsageDescription: "Transcribe records your Mac's audio, such as calls, with your recordings. It records sound only, never your screen."
         # Contacts on a person on the Mac (V12, contact-sync.md; with the sandbox's addressbook entitlement): asked
         # only at the first Link a Contact… or From Contacts…. No invites on the Mac.
-        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, and can name a voice from a contact. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
+        NSContactsUsageDescription: "Transcribe shows the name, company, phone numbers and email addresses of the contacts you link to voices, can name a voice from a contact, and helps you invite people to recordings you share. Contact details are read from Contacts each time and never stored. Only a scrambled fingerprint of each linked contact syncs, so your other devices find the same person."
         # A recording row dragged inside the app (onto a sidebar tag or Favourites; RecordingDragItem, redesign §3.10).
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.w2solutions.transcribe.recording
