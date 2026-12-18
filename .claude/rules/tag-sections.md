@@ -93,8 +93,16 @@ request is in `manage-tags.md`.
   `TRANSCRIBE_WRITE_V12_FIXTURE=$PWD/Tests/TranscribeKitTests/Fixtures/V12Library swift test --filter V12FixtureWriter`),
   `SchemaTests`, the codec tests' added-field lists.
 
+## Ran (2026-12-18, on the Mac)
+
+- The affected package tests, the Mac and iPhone Debug builds, the V12 fixture, and on the iPhone simulator with the fake
+  engine `TagsFlowTests.testATypedDescriptionIsKept` and, by hand, Start Section Here, naming the section and tagging it
+  (shots in `design/redesign-shots/tags-v13/`).
+- Found there: a description typed on the iPhone was lost by Back and Return only typed a new line. It now saves on
+  Return, on leaving the field and when the field goes away (`TagDescriptionEditor`).
+
 ## Not yet verified
 
-- Nothing has compiled or run as of the first commit (no Swift in the cloud container); the CloudKit fields are in no
-  environment. No UI tests for sections or descriptions yet. Never run with a real model: the section answer format
-  and the description prompt are untested against Claude, Apple's model or a local server.
+- The Mac UI tests are compiled only. No UI test for sections yet. The CloudKit fields are in no environment. Never run
+  with a real model: the section answer format and the description prompt are untested against Claude, Apple's model or a
+  local server.

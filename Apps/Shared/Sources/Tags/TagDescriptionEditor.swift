@@ -33,7 +33,14 @@ struct TagDescriptionEditor: View {
                 .onSubmit(commit)
                 .onChange(of: focused) { _, now in if !now { commit() } }
                 .onChange(of: text) { _, new in
-                    if new.count > TagDescription.maxLength { text = String(new.prefix(TagDescription.maxLength)) }
+                    // Return types a new line in a field that grows on the iPhone: a description is one paragraph, so
+                    // it saves instead.
+                    if new.contains(where: \.isNewline) {
+                        let parts = new.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+                        text = String(parts.filter { !$0.isEmpty }.joined(separator: " ").prefix(TagDescription.maxLength))
+                        commit()
+                        focused = false
+                    } else if new.count > TagDescription.maxLength { text = String(new.prefix(TagDescription.maxLength)) }
                 }
                 .disabled(writing)
                 .accessibilityIdentifier(AX.Tags.detailDescription)
@@ -67,10 +74,13 @@ struct TagDescriptionEditor: View {
             }
         }
         .onAppear { text = tag.tagDescription ?? "" }
+        // Back (iPhone) or another tag (Mac) takes the field away without a focus change. Not after a delete or merge.
+        .onDisappear(perform: commit)
         .onChange(of: tag.descriptionData) { _, _ in if !focused { text = tag.tagDescription ?? "" } }
     }
 
     private func commit() {
+        guard !GoneModels.isGone(tag) else { return }
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard typed != (tag.tagDescription ?? "") else { return }
         // Clearing one that was never written stays "none" (nothing to sync).

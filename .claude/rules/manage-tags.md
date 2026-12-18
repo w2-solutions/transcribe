@@ -51,6 +51,12 @@ Sections and AI tag descriptions, the other half of the request, are planned in 
 - UI (to run): iPhone `TagsFlowTests` (Manage tags cases), `TagIconsFlowTests`, `LibraryFlowTests` (the ⋯ Manage
   Tags… case); Mac `MacLibraryTests` (Manage Tags cases), `MacSharingTests.testManageTagsShareAndItsMarker`.
 
+## Ran (2026-12-18)
+
+- iPhone simulator: `TagsFlowTests`, `TagIconsFlowTests`, `LibraryFlowTests`, `SearchTabRedesignTests` and
+  `SharingFlowTests.testShareATagFromManageTags`. Fixed there: a merge asked from the iPhone's list (Rename… into a
+  taken name) stays on the list instead of pushing the surviving tag's page; the row's Share… swipe action is back.
+
 ## Not yet verified
 
-- Written without a Swift toolchain; nothing has been compiled or run yet.
+- The Mac screen builds, but its UI tests are compiled only and nobody has looked at it.

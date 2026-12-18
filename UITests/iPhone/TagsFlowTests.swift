@@ -332,6 +332,31 @@ final class TagsFlowTests: FlowTestCase {
         searchByTag(app, "Personal", expect: 1)
     }
 
+    /// A description typed in a tag's detail is saved by Back and by Return (V13, `tag-sections.md`).
+    @MainActor func testATypedDescriptionIsKept() {
+        let app = launchLibrary()
+        app.portBManageTags()
+        func reopen(_ name: String) {
+            app.navigationBars.buttons.firstMatch.press()
+            app.waitForGone(AX.Tags.detail)
+            option(app, name).press()
+            app.waitFor(AX.Tags.detail)
+        }
+        option(app, "Work").press()
+        app.waitFor(AX.Tags.detailDescription).press()
+        app.element(AX.Tags.detailDescription).typeText("Client calls")
+        reopen("Work")
+        Wait.value(app.waitFor(AX.Tags.detailDescription), equals: "Client calls")
+        Wait.label(app.waitFor(AX.Tags.detailDescriptionBy), equals: "Written by you")
+
+        reopen("Ideas")
+        app.waitFor(AX.Tags.detailDescription).press()
+        app.element(AX.Tags.detailDescription).typeText("Things to try\n")
+        Wait.label(app.waitFor(AX.Tags.detailDescriptionBy), equals: "Written by you")
+        reopen("Ideas")
+        Wait.value(app.waitFor(AX.Tags.detailDescription), equals: "Things to try")
+    }
+
     /// Deleting a tag asks first, takes it off its recordings and keeps the recordings. A Search filtered by the tag
     /// loses that chip (the old Library went back to All).
     @MainActor func testDeleteKeepsRecordings() {

@@ -585,15 +585,21 @@ struct ManageTagsView: View {
                            typedName: target.name)
     }
 
-    /// `renameTag` onto a taken name merges into the tag that has it; that tag keeps its own name and is shown.
+    /// `renameTag` onto a taken name merges into the tag that has it; that tag keeps its own name and is shown
+    /// (on the iPhone only in place of the merged tag's page: a merge asked from the list stays on the list).
     private func commitMerge() {
         guard let merging else { return }
         self.merging = nil
         let next = merging.intoID
+        #if os(macOS)
+        let showsNext = true
+        #else
+        let showsNext = path.contains(merging.id)
+        #endif
         do {
             try env.store.renameTag(id: merging.id, name: merging.typedName)
             feedback += 1
-            show(next)
+            if showsNext { show(next) }
         } catch {
             errorMessage = LibraryErrors.message(for: error)
         }
@@ -767,6 +773,11 @@ private extension View {
                 Button(action: emoji) { Label("Emoji…", systemImage: "face.smiling") }
                     .tint(DS.Colour.ink)
                     .accessibilityIdentifier(AX.Tags.optionEmoji(i))
+                if offersShare {
+                    Button(action: share) { Label(SharingCopy.tagShare, systemImage: "person.2") }
+                        .tint(DS.Colour.secondary)
+                        .accessibilityIdentifier(AX.Tags.optionShare(i))
+                }
             }
             #endif
             .accessibilityLabel(option.title.isEmpty ? option.displayEmoji : option.title)
