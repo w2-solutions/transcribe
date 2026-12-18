@@ -47,7 +47,7 @@ import Testing
         for text in texts { #expect(!text.localizedCaseInsensitiveContains("folder"), "\(text)") }
         for text in texts where text.contains("speaker labels") { #expect(text.contains("tags"), "\(text)") }
         for c in copies where c.claudeOn && c.platform == .mac {
-            #expect(c.privacyDetail.contains("Claude on this Mac can read your transcripts, summaries, tags and speaker names"))
+            #expect(c.privacyDetail.contains("AI apps on this Mac can read your transcripts, summaries, tags and speaker names"))
         }
     }
 
