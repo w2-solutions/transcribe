@@ -120,9 +120,11 @@ struct CKRecordCodecV11Tests {
             let ck = try codec.encode(seed)
             #expect(ck.encryptedValues.object(forKey: f.name) != nil, "\(f.type).\(f.name)")
         }
-        // Tom's V11 field too.
+        // Tom's V11 field too, and V12's contact fingerprints (`contact-sync.md`).
         let profile = try #require(seeds.first { $0.id.type == .profile })
         #expect(try codec.encode(profile).encryptedValues.object(forKey: "tagIDs") != nil)
+        #expect(try codec.encode(profile).encryptedValues.object(forKey: "contactKeys") != nil)
+        #expect(CKRecordCodec.kinds(.profile)["contactKeys"] == .strings)
     }
 
     /// `VoiceProfile.contactIdentifier` is local only: never projected, never a codec kind, never in an outgoing record,
@@ -146,5 +148,35 @@ struct CKRecordCodecV11Tests {
         let ck = try codec.encode(record)
         #expect(!ck.allKeys().contains("contactIdentifier"))
         #expect(!ck.encryptedValues.allKeys().contains("contactIdentifier"))
+    }
+
+    /// V12 (`contact-sync.md`): a voice's contact fingerprints. Never written (nil) they leave the hash map a V11 build
+    /// agreed and are never sent; written, they are an encrypted string list in a group of their own; an unlink is the
+    /// marker, so it reaches the other devices.
+    @Test func aVoicesContactKeysAreAnAddedEncryptedList() throws {
+        defer { try? FileManager.default.removeItem(at: outgoing) }
+        #expect(SyncSchema.groups(.profile)[SyncSchema.Group.contact] == ["contactKeys"])
+        #expect(SyncSchema.addedFields(.profile).contains("contactKeys"))
+        let container = try ModelContainerFactory.make(inMemory: true, url: nil)
+        let context = container.mainContext
+        let p = VoiceProfile(name: "Karan", colourSlot: 1, embeddingModelKey: "k", now: Date(timeIntervalSince1970: 1_763_500_000))
+        context.insert(p)
+        try context.save()
+        let before = RecordProjector.hashes(.profile(p))
+        #expect(before[SyncSchema.Group.contact] == nil)
+        #expect(try codec.encode(RecordProjector.record(.profile(p))).encryptedValues.object(forKey: "contactKeys") == nil)
+
+        let keys = ContactKeys.make(ContactCard(identifier: "x", phones: [ContactAddress(label: "", value: "0412 555 018")]))
+        p.contactKeys = keys
+        let linked = RecordProjector.hashes(.profile(p))
+        #expect(linked[SyncSchema.Group.contact] != nil)
+        #expect(linked.filter { $0.key != SyncSchema.Group.contact } == before)
+        let ck = try codec.encode(RecordProjector.record(.profile(p)))
+        #expect(ck.encryptedValues.object(forKey: "contactKeys") as? [String] == keys)
+        #expect(try codec.decode(try overTheWire(ck))?.fields["contactKeys"] == .strings(keys))
+
+        p.contactKeys = []
+        let unlinked = try codec.encode(RecordProjector.record(.profile(p)))
+        #expect(unlinked.encryptedValues.object(forKey: "contactKeys") as? [String] == [SyncSchema.noTagsMarker])
     }
 }

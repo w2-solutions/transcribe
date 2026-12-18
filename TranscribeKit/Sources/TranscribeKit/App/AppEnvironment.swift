@@ -54,8 +54,8 @@ public final class AppEnvironment {
     /// The recipient's side of sharing (`sharing.md` "Decisions: the recipient"); nil without a share transport. The
     /// owner's side is `sync?.sharing`.
     public let sharedWithMe: SharedWithMeCoordinator?
-    /// Apple Contacts on the iPhone (release 2, `contact-sharing.md`): a voice's linked contact, read live; nil on the
-    /// Mac (decision 6) and in test runs that do not ask for contacts (`TRANSCRIBE_CONTACTS`).
+    /// Apple Contacts (release 2, `contact-sharing.md`; on the Mac too from V12, `contact-sync.md`): a voice's linked
+    /// contact, read live; nil in test runs that do not ask for contacts (`TRANSCRIBE_CONTACTS`).
     public let contacts: ContactBook?
     /// Follows the sync switch for push registration (`followSyncSwitchForPushes`); nil until asked.
     @ObservationIgnored private var pushRegistration: PushRegistration?
@@ -334,6 +334,12 @@ public final class AppEnvironment {
             summaries?.sharedSource = { [weak sharedWithMe] key in sharedWithMe?.summarySource(copyKey: key) }
         }
         otherCopy.check = { [weak self] in self?.alwaysOnOtherCopy(otherCopyRunning: self?.otherCopyRunning() ?? false) ?? false }
+        // V12 (`contact-sync.md`): links made on the user's other devices find their contact here, at launch and after
+        // every fetch. Reads Contacts only when access was already given; never asks.
+        if let contacts {
+            sync?.onFetchFinished = { [weak contacts] in contacts?.reconcile() }
+            contacts.reconcile()
+        }
     }
 
     /// Connects the model list to sync (`model-providers.md` §4 "Wiring"; `FakeDevice.startSummaries` does the same):

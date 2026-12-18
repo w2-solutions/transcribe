@@ -1,10 +1,11 @@
 import Foundation
 
-// Contacts on the iPhone (release 2, tranche 4.1; `contact-sharing.md` "Release 2: Contacts"). The app reads Apple
-// Contacts through `ContactsAccess`: `SystemContacts` over `CNContactStore` in the iPhone app
+// Contacts on the iPhone (release 2, tranche 4.1; `contact-sharing.md` "Release 2: Contacts") and, from V12, the Mac
+// (`contact-sync.md`). The app reads Apple Contacts through `ContactsAccess`: `SystemContacts` over `CNContactStore`
 // (`Apps/Shared/Sources/Contacts/`), `FakeContacts` (TranscribeFakes) in tests and UI tests. A voice is linked to a
-// contact by `VoiceProfile.contactIdentifier` only (device only, never synced); every detail shown is read live through
-// this protocol each time and never stored, synced, sent anywhere or read by Claude access.
+// contact by `VoiceProfile.contactIdentifier` on this device and, from V12, by the contact's fingerprints
+// (`VoiceProfile.contactKeys`, `ContactKeys`), which sync; every detail shown is read live through this protocol each
+// time and never stored, synced, sent anywhere or read by Claude access.
 
 /// What iOS lets Transcribe read in Contacts.
 public enum ContactsAuthorization: String, Sendable, Equatable, CaseIterable {
@@ -72,6 +73,9 @@ public protocol ContactsAccess: AnyObject {
     func contact(identifier: String) -> ContactCard?
     /// The contacts Transcribe may read whose name contains `query` (all of them for an empty query), sorted by name.
     func contacts(matching query: String) -> [ContactCard]
+    /// Every contact Transcribe may read, with no cap and in no order (V12: `ContactBook.reconcile()` looks for the
+    /// contact a synced link's fingerprints name). Read only when a link from another device is still unresolved here.
+    func everyContact() -> [ContactCard]
     /// True for the real Contacts: picking uses Apple's pickers and "Edit in Contacts…" opens Apple's contact view.
     /// False for the fake: picking shows Transcribe's own list and there is no contact view.
     var usesSystemPicker: Bool { get }

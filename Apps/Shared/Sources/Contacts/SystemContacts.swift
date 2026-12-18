@@ -1,12 +1,12 @@
-#if os(iOS)
 import Contacts
 import Foundation
 import TranscribeKit
 
 /// Apple Contacts behind `ContactsAccess` (release 2, tranche 4.1; `contact-sharing.md` "Release 2: Contacts"), the
-/// iPhone only. Reads only the keys Transcribe shows (given and family name, organisation, job title, phone numbers and
-/// email addresses with their labels, the thumbnail), each time something is shown; nothing is cached or stored. Asks iOS
-/// for access only when the user first picks a contact (`requestAccess`), never at launch.
+/// iPhone and, from V12, the Mac (`contact-sync.md`; the sandbox's address book entitlement). Reads only the keys
+/// Transcribe shows (given and family name, organisation, job title, phone numbers and email addresses with their
+/// labels, the thumbnail), each time something is shown; nothing is cached or stored. Asks the system for access only
+/// when the user first picks a contact (`requestAccess`), never at launch.
 @MainActor
 final class SystemContacts: ContactsAccess {
     /// Read by `ContactViews` for Apple's contact view.
@@ -22,12 +22,21 @@ final class SystemContacts: ContactsAccess {
         }
     }
 
-    var usesSystemPicker: Bool { true }
+    /// The iPhone uses Apple's pickers; the Mac, Transcribe's own list (Apple's Mac picker is a popover tied to a view).
+    var usesSystemPicker: Bool {
+        #if os(iOS)
+        true
+        #else
+        false
+        #endif
+    }
 
     var authorization: ContactsAuthorization {
         switch CNContactStore.authorizationStatus(for: .contacts) {
         case .notDetermined: .notDetermined
+        #if os(iOS)
         case .limited: .limited
+        #endif
         case .authorized: .full
         case .denied, .restricted: .denied
         @unknown default: .denied
@@ -74,6 +83,30 @@ final class SystemContacts: ContactsAccess {
 
     private static let listLimit = 500
 
+    /// Every contact Transcribe may read (V12 `ContactBook.reconcile`), with only the keys fingerprints need. Read only
+    /// while a link from another device is unresolved here, and once per change of Contacts.
+    func everyContact() -> [ContactCard] {
+        guard authorization == .full || authorization == .limited else { return [] }
+        var found: [ContactCard] = []
+        let request = CNContactFetchRequest(keysToFetch: Self.matchKeys)
+        try? store.enumerateContacts(with: request) { contact, _ in
+            found.append(ContactCard(identifier: contact.identifier, givenName: contact.givenName,
+                                     familyName: contact.familyName, organisation: contact.organizationName,
+                                     phones: contact.phoneNumbers.map { ContactAddress(label: "", value: $0.value.stringValue) },
+                                     emails: contact.emailAddresses.map { ContactAddress(label: "", value: $0.value as String) }))
+        }
+        return found
+    }
+
+    private static let matchKeys: [any CNKeyDescriptor] = [
+        CNContactIdentifierKey as NSString,
+        CNContactGivenNameKey as NSString,
+        CNContactFamilyNameKey as NSString,
+        CNContactOrganizationNameKey as NSString,
+        CNContactPhoneNumbersKey as NSString,
+        CNContactEmailAddressesKey as NSString,
+    ]
+
     private static let keys: [any CNKeyDescriptor] = [
         CNContactIdentifierKey as NSString,
         CNContactGivenNameKey as NSString,
@@ -102,4 +135,3 @@ final class SystemContacts: ContactsAccess {
         return CNLabeledValue<NSString>.localizedString(forLabel: raw)
     }
 }
-#endif

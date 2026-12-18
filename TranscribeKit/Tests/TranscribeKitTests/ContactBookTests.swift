@@ -142,4 +142,49 @@ struct ContactBookTests {
         try Seeds.linkCanvasContacts(context: h.context)
         #expect(try profile(h, Seeds.ID.karan).contactIdentifier == FakeContacts.ID.karanMehta)
     }
+
+    // MARK: Fingerprints (V12, `contact-sync.md`)
+
+    @Test func linkWritesTheContactsFingerprintsAndUnlinkClearsThem() throws {
+        let (h, book, _) = try harness()
+        defer { h.cleanup() }
+        try book.link(FakeContacts.ID.karanMehta, toProfile: Seeds.ID.karan)
+        #expect(try profile(h, Seeds.ID.karan).contactKeys == ContactKeys.make(FakeContacts.canvasPeople[0]))
+        try book.unlink(profile: Seeds.ID.karan)
+        let karan = try profile(h, Seeds.ID.karan)
+        #expect(karan.contactKeys == [] && karan.contactIdentifier == nil, "[] is the unlink the other devices get")
+        // Moving a contact to another voice clears the first voice's keys too.
+        try book.link(FakeContacts.ID.karanMehta, toProfile: Seeds.ID.karan)
+        try book.link(FakeContacts.ID.karanMehta, toProfile: Seeds.ID.liam)
+        #expect(try profile(h, Seeds.ID.karan).contactKeys == [])
+        #expect(try profile(h, Seeds.ID.liam).contactKeys == ContactKeys.make(FakeContacts.canvasPeople[0]))
+    }
+
+    /// A contact this device cannot read (outside a limited grant) links with unknown keys, so reconcile never moves
+    /// the voice back to the contact it had before; the keys are written once it reads.
+    @Test func anUnreadableContactLinksWithUnknownKeys() throws {
+        let contacts = FakeContacts(authorization: .limited, limitedTo: [FakeContacts.ID.karanMehta])
+        let (h, book, _) = try harness(contacts)
+        defer { h.cleanup() }
+        try book.link(FakeContacts.ID.karanMehta, toProfile: Seeds.ID.karan)
+        try book.link(FakeContacts.ID.priyaNair, toProfile: Seeds.ID.karan)
+        #expect(try profile(h, Seeds.ID.karan).contactKeys == nil)
+        #expect(!book.reconcile())
+        #expect(try profile(h, Seeds.ID.karan).contactIdentifier == FakeContacts.ID.priyaNair)
+        contacts.limitedTo.insert(FakeContacts.ID.priyaNair)
+        contacts.onChange?()
+        #expect(try profile(h, Seeds.ID.karan).contactKeys == ContactKeys.make(FakeContacts.canvasPeople[3]))
+    }
+
+    /// Editing the linked contact's number on this device keeps the link: the name still matches.
+    @Test func editingTheLinkedContactKeepsTheLink() throws {
+        let (h, book, contacts) = try harness()
+        defer { h.cleanup() }
+        try book.link(FakeContacts.ID.karanMehta, toProfile: Seeds.ID.karan)
+        contacts.edit(FakeContacts.ID.karanMehta) {
+            $0.phones = [ContactAddress(label: "mobile", value: "0400 999 888")]
+            $0.emails = []
+        }
+        #expect(try profile(h, Seeds.ID.karan).contactIdentifier == FakeContacts.ID.karanMehta)
+    }
 }

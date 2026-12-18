@@ -294,7 +294,10 @@ struct RecordProjector {
                  "embeddingModelKey": .string(p.embeddingModelKey),
                  // V11. nil (never written) hashes as missing and is never sent, so every voice from before V11 keeps
                  // the hash map a V10 build agreed; an empty list is a real "no tags", sent as the marker.
-                 "tagIDs": p.tagIDs.map { SyncValue.tagList($0) } ?? .null]
+                 "tagIDs": p.tagIDs.map { SyncValue.tagList($0) } ?? .null,
+                 // V12 (`contact-sync.md`). nil (never written) hashes as missing and is never sent; an unlink after a
+                 // link is a value, the marker, so it reaches the other devices.
+                 "contactKeys": p.contactKeys.map { $0.isEmpty ? SyncValue.strings([SyncSchema.noTagsMarker]) : .strings($0) } ?? .null]
         case .sample(let s):
             f = ["profileID": link("profileID", s.profile?.id), "vector": .bytes(s.vectorData),
                  "embeddingModelKey": .string(s.embeddingModelKey), "origin": .string(s.originRaw),

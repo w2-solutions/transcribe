@@ -12,10 +12,11 @@ import Foundation
 public enum ContactsRelease {
     /// Contacts on a person: a voice linked to a contact on the person page (the Contact card, read live from
     /// Contacts; Link a Contact…, Use as the name, Unlink Contact), the organisation on People's row, and the Name
-    /// sheet's "From Contacts…" (Apple's picker, or iOS's limited access picker). On in every iPhone build, Release
-    /// included; never on the Mac.
+    /// sheet's "From Contacts…" (Apple's picker, or iOS's limited access picker; Transcribe's own list on the Mac). On
+    /// in every build, Release included, on the iPhone and, from V12 (2026-12-18, Liam: "a way to assign existing voice
+    /// profiles to a contact, from mac or iphone"; `contact-sync.md`), the Mac. Invites stay iPhone only.
     public static func contactsOnPerson(platform: DevicePlatform) -> Bool {
-        platform != .mac
+        true
     }
 
     /// Contact invites (release 2): on in every iPhone Release build (shipped with Contacts, Liam 2026-12-17), never on

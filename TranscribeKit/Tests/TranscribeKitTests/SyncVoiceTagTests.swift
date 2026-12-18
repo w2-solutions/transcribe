@@ -80,7 +80,7 @@ extension SyncSuites {
             let a = UUID(uuidString: "00000000-0000-4000-8000-00000000000A")!
             let b = UUID(uuidString: "00000000-0000-4000-8000-00000000000B")!
             #expect(SyncValue.tagList([b, a]) == .strings([a.uuidString, b.uuidString]))
-            #expect(SyncSchema.addedFields(.profile) == ["tagIDs"])
+            #expect(SyncSchema.addedFields(.profile) == ["tagIDs", "contactKeys"])   // V12 adds the contact's keys
         }
 
         @Test func bothSidesChangingAVoicesTagsUnite() {
@@ -388,7 +388,7 @@ extension SyncSuites {
             #expect(voice(t.b, t.karan)?.tagIDs == nil)
 
             // B updates to V11: its account row has every catch-up but the new one.
-            #expect(SyncCoordinator.catchUps.last == SyncCoordinator.CatchUp.profilesV11)
+            #expect(SyncCoordinator.catchUps.contains(SyncCoordinator.CatchUp.profilesV11))
             t.b.sync.account.catchUpsDone = (t.b.sync.account.catchUpsDone ?? [])
                 .filter { $0 != SyncCoordinator.CatchUp.profilesV11 }
             try t.b.context.save()
@@ -397,7 +397,8 @@ extension SyncSuites {
             await t.b.sync.start()
             #expect(await t.b.transport.refetchCount == 1)
             expectVoiceTags(t, t.karan, Set(ids))
-            #expect(t.b.sync.account.catchUpsDone == SyncCoordinator.catchUps)
+            // As a set: "profiles.v12" was done already, so "profiles.v11" is written after it here.
+            #expect(Set(t.b.sync.account.catchUpsDone ?? []) == Set(SyncCoordinator.catchUps))
             #expect(t.b.pending == 0)
             #expect(await t.cloud.sequence(account: Self.account) == sequence)   // nothing sent
             expectConverged(t.devices)

@@ -438,7 +438,14 @@ struct MacPeopleView: View {
         let channel = (env.store as? LibraryStore)?.localChannel ?? CaptureChannel.mac
 
         inputs.unnamed = PeopleListModel.unnamedVoices(in: liveRecordings, profileNames: names)
-        inputs.people = liveProfiles.map { PeopleListModel.person($0, spaceIDs: spaceIDs, localChannel: channel) }
+        // V12 (`contact-sync.md`): the linked contact's organisation, read from Contacts now, as on the iPhone; reading
+        // `revision` draws the list again when Contacts or a link changes.
+        _ = env.contacts?.revision
+        inputs.people = liveProfiles.map { profile in
+            var person = PeopleListModel.person(profile, spaceIDs: spaceIDs, localChannel: channel)
+            person.company = env.contacts?.card(for: profile)?.company
+            return person
+        }
         for p in liveProfiles {
             let quotes = p.samples.compactMap(\.quote)
             if !quotes.isEmpty { inputs.quotes[p.id] = quotes }

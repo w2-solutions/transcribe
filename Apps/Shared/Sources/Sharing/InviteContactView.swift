@@ -411,8 +411,8 @@ extension View {
 
 // MARK: - Release switches and test hooks
 
-/// Contacts on a person (`ContactsRelease.contactsOnPerson`): on in every iPhone build, Release included, from the next
-/// release (decided 2026-12-17); never on the Mac (decision 6). `Composition.contactsAccess` reads it: with it off,
+/// Contacts on a person (`ContactsRelease.contactsOnPerson`): on in every build, Release included, on the iPhone (from
+/// 2026-12-17) and the Mac (from V12, `contact-sync.md`). `Composition.contactsAccess` reads it: with it off,
 /// `AppEnvironment.contacts` is nil and every contact control is hidden.
 enum ContactsOnPersonRelease {
     static var isOn: Bool { ContactsRelease.contactsOnPerson(platform: DevicePlatform.current) }
