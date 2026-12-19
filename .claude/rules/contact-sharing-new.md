@@ -20,6 +20,13 @@ Built 2026-12-19 on the branch `claude/project-thread-fp7itt` (on top of 0.15.0)
 - `InviteContactRequest.forContact(_:book:profiles:target:targetTitle:level:)` builds Invite for a contact in one place (the share sheet's picks and Settings); `ShareSheetView.presentInvite` was removed.
 - Usage string (both apps): "…and helps you invite people to recordings you share, adding someone new to Contacts when you ask." iOS needs no other key to write; the Mac's address-book entitlement covers writing.
 
+## No name is asked for a picked contact (2026-12-19, Liam: "i shouldn't be asked to type their name if i am selecting them from my contacts list on mac or iphone")
+
+- The name comes from the contact (`ContactCard.ownName`): given and family name, else nickname (new on `ContactCard`, read by `SystemContacts`), else organisation. The person is saved under that whole name (`InviteContactModel.savedName`, "Karan Mehta"); the screen's words keep the given name (`personLabel`, "Invite Karan"). A linked voice's name still wins for both.
+- Only a contact with none of those shows an optional "Their name" field (`asksForTheirName`, id `sharing.addPerson.name`); left empty, the chosen number or address stands in. "Add Without a Contact…" asks as before.
+- What had looked like being asked for the contact's name was the empty, required "Your name as Karan sees it". Transcribe now fills the user's own name in (their voice, the last person's, on the Mac the account's full name) and shows it as a line, "Karan sees you as Liam", with Change (`invite.senderName.change`). Only when no name is known (the iPhone's first invite) is there a field, "Your own name", "So Karan knows who the invite is from. Asked once." (`invite.senderName`).
+- Tests: `InviteContactModelTests` (`aNamedContactNeedsNoTypedName`, `aContactWithNoNameGoesByItsAddressAndMayBeNamed`), `ContactRulesTests.namesAndLines`.
+
 ## Ids
 
 `sharing.addFromContacts`, `sharing.newContact`, `sharing.contactsNote`, `sharing.addPerson` (Add Without a Contact… when Contacts leads); `share.newContact`; the form `contacts.new` with `.givenName`, `.familyName`, `.organisation`, `.phone`, `.email`, `.error`, `.cancel`, `.save`.

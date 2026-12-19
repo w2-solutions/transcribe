@@ -9,6 +9,12 @@ public extension SharingCopy {
     static let inviteSendTo = "Send the invite to"
     static func inviteTheyGet(_ name: String) -> String { "\(name) gets" }
     static let inviteCopyLink = "Copy Invite Link"
+    /// The invite's own name row, once Transcribe knows the user's name: "Karan sees you as" / "Liam" / Change.
+    static func inviteSeesYouAs(_ name: String) -> String { "\(name) sees you as" }
+    static let inviteChangeName = "Change"
+    /// Asked once, when Transcribe does not know the user's name yet: plainly theirs, not the contact's.
+    static let inviteYourName = "Your own name"
+    static func inviteYourNameHelp(_ name: String) -> String { "So \(name) knows who the invite is from. Asked once." }
     static let inviteSending = "Inviting…"
     /// The DEBUG stand-in for Messages or Mail in UI-test runs.
     static let inviteFakeComposerTitle = "Message (test)"

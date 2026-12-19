@@ -3,8 +3,8 @@ import TranscribeCore
 import TranscribeDesign
 import TranscribeKit
 
-/// The window's top bar (glass build of 2026-12-19, boards Main, M-RecordMenu, M-Search): the ONE Record capsule with
-/// its menu (while recording, "Stop · 12:04") and the search field, floating over the top strip of the content
+/// The window's top bar (glass build of 2026-12-19, boards Main, M-RecordMenu, M-Search): the ONE record key with
+/// its menu (while recording, red with the time beside it) and the search field, floating over the top strip of the content
 /// (`MacHomeMetrics.topBarHeight`; the list columns leave that strip free through `MacHomeHeader`). On Recordings its
 /// trailing `MacHomeMetrics.toolbarReserve` stays free for the transcript's toolbar groups, which the transcript draws
 /// in the same strip; on People it keeps to the list's width, over the list's own strip. While the sidebar is hidden
@@ -64,44 +64,101 @@ struct MacTopBar: View {
     }
 }
 
-/// The top bar's record control: the red capsule "Record" with its menu (`MacRecordMenuItems`), or "Stop · 12:04"
-/// while a recording runs. Disabled while a dictation runs or a start is under way.
+/// The top bar's record control, the window's signature (Liam, 2026-12-19: "i liked the record button when it was the
+/// main logo icon"): the logo record key with its chevron, "Record From" (`MacRecordMenuItems`, also the key's
+/// right-click menu). While a recording runs the same key is red with the live meter in it and stops the recording,
+/// and the elapsed time takes the chevron's place. Dimmed while a dictation runs.
 private struct MacTopBarRecord: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(MacRecordingStarter.self) private var starter
 
     var body: some View {
-        if env.recorder.isActive {
-            MacTopBarStop()
-        } else {
-            let source = env.recordingSource
-            let blocked = starter.isBlockedByDictation
-            RecordCapsule(title: RecordMenuModel.buttonTitle,
-                          isEnabled: !blocked && !starter.isStarting,
-                          buttonID: AX.MacHome.recordControl,
-                          menuID: AX.MacHome.source,
-                          menuValue: RecordingSourceCopy.title(source),
-                          menuLabel: "Record From",
-                          action: { starter.start(origin: .recordControl) },
-                          menu: { MacRecordMenuItems() })
-                .help(blocked ? RecordingSourceCopy.recordDisabledWhileDictating : RecordingSourceCopy.recordHelp(source))
+        let recorder = env.recorder
+        let isActive = recorder.isActive
+        let mode = mode
+        HStack(spacing: 4) {
+            RecordKey(mode: mode, size: .toolbar, levels: isActive ? recorder : nil,
+                      label: label(mode), buttonAccessibilityID: isActive ? AX.Mac.toolbarStop : AX.MacHome.recordControl) {
+                if isActive {
+                    Task { await starter.stop() }
+                } else {
+                    starter.start(origin: .recordControl)
+                }
+            }
+            .longPressMenu { if !isActive { MacRecordMenuItems() } }
+            .help(help)
+            if isActive {
+                MacTopBarElapsed()
+            } else {
+                sourceMenu
+            }
         }
+        .fixedSize()
+    }
+
+    private var mode: RecordKey.Mode {
+        switch env.recorder.state {
+        case .starting: .starting
+        case .recording: .recording
+        case .paused: .paused
+        case .stopping: .stopping
+        case .idle: starter.isBlockedByDictation ? .disabled : starter.isStarting ? .starting : .idle
+        }
+    }
+
+    private func label(_ mode: RecordKey.Mode) -> String {
+        guard env.recorder.isActive else { return RecordMenuModel.buttonTitle }
+        return switch mode {
+        case .starting: "Starting recording"
+        case .stopping: "Saving recording"
+        case .paused: "Stop recording, paused"
+        default: "Stop recording"
+        }
+    }
+
+    private var help: String {
+        if env.recorder.isActive { return "Stop Recording (⌘.)" }
+        return starter.isBlockedByDictation ? RecordingSourceCopy.recordDisabledWhileDictating
+            : RecordingSourceCopy.recordHelp(env.recordingSource)
+    }
+
+    private var sourceMenu: some View {
+        let blocked = starter.isBlockedByDictation || starter.isStarting
+        return Menu {
+            MacRecordMenuItems()
+        } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(DS.Colour.secondary)
+                .frame(width: 24, height: GlassMetrics.groupHeight)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(blocked)
+        .opacity(blocked ? 0.45 : 1)
+        .help(RecordingSourceCopy.recordFromTitle)
+        .accessibilityLabel(RecordingSourceCopy.recordFromTitle)
+        .accessibilityValue(RecordingSourceCopy.title(env.recordingSource))
+        .accessibilityIdentifier(AX.MacHome.source)
     }
 }
 
-/// "Stop · 12:04": a view of its own, so only the capsule redraws as the time ticks.
-private struct MacTopBarStop: View {
+/// "12:04" beside the red key: a view of its own, so only the time redraws as it ticks.
+private struct MacTopBarElapsed: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(MacRecordingStarter.self) private var starter
 
     var body: some View {
-        let recorder = env.recorder
-        let stopping: Bool = if case .stopping = recorder.state { true } else { false }
-        RecordCapsule(title: RecordMenuModel.stopTitle(elapsed: DisplayFormat.duration(recorder.elapsed)),
-                      systemImage: "stop.fill",
-                      isEnabled: !stopping,
-                      buttonID: AX.Mac.toolbarStop,
-                      action: { Task { await starter.stop() } })
-            .help("Stop Recording (⌘.)")
+        Text(DisplayFormat.duration(env.recorder.elapsed))
+            .font(.system(size: 14, weight: .semibold))
+            .monospacedDigit()
+            .foregroundStyle(DS.Colour.ink)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .accessibilityLabel("Recording time")
+            .accessibilityValue(DisplayFormat.duration(env.recorder.elapsed))
     }
 }

@@ -54,7 +54,7 @@ struct MacHomeSidebar: View {
             // A stack, not a `Group`: with no spaces a group is nothing, and the Now area rose to the rows above.
             VStack(spacing: 0) {
                 if model.showsSpaces {
-                    // Its heading, with Edit and New on the same line, is the kit's `SpaceSidebar`'s.
+                    // Its heading (Manage Spaces… on its ⋯) and its last row, New Space, are the kit's `SpaceSidebar`'s.
                     MacSpacesSidebar()
                         .padding(.top, 12)
                 }

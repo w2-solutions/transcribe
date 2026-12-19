@@ -18,6 +18,8 @@ extension AX {
         static func levelOption(_ raw: String) -> String { "invite.level.\(raw)" }
         static let levelLine = "invite.levelLine"
         static let senderName = "invite.senderName"
+        /// Change, beside "Karan sees you as Liam": shows the `senderName` field.
+        static let changeSenderName = "invite.senderName.change"
         /// The button: "Send Invite in Messages" / "Send Invite in Mail" (its value is its title).
         static let send = "invite.send"
         static let copyLink = "invite.copyLink"

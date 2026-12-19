@@ -9,7 +9,7 @@ import TranscribeKit
 ///
 /// Top to bottom: the contact card; "Voice" when the invite starts from a speaker; "Send the invite to" (a radio row
 /// per phone number and email address; an address Apple can't find turns amber); "Karan gets" (the share sheet's level
-/// control); "Your name as Karan sees it"; then "Send Invite in Messages" (or Mail) and "Copy Invite Link". Every rule
+/// control); "Karan sees you as Liam" with Change (a field only while Transcribe does not know the user's name); then "Send Invite in Messages" (or Mail) and "Copy Invite Link". Every rule
 /// is in `InviteContactModel`; the work is `ShareOwnerCoordinator.inviteContact` (Apple is asked first, and with no
 /// Apple Account nothing is created, shared or sent), then Messages or Mail with the invite link. Nothing is sent
 /// unless the user sends it in the composer.
@@ -24,6 +24,8 @@ struct InviteContactView: View {
 
     @Environment(AppEnvironment.self) private var env
     @State private var model: InviteContactModel?
+    /// The user's own name is being typed: Transcribe does not know it, or Change was chosen.
+    @State private var editsSender = false
 
     private var owner: ShareOwnerCoordinator? { env.sync?.sharing }
     private var syncOn: Bool { env.sync != nil && env.settings.syncEnabled }
@@ -146,13 +148,56 @@ struct InviteContactView: View {
                                   explanationID: AX.Invite.levelLine)
                 .disabled(model.isLocked)
 
-            SectionHeading(SharingCopy.yourNameAs(model.personLabel), style: .list)
+            if model.asksForTheirName {
+                SectionHeading(SharingCopy.theirName, style: .list)
+                ListCard {
+                    TextField(model.selected?.address.display ?? SharingCopy.theirName, text: typedNameBinding)
+                        .textFieldStyle(.plain)
+                        .frame(minHeight: ShareSheetMetrics.rowHeight)
+                        .disabled(model.isLocked)
+                        .accessibilityLabel(SharingCopy.theirName)
+                        .accessibilityIdentifier(AX.Sharing.AddPerson.name)
+                }
+            }
+            senderName(model)
+        }
+    }
+
+    /// The user's own name on the invite. Known (their voice, or the last invite): a quiet line with Change, nothing
+    /// to type. Not known: asked once, worded so it cannot be read as the contact's name (Liam, 2026-12-19).
+    @ViewBuilder private func senderName(_ model: InviteContactModel) -> some View {
+        if editsSender {
+            SectionHeading(SharingCopy.inviteYourName, style: .list)
             ListCard {
-                TextField(SharingCopy.yourNameAs(model.personLabel), text: senderBinding)
+                TextField(SharingCopy.inviteYourName, text: senderBinding)
                     .textFieldStyle(.plain)
                     .frame(minHeight: ShareSheetMetrics.rowHeight)
                     .disabled(model.isLocked)
                     .accessibilityIdentifier(AX.Invite.senderName)
+            }
+            Text(SharingCopy.inviteYourNameHelp(model.personLabel))
+                .font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+                .staticTextOnMac()
+        } else {
+            ListCard {
+                HStack(spacing: ShareSheetMetrics.gap) {
+                    Text(SharingCopy.inviteSeesYouAs(model.personLabel))
+                        .font(.callout).foregroundStyle(DS.Colour.secondary)
+                    Text(model.senderName)
+                        .font(.callout.weight(.medium)).foregroundStyle(DS.Colour.ink).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button(SharingCopy.inviteChangeName) { editsSender = true }
+                        .buttonStyle(.plain)
+                        .font(.callout)
+                        .foregroundStyle(DS.Colour.accentText)
+                        .frame(minHeight: ShareSheetMetrics.rowHeight)
+                        .contentShape(Rectangle())
+                        .disabled(model.isLocked)
+                        .accessibilityIdentifier(AX.Invite.changeSenderName)
+                }
+                .frame(minHeight: ShareSheetMetrics.rowHeight)
             }
         }
     }
@@ -162,7 +207,7 @@ struct InviteContactView: View {
             HStack(spacing: ShareSheetMetrics.gap) {
                 PersonDisc(initial: model.initial, slot: model.voice?.slot, diameter: 44)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.contactName).font(.headline).foregroundStyle(DS.Colour.ink).lineLimit(2)
+                    Text(model.contactName.isEmpty ? model.personLabel : model.contactName).font(.headline).foregroundStyle(DS.Colour.ink).lineLimit(2)
                     if let sub = model.contactSubtitle {
                         Text(sub).font(DS.Typo.meta).foregroundStyle(DS.Colour.secondary).lineLimit(2)
                     }
@@ -275,6 +320,10 @@ struct InviteContactView: View {
         Binding(get: { model?.senderName ?? "" }, set: { model?.setSenderName($0) })
     }
 
+    private var typedNameBinding: Binding<String> {
+        Binding(get: { model?.typedName ?? "" }, set: { model?.setTypedName($0) })
+    }
+
     // MARK: Building and sending
 
     private func build() {
@@ -282,10 +331,22 @@ struct InviteContactView: View {
         let sender = r.personID.flatMap { owner?.person($0)?.senderName }
             ?? owner?.defaultSenderName()
             ?? owner?.people().last?.senderName
+            ?? Self.accountName
         model = InviteContactModel.make(recipient: r.recipient, more: r.more, subtitle: r.subtitle,
                                         givenName: r.givenName, voice: r.voice, level: r.level, senderName: sender,
                                         target: r.target, targetTitle: r.targetTitle, personID: r.personID,
                                         canEdit: syncOn && owner != nil)
+        editsSender = model?.senderNameIsValid != true
+    }
+
+    /// The Mac account's name ("Liam Wynne"), so nothing is asked there; iOS tells no app its owner's name.
+    private static var accountName: String? {
+        #if os(macOS)
+        let name = NSFullUserName().trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+        #else
+        nil
+        #endif
     }
 
     /// Send (or Copy Invite Link): invite through the coordinator, then Messages or Mail with the link (or the
@@ -367,8 +428,9 @@ extension InviteContactRequest {
         let profile = voiceID.flatMap { id in profiles.first { $0.id == id } }
         var recipient = InviteRecipient.make(card: card, voiceName: profile?.name)
         // Invite's card shows the contact as Contacts names it ("Karan Mehta"); the person's label comes from the
-        // voice, else the given name (`InviteContactModel.personLabel`).
-        if !card.fullName.isEmpty { recipient.name = card.fullName }
+        // voice, else the given name (`InviteContactModel.personLabel`). A contact with no name of its own goes in
+        // without one, and the chosen address stands in for it.
+        recipient.name = card.ownName ?? ""
         let more = card.phones.map { InviteAddressOption(address: .phone($0.value), label: $0.label) }
             + card.emails.map { InviteAddressOption(address: .email($0.value), label: $0.label) }
         let voice = profile.map { p in
@@ -376,7 +438,7 @@ extension InviteContactRequest {
                         recordings: Set(p.speakers.compactMap { $0.recording?.id }).count)
         }
         return InviteContactRequest(recipient: recipient, more: more, subtitle: card.detailLine,
-                                    givenName: card.givenName.isEmpty ? nil : card.givenName, voice: voice,
+                                    givenName: card.ownName == nil ? nil : card.shortName, voice: voice,
                                     target: target, targetTitle: targetTitle, level: level)
     }
 }

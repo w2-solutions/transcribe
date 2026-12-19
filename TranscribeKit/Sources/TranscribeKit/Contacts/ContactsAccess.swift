@@ -38,6 +38,8 @@ public struct ContactCard: Sendable, Hashable, Identifiable {
     public var identifier: String
     public var givenName: String
     public var familyName: String
+    /// "Kaz", used as the name only when the contact has no given or family name.
+    public var nickname: String
     public var organisation: String
     public var jobTitle: String
     public var phones: [ContactAddress]
@@ -46,12 +48,13 @@ public struct ContactCard: Sendable, Hashable, Identifiable {
 
     public var id: String { identifier }
 
-    public init(identifier: String, givenName: String = "", familyName: String = "", organisation: String = "",
-                jobTitle: String = "", phones: [ContactAddress] = [], emails: [ContactAddress] = [],
+    public init(identifier: String, givenName: String = "", familyName: String = "", nickname: String = "",
+                organisation: String = "", jobTitle: String = "", phones: [ContactAddress] = [], emails: [ContactAddress] = [],
                 thumbnail: Data? = nil) {
         self.identifier = identifier
         self.givenName = givenName
         self.familyName = familyName
+        self.nickname = nickname
         self.organisation = organisation
         self.jobTitle = jobTitle
         self.phones = phones

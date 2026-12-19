@@ -174,6 +174,9 @@ public enum RecordKeyGeometry {
                                        liveMin: 2, liveMax: 26)
     /// The Mac main window's floating key: the window key at nine tenths (57.6 pt hit, a ring of about 52 pt).
     public static let compact = window.scaled(by: 0.9)
+    /// The Mac top bar's key: the window key at eleven sixteenths (44 pt hit, a ring of about 40 pt), so it stands a
+    /// little proud of the bar's 36 pt groups inside the 52 pt strip.
+    public static let toolbar = window.scaled(by: 0.6875)
     /// The Mac toolbar's static glyph (`RecordKeyGlyph`): a 20 pt key, 18 pt core, 1.5 pt ring, 9 pt tallest bar.
     public static let glyph = Metrics(hit: 20, ring: 20, ringWidth: 1.5, ringWidthIncreasedContrast: 1.5, core: 18,
                                       barWidth: 1.2, barGap: 0.8, restingTallest: 9,

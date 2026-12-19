@@ -60,7 +60,8 @@ public struct InviteContactModel: Sendable, Equatable {
         case sending
     }
 
-    /// The contact as Contacts shows it ("Karan Mehta").
+    /// The contact as Contacts shows it ("Karan Mehta"); empty for a contact with no name of its own, which the screen
+    /// then calls by the chosen address.
     public var contactName: String
     /// "Site lead · Northside Build", either part alone, or nil.
     public var contactSubtitle: String?
@@ -73,6 +74,8 @@ public struct InviteContactModel: Sendable, Equatable {
     public private(set) var notFound: Set<InviteAddressOption.ID> = []
     public var level: ShareLevel
     public var senderName: String
+    /// The name typed for a contact that has none (`asksForTheirName`); optional, the chosen address stands in for it.
+    public var typedName = ""
     /// What is shared ("Site handover with Karan"), nil with no target.
     public var target: ShareTarget?
     public var targetTitle: String?
@@ -125,15 +128,26 @@ public struct InviteContactModel: Sendable, Equatable {
 
     // MARK: Reading
 
-    /// The name the person gets in Transcribe and the screen uses: the voice's name, else the contact's given name,
+    /// The name the screen uses: the voice's name, else the contact's given name,
     /// else the first word of the contact's name, at most 40 characters.
     public var personLabel: String {
-        let candidates = [voice?.name, givenName, contactName.split(separator: " ").first.map(String.init), contactName]
+        let candidates = [voice?.name, givenName, contactName.split(separator: " ").first.map(String.init), contactName,
+                          typedName, selected?.address.display]
         for c in candidates {
             if let c, let valid = try? LibraryStore.validShareName(c) { return valid }
         }
         return String(contactName.prefix(LibraryStore.maxShareNameLength))
     }
+
+    /// The name the person is saved with: the voice's, else the contact's whole name ("Karan Mehta"), so two Karans stay
+    /// apart in the list of people; nothing to type.
+    public var savedName: String {
+        if voice == nil, let full = try? LibraryStore.validShareName(contactName) { return full }
+        return personLabel
+    }
+
+    /// "Their name" shows only for a contact with no name of its own.
+    public var asksForTheirName: Bool { voice == nil && contactName.isEmpty }
 
     public var title: String { SharingCopy.inviteTitle(personLabel) }
 
@@ -195,6 +209,11 @@ public struct InviteContactModel: Sendable, Equatable {
         senderName = name
     }
 
+    public mutating func setTypedName(_ name: String) {
+        guard !isLocked, asksForTheirName else { return }
+        typedName = name
+    }
+
     // MARK: Sending
 
     /// The invite to run for Send or Copy Invite Link, or nil when it can't go; marks the screen as sending.
@@ -202,7 +221,7 @@ public struct InviteContactModel: Sendable, Equatable {
         guard isSendEnabled, let selected, let sender = try? LibraryStore.validShareName(senderName) else { return nil }
         phase = .sending
         errorLine = nil
-        return ContactInvite(personID: personID, label: personLabel, senderName: sender, voiceProfileID: voice?.id,
+        return ContactInvite(personID: personID, label: savedName, senderName: sender, voiceProfileID: voice?.id,
                              contactIdentifier: contactIdentifier, target: target, level: level,
                              address: selected.address)
     }

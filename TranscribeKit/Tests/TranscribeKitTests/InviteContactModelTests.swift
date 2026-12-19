@@ -50,6 +50,36 @@ struct InviteContactModelTests {
         #expect(karan(voice: false).voiceLine == nil)
     }
 
+    /// Liam, 2026-12-19: "i shouldn't be asked to type their name if i am selecting them from my contacts list".
+    @Test func aNamedContactNeedsNoTypedName() throws {
+        var m = karan(voice: false)
+        #expect(!m.asksForTheirName)
+        #expect(m.savedName == "Karan Mehta", "the contact's whole name is saved")
+        #expect(m.isSendEnabled)
+        m.setTypedName("Someone")
+        #expect(m.typedName.isEmpty)
+        #expect(m.request()?.label == "Karan Mehta")
+        #expect(karan().savedName == "Karan", "a voice keeps its own name")
+        let company = InviteContactModel(contactName: "Harbour Physio", givenName: "Harbour Physio",
+                                         options: [], senderName: "Liam", target: nil, targetTitle: nil)
+        #expect(company.personLabel == "Harbour Physio" && !company.asksForTheirName)
+    }
+
+    @Test func aContactWithNoNameGoesByItsAddressAndMayBeNamed() {
+        let options = [InviteAddressOption(address: .phone("+61 412 555 018"), label: "mobile"),
+                       InviteAddressOption(address: .email("k@n.build"), label: "work")]
+        var m = InviteContactModel(contactName: " ", options: options, senderName: "Liam", target: nil, targetTitle: nil)
+        #expect(m.asksForTheirName)
+        #expect(m.savedName == "+61 412 555 018")
+        #expect(m.isSendEnabled, "the address is enough")
+        m.select(options[1].id)
+        #expect(m.savedName == "k@n.build", "the chosen address")
+        m.setTypedName("Karan")
+        #expect(m.savedName == "Karan" && m.title == "Invite Karan")
+        let empty = InviteContactModel(contactName: "", options: [], senderName: "Liam", target: nil, targetTitle: nil)
+        #expect(empty.asksForTheirName && !empty.isSendEnabled)
+    }
+
     @Test func theFirstChoiceIsAMobileElseAnEmailElseAPhone() {
         let home = InviteAddressOption(address: .phone("02 9555 0101"), label: "home")
         let work = InviteAddressOption(address: .email("k@n.build"), label: "work")
