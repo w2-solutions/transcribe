@@ -14,7 +14,9 @@ paths:
 Tom raised issue #109 (the hour is too short to save something said earlier in the day; turning always-on off deletes
 what was not saved with no warning) and #108 (the Keep going note was unclear). Liam approved the plan on 2026-12-19.
 Built on the branch `claude/project-thread-tp27ed` on 2026-12-19 by two agents (storage and core rules; behaviour, UI,
-wording and docs), not released. **Nothing of it has been compiled or run**: the container had no Swift toolchain. The
+wording and docs), not released. Compiled on the Mac on 2026-12-19 (the
+package, the Debug Mac app, the iPhone simulator app and UI test bundle), and the affected `swift test` suites pass;
+**the app itself has never been run with it**, and no UI test has. The
 rest of always-on's design is in `always-on.md`; the iPhone's session in `always-on-iphone.md`; tests and by-hand checks
 in `always-on-status.md`. Where `always-on.md` still says "the last hour" or "turning always-on off deletes", read this
 file for the Mac's window and for Off.
@@ -94,7 +96,7 @@ file for the Mac's window and for Off.
     save buttons, while Keep going is off: "Always-on holds the last hour. Saving keeps a copy of the last few minutes and
     leaves everything else as it is." (`saveButtonsNote`).
 
-## What is built (2026-12-19; never compiled)
+## What is built (2026-12-19; compiled, the app never run)
 
 - Core (`TranscribeCore/AlwaysOn/`): `AlwaysOnWindow`, `AlwaysOnBuffer.maxBufferBytes`/`minFreeBytes`,
   `BufferSegment.bytes`/`isCompressed`, `SegmentName.compressedName(for:)`, the window in `BufferRetention.deletions`
@@ -117,7 +119,7 @@ file for the Mac's window and for Off.
 - Settings keys: always-on now has six keys under "fake." in a plain fake-engine run (`alwaysOn`, `consentShown`,
   `keepFrom`, `offNoticeSent`, `window`, `keptWhileOff`).
 
-## Tests (written, never run)
+## Tests (passed on the Mac 2026-12-19, except the UI tests)
 
 - Core: `BufferCapTests`, `SaveChoicesWindowTests`, `SegmentCompressedNameTests`, `SpanPlannerPartsTests`,
   `SpanWriterCodecTests`; Kit: `ALACSegmentCodecTests` (the bit-identical round trip).
@@ -128,14 +130,15 @@ file for the Mac's window and for Off.
   hour deletes it at once; the cap under 5 GB free; the hour never caps; a span saves through the saver.
 - `AlwaysOnRetentionCopyTests` and `AlwaysOnWindowWordingTests`: every new string, the privacy sentence per window, the
   menu bar's and the Now card's long labels.
-- Changed: `AlwaysOnCopyTests` (the on footnote, the Mac consent's second paragraph, the #108 Keep going footnote and the
+- Changed: `AlwaysOnEnvironmentTests` (the launch test compares segments by start, run, seq and frames: the Mac
+  compresses them at launch, which renames them), `AlwaysOnCopyTests` (the on footnote, the Mac consent's second paragraph, the #108 Keep going footnote and the
   save note), `AlwaysOnPolicyTests` (five digits), `NowCardTests` (`AlwaysOnController.value` for pills).
 - UI tests ported, not run: `AlwaysOnFlowTests` (Keep going's footnote text; Turn Off with an unsaved buffer answers
   Delete Now), `MacAlwaysOnTests` (Keep going's footnote text). No new UI tests.
 
 ## Not yet verified
 
-- Nothing above has been compiled. Risks to look at first on the Mac: the `confirmationDialog` with
+- Nothing above has been seen in a running app. Risks to look at first on the Mac: the `confirmationDialog` with
   `.keyboardShortcut(.defaultAction)` on Keep (and whether its buttons carry their identifiers on iOS); the `#if` in the
   consent sheet's modifier chain; `extension AlwaysOnWindow: @retroactive Identifiable`; a sheet presented from the Mac
   panel's popover (Choose Span…); the `NSAlert` from the menu bar while another app is in front; `@Observable` reads of
